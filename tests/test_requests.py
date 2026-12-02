@@ -211,8 +211,9 @@ def test_glossary_and_adoption_records_stored_before_5_0_still_load_list_and_sho
     validate_request_links(root, [dict(id='G1', part=False), dict(id='A1', part=False)])
     code, output, errors = _call(root, capsys, 'req', 'list')
     assert code == 0 and not errors
-    assert output.splitlines()[1:] == ['  G1 glossary 2026-11-01T08:00:00+00:00 stored',
-                                       '  A1 adoption 2026-11-01T08:00:00+00:00 stored'], output
+    receipt = ' (local first-write receipt only; another clone cannot verify it)'
+    assert output.splitlines()[1:] == ['  G1 glossary 2026-11-01T08:00:00+00:00 stored' + receipt,
+                                       '  A1 adoption 2026-11-01T08:00:00+00:00 stored' + receipt], output
     code, output, errors = _call(root, capsys, 'show', 'G1')
     assert (code, errors) == (0, '') and output == 'OWNER G1\n' + glossary.decode('utf-8') + '\n', output
 
@@ -490,9 +491,10 @@ def test_show_and_list_keep_the_owners_reply_apart_from_the_agents_options(tmp_p
     code, output, errors = _call(root, capsys, 'req', 'list')
     assert (code, errors) == (0, '')
     rows = {line.split()[0]: line for line in output.splitlines()[1:]}
-    assert output.splitlines()[0] == 'requests: 2; show ID for the stored words', output
-    assert rows['R106'].split()[1] == 'choice' and rows['R106'].endswith(' stored (1 picked; his reply typed)'), output
-    assert rows['R107'].endswith(' stored (1 picked; selected with no words of his own)'), output
+    receipt = 'local first-write receipt only; another clone cannot verify it'
+    assert output.splitlines()[0] == f'requests: 2 (2 {receipt}); show ID for the stored words', output
+    assert rows['R106'].split()[1] == 'choice' and rows['R106'].endswith(f' stored ({receipt}) (1 picked; his reply typed)'), output
+    assert rows['R107'].endswith(f' stored ({receipt}) (1 picked; selected with no words of his own)'), output
 
 
 def test_show_reads_the_stored_bytes_as_the_archive_checks_do_and_names_bytes_it_cannot_read(tmp_path, capsys):
@@ -547,7 +549,9 @@ def test_a_request_stored_by_5_0_1_loads_lists_and_shows_unchanged(tmp_path, cap
     assert [item['id'] for item in owner_words(root)['rows']] == ['R106', 'R74']        # offers/ is no request
     validate_request_links(root, [dict(id='R74', part=False), dict(id='R106', part=False)])
     assert _call(root, capsys, 'show', 'R74') == (0, 'OWNER R74\n' + raw.decode() + '\n', '')
-    assert _call(root, capsys, 'req', 'list')[1].splitlines()[2] == '  R74 request 2026-11-05T09:12:44.183203+00:00 stored'
+    assert _call(root, capsys, 'req', 'list')[1].splitlines()[2] == (
+        '  R74 request 2026-11-05T09:12:44.183203+00:00 stored'
+        ' (local first-write receipt only; another clone cannot verify it)')
     assert (root / '.flowguard/requests/R74.json').read_bytes() == sidecar
     cfg = load_config(root)
     assert sources.catalog_authority(sources.parse('R74 "用英文去做"', strict=True), cfg, None) == (True, 'owner R74')

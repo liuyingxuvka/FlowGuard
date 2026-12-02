@@ -606,6 +606,7 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
         '    cited by tests/intent/days.py:DAYS',
         'rule.members: Members pay less.',
         '    source: R1 "Members pay less than others." (holds)',
+        '    original: Git first commit',
         'known.scale: act ask, not asked yet',
         '    why: fee reads two scales',
         '    ask: Which scale is stored?',
@@ -626,7 +627,8 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
     assert cli.show(cfg, 'rule.three-days') == 0
     assert capsys.readouterr().out.splitlines() == lines[1:4]
     assert cli.show(cfg, 'known.weeks') == 0
-    assert capsys.readouterr().out.splitlines() == lines[10:17]
+    start = lines.index('known.weeks: act leave')
+    assert capsys.readouterr().out.splitlines() == lines[start:start + 7]
     (tmp_path / 'SPEC.md').write_text('At most four days.\n', encoding='utf-8')
     assert cli.show(cfg, 'rule.three-days') == 0
     assert capsys.readouterr().out.splitlines()[1] == (

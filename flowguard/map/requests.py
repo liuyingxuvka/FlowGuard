@@ -9,8 +9,9 @@ import re
 
 from .common import (MapError, decode_text, document_text, git_blob, git_common_directory, git_head, git_run,
                      normalize_newlines, sha256_bytes)
-from .records import (NO_ORIGINAL_FACT, Unverifiable, integrity_problem, prepare_directory, protected_paths, restore_advice,
-                      validate_new_files, write_once, read_original_bytes)
+from .records import (NO_ORIGINAL_FACT, Unverifiable, first_committed_bytes, history_scope, inspect_integrity,
+                      integrity_problem, prepare_directory, protected_paths, read_original_bytes, receipt_digests,
+                      restore_advice, validate_new_files, write_once)
 
 REQUEST_DIR = Path('.flowguard/requests')
 RETIRED_DIR = REQUEST_DIR / 'retired'
@@ -91,6 +92,7 @@ def _text_problem(name, raw):
                         'text, or UTF-16 with its byte order mark')
 
 
+@history_scope()
 def _store(root, raw, identifier, supersedes, *, name, choice=None):
     """Write one record once: the owner's bytes, a choice's offer (`choice` = (its sidecar fields, the offer's bytes)),
     then the sidecar, each with its first-write receipt; nothing is written when one of them could not be, nor for
@@ -115,7 +117,7 @@ def _store(root, raw, identifier, supersedes, *, name, choice=None):
     if not REQUEST_ID.fullmatch(identifier):
         raise MapError('request_id_invalid: use [A-Za-z][A-Za-z0-9_-]*, for example R9 or Owner_note')
     if exists(identifier):
-        raise MapError(f'request_exists: {identifier} is stored; a correction from the owner is a new request')
+        raise MapError(_occupied(root, identifier, digest, existing))
     item = dict(id=identifier, kind='request' if choice is None else 'choice', sha256=digest, received=received,
                 bytes=len(raw), **(choice[0] if choice else {}))
     if supersedes:
@@ -130,6 +132,30 @@ def _store(root, raw, identifier, supersedes, *, name, choice=None):
         write_once(root, offer_path(identifier), choice[1])
     write_once(root, sidecar, metadata)
     return item
+
+
+def _occupied(root, identifier, digest, existing):
+    body = REQUEST_DIR / (identifier + '.md')
+    root_body = root / body
+    common = git_common_directory(root)
+    receipts = receipt_digests(root, common)
+    if root_body.is_file():
+        occupied = f'is stored at {body.as_posix()}'
+        row = owner_word(root, identifier)
+        same = (not any(row[key] for key in ('edited', 'invalid', 'unverified'))
+                and sha256_bytes(read_request_bytes(root, identifier)) == digest)
+    elif root_body in receipts:
+        occupied = f'is occupied by a first-write receipt of the deleted {body.as_posix()}'
+        same = False
+    else:
+        occupied = f'is occupied by the protected archive path {body.as_posix()}'
+        same = False
+    numbered = re.fullmatch(r'(.*?)([0-9]+)', identifier)
+    prefix, number = (numbered[1], int(numbered[2]) + 1) if numbered else (identifier + '-', 2)
+    while prefix + str(number) in existing:
+        number += 1
+    match = f'; the same bytes are stored as {identifier}' if same else ''
+    return f'request_exists: {identifier} {occupied}{match}; {prefix}{number} is free'
 
 
 def read_offer_bytes(root: Path, identifier: str) -> bytes:
@@ -263,14 +289,15 @@ def _retire_states(root: Path, *, identifiers=None) -> dict:
     return states
 
 
+@history_scope()
 def retired_requests(root: Path) -> dict:
     """Every retire record as written, by request ID, with its integrity problem (None when verified here).
 
-    A retire record applies for display in every checkout; whether its bytes can be verified is a separate
-    fact that owner_words reports in retire_problems."""
+    The problems remain visible independently of whether that record retires the current request."""
     return {identifier: problem for identifier, (_, problem) in _retire_states(Path(root).resolve()).items()}
 
 
+@history_scope()
 def retire_request(root: Path, identifier: str, *, note: str | None = None) -> dict:
     """Record once that a stored text is not the owner's words; the stored bytes stay as they are."""
     root = Path(root).resolve()
@@ -290,7 +317,7 @@ def retire_request(root: Path, identifier: str, *, note: str | None = None) -> d
     return item
 
 
-def _request_problems(root: Path, identifier: str, unverified: list):
+def _request_problems(root: Path, identifier: str, unverified: list, *, protection=None):
     """(owner text problem, sidecar problem, sidecar, offer problem) of one stored request: the one check map check and
     status use. A choice's offer is checked as its owner text is (original bytes, sidecar digest and size); the offer
     problem is None for every other kind.
@@ -301,10 +328,15 @@ def _request_problems(root: Path, identifier: str, unverified: list):
     meta = body.with_suffix('.json')
     def problem_of(path):
         try:
-            return integrity_problem(root, path)
-        except Unverifiable:
+            problem, source, notice = inspect_integrity(root, path)
+        except Unverifiable as error:
             unverified.append(path)
+            if protection is not None:
+                protection[path] = ('', '', error.reason)
             return None
+        if protection is not None:
+            protection[path] = (source, notice, '')
+        return problem
     body_problem = problem_of(body)
     meta_problem = problem_of(meta)
     try:
@@ -376,11 +408,47 @@ def _readable(path: Path) -> bool:
     return True
 
 
+def _receipt_retirement(root, identifier, common, digest):
+    """Associate a deleted local retirement only with its checkout's saved request bytes."""
+    relative = RETIRED_DIR / (identifier + '.json')
+    receipts = receipt_digests(root, common)
+    for path in receipts:
+        if (path.parts[-len(relative.parts):] == relative.parts and not path.exists()
+                and (earlier := receipts.get(path.parent.parent / (identifier + '.md'))) is not None):
+            if path == root / relative and earlier == digest:
+                return True, f'record missing: {relative.as_posix()} was deleted'
+            if earlier != digest:
+                return False, f'a retire record for other bytes of {identifier} existed only in this checkout (deleted, receipt only)'
+    return False, ''
+
+
+def _retirement(root, identifier, retired, common, item):
+    kind, problem = retired.get(identifier, ('absent', None))
+    if kind in (None, 'edited', 'unreadable'):
+        return True, problem or ''
+    if kind == 'unverified':
+        return False, 'retire record unverified: ' + problem
+    if kind == 'missing' and common is not None:
+        # A committed retirement remains independent of the damaged checkout copy.
+        original = first_committed_bytes(root, RETIRED_DIR / (identifier + '.json'))
+        if original is not None and item and json.loads(original).get('request_sha256') == item['sha256']:
+            return True, 'record missing: ' + problem
+    if item is not None:
+        dismissed, note = _receipt_retirement(root, identifier, common, item['sha256'])
+        return dismissed, note or (problem or '')
+    return False, problem or ''
+
+
 def _owner_row(root, identifier, retired, cited, common):
-    # A retire record applies as written, whatever the state of the request files it hides. Every
-    # request's files, retired or not, are checked against their original bytes; edited text is never shown.
-    # The row holds no words of the request: `show` and the source checks read its bytes themselves.
-    edited, invalid, item, offer = _request_problems(root, identifier, [])
+    # The row holds no owner words. Its protection facts are a property of the original evidence.
+    unverified, protection = [], {}
+    edited, invalid, item, offer = _request_problems(root, identifier, unverified, protection=protection)
+    is_retired, retire_note = _retirement(root, identifier, retired, common, item)
+    sources = dict.fromkeys(source for source, _, _ in protection.values() if source)
+    notices = [notice for _, notice, _ in protection.values() if notice]
+    unavailable = next((reason for _, _, reason in protection.values() if reason), '')
+    facts = dict(retired=is_retired, retire_note=retire_note, unverified=unverified,
+                 protection='; '.join(sources), protection_unavailable=unavailable, notices=notices)
     if invalid is not None:
         # A sidecar whose bytes can be read but are not the stored ones was edited; only a sidecar that
         # cannot be read is unreadable. Either way none of its fields are trusted or shown.
@@ -388,9 +456,9 @@ def _owner_row(root, identifier, retired, cited, common):
         problem = f'{invalid}; {restore_advice(root, files, common)}'
         readable = item is not None or _readable(root / REQUEST_DIR / (identifier + '.json'))
         return dict(id=identifier, kind=None, received='', supersedes=[],
-                    superseded_by=[], retired=identifier in retired, cited_by=[],
+                    superseded_by=[], cited_by=[],
                     edited=problem if readable else None, invalid=None if readable else problem,
-                    offer='', picked=[], reply='', offer_edited=False)
+                    offer='', picked=[], reply='', offer_edited=False, **facts)
     offer_edited = edited is None and offer is not None
     if edited is not None:
         edited = f"{edited}; {restore_advice(root, [(REQUEST_DIR / (identifier + '.md')).as_posix()], common)}"
@@ -401,11 +469,12 @@ def _owner_row(root, identifier, retired, cited, common):
     choice = item['kind'] == 'choice'
     return dict(id=identifier, kind=item['kind'], received=item['received'],
                 supersedes=item.get('supersedes', []), superseded_by=[],
-                retired=identifier in retired, cited_by=cited.get(identifier, []), edited=edited, invalid=None,
+                cited_by=cited.get(identifier, []), edited=edited, invalid=None,
                 offer=offer_path(identifier).as_posix() if choice else '', picked=list(item['picked']) if choice else [],
-                reply=item['reply'] if choice else '', offer_edited=offer_edited)
+                reply=item['reply'] if choice else '', offer_edited=offer_edited, **facts)
 
 
+@history_scope()
 def owner_word(root: Path, identifier: str) -> dict | None:
     """One on-disk request's display facts; archive links remain in owner_words."""
     root = Path(root).resolve()
@@ -422,6 +491,7 @@ def request_state(root: Path, identifier: str) -> dict | None:
     return request_states(root, [identifier])[identifier]
 
 
+@history_scope()
 def request_states(root: Path, identifiers) -> dict:
     """`request_state` of each identifier ({id: row, or None when it is not stored}), the archive's listing, its
     retire records and each sidecar read once for all of them: every row a source check cites costs that
@@ -433,9 +503,8 @@ def request_states(root: Path, identifiers) -> dict:
     if not wanted:
         return states
     common = git_common_directory(root)
-    retired = set(_stems(root, RETIRED_DIR))
-    rows = {identifier: _owner_row(root, identifier, {identifier: None} if identifier in retired else {}, {}, common)
-            for identifier in wanted}
+    retired = _retire_states(root, identifiers=set(wanted))
+    rows = {identifier: _owner_row(root, identifier, retired, {}, common) for identifier in wanted}
     for other in stored:
         meta = root / REQUEST_DIR / (other + '.json')
         if not meta.is_file() or not _readable(meta):
@@ -453,12 +522,13 @@ def request_states(root: Path, identifiers) -> dict:
     return states
 
 
+@history_scope()
 def owner_words(root: Path) -> dict:
     """Stored owner words, newest first, with supersession, retirement and citations; never a to-do state.
 
     Each integrity problem carries its restore step, in any source project."""
     root = Path(root).resolve()
-    retired = retired_requests(root)
+    retired = _retire_states(root)
     common = git_common_directory(root)
     cited, commits_known = request_citations(root)
     rows = [_owner_row(root, identifier, retired, cited, common) for identifier in _identifiers(root)]
@@ -470,12 +540,13 @@ def owner_words(root: Path) -> dict:
     rows.sort(key=lambda row: (row['received'], row['id']), reverse=True)
     problems = {identifier: problem if problem.startswith('cannot be checked here') else
                 f"{problem}; {restore_advice(root, [(RETIRED_DIR / (identifier + '.json')).as_posix()], common)}"
-                for identifier, problem in retired.items() if problem is not None}
+                for identifier, (_, problem) in retired.items() if problem is not None}
     return dict(rows=rows, commit_links_known=commits_known, retire_problems=problems)
 
 
 
 
+@history_scope()
 def validate_request_links(root: Path, links) -> None:
     """Require real stored owner bytes, not just a syntactically valid target id."""
     import shlex
@@ -492,9 +563,12 @@ def validate_request_links(root: Path, links) -> None:
                                   '--id', identifier, '--root', str(root)])
             raise MapError(f'request_unknown: {identifier} is not stored; store it first: {command}')
         retired = RETIRED_DIR / (identifier + '.json')
-        if identifier in _stems(root, RETIRED_DIR):
+        row = owner_word(root, identifier)
+        if row['retired']:
             raise MapError(f"request_retired: {identifier} was retired as not the owner's words ({retired.as_posix()}); "
                            "quote or link the owner's own words")
+        if row['retire_note'].startswith('retire record unverified:'):
+            raise MapError(f"request_retired: {identifier}: {row['retire_note']}")
         for path, code in ((body, 'owner_text_edited'), (meta, 'request_meta_edited')):
             try:
                 problem = integrity_problem(root, path)

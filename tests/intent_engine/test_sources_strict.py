@@ -1053,7 +1053,8 @@ def test_a_catalog_rule_citing_a_pick_is_a_source_finding_when_the_pick_does_not
     assert cli.main(['--root', str(tmp_path), 'show', 'rule.psp']) == 0
     assert capsys.readouterr().out.splitlines() == [
         'rule.psp: Keep one version.',
-        '    source: R106 picked "先保留一个版本" (holds: the agent\'s option, the owner\'s pick)']
+        '    source: R106 picked "先保留一个版本" (holds: the agent\'s option, the owner\'s pick)',
+        '    original: Git first commit']
 
 
 def test_an_intent_rule_citing_a_pick_holds_and_depends_on_the_offer(tmp_path):

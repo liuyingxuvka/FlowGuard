@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import ExitStack, closing
 import fnmatch
 import io
@@ -18,6 +19,7 @@ import typing
 
 from flowguard import __version__
 from flowguard.map.common import MapError, document_text, git_files
+from flowguard.map.records import NO_ORIGINAL_FACT
 from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, read_request_bytes, retire_request,
                                     store_choice, store_request)
 from flowguard.structure import build
@@ -615,10 +617,26 @@ def show_last(cfg, full=False):
     return 0
 
 
-def _holds(text):
-    """What `show rules` says of a catalog source that holds; words of a picked option say whose words they are."""
+def _source_lines(text, valid, reason, archive):
+    """Display what the source established and how the archive protects the cited bytes."""
     from .sources import CHOICE_NOTE, parse
-    return f'(holds: {CHOICE_NOTE})' if parse(text, strict=True).kind == 'picked' else '(holds)'
+    source = parse(text, strict=True)
+    row = archive.row(source.rids[0]) if source.kind in ('request', 'picked') else None
+    if not valid:
+        verdict = f'(does not hold: {reason})'
+    elif row and row['unverified']:
+        label = 'picked option' if source.kind == 'picked' else 'quote'
+        verdict = f'({label} found in {row["id"]}; original unverifiable here)'
+    elif source.kind == 'picked':
+        verdict = f'(holds: {CHOICE_NOTE})'
+    else:
+        verdict = '(holds)'
+    lines = [f'    source: {text} {verdict}']
+    if row and valid:
+        if row['protection'] and not row['unverified']:
+            lines.append(f'    original: {row["protection"]}')
+        lines.extend(f'    {notice}' for notice in row['notices'])
+    return lines
 
 
 def _finding_state(runs, entry):
@@ -658,7 +676,7 @@ def show_catalog(cfg, query, full=False):
     for rule in rules:
         valid, reason = catalog_authority(parse(rule.source, strict=True), cfg, archive)
         lines.append(f'rule.{rule.id}: {rule.text}')
-        lines.append(f'    source: {rule.source} ' + (_holds(rule.source) if valid else f'(does not hold: {reason})'))
+        lines.extend(_source_lines(rule.source, valid, reason, archive))
         lines.extend(f'    cited by {place}' for place in cited.get(rule.id, ()))
     for entry in entries:
         act = (f'ask, asked on {entry.asked}' if entry.asked else 'ask, not asked yet') if entry.act == 'ask' else entry.act
@@ -670,7 +688,7 @@ def show_catalog(cfg, query, full=False):
             lines.append(f'    finding {entry.finding}: {_finding_state(runs, entry)}')
         if entry.source:
             valid, reason = catalog_authority(parse(entry.source, strict=True), cfg, archive)
-            lines.append(f'    source: {entry.source} ' + (_holds(entry.source) if valid else f'(does not hold: {reason})'))
+            lines.extend(_source_lines(entry.source, valid, reason, archive))
     for issue in problems:
         _, (place,), what, step = issue.parts[0]
         lines.append(f'input {issue.name}: {place} {what} -> {step}')
@@ -1214,6 +1232,9 @@ def show(cfg, query=None, *, full=False, last=False):
             if row and not row.get('edited') and not row.get('invalid'):
                 if row.get('retired'):
                     print(f'RETIRED {query}: not the owner\'s words; original bytes remain in the archive.')
+                    return 0
+                if row['retire_note'].startswith('retire record unverified:'):
+                    print(f'{query}: {row["retire_note"]}')
                     return 0
                 if row['kind'] == 'choice':
                     print(_choice_view(cfg, query, row))
@@ -3226,14 +3247,29 @@ def requests(cfg, options):
         print(f'retired {options.identifier}: not the owner\'s words')
     else:
         items = owner_words(cfg.root)['rows']
-        print(f'requests: {len(items)}; show ID for the stored words')
+        sources = Counter('unverifiable here' if item['unverified'] else item['protection']
+                          for item in items if item['protection'] or item['unverified'])
+        counts = ', '.join(f'{count} {source}' for source, count in sorted(sources.items()))
+        print(f'requests: {len(items)}' + (f' ({counts})' if counts else '') + '; show ID for the stored words')
         for item in items:
             state = ('retired' if item.get('retired') else 'superseded' if item.get('superseded_by') else 'stored')
             if item.get('invalid') or item.get('edited'):
                 state = item.get('invalid') or item.get('edited')
-            elif item['kind'] == 'choice':
-                state += (f' ({len(item["picked"])} picked; '
-                          + ('selected with no words of his own)' if item['reply'] == 'selected' else 'his reply typed)'))
+            else:
+                if item['retire_note']:
+                    state += (' (' + item['retire_note'] + ')' if item['retired'] else '; ' + item['retire_note'])
+                if item['unverified']:
+                    reason = item['protection_unavailable']
+                    if reason == NO_ORIGINAL_FACT:
+                        reason = 'no first commit, receipt or release snapshot'
+                    state += f', unverifiable here: {reason}'
+                elif item['protection']:
+                    state += f' ({item["protection"]})'
+                if item['kind'] == 'choice':
+                    state += (f' ({len(item["picked"])} picked; '
+                              + ('selected with no words of his own)' if item['reply'] == 'selected' else 'his reply typed)'))
+                for notice in item['notices']:
+                    state += f'; {notice}'
             print(f'  {item["id"]} {item["kind"] or "unverified"} {item["received"]} {state}')
     return 0
 

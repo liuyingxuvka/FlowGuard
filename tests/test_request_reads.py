@@ -34,9 +34,9 @@ def test_show_one_request_keeps_full_archive_links_and_checks_only_its_body(tmp_
     (root / '.flowguard/requests/Rother.md').write_bytes(b'changed unrelated body')
     checked = []
     original = requests._request_problems
-    def checking(root, identifier, unverified):
+    def checking(root, identifier, unverified, *, protection=None):
         checked.append(identifier)
-        return original(root, identifier, unverified)
+        return original(root, identifier, unverified, protection=protection)
     def unrelated(*args, **kwargs):
         pytest.fail('a point read must not scan intent, build the map or read archive citations')
     monkeypatch.setattr(requests, '_request_problems', checking)

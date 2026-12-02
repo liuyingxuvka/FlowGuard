@@ -6,10 +6,12 @@ import json
 import os
 import re
 import shlex
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 
-from .common import (atomic_write_text, git_blob, git_common_directory, git_head, git_run,
+from .common import (atomic_write_text, git_blob, git_common_directory, git_head, git_path_object, git_run,
                      normalize_newlines, sha256_bytes)
 from .common import MapError
 
@@ -21,17 +23,24 @@ NO_ORIGINAL_FACT = ("this checkout holds no first commit, first-write receipt or
 class Unverifiable(Exception):
     """No original-byte fact exists for this file here; that is not evidence of an edit."""
 
-    def __init__(self, relative: str):
+    def __init__(self, relative: str, reason=NO_ORIGINAL_FACT):
         self.relative = relative
-        super().__init__(f"cannot verify {relative} here: {NO_ORIGINAL_FACT}")
+        self.reason = reason
+        super().__init__(f"cannot verify {relative} here: {reason}")
 
 
 def restore_advice(root, paths, common) -> str:
-    """How to get original bytes back: Git only where this checkout is in Git, never a Git command elsewhere."""
+    """Use an identified original commit, never a possibly damaged or intent-to-add index entry."""
     if common is None:
         return "restore its original bytes from the copy, archive or backup this folder came from"
-    command = shlex.join(["git", "-C", str(root), "checkout", "--", *paths])
-    return f"restore its original bytes ({command} when committed)"
+    root = Path(root).resolve()
+    originals = [_first_addition(root, path, common) for path in paths] if not _shallow_boundaries(root) else []
+    if originals and all(original is not None for original in originals):
+        commits = {original[0] for original in originals}
+        if len(commits) == 1:
+            command = shlex.join(["git", "-C", str(root), "restore", f"--source={commits.pop()}", "--", *paths])
+            return f"restore its original bytes ({command})"
+    return "restore its original bytes from the first committed version, archive or backup that holds them"
 
 
 def _paths(root, relative_path):
@@ -114,14 +123,14 @@ def _stored_digest(root, path, relative, common):
     if common is not None:
         first = _first_blob(root, relative, common)
         if first is not None:
-            return sha256_bytes(first)
+            return sha256_bytes(first), 'Git first commit'
     else:
         snapshot = _release_records(root)
         if snapshot is not None and relative in snapshot['files']:
-            return snapshot['files'][relative]
+            return snapshot['files'][relative], 'release snapshot'
     written = _written_path(root, path, common)
     if written.is_file():
-        return _receipt(written)['sha256']
+        return _receipt(written)['sha256'], 'local first-write receipt only; another clone cannot verify it'
     raise Unverifiable(relative)
 
 
@@ -199,41 +208,127 @@ def read_original_bytes(root: str | Path, relative_path: str | Path) -> bytes:
     return path.read_bytes()
 
 
+_ARCHIVE = ".flowguard/requests"
+_SHALLOW = "the history is shallow (a clone with fetch-depth 0 reads the first commit)"
+_HISTORY = ContextVar('original_file_history', default=None)
+
+
+@contextmanager
+def history_scope():
+    """Share the immutable Git additions query and per-file results for one command."""
+    if _HISTORY.get() is not None:
+        yield
+        return
+    token = _HISTORY.set({})
+    try:
+        yield
+    finally:
+        _HISTORY.reset(token)
+
+
+def _cached_history(key, read):
+    cache = _HISTORY.get()
+    if cache is None:
+        return read()
+    if key not in cache:
+        cache[key] = read()
+    return cache[key]
+
+
+def _addition_rows(root, path, *, all_refs=False):
+    """List all Git additions for each path in one log, including additions recorded only by a merge."""
+    def read():
+        if git_head(root) is None:
+            return {}
+        references = ("--all",) if all_refs else ()
+        log = git_run(root, "log", *references, "-m", "--full-history", "--topo-order", "--no-renames",
+                      "--diff-filter=A", "--reverse", "--relative", "--format=%x00%H %P", "--name-only", "-z",
+                      "--", path)
+        rows = {}
+        for entry in log.stdout.removeprefix(b"\0").split(b"\0\0"):
+            header, _, paths = entry.partition(b"\0")
+            if not header:
+                continue
+            commit, *parents = header.decode("ascii").split()
+            for name in paths.removeprefix(b"\n").split(b"\0"):
+                if name:
+                    rows.setdefault(os.fsdecode(name), {})[commit] = tuple(parents)
+        return rows
+    return _cached_history((root, path, all_refs), read)
+
+
+def _shallow_boundaries(root):
+    def read():
+        if git_run(root, "rev-parse", "--is-shallow-repository").stdout.strip() != b"true":
+            return set()
+        listing = git_run(root, "rev-parse", "--git-path", "shallow").stdout
+        return set((root / os.fsdecode(listing).strip()).read_text(encoding="ascii").splitlines())
+    return _cached_history((root, "shallow boundaries"), read)
+
+
+def _ancestor(root, earlier, later):
+    status = git_run(root, "merge-base", "--is-ancestor", earlier, later, allowed=(0, 1))
+    return status.returncode == 0
+
+
+def _first_addition(root, relative, common):
+    """The first committed blob and its commit, or None when no Git commit holds the original."""
+    if common is None:
+        return None
+    root = Path(root).resolve()
+    group = _ARCHIVE if relative.startswith(_ARCHIVE + "/") else relative
+
+    def read():
+        originals = {}
+        for commit, parents in _addition_rows(root, group).get(relative, {}).items():
+            if commit in _shallow_boundaries(root):
+                raise Unverifiable(relative, _SHALLOW)
+            if any(_ancestor(root, earlier, commit) for earlier in originals):
+                continue
+            if len(parents) > 1 and any(git_path_object(root, parent, relative) is not None for parent in parents):
+                continue
+            blob = git_blob(root, commit, relative)
+            if blob is None:
+                raise MapError(f"git log names {commit} as the commit that added {relative}, but it holds no such file")
+            for earlier, old in originals.items():
+                if old != blob and not _ancestor(root, commit, earlier):
+                    raise MapError(f"two originals of {relative}: {earlier}, {commit}")
+            originals[commit] = blob
+        return next(iter(originals.items()), None)
+
+    return _cached_history((root, relative, 'first addition'), read)
+
+
 def _first_blob(root: Path, relative: str, common):
-    """The bytes of the commit that first added this path; None outside Git, before the first commit or when
-    no commit holds it. A failing Git raises with its own message."""
-    if common is None or git_head(root) is None:
-        return None
-    history = git_run(root, "log", "--format=%H", "--diff-filter=A", "--reverse", "--", relative).stdout.split()
-    if not history:
-        return None
-    first = history[0].decode("ascii")
-    blob = git_blob(root, first, relative)
-    if blob is None:
-        raise MapError(f"git log names {first} as the commit that added {relative}, but that commit does not hold it")
-    return blob
+    original = _first_addition(root, relative, common)
+    return None if original is None else original[1]
 
 
-def integrity_problem(root, relative_path):
-    """Return a byte-protection diagnostic; never learn a baseline from the file.
-
-    Raises Unverifiable when no original-byte fact exists here, so callers never report it as an edit."""
+def inspect_integrity(root, relative_path):
+    """Return the byte problem, source of the original bytes, and unstaged placeholder notice."""
     root, path, relative = _paths(root, relative_path)
     if not path.is_file():
-        return f"immutable file is missing: {relative}"
+        return f"immutable file is missing: {relative}", '', ''
     common = _common_directory(root)
     problem = _attribute_problem(root, relative, common)
     if problem:
-        return problem
-    raw = read_original_bytes(root, relative)
-    expected = _stored_digest(root, path, relative, common)
-    if sha256_bytes(raw) != expected:
-        return f"immutable file bytes changed: {relative}"
+        return problem, '', ''
+    expected, source = _stored_digest(root, path, relative, common)
+    if sha256_bytes(read_original_bytes(root, relative)) != expected:
+        return f"immutable file bytes changed: {relative}", source, ''
     if common is not None:
         indexed = git_blob(root, ":", relative)
         if indexed is not None and sha256_bytes(indexed) != expected:
-            return f"immutable file index bytes changed: {relative}"
-    return None
+            status = git_run(root, "status", "--porcelain=v1", "-z", "--", relative).stdout
+            if status[:2] == b" A":
+                return None, source, f"intent-to-add, not staged: git add {shlex.quote(relative)} stages its bytes"
+            return f"immutable file index bytes changed: {relative}", source, ''
+    return None, source, ''
+
+
+def integrity_problem(root, relative_path):
+    """Return the byte diagnostic, raising Unverifiable when no original-byte fact exists here."""
+    return inspect_integrity(root, relative_path)[0]
 
 
 def _named_paths(root: Path, *arguments):
@@ -251,35 +346,45 @@ def _committed_digest(root: Path, relative: str, expected):
     return False
 
 
+def receipt_digests(root, common):
+    """The stored receipt index also keeps evidence of a checkout's old path when it moves."""
+    def read():
+        receipts = {}
+        for directory in _written_directories(root, common):
+            for path in directory.iterdir() if directory.is_dir() else ():
+                if path.is_file():
+                    value = _receipt(path)
+                    receipts[Path(value['path'])] = value['sha256']
+        return receipts
+    return _cached_history((root, common, 'first-write receipts'), read)
+
+
+def first_committed_bytes(root, relative):
+    return _first_blob(Path(root).resolve(), Path(relative).as_posix(), _common_directory(root))
+
+
 def protected_paths(root, relative_dir) -> set[str]:
     """Discover immutable paths, including files deleted before their first commit."""
     root, directory, relative = _paths(root, relative_dir)
     common = _common_directory(root)
-    current = set()
     historical = None
     paths = set()
     snapshot = _release_records(root)
     if snapshot is not None:
         paths.update(name for name in snapshot['files'] if name.startswith(relative.rstrip('/') + '/'))
-    log = ("log", "--relative", "--format=", "--name-only", "--diff-filter=A", "-z")
+    group = _ARCHIVE if relative == _ARCHIVE or relative.startswith(_ARCHIVE + "/") else relative
     if common is not None:
         paths.update(_named_paths(root, "ls-files", "-z", "--", relative))
-        if git_head(root) is not None:  # Before the first commit there is no history to list.
-            current = _named_paths(root, *log, "--", relative)
-            paths.update(current)
-    for receipt_directory in _written_directories(root, common):
-        for written in receipt_directory.iterdir() if receipt_directory.is_dir() else ():
-            if not written.is_file():
+        current = _addition_rows(root, group)
+        paths.update(path for path in current if path.startswith(relative + '/'))
+    for absolute, digest in receipt_digests(root, common).items():
+        if not absolute.is_relative_to(directory):
+            continue  # The receipt directory is shared: this receipt is for another directory's file.
+        candidate = absolute.relative_to(root).as_posix()
+        if common is not None and not absolute.exists() and candidate not in paths:
+            if historical is None:
+                historical = _addition_rows(root, group, all_refs=True)
+            if candidate in historical and _committed_digest(root, candidate, digest):
                 continue
-            receipt = _receipt(written)
-            absolute = receipt["path"]
-            if not Path(absolute).is_relative_to(directory):
-                continue  # The receipt directory is shared: this receipt is for another directory's file.
-            candidate = Path(absolute).relative_to(root).as_posix()
-            if common is not None and not Path(absolute).exists() and candidate not in paths:
-                if historical is None:
-                    historical = _named_paths(root, *log, "--all", "--", relative)
-                if candidate in historical and _committed_digest(root, candidate, receipt["sha256"]):
-                    continue
-            paths.add(candidate)
+        paths.add(candidate)
     return {path for path in paths if Path(path).name != ".gitattributes"}
