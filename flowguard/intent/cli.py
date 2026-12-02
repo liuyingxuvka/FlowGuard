@@ -281,20 +281,29 @@ def _package(run):
 
 def _slot_label(run):
     """What the brief calls a slot's last run: a vitest package's by its folder (`web/`, `vitest` for the top folder), the
-    `repo` slot's by its run (`pytest`, `check`, `check --static`)."""
+    other slots by their run (`pytest`, `check`, `check --static`)."""
     return _package(run) or run['run']
 
 
 def _last_reds(cfg, baseline, runs):
     """(now before, {slot label: still red}) of the reds of each slot's last run (`cache.read_runs`), newest first, but
-    those the brief counts where they are read now (`_recounted`). When a slot's run compared with another commit than
+    those the brief counts where they are read now (`_recounted`). Count a finding member at its newest appearance.
+    When a slot's run compared with another commit than
     `baseline` (new-task has moved it since), a red of a baseline-judged family whose places' files are all clean
     against HEAD is before now (D26); one that names no place, one with a dirty file and every red of another family
     still count."""
     from .signals import family_of
     before, still, dirty = 0, {}, None
+    seen = set()
     for run in runs:
-        reds = [line for line in run['lines'] if line['kind'] == 'red' and not _recounted(cfg, line)]
+        reds = []
+        for line in run['lines']:
+            if line['kind'] != 'red' or _recounted(cfg, line):
+                continue
+            key = (line['name'], line['function']) if line['name'] else ('', line['text'])
+            if key not in seen:
+                seen.add(key)
+                reds.append(line)
         judged = [line for line in reds if family_of(line['name']) in BASELINE_FAMILIES]
         moved = 0
         if judged and baseline is not None and run['baseline'] not in (None, baseline):
@@ -312,8 +321,9 @@ def _red_tail(still, runs, reds, collection):
     intent files, `1 red in the intent files now`; the red intent results, `2 red in the intent results (complete
     collection at 2026-11-23 12:54:36)`, counted with the `repo` slot's last run when that run made the collection;
     and the reds of each slot's last run (`_last_reds`) with the last pytest attempt's, `1 red in the last run`,
-    naming the runs once a vitest package's holds some (`1 red in the last run of web/`, `3 red in the last runs of
-    check --static and web/`); one command lists them all, `: python -m flowguard show --last`. '' for none."""
+    naming the runs when a vitest package holds reds or a standalone static check is visible (`1 red in the last run
+    of web/`, `1 red in the last run of pytest`); one command lists them all, `: python -m flowguard show --last`.
+    '' for none."""
     last = next((run for run in runs if run['scope'] == cache.REPO), None)
     repo = _slot_label(last) if last is not None else 'pytest'
     made = (collection or {}).get('stamp')
@@ -327,7 +337,8 @@ def _red_tail(still, runs, reds, collection):
         parts.append(f'{len(reds["results"])} red in the intent results'
                      + (f' (complete collection at {_when(made)})' if made is not None else ''))
     if still:
-        where = '' if list(still) == [repo] else f'{"s" * (len(still) > 1)} of {" and ".join(still)}'
+        only_repo = list(still) == [repo] and all(run['scope'] != cache.STATIC for run in runs)
+        where = '' if only_repo else f'{"s" * (len(still) > 1)} of {" and ".join(still)}'
         parts.append(f'{sum(still.values())} red in the last run{where}')
     return '; '.join(parts) + ': python -m flowguard show --last' if parts else ''
 
@@ -603,8 +614,8 @@ def _kept_lines(cfg, data):
 
 
 def show_last(cfg, full=False):
-    """`show --last`: the last run of each slot (`cache.read_runs`: pytest, check and check --static share the `repo`
-    slot, each vitest package has its own), newest first, each as `_run_lines` prints it, then what the brief counts
+    """`show --last`: the last run of each visible slot (`cache.read_runs`), newest first, each as `_run_lines`
+    prints it, then what the brief counts
     besides their lines (`_kept_lines`). Read from the cache (`cache.read_runs`, `cache.read`), without building the
     map."""
     from .differences import display
@@ -1984,7 +1995,8 @@ def static_check(cfg, *, everything=False, base=None):
         seconds = time.perf_counter() - timing
         parts = dict(baseline=start[0], kind=start[1], ahead=start[2], option='--base')
         heading = signals.title(lines, **parts, seconds=seconds)
-        payload = signals.last_run(lines, ignored, scope=cache.REPO, run='check --static', stamp=started, baseline=start[0],
+        scope = cache.REPO if target else cache.STATIC
+        payload = signals.last_run(lines, ignored, scope=scope, run='check --static', stamp=started, baseline=start[0],
                                    kind=start[1], title=heading, seconds=seconds)
         with graph.con:
             cache.save_structure(graph.con, found.summary)

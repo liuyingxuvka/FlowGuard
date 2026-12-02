@@ -98,7 +98,7 @@ Each task then starts with `python -m flowguard new-task`, which records the sta
 - `impact`: something worth a look, such as other writers of a field the change touched, or a document that describes edited code.
 - `not compared`: FlowGuard could not check it, and says why.
 
-`python -m flowguard show "what it decides"` explains any function, field, file or agreement by name, and `python -m flowguard show --last` prints the last run in full.
+`python -m flowguard show "what it decides"` explains any function, field, file or agreement by name. `python -m flowguard show --last` prints the last runs in full, newest first. A standalone static check leaves the previous test results visible.
 
 ## Recording decisions
 

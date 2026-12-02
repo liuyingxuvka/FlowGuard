@@ -122,7 +122,7 @@ def _last(root, prefix):
 
 def _names(root):
     """The finding names of the last run's lines in `root` (`cache.read_last`)."""
-    return [line['name'] for line in cache.read_last(_config(root))['lines']]
+    return [line['name'] for line in cache.read_last(_config(root), cache.STATIC)['lines']]
 
 
 def _detail(root, line):
@@ -2212,7 +2212,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     # the run before (the npm test above), never this one as a finished check --static (5.0.1 did: PTW-V2-2, a vitest
     # run killed before its report left these lines as its last run)
     assert [line.kind for line in static_lines(observations)['lines']].count('red') == 2
-    kept = cache.read_last(_config(root))
+    kept = cache.read_last(_config(root), cache.STATIC)
     assert kept['run'] == 'check --static' and kept['stamp'] < saved['stamp'], (kept, saved)
     shown = _cli_fixture.last(root).splitlines()
     assert shown[0].startswith(f'FlowGuard {__version__} last run: check --static at ') and shown[1] == kept['title'], shown

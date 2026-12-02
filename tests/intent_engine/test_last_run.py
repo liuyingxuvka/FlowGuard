@@ -105,7 +105,7 @@ def test_the_leads_only_show_last_kept_are_gone_since_5_0(tmp_path):
                       'view.py': "def title(kind):\n    return 'My organization' if kind else ''\n"})
     code, text = _static(tmp_path)
     assert code == 0 and _cli_fixture.block(text)[1:] == [], text
-    last = cache.read_last(load_config(tmp_path))
+    last = cache.read_last(load_config(tmp_path), cache.STATIC)
     assert sorted(last) == ['baseline', 'baseline_kind', 'compared', 'ignored', 'lines', 'pytest', 'run', 'scope', 'seconds',
                             'stamp', 'title', 'version'], last
     shown = _cli_fixture.last(tmp_path).splitlines()

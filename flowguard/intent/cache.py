@@ -496,8 +496,9 @@ def structure_summary(cfg):
     return json.loads(row[0]) if row else None
 
 
-LAST = 'last_lines'        # the `repo` slot's key, as 5.0 kept its one last run; a vitest package's is `last_lines:vitest:web`
-REPO = 'repo'               # the slot of pytest, check and check --static
+LAST = 'last_lines'        # the `repo` slot's key, as 5.0 kept its one last run; other slots add a suffix
+REPO = 'repo'               # the slot of pytest and check
+STATIC = 'static'           # a standalone check --static
 LEGACY_VITEST = 'vitest'    # a 5.0 record of a vitest run, which names no package
 
 
@@ -524,11 +525,12 @@ def save_last(con, payload):
     outcome (`signals.last_run`). A vitest run also replaces the record 5.0 kept of a vitest run, which names no package,
     as the next vitest run replaced it there."""
     _write_transaction(con)
-    if payload['scope'] != REPO:
+    scope = payload['scope']
+    if scope == LEGACY_VITEST or scope.startswith('vitest:'):
         row = con.execute('SELECT v FROM meta WHERE k = ?', (LAST,)).fetchone()
         if row and _legacy_vitest(json.loads(row[0])):
             con.execute('DELETE FROM meta WHERE k = ?', (LAST,))
-    put_meta(con, _last_key(payload['scope']), json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    put_meta(con, _last_key(scope), json.dumps(payload, ensure_ascii=False, sort_keys=True))
 
 
 def stamp_start(con, scope, stamp, run, waits, plan=None):
@@ -606,8 +608,9 @@ def _package_present(cfg, scope):
 
 def read_runs(cfg):
     """Every slot's last run as `save_last` (or `stamp_start`) stored it, with its `scope`, newest first (by its stamp or
-    a later start), read without building the map: `repo` (pytest, check, check --static) and one `vitest:FOLDER` per
-    vitest package whose folder still holds its config. The one record of FlowGuard 5.0 is the `repo` slot, or for a
+    a later start), read without building the map: `repo` (pytest, check), `static` (standalone check --static) if
+    newer than the completed repo run, and one `vitest:FOLDER` per package whose folder still holds its config.
+    The one record of FlowGuard 5.0 is the `repo` slot, or for a
     vitest run, which named no package, the slot `vitest` until the next vitest run replaces it. [] when no run stored
     any."""
     path = cfg.cache / 'map.sqlite'
@@ -625,6 +628,9 @@ def read_runs(cfg):
         if scope.startswith('vitest:') and not _package_present(cfg, scope):
             continue
         runs.append(dict(payload, scope=scope))
+    repo_stamp = next((run['stamp'] for run in runs if run['scope'] == REPO), None)
+    if repo_stamp is not None:
+        runs = [run for run in runs if run['scope'] != STATIC or run['stamp'] > repo_stamp]
     return sorted(runs, key=lambda run: max(run['stamp'] or 0, run.get('started') or 0), reverse=True)
 
 
