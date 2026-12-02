@@ -79,7 +79,7 @@ def test_config_only_change_relinks_alias_and_warm_build_reuses_files(tmp_path):
         assert graph.calls()[0]['resolved']=='typescript/two/owner.ts:owner'
 
 
-def test_tsx_component_reference_and_overload_uncertainty(tmp_path):
+def test_tsx_component_reference_and_overload_implementation(tmp_path):
     with closing(project(tmp_path,{'a.tsx':'''function pick(x:string):string;
 function pick(x:number):number;
 function pick(x:unknown){return x;}
@@ -91,8 +91,47 @@ function run(){return pick(1);}
         jsx=next(row for row in calls if row.get('kind')=='jsx-element')
         assert jsx['text']=='Card' and jsx['resolved'] is None and jsx['reason']
         overloaded=next(row for row in calls if row['text']=='pick')
-        assert overloaded['resolved'] is None and overloaded['reason']
-        assert len([row for row in graph.functions().values() if row['qual'].split('@')[0]=='pick'])==3
+        assert overloaded['resolved'] == 'tsx/a.tsx:pick'
+        pick, = [row for row in graph.functions().values() if row['qual'].split('@')[0] == 'pick']
+        assert pick['line'] == 3
+
+
+def test_typescript_overloads_keep_scopes_declarations_and_handler_identity(tmp_path):
+    with closing(project(tmp_path, {'policy.ts': '''declare function ambient(x: number): number;
+declare function ambient(x: string): string;
+export default function resolve(x: number): number;
+export default function resolve(x: string): string;
+export default function resolve(x: unknown) {
+  try { return x; } catch { return null; }
+}
+function outer() {
+  function resolve(x: string): string;
+  function resolve(x: unknown) { return x; }
+}
+class Worker {
+  run(x: string): string;
+  run(x: number): number;
+  run(x: unknown) { return x; }
+  static stop(x: number): number;
+  stop(x: unknown) { return x; }
+}
+export function duplicate() { return 1; }
+export function duplicate() { return 2; }
+function values(x: string): Generator<string>;
+function* values(x: unknown) { yield x; }
+''', 'caller.ts': '''import resolve, { duplicate } from './policy';
+function report() { return resolve(1); }
+function unresolved() { return duplicate(); }
+'''})) as graph:
+        assert {node['qual']: node['line'] for node in graph.nodes(file='policy.ts') if node['kind'] in ('function', 'method')} == {
+            'ambient': 1, 'ambient@2': 2, 'resolve': 5, 'outer': 8, 'outer.resolve': 10,
+            'Worker.run': 15, 'Worker.stop': 16, 'Worker.stop@17': 17,
+            'duplicate': 19, 'duplicate@20': 20, 'values': 22,
+        }
+        keys = [row['key'] for row in graph.handlers()]
+        assert keys == ['policy.ts:resolve:any']
+        resolved = {row['text']: row['resolved'] for row in graph.calls()}
+        assert resolved == {'resolve': 'typescript/policy.ts:resolve', 'duplicate': None}
 
 
 def test_python_only_does_not_import_any_foreign_grammar(tmp_path):
@@ -151,13 +190,14 @@ def test_new_missing_dependency_then_rename_and_git_fingerprint_are_visible(tmp_
         assert any(row['new']=='typescript/owner.ts:grown' for row in graph.moved(['typescript/owner.ts:inc']))
 
 
-def test_imported_overloads_do_not_resolve_to_the_first_signature(tmp_path):
+def test_imported_overloads_resolve_to_the_body(tmp_path):
     with closing(project(tmp_path,{
         'owner.ts':'export function pick(x:string):string;\nexport function pick(x:number):number;\nexport function pick(x:unknown){return x;}\n',
         'app.ts':'import {pick} from "./owner";function run(){return pick(1);}\n',
     })) as graph:
         call=graph.calls()[0]
-        assert call['resolved'] is None and call['reason']
+        assert call['resolved'] == 'typescript/owner.ts:pick'
+        assert graph.node(call['resolved'])['line'] == 3
 
 
 def test_a_module_constant_array_of_literals_is_a_literal_assignment_and_other_arrays_stay_unknown(tmp_path):

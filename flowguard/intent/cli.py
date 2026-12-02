@@ -1058,6 +1058,9 @@ def _node_lines(graph, node, header, *, full, again, writes=None, callers=None):
     from .owners import _counted
     ident = node['id']
     lines = [f'{header} {node["file"]}:{node["line"]}', node['sig'], *([node['doc']] if node['doc'] else [])]
+    raw, = graph.con.execute('SELECT raw FROM node WHERE id = ?', (ident,)).fetchone()
+    details = store.unpack(raw) if raw else {}
+    lines.extend(f'overload: {item["sig"]}' for item in details.get('overload_of', ()))
     rows = [row for row in (graph.writes() if writes is None else writes)
             if row['node'] == ident or row['node'].startswith(ident + '.')]
     fields = sorted({f'{row["model"] or row["table"]} (fields not visible)' if row['unclear']
@@ -1092,8 +1095,7 @@ def _node_lines(graph, node, header, *, full, again, writes=None, callers=None):
         for row in graph.field_reads(node['qual']):
             if row['field'] != '*' and row['owner'] == node['module']:
                 first.setdefault(row['function'], (row['file'], row['line']))
-        raw = graph.con.execute('SELECT raw FROM node WHERE id = ?', (ident,)).fetchone()
-        getter = bool(raw and raw[0] and store.unpack(raw[0]).get('property'))
+        getter = bool(details.get('property'))
         tests = {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')} if first else set()
         readers = sorted(first, key=lambda function: (first[function][0] in tests, function))
         if readers:

@@ -10,6 +10,9 @@ FUNCTIONS = {'function_declaration', 'function_expression', 'generator_function_
              'generator_function', 'arrow_function', 'method_definition', 'function_signature', 'method_signature'}
 CLASSES = {'class_declaration', 'abstract_class_declaration', 'interface_declaration', 'enum_declaration'}
 TYPE_DECLARATIONS = ('class_declaration', 'abstract_class_declaration', 'interface_declaration', 'type_alias_declaration')
+OVERLOAD_SIGNATURE = {'function_declaration': 'function_signature', 'generator_function_declaration': 'function_signature',
+                      'method_definition': 'method_signature'}
+OVERLOAD_CONTAINERS = {'program', 'statement_block', 'class_body', 'switch_case', 'switch_default'}
 
 
 def literal(node, source):
@@ -269,7 +272,7 @@ def calls_in(source, tree, function, name, lines=None):
 
 
 def named_scope(scope):
-    """The enclosing named function for a stable key: anonymous callbacks and overload suffixes drop out."""
+    """The enclosing named function for a stable key: anonymous callbacks and disambiguating suffixes drop out."""
     parts = [part.split('@')[0] for part in scope.split('.') if part and not part.startswith('<anonymous')]
     return '.'.join(part for part in parts if part) or '<module>'
 
@@ -286,7 +289,7 @@ def extract(root, rel, data, module, is_test):
     if tree.root_node.has_error:
         out['parse_error'] = 'grammar contains ERROR/missing nodes; facts are partial syntax only'
     out['exports'], out['bindings'] = {}, []
-    used = set()
+    used, signatures, overloads = set(), set(), {}
 
     def field(node, name):
         return node.child_by_field_name(name)
@@ -405,6 +408,37 @@ def extract(root, rel, data, module, is_test):
         if name is not None:
             return text(name, source)
         return text(field(node.parent, 'name'), source) if node.parent.type == 'variable_declarator' else 'default'
+
+    def overload_key(statement, declaration):
+        name = field(declaration, 'name')
+        if name is None or name.type == 'computed_property_name':
+            return None
+        modifiers = tuple(child.type for child in declaration.children if child.type in ('static', 'get', 'set'))
+        return (text(name, source), statement.type == 'export_statement',
+                any(child.type == 'default' for child in statement.children), modifiers)
+
+    def record_overloads(children):
+        """Attach consecutive overload declarations to the next implementation in the same syntax container."""
+        pending = []
+        for statement in children:
+            if statement.type in COMMENTS:
+                continue
+            declaration = field(statement, 'declaration') if statement.type == 'export_statement' else statement
+            if declaration is not None and declaration.type in ('function_signature', 'method_signature'):
+                pending.append((statement, declaration))
+                continue
+            if pending and declaration is not None and declaration.type in OVERLOAD_SIGNATURE and field(declaration, 'body'):
+                kind = OVERLOAD_SIGNATURE[declaration.type]
+                key = overload_key(statement, declaration)
+                matched = []
+                for preceding, signature in reversed(pending):
+                    if signature.type != kind or key is None or overload_key(preceding, signature) != key:
+                        break
+                    matched.append(dict(line=signature.start_point.row + 1, sig=text(signature, source)))
+                    signatures.add(signature.id)
+                if matched:
+                    overloads[declaration.id] = list(reversed(matched))
+            pending.clear()
 
     def key_of(node):
         if node.type in ('member_expression', 'optional_member_expression'):
@@ -1321,6 +1355,8 @@ def extract(root, rel, data, module, is_test):
         return table, written
 
     def visit(node, scope='', cls='', parameters=(), shadows=frozenset()):
+        if node.id in signatures:
+            return
         if node.type in ('import_statement', 'export_statement'):
             imports(node, scope)
         if node.type in TYPE_DECLARATIONS and not scope and field(node, 'name') is not None:
@@ -1359,6 +1395,8 @@ def extract(root, rel, data, module, is_test):
                        size=node.descendant_count, raw=dict(name=name, scope=scope, declared_qual=declared_qual, parameters=arg_names,
                        shadows=sorted(own_shadows), declaration_kind=node.type, **holder_of(node), **returns),
                        column=position(node, source)['column'], end_column=position(node, source)['end_column'])
+            if node.id in overloads:
+                row['raw']['overload_of'] = overloads[node.id]
             if not scope and name.startswith('<anonymous') and (registered := registration(node)) is not None:
                 row['raw']['callback'] = registered     # a module-level callback: how its module registers it
             out['nodes'].append(row)
@@ -1508,7 +1546,10 @@ def extract(root, rel, data, module, is_test):
                 out['symbol_reads'].append(row)
                 if key:
                     out['keys'].append(('field', key, node.start_point.row + 1, scope))
-        for child in node.named_children:
+        children = node.named_children
+        if language != 'javascript' and node.type in OVERLOAD_CONTAINERS:
+            record_overloads(children)
+        for child in children:
             visit(child, scope, cls, parameters, shadows | statement_names(node, child))
 
     visit(tree.root_node,shadows=frozenset(scoped_names(tree.root_node)))

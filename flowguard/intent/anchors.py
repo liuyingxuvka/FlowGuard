@@ -938,9 +938,15 @@ def foreign_owners(text, module, file, *, is_test=False, functions=()):
     locate = _locator(lambda short: [item for item in declared if item[2].rpartition('.')[2] == short], {file: module})
 
     def following(number):
-        """The named functions declared on the three lines after line `number`: those a `same` comment there is on."""
-        return [row for row in functions if row.get('kind') in ('function', 'method')
-                and number < row['line'] <= number + 3 and not row['qual'].rpartition('.')[2].startswith('<anonymous')]
+        """Each named function whose body or overload starts on one of the next three lines, with that line."""
+        found = []
+        for row in functions:
+            if row.get('kind') not in ('function', 'method') or row['qual'].rpartition('.')[2].startswith('<anonymous'):
+                continue
+            declarations = [item['line'] for item in row['raw'].get('overload_of', ())] + [row['line']]
+            if (first := next((line for line in declarations if number < line <= number + 3), None)) is not None:
+                found.append((first, row))
+        return found
     for number, line in enumerate(lines, 1):
         found = _FOREIGN_HEAD.search(line)
         if not found:
@@ -966,7 +972,7 @@ def foreign_owners(text, module, file, *, is_test=False, functions=()):
                 problems.append(asdict(Issue('red', 'syntax', f'{file}:{number}: same {name} needs a function declared on the next line',
                                              file, number, name)))
             else:
-                target = min(following_rows, key=lambda row: row['line'])
+                _, target = min(following_rows, key=lambda entry: entry[0])
                 params = tuple(Parameter(value, '', '', 'input', True) for value in target.get('raw', {}).get('parameters', ()))
                 entries.append(asdict(Anchor('sensor', name, file, module, target['qual'], number, target['line'], params,
                                              source_role='test' if is_test else 'production', owner=reference,
