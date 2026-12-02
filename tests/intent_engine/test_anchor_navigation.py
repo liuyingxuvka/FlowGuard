@@ -223,3 +223,63 @@ def test_show_never_marks_a_look_alike_of_another_field_or_boundary_as_the_same_
         assert rows[name]['strength'] == 'look-alike' and rows[name]['how'] == 'look-alike', rows[name]
         assert rows[name]['reason'].startswith('look-alike, not run: '), rows[name]
     assert all(row['strength'] != 'strong' or row['how'] != 'look-alike' for row in rows.values()), rows
+
+
+def test_show_ignores_empty_historical_sites_but_keeps_their_signed_peers(tmp_path, capsys):
+    from tests._pure_helpers import git, write
+
+    files = {
+        'app/parts.py': 'def read_limit(node, flag):\n    if flag:\n        return 2\n    if node.version >= 3:\n        return 1\n    return 0\n',
+        'app/display.py': 'from app.parts import read_limit\n\ndef present(node):\n    return read_limit(node, True)\n',
+        'app/toggle.py': 'def enabled(flag):\n    if flag:\n        return True\n    return False\n',
+        'app/copy.py': 'def copy_limit(node):\n    return node.version >= 3\n',
+    }
+    for path, body in files.items():
+        write(tmp_path, path, body)
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'previous policy')
+    cfg = load_config(tmp_path)
+    for target in ('app/parts.py:read_limit', 'app/toggle.py:enabled'):
+        assert cli.show(cfg, target) == 0
+        capsys.readouterr()
+
+    write(tmp_path, 'app/parts.py', 'def read_limit(node, flag):\n    if flag == "on":\n        return 2\n    if node.version >= 4:\n        return 1\n    return 0\n')
+    write(tmp_path, 'app/toggle.py', 'def enabled(flag):\n    return flag\n')
+    assert cli.show(cfg, 'app/toggle.py:enabled') == 0
+    text = capsys.readouterr().out
+    assert 'copies not searched:' in text
+    assert 'stale copy?' not in text
+    assert cli.show(cfg, 'app/parts.py:read_limit') == 0
+    text = capsys.readouterr().out
+    assert 'present' in text
+    assert 'stale copy? still matches old 3' in text
+
+
+def test_show_keeps_a_caller_after_historical_method_sites_disappear(tmp_path, capsys):
+    from tests._pure_helpers import git, write
+
+    template = '''\
+class Viewer:
+    def frontend(self):
+        return self._fit()
+
+    def _fit(self):
+{body}
+'''
+    path = 'viewer.py'
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    write(tmp_path, path, template.format(body='        if self.ready:\n            return 1\n        return 2'))
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'previous viewer')
+    cfg = load_config(tmp_path)
+    assert cli.show(cfg, 'viewer.py:Viewer._fit') == 0
+    capsys.readouterr()
+    write(tmp_path, path, template.format(body='        width, height = self.bounds()\n        return width < height'))
+    assert cli.show(cfg, 'viewer.py:Viewer._fit') == 0
+    capsys.readouterr()
+    write(tmp_path, path, template.format(body='        return self.bounds()'))
+    assert cli.show(cfg, 'viewer.py:Viewer._fit') == 0
+    output = capsys.readouterr().out
+    assert 'call: Viewer.frontend' in output
+    assert 'copies not searched:' in output

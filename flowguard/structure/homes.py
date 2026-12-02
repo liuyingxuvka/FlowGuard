@@ -162,6 +162,7 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
     if groups is None:
         groups, mode = site_groups(con, fid, sites)
     else:
+        groups = [group for group in groups if group["sigs"]]
         mode = 'old sites'
     if not groups:
         return []

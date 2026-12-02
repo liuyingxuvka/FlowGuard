@@ -1721,7 +1721,7 @@ class MapHandle:
         found = {}
         for line,field,op,const,value,identity,raw in self.con.execute('SELECT line,field,op,const,value,identity,sigs FROM site_history WHERE node=? ORDER BY build DESC',(target,)):
             sigs = set(json.loads(raw))
-            if frozenset(sigs) in current_sets or current and field not in current_fields and not sigs & related:
+            if not sigs or frozenset(sigs) in current_sets or current and field not in current_fields and not sigs & related:
                 continue
             found.setdefault(frozenset(sigs),dict(node=target,line=line,field=field,text=homes.site_text(field,op,const),sigs=sigs,value=value,identity=identity))
         return list(found.values())
