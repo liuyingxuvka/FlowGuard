@@ -570,7 +570,7 @@ def _run_lines(run):
     if run['ignored']:
         lines.append(f'ignored: {run["ignored"]} (act = "ignore")')
     if run.get('compared'):
-        lines.append('compared, unchanged:')
+        lines.append('compared:' if run['run'] == 'vitest' else 'compared, unchanged:')
         lines.extend('    ' + text for text in run['compared'])
     return lines
 

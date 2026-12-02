@@ -290,7 +290,7 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
     other.write_text(other.read_text().replace('x > 3', 'x >= 3'))
     plan = _prepare(tmp_path)['plan']
     records = [dict(id='typescript/web/src/a.ts:over', args=[4], result=True)]
-    red = 'red: same LIMIT: on x=3: a.ts:over returns False, b.ts:enough returns True -> decide which copy is right, then make the other agree'
+    red = 'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true -> decide which copy is right, then make the other agree'
     entry = 'red: known.gone: site web/src/a.ts:missing names nothing in web/src/a.ts: '
     code, text = _report(tmp_path, plan, package='web', records=records)
     block = _cli_fixture.block(text)
@@ -567,7 +567,7 @@ def test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed(tmp
     assert [(point['fn'], point['changed']) for point in points] == [('over', True)], points
     code, text = _report(tmp_path, plan, records=[dict(id='typescript/src/limits.ts:over', args=[20], result=False)])
     assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'changed: over (limits.ts:4): (x=20) was False, now True; 1/1 inputs differ -> if you meant it, say so'], text
+        'changed: over (limits.ts:4): (x=20) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
 
 
 def test_a_package_below_the_repository_top_folder_plans_its_changed_function(tmp_path):
@@ -586,7 +586,7 @@ def test_a_package_below_the_repository_top_folder_plans_its_changed_function(tm
     assert [(point['rel'], point['fn'], point['changed']) for point in points] == [('src/limits.ts', 'over', True)], points
     code, text = _report(app, answer['plan'], records=[dict(id='typescript/src/limits.ts:over', args=[3], result=True)])
     assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'changed: over (limits.ts:1): (x=3) was False, now True; 1/1 inputs differ -> if you meant it, say so'], text
+        'changed: over (limits.ts:1): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
 
 
 def test_a_function_reading_an_imported_changed_constant_is_changed_in_an_unchanged_file(tmp_path):
@@ -602,7 +602,7 @@ def test_a_function_reading_an_imported_changed_constant_is_changed_in_an_unchan
     code, text = _report(tmp_path, plan, records=[dict(id='typescript/use.ts:over', args=[19], result=True),
                                                    dict(id='typescript/use.ts:same', args=[19], result=19)])
     assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'changed: over (use.ts:4): (x=19) was False, now True; 1/1 inputs differ -> if you meant it, say so'], text
+        'changed: over (use.ts:4): (x=19) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
     assert '    no flowguard comment: compared because a constant it reads changed: LIMIT' in _cli_fixture.last(tmp_path).splitlines(), \
         _cli_fixture.last(tmp_path)
 
@@ -1296,6 +1296,88 @@ def _fees_project(home, name):
     return root
 
 
+def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
+    root = vitest_home / 'nullable'
+    normalizer = """
+        // flowguard: same NORMALIZED
+        export function normalize(probe: boolean): string | null | undefined {
+          if (probe) return 'accepted';
+          return 'same';
+        }
+    """
+    _commit(root, {
+        'package.json': '{"name":"nullable","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'left/normalizer.ts': normalizer,
+        'right/normalizer.ts': normalizer,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    expected = ("red: same NORMALIZED: on probe=true: right/normalizer.ts:normalize returns null, "
+                "left/normalizer.ts:normalize returns 'accepted'")
+    for side in ('left', 'right'):
+        _write(root, {
+            'right/normalizer.ts': normalizer.replace("'accepted'", 'null'),
+            'tests/normalize.test.ts': f"""
+                import {{ expect, it }} from 'vitest';
+                import {{ normalize }} from '../{side}/normalizer';
+                it('normalizes', () => expect(normalize(true)).not.toBe(undefined));
+            """,
+        })
+        code, text = _vitest(root, vitest_home)
+        assert code == 1, text
+        assert [line.partition(' -> ')[0] for line in _block(text) if line.startswith('red: same NORMALIZED:')] == [expected], text
+        if side == 'right':
+            assert 'changed: normalize (right/normalizer.ts:2): (probe=true) was \'accepted\', now null' in text, text
+
+    _write(root, {'left/normalizer.ts': normalizer.replace("'accepted'", 'null')})
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and not any('same NORMALIZED' in line for line in _block(text)[1:]), text
+
+    _write(root, {'left/normalizer.ts': normalizer.replace("'accepted'", 'undefined')})
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and not any('same NORMALIZED' in line for line in _block(text)[1:]), text
+    assert _cli_fixture.unchecked(root)['NORMALIZED (left/normalizer.ts:2)'] == ['only JSON data results are compared']
+
+
+def test_vitest_records_current_agreement_of_new_copies_separately_from_their_history(vitest_home):
+    root = vitest_home / 'new-copies'
+    _commit(root, {
+        'package.json': '{"name":"new-copies","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    label = """
+        // flowguard: same STATUS_LABEL
+        export function label(active: boolean) { return active ? 'Active' : 'Inactive'; }
+    """
+    _write(root, {
+        'backend/label.ts': label,
+        'frontend/label.ts': label,
+        'tests/labels.test.ts': """
+            import { expect, it } from 'vitest';
+            import { label as backend } from '../backend/label';
+            import { label as frontend } from '../frontend/label';
+            it('labels both states', () => {
+              for (const active of [true, false]) {
+                expect(backend(active)).toBeTruthy();
+                expect(frontend(active)).toBeTruthy();
+              }
+            });
+        """,
+    })
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and not any('compared' in line for line in _block(text)[1:]), text
+    shown = _cli_fixture.last(root)
+    assert 'new since the baseline (its history is not compared); same STATUS_LABEL compared on 2 inputs: agree' in shown, shown
+    assert '(active=true)' in shown and '(active=false)' in shown, shown
+
+    _write(root, {'frontend/label.ts': label.replace("'Active'", "'Enabled'")})
+    code, text = _vitest(root, vitest_home)
+    assert code == 1 and any(line.startswith('red: same STATUS_LABEL: on active=true:') for line in _block(text)), text
+    shown = _cli_fixture.last(root)
+    assert 'not compared' not in shown and 'inputs: agree' not in shown, shown
+
+
 def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
     root = _fees_project(vitest_home, 'fees')
     code, text = _vitest(root, vitest_home)
@@ -1312,10 +1394,10 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
     # Samples come from real calls, the copies' numbers and their numeric neighbours (signals.copy_inputs, as
     # pytest compares), not the retired fractional grid. The copies already differed at 4 (6 and 7), the input
     # closest to the real lateFee(2, true); the new comments register them, the old code is compared (4.5).
-    assert 'before: same LATE_FEE disagreed at task start on days=4, member=True: late-fee.ts:lateFee returns 6, ' \
+    assert 'before: same LATE_FEE disagreed at task start on days=4, member=true: late-fee.ts:lateFee returns 6, ' \
            'fee-preview.ts:lateFee returns 7 -> leave it unless your task is about it' in block, block
     # the step names where the code disagrees: the preview, not the copy that follows the rule
-    rule = ('red: rule FEE_WINDOW: days=5 member=T: rule 7, code 9 at fee-preview.ts:lateFee -> change the code so '
+    rule = ('red: rule FEE_WINDOW: days=5 member=true: rule 7, code 9 at fee-preview.ts:lateFee -> change the code so '
             'fee-preview.ts:lateFee follows rule FEE_WINDOW')
     assert rule in block and 'Error: FlowGuard: 1 red, see the FlowGuard block at the end' in text, text
     shown = _cli_fixture.last(root)
@@ -1328,14 +1410,14 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
     code, text = _vitest(root, vitest_home)
     block = _block(text)
     assert code == 1, text
-    assert 'changed: lateFee (late-fee.ts:4): (days=3, member=False) was 0, now 5; 1/3 inputs differ -> if you meant it, say so' \
+    assert 'changed: lateFee (late-fee.ts:4): (days=3, member=false) was 0, now 5; 1/3 inputs differ -> if you meant it, say so' \
         in block, block
     # one line per rule: the changed copy's red first, the preview's still in its detail
-    assert ('red: rule FEE_WINDOW: days=3 member=F: rule 0, code 5 at late-fee.ts:lateFee (+1 more) -> change the code so '
+    assert ('red: rule FEE_WINDOW: days=3 member=false: rule 0, code 5 at late-fee.ts:lateFee (+1 more) -> change the code so '
             'late-fee.ts:lateFee and fee-preview.ts:lateFee follow rule FEE_WINDOW') in block, block
     # the copies agreed at 3 at the baseline and differ there now: the pair is red (its old difference at 4 is no line)
     assert [line for line in block if 'same LATE_FEE' in line] == [
-        'red: same LATE_FEE: on days=3, member=False: late-fee.ts:lateFee returns 5, fee-preview.ts:lateFee returns 0 '
+        'red: same LATE_FEE: on days=3, member=false: late-fee.ts:lateFee returns 5, fee-preview.ts:lateFee returns 0 '
         '-> decide which copy is right, then make the other agree'], block
     assert 'Error: FlowGuard: 2 red, see the FlowGuard block at the end' in text, text
     # the unchanged copy compared on every replayed class says nothing of its own
@@ -1468,7 +1550,7 @@ def test_a_disagreeing_same_name_pair_is_compared_again_in_a_run_without_a_ts_ch
     other = root / 'src/b.ts'
     other.write_text(other.read_text().replace('x > 3', 'x >= 3'))
     code, text = _vitest(root, vitest_home)
-    disagree = 'same LIMIT: on x=3: a.ts:over returns False, b.ts:enough returns True'
+    disagree = 'same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true'
     assert code == 1 and f'red: {disagree} -> decide which copy is right, then make the other agree' in _block(text), text
     _commit(root, message='copies disagree')
     assert _flowguard(root, 'new-task')[0] == 0
@@ -1477,7 +1559,7 @@ def test_a_disagreeing_same_name_pair_is_compared_again_in_a_run_without_a_ts_ch
     assert code == 0 and not [line for line in _block(text) if 'same LIMIT' in line], text
     other.write_text(other.read_text() + '// a comment\n')
     code, text = _vitest(root, vitest_home)
-    assert code == 0 and 'before: same LIMIT disagreed at task start on x=3: a.ts:over returns False, b.ts:enough returns True ' \
+    assert code == 0 and 'before: same LIMIT disagreed at task start on x=3: a.ts:over returns false, b.ts:enough returns true ' \
                          '-> leave it unless your task is about it' in _block(text), text
     other.write_text(other.read_text().replace('// a comment\n', '').replace('x >= 3', 'x > 3'))
     _write(root, {'.flowguard/known.toml': '''
@@ -1518,7 +1600,7 @@ def test_type_guard_copies_are_compared_and_a_pair_this_change_broke_is_red(vite
     first.write_text(first.read_text(encoding='utf-8').replace('age >= 18', 'age > 18'), encoding='utf-8', newline='\n')
     code, text = _vitest(root, vitest_home)
     block = _block(text)
-    assert code == 1 and 'red: same IS_ADULT: on age=18: a.ts:isAdult returns False, b.ts:adult returns True ' \
+    assert code == 1 and 'red: same IS_ADULT: on age=18: a.ts:isAdult returns false, b.ts:adult returns true ' \
                          '-> decide which copy is right, then make the other agree' in block, text
     assert not [line for line in block if line.startswith('not compared')], block
     from flowguard.intent.vitest import sealed_source
@@ -1575,7 +1657,7 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
     assert code == 0 and 'directory unavailable' not in text.split('Test Files')[-1], text
     # the trailing optional parameter keeps over(3) compared, and a kept signature with new output stays changed
     assert _block(text)[1:] == [
-        'changed: over (labels.ts:9): (x=3) was False, now True; 1/1 inputs differ -> if you meant it, say so',
+        'changed: over (labels.ts:9): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so',
         'changed: ratio (labels.ts:11): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so',
         'not compared: 2 functions: businessPersonLabel (labels.ts:1) and createBusinessDraft (labels.ts:5) (parameters '
         'differ from the baseline) -> not a failure'], text
@@ -1589,7 +1671,7 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
 def test_same_name_copies_whose_parameters_differ_where_an_input_fills_them_are_named_as_such(vitest_home):
     # Planning Tool (PTWF-4a): `same` on a check of one project and a projection of a list of projects. Positionally
     # the list function got the project: `visibleProjects returns raises TypeError: projects.filter is not a function
-    # -> decide which copy is right`, and the not compared line named PROJECT_SCOPE twice instead of the functions.
+    # -> decide which copy is right`.
     root = vitest_home / 'scoped'
     _commit(root, {'package.json': '{"name":"scoped","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
                    'src/other.ts': 'export function one(x: number): number { return x + 1; }\n'})
@@ -1636,13 +1718,10 @@ def test_same_name_copies_whose_parameters_differ_where_an_input_fills_them_are_
            'then correct the code or the marks' in _cli_fixture.last(root).splitlines(), _cli_fixture.last(root)
     # copies of the same parameter names that disagree keep the words of what each returned
     assert [line for line in block if 'same LATE:' in line] == [
-        'red: same LATE: on days=3: late.ts:late returns False, late.ts:overdueLate returns True -> decide which copy is right, '
+        'red: same LATE: on days=3: late.ts:late returns false, late.ts:overdueLate returns true -> decide which copy is right, '
         'then make the other agree'], block
-    assert [line for line in block if line.startswith('not compared: ')] == [
-        'not compared: 4 functions (baseline: function absent at baseline) -> not a failure'], block
-    assert {key: value for key, value in _cli_fixture.unchecked(root).items() if 'scope.ts' in key} == {
-        'PROJECT_SCOPE (src/scope.ts:2)': ['baseline: function absent at baseline'],
-        'PROJECT_SCOPE (src/scope.ts:7)': ['baseline: function absent at baseline']}, _cli_fixture.last(root)
+    assert not [line for line in block if line.startswith('not compared: ')], block
+    assert not _cli_fixture.unchecked(root), _cli_fixture.last(root)
 
 
 PT_SCOPE = """
@@ -1862,7 +1941,7 @@ def test_a_run_with_nothing_to_observe_still_prints_the_map_checks_and_a_run_wit
     (copies / 'flowguard.static.test.mjs').unlink()         # copies alone: the baseline turns the plugin on
     _commit(copies, message='wired')
     cache._record_baseline(load_config(copies), 'b' * 40)
-    red = 'red: same LIMIT: on x=3: a.ts:over returns False, b.ts:enough returns True -> decide which copy is right, then make the other agree'
+    red = 'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true -> decide which copy is right, then make the other agree'
     code, text = _vitest(copies, vitest_home)
     block = _block(text)
     assert code == 1 and block[1:] == [red], text
@@ -1932,7 +2011,7 @@ def test_a_run_that_filters_out_the_session_test_fails_with_its_red_in_the_block
     _commit(root, message='wired')
     other = root / 'src/b.ts'
     other.write_text(other.read_text().replace('x > 3', 'x >= 3'))
-    red = 'red: same LIMIT: on x=3: a.ts:over returns False, b.ts:enough returns True -> decide which copy is right, then make the other agree'
+    red = 'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true -> decide which copy is right, then make the other agree'
     for arguments in (['tests/app.test.ts'], ['-t', 'real'], ['--project', 'app']):
         code, text = _vitest(root, vitest_home, *arguments, '--reporter=default', '--reporter=json', '--outputFile.json=results.json')
         assert code == 1 and red in _block(text), (arguments, text)
@@ -2180,7 +2259,7 @@ def test_the_observations_folder_reaches_every_worker_and_its_map_checks_join_th
     code, text = _vitest(root, vitest_home, f'--pool={pool}')
     assert code == 1 and re.search(r'Tests +1 failed \| 2 passed \(3\)', text), text      # only the session test fails
     assert _block(text)[1:] == [
-        'red: same LIMIT: on x=3: a.ts:over returns False, b.ts:enough returns True -> decide which copy is right, then make the other agree',
+        'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true -> decide which copy is right, then make the other agree',
         'red: together Order.total: orders.ts:save writes Order.total without Order.tax -> also write Order.tax in save'], text
     assert 'Error: FlowGuard: 1 red, see the FlowGuard block at the end' in text, text
 
@@ -2483,7 +2562,7 @@ def test_each_package_keeps_its_last_run_and_a_run_killed_before_it_reports_says
     _commit(root, message='flowguard init')
     other = root / 'web/src/b.ts'
     other.write_text(other.read_text(encoding='utf-8').replace('x > 3', 'x >= 3'), encoding='utf-8', newline='\n')
-    red = ('red: same WEB_LIMIT: on x=3: web/src/a.ts:over returns False, web/src/b.ts:enough returns True -> decide which copy '
+    red = ('red: same WEB_LIMIT: on x=3: web/src/a.ts:over returns false, web/src/b.ts:enough returns true -> decide which copy '
            'is right, then make the other agree')
     code, text = _vitest(root / 'web', vitest_home)
     assert code == 1 and _block(text)[1:] == [red], text
@@ -2884,7 +2963,7 @@ def test_an_old_copy_difference_on_one_input_does_not_colour_a_new_one_on_anothe
     [copies] = _copies(result)
     assert len(copies.parts) == 2 and copies.parts[0][2].startswith('on days=4: ') and 'days=91' not in copies.parts[0][2], copies
     assert 'days=91' in copies.parts[1][2] and not re.search(r'days=[4-7]:', copies.parts[1][2]), copies
-    assert _said(lines, 'same:LIMIT') == [('red', 'same LIMIT: on days=4: src/a.ts:f returns True, src/b.ts:g returns False')], lines
+    assert _said(lines, 'same:LIMIT') == [('red', 'same LIMIT: on days=4: src/a.ts:f returns true, src/b.ts:g returns false')], lines
 
 
 def test_a_copy_whose_baseline_cannot_be_sealed_does_not_hide_a_new_break_between_the_others(tmp_path):
@@ -2920,13 +2999,13 @@ def test_an_old_copy_difference_does_not_hide_a_newly_broken_pair(tmp_path, refe
     result, lines = _judged(tmp_path, [dict(id='typescript/src/chart.ts:chart', args=[4], result=False)])
     [red], [before] = ([(line.text, line.step) for line in lines if line.name == 'same:LIMIT' and line.kind == kind] for kind in ('red', 'before'))
     if reference:
-        assert red == ('same LIMIT: on days=4: the reference src/chart.ts:chart and src/report.ts:report return False, '
-                       'src/calendar.ts:calendar returns True', 'make src/calendar.ts:calendar agree with the reference'), red
+        assert red == ('same LIMIT: on days=4: the reference src/chart.ts:chart and src/report.ts:report return false, '
+                       'src/calendar.ts:calendar returns true', 'make src/calendar.ts:calendar agree with the reference'), red
         assert before == ('same LIMIT disagreed at task start on days=3: the reference src/chart.ts:chart and src/calendar.ts:calendar '
-                          'return True, src/report.ts:report returns False', 'leave it unless your task is about it'), before
+                          'return true, src/report.ts:report returns false', 'leave it unless your task is about it'), before
     else:
-        assert 'on days=4: ' in red[0] and 'src/calendar.ts:calendar returns True' in red[0] and 'reference' not in red[0], red
-        assert 'on days=3: ' in before[0] and 'src/report.ts:report returns False' in before[0] and 'reference' not in before[0], before
+        assert 'on days=4: ' in red[0] and 'src/calendar.ts:calendar returns true' in red[0] and 'reference' not in red[0], red
+        assert 'on days=3: ' in before[0] and 'src/report.ts:report returns false' in before[0] and 'reference' not in before[0], before
     assert 'distinct' not in red[1] and 'except' not in red[1], red
 
 
@@ -2962,8 +3041,8 @@ def test_a_moved_copy_is_compared_with_its_version_at_the_old_path(tmp_path):
     assert moved['rel'] == 'src/moved.ts' and not moved['old_skip'] and not moved['changed'], moved
     result, lines = _judged(tmp_path, [dict(id='typescript/src/a.ts:f', args=[0], result=True)])
     # the move touches the copy's file: the old difference is before
-    assert _said(lines, 'same:LIMIT') == [('before', 'same LIMIT disagreed at task start on days=91: src/a.ts:f returns False, '
-                                                     'src/moved.ts:g returns True')], lines
+    assert _said(lines, 'same:LIMIT') == [('before', 'same LIMIT disagreed at task start on days=91: src/a.ts:f returns false, '
+                                                     'src/moved.ts:g returns true')], lines
 
 
 def test_a_known_entry_naming_same_name_copies_speaks_for_their_old_difference_and_never_for_a_new_one(tmp_path):
@@ -2995,7 +3074,7 @@ def test_a_known_entry_naming_same_name_copies_speaks_for_their_old_difference_a
     path.write_text(path.read_text().replace('<= 3', '<= 4'))
     result, lines = _judged(tmp_path, records)
     [red] = [line for line in lines if line.kind != 'not compared']
-    assert (red.kind, red.name, red.text) == ('red', 'same:LIMIT', 'same LIMIT: on days=4: src/a.ts:f returns True, src/b.ts:g returns False'), lines
+    assert (red.kind, red.name, red.text) == ('red', 'same:LIMIT', 'same LIMIT: on days=4: src/a.ts:f returns true, src/b.ts:g returns false'), lines
     assert red.detail == ('known.limit names this finding; this change added it, so it stays red',), red
     _write(tmp_path, {'.flowguard/known.toml': known + '''
         [known.gone]
@@ -3045,7 +3124,7 @@ def test_recorded_inputs_alone_over_the_cap_still_leave_every_constant_a_place_i
     result, lines = _judged(tmp_path, records)
     reds = [line for line in lines if line.kind == 'red']
     assert [(line.kind, line.text) for line in reds] == [
-        ('red', 'same LIMIT: on days=7: src/g.ts:g, src/h.ts:h and src/k.ts:k return False, 1 other copy returns True')], lines
+        ('red', 'same LIMIT: on days=7: src/g.ts:g, src/h.ts:h and src/k.ts:k return false, 1 other copy returns true')], lines
     assert reds[0].detail == ('copies: src/f.ts:f, src/g.ts:g, src/h.ts:h, src/k.ts:k',), reds      # a line names three copies
     assert not [line for line in lines if line.kind == 'before'], lines
     assert _reasons(lines)['LIMIT'] == ('compared on 64 inputs; 2 recorded inputs left out',), lines

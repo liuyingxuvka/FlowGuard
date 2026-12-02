@@ -1276,7 +1276,12 @@ def _plain(encoded):
 
 def _shown(encoded):
     from .signals import value_text
-    return value_text(_plain(encoded))
+    return value_text(_plain(encoded), ecma=True)
+
+
+def _rule_shown(item):
+    from .cells import show_value
+    return _shown(item) if item is None or type(item) is bool else show_value(item)
 
 
 def judge(cfg, data, records, package=None, named=frozenset()):
@@ -1334,7 +1339,11 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                                                                or ident in edited)
             if old:
                 continue
-            if point['skip'] and (copy_only or _inside(cfg, point['rel'], package)):
+            replay_reasons = [reason for reason in reasons if not reason.startswith('baseline: ')]
+            if copy_only and replay_reasons:
+                # This copy had no real call but replay of another copy's input could not run here.
+                skipped(subject, replay_reasons, function=ident, places=(where,))
+            elif point['skip'] and _inside(cfg, point['rel'], package):
                 skipped(subject, [point['skip']], function=ident, places=(where,))
             elif point['anchored'] and not copy_only and _inside(cfg, point['rel'], package):
                 skipped(subject, ['not reached by any test'], function=ident, places=(where,))
@@ -1355,7 +1364,7 @@ def judge(cfg, data, records, package=None, named=frozenset()):
         if changes:
             lines.append(signals.changed_line(point['fn'], ident, point['rel'], point['target_line'],
                                               [({name: _plain(item) for name, item in row['in']}, _plain(row['old']), _plain(row['now']))
-                                               for row in changes], len(compared), why=point['why']))
+                                               for row in changes], len(compared), why=point['why'], ecma=True))
         elif reasons or {row['label'] for row in compared} != {row['label'] for row in actual_rows}:
             # a replayed case class none of whose inputs could be compared is no evidence that it did not change
             skipped(subject, reasons or ['a case class could not be compared at the baseline'], function=ident, places=(where,))
@@ -1364,7 +1373,8 @@ def judge(cfg, data, records, package=None, named=frozenset()):
     for name, left in cuts.items():
         if cut := signals.copy_cut(name, LIMIT, left):
             skipped(name, [cut.removeprefix(name + ': ')])
-    handled, agreed = set(), set()
+    handled, agreed, compared_new = set(), set(), set()
+    comparisons = []
     missing = lambda answer: isinstance(answer, dict) and '$missing' in answer
     threw = lambda answer: isinstance(answer, dict) and '$threw' in answer
     for ident, point in sorted(points.items(), key=lambda pair: not bool(calls.get(pair[0]))):
@@ -1375,7 +1385,7 @@ def judge(cfg, data, records, package=None, named=frozenset()):
         places = {target: f'{points[target]["rel"]}:{points[target]["fn"]}' for target in group}     # the 4.3 places
         reference = next((places[target] for target in group if points[target].get('owner')), None)
         samples = [row for row in rows.get(ident, ()) if row['same']]
-        current_rows, whole = [], False
+        current_rows, compared_inputs = [], []
         # JS/TS passes arguments by position: copies whose parameter names differ at a position an input fills
         # (a check of one project beside a projection of projects) are given it as different inputs; a TS/JS comment
         # declares no other names (`same NAME` alone)
@@ -1389,16 +1399,16 @@ def judge(cfg, data, records, package=None, named=frozenset()):
             old = [(target, answer) for target, answer in [(ident, row['old']), *row['old_copies'].items()]
                    if points[target]['old_skip'] not in (ABSENT, NO_BASELINE)]
             answers = [(places[ident], row['now'])]
-            for copy in point['copies']:
-                theirs = row['copies'].get(copy['id'])
-                if theirs is not None and not missing(theirs):
-                    answers.append((places[copy['id']], theirs))
+            answers.extend((places[target], answer) for target, answer in row['copies'].items() if not missing(answer))
+            # Put null first in a disagreement involving it, whichever copy supplied the input.
+            answers.sort(key=lambda result: result[1] is not None)
             if len(answers) < 2:
                 continue
             if all(threw(answer) for _, answer in answers) and all(_same(answer, answers[0][1]) for _, answer in answers):
                 skipped(point['name'], ['all copies raised the same exception'])
                 continue
-            whole = whole or len(answers) == len(group)
+            if len(answers) == len(group):
+                compared_inputs.append(inputs)
             current_rows.append((inputs, answers, {places[target]: (answer, threw(answer)) for target, answer in old if not missing(answer)},
                                  {places[target] for target, answer in old if missing(answer)}))
         fresh, old, unknown = signals.copy_partition(current_rows, _same, _shown, owner=reference, total=len(group),
@@ -1422,8 +1432,19 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                                                files={points[target]['rel'] for target in group}))
         if unknown:
             skipped(point['name'], [f'the baseline of a copy could not run; now on {where}: {text}' for where, text, _, _ in unknown])
-        if whole and not (fresh or old or unknown or differ):
-            agreed.add(point['name'])
+        if not compared_inputs:
+            continue
+        new = all(points[target]['old_skip'] == ABSENT for target in group)
+        if new:
+            compared_new.update(group)
+        if fresh or old or unknown or differ:
+            continue
+        agreed.add(point['name'])
+        if new:
+            count = len(compared_inputs)
+            comparisons.append(f'new since the baseline (its history is not compared); '
+                               f'same {point["name"]} compared on {count} input{"s" if count != 1 else ""}: agree')
+            comparisons.extend(f'    ({inputs})' for inputs in compared_inputs)
     # rules on the observed calls and replayed classes, as the pytest side checks a reading
     model = load(cfg)
     engine = Engine(model)
@@ -1477,7 +1498,8 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                     break
                 if expected is CONFLICT or expected is None or outcome_eq(expected, actual):
                     continue
-                whats.append(f'{C.show_cell(cell)} -> rule {C.show_value(expected)}, code {C.show_value(actual)} at {site}')
+                fields = ' '.join(f'{name}={_rule_shown(item)}' for name, item in sorted(cell.items()))
+                whats.append(f'{fields} -> rule {_rule_shown(expected)}, code {_rule_shown(actual)} at {site}')
                 at.append(site)
                 break
         if whats:
@@ -1489,8 +1511,11 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                                           places=tuple(dict.fromkeys((declared, *at, *sites))), files=(model.file_of[rule.id],),
                                           detail=[*steps, f'{rule.id} source: {source_text(source, cfg, engine.archive)}']))
     issues += [_issue(fields) for fields in data['inputs']]
+    for (_, function), entry in unchecked.items():
+        if function in compared_new:
+            entry['reasons'] = [reason for reason in entry['reasons'] if reason != 'baseline: ' + ABSENT]
     lines += [signals.not_compared(subject, entry['reasons'], function=function, places=entry['places'])
-              for (subject, function), entry in unchecked.items()]
+              for (subject, function), entry in unchecked.items() if entry['reasons']]
     # What the change touches: the files it changed (read now: an intent file's or a document's change does not
     # change the plan), the TS/JS declarations whose code it added, changed or removed (not a change of what a function
     # reads alone, which changes its sealed text), and the members of same-name copies one of whose files it changed
@@ -1507,7 +1532,7 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                 baseline_ahead=start[2] if start[:2] == (data['baseline'], 'task') else None,
                 delivery=signals.delivery(issues, lines, touched_functions=touched, touched_files=touched_files,
                                           ran={f'same:{name}' for name in agreed}),
-                known=[_known(fields) for fields in data['known']], agreed=agreed)
+                known=[_known(fields) for fields in data['known']], agreed=agreed, comparisons=comparisons)
 
 
 def delivered(result):
@@ -1598,7 +1623,7 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     if data is None:
         rel = cfg.rel(Path(plan_path))
         _, label, kind = _baseline(cfg)
-        result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), delivery=signals.delivery(
+        result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), comparisons=[], delivery=signals.delivery(
             lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
     else:
         result = judge(cfg, data, [record for record in records if 'id' in record], package, named)
@@ -1629,7 +1654,7 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     cache.keep_last(cfg, signals.last_run(lines, ignored + (static['ignored'] if static else 0),
                                           scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
                                           baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
-                                          seconds=seconds))
+                                          seconds=seconds, compared=result['comparisons']))
     status = 1 if red else 0
     if in_test:
         (Path(observations) / SESSION).write_text(json.dumps(dict(text=text, status=status, red=mine), ensure_ascii=False),

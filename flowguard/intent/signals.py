@@ -901,7 +901,7 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
 KEYS = 3                    # keys a changed line names of a dict result that changed; more are counted
 
 
-def changed_line(name, target, file, line, changes, compared, *, cause=None, why=''):
+def changed_line(name, target, file, line, changes, compared, *, cause=None, why='', ecma=False):
     """The `changed` line of a function whose sealed run answers its recorded inputs differently than at the baseline
     (`changed: {function} ({file}:{line}): ...`, `name` the function's own name, also of a `same NAME` copy):
     `changes` [(inputs, old, new)], the first of the smallest inputs shown, `compared` the number of inputs compared.
@@ -919,11 +919,11 @@ def changed_line(name, target, file, line, changes, compared, *, cause=None, why
         least = C.smallest([row['inputs'] for row in rows], points)
         first = next((row for row in rows if row['inputs'] == least), first)
     def said(row):
-        inputs = ', '.join(f'{key}={value_text(value)}' for key, value in row['inputs'].items())
+        inputs = ', '.join(f'{key}={value_text(value, ecma=ecma)}' for key, value in row['inputs'].items())
         return f'({inputs}) {row["keys"] or row["whole"]}'
     for row in rows:
-        row.update(keys=_keys_said(row['before'], row['after']),
-                   whole=f'was {value_text(row["before"])}, now {value_text(row["after"])}')
+        row.update(keys=_keys_said(row['before'], row['after'], ecma=ecma),
+                   whole=f'was {value_text(row["before"], ecma=ecma)}, now {value_text(row["after"], ecma=ecma)}')
     place = f'{file}:{line}' if line else file
     detail = [f'in full: {first["whole"]}'] if first['keys'] else []
     detail += [said(row) + (f'; in full: {row["whole"]}' if row['keys'] else '') for row in rows if row is not first]
@@ -938,18 +938,19 @@ def changed_line(name, target, file, line, changes, compared, *, cause=None, why
                 CHANGED_STEP, (place,), tuple(_one_line(text) for text in detail))
 
 
-def value_text(value):
-    """A recorded JSON value as Python spells it: 'text', True, None, 3; a raised exception as `raises ...`. A ` -> `
-    inside it is written ` -\\u003e ` (the same value in Python and JSON), as ` -> ` is where a line puts its step."""
+def value_text(value, *, ecma=False):
+    """A recorded JSON value in the point's language, or a raised exception as `raises ...`. A ` -> ` inside it
+    is written ` -\\u003e ` (the same value in Python and JSON), as ` -> ` is where a line puts its step."""
     if type(value) is dict and set(value) == {'raises'}:
         return f'raises {value["raises"]}'.replace(' -> ', ' -\\u003e ')
-    return _spelled(value)
+    return _spelled(value, ecma=ecma)
 
 
-def _spelled(value):
+def _spelled(value, *, ecma=False):
     """A JSON value as `value_text` spells it, a dict of the one key `raises` as data too (only a result is raised)."""
     import json
-    text = json.dumps(value, ensure_ascii=False, sort_keys=True) if type(value) in (dict, list) else repr(value)
+    as_json = type(value) in (dict, list) or (ecma and (value is None or type(value) is bool))
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True) if as_json else repr(value)
     return text.replace(' -> ', ' -\\u003e ')
 
 
@@ -993,7 +994,7 @@ def _differences(before, after, path=''):
     return added, removed, changed, equal
 
 
-def _keys_said(before, after):
+def _keys_said(before, after, *, ecma=False):
     """What changed between a dict result and its baseline (or a list of dicts as long), key by key (`_differences`):
     `now adds demandPeriodConvention='legacy-half-open', removes legacy, changes reportVersion from 1 to 2 (3 other
     keys equal)`, at most KEYS keys named and the others counted (`(2 more keys differ, 3 other keys equal)`); '' for
@@ -1003,8 +1004,10 @@ def _keys_said(before, after):
     if raised or not _keyed(before, after):
         return ''
     added, removed, changed, equal = _differences(before, after)
-    named = [*(('adds', f'{where}={_spelled(new)}') for where, new in added), *(('removes', where) for where in removed),
-             *(('changes', f'{where} from {_spelled(old)} to {_spelled(new)}') for where, old, new in changed)]
+    named = [*(('adds', f'{where}={_spelled(new, ecma=ecma)}') for where, new in added),
+             *(('removes', where) for where in removed),
+             *(('changes', f'{where} from {_spelled(old, ecma=ecma)} to {_spelled(new, ecma=ecma)}')
+               for where, old, new in changed)]
     if not named:
         return ''
     verbs = {}
