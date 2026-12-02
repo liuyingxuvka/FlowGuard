@@ -153,7 +153,7 @@ def _source(fn):
     """inspect.getsource(fn), the steps of inspect.getsourcelines for a function: findsource, then getblock. Every
     test's call hooks tokenize the same few functions, so a block is reused while the lines its tokenizer took are
     the same, and the file still ends there if it took them all; any other text is tokenized again. The tokenizer
-    reports no warnings; the parse after it, which does (an invalid escape, say), still runs on every call.
+    reports no warnings; each actual compilation still parses the source and reports its warnings.
     Anything but a plain function without __wrapped__ (which getsource would unwrap to itself) is getsource's alone,
     so an object that only claims to be a function is read exactly as getsource reads it, and so is every function
     while a test has replaced one of the inspect functions this path stands for or skips."""
@@ -551,17 +551,7 @@ def orderable(v) -> bool:
     return isinstance(v, (int, float, Decimal, date, timedelta)) and not isinstance(v, bool)
 
 
-@contextmanager
-def intercepted(fn, callback, *, keep=None):
-    """One mechanical call hook on the same function object, including imported aliases.
-
-    The original code runs in a clone with the same globals/defaults.  The hook
-    sees its final return/exception after all of its finally blocks, not a
-    rewritten early return.  No frame-local writes or business projection.
-    """
-    fn = unwrap(fn)
-    if not isinstance(fn, types.FunctionType):
-        raise NotMutable('calibration target is not a Python function')
+def _interception(fn):
     if fn.__code__.co_freevars:
         raise NotMutable('calibration closure is unsupported')
     # Such a call returns a coroutine or a generator, not its result: say which the function is.
@@ -572,12 +562,57 @@ def intercepted(fn, callback, *, keep=None):
     signature = inspect.signature(fn, follow_wrapped=False)
     if any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in signature.parameters.values()):
         raise NotMutable('calibration variadic signature is unsupported')
-    original = types.FunctionType(fn.__code__, fn.__globals__, fn.__name__, fn.__defaults__)
-    original.__kwdefaults__ = fn.__kwdefaults__
-    original.__annotations__ = fn.__annotations__
-    key = '__flowguard_calibration_' + str(id(callback))
+    original = types.FunctionType(fn.__code__, fn.__globals__, fn.__name__)
+    key = '__flowguard_calibration_' + str(id(original))
     while key in fn.__globals__ or key in signature.parameters:
         key += '_'
+    def body(fdef):
+        args = [ast.Name(p.name, ast.Load()) for p in signature.parameters.values()
+                if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        keywords = [ast.keyword(p.name, ast.Name(p.name, ast.Load()))
+                    for p in signature.parameters.values() if p.kind == p.KEYWORD_ONLY]
+        fdef.body = [ast.Return(ast.Call(ast.Name(key, ast.Load()), args, keywords))]
+    return original, signature, key, _recompile(fn, ast.NodeTransformer(), lambda: True, body)
+
+
+@contextmanager
+def intercepted(fn, callback, *, keep=None, prepared=None):
+    """One mechanical call hook on the same function object, including imported aliases.
+
+    The original code runs in a clone with the same globals/defaults. The hook
+    sees its final return or exception after all of its finally blocks. A
+    session may reuse the compiled transport while its imported source holds.
+    """
+    fn = unwrap(fn)
+    if not isinstance(fn, types.FunctionType):
+        raise NotMutable('calibration target is not a Python function')
+    fingerprint = None
+    if prepared is not None:
+        _imported(fn)  # Every test still checks the file against the bytes read at import.
+        fingerprint = imports.imported_hash(fn.__code__.co_filename, name=fn.__module__)
+    if fingerprint is None:
+        original, signature, key, code = _interception(fn)
+    else:
+        cache_key = fn, id(fn.__code__), fingerprint
+        if cache_key not in prepared:
+            original, signature, key, code = _interception(fn)
+            # The native call has already supplied every parameter, including its current defaults.
+            shape = inspect.Signature(inspect.Parameter(p.name, p.kind) for p in signature.parameters.values())
+            prepared[cache_key] = original, shape, key, code
+        original, signature, key, code = prepared[cache_key]
+    original.__defaults__ = fn.__defaults__
+    original.__kwdefaults__ = fn.__kwdefaults__
+    original.__annotations__ = fn.__annotations__
+    absent = object()
+    previous = fn.__globals__.get(key, absent)
+
+    def restore_binding():
+        if fn.__globals__.get(key) is invoke:
+            if previous is absent:
+                fn.__globals__.pop(key)
+            else:
+                fn.__globals__[key] = previous
+
     def invoke(*args, **kwargs):
         try:
             return callback(original, signature.bind(*args, **kwargs))
@@ -587,19 +622,12 @@ def intercepted(fn, callback, *, keep=None):
                     # A nested hook can call this shim as its original. It
                     # must remain callable until the outer scope closes.
                     if fn.__code__ is code:
-                        previous = original.__code__
-                        fn.__code__ = previous
+                        prior_code = original.__code__
+                        fn.__code__ = prior_code
                         for scope in _INSTALLED[fn][1]:
                             if scope.previous is code:
-                                scope.previous = previous
-                        fn.__globals__.pop(key, None)
-    def body(fdef):
-        args = [ast.Name(p.name, ast.Load()) for p in signature.parameters.values()
-                if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
-        keywords = [ast.keyword(p.name, ast.Name(p.name, ast.Load()))
-                    for p in signature.parameters.values() if p.kind == p.KEYWORD_ONLY]
-        fdef.body = [ast.Return(ast.Call(ast.Name(key, ast.Load()), args, keywords))]
-    code = _recompile(fn, ast.NodeTransformer(), lambda: True, body)
+                                scope.previous = prior_code
+                        restore_binding()
     original.__flowguard_transport__ = (code, invoke.__code__)
     mechanical = (*original.__flowguard_transport__, getattr(callback, '__code__', None),
                   *getattr(callback, '__flowguard_transport__', ()))
@@ -608,4 +636,9 @@ def intercepted(fn, callback, *, keep=None):
         with transport(mechanical), installed(fn, code):
             yield original
     finally:
-        fn.__globals__.pop(key, None)
+        restore_binding()
+        if fingerprint is not None:
+            # Reusable code and parameter shape outlive this hook. Its live metadata belongs to this scope.
+            original.__defaults__ = None
+            original.__kwdefaults__ = None
+            original.__annotations__ = {}

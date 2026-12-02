@@ -43,6 +43,7 @@ def test_pytest_measures_baseline_and_current_work_without_more_block_lines(tmp_
                 return rate + BONUS
 
             class Meter:
+                # flowguard: same METER_ADJUST
                 def adjust(self, rate):
                     return rate + BONUS
         ''',

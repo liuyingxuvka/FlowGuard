@@ -690,8 +690,19 @@ def _scope(tree, imports=None, *, imported=False):
     return env, functions, blocked, spaces, literals
 
 
-def _closed(source, qual, imports=None):
-    env, functions, blocked, spaces, _ = _scope(ast.parse(source), imports)
+def _closed(source, qual, imports=None, *, prepared=None):
+    if prepared is None:
+        env, functions, blocked, spaces, _ = _scope(ast.parse(source), imports)
+    else:
+        template, functions, blocked, namespaces, _ = prepared()
+        # A replay can change a literal in place or resolve a lazy binding.
+        # Each run gets fresh globals and keeps aliases between their values.
+        memo = {id(_BUILTINS): _BUILTINS}
+        mutable = (dict, list, set, tuple, types.SimpleNamespace)
+        env = _Globals((name, copy.deepcopy(value, memo) if type(value) in mutable else value)
+                       for name, value in template.items())
+        blocked = set(blocked)
+        spaces = {id(space): space for prior in namespaces.values() for space in (memo.get(id(prior), prior),)}
     if qual in blocked:
         raise Refused('uses unavailable binding ' + qual)
     if '.' in qual or qual not in functions:
@@ -779,12 +790,15 @@ def _module_at(path, file, module):
     return '.'.join(old[len(root):]) if old[:len(root)] == root and len(old) > len(root) else ''
 
 
-def sealed(source, qual, args, kwargs, imports=None):
+def sealed(source, qual, args, kwargs, imports=None, *, prepared=None):
     """Evaluate one source-only function in fresh globals and strict JSON values. `imports` finds the source
     of a project module the function's file imports constants from (`Runtime.imports`)."""
     token = _PRIVATE.set(True)
     try:
-        fn = _closed(source, qual, imports)
+        if prepared is None:
+            fn = _closed(source, qual, imports)
+        else:
+            fn = _closed(source, qual, imports, prepared=prepared)
         values = json.loads(_json({'args': list(args), 'kwargs': kwargs}))
         value = _value(fn, types.SimpleNamespace(args=values['args'], kwargs=values['kwargs']))
         if isinstance(value, cells.Raised):
@@ -1423,6 +1437,7 @@ class Runtime:
         self.readings, self.issues, self.events = [], [], []
         self.patches, self.constants, self.unavailable, self.current_constants = {}, {}, {}, {}
         self._sources, self._trees, self._imported, self._projects = {}, {}, {}, {}
+        self._interceptions, self._scopes = {}, {}
         self._blobs = {}            # baseline bytes `read_ahead` read for `_source`, which decodes them on first use
         self._texts, self._exported, self._loaded = {}, {}, {}     # project modules the sealed environment reads
         self._renames = None        # {path now: path at the baseline} of the files this change moved (`baseline_place`)
@@ -1562,6 +1577,19 @@ class Runtime:
     def full(self, function):
         """Twenty distinct encoded inputs of the function are recorded: its hook comes off."""
         return len(self._seen.get(sites.unwrap(function), ())) >= 20
+
+    def _prepared_scope(self, file, module, source, historical):
+        # Python hashes the source text once and still checks equality on a
+        # cache hit, so differing source with a colliding hash cannot be reused.
+        key = file, module, historical, source
+        if key not in self._scopes:
+            self._scopes[key] = _scope(self._parsed(source), self.imports(file, module, historical))
+        return self._scopes[key]
+
+    def evaluate_sealed(self, file, module, source, qual, args, kwargs, *, historical=False):
+        """Evaluate the function in a fresh copy of the cached source scope."""
+        return sealed(source, qual, args, kwargs,
+                      prepared=lambda: self._prepared_scope(file, module, source, historical))
 
     def safety(self, function, arguments=None, seen=None, *, historical=False, node=None, reads=None):
         """Compatibility qualification for explicit callers; ordinary hooks never use it."""
@@ -1706,7 +1734,8 @@ class Runtime:
                                 private=private, fields=fields, line=line, recorded=recorded, named=named,
                                 retain_actual=retain_actual)
         callback.__flowguard_transport__ = (type(self).observe.__code__,)
-        with sites.intercepted(function, callback, keep=lambda: private or named or not self.full(function)) as original:
+        with sites.intercepted(function, callback, keep=lambda: private or named or not self.full(function),
+                               prepared=self._interceptions) as original:
             yield original
 
     @staticmethod

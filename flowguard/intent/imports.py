@@ -41,10 +41,14 @@ def changed_since_import(name, filename):
     return not path.is_file() or _finder.source_hash(path) != fingerprint
 
 
-def imported_hash(path):
+def imported_hash(path, *, name=None):
     """The util.source_hash of the bytes this finder imported from the file at `path`, or None when it imported no
-    module from that file (a file only read, such as a same-name copy compared sealed, or one another loader read)."""
+    module from that file (a file only read, such as a same-name copy compared sealed, or one another loader read).
+    A module name selects that import directly."""
     path = _finder.resolved(path)
+    if name is not None:
+        entry = _finder.loaded.get(name)
+        return entry[1] if entry is not None and entry[0] == path else None
     return next((fingerprint for loaded, fingerprint, _, _ in _finder.loaded.values() if loaded == path), None)
 
 

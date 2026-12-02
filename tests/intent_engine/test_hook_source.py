@@ -120,6 +120,57 @@ def test_reused_block_keeps_the_shim_of_the_current_source(tmp_path):
             pass
 
 
+def test_cached_hook_releases_temporary_defaults_and_annotations(tmp_path):
+    from tests.intent_engine.test_import_freshness import python
+
+    (tmp_path / 'policy.py').write_text('def value(first=None, *, second=None):\n    return first, second\n')
+    result = python(tmp_path, '''
+import gc
+from weakref import ref
+
+from flowguard.intent import imports, sites
+from flowguard.intent.runtime import Runtime
+
+imports.prepare('.')
+from policy import value
+
+class Local:
+    pass
+
+compiles = []
+recompile = sites._recompile
+
+def count(fn, *args, **kwargs):
+    compiles.append(fn.__qualname__)
+    return recompile(fn, *args, **kwargs)
+
+sites._recompile = count
+runtime = Runtime('.', previous={})
+defaults = value.__defaults__, value.__kwdefaults__, value.__annotations__
+
+def call():
+    positional, keyword, annotation = Local(), Local(), Local()
+    references = tuple(map(ref, (positional, keyword, annotation)))
+    value.__defaults__ = (positional,)
+    value.__kwdefaults__ = {'second': keyword}
+    value.__annotations__ = {'first': annotation}
+    try:
+        with runtime.hook(value, retain_actual=False) as original:
+            assert value() == original() == (positional, keyword)
+    finally:
+        value.__defaults__, value.__kwdefaults__, value.__annotations__ = defaults
+    return references
+
+for _ in range(2):
+    references = call()
+    gc.collect()
+    assert all(held() is None for held in references), [held() is not None for held in references]
+    assert value() == (None, None)
+assert compiles == ['value'], compiles
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 # A body the parser warns about three times: an invalid escape, and a decimal and a hexadecimal literal
 # directly followed by a keyword. The tokenizer that finds the block does not warn; the parse does, every time.
 WARNED = ('import re\n\n\ndef code(text, limit=0):\n'
@@ -157,7 +208,7 @@ def _summary(stdout):
     return places
 
 
-def test_a_changed_function_hooked_in_two_tests_warns_in_both(tmp_path):
+def test_a_changed_functions_source_warning_remains_with_one_hook_compilation(tmp_path):
     root = tmp_path / 'shop'
     root.mkdir()
     (root / 'policy.py').write_text('def code(text, limit=0):\n    return text[:1].isupper()\n')
@@ -173,10 +224,13 @@ def test_a_changed_function_hooked_in_two_tests_warns_in_both(tmp_path):
     result = subprocess.run([sys.executable, '-c', bootstrap, str(Path(__file__).resolve().parents[2]), '-q',
                              '-p', 'no:cacheprovider'], cwd=root, capture_output=True, text=True, timeout=180)
     assert '2 passed' in result.stdout, result.stdout + result.stderr
-    # Each test's hook parses the function's text again, so pytest records the parser's warnings in both.
-    hooked = [places for message, places in _summary(result.stdout).items()
-              if message.startswith('<unknown>:2: ') and message.endswith("invalid escape sequence '\\d'")]
-    assert hooked == [['test_policy.py::test_one', 'test_policy.py::test_two']], result.stdout
+    summary = _summary(result.stdout)
+    # Native compilation still warns at the source. The transport's compilation warns once.
+    warnings = {message: places for message, places in summary.items()
+                if message.endswith("invalid escape sequence '\\d'")}
+    assert any('policy.py:5' in places for places in warnings.values()), result.stdout
+    hooked = [places for message, places in warnings.items() if message.startswith('<unknown>:2: ')]
+    assert hooked == [['test_policy.py::test_one']], result.stdout
 
 
 # The PEMEL Studio module: area(w, h) between two other functions (2026-11-23 note).

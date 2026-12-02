@@ -921,7 +921,14 @@ class Observations:
                                                        module=row['module'], qual=row['qual'], name=row['qual'], kind='sensor',
                                                        node=node, changed=True, why=why))
         for point in self.points.values():
+            if point['anchor'] is None and '.' in point['qual'] and point['target'] not in self.rules:
+                location = self._place(point['target'])
+                self._unchecked(f"{point['qual']} ({location})",
+                                ['a method or nested function: only module-level functions are compared'],
+                                function=point['target'], places=(location,))
+                continue
             self.by_file.setdefault(point['file'], []).append(point)
+        self.modules = frozenset(point['module'] for points in self.by_file.values() for point in points)
 
     def _map(self):
         """The session's map, or None when it cannot be built (a reader whose extra is not installed, Git, the
@@ -1047,7 +1054,8 @@ class Observations:
             phase = 'baseline runs' if old else 'current runs'
             self.replay_jobs[phase] += 1
             with self.state.timed(phase):
-                return R.sealed(text, point['qual'], sample['args'], sample['kwargs'], self.runtime.imports(file, module, old))
+                return self.runtime.evaluate_sealed(file, module, text, point['qual'], sample['args'], sample['kwargs'],
+                                                    historical=old)
         def value(out):
             return out.get('value') if out['status'] == 'ok' else {'raises': out.get('error')}
         def equal(left, right):
@@ -1148,7 +1156,7 @@ class Observations:
         with ExitStack() as self.scopes:
             self.bound = {}
             with observe_imports(self.cfg.root, self._module):
-                for name in {point['module'] for point in self.points.values()}:
+                for name in self.modules:
                     # a module a test loaded by path under the map's name is not the module FlowGuard imported
                     # (`imports.loaded_outside`): its functions are never hooked, so no reading of it is compared
                     if (module := sys.modules.get(name)) is not None and not loaded_outside(module):
