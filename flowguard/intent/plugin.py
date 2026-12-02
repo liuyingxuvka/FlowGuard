@@ -292,8 +292,13 @@ class Session:
                 self.ledger_result = ledger.removed(observed.runtime.baseline or 'HEAD') if gone else ledger.Result(present=False)
                 return self.ledger_result
             try:
+                graph = self.observations._map() if self.observations is not None else self.get_map()
+                if graph is None:
+                    entries, red, _, sections = ledger.parse(ledger.path(self.cfg).read_text(encoding='utf-8-sig'))
+                    self.ledger_result = ledger.Result(present=True, entries=len(entries), red=red, sections=sections)
+                    return self.ledger_result
                 baseline = self.config.getoption('--flowguard-base', default=None) or cache.session_baseline(self.cfg)
-                self.ledger_result = ledger.evaluate(self.cfg, self.get_map(), baseline=baseline)
+                self.ledger_result = ledger.evaluate(self.cfg, graph, baseline=baseline)
                 self.ledger_judged = True
             except (MapError, OSError, UnicodeError) as error:
                 self.ledger_result = ledger.Result(present=True, red=[ledger.Finding(
@@ -672,11 +677,16 @@ class Observations:
         # that only collects tests (IDE discovery), which is no task's first run. The title says how far HEAD
         # lies after a recorded start, and names one this repository lacks (kind 'missing': nothing is compared).
         collect_only = bool(state.config.getoption('collectonly', default=False))
-        task, kind, self.baseline_ahead = ((None, None, None) if self.comparison_requested
-                                           else cache.task_start(self.cfg, record=not collect_only))
+        self.baseline_error = None
+        task = kind = self.baseline_ahead = None
+        if not self.comparison_requested:
+            try:
+                task, kind, self.baseline_ahead = cache.task_start(self.cfg, record=not collect_only)
+            except MapError as error:
+                self.baseline_error = error
         self.baseline_kind = 'base' if self.comparison_requested else kind or 'HEAD'
         self.missing = task if kind == 'missing' else None
-        baseline = self.requested_base or task or 'HEAD'
+        baseline = None if self.baseline_error is not None else self.requested_base or task or 'HEAD'
         self.runtime = state.runtime = Runtime(self.cfg.root, baseline)
         if self.requested_base and self.runtime._baseline_error:
             raise pytest.UsageError(self.runtime._baseline_error)
@@ -685,7 +695,7 @@ class Observations:
         # `roots.config_roots`), or the map the loader needed could not be built (`Model.map_error`), none is read:
         # the session compares no function, and the map checks' red line gives the error's text (`report`, R85), while
         # its tests run as they would without FlowGuard.
-        self.map_error = state.model.map_error      # the text of a MapError that stopped the map checks: no second build
+        self.map_error = str(self.baseline_error) if self.baseline_error is not None else state.model.map_error
         self.map_missed = []        # what the session could not compare without its map (`_map`)
         if self.map_error is None:
             try:
@@ -702,10 +712,12 @@ class Observations:
         self.unparsed = {}      # {changed file: why its baseline version does not parse}, each comparison's reason there
         # the project's files, which no shortened path of the block may name: Git's list, else the map's walk
         self.repository = git_files(self.cfg.root)
+        changed = added = b''
         try:
             # paths relative to the project's root, also below the repository's top folder, as every other reader's
-            changed = git_run(self.cfg.root, 'diff', '--name-only', '-z', '--relative', baseline, '--').stdout
-            added = git_run(self.cfg.root, 'ls-files', '--others', '--exclude-standard', '-z').stdout
+            if baseline is not None:
+                changed = git_run(self.cfg.root, 'diff', '--name-only', '-z', '--relative', baseline, '--').stdout
+                added = git_run(self.cfg.root, 'ls-files', '--others', '--exclude-standard', '-z').stdout
             self.files = {os.fsdecode(value) for value in (changed + added).split(b'\0')
                           if value and value.endswith(b'.py') and state.is_project(str(self.cfg.root / os.fsdecode(value)))}
             self.differs = {os.fsdecode(value) for value in changed.split(b'\0') if value}
@@ -717,7 +729,8 @@ class Observations:
             from ..structure.store import mapped
             self.mapped = set(mapped(self.cfg.root, [os.fsdecode(value) for value in (changed + added).split(b'\0')
                                                      if value and language_for(os.fsdecode(value)) != 'python']))
-            self.renamed = git_renames(self.cfg.root, baseline)
+            if baseline is not None:
+                self.renamed = git_renames(self.cfg.root, baseline)
             # every file the change edits, adds or deletes: a finding's member there is touched (`signals.deliver`)
             self.touched = {os.fsdecode(value) for value in (changed + added).split(b'\0') if value}
         except MapError:
@@ -1345,15 +1358,6 @@ class Observations:
             if issue.level == 'red' and issue.code == 'parameters':
                 self.issues.append(signals.parameters_finding(issue.name, signals.ascii_text(issue.message), issue.step,
                                                               issue.places, old=issue.name in old, detail=issue.detail))
-        if self.map_error is not None:
-            # The map checks could not read the project (a reader whose extra is not installed, Git, the cache): one red
-            # line with the error's text and step (`check --static` exits 2 with it), while the session's other lines,
-            # its records and pytest's own summary stay as they are (R85).
-            what, step = signals.split_step(signals.ascii_text(self.map_error))
-            named = what.partition(': ')[0]         # a reader's error names its file first
-            self._found('input', 'session:map checks', 'map checks', what, step or 'correct this error and rerun the tests',
-                        places=(named,) if named in self.repository else (),
-                        detail=('the map checks of this change did not run', *self.map_missed))
         for error in model.errors:
             place = f'{error["file"]}:{error["line"]}'
             self._found('input', f'load:{place}', f'load {place}', *signals.load_step(error['msg']), places=(place,),
@@ -1376,6 +1380,23 @@ class Observations:
         for name in fallbacks.sections:     # a section 5.0 removed: one red input line, its contents unread
             subject, what, step = section_removed(name)
             self._found('input', f'ledger-section:{name}', subject, what, step, places=(LEDGER,), files=(LEDGER,))
+        if self.map_error is not None:
+            # The application tests retain their verdict. The one map red carries everything that needed that map.
+            if catalog:
+                self.issues.extend(sources.catalog(self.cfg).issues)
+            what, step = signals.split_step(signals.ascii_text(self.map_error))
+            named = what.partition(': ')[0]
+            detail = ['the map checks of this change did not run', *self.map_missed]
+            cache_path = named == '.flowguard/cache/map.sqlite'
+            if cache_path:
+                detail.append('not run: changed-function comparison, writers agreements (the map cache was unavailable)')
+                for refusal in ('; no cache result was accepted', '; no partial build was accepted'):
+                    if what.endswith(refusal):
+                        what = what.removesuffix(refusal)
+                        detail.append(refusal.removeprefix('; '))
+                step = step or 'rerun after correction'
+            self._found('input', 'session:map checks', 'map checks', what, step or 'correct this error and rerun the tests',
+                        places=(named,) if not cache_path and named in self.repository else (), detail=detail)
         for reason in dict.fromkeys(self.grey):
             subject, why = signals._grey(signals.ascii_text(reason))
             self._unchecked(subject or why, [why])
@@ -2369,13 +2390,16 @@ def _verify(session, exitstatus):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     state.session_red[:0] = state.session_errors
     exitstatus = session.exitstatus
+    state.pytest_outcome = session_outcome(session, state)
+    if state.observations is not None:
+        state.observations.note = ended_early(session, state, ended, unrun)
+        if state.observations.baseline_error is not None:
+            # This cache refused the baseline. Its single red records why, and it cannot hold this run's record.
+            return
     missing = _missing(state, declared)
     attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
                    deferred=len(state.deferred), missing=missing, sentinel=state.sentinel, exit=int(exitstatus),
                    errors=state.session_errors, stamp=state.started, deep=model.deep)
-    state.pytest_outcome = session_outcome(session, state)
-    if state.observations is not None:
-        state.observations.note = ended_early(session, state, ended, unrun)
     if state.complete_collection is not None:
         attempt['complete_collection'] = dict(collected_nodeids=sorted(state.complete_collection),
                                                completed_nodeids=sorted(state.completed))

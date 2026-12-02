@@ -358,7 +358,8 @@ def render_block(lines, *, title, everything=False, files=()):
     if everything:
         return '\n'.join(out + [_said(line, names, cap=False) for line in lines])
     by = {kind: [line for line in lines if line.kind == kind] for kind in KINDS}
-    out += [_said(line, names) for line in by['red']]
+    # A failed map is the only result of all its checks. Keep the original error and where it happened together.
+    out += [_said(line, names, cap=line.name != 'session:map checks') for line in by['red']]
     # known lines first (each is an owner's entry, whose step may be to ask the owner), then before lines; printed in
     # the order of the kinds, the count line after the shown lines of its own kind
     known = by['known'][:OLD]

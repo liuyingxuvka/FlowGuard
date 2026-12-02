@@ -572,9 +572,9 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 
 ["flowguard/intent/plugin.py:Observations.__init__:MapError"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+count = 2
+reason = "A baseline cache failure is reported once with its original error and refuses dependent comparisons and cache writes while ordinary pytest tests run. The existing Git diff handler leaves the changed-file sets empty when Git cannot supply the source paths."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
 ["flowguard/intent/plugin.py:Observations.__init__:(MapError, UnreadableConfig)"]
 count = 1
@@ -910,6 +910,11 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+
+["flowguard/structure/store.py:_cache_space:OSError"]
+count = 1
+reason = "When storage metadata cannot be read, the diagnostic prints that error alongside the original cache failure without inventing size or free space or changing the cache."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
 ["flowguard/structure/store.py:_plan:SyntaxError"]
 count = 1

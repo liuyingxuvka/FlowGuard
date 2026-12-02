@@ -110,6 +110,7 @@ def _on_branch(cfg):
 
 def _recorded_baseline(cfg):
     """The recorded task-start commit, or None when nothing is recorded; an unreadable record raises."""
+    from ..structure.store import MapCacheError
     path = cfg.cache / 'map.sqlite'
     if not path.is_file():
         return None
@@ -125,14 +126,18 @@ def _recorded_baseline(cfg):
                 raise ValueError('task_baseline needs a full 40-character commit')
             return commit
     except (sqlite3.DatabaseError, ValueError, TypeError) as error:
-        raise MapError(f'{path}: task baseline could not be read: {error}') from error
+        raise MapCacheError(path, 'task baseline could not be read', error) from error
 
 
 def _record_baseline(cfg, commit):
     """The one write of the task baseline."""
-    from ..structure.store import connect
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
-        put_meta(con, 'task_baseline', json.dumps({'commit': commit}))
+    from ..structure.store import MapCacheError, connect
+    path = cfg.cache / 'map.sqlite'
+    try:
+        with closing(connect(path)) as con, con:
+            put_meta(con, 'task_baseline', json.dumps({'commit': commit}))
+    except sqlite3.DatabaseError as error:
+        raise MapCacheError(path, 'task baseline could not be written', error) from error
 
 
 def _commits(number):

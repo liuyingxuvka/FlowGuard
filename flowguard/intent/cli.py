@@ -384,7 +384,13 @@ def screen(cfg, *, new_task=False):
     """The brief. It keeps the task baseline while HEAD descends from it, and on a detached HEAD moves or records
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
     from .health import brief_lines
-    baseline, note = cache.remember_baseline(cfg, new_task=new_task)
+    from ..structure.store import MapCacheError
+    try:
+        baseline, note = cache.remember_baseline(cfg, new_task=new_task)
+    except MapCacheError as error:
+        if new_task and error.corrupt:
+            raise MapError(f'{error} -> delete .flowguard/cache/map.sqlite, then python -m flowguard new-task') from error
+        raise
     data = cache.read(cfg)
     from .differences import display
     structure = brief_lines(cfg)        # the last check's counts; the brief builds no map

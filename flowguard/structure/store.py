@@ -14,11 +14,13 @@ from __future__ import annotations
 import json
 import posixpath
 import re
+import shutil
 import sqlite3
 import sys
 import time
 import zlib
 from array import array
+from contextlib import ExitStack
 from pathlib import Path
 
 from flowguard.map.common import CACHE_RELDIR, CACHE_TIMEOUT, DEFAULT_IGNORE, MapError, begin_write, cache_dir, \
@@ -120,13 +122,25 @@ def save_facts(con, path: str, facts: dict) -> None:
     con.executemany("INSERT INTO part VALUES(?,?,?)", rows)
 
 
+def _select_in(con, sql, values, *, clock=None, phase=''):
+    """Bind each distinct value once, below the connection's variable limit."""
+    values = tuple(dict.fromkeys(values))
+    limit = con.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    size = min(500, limit - 1)
+    if values and size < 1:
+        raise sqlite3.OperationalError(f'{phase}: SQLite variable limit {limit} leaves no room for one binding')
+    for start in range(0, len(values), max(size, 1)):
+        batch = values[start:start + size]
+        if clock is not None:
+            clock['phase'] = f'{phase} ({len(batch)} SQL bindings, limit {limit})'
+        yield from con.execute(sql.format(bindings=','.join('?' * len(batch))), batch)
+
+
 def parts(con, kinds) -> dict:
     """{kind: {path: value}} of the stored parts of these kinds; a file without a kind has no entry."""
     found = {kind: {} for kind in kinds}
-    if found:
-        for kind, path, blob in con.execute(f"SELECT kind, path, data FROM part WHERE kind IN ({','.join('?' * len(found))})",
-                                            list(found)):
-            found[kind][path] = unpack(blob)
+    for kind, path, blob in _select_in(con, "SELECT kind, path, data FROM part WHERE kind IN ({bindings})", found):
+        found[kind][path] = unpack(blob)
     return found
 
 
@@ -156,36 +170,63 @@ def _ready(con, path) -> bool:
     return row is not None
 
 
+class MapCacheError(MapError):
+    """A cache operation refused with the original error and its filesystem context."""
+
+    def __init__(self, path, action, error, *, refusal=''):
+        relative = CACHE_RELDIR / 'map.sqlite'
+        name = relative.as_posix() if path.parts[-len(relative.parts):] == relative.parts else path.as_posix()
+        self.corrupt = getattr(error, 'sqlite_errorcode', None) == sqlite3.SQLITE_NOTADB
+        message = f'{name}: {action}: {error}; {_cache_space(path)}'
+        if refusal:
+            message += f'; {refusal}'
+        super().__init__(message)
+
+
+def _cache_space(path):
+    """Report the current cache size and the free space on the filesystem that would hold it."""
+    folder = next((parent for parent in path.parents if parent.is_dir()), path.parent)
+    try:
+        size = path.stat().st_size if path.is_file() else 0
+        free = shutil.disk_usage(folder).free
+    except OSError as error:
+        return f'cache size or free space unavailable: {error}'
+    return f'{size} bytes; {free} bytes free on its filesystem ({free // 1_000_000} MB)'
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """SQLite owns serialization and rollback; a failed cache read is never an empty map. A cache that holds the
     schema and its format row opens without a lock; only a new cache, or one an older FlowGuard made without a table,
     index or column of SCHEMA, takes the write lock to add them, so opening the cache never waits for another run's
     build. A project's `.flowguard/cache` is made through `common.cache_dir`, so its `*` .gitignore is there from the
     first command that opens the map (`new-task` included); any other folder is only made."""
-    if path.parent.parts[-2:] == CACHE_RELDIR.parts:
-        cache_dir(path.parent.parent.parent)
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path, timeout=CACHE_TIMEOUT)
+    phase = 'open connection'
     try:
-        con.execute('PRAGMA journal_mode=DELETE')
-        con.execute('PRAGMA synchronous=FULL')
-        if not _ready(con, path):
-            with con:
-                begin_write(con)
-                for statement in SCHEMA.split(';'):
-                    if statement.strip():
-                        con.execute(statement)
-                if 'physical_lines' not in {row[1] for row in con.execute('PRAGMA table_info(file)')}:
-                    con.execute('ALTER TABLE file ADD COLUMN physical_lines INT DEFAULT 0')
-                if not _ready(con, path):
-                    con.execute("INSERT INTO meta VALUES('format', ?)", (FORMAT,))
-    except BaseException as error:
-        con.close()
-        if isinstance(error, sqlite3.DatabaseError):
-            raise MapError(f'{path}: SQLite cache could not be opened: {error}; '
-                           'no cache result was accepted') from error
-        raise
+        with ExitStack() as cleanup:
+            if path.parent.parts[-2:] == CACHE_RELDIR.parts:
+                cache_dir(path.parent.parent.parent)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            con = sqlite3.connect(path, timeout=CACHE_TIMEOUT)
+            cleanup.callback(con.close)
+            con.execute('PRAGMA journal_mode=DELETE')
+            con.execute('PRAGMA synchronous=FULL')
+            phase = 'read schema'
+            if not _ready(con, path):
+                phase = 'initialize schema'
+                with con:
+                    begin_write(con)
+                    for statement in SCHEMA.split(';'):
+                        if statement.strip():
+                            con.execute(statement)
+                    if 'physical_lines' not in {row[1] for row in con.execute('PRAGMA table_info(file)')}:
+                        con.execute('ALTER TABLE file ADD COLUMN physical_lines INT DEFAULT 0')
+                    if not _ready(con, path):
+                        con.execute("INSERT INTO meta VALUES('format', ?)", (FORMAT,))
+            cleanup.pop_all()
+    except (sqlite3.DatabaseError, OSError) as error:
+        raise MapCacheError(path, f'SQLite cache could not be opened ({phase})', error,
+                            refusal='no cache result was accepted') from error
     return con
 
 
@@ -533,18 +574,20 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
     db_path = Path(db_path) if db_path else root / '.flowguard/cache/map.sqlite'
     con = connect(db_path)
     try:
-        memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0)
+        memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0, phase='plan build')
         stats = _prepare(con, root, roots, force, workers, memo, ready, clock)
         if stats is None:
             with con:
+                clock['phase'] = 'acquire build write lock'
                 begin_write(con)
                 clock['locked'] = time.perf_counter()
                 stats = _build(con, root, roots, force, workers, memo, ready, clock)
                 prepared = time.perf_counter()
+                clock['phase'] = 'commit build'
         committed = time.perf_counter()
     except sqlite3.DatabaseError as error:
-        raise MapError(f'{db_path}: SQLite cache build failed: {error}; '
-                       'no partial build was accepted') from error
+        raise MapCacheError(db_path, f'SQLite cache build failed at {clock["phase"]}', error,
+                            refusal='no partial build was accepted') from error
     finally:
         con.close()
     stats['seconds'] = round(committed - t0, 3)
@@ -694,6 +737,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     """The write of one build, under the write lock: the files are read and planned again against the map as it now
     is, so what another process wrote meanwhile counts, and only what still differs is written; a file `ready` holds
     no facts for (its bytes changed since the parse, or the map now names it differently) is parsed here."""
+    clock['phase'] = 'plan build under the write lock'
     disk = _files(root)
     plan = _plan(con, root, disk, roots, force, memo)
     if not plan['changes']:
@@ -706,37 +750,39 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
              "roots": [{"path": p, "how": h} for p, h in found_roots]}
     build_no = int((con.execute("SELECT v FROM meta WHERE k='build'").fetchone() or [0])[0]) + 1
     touched = redo | removed
-    snapshot = {r[0]: r for r in con.execute(
-        f"SELECT id, fp, kind, shape, file, sig, short FROM node WHERE file IN ({','.join('?' * len(touched))})",
-        sorted(touched))} if touched else {}
+    snapshot = {row[0]: row for row in _select_in(
+        con, "SELECT id, fp, kind, shape, file, sig, short FROM node WHERE file IN ({bindings})",
+        sorted(touched), clock=clock, phase=f'snapshot of {len(touched)} files')}
     old_modules = {r[0] for r in snapshot.values() if r[2] in ("module", "alias")}
     # A constructor call in another file can change an injected collaborator.
     # Relink possible owner classes from bytes already read; never reparse them just for this.
     relink = set(redo) | {f for f in py if b"self." in blobs[f] and b"__init__" in blobs[f]}
-    if snapshot:
-        marks = ",".join("?" * len(snapshot))
-        readers = {}
-        for src, dst, kind in con.execute(f"SELECT src, dst, kind FROM edge WHERE dst IN ({marks})", list(snapshot)):
-            readers.setdefault(dst, set()).add(src)
-        importers = {f for (f,) in con.execute(
-            f"SELECT DISTINCT file FROM edge WHERE kind LIKE 'imports%' AND dst IN ({marks})", list(snapshot))}
-        relink |= importers
-        inits = sorted(f for f in importers if f.endswith("__init__.py"))   # a package re-exports names
-        if inits:
-            relink |= {f for (f,) in con.execute(
-                f"SELECT DISTINCT file FROM edge WHERE kind LIKE 'imports%' AND dst IN (SELECT id FROM node WHERE "
-                f"kind IN ('module','alias') AND file IN ({','.join('?' * len(inits))}))", inits)}
-    else:
-        readers = {}
+    readers = {}
+    for src, dst in _select_in(
+            con, "SELECT src, dst FROM edge WHERE dst IN ({bindings})", snapshot,
+            clock=clock, phase=f'edge lookup of {len(snapshot)} changed nodes'):
+        readers.setdefault(dst, set()).add(src)
+    importers = {f for (f,) in _select_in(
+        con, "SELECT DISTINCT file FROM edge WHERE kind LIKE 'imports%' AND dst IN ({bindings})", snapshot,
+        clock=clock, phase=f'import lookup of {len(snapshot)} changed nodes')}
+    relink |= importers
+    inits = sorted(f for f in importers if f.endswith("__init__.py"))
+    relink |= {f for (f,) in _select_in(
+        con, "SELECT DISTINCT file FROM edge WHERE kind LIKE 'imports%' AND dst IN "
+             "(SELECT id FROM node WHERE kind IN ('module','alias') AND file IN ({bindings}))",
+        inits, clock=clock, phase=f're-export lookup of {len(inits)} packages')}
     for f in sorted(touched):
+        clock['phase'] = f'delete old facts for {f}'
         _delete_file(con, f, keep_file=f in redo)
     t_read = time.perf_counter()
     stats["workers"] = max(clock['workers'], _parse(root, disk, plan, workers, ready))
     for f in sorted(redo):                            # stored in path order whatever process read the file
+        clock['phase'] = f'store {f}'
         _store_file(con, f, ready.pop(_facts_key(f, disk, plan)), shas[f], file_names[f], _is_test(f), build_no)
         stats["parsed"] += 1
     t_extract = time.perf_counter()
     for f in removed:
+        clock['phase'] = f'remove {f}'
         con.execute("DELETE FROM file WHERE path=?", (f,))
         con.execute("DELETE FROM part WHERE path=?", (f,))
     new_modules = {ns[0][0] for f in redo for ns in [file_names[f]]}
@@ -745,36 +791,39 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
         # Previously missing literal foreign imports may now bind a new file.
         # Re-link cached facts; do not reparse unchanged source or guess a target.
         relink |= {path for path in py if language_for(path) != 'python'}
-    if added_names:
-        marks = ",".join("?" * len(added_names))
-        relink |= {f for (f,) in con.execute(f"SELECT DISTINCT file FROM edge WHERE dst IN ({marks})",
-                                              [f"missing:{n}" for n in added_names])}
+    relink |= {f for (f,) in _select_in(
+        con, "SELECT DISTINCT file FROM edge WHERE dst IN ({bindings})",
+        sorted(f"missing:{name}" for name in added_names), clock=clock,
+        phase=f'missing import lookup of {len(added_names)} modules')}
     shorts = {r[6] for r in snapshot.values() if r[2] in ("function", "method")}
-    shorts |= {s for (s,) in con.execute(
-        f"SELECT short FROM node WHERE file IN ({','.join('?' * len(redo))}) AND kind IN ('function','method')",
-        sorted(redo))} if redo else set()
-    shorts = [s for s in shorts if s and len(s) >= GUESS_MIN and s not in fgs.COMMON]
-    for i in range(0, len(shorts), 500):
-        chunk = shorts[i:i + 500]
-        relink |= {f for (f,) in con.execute(
-            f"SELECT DISTINCT file FROM unres WHERE last IN ({','.join('?' * len(chunk))})", chunk)}
+    shorts |= {short for (short,) in _select_in(
+        con, "SELECT short FROM node WHERE file IN ({bindings}) AND kind IN ('function','method')",
+        sorted(redo), clock=clock, phase=f'function name lookup of {len(redo)} files')}
+    shorts = sorted(short for short in shorts if short and len(short) >= GUESS_MIN and short not in fgs.COMMON)
+    relink |= {f for (f,) in _select_in(
+        con, "SELECT DISTINCT file FROM unres WHERE last IN ({bindings})", shorts,
+        clock=clock, phase=f'unresolved call lookup of {len(shorts)} names')}
     if roots_changed or renamed:
         relink = set(py)
     relink &= set(py)
+    clock['phase'] = 'store import roots'
     con.execute("DELETE FROM root")
     con.executemany("INSERT INTO root VALUES(?,?,?)", [(p, h, i) for i, (p, h) in enumerate(found_roots)])
     linker = Linker(con, root, file_names, every, [p for p, _ in found_roots], multi, syspath)
     linker.names = file_names
     facts = linker.facts()
     for f in sorted(relink):
+        clock['phase'] = f'link {f}'
         if f not in redo:
             _unlink_file(con, f)
         _link_file(con, linker, facts, f)
         stats["linked"] += 1
+    clock['phase'] = 'remove unused nodes'
     con.execute("DELETE FROM node WHERE kind IN ('missing','alias') AND id NOT IN (SELECT dst FROM edge) "
                 "AND id NOT IN (SELECT src FROM edge)")
     t_link = time.perf_counter()
-    _record_delta(con, snapshot, readers, build_no, redo)
+    _record_delta(con, snapshot, readers, build_no, redo, clock=clock)
+    clock['phase'] = 'store build metadata and counts'
     con.execute("INSERT OR REPLACE INTO meta VALUES('build', ?)", (str(build_no),))
     con.execute("INSERT OR REPLACE INTO meta VALUES('reader_digest', ?)", (tool_digest,))
     con.execute("INSERT OR REPLACE INTO meta VALUES('built_at', ?)", (time.strftime("%Y-%m-%dT%H:%M:%S"),))
@@ -1134,14 +1183,14 @@ def _link_file(con, lk: Linker, facts, f: str) -> None:
     con.executemany("INSERT INTO unres VALUES(?,?,?)", unres)
 
 
-def _record_delta(con, snapshot: dict, readers: dict, build_no: int, redo=()) -> None:
+def _record_delta(con, snapshot: dict, readers: dict, build_no: int, redo, *, clock) -> None:
     """Delta rows of this build: removed, changed and added nodes of every file it re-read, including a
     new file, whose nodes are all `added` (design 3.7: new nodes are in the dirty set)."""
     files = {r[4] for r in snapshot.values()} | set(redo)
-    now = {}
-    if files:
-        now = {r[0]: r for r in con.execute(
-            f"SELECT id, fp, kind, shape, file, sig FROM node WHERE file IN ({','.join('?' * len(files))})", sorted(files))}
+    now = {row[0]: row for row in _select_in(
+        con, "SELECT id, fp, kind, shape, file, sig FROM node WHERE file IN ({bindings})",
+        sorted(files), clock=clock, phase=f'delta lookup of {len(files)} files')}
+    clock['phase'] = 'store changed and removed nodes'
     rows, gone = [], []
     for i, r in snapshot.items():
         if r[2] in ("missing", "alias"):
