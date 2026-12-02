@@ -20,21 +20,23 @@ import types
 import weakref
 import textwrap
 from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from threading import Lock
 
 from . import imports
 from .cells import coerce, const_value, epsilon
 
-_INSTALLED = ContextVar('flowguard_installed_code', default={})
-_TRANSPORT = ContextVar('flowguard_transport_code', default={})
+# Function code and the metadata needed to interpret it are shared across contexts.
+_INSTALL_LOCK = Lock()
+_INSTALLED = {}
+_TRANSPORT = {}
 _MUTANTS = weakref.WeakKeyDictionary()
 
 
 def is_transport(code):
-    return _TRANSPORT.get().get(id(code)) is code
+    return id(code) in _TRANSPORT
 
 
 def source_caller(frame):
@@ -46,17 +48,28 @@ def source_caller(frame):
 
 
 def installed_replacement(code):
-    return any(fn.__code__ is code and code is not original
-               for fn, original in _INSTALLED.get().items())
+    with _INSTALL_LOCK:
+        return any(fn.__code__ is code and code is not original
+                   for fn, (original, _) in _INSTALLED.items())
 
 
 @contextmanager
 def transport(codes):
-    token = _TRANSPORT.set({**_TRANSPORT.get(), **{id(code): code for code in codes if code is not None}})
+    entries = {id(code): code for code in codes if code is not None}
+    with _INSTALL_LOCK:
+        for key, code in entries.items():
+            _, count = _TRANSPORT.get(key, (code, 0))
+            _TRANSPORT[key] = code, count + 1
     try:
         yield
     finally:
-        _TRANSPORT.reset(token)
+        with _INSTALL_LOCK:
+            for key, code in entries.items():
+                _, count = _TRANSPORT[key]
+                if count == 1:
+                    del _TRANSPORT[key]
+                else:
+                    _TRANSPORT[key] = code, count - 1
 
 FLIP = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt}
 NEGATE = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.Is: ast.IsNot, ast.IsNot: ast.Is, ast.In: ast.NotIn,
@@ -411,7 +424,7 @@ def controlled_mutation(function, code):
     function = unwrap(function)
     registered = _MUTANTS.get(function)
     return (registered is not None and registered.get(id(code)) is code
-            and function.__code__ is code and function in _INSTALLED.get())
+            and function.__code__ is code and function in _INSTALLED)
 
 
 class _Probe(ast.NodeTransformer):
@@ -493,22 +506,39 @@ def _recompile(fn, transformer, found, post=None):
 @contextmanager
 def installed(fn, code):
     fn = unwrap(fn)
-    old = fn.__code__
-    active = dict(_INSTALLED.get())
-    active.setdefault(fn, old)
-    token = _INSTALLED.set(active)
-    fn.__code__ = code
+    with _INSTALL_LOCK:
+        previous = fn.__code__
+        original, active = _INSTALLED.get(fn, (previous, []))
+        scope = _Installation(code, previous)
+        fn.__code__ = code
+        active.append(scope)
+        _INSTALLED[fn] = original, active
     try:
         yield
     finally:
-        fn.__code__ = old
-        _INSTALLED.reset(token)
+        with _INSTALL_LOCK:
+            index = active.index(scope)
+            active.pop(index)
+            if index == len(active):
+                fn.__code__ = scope.previous
+            elif active[index].previous is scope.code:
+                active[index].previous = scope.previous
+            if not active:
+                del _INSTALLED[fn]
+
+
+@dataclass(eq=False)
+class _Installation:
+    code: types.CodeType
+    previous: types.CodeType
 
 
 def installed_origin(fn):
-    if type(fn) is types.FunctionType and not hasattr(fn, '__wrapped__'):
-        return _INSTALLED.get().get(fn)     # unwrap(fn) is fn: every capture asks this of every function it walks
-    return _INSTALLED.get().get(unwrap(fn))
+    # Every capture asks this of every function it walks.
+    if type(fn) is not types.FunctionType or hasattr(fn, '__wrapped__'):
+        fn = unwrap(fn)
+    entry = _INSTALLED.get(fn)
+    return entry[0] if entry is not None else None
 
 
 def covered_constant(v) -> bool:
@@ -553,8 +583,16 @@ def intercepted(fn, callback, *, keep=None):
             return callback(original, signature.bind(*args, **kwargs))
         finally:
             if keep is not None and not keep():
-                fn.__code__ = original.__code__
-                fn.__globals__.pop(key, None)
+                with _INSTALL_LOCK:
+                    # A nested hook can call this shim as its original. It
+                    # must remain callable until the outer scope closes.
+                    if fn.__code__ is code:
+                        previous = original.__code__
+                        fn.__code__ = previous
+                        for scope in _INSTALLED[fn][1]:
+                            if scope.previous is code:
+                                scope.previous = previous
+                        fn.__globals__.pop(key, None)
     def body(fdef):
         args = [ast.Name(p.name, ast.Load()) for p in signature.parameters.values()
                 if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]

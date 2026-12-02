@@ -433,7 +433,7 @@ def f(x: int):
 def test_only_exact_transport_code_is_hidden_and_scope_is_restored(tmp_path):
     from flowguard.intent.runtime import is_transport
     from flowguard.intent import sites
-    ambient = sites._TRANSPORT.get()
+    ambient = dict(sites._TRANSPORT)
     source = 'def f(x: int):\n    return x <= 3\n'
     m = module(tmp_path, source)
     runtime = Runtime(tmp_path, previous={'r19_candidate.py': source})
@@ -445,7 +445,7 @@ def test_only_exact_transport_code_is_hidden_and_scope_is_restored(tmp_path):
         assert is_transport(Runtime.observe.__code__)
         with runtime.record({m.f.__code__: 'STUB', original.__code__: 'ACTUAL'}):
             assert m.f(2) is True
-    assert sites._TRANSPORT.get() == ambient
+    assert dict(sites._TRANSPORT) == ambient
     assert (is_transport(code), is_transport(Runtime.observe.__code__)) == membership
     assert [event['anchor'] for event in runtime.events] == ['ACTUAL', 'ACTUAL']
     assert [event['phase'] for event in runtime.events] == ['call', 'return']
@@ -706,12 +706,12 @@ def test_real_project_source_self_maintenance_metadata_is_private_and_native_cal
     sdk = Path(__file__).resolve().parents[2]
     from flowguard.intent import sites
     native_code = sites.installed_origin(paths.project_code) or paths.project_code.__code__
-    ambient = sites._TRANSPORT.get()
+    ambient = dict(sites._TRANSPORT)
     runtime = Runtime(sdk, previous={})
     with runtime.hook(paths.project_code, name='PROJECT_SOURCE'):
         with runtime.record({native_code: 'PROJECT_SOURCE'}, entry_only=True):
             assert paths.project_code(str(Path(paths.__file__).resolve()), sdk) is True
-    assert sites._TRANSPORT.get() == ambient
+    assert dict(sites._TRANSPORT) == ambient
     assert len(runtime.readings) == 1  # metadata did not recursively observe itself
     assert runtime.readings[0].status == 'ok'  # filesystem reads replay under the guard
     assert [event['phase'] for event in runtime.events] == ['call']
