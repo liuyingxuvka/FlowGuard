@@ -13,7 +13,6 @@ import uuid
 
 import pytest
 
-from flowguard.intent import api
 from flowguard.intent.anchors import collect_sources
 from flowguard.intent.flow import Capture, Flow, Node, Read, Relation, runtime_check
 from flowguard.map import records
@@ -95,7 +94,6 @@ def request_case(root: str, exists: bool, payload: str):
     index=collect_sources(tmp_path,[(native_path.name,native_name),(case_path.name,case_name,True)])
     assert not [i for i in index.issues if i.level=='red'],index.issues
     # Execute the original declaration/rows verbatim; retain their Row objects.
-    saved=list(api.DECLARED)
     namespace={}
     source=(Path(__file__).parents[1]/'intent/archive_and_sources.py').read_text(encoding='utf-8')
     tree=ast.parse(source)
@@ -105,11 +103,8 @@ def request_case(root: str, exists: bool, payload: str):
               and node.value.func.value.id=='REQUEST_BYTES' and node.value.func.attr=='rows')
     start=min(node.lineno for node in declaration.decorator_list)-1
     original_rule=''.join(source.splitlines(keepends=True)[start:rows.end_lineno])
-    try:
-        exec("from flowguard.intent import rule,row,Refused\n"+original_rule,namespace)
-        rule=namespace['REQUEST_BYTES']
-    finally:
-        api.DECLARED[:]=saved
+    exec("from flowguard.intent import rule,row,Refused\n"+original_rule,namespace)
+    rule=namespace['REQUEST_BYTES']
     model=Flow('REQUEST_BYTES_FLOW',rule.source,
         (Node('case','request_case',start=True),Node('write','RECORD_WRITE',phase='return',caller='case'),
          Node('refused','RECORD_WRITE',phase='raise',end=True,caller='case'),Node('read','ORIGINAL_BYTES',phase='return',end=True,caller='case')),

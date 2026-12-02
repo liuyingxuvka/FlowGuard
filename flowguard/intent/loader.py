@@ -148,6 +148,7 @@ class Model:
         self.file_of, self.kinds, self.superseded_by = {}, {}, {}
         self.intent_lines = 0
         self.literal_rows = set()
+        self.test_modules = {}
 
     def key(self, key):
         return [r for r in self.rules.values() if r.decides == key]
@@ -349,51 +350,65 @@ def _bind_scenarios(model):
                                              group['indices'], actual, tuple(measured.values()), index, group['plan']))
 
 
-# flowguard: event CHECK_LOAD(cfg: Config | None, root: Path | None, anchor_index: object, map_path: Path | None)
-def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: object = None, map_path: Path | None = None):
+def _private_module(path):
+    # Names are private to a project, including a pytest host checking temporary projects.
+    name = '_flowguard_intent_' + sha256_bytes(str(path).encode())
+    spec = source_spec(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# flowguard: event CHECK_LOAD(cfg: Config | None, root: Path | None, anchor_index: object, map_path: Path | None, pytest_loader: object)
+def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: object = None,
+         map_path: Path | None = None, pytest_loader=None):
     cfg = cfg or load_config(root)
     setup_path(cfg)
     prepare(cfg.root)
     model = Model(cfg)
     for path in intent_files(cfg):
         rel = cfg.rel(path)
+        import_test = pytest_loader(path) if pytest_loader is not None else None
         model.files.append(rel)
         text = path.read_text(encoding='utf-8-sig')
         model.intent_lines += len(text.splitlines())
         try:
             tree = ast.parse(text, str(path))
         except SyntaxError as error:
-            model.errors.append(dict(file=rel, line=error.lineno or 0, msg=str(error)))
+            if import_test is None:
+                model.errors.append(dict(file=rel, line=error.lineno or 0, msg=str(error)))
+            tree = None
+        errors = literal_problems(tree, rel) if tree is not None else []
+        model.errors.extend(errors)
+        if import_test is None and (tree is None or errors):
             continue
-        errors = literal_problems(tree, rel)
-        if errors:
-            model.errors.extend(errors)
-            continue
-        aliases = api_aliases(tree)
-        model.literal_rows.update((str(path), n.lineno, n.end_lineno, n.col_offset, n.end_col_offset)
-                                  for n in ast.walk(tree) if isinstance(n, ast.Call) and api_call_name(n, aliases) == 'row')
-        api.DECLARED.clear()
-        # Names are private to a project, including a pytest host checking temporary projects.
-        name = '_flowguard_intent_' + sha256_bytes(str(path).encode())
-        spec = source_spec(name, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
         try:
-            spec.loader.exec_module(module)
+            module = import_test() if import_test is not None else _private_module(path)
         except BaseException as error:
             outcome = any(base.__module__ == '_pytest.outcomes' and base.__name__ == 'OutcomeException'
                           for base in type(error).__mro__)
             if not isinstance(error, Exception) and not outcome:
                 raise
-            model.errors.append(dict(file=rel, line=_error_line(error, path), msg=f'{type(error).__name__}: {error}'))
+            if import_test is not None:
+                # The pytest collector reports its own import error and exit status.
+                model.test_modules[rel] = error
+            else:
+                model.errors.append(dict(file=rel, line=_error_line(error, path), msg=f'{type(error).__name__}: {error}'))
             continue
-        for item in api.DECLARED:
+        if import_test is not None:
+            model.test_modules[rel] = module
+        if tree is None or errors:
+            continue
+        aliases = api_aliases(tree)
+        model.literal_rows.update((str(path), n.lineno, n.end_lineno, n.col_offset, n.end_col_offset)
+                                  for n in ast.walk(tree) if isinstance(n, ast.Call) and api_call_name(n, aliases) == 'row')
+        for item in vars(module).get('_flowguard_declarations', ()):
             if item.id in model.file_of:
                 model.errors.append(dict(file=rel, line=item.line, msg=f'duplicate declaration {item.id}'))
                 continue
             owner = model.rules if isinstance(item, Rule) else model.states if isinstance(item, States) else model.flows
             owner[item.id], model.file_of[item.id] = item, rel
-        api.DECLARED.clear()
     needs_anchors = model.flows or any(rule.anchors for rule in model.rules.values())
     if needs_anchors:
         from contextlib import closing
@@ -415,6 +430,7 @@ def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: o
                 model.map_error = str(error)
                 model.anchor_index = Index(())
         for rule in model.rules.values():
+            rule.homes.clear()
             for name in rule.anchors:
                 candidates = model.anchor_index.named(name, 'sensor')
                 rule.homes.extend(api._AnchorBinding(rule, anchor, equivalent=rule.equivalent) for anchor in candidates)

@@ -525,11 +525,13 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A failed declaration import contributes no declarations. Pytest receives the original collection error for its own modules. For declaration-only modules the model retains the original error text for the load finding. Interrupts still propagate. This follows the AGENTS.md requirement to propagate a failure or report its text."
 
 ["flowguard/intent/loader.py:load:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Invalid source supplies no verified rows. The model records the syntax error for a declaration-only file. A pytest module proceeds through pytest's importer so pytest reports the syntax error and its own exit status, preserving the project's test behavior under R85."
 
 ["flowguard/intent/loader.py:load:(MapError, UnreadableConfig)"]
 count = 1

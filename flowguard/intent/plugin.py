@@ -6,8 +6,7 @@ with `-p`; the plugin is no test module, so pytest skips rewriting it instead of
 from __future__ import annotations
 
 from collections import Counter
-import fnmatch
-from functools import cache
+from functools import cache, partial
 import gc
 from contextlib import closing, ExitStack, contextmanager
 from contextvars import ContextVar
@@ -22,6 +21,7 @@ import threading
 import time
 
 import pytest
+from _pytest.python import importtestmodule, path_matches_patterns
 
 from ..map.common import CACHE_TIMEOUT, begin_write
 from .config import load_config, project_code
@@ -205,10 +205,11 @@ class Session:
             self._timing = False
             self.tool_seconds += time.perf_counter() - started
 
-    def get_model(self):
+    def get_model(self, session=None):
         if self.model is None:
             with self.timed(), self.verification():
-                self.model = load(self.cfg)
+                importer = partial(_pytest_loader, session) if session is not None else None
+                self.model = load(self.cfg, pytest_loader=importer)
                 self.model.deep = self.config.getoption('--flowguard-deep', default=False)
                 self.engine = Engine(self.model)
         return self.model
@@ -1706,17 +1707,37 @@ def _intent_path(path, config):
             and (path.is_relative_to(folder) or path.parent.resolve().is_relative_to(folder.resolve())))
 
 
+def _pytest_file(path, session):
+    return session.isinitpath(path) or path_matches_patterns(path, session.config.getini('python_files'))
+
+
+def _pytest_loader(session, path):
+    # The model also reads declarations outside the selected pytest paths.
+    # Give a file its pytest identity only where pytest can collect that path.
+    resolved = path.resolve()
+    for initial in sorted(session._initialpaths, key=lambda entry: (len(entry.parts), entry), reverse=True):
+        root = initial.resolve()
+        if not resolved.is_relative_to(root):
+            continue
+        selected = initial / resolved.relative_to(root)
+        if not _pytest_file(selected, session):
+            continue
+        for place in (selected, *selected.parents):
+            if place == initial:
+                return partial(importtestmodule, selected, session.config)
+            if session.gethookproxy(place.parent).pytest_ignore_collect(collection_path=place, config=session.config):
+                break
+
+
 def pytest_collect_file(file_path, parent):
-    if _intent_path(file_path, parent.config):
-        # The ordinary Python collector calls our makemodule hook for matching files.
-        patterns = parent.config.getini('python_files')
-        if not parent.session.isinitpath(file_path) and not any(fnmatch.fnmatch(file_path.name, p) for p in patterns):
-            return IntentFile.from_parent(parent, path=file_path)
+    # The ordinary Python collector calls our makemodule hook for matching files.
+    if _intent_path(file_path, parent.config) and not _pytest_file(file_path, parent.session):
+        return IntentFile.from_parent(parent, path=file_path)
 
 
 def pytest_pycollect_makemodule(module_path, parent):
     if _intent_path(module_path, parent.config):
-        return IntentFile.from_parent(parent, path=module_path)
+        return IntentModule.from_parent(parent, path=module_path)
 
 
 class IntentFailure(Exception):
@@ -1726,7 +1747,7 @@ class IntentFailure(Exception):
 class IntentFile(pytest.File):
     def collect(self):
         state = self.config._flowguard_intent
-        model = state.get_model()
+        model = state.get_model(self.session)
         rel = model.cfg.rel(self.path)
         for nodeid in model.declared_items():
             file, _, name = nodeid.partition('::')
@@ -1743,6 +1764,19 @@ class IntentFile(pytest.File):
                 else:
                     target = next((h.target for h in model.rules[rid].homes if h.short == target), target)
             yield IntentItem.from_parent(self, name=name, kind=kind, rule_id=rid, target=target)
+
+
+class IntentModule(IntentFile, pytest.Module):
+    def _getobj(self):
+        model = self.config._flowguard_intent.get_model(self.session)
+        loaded = model.test_modules[model.cfg.rel(self.path)]
+        if isinstance(loaded, BaseException):
+            raise loaded
+        return loaded
+
+    def collect(self):
+        yield from super().collect()
+        yield from pytest.Module.collect(self)
 
 
 class IntentItem(pytest.Item):
@@ -1850,7 +1884,7 @@ def _uncollected():
 def _finish_collection(session, state):
     if state.complete_collection is not None and {item.nodeid for item in session.items} != state.complete_collection:
         raise pytest.UsageError('another selection changed the full ordinary collection')
-    state.get_model()
+    state.get_model(session)
     with _uncollected():
         state.observations = Observations(state)
     state.engine.call_sites = state.observations.rule_calls

@@ -20,7 +20,13 @@ ID = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 TARGET = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_][\w.]*\Z")
 WHERE = re.compile(r"[^:\s][^:]*\.py:[1-9][0-9]*\Z")
 _MISSING = object()
-DECLARED: list = []   # the declarations of the intent file being loaded (the loader empties it per file)
+
+
+def _declare(namespace, item):
+    # Pytest may have imported a test module before its intent is read. Keep
+    # declarations with the namespace that made them so a load can reuse it.
+    namespace.setdefault('_flowguard_declarations', []).append(item)
+    return item
 
 # The intent API 5.0 removed (FlowGuard 4.3 announced it), each with what to do instead. The loader refuses an intent
 # file that names one before running it (`loader.literal_problems`); in Python, reading the name raises the same text.
@@ -209,8 +215,7 @@ def rule(id, decides, source, fields, overrides=(), supersedes=(), total=False, 
     """Declare a rule on a partial predicate; the predicate's parameters are the fields."""
     def wrap(pred):
         r = Rule(id, decides, source, fields, pred, overrides, supersedes, total, uses, confirmed, equivalent, quote, anchor)
-        DECLARED.append(r)
-        return r
+        return _declare(sys._getframe(1).f_globals, r)
     return wrap
 
 
@@ -224,8 +229,7 @@ def flow(identifier, *, source, nodes, edges, relations=(), transitions=_MISSING
         raise IntentError(f'line {caller.f_lineno}: flow id must be a word, got {identifier!r}')
     item = Flow(identifier, source, nodes, edges, relations)
     item.file, item.line = caller.f_code.co_filename, caller.f_lineno
-    DECLARED.append(item)
-    return item
+    return _declare(caller.f_globals, item)
 
 
 from .flow import Node, Read, Relation
@@ -244,6 +248,4 @@ def states(target, values, *, source):
         raise IntentError('states needs module:Class.field')
     if not isinstance(values, (list, tuple)) or not values:
         raise IntentError('states needs an explicit nonempty list of literals')
-    item = States(target, values, source)
-    DECLARED.append(item)
-    return item
+    return _declare(sys._getframe(1).f_globals, States(target, values, source))

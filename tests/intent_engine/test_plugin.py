@@ -8,6 +8,7 @@ import subprocess
 import sys
 import textwrap
 import types
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -318,12 +319,162 @@ def test_intent_filename_matching_python_files_is_collected_once(sample):
     assert result.returncode == 0 and '3 passed, 1 unverified' in result.stdout, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(('mode', 'packaged', 'module_name'), [
+    ('prepend', False, 'case_release'),
+    ('append', True, 'tests.intent.case_release'),
+    ('importlib', False, 'tests.intent.case_release'),
+])
+def test_intent_modules_collect_and_run_pytest_witnesses(tmp_path, mode, packaged, module_name):
+    intent = tmp_path / 'tests/intent'
+    intent.mkdir(parents=True)
+    if packaged:
+        (intent / '__init__.py').touch()
+        (intent.parent / '__init__.py').touch()
+        (intent.parent / 'conftest.py').write_text('from tests.intent import case_release\n')
+    (tmp_path / 'pyproject.toml').write_text(
+        '[tool.pytest.ini_options]\naddopts="-p flowguard.intent.plugin"\n'
+        'python_files=["case_*.py", "test_*.py"]\npython_functions=["proof_*"]\n'
+        'python_classes=["Group*"]\n')
+    (tmp_path / 'app.py').write_text('''from pathlib import Path
+def verdict(missing):
+    with Path('calls.log').open('a') as log:
+        print(missing, file=log)
+    return missing == 0
+''')
+    (intent / 'case_release.py').write_text(textwrap.dedent(f'''\
+        from pathlib import Path
+        import logging
+        import pickle
+        import sys
+
+        import pytest
+
+        from app import verdict
+        from flowguard.intent import rule, row
+
+        with Path('loaded.log').open('a') as log:
+            print(__name__, file=log)
+
+        @rule('READY', decides='release verdict', source='assumed: fixture', fields={{'missing': int}})
+        def READY(missing):
+            return missing == 0
+
+        READY.rows(row(missing=0, expect=True, why='complete'), row(missing=1, expect=False, why='incomplete'))
+
+        class Payload:
+            pass
+
+        @pytest.fixture
+        def module_payload():
+            return Payload()
+
+        def proof_witness():
+            assert verdict(1) is True
+
+        def proof_identity(monkeypatch, module_payload):
+            assert __name__ == {module_name!r}
+            assert logging.getLogger(__name__).name == {module_name!r}
+            assert type(pickle.loads(pickle.dumps(module_payload))) is Payload
+            monkeypatch.setattr(sys.modules[{module_name!r}], 'verdict', lambda missing: 'patched')
+            assert verdict(5) == 'patched'
+
+        class GroupWitness:
+            @pytest.mark.parametrize('missing', [0, 1])
+            def proof_class(self, missing):
+                assert verdict(missing) is (missing == 0)
+        '''))
+    (intent / 'policies.py').write_text(textwrap.dedent('''\
+        from flowguard.intent import rule
+
+        @rule('POLICY', decides='policy', source='assumed: fixture', fields={'ready': bool})
+        def POLICY(ready):
+            return ready
+
+        def proof_do_not_collect():
+            assert False
+        '''))
+    (intent / '_helpers.py').write_text('raise RuntimeError("Intent helpers are not collected")\n')
+    (intent.parent / 'test_plain.py').write_text('def proof_plain(): assert True\n')
+
+    ordinary = [
+        'tests/intent/case_release.py::proof_witness',
+        'tests/intent/case_release.py::proof_identity',
+        'tests/intent/case_release.py::GroupWitness::proof_class[0]',
+        'tests/intent/case_release.py::GroupWitness::proof_class[1]',
+        'tests/test_plain.py::proof_plain',
+    ]
+    declared = ['tests/intent/case_release.py::READY[rules]', 'tests/intent/policies.py::POLICY[rules]']
+    expected_cases = {('tests.intent.case_release', 'proof_identity'): 'passed',
+                      ('tests.intent.case_release', 'proof_witness'): 'failure',
+                      ('tests.intent.case_release.GroupWitness', 'proof_class[0]'): 'passed',
+                      ('tests.intent.case_release.GroupWitness', 'proof_class[1]'): 'passed',
+                      ('tests.test_plain', 'proof_plain'): 'passed'}
+    mode_arg = f'--import-mode={mode}'
+    failure_details = []
+    for enabled in (False, True):
+        flags = () if enabled else ('-o', 'addopts=')
+        collected = run(tmp_path, *flags, mode_arg, '--collect-only', plugin=False)
+        assert collected.returncode == 0, collected.stdout + collected.stderr
+        assert {line for line in collected.stdout.splitlines() if line.startswith('tests/') and '::' in line} == \
+            set(ordinary + (declared if enabled else []))
+        for log in ('loaded.log', 'calls.log'):
+            (tmp_path / log).unlink(missing_ok=True)
+        result = run(tmp_path, *flags, mode_arg, '--junitxml=out.xml', plugin=False)
+        assert result.returncode == 1 and 'assert False is True' in result.stdout, result.stdout + result.stderr
+        cases = {}
+        for case in ET.parse(tmp_path / 'out.xml').iter('testcase'):
+            key = case.get('classname'), case.get('name')
+            if key[1].endswith('[rules]'):
+                continue
+            outcome = next(iter(case), None)
+            cases[key] = outcome.tag if outcome is not None else 'passed'
+            if cases[key] == 'failure':
+                failure_details.append(outcome.get('message'))
+        assert cases == expected_cases
+        assert (tmp_path / 'loaded.log').read_text().splitlines() == [module_name]
+        assert (tmp_path / 'calls.log').read_text().splitlines() == ['1', '0', '1']
+    assert failure_details[0] == failure_details[1]
+
+
 def test_explicit_nonmatching_intent_filename_is_collected_once(sample):
     result = run(sample, 'tests/intent/decisions.py', 'tests/test_flowguard_intent.py')
     assert result.returncode == 0 and '3 passed, 1 unverified' in result.stdout, result.stdout + result.stderr
     collected = run(sample, '--collect-only', 'tests/intent/decisions.py::LIMIT[rules]')
     assert collected.returncode == 0 and '1 test collected' in collected.stdout
     assert collected.stdout.count('tests/intent/decisions.py::LIMIT[rules]') == 1
+
+
+def test_explicit_nonmatching_intent_file_collects_ordinary_functions(sample):
+    path = sample / 'tests/intent/decisions.py'
+    with path.open('a') as stream:
+        stream.write('\ndef test_module_identity():\n    assert __name__ == "decisions"\n')
+    for enabled in (False, True):
+        result = run(sample, 'tests/intent/decisions.py::test_module_identity', plugin=enabled)
+        assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+
+
+def test_same_named_intent_modules_report_pytests_import_mismatch(tmp_path):
+    for subdir in ('first', 'second'):
+        directory = tmp_path / 'tests/intent' / subdir
+        directory.mkdir(parents=True)
+        (directory / 'test_duplicate.py').write_text('def test_witness(): assert True\n')
+    for enabled in (False, True):
+        result = run(tmp_path, plugin=enabled)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert 'import file mismatch:' in result.stdout, result.stdout + result.stderr
+        for subdir in ('first', 'second'):
+            assert str(tmp_path / 'tests/intent' / subdir / 'test_duplicate.py') in result.stdout
+
+
+def test_ignored_intent_module_does_not_take_an_ordinary_modules_name(tmp_path):
+    intent = tmp_path / 'tests/intent'
+    intent.mkdir(parents=True)
+    (intent / 'declarations.py').touch()
+    (intent / 'test_release.py').write_text('def test_witness(): assert False\n')
+    (intent.parent / 'test_release.py').write_text('def test_witness(): assert True\n')
+    for enabled in (False, True):
+        result = run(tmp_path, '--ignore=tests/intent/test_release.py', plugin=enabled)
+        assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
 
 
 def test_load_failure_is_visible_as_a_failing_item(sample):
