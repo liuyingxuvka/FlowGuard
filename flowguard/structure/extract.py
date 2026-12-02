@@ -829,10 +829,13 @@ def syntax_records(tree, module, rel):
 
         def visit_Attribute(self, node):
             if isinstance(node.ctx, ast.Load):
-                self.add('symbol_reads', node, text=ast.unparse(node), resolved=self.resolve(node), read=True)
-                if (typed := self.receiver(node.value)) is not None:
-                    self.read_field(node, typed, node.attr, **({'call': True} if id(node) in self.called else {}))
+                self.read_attribute(node)
             self.generic_visit(node)
+
+        def read_attribute(self, node):
+            self.add('symbol_reads', node, text=ast.unparse(node), resolved=self.resolve(node), read=True)
+            if (typed := self.receiver(node.value)) is not None:
+                self.read_field(node, typed, node.attr, **({'call': True} if id(node) in self.called else {}))
 
         def visit_Call(self, node):
             resolved = self.resolve(node.func)
@@ -903,7 +906,7 @@ def syntax_records(tree, module, rel):
                 return
             self.written(node, [pair for target in targets for pair in unpacked(target, value)])
 
-        def written(self, node, pairs):
+        def written(self, node, pairs, *, operation='assign'):
             """Record the (target, value) pairs one statement writes (`unpacked`; value None: not read), as a
             single assignment records its target: a name's binding, an `__exit__` lambda and an `assignments` row
             each. Every right side is resolved before any name is bound again (`a, b = b, a`)."""
@@ -949,7 +952,8 @@ def syntax_records(tree, module, rel):
                 elif isinstance(target, ast.Name) and self.cls and self.qual == self.cls:
                     field = self.cls + '.' + target.id     # a class-body default belongs to its class
                 self.add("assignments", node, field=owner + ":" + field,
-                         value=value.value if literal else None, literal=literal, unresolved=unresolved, **computed, **form)
+                         value=value.value if literal else None, literal=literal, unresolved=unresolved, **computed, **form,
+                         **({'operation': operation} if operation != 'assign' else {}))
 
         def literal(self, node):
             if isinstance(node, ast.Set):
@@ -1013,6 +1017,19 @@ def syntax_records(tree, module, rel):
             declaring, self.declaring = self.declaring, node.targets[0].id if named else self.declaring
             self.generic_visit(node)
             self.declaring = declaring
+
+        def visit_AugAssign(self, node):
+            target = node.target
+            if isinstance(target, ast.Attribute):
+                self.read_attribute(target)
+            self.generic_visit(node)
+            if isinstance(target, (ast.Attribute, ast.Subscript)):
+                self.written(node, [(target, None)], operation='augassign')
+
+        def visit_Delete(self, node):
+            self.generic_visit(node)
+            self.written(node, [pair for target in node.targets for pair in unpacked(target, None)
+                                if isinstance(pair[0], (ast.Attribute, ast.Subscript))], operation='delattr')
 
         def visit_AnnAssign(self, node):
             if isinstance(node.target, ast.Name) and self.cls and self.qual == self.cls and (kind := typed_class(node.annotation)):

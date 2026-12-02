@@ -445,12 +445,28 @@ def _of_class(graph, row, cls):
     return found is None or found == cls
 
 
-def _held_writes(graph, owner, rows, field=None):
-    """The writes of `rows` (those of the agreement's field, or of `field`) that a data agreement holds: those of its
-    own class (`_of_class`), never a class-body default, which declares the field (`health.class_default`)."""
+def holds_field(row, *, graph=None, cls=None):
+    """Whether a write row can belong to a field agreement. A Python class agreement can also identify its class."""
     from .health import class_default
+    named_only = row.get('how') == 'name'
+    if class_default(row) or (named_only and row.get('language', 'python') != 'python'):
+        return False
+    if row.get('kind') == 'inplace' and row.get('how') != 'attribute':
+        return False
+    return cls is None or (row.get('form') != 'key' and _of_class(graph, row, cls))
+
+
+def _held_writes(graph, owner, rows, field=None):
+    """The writes of `rows` (those of the agreement's field, or of `field`) that a data agreement holds."""
     cls = _agreed_class(graph, owner, field)
-    return [row for row in rows if not class_default(row) and _of_class(graph, row, cls)]
+    return [row for row in rows if holds_field(row, graph=graph, cls=cls)]
+
+
+MATCHED_BY_NAME = ' (matched by field name only)'
+
+
+def _name_only(row):
+    return MATCHED_BY_NAME if row.get('how') == 'name' else ''
 
 
 def owner_writes(change, index):
@@ -510,12 +526,15 @@ def _writer_issue(change, owner, outside, where):
     names = _writer_names(change.graph, owner)
     step = 'call ' + ' or '.join(names) + ' instead'
     what = f'writes {owner.name} outside ' + ', '.join(names)
-    parts = tuple((function, place(rows[0]), what, step) for function, rows in sorted(now.items()))
+    parts = tuple((function, place(rows[0]), what + (MATCHED_BY_NAME if any(_name_only(row) for row in rows) else ''), step)
+                  for function, rows in sorted(now.items()))
+    uncertain = tuple(_plain(row) for row in outside if _name_only(row))
     return Issue(f'writer:{owner.name}', LINES_ONLY, f'writer {owner.name}',
                  f'{owner.name} is written outside its writers agreement ({where}): ' + '  '.join(place(rows[0]) for _, rows in sorted(now.items())),
                  step, frozenset(now), frozenset(row['file'] for row in outside),
                  family='writer', subject=f'writers {owner.name}', parts=parts, fresh=frozenset(fresh), broken=broken,
-                 detail=(f'agreement: {where}', 'if the owner agrees that a function may write it, add it to that writers agreement'))
+                 detail=(f'agreement: {where}', *uncertain,
+                         'if the owner agrees that a function may write it, add it to that writers agreement'))
 
 
 def _writers_at_start(change, owner):
@@ -1020,10 +1039,6 @@ class _Pairs:
         self.tests = {path for (path,) in change.graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
         self.trees, self.every = {}, {}
 
-    @staticmethod
-    def bound(row):         # a JS/TS `obj.f = ...` matched by field name alone is not a write of a model
-        return not row.get('unclear') and not (row.get('how') == 'name' and row.get('language', 'python') != 'python')
-
     def writes(self, target, *, old=False):
         """`graph.writes(target, by_name=True)` (`old`: `Change.baseline_writes`), every row read once per side."""
         change = self.change
@@ -1043,13 +1058,14 @@ class _Pairs:
         `except=`, never a class-body default (`_held_writes`)."""
         alone = [item.partition('(')[0] for item in owner.alone]
         return [row for row in _held_writes(self.change.graph, owner, written)
-                if self.bound(row) and row['file'] not in self.tests and not is_test_file(row['file'])
+                if not row.get('unclear') and row['file'] not in self.tests and not is_test_file(row['file'])
                 and (not owner.on or creates(row) == (owner.on == 'create')) and not _allowed(row, alone)]
 
     def partners(self, owner, target, rows, value):
         """The writes of `rows` that write the partner `target` (its `=value`) as the agreement names its class
         (`_held_writes`)."""
-        return [row for row in _held_writes(self.change.graph, owner, rows, target) if self.bound(row) and _holds(row, value or None)]
+        return [row for row in _held_writes(self.change.graph, owner, rows, target)
+                if not row.get('unclear') and _holds(row, value or None)]
 
     def misses(self, owner):
         """[(pair, missing, members, unconfirmed, calls)] of each partner some held write misses: the write rows that
@@ -1125,6 +1141,7 @@ def owner_pairs(change, index):
             scope = {'update': ' (updates only)', 'create': ' (creates only)'}.get(owner.on, '')
             detail += [f'{_pair_place(row)}: {_pair_place(unsure)} writes {pair}, but {why}: not confirmed'
                        for row, (unsure, why) in unconfirmed.values()]
+            detail += [_plain(row) for row in missing if _name_only(row)]
             if any(calls.values()):
                 detail.append('JS/TS calls resolved by name')
             found.issues.append(Issue(
@@ -1132,7 +1149,8 @@ def owner_pairs(change, index):
                 f'missing paired write: {where(missing)} writes {owner.name}; {OPERATION} does not write {pair}',
                 step, frozenset(row_function(row) for row in missing), frozenset(row['file'] for row in missing),
                 family='pair', subject=f'together {owner.name}',
-                parts=tuple((function, _pair_place(row), f'writes {owner.name} without {pair}{scope}', _pair_step(row, partner))
+                parts=tuple((function, _pair_place(row), f'writes {owner.name} without {pair}{scope}{_name_only(row)}',
+                             _pair_step(row, partner))
                             for function, row in members.items()),
                 fresh=frozenset(fresh), detail=tuple(detail)))
     return found
@@ -2597,15 +2615,19 @@ def show_lines(cfg, graph, index, name):
     outside it, a together agreement with its except= functions, a reference (`same NAME ref`) with its unregistered
     look-alikes; and for a writers or together agreement the fix the red line leaves out (4.7: a red line names no
     way to silence it)."""
-    lines = []
-    for owner in index.named(name):
+    lines, listed = [], set()
+    agreements = index.named(name)
+    for owner in agreements:
         if owner.kind == 'owner' and owner.writers:
             rows, fixtures, outside = _writers_rows(graph, owner)
             where = _agreement_place(graph, owner, "writers")
             lines.append(_writers_head(graph, owner))
             lines.extend('outside writers: ' + _plain(row) for row in outside)
-            lines.extend('test fixture (not held): ' + _plain(row) for row in fixtures if not _allowed(row, owner.writers))
-            lines.extend('unclear: ' + _plain(row) + f' {row.get("reason", "")}' for row in rows if row.get('unclear'))
+            fixtures = [row for row in fixtures if not _allowed(row, owner.writers)]
+            lines.extend('test fixture (not held): ' + _plain(row) for row in fixtures)
+            unclear = [row for row in rows if row.get('unclear')]
+            lines.extend('unclear: ' + _plain(row) + f' {row.get("reason", "")}' for row in unclear)
+            listed.update(_write_site(row) for row in [*outside, *fixtures, *unclear])
             if outside:
                 lines.append(f'fix: call {" or ".join(_writer_names(graph, owner))} instead; adding a '
                              f"function to the writers agreement ({where}) loosens it, which is the owner's decision")
@@ -2613,6 +2635,7 @@ def show_lines(cfg, graph, index, name):
             lines.append(_together_head(graph, owner))
             broken = _together_misses(cfg, graph, owner)
             lines.extend(f'missing {pair}: ' + _plain(row) for pair, missing in broken for row in missing)
+            listed.update(_write_site(row) for _, missing in broken for row in missing)
             if broken:
                 lines.append(_pair_fix(graph, owner, [pair for pair, _ in broken]))
         if owner.owner:
@@ -2625,13 +2648,18 @@ def show_lines(cfg, graph, index, name):
             lines.append(f'same {owner.name} ref {owner.file}:{owner.target_line}; {len(similar)} unregistered look-alikes '
                          '(not run here; check --all compares them)')
             lines.extend(f'look-alike {row["file"]}:{row["line"]} {row["qual"]}' for row in similar)
+    held, unheld = _name_matches(graph, agreements, name)
+    lines.extend(f'writes {name} ' + _plain(row) for row in held if _name_only(row) and _write_site(row) not in listed)
+    if unheld:
+        lines.append('matched by field name only (not held)')
+        lines.extend('  ' + _plain(row, match=False) for row in unheld)
     return lines
 
 
-def _plain(row):
+def _plain(row, *, match=True):
     """One write as `show_lines` lists it: `file:line function (kind, value ...)`."""
     value = f', value {row["value"]!r}' if 'value' in row else ''
-    return f'{row["file"]}:{row["line"]} {row["function"]} ({row["kind"]}{value})'
+    return f'{row["file"]}:{row["line"]} {row["function"]} ({row["kind"]}{value})' + (_name_only(row) if match else '')
 
 
 def _together_misses(cfg, graph, owner):
@@ -2725,12 +2753,36 @@ def field_spellings(graph):
     return found
 
 
+def _field_writes(graph, name):
+    """The field's write rows and name matches, shared by its show sections."""
+    fields = graph._derived.setdefault('agreement_field_writes', {})
+    if name not in fields:
+        fields[name] = graph.writes(name, by_name=True)
+    return fields[name]
+
+
+def _name_matches(graph, agreements, name):
+    """The field's name matches, split according to whether any agreement of that field holds them."""
+    classes = {_agreed_class(graph, owner) for owner in agreements if owner.kind == 'owner' and (owner.writers or owner.pairs)}
+    held, unheld = [], []
+    if classes:
+        for row in _field_writes(graph, name):
+            if _name_only(row) or row.get('form') == 'key':
+                rows = held if any(holds_field(row, graph=graph, cls=cls) for cls in classes) else unheld
+                rows.append(row)
+    return held, unheld
+
+
+def _write_site(row):
+    return row['file'], row['line'], row['function'], row['kind']
+
+
 def _writers_rows(graph, owner):
     """(every write of a writers agreement's field that it holds, also by field name alone (`_held_writes`: of its own
     class, no class-body default); the test fixtures among them; the writes outside its writers that are neither unclear
     nor a fixture), as `show_lines` lists them."""
     tests = {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
-    rows = _held_writes(graph, owner, graph.writes(owner.name, by_name=True))
+    rows = _held_writes(graph, owner, _field_writes(graph, owner.name))
     fixtures = [row for row in rows if _test_write(graph, row, tests)]
     outside = [row for row in rows if not row.get('unclear') and not _allowed(row, owner.writers) and row not in fixtures]
     return rows, fixtures, outside
@@ -2749,16 +2801,17 @@ def agreement_writes(cfg, graph, index, name):
     """{(file, line, function, kind)} of the writes `show_lines` lists for the agreements of `name` (outside a writers
     agreement's writers, test fixtures it does not allow, unclear ones; a together agreement's writes that miss a
     partner): `show` lists every other write of the field once."""
-    listed = set()
-    for owner in index.named(name):
+    agreements = index.named(name)
+    _, unheld = _name_matches(graph, agreements, name)
+    listed = {_write_site(row) for row in unheld}
+    for owner in agreements:
         if owner.kind == 'owner' and owner.writers:
             rows, fixtures, outside = _writers_rows(graph, owner)
-            listed.update((row['file'], row['line'], row['function'], row['kind']) for row in
+            listed.update(_write_site(row) for row in
                           [*outside, *(row for row in fixtures if not _allowed(row, owner.writers)),
                            *(row for row in rows if row.get('unclear'))])
         if owner.kind == 'owner' and owner.pairs:
-            listed.update((row['file'], row['line'], row['function'], row['kind'])
-                          for _, missing in _together_misses(cfg, graph, owner) for row in missing)
+            listed.update(_write_site(row) for _, missing in _together_misses(cfg, graph, owner) for row in missing)
     return listed
 
 

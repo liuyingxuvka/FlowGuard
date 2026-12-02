@@ -685,11 +685,12 @@ def _production_write(row, tests):
     """(holder, field) of a write row of production code, whatever its field; None for a row the writers check leaves
     out for where it is: a test's, a class-body default (`class_default`), a module's own code, a patch of a module's
     class, a row of no model or table. `tests` are the map's test files."""
+    from .owners import holds_field
     holder, name = row.get('model') or row.get('table'), row.get('field') or row.get('db_column')
     if row.get('language', 'python') == 'python' and row['how'] == 'attribute' and '.' in str(holder):
         return None             # `module.Class.method = ...` patches a module's class; it writes no data field
     if not holder or row['file'] in tests or is_test_file(row['file']) or row['function'] == '<module>' \
-            or class_default(row):      # a class-body default declares, it does not write
+            or not holds_field(row):
         return None
     return holder, name
 
@@ -794,7 +795,7 @@ def co_written(change, name, index):
     of the source `index` already pairs with this one, in either order, is no candidate (`show` lists the agreement).
     A list of several writers that leave a candidate out, which the line of an earlier candidate names already, is said
     once."""
-    from .owners import row_function
+    from .owners import holds_field, row_function
     agreed = [(anchor.name.casefold(), pair.partition('=')[0].casefold()) for anchor in index.entries
               if anchor.kind == 'owner' for pair in anchor.pairs]
 
@@ -804,9 +805,8 @@ def co_written(change, name, index):
     tests = {path for (path,) in change.graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
     def field_of(row):
         holder, column = row.get('model') or row.get('table'), row.get('field') or row.get('db_column')
-        bound = not row.get('unclear') and not (row.get('how') == 'name' and row.get('language', 'python') != 'python')
-        if not bound or not holder or column in ('*', '?', None) or row['file'] in tests or is_test_file(row['file']) \
-                or row['function'] == '<module>' or class_default(row):      # only functions write (PEMELPM-327)
+        if not holds_field(row) or row.get('unclear') or not holder or column in ('*', '?', None) \
+                or row['file'] in tests or is_test_file(row['file']) or row['function'] == '<module>':
             return None
         return f'{holder}.{column}'
     by_function, places = {}, {}

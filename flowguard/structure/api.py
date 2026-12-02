@@ -380,13 +380,16 @@ class MapHandle:
                     cls, dot, attr = written.rpartition('.')
                     if not dot or '[' in written or (row.get('unresolved') and not by_name):
                         continue
+                    operation = row.get('operation', 'assign')
                     rows.append(dict(node=row['node'], function=row['node'].partition(':')[2] or '<module>', file=row['file'],
                                      line=row['line'], column=None, call_line=row['line'],
-                                     how='name' if row.get('unresolved') else 'attribute', method='assign', kind='assign',
+                                     how='name' if row.get('unresolved') else 'attribute',
+                                     method='delattr' if operation == 'delattr' else 'assign', kind=operation,
                                      model=None if row.get('unresolved') else cls, field=attr, table=None, db_column=None,
                                      nested=False, unclear=False, schema=None, receiver=cls,
                                      reason='attribute assignment matched by field name only' if row.get('unresolved') else '',
                                      language=kind, **({} if row.get('unresolved') else {'owner': owner}),
+                                     **({'form': row['form']} if 'form' in row else {}),
                                      **({'value': row['value']} if row.get('literal') else {}),
                                      **({key: row[key] for key in ('value', 'values') if key in row} if row.get('values') else {})))
         if by_name:         # `data.f = x` whose object a resolved Prisma write reads (`tx.project.update({ data })`)
