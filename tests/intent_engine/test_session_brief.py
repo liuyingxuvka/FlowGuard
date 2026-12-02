@@ -695,13 +695,16 @@ def test_the_brief_stays_within_eight_lines_with_every_part_present(tmp_path, ca
                         'known.toml: python -m flowguard show rules'), lines
 
 
-def _last_run(cfg, baseline, lines):
+def _last_run(cfg, baseline, lines, *, intent_collection=False):
     from dataclasses import asdict
     from flowguard.intent.signals import Line
     from flowguard.structure.store import connect
+    stamp = 1.0
     with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
-        cache.save_last(con, dict(scope='repo', stamp=1.0, run='check --static', baseline=baseline, baseline_kind='task',
+        cache.save_last(con, dict(scope='repo', stamp=stamp, run='check --static', baseline=baseline, baseline_kind='task',
                                   lines=[asdict(Line(*line)) for line in lines]))
+        if intent_collection:
+            cache.put_meta(con, 'intent_collection', json.dumps(dict(stamp=stamp, unverified=[])))
 
 
 def test_new_task_says_which_reds_of_the_previous_task_are_before_now(tmp_path, capsys):
@@ -760,7 +763,8 @@ def test_new_task_keeps_every_red_no_baseline_moves_and_one_without_places(tmp_p
         ('red', 'input:comment', '', 'comment app.py:1: ...', 'correct it', ('app.py:1',)),           # no baseline moves it
         ('red', 'rule:LIMIT', 'LIMIT', 'rule LIMIT: ...', 'fix', ('tests/intent/policy.py:LIMIT',)),  # the intent cache's
         ('red', 'rules-entry:rule.x', '', 'rule.x: ...', 'correct it', ('.flowguard/rules.toml:rule.x',)),   # the catalog's
-        ('red', 'input:load', '', 'load tests/intent/policy.py:3: ...', 'correct it', ('tests/intent/policy.py:3',))])
+        ('red', 'input:load', '', 'load tests/intent/policy.py:3: ...', 'correct it', ('tests/intent/policy.py:3',))],
+        intent_collection=True)
     (root / 'app.py').write_text('def eligible(days: int): return days <= 3  # committed\n')
     git(root, 'commit', '--quiet', '-am', 'the previous task')
     assert cli.main(['--root', str(root), 'new-task']) == 0

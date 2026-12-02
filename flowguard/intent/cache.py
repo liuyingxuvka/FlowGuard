@@ -499,6 +499,8 @@ def structure_summary(cfg):
 LAST = 'last_lines'        # the `repo` slot's key, as 5.0 kept its one last run; other slots add a suffix
 REPO = 'repo'               # the slot of pytest and check
 STATIC = 'static'           # a standalone check --static
+PARTIAL = 'partial'         # a pytest session that did not cover the full selection
+NARROW_RUNS = frozenset({STATIC, PARTIAL})
 LEGACY_VITEST = 'vitest'    # a 5.0 record of a vitest run, which names no package
 
 
@@ -608,8 +610,9 @@ def _package_present(cfg, scope):
 
 def read_runs(cfg):
     """Every slot's last run as `save_last` (or `stamp_start`) stored it, with its `scope`, newest first (by its stamp or
-    a later start), read without building the map: `repo` (pytest, check), `static` (standalone check --static) if
-    newer than the completed repo run, and one `vitest:FOLDER` per package whose folder still holds its config.
+    a later start), read without building the map: `repo` (full pytest, check), `static` (standalone check --static)
+    and `partial` (pytest with a narrower selection) when newer than the completed repo run, and one `vitest:FOLDER`
+    per package whose folder still holds its config.
     The one record of FlowGuard 5.0 is the `repo` slot, or for a
     vitest run, which named no package, the slot `vitest` until the next vitest run replaces it. [] when no run stored
     any."""
@@ -628,10 +631,12 @@ def read_runs(cfg):
         if scope.startswith('vitest:') and not _package_present(cfg, scope):
             continue
         runs.append(dict(payload, scope=scope))
+    def recency(run):
+        return max(run['stamp'] or 0, run.get('started') or 0)
     repo_stamp = next((run['stamp'] for run in runs if run['scope'] == REPO), None)
     if repo_stamp is not None:
-        runs = [run for run in runs if run['scope'] != STATIC or run['stamp'] > repo_stamp]
-    return sorted(runs, key=lambda run: max(run['stamp'] or 0, run.get('started') or 0), reverse=True)
+        runs = [run for run in runs if run['scope'] not in NARROW_RUNS or recency(run) > repo_stamp]
+    return sorted(runs, key=recency, reverse=True)
 
 
 def read_last(cfg, scope=REPO):

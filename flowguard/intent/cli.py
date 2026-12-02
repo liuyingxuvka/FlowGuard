@@ -217,17 +217,19 @@ def _brief_reds(cfg, data):
     test, the most recent first (an ordinary failed test is no red)."""
     from .deps import test_scope
     summary, attempt = data['summary'], data['attempt'] or {}
+    result_rules = set()
     results = [f'load {message}' for result in data['results'].values() for value in result['items'].values()
                if value.get('kind') == 'load' for message in value.get('red', [])]
     for rid, item in summary['rules'].items():
         result = data['results'].get(rid, {})
         if _rule_colour(item, result) == 'red':        # a red colour has items
+            result_rules.add(rid)
             messages = [message for value in result['items'].values() for message in value.get('red', [])]
             results.extend(f'{rid}: {message}' for message in messages or ['reported red'])
     results = list(dict.fromkeys(results))
     files = [red for red in dict.fromkeys(f'load {error["file"]}:{error["line"]}: {error["msg"]}' for error in summary['errors'])
              if red not in results]
-    reds = dict(files=files, results=results,
+    reds = dict(files=files, results=results, result_rules=result_rules,
                 attempt=list(dict.fromkeys('verification: ' + message for message in attempt.get('errors', []))))
     in_scope = test_scope(cfg)
     failed = sorted(((test, reading) for test, reading in data['tests'].items()
@@ -256,15 +258,20 @@ def _dirty(cfg):
     return {os.fsdecode(name) for name in listed.split(b'\0') if name}
 
 
-def _recounted(cfg, line):
+def _recounted(cfg, line, stamp, collection, result_rules):
     """Is this red of the last run one the brief counts from where it is read now: an intent rule's or a test's
     (the intent cache and the test readings, `_brief_reds`), or an input problem of an intent file or a catalog file
-    (the static scan and `sources.catalog`)? `check`'s own red that pytest failed with no finding to say why
+    (the static scan and `sources.catalog`)? A rule red from a newer run is counted here unless the complete intent
+    collection already holds a red for the rule. `check`'s own red that pytest failed with no finding to say why
     (`test:pytest`) is no test's reading: it counts as a red of that run."""
     from .signals import family_of
     from .sources import CATALOG_FILES
     family = family_of(line['name'])
-    if family == 'rule' or family == 'test' and line['name'] != 'test:pytest':
+    if family == 'rule':
+        covered = (collection or {}).get('stamp')
+        return (covered is not None and stamp is not None and covered >= stamp
+                or line['name'].partition(':')[2] in result_rules)
+    if family == 'test' and line['name'] != 'test:pytest':
         return True
     intent = cfg.rel(cfg.intent)
     files = [place.rpartition(':')[0] for place in line['places']]
@@ -282,10 +289,10 @@ def _package(run):
 def _slot_label(run):
     """What the brief calls a slot's last run: a vitest package's by its folder (`web/`, `vitest` for the top folder), the
     other slots by their run (`pytest`, `check`, `check --static`)."""
-    return _package(run) or run['run']
+    return 'partial pytest' if run['scope'] == cache.PARTIAL else _package(run) or run['run']
 
 
-def _last_reds(cfg, baseline, runs):
+def _last_reds(cfg, baseline, runs, collection, result_rules):
     """(now before, {slot label: still red}) of the reds of each slot's last run (`cache.read_runs`), newest first, but
     those the brief counts where they are read now (`_recounted`). Count a finding member at its newest appearance.
     When a slot's run compared with another commit than
@@ -298,7 +305,7 @@ def _last_reds(cfg, baseline, runs):
     for run in runs:
         reds = []
         for line in run['lines']:
-            if line['kind'] != 'red' or _recounted(cfg, line):
+            if line['kind'] != 'red' or _recounted(cfg, line, run['stamp'], collection, result_rules):
                 continue
             key = (line['name'], line['function']) if line['name'] else ('', line['text'])
             if key not in seen:
@@ -316,29 +323,28 @@ def _last_reds(cfg, baseline, runs):
     return before, still
 
 
-def _red_tail(still, runs, reds, collection):
+def _red_tail(still, runs, last, reds, collection):
     """The brief's count of the reds that still stand, by where they come from (`_brief_reds`): the load errors of the
     intent files, `1 red in the intent files now`; the red intent results, `2 red in the intent results (complete
-    collection at 2026-11-23 12:54:36)`, counted with the `repo` slot's last run when that run made the collection;
+    collection at 2026-11-23 12:54:36)`, counted with the latest pytest or `check` when that run made the collection;
     and the reds of each slot's last run (`_last_reds`) with the last pytest attempt's, `1 red in the last run`,
     naming the runs when a vitest package holds reds or a standalone static check is visible (`1 red in the last run
     of web/`, `1 red in the last run of pytest`); one command lists them all, `: python -m flowguard show --last`.
     '' for none."""
-    last = next((run for run in runs if run['scope'] == cache.REPO), None)
-    repo = _slot_label(last) if last is not None else 'pytest'
+    latest = _slot_label(last) if last is not None else 'pytest'
     made = (collection or {}).get('stamp')
     merged = bool(reds['results']) and made is not None and last is not None and last['stamp'] is not None \
         and made >= last['stamp']
     added = len(reds['attempt']) + len(reds['results']) * merged
     if added:
-        still = dict(still, **{repo: still.get(repo, 0) + added})
+        still = dict(still, **{latest: still.get(latest, 0) + added})
     parts = [f'{len(reds["files"])} red in the intent files now'] if reds['files'] else []
     if reds['results'] and not merged:
         parts.append(f'{len(reds["results"])} red in the intent results'
                      + (f' (complete collection at {_when(made)})' if made is not None else ''))
     if still:
-        only_repo = list(still) == [repo] and all(run['scope'] != cache.STATIC for run in runs)
-        where = '' if only_repo else f'{"s" * (len(still) > 1)} of {" and ".join(still)}'
+        single_full = list(still) == [latest] and all(run['scope'] not in cache.NARROW_RUNS for run in runs)
+        where = '' if single_full else f'{"s" * (len(still) > 1)} of {" and ".join(still)}'
         parts.append(f'{sum(still.values())} red in the last run{where}')
     return '; '.join(parts) + ': python -m flowguard show --last' if parts else ''
 
@@ -352,6 +358,20 @@ def _failed_tail(failed):
     more = f' and {count - 1} more: python -m flowguard show --last' if count > 1 else ''
     return (f'{count} test{"s" * (count != 1)} failed when last run and {"have" if count != 1 else "has"} not run since: '
             f'{failed[0][0]}{more}')
+
+
+def _brief_selection(last, attempt, failed):
+    """The latest partial pytest run's selection and any earlier failures it left unread."""
+    if last is None or last['scope'] != cache.PARTIAL:
+        return '', failed
+    current = [item for item in failed if item[1]['stamp'] == last['stamp']]
+    earlier = len(failed) - len(current)
+    if not earlier:
+        return '', failed
+    facts = [f'{earlier} earlier failure{"s" if earlier != 1 else ""} not rerun']
+    if attempt and attempt.get('stamp') == last['stamp'] and attempt.get('declared'):
+        facts.append(f'{attempt["selected"]} of {attempt["declared"]} intent items selected')
+    return '; '.join(facts), current
 
 
 def _brief(cfg, data, baseline, note='', *, structure=()):
@@ -371,15 +391,17 @@ def _brief(cfg, data, baseline, note='', *, structure=()):
     found = catalog(cfg)
     waiting = _known_order(entry for entry in found.known.values() if entry.act != 'ignore')
     runs = cache.read_runs(cfg)
-    before, still = _last_reds(cfg, baseline, runs)
+    last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
     reds, failed = _brief_reds(cfg, data)
+    before, still = _last_reds(cfg, baseline, runs, data['collection'], reds['result_rules'])
+    selection, current = _brief_selection(last, data['attempt'], failed)
     tail = [f'{before} red from the previous task are now before'] if before else []
-    tail += [text for text in (_red_tail(still, runs, reds, data['collection']), _failed_tail(failed)) if text]
+    tail += [text for text in (_red_tail(still, runs, last, reds, data['collection']), _failed_tail(current)) if text]
     if found.issues:
         tail.append(f'{len(found.issues)} invalid entries in .flowguard/rules.toml or known.toml: python -m flowguard show rules')
     # The project's copy of the rules may still say what this FlowGuard no longer does.
     stale, unreadable = _stale_rules(cfg)
-    fixed = [*structure, *(['; '.join(tail)] if tail else []),
+    fixed = [*structure, *([selection] if selection else []), *(['; '.join(tail)] if tail else []),
              *([f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
                 f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
                 f'rewrites {"them" if len(stale) > 1 else "it"}'] if stale else []),
@@ -564,12 +586,14 @@ def _run_lines(run):
     from .signals import family_of
     who = f'FlowGuard {run["version"]}' if run.get('version') else 'FlowGuard'
     package = _package(run)
-    name = f'{run["run"]} {package}' if package else run['run']
+    name = f'{run["run"]} {package}' if package else _slot_label(run)
     started = run.get('started') and (f'a {run["run"]} run' + (f' of {package}' if package else '')
                                       + f' started at {_when(run["started"])} did not report')
     if run['stamp'] is None:        # a start note alone (`cache.stamp_start`)
         return [f'{who}: {started}; no earlier run' + (f' of {package}' if package else '') + ' is recorded']
-    lines = [f'{who} last run: {name} at {_when(run["stamp"])}']
+    selection = run.get('selection')
+    suffix = f' ({"; ".join(selection)})' if selection else ''
+    lines = [f'{who} last run: {name} at {_when(run["stamp"])}{suffix}']
     if started:
         lines.append(f'{started}; the lines below are from the run at {_when(run["stamp"])}')
     if run.get('pytest'):
@@ -596,6 +620,12 @@ def _kept_lines(cfg, data):
     reds, failed = _brief_reds(cfg, data)
     made = (data['collection'] or {}).get('stamp')
     lines = [fact for fact in [_selected(data)] if fact]
+    attempt, collection = data['attempt'] or {}, data['collection'] or {}
+    unverified = set(attempt.get('unverified', ()))
+    if unverified and made is not None and made != attempt.get('stamp') and 'unverified' in collection:
+        earlier = len(unverified.intersection(collection['unverified']))
+        lines.append(f'{len(unverified)} unverified: {earlier} also in the complete collection at {_when(made)}, '
+                     f'{len(unverified) - earlier} new')
     for key, where in (('files', 'red in the intent files now'),
                        ('results', 'red in the intent results' + (f' of the complete collection at {_when(made)}' if made else '')),
                        ('attempt', 'red in the last pytest attempt')):

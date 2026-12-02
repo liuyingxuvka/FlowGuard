@@ -55,18 +55,26 @@ def kept_out(folder, patterns):
     return False
 
 
-def test_scope(cfg):
-    """pytest's configured default file scope, never production testfile APIs: `testpaths`, `python_files`
-    and the folders `norecursedirs` keeps pytest out of (below a testpaths entry, `kept_out`)."""
-    options, paths = _pytest_options(cfg), []
-    for value in _patterns(options, 'testpaths', ['.']):
+def test_roots(cfg, testpaths=None):
+    """The configured collection roots, expanding testpaths as pytest does. Roots are absolute for path checks."""
+    if testpaths is None:
+        testpaths = _patterns(_pytest_options(cfg), 'testpaths', [])
+    paths = []
+    for value in testpaths:
         path = Path(value)
         if path.is_absolute() or not any(char in value for char in '*?['):
             path = path if path.is_absolute() else cfg.root / path
             paths.extend([path.resolve()] if path.exists() else [])
         else:
             paths.extend(path.resolve() for path in cfg.root.glob(value))
-    paths = paths or [cfg.root]
+    return paths or [cfg.root]
+
+
+def test_scope(cfg):
+    """pytest's configured default file scope, never production testfile APIs: `testpaths`, `python_files`
+    and the folders `norecursedirs` keeps pytest out of (below a testpaths entry, `kept_out`)."""
+    options = _pytest_options(cfg)
+    paths = test_roots(cfg, _patterns(options, 'testpaths', []))
     patterns = _patterns(options, 'python_files', ['test_*.py', '*_test.py'])
     skipped = _patterns(options, 'norecursedirs', NORECURSEDIRS)
     def recursed(path, base):

@@ -109,8 +109,12 @@ class Session:
         self.ordinary_selected, self.early_exit, self.session_errors = set(), [], []
         self.failures = dict(failed=0, error=0)     # pytest's own counts of the session's failed and error reports
         self.pytest_outcome = None                   # `session_outcome`, fixed with the session's verdict (`_verify`)
+        self.selection = ()                         # why the run is partial, fixed with its verdict
+        self.no_test = ''                           # a pytest usage error or empty collection, as reported by pytest
+        self.addopts_env = os.environ.get('PYTEST_ADDOPTS', '')
         self.internal_block = ''        # the block of FlowGuard's own error when the session has no observations
         self.ordinary_files, self.ordinary_deselected = set(), False
+        self.plugin_deselected = set()
         self.last_test = None
         self.completed = set()
         self.process_calls, self.closed = [], False
@@ -130,6 +134,11 @@ class Session:
         self.finishing = None            # when the session's own judgement began (`pytest_sessionfinish`)
         self._timing = False             # inside `timed`
         self.tool_seconds = time.perf_counter() - timing
+
+    @property
+    def run_scope(self):
+        from .cache import PARTIAL, REPO
+        return PARTIAL if self.selection else REPO
 
     @property
     def runtime(self):
@@ -1272,45 +1281,47 @@ class Observations:
     def report(self):
         """Judge the session: the 4.3 lines (`self.lines`, `signals.collect`) of every finding the session decides,
         and the report the runtime_observations payload keeps and `check` reads of its batch (the baseline, the
-        compared items and FlowGuard's own seconds). True when a line is red: FlowGuard fails a run only for red."""
+        compared items and FlowGuard's own seconds). A session where pytest ran no test reports just its source checks.
+        True when a line is red."""
         timing = time.perf_counter()
         from . import signals, sources
         from .imports import imported_hash, loaded_outside
-        self._rule_signals()
-        self._flow_signals()
-        items = self._compare()
-        # A file a test loaded by path and no test imported: its changed functions were never hooked (`scope`)
-        for name, (path, loader) in sorted(loaded_outside().items()):
-            file = self.cfg.rel(path)
-            if imported_hash(path) is None and any(point['changed'] for point in self.by_file.get(file, ())):
-                self._unchecked(file, [f'loaded by path as {name} ({loader}), not through import'], places=(file,))
-        # Only a call due for a comparison is `not compared`: a function that changed itself, or one of two or
-        # more same-name copies this change edits or marks (`_compare`). A lone unchanged `same` function has nothing
-        # to compare it with.
-        copies = Counter(point['name'] for point in self.points.values() if point['anchor'] and point['kind'] == 'sensor')
-        self.grey.extend(point['name'] + ': no comparable JSON result' for index, point, _, _, _ in self.records
-                         if self.runtime.readings[index].sample is None
-                         and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies))
-        model = self.state.model
-        for item, result in self.state.results.items():
-            if result.get('verdict') == 'grey':
-                self._unchecked(item.partition('::')[2], [str(reason) for reason in result.get('grey', ())] or ['unverified'])
-            # an intent item's red is already a failed test; a declaration that does not load is the model's error below
-            if result.get('red') and result.get('kind') != 'load':
-                self.carried.add(self._item_red(result))
-            if result.get('before'):
-                self._item_before(item, result)
-        # A rule whose anchor's copies took the different parameters they take now at the task start
-        # (`Engine.anchor_errors`) is before as the comments' finding is, with the rule's own step, where no red of the
-        # rule's stands beside it: one run never says that fact red and before.
-        for result in self.state.results.values():
-            rule = model.rules.get(result.get('rule') or '')
-            if result.get('anchor_before') and rule is not None and \
-                    self.findings.get((f'rule:{rule.id}', ''), dict(old=True)).get('old'):
-                for message in result['anchor_before']:
-                    self._rule_red(rule, message, place=self._site(result['target']) if result.get('target') else None,
-                                   old=True, files=result.get('files', ()))
-        self._judged_names()
+        model, items = self.state.model, []
+        if not self.state.no_test:
+            self._rule_signals()
+            self._flow_signals()
+            items = self._compare()
+            # A file a test loaded by path and no test imported: its changed functions were never hooked (`scope`)
+            for name, (path, loader) in sorted(loaded_outside().items()):
+                file = self.cfg.rel(path)
+                if imported_hash(path) is None and any(point['changed'] for point in self.by_file.get(file, ())):
+                    self._unchecked(file, [f'loaded by path as {name} ({loader}), not through import'], places=(file,))
+            # Only a call due for a comparison is `not compared`: a function that changed itself, or one of two or
+            # more same-name copies this change edits or marks (`_compare`). A lone unchanged `same` function has nothing
+            # to compare it with.
+            copies = Counter(point['name'] for point in self.points.values() if point['anchor'] and point['kind'] == 'sensor')
+            self.grey.extend(point['name'] + ': no comparable JSON result' for index, point, _, _, _ in self.records
+                             if self.runtime.readings[index].sample is None
+                             and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies))
+            for item, result in self.state.results.items():
+                if result.get('verdict') == 'grey':
+                    self._unchecked(item.partition('::')[2], [str(reason) for reason in result.get('grey', ())] or ['unverified'])
+                # an intent item's red is already a failed test; a declaration that does not load is the model's error below
+                if result.get('red') and result.get('kind') != 'load':
+                    self.carried.add(self._item_red(result))
+                if result.get('before'):
+                    self._item_before(item, result)
+            # A rule whose anchor's copies took the different parameters they take now at the task start
+            # (`Engine.anchor_errors`) is before as the comments' finding is, with the rule's own step, where no red of the
+            # rule's stands beside it: one run never says that fact red and before.
+            for result in self.state.results.values():
+                rule = model.rules.get(result.get('rule') or '')
+                if result.get('anchor_before') and rule is not None and \
+                        self.findings.get((f'rule:{rule.id}', ''), dict(old=True)).get('old'):
+                    for message in result['anchor_before']:
+                        self._rule_red(rule, message, place=self._site(result['target']) if result.get('target') else None,
+                                       old=True, files=result.get('files', ()))
+            self._judged_names()
         syntax = []             # files that cannot be parsed: only they are unverified
         for issue in self.index.issues:
             if issue.level == 'red' and issue.code == 'parameters':
@@ -1404,7 +1415,7 @@ class Observations:
         report = dict(baseline=self.missing or self.runtime.baseline, baseline_kind=self.baseline_kind,
                       baseline_ahead=self.baseline_ahead,
                       source_changed=self.changed or bool(self.mapped),
-                      comparison_requested=self.comparison_requested, items=items,
+                      comparison_requested=self.comparison_requested and not self.state.no_test, items=items,
                       seconds=self.state.tool_seconds + getattr(self.runtime, 'seconds', 0) + time.perf_counter() - timing)
         delivery = self.delivery()
         self.lines, self.ignored = signals.collect([delivery], found)
@@ -1478,11 +1489,10 @@ class Observations:
         """The payload `cache.save_last` keeps for `show --last` (`signals.last_run`) in the `repo` slot, with pytest's own
         outcome (`session_outcome`, set when the session's verdict is fixed)."""
         from . import signals
-        from .cache import REPO
-        return signals.last_run(self.lines, self.ignored, scope=REPO, run='pytest', stamp=self.state.started,
+        return signals.last_run(self.lines, self.ignored, scope=self.state.run_scope, run='pytest', stamp=self.state.started,
                                 baseline=self.missing or self.runtime.baseline, kind=self.baseline_kind,
                                 title=self.block(seconds).partition('\n')[0], seconds=seconds, compared=self.compared,
-                                pytest=self.state.pytest_outcome)
+                                pytest=self.state.pytest_outcome, selection=self.state.selection)
 
     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
         """Add `what` to the finding (name, function) of this session; returns that key."""
@@ -1636,18 +1646,59 @@ def pytest_addoption(parser):
     group.addoption('--flowguard-record-tests', action='store_true', help='Record the ordinary tests actually selected by check')
 
 
+COLLECTION_SELECTORS = {'keyword': '-k', 'markexpr': '-m', 'deselect': '--deselect', 'ignore': '--ignore',
+                        'ignore_glob': '--ignore-glob', 'lf': '--lf', 'stepwise': '--sw', 'stepwise_skip': '--sw-skip',
+                        'collectonly': '--collect-only', 'setuponly': '--setup-only', 'setupplan': '--setup-plan',
+                        'flowguard_rules': '--flowguard-rules'}
+COLLECTION_OVERRIDES = {'testpaths', 'python_files', 'python_classes', 'python_functions',
+                        'norecursedirs', 'collect_imported_tests', 'addopts'}
+
+
+def _collection_overrides(options):
+    return [value for value in options.override_ini or () if value.partition('=')[0].strip() in COLLECTION_OVERRIDES]
+
+
 def _require_complete_collection(config, state):
     options = config.option
-    selectors = ('keyword', 'markexpr', 'deselect', 'ignore', 'ignore_glob', 'lf', 'newfirst',
-                 'stepwise', 'stepwise_skip', 'collectonly', 'setuponly', 'setupplan')
-    overrides = {'testpaths', 'python_files', 'python_classes', 'python_functions',
-                 'norecursedirs', 'collect_imported_tests', 'addopts'}
     if (not config.getoption('--flowguard-record-tests') or config.getoption('--flowguard-rules') is not None
             or getattr(config.args_source, 'name', '') == 'ARGS'
-            or any(getattr(options, name, None) for name in selectors)
-            or any(value.partition('=')[0].strip() in overrides for value in (options.override_ini or ()))
+            or any(getattr(options, name, None) for name in (*COLLECTION_SELECTORS, 'newfirst'))
+            or _collection_overrides(options)
             or state.ordinary_deselected):
         raise pytest.UsageError('complete checks require the full ordinary collection: no paths, filters or collection overrides')
+
+
+def _selection(state, missing, declared, early, no_test):
+    """The reasons this verdict does not cover the repository's complete default pytest selection."""
+    from shlex import split
+    from .deps import test_roots
+    config = state.config
+    invocation = config.invocation_params
+    paths = [(invocation.dir / arg).resolve() for arg in config.args if '::' not in arg]
+    covers = all(any(root.is_relative_to(path) for path in paths)
+                 for root in test_roots(state.cfg, config.getini('testpaths')))
+    reasons = [arg for arg in config.args if '::' in arg or not covers]
+    arguments = [*split(state.addopts_env), *invocation.args]
+    options = config._parser.parse_known_args(arguments)
+    for name, flag in COLLECTION_SELECTORS.items():
+        value = getattr(options, name, None)
+        if value is True:
+            reasons.append(flag)
+        elif isinstance(value, (tuple, list)):
+            reasons.extend(f'{flag} {entry}' for entry in value)
+        elif value or name == 'flowguard_rules' and value is not None:
+            reasons.append(f'{flag} {value}'.rstrip())
+    reasons.extend(f'-o {value}' for value in _collection_overrides(options))
+    if state.plugin_deselected and any(arg.startswith('-') for arg in arguments):
+        count = len(state.plugin_deselected)
+        reasons.append(f'deselected {count} test{"s" if count != 1 else ""}')
+    if missing:
+        reasons.append(f'selected {len(state.selected)} of {len(declared)} intent items')
+    if early:
+        reasons.append('ended early')
+    if no_test:
+        reasons.append(no_test)
+    return tuple(reasons)
 
 
 
@@ -1911,8 +1962,15 @@ def pytest_deselected(items):
     from .calibration import probe_context
     if any(probe_context(item.config) for item in items):
         return
-    if _CURRENT is not None and any(not isinstance(item, IntentItem) for item in items):
+    ordinary = {item.nodeid for item in items if not isinstance(item, IntentItem)}
+    if _CURRENT is not None and ordinary:
         _CURRENT.ordinary_deselected = True
+        # Pytest's own filters already have a reason in the selection. Only a separate plugin's deselection adds a count.
+        caller = sys._getframe(1)
+        while caller is not None and caller.f_globals.get('__name__', '').startswith('pluggy.'):
+            caller = caller.f_back
+        if caller is not None and not caller.f_globals.get('__name__', '').startswith('_pytest.'):
+            _CURRENT.plugin_deselected.update(ordinary)
 
 
 def pytest_keyboard_interrupt(excinfo):
@@ -1946,7 +2004,8 @@ def sentinel(config: pytest.Config):
             incomplete += '; additional scenario bindings are not counted without the plugin: ' + ', '.join(unresolved)
         raise AssertionError(f'FlowGuard plugin not loaded: 0 of {len(declared)} intent items; missing '
                              + ', '.join(declared[:3]) + incomplete + ' -> load -p flowguard.intent.plugin')
-    declared = set(state.get_model().declared_items())
+    model = state.get_model()
+    declared = set(model.declared_items())
     missing = _missing(state, declared)
     state.sentinel = 'failed' if missing else 'ok'
     from .calibration import probe_context
@@ -1957,7 +2016,19 @@ def sentinel(config: pytest.Config):
     red = ('\n' + ledger.summary(replace(fallbacks, sections=[])) + ' -> run python -m flowguard ledger check for all '
            'differences and entries to copy\n' + '\n'.join('red: ' + finding.text for finding in fallbacks.red)) if fallbacks.red else ''
     if missing:
-        raise AssertionError(f'only {len(declared) - len(missing)} of {len(declared)} intent items collected or reusable; missing ' + ', '.join(missing[:3]) + ' -> run the complete declared collection' + red)
+        missing_items = set(missing)
+        calibration = sorted({binding.anchor.calibrated_by
+                              for rid, rule in model.rules.items()
+                              if any(f'{model.file_of[rid]}::{item}' in missing_items for item in model.items_of(rule))
+                              for binding in rule.homes if getattr(binding, 'anchor', None)
+                              and binding.anchor.calibrated_by
+                              and not any(state.observations._named_test(test.nodeid, binding.anchor.calibrated_by)
+                                          for test in state.source_items)})
+        include = state.cfg.rel(state.cfg.intent)
+        if calibration:
+            include += ' and the calibrated_by tests ' + ', '.join(calibration)
+        raise AssertionError(f'only {len(declared) - len(missing)} of {len(declared)} intent items collected or reusable; '
+                             f'missing {", ".join(missing[:3])} -> include {include} in the same collection' + red)
     if red:
         # The intent collection is complete; only the ledger fails this sentinel.
         state.sentinel_ledger = True
@@ -2296,6 +2367,7 @@ def finish_verified(session, exitstatus):
         if observed is not None and observed.session_red:
             state.session_red.extend(observed.text.splitlines() or ['red: ' + line.text for line in observed.session_red])
     except Exception as error:      # R106: FlowGuard's own error, reported with its text after pytest's summary
+        state.selection += ('FlowGuard internal error',)
         _internal_error(session, state, error)
 
 
@@ -2324,7 +2396,7 @@ def _internal_error(session, state, error):
     FlowGuard broke), junit's flowguard::session case, and show --last with the whole traceback. A cache that cannot
     take that record is said on stderr with its error's text."""
     from . import signals
-    from .cache import REPO, save_last
+    from .cache import save_last
     from flowguard.map.common import cache_dir
     line = internal_error_line(error)
     if session.exitstatus == pytest.ExitCode.OK:
@@ -2339,8 +2411,9 @@ def _internal_error(session, state, error):
     else:       # the session ended before it could compare anything (its collection did not finish)
         heading = signals.title([line], baseline=None, kind='HEAD', seconds=state.tool_seconds)
         state.internal_block = signals.render_block([line], title=heading)
-        payload = signals.last_run([line], 0, scope=REPO, run='pytest', stamp=state.started, baseline=None, kind='HEAD',
-                                   title=heading, seconds=state.tool_seconds, pytest=state.pytest_outcome)
+        payload = signals.last_run([line], 0, scope=state.run_scope, run='pytest', stamp=state.started, baseline=None,
+                                   kind='HEAD', title=heading, seconds=state.tool_seconds, pytest=state.pytest_outcome,
+                                   selection=state.selection)
     # the reds the verdict had found before it failed, then its own error
     state.session_red.extend(['red: ' + found.text for found in (observed.session_red if observed is not None else ())]
                              + ['red: ' + line.text])
@@ -2413,27 +2486,34 @@ def _verify(session, exitstatus):
     model = state.get_model()
     declared = set(model.declared_items())
     ended, unrun = exitstatus, len(_unrun(state))     # as pytest ended the session; before the completion policy runs
+    no_test = (f'no test ran (pytest exit {int(ended)})'
+               if ended in (pytest.ExitCode.USAGE_ERROR, pytest.ExitCode.NO_TESTS_COLLECTED) else '')
+    state.no_test = no_test
     if state.complete_collection is not None:
         unfinished = state.complete_collection - state.completed
         if unfinished:
             state.session_errors.append('complete collection did not finish: ' + ', '.join(sorted(unfinished)[:3]))
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
     _completion_policy(session, state, declared)
-    state.rule_contracts()
-    if state.observations is not None and state.observations.report():
+    if not no_test:
+        state.rule_contracts()
+    if state.observations is not None and state.observations.report() and not no_test:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     state.session_red[:0] = state.session_errors
     exitstatus = session.exitstatus
     state.pytest_outcome = session_outcome(session, state)
+    early = ended_early(session, state, ended, unrun) if not no_test else ''
     if state.observations is not None:
-        state.observations.note = ended_early(session, state, ended, unrun)
+        state.observations.note = no_test or early
         if state.observations.baseline_error is not None:
             # This cache refused the baseline. Its single red records why, and it cannot hold this run's record.
             return
     missing = _missing(state, declared)
+    state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
     attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
                    deferred=len(state.deferred), missing=missing, sentinel=state.sentinel, exit=int(exitstatus),
-                   errors=state.session_errors, stamp=state.started, deep=model.deep)
+                   errors=state.session_errors, stamp=state.started, deep=model.deep,
+                   unverified=sorted(item for item, result in state.results.items() if result.get('verdict') == 'grey'))
     if state.complete_collection is not None:
         attempt['complete_collection'] = dict(collected_nodeids=sorted(state.complete_collection),
                                                completed_nodeids=sorted(state.completed))
@@ -2458,15 +2538,16 @@ def _verify(session, exitstatus):
                 con.executescript(SCHEMA + 'CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);\n')
                 with con:
                     begin_write(con)
-                    if state.readings:
+                    if state.readings or no_test:
                         _meta(con, 'intent_attempt', attempt)
-                        if state.observations is not None and state.observations.payload is not None:
+                    if state.readings:
+                        if not no_test and state.observations is not None and state.observations.payload is not None:
                             _meta(con, 'runtime_observations', state.observations.payload)
-                        if state.observations is not None and state.observations.structure is not None:
-                            from .cache import save_structure
-                            save_structure(con, state.observations.structure)
                         _save_readings(con, state)
                         _save_ordinary_collection(con, session, state)
+                    if state.observations is not None and state.observations.structure is not None:
+                        from .cache import save_structure
+                        save_structure(con, state.observations.structure)
                     _save_last(con, state)
         return
     with closing(state.get_map()) as mapping:
@@ -2474,19 +2555,20 @@ def _verify(session, exitstatus):
         con.executescript(SCHEMA)
         begin_write(con)
         _meta(con, 'intent_attempt', attempt)
-        if state.observations is not None and state.observations.payload is not None:
+        if not no_test and state.observations is not None and state.observations.payload is not None:
             _meta(con, 'runtime_observations', state.observations.payload)
         if state.observations is not None and state.observations.structure is not None:
             from .cache import save_structure
             save_structure(con, state.observations.structure)
-        if not missing and state.sentinel == 'ok' and not state.session_errors:
-            _meta(con, 'intent_collection', attempt)
+        if not no_test and not missing and state.sentinel == 'ok' and not state.session_errors:
             # A complete collection's results are all the intent results there are: an item no longer declared (a
             # file's `::load` once it loads, a moved home's, `:live]` outside --deep) is no current result.
             con.executemany('DELETE FROM result WHERE item=?', [(item,) for (item,) in con.execute('SELECT item FROM result').fetchall()
                                                                 if item not in declared])
             for item, result in state.results.items():
                 con.execute('INSERT OR REPLACE INTO result VALUES(?,?,?,?,?)', (item, result['rule'], result['verdict'], _json(result), state.started))
+            unverified = sorted(item for (item,) in con.execute("SELECT item FROM result WHERE verdict = 'grey'"))
+            _meta(con, 'intent_collection', dict(attempt, unverified=unverified))
             from .deps import Now, record
             from .cache import save_dependencies
             fresh = {result['rule'] for result in state.results.values() if result['rule'] is not None}

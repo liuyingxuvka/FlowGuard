@@ -170,8 +170,7 @@ def test_the_pytest_session_gives_the_engine_its_comparison_commit(tmp_path):
 
 
 def test_every_pytest_run_that_prints_a_block_keeps_it_for_show_last(tmp_path):
-    """show --last never prints an earlier run as the last one: a run that selects no test prints its block and keeps
-    it, and show --last says which run it was and when."""
+    """A run that selects no test keeps its own block and leaves the full run visible below it."""
     from tests.intent_engine.test_default_runtime_signals import _project, _run
     from tests.intent_engine._cli_fixture import block, last
     policy = _project(tmp_path, '''
@@ -192,9 +191,12 @@ def test_every_pytest_run_that_prints_a_block_keeps_it_for_show_last(tmp_path):
     nothing = _run(tmp_path, '-k', 'nothing_matches')
     assert nothing.returncode == 5, nothing.stdout + nothing.stderr
     shown = last(tmp_path).splitlines()
-    assert shown[0].startswith(f'FlowGuard {__version__} last run: pytest at ') and shown[1] == 'pytest: exit 5, 0 failed', shown
+    assert shown[0].startswith(f'FlowGuard {__version__} last run: partial pytest at '), shown
+    assert shown[1] == 'pytest: exit 5, 0 failed', shown
     untimed = lambda title: title.rpartition('; ')[0]
-    assert untimed(shown[2]) == untimed(block(nothing)[0]) and not any(line.startswith('red: ') for line in shown), (shown, nothing.stdout)
+    assert untimed(shown[2]) == untimed(block(nothing)[0]), (shown, nothing.stdout)
+    assert shown[3].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
+    assert [line for line in shown if line.startswith('red: ')] == [block(red)[1]], shown
 
 
 def test_the_terminal_junit_and_show_last_give_one_run_the_same_first_line(tmp_path):
@@ -350,8 +352,8 @@ def _hand(root):
 def test_a_failed_test_the_last_run_did_not_select_is_counted_as_such_and_show_last_lists_it(tmp_path, capsys):
     """PEMEL17-14: after `pytest` (test_a failed), `pytest tests/test_b.py`, a commit and new-task, 5.0's brief said
     `1 still red: python -m flowguard show --last`, and show --last printed only the last run, `0 red`: no route
-    listed the failure, and an ordinary failed test was called red. The brief now counts it as a failed test with its
-    id, from the readings it keeps (`cli._brief_reds`), and show --last lists each with its outcome, when it ran and
+    listed the failure, and an ordinary failed test was called red. The brief counts earlier failures without
+    rerunning them; show --last lists each with its outcome, when it ran and
     whether the last pytest run selected it; a run of the test that passes clears it."""
     _hand(tmp_path)
     assert run(tmp_path).returncode == 1
@@ -359,12 +361,12 @@ def test_a_failed_test_the_last_run_did_not_select_is_counted_as_such_and_show_l
     _commit(tmp_path, {'notes.txt': 'x\n'})
     assert cli.main(['--root', str(tmp_path), 'new-task']) == 0
     brief = capsys.readouterr().out.splitlines()
-    assert brief[-1] == '1 test failed when last run and has not run since: tests/test_a.py::test_x', brief
+    assert brief[-1] == '1 earlier failure not rerun', brief
     assert not any('red' in line for line in brief[1:]), brief
     shown = _cli_fixture.last(tmp_path).splitlines()
     readings = cache.read(load_config(tmp_path))
     when = lambda stamp: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stamp))
-    assert shown[:2] == [f'FlowGuard {__version__} last run: pytest at {when(readings["attempt"]["stamp"])}',
+    assert shown[:2] == [f'FlowGuard {__version__} last run: partial pytest at {when(readings["attempt"]["stamp"])} (tests/test_b.py)',
                          'pytest: exit 0, 0 failed'], shown
     assert shown[-2:] == ['tests that failed when last run and have not run since (the brief counts these):',
                           f'    tests/test_a.py::test_x: failed (call) at {when(readings["tests"]["tests/test_a.py::test_x"]["stamp"])}; '
@@ -472,8 +474,9 @@ def test_a_run_that_selects_no_intent_item_keeps_the_count_and_says_whose_result
     at = _at(tmp_path)
     assert _tail(tmp_path, capsys) == [f'2 red in the intent results (complete collection at {at}): python -m flowguard show --last']
     shown = _cli_fixture.last(tmp_path).splitlines()
-    assert shown[2:] == [
-        shown[2], f'the last pytest run selected 0 of 3 intent items; the intent results are those of the complete collection at {at}',
+    assert any(line.startswith(f'FlowGuard {__version__} last run: pytest at ') for line in shown[3:]), shown
+    assert shown[-4:] == [
+        f'the last pytest run selected 0 of 3 intent items; the intent results are those of the complete collection at {at}',
         f'red in the intent results of the complete collection at {at} (the brief counts these):',
         '    WINDOW: app.orders.accept: 1 of 6 cells disagree; smallest days=4 -> rule False, code True',
         '    WINDOW: app.orders.accept: 1 of 1 rows disagree; smallest days=4 -> rule False, code True (row L12)'], shown

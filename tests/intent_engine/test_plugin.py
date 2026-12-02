@@ -182,6 +182,17 @@ def test_plain_pytest_executes_declared_items_and_sentinel(sample):
         assert connection.execute('SELECT count(*) FROM result').fetchone()[0] == 3
 
 
+def test_partial_run_explains_the_source_of_an_unverified_intent_item(sample):
+    from tests.intent_engine._cli_fixture import last
+
+    complete = run(sample)
+    assert complete.returncode == 0 and '1 unverified' in complete.stdout, complete.stdout
+    partial = run(sample, 'tests/intent')
+    assert partial.returncode == 0 and '1 unverified' in partial.stdout, partial.stdout
+    shown = last(sample)
+    assert '1 unverified: 1 also in the complete collection at ' in shown and ', 0 new' in shown, shown
+
+
 def test_complete_item_summary_reuses_the_real_results_without_executing_homes_again(sample):
     (sample / 'tests/conftest.py').write_text('''import pytest
 @pytest.hookimpl(tryfirst=True)
