@@ -576,6 +576,29 @@ def _pytest_line(outcome):
             + (f', {outcome["stopped"]}' if outcome['stopped'] else ''))
 
 
+def _timing_lines(timing):
+    """The measured phase line and, when there were observations, the busiest recording sites."""
+    changed, files = timing['changed'], timing['files']
+    size = f' for {changed} changed function{"s" * (changed != 1)} in {files} file{"s" * (files != 1)}'
+    if 'hooked' in timing:
+        hooked = timing['hooked']
+        size += f' ({hooked} method{"s" * (hooked != 1)} hooked)'
+    parts = []
+    for phase in timing['phases']:
+        name = phase['name']
+        label = f'{name} {phase["seconds"]:.1f} s'
+        if 'jobs' in phase:
+            count = phase['jobs']
+            label += f' ({count} job{"s" * (count != 1)})'
+        if name in ('baseline runs', 'sealed compare'):
+            label += size
+        parts.append(label)
+    lines = ['time: ' + ', '.join(parts)]
+    if timing['observations']:
+        lines.append('slowest observations: ' + ', '.join(f'{site} {seconds:.3f} s' for site, seconds in timing['observations']))
+    return lines
+
+
 def _run_lines(run):
     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
     ran it and when (`FlowGuard 5.1.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
@@ -609,6 +632,8 @@ def _run_lines(run):
     if run.get('compared'):
         lines.append('compared:' if run['run'] == 'vitest' else 'compared, unchanged:')
         lines.extend('    ' + text for text in run['compared'])
+    if 'timing' in run:
+        lines.extend(_timing_lines(run['timing']))
     return lines
 
 

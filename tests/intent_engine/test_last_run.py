@@ -195,7 +195,8 @@ def test_every_pytest_run_that_prints_a_block_keeps_it_for_show_last(tmp_path):
     assert shown[1] == 'pytest: exit 5, 0 failed', shown
     untimed = lambda title: title.rpartition('; ')[0]
     assert untimed(shown[2]) == untimed(block(nothing)[0]), (shown, nothing.stdout)
-    assert shown[3].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
+    assert shown[3].startswith('time: '), shown
+    assert shown[4].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
     assert [line for line in shown if line.startswith('red: ')] == [block(red)[1]], shown
 
 
@@ -474,6 +475,7 @@ def test_a_run_that_selects_no_intent_item_keeps_the_count_and_says_whose_result
     at = _at(tmp_path)
     assert _tail(tmp_path, capsys) == [f'2 red in the intent results (complete collection at {at}): python -m flowguard show --last']
     shown = _cli_fixture.last(tmp_path).splitlines()
+    assert shown[3].startswith('time: '), shown
     assert any(line.startswith(f'FlowGuard {__version__} last run: pytest at ') for line in shown[3:]), shown
     assert shown[-4:] == [
         f'the last pytest run selected 0 of 3 intent items; the intent results are those of the complete collection at {at}',

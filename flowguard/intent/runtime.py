@@ -1427,6 +1427,7 @@ class Runtime:
         self._texts, self._exported, self._loaded = {}, {}, {}     # project modules the sealed environment reads
         self._renames = None        # {path now: path at the baseline} of the files this change moved (`baseline_place`)
         self._seen, self._test, self.ran, self.seconds = {}, '', set(), 0.0
+        self.observation_seconds = {}  # string sites only; timing keeps no observed function or value alive
         self.outcomes = {}          # each ordinary test's phases that did not pass: [(when, outcome, error)]
 
     @property
@@ -1611,6 +1612,11 @@ class Runtime:
         except (OSError, ValueError, TypeError) as error:
             reading.field_reasons.append(str(error))
 
+    def _time_observation(self, site, started):
+        elapsed = _PERF() - started
+        self.seconds += elapsed
+        self.observation_seconds[site] = self.observation_seconds.get(site, 0.0) + elapsed
+
     def observe(self, original, bound, *, owner=None, name='', axes=None, private=False, fields=(), line=0, recorded=None,
                 named=False, retain_actual=True):
         started = _PERF()
@@ -1627,8 +1633,9 @@ class Runtime:
         seen = self._seen.setdefault(function, {}) if not private else None
         if seen is not None and key is not None and key in seen:
             # This encoded input was recorded before (design 4.5): one encode and one lookup, no reading.
-            seen[key].tests.add(self.test)
-            self.seconds += _PERF() - started
+            reading = seen[key]
+            reading.tests.add(self.test)
+            self._time_observation(reading.target, started)
             return original(*bound.args, **bound.kwargs)
         token = _PRIVATE.set(True)
         observing = _OBSERVING.set(_OBSERVING.get() | {function})
@@ -1653,7 +1660,7 @@ class Runtime:
         self.readings.append(reading)
         _OBSERVING.reset(observing)
         _PRIVATE.reset(token)
-        self.seconds += _PERF() - started
+        self._time_observation(reading.target, started)
         try:
             value = original(*bound.args, **bound.kwargs)
         except BaseException as error:
@@ -1663,13 +1670,13 @@ class Runtime:
             else:
                 reading.reasons.append('original call raised ' + _type_name(error))
             self._record(reading, recorded, raised=True)
-            self.seconds += _PERF() - started
+            self._time_observation(reading.target, started)
             raise
         started = _PERF()
         if retain_actual:
             reading.actual = (dict(bound.arguments), value)
         self._record(reading, recorded, value, retain_actual=retain_actual)
-        self.seconds += _PERF() - started
+        self._time_observation(reading.target, started)
         return value
 
     def _record(self, reading, recorded, value=None, *, raised=False, retain_actual=True):

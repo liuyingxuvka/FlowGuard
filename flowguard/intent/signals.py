@@ -885,13 +885,25 @@ def collect(deliveries, found=None, *, everything=False):
     return lines, ignored
 
 
+def run_timing(phases, *, jobs, changed, files, observations, hooked=None):
+    """The measured parts of one run, with its change size and at most three timed observation sites."""
+    from heapq import nsmallest
+    result = dict(phases=[dict(name=name, seconds=seconds, **({'jobs': jobs[name]} if name in jobs else {}))
+                          for name, seconds in phases.items()],
+                  changed=changed, files=files,
+                  observations=nsmallest(3, observations.items(), key=lambda item: (-item[1], item[0])))
+    if hooked is not None:
+        result['hooked'] = hooked
+    return result
+
+
 def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
-             selection=None):
+             selection=None, timing=None):
     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
     points it compared and, for a pytest session, pytest's own outcome (`plugin.session_outcome`: exit, failed, errors,
-    stopped) and its selection reasons (empty for full pytest runs)."""
+    stopped) and its selection reasons (empty for full pytest runs). A run that measures its phases includes `timing`."""
     from dataclasses import asdict
     from flowguard import __version__
     payload = dict(scope=scope, version=__version__, stamp=stamp, run=run, baseline=baseline, baseline_kind=kind,
@@ -899,6 +911,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
                    compared=list(compared), pytest=pytest)
     if selection is not None:
         payload['selection'] = list(selection)
+    if timing is not None:
+        payload['timing'] = timing
     return payload
 
 

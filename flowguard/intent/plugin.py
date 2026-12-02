@@ -132,7 +132,10 @@ class Session:
         self.sentinel_ledger = False
         self.session_red = []            # reds only the session decides: a failed JUnit testcase
         self.finishing = None            # when the session's own judgement began (`pytest_sessionfinish`)
-        self._timing = False             # inside `timed`
+        self._timing = threading.local()
+        self._timing_lock = threading.Lock()
+        self.phase_seconds = Counter()
+        self.setup_seconds = 0.0
         self.tool_seconds = time.perf_counter() - timing
 
     @property
@@ -201,24 +204,34 @@ class Session:
         return refused
 
     @contextmanager
-    def timed(self):
-        """FlowGuard's own work in the session (`tool_seconds`, the first line's time): counted once where timed parts
-        nest (the model's load inside the collection's finish)."""
-        if self._timing:
+    def timed(self, phase=None):
+        """Count nested work once, assigning a named child phase its own time. Imports in another thread have
+        their own active timer and add their work to the same session."""
+        parent = getattr(self._timing, 'active', None)
+        if parent is not None and (phase is None or phase == parent[0]):
             yield
             return
-        self._timing, started = True, time.perf_counter()
+        active = [phase, time.perf_counter(), 0.0]
+        self._timing.active = active
         try:
             yield
         finally:
-            self._timing = False
-            self.tool_seconds += time.perf_counter() - started
+            elapsed = time.perf_counter() - active[1]
+            self._timing.active = parent
+            if parent is not None:
+                parent[2] += elapsed
+            with self._timing_lock:
+                if parent is None:
+                    self.tool_seconds += elapsed
+                if phase is not None:
+                    self.phase_seconds[phase] += elapsed - active[2]
 
     def get_model(self, session=None):
         if self.model is None:
             with self.timed(), self.verification():
                 importer = partial(_pytest_loader, session) if session is not None else None
                 self.model = load(self.cfg, pytest_loader=importer)
+                self.phase_seconds['map'] += self.model.map_seconds
                 self.model.deep = self.config.getoption('--flowguard-deep', default=False)
                 self.engine = Engine(self.model)
         return self.model
@@ -285,7 +298,8 @@ class Session:
             from flowguard.structure.store import UnreadableConfig
             from ..map.common import MapError
             try:
-                self.map = build(self.cfg.root, roots=self.cfg.roots)
+                with self.timed('map'):
+                    self.map = build(self.cfg.root, roots=self.cfg.roots)
             except UnreadableConfig as error:
                 raise MapError(str(error)) from error
         return self.map
@@ -308,7 +322,8 @@ class Session:
                     self.ledger_result = ledger.Result(present=True, entries=len(entries), red=red, sections=sections)
                     return self.ledger_result
                 baseline = self.config.getoption('--flowguard-base', default=None) or cache.session_baseline(self.cfg)
-                self.ledger_result = ledger.evaluate(self.cfg, graph, baseline=baseline)
+                with self.timed('map checks'):
+                    self.ledger_result = ledger.evaluate(self.cfg, graph, baseline=baseline)
                 self.ledger_judged = True
             except (MapError, OSError, UnicodeError) as error:
                 self.ledger_result = ledger.Result(present=True, red=[ledger.Finding(
@@ -757,6 +772,8 @@ class Observations:
                        and a.file.endswith('.py')}
         self.changed, self.records, self.grey = bool(self.files), [], []
         self.metadata, self.bound, self.event_codes, self.payload = {}, {}, {}, None
+        self.replay_jobs = Counter()
+        self.hooked_methods = set()
         self.structure = None
         self.old_copies = set()     # the same names whose copies this change leaves as they were (`_compare`)
         self.old_parameters = None  # the same names whose copies took their different parameters at the task start
@@ -935,7 +952,7 @@ class Observations:
         token = _PRIVATE.set(True)
         try:
             # A module first imported inside a replayed call is bound by FlowGuard, not by that call.
-            with unguarded():
+            with self.state.timed('hooks'), unguarded():
                 if self.capture is not None:
                     self.capture.loaded(module)
                 return self._bind_module(module)
@@ -976,6 +993,8 @@ class Observations:
                     named=bool(anchor and anchor.calibrated_by and self._named_test(self.runtime.test, anchor.calibrated_by)),
                     retain_actual=point['target'] in self.rules or bool(anchor and anchor.calibrated_by)))
                 point['original'] = original
+                if receiver is not None:
+                    self.hooked_methods.add(point['target'])
             except (ValueError, TypeError, sites.NotMutable) as error:
                 self.grey.append(point['name'] + ': ' + str(error))
                 self.unhooked.add(point['target'])      # its not compared line says why (`_compare` adds none)
@@ -1023,8 +1042,12 @@ class Observations:
             file, module = point['file'], point['module']
             if old and file in self.renamed:        # at the baseline a moved file imported from its old place
                 file, module = self.renamed[file], R._module_at(self.renamed[file], file, module)
-            return R.sealed(text, point['qual'], sample['args'], sample['kwargs'], self.runtime.imports(file, module, old)) \
-                if text is not None else dict(status='unavailable', reason='no baseline source')
+            if text is None:
+                return dict(status='unavailable', reason='no baseline source')
+            phase = 'baseline runs' if old else 'current runs'
+            self.replay_jobs[phase] += 1
+            with self.state.timed(phase):
+                return R.sealed(text, point['qual'], sample['args'], sample['kwargs'], self.runtime.imports(file, module, old))
         def value(out):
             return out.get('value') if out['status'] == 'ok' else {'raises': out.get('error')}
         def equal(left, right):
@@ -1289,8 +1312,9 @@ class Observations:
         from .imports import imported_hash, loaded_outside
         model, items = self.state.model, []
         if not self.state.no_test:
-            self._rule_signals()
-            self._flow_signals()
+            with self.state.timed('verification'):
+                self._rule_signals()
+                self._flow_signals()
             items = self._compare()
             # A file a test loaded by path and no test imported: its changed functions were never hooked (`scope`)
             for name, (path, loader) in sorted(loaded_outside().items()):
@@ -1352,15 +1376,17 @@ class Observations:
                     if collector is not None and key in collector.static:
                         found = collector.static[key]
                     else:
-                        found = owners.static_findings(self.cfg, graph, anchors.collect(graph), self.runtime.baseline,
-                                                      everything=everything)
+                        with self.state.timed('map checks'):
+                            found = owners.static_findings(self.cfg, graph, anchors.collect(graph), self.runtime.baseline,
+                                                          everything=everything)
                         if collector is not None:
                             collector.static[key] = found
                     self.structure = found.summary         # the session brief's count of open structure problems
                 elif catalog:
                     # Without a change the map checks do not run; an invalid rules.toml or known.toml, or a known entry
                     # whose site names nothing on the map, is red in every run (D4).
-                    self.issues.extend(sources.input_findings(self.cfg, self.state.get_map))
+                    with self.state.timed('map checks'):
+                        self.issues.extend(sources.input_findings(self.cfg, self.state.get_map))
             except MapError as error:
                 self.map_error = str(error)
                 found = None
@@ -1490,10 +1516,20 @@ class Observations:
         """The payload `cache.save_last` keeps for `show --last` (`signals.last_run`) in the `repo` slot, with pytest's own
         outcome (`session_outcome`, set when the session's verdict is fixed)."""
         from . import signals
+        measured = self.state.phase_seconds
+        phases = {'setup': self.state.setup_seconds, 'map': measured['map'], 'map checks': measured['map checks'],
+                  'hooks': measured['hooks'], 'recording': self.runtime.seconds,
+                  'baseline runs': measured['baseline runs'], 'current runs': measured['current runs'],
+                  'verification': measured['verification']}
+        phases['report'] = max(0.0, seconds - sum(phases.values()))
+        changed = [point for point in self.points.values() if point.get('changed')]
+        timing = signals.run_timing(phases, jobs={key: self.replay_jobs[key] for key in ('baseline runs', 'current runs')},
+                                    changed=len(changed), files=len({point['file'] for point in changed}),
+                                    hooked=len(self.hooked_methods), observations=self.runtime.observation_seconds)
         return signals.last_run(self.lines, self.ignored, scope=self.state.run_scope, run='pytest', stamp=self.state.started,
                                 baseline=self.missing or self.runtime.baseline, kind=self.baseline_kind,
                                 title=self.block(seconds).partition('\n')[0], seconds=seconds, compared=self.compared,
-                                pytest=self.state.pytest_outcome, selection=self.state.selection)
+                                pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing)
 
     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
         """Add `what` to the finding (name, function) of this session; returns that key."""
@@ -2094,7 +2130,7 @@ def pytest_runtest_protocol(item, nextitem):
     state.last_test = item.nodeid
     capture = None
     with ExitStack() as scopes:
-        with state.timed():         # entering the test's observation scopes is FlowGuard's own work
+        with state.timed('hooks'):  # entering the test's observation scopes is FlowGuard's own work
             if not isinstance(item, IntentItem) and item.name != SENTINEL and state.observations is not None:
                 scopes.enter_context(state.observations.scope(item))
             from .calibration import probe_context
@@ -2115,7 +2151,7 @@ def pytest_runtest_protocol(item, nextitem):
             yield
         finally:
             if capture:
-                with state.timed():
+                with state.timed('hooks'):
                     scopes.close()
                     state.events.extend(capture.events)
                     state.anchor_issues.extend(capture.issues)
@@ -2279,6 +2315,7 @@ def _completion_policy(session, state, declared):
 def pytest_sessionfinish(session, exitstatus):
     """The session's verdict and its transaction; the block prints later, after pytest's summary (`Block`)."""
     state = session.config._flowguard_intent
+    state.setup_seconds = max(0.0, state.tool_seconds - sum(state.phase_seconds.values()))
     state.finishing = time.perf_counter()
     with state.timed():
         with state.verification():
@@ -2495,9 +2532,10 @@ def _verify(session, exitstatus):
         if unfinished:
             state.session_errors.append('complete collection did not finish: ' + ', '.join(sorted(unfinished)[:3]))
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
-    _completion_policy(session, state, declared)
-    if not no_test:
-        state.rule_contracts()
+    with state.timed('verification'):
+        _completion_policy(session, state, declared)
+        if not no_test:
+            state.rule_contracts()
     if state.observations is not None and state.observations.report() and not no_test:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     state.session_red[:0] = state.session_errors

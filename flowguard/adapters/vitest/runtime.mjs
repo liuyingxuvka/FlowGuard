@@ -18,6 +18,8 @@ const dir = proc.env.FLOWGUARD_VITEST_OBS, pid = proc.pid;
 const KEY = '__flowguard_vitest_runtime__';
 const S = globalThis[KEY] ?? (globalThis[KEY] = { seen: new Map(), out: null, seconds: 0 });
 S.originals ??= new WeakMap();      // each recorder's function, whose source its toString gives
+S.hookSeconds ??= 0;
+S.observationSeconds ??= new Map();
 const primitive = (value) => value === null || typeof value === 'boolean' || typeof value === 'string'
   || (typeof value === 'number' && finite(value) && !(value === 0 && 1 / value === -Infinity));
 const isProxy = builtin?.('util').types.isProxy;
@@ -56,8 +58,10 @@ function write(record) {
 }
 
 if (builtin) afterAll(() => {
-  write({ record_seconds: S.seconds });
+  write({ record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] });
   S.seconds = 0;
+  S.hookSeconds = 0;
+  S.observationSeconds.clear();
 });
 
 // R85: the project's tests see the function they would see without FlowGuard. The recorder is a Proxy of it whose
@@ -66,8 +70,10 @@ if (builtin) afterAll(() => {
 // `${f}` give its source (only Function.prototype.toString.call(f) says [native code], as for any Proxy).
 export function wrap(point, fn) {
   if (!builtin) return fn;
+  const hooking = now();
   if (typeof fn !== 'function') throw new Error(`flowguard: ${point.rel}:${point.line} ${point.fn} is not a function`);
   const seen = S.seen.get(point.id) ?? new Set();
+  const site = `${point.rel}:${point.fn}`;
   S.seen.set(point.id, seen);
   let unsupported = false;
   const called = (target, self, args) => {
@@ -91,7 +97,9 @@ export function wrap(point, fn) {
       seen.add(key);
       write({ id: point.id, test: testState().currentTestName ?? '', args: parse(key), result });
     }
-    S.seconds += inputSeconds + (now() - finish) / 1000;
+    const elapsed = inputSeconds + (now() - finish) / 1000;
+    S.seconds += elapsed;
+    S.observationSeconds.set(site, (S.observationSeconds.get(site) ?? 0) + elapsed);
     if (threw) throw error;
     return result;
   };
@@ -103,6 +111,7 @@ export function wrap(point, fn) {
     },
   });
   S.originals.set(wrapped, fn);
+  S.hookSeconds += (now() - hooking) / 1000;
   return wrapped;
 }
 const shown = { toString() { return apply(source, S.originals.get(this) ?? this, []); } }.toString;

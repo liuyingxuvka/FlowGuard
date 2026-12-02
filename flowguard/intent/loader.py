@@ -141,6 +141,7 @@ class Model:
         self.deep = False
         self.rules, self.states, self.flows = {}, {}, {}
         self.anchor_index = None
+        self.map_seconds = 0.0          # the build that loads the anchors, if this model needed one
         # the text of the error that stopped the map build this load needed for its rules' flowguard comments (`load`)
         self.map_error = None
         self.scenario_issues = {}
@@ -421,6 +422,7 @@ def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: o
         else:
             try:
                 with closing(build(cfg.root, roots=cfg.roots, store_path=map_path)) as graph:
+                    model.map_seconds = graph.stats['seconds']
                     model.anchor_index = collect(graph)
             except (MapError, UnreadableConfig) as error:
                 # The map cannot be built (a reader whose extra is not installed, Git, the cache, a pyproject.toml its

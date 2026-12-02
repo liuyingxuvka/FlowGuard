@@ -1327,8 +1327,8 @@ def shifted(point, args):
 def closed_rows(data, records):
     """Compare source-only functions after the session, using real JSON inputs and copy neighbours. Returns the
     rows, the reasons by point, the reasons of real calls by point (a call the test made that was not recorded or
-    could not run; a copy neighbour that gives NaN is none) and, by same name, what the input limit left out
-    (`signals.copy_inputs`)."""
+    could not run; a copy neighbour that gives NaN is none), by same name what the input limit left out
+    (`signals.copy_inputs`), and the number of sealed jobs sent to Node."""
     import subprocess
     from .signals import copy_inputs
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
@@ -1426,7 +1426,7 @@ def closed_rows(data, records):
                 same=any(_same(args, sample) for sample in shared.get(point['name'], ())),
                 copies={copy['id']: outcome(copy['id'], False, args) for copy in point['copies']},
                 old_copies={copy['id']: outcome(copy['id'], True, args) for copy in point['copies']}))
-    return rows, reasons, real, cuts
+    return rows, reasons, real, cuts, len(jobs)
 
 
 def _plain(encoded):
@@ -1485,7 +1485,9 @@ def judge(cfg, data, records, package=None, named=frozenset()):
     from .loader import load
     from .sources import cited, parse, source_state, source_text
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
-    rows, reasons_by_point, real_reasons, cuts = closed_rows(data, records)
+    started = time.perf_counter()
+    rows, reasons_by_point, real_reasons, cuts, jobs = closed_rows(data, records)
+    sealed_seconds = time.perf_counter() - started
     calls = {}
     for record in records:
         calls.setdefault(record['id'], []).append(record)
@@ -1706,11 +1708,14 @@ def judge(cfg, data, records, package=None, named=frozenset()):
     # kept in the plan, whose key is the commit and its kind: the title says it as pytest's does.
     kind = data['baseline_kind']
     start = cache.task_start(cfg) if kind == 'task' else (None, None, None)
+    changed = [point for point in points.values() if point['changed']]
     return dict(baseline=data['baseline'], baseline_kind=kind,
                 baseline_ahead=start[2] if start[:2] == (data['baseline'], 'task') else None,
                 delivery=signals.delivery(issues, lines, touched_functions=touched, touched_files=touched_files,
                                           ran={f'same:{name}' for name in agreed}),
-                known=[_known(fields) for fields in data['known']], agreed=agreed, comparisons=comparisons)
+                known=[_known(fields) for fields in data['known']], agreed=agreed, comparisons=comparisons,
+                jobs=jobs, sealed_seconds=sealed_seconds,
+                changed=len(changed), changed_files=len({point['rel'] for point in changed}))
 
 
 def delivered(result):
@@ -1794,17 +1799,25 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     data = _held_plan(Path(plan_path))
     records = _observations(observations)
     recorded = sum(record.get('record_seconds', 0) for record in records)
+    hooked = sum(record.get('hook_seconds', 0) for record in records)
+    sites = {}
+    for record in records:
+        for site, seconds in record.get('observation_seconds', ()):
+            sites[site] = sites.get(site, 0.0) + seconds
     static = static_lines(observations)
     # copies the map checks of this run name as taking different parameters: their line is the one red of the group
     named = {line.name.partition(':')[2] for line in static['lines']
              if line.name.startswith('same:') and line.function == signals.PARAMETERS} if static else frozenset()
+    judging = time.perf_counter()
     if data is None:
         rel = cfg.rel(Path(plan_path))
         _, label, kind = _baseline(cfg)
-        result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), comparisons=[], delivery=signals.delivery(
+        result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), comparisons=[],
+                      jobs=0, sealed_seconds=0.0, changed=0, changed_files=0, delivery=signals.delivery(
             lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
     else:
         result = judge(cfg, data, [record for record in records if 'id' in record], package, named)
+    verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if static is None and _wired(cfg, package):
         # D19: the static test is wired but did not report here (a filtered run, or one written by an init before 4.3);
@@ -1819,8 +1832,13 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     red = sum(line.kind == 'red' for line in lines)
     mine = sum(line.kind == 'red' and (line.kind, line.name, line.function) not in carried for line in lines)
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
-    seconds = (float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0)) + recorded + (static['seconds'] if static else 0)
-               + time.perf_counter() - started)
+    phases = {'prepare': float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0)), 'hooks': hooked,
+              'recording': recorded, 'sealed compare': result['sealed_seconds'], 'static': static['seconds'] if static else 0,
+              'verification': verification,
+              'report': time.perf_counter() - started - verification - result['sealed_seconds']}
+    seconds = sum(phases.values())
+    timing = signals.run_timing(phases, jobs={'sealed compare': result['jobs']}, changed=result['changed'],
+                                files=result['changed_files'], observations=sites)
     # the preparation's waits for the cache's write lock, which vitest did not show, as its start note keeps them in
     # this package's slot (`prepare`), read before this report replaces the note
     waits = cache.start_waits(cfg, cache.vitest_scope(cfg, package))
@@ -1832,7 +1850,7 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     cache.keep_last(cfg, signals.last_run(lines, ignored + (static['ignored'] if static else 0),
                                           scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
                                           baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
-                                          seconds=seconds, compared=result['comparisons']))
+                                          seconds=seconds, compared=result['comparisons'], timing=timing))
     status = 1 if red else 0
     if in_test:
         (Path(observations) / SESSION).write_text(json.dumps(dict(text=text, status=status, red=mine), ensure_ascii=False),
