@@ -161,6 +161,11 @@ def _json(value):
     return json.dumps(value, allow_nan=False, ensure_ascii=True, separators=(',', ':'))
 
 
+def _type_name(value):
+    """Read the real type name without invoking an application metaclass."""
+    return str.__str__(type.__dict__['__qualname__'].__get__(type(value)))
+
+
 def _checked(value, trail):
     kind = type(value)
     if kind in (type(None), bool, int, float, str):
@@ -1607,7 +1612,7 @@ class Runtime:
             reading.field_reasons.append(str(error))
 
     def observe(self, original, bound, *, owner=None, name='', axes=None, private=False, fields=(), line=0, recorded=None,
-                named=False):
+                named=False, retain_actual=True):
         started = _PERF()
         function = sites.unwrap(owner or original)
         if (_PRIVATE.get() and not private) or function in _OBSERVING.get() \
@@ -1629,9 +1634,13 @@ class Runtime:
         observing = _OBSERVING.set(_OBSERVING.get() | {function})
         reading = Reading(name or function.__qualname__, function.__module__ + ':' + function.__qualname__,
                           test=self.test, baseline=self.baseline or '', tests={self.test})
-        reading.actual_inputs = dict(bound.arguments)
+        if retain_actual:
+            reading.actual_inputs = dict(bound.arguments)
         if key is None or receiver is not None:
             reading.reasons.append(reason or 'not JSON data')       # a receiver is never JSON data
+            if not retain_actual:
+                reading.reasons.append('input types: ' + ', '.join(
+                    name + '=' + _type_name(value) for name, value in bound.arguments.items()))
         else:
             reading.sample = dict(args=json.loads(_json(list(bound.args))), kwargs=json.loads(_json(dict(bound.kwargs))),
                                   inputs=json.loads(key))
@@ -1649,37 +1658,46 @@ class Runtime:
             value = original(*bound.args, **bound.kwargs)
         except BaseException as error:
             started = _PERF()
-            reading.actual = (dict(bound.arguments), cells.Raised(error))
-            self._record(function, reading, recorded, raised=True, private=private)
+            if retain_actual:
+                reading.actual = (dict(bound.arguments), cells.Raised(error))
+            else:
+                reading.reasons.append('original call raised ' + _type_name(error))
+            self._record(reading, recorded, raised=True)
             self.seconds += _PERF() - started
             raise
         started = _PERF()
-        reading.actual = (dict(bound.arguments), value)
-        self._record(function, reading, recorded, private=private)
+        if retain_actual:
+            reading.actual = (dict(bound.arguments), value)
+        self._record(reading, recorded, value, retain_actual=retain_actual)
         self.seconds += _PERF() - started
         return value
 
-    def _record(self, function, reading, recorded, raised=False, private=False):
+    def _record(self, reading, recorded, value=None, *, raised=False, retain_actual=True):
         if not raised:
             try:
-                reading.json_result = json.loads(_json(reading.actual[1]))
+                reading.json_result = json.loads(_json(value))
             except (Refused, ValueError, TypeError, RecursionError) as error:
                 reading.sample = None
                 reading.reasons.append(str(error))
+                if not retain_actual:
+                    reading.reasons.append('result type: ' + _type_name(value))
         if recorded is not None:
             recorded(reading)
 
     @contextmanager
-    def hook(self, function, *, name='', axes=None, private=False, fields=(), line=0, recorded=None, named=False):
+    def hook(self, function, *, name='', axes=None, private=False, fields=(), line=0, recorded=None, named=False,
+             retain_actual=True):
         """Record the real calls of `function` while the hook is open. `named`: the test running now is the
-        one a calibrated anchor names, whose calls are recorded even after 20 distinct inputs."""
+        one a calibrated anchor names, whose calls are recorded even after 20 distinct inputs. Ordinary
+        comparison needs only the detached JSON samples and refusal reasons (`retain_actual=False`)."""
         function = sites.unwrap(function)
         if not private and not named and self.full(function):
             yield function
             return
         def callback(original, bound):
             return self.observe(original, bound, owner=function, name=name, axes=axes,
-                                private=private, fields=fields, line=line, recorded=recorded, named=named)
+                                private=private, fields=fields, line=line, recorded=recorded, named=named,
+                                retain_actual=retain_actual)
         callback.__flowguard_transport__ = (type(self).observe.__code__,)
         with sites.intercepted(function, callback, keep=lambda: private or named or not self.full(function)) as original:
             yield original

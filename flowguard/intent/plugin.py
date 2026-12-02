@@ -973,7 +973,8 @@ class Observations:
                 original = self.scopes.enter_context(self.runtime.hook(fn, name=point['name'],
                     recorded=lambda reading, point=point: self._recorded(point, reading),
                     fields=anchor.fields if anchor else (), line=anchor.line if anchor else 0,
-                    named=bool(anchor and anchor.calibrated_by and self._named_test(self.runtime.test, anchor.calibrated_by))))
+                    named=bool(anchor and anchor.calibrated_by and self._named_test(self.runtime.test, anchor.calibrated_by)),
+                    retain_actual=point['target'] in self.rules or bool(anchor and anchor.calibrated_by)))
                 point['original'] = original
             except (ValueError, TypeError, sites.NotMutable) as error:
                 self.grey.append(point['name'] + ': ' + str(error))
