@@ -21,6 +21,10 @@ ADAPTER = Path(__file__).resolve().parents[1] / 'adapters' / 'vitest'
 LIMIT = 64                                       # same-name inputs, after the real tests
 STRING_CONTEXTS = frozenset({'compare', 'case', 'member', 'set'})
 WRAPPABLE = ('function_declaration', 'generator_function_declaration')
+FUNCTION_VALUES = ('arrow_function', 'function_expression', 'function', 'generator_function')
+MEMBER_CALL = '__flowguard_member'
+MODULE_FUNCTIONS = ('only module-level functions and the functions a module-level const object literal holds '
+                    'are observed; this function is not wrapped')
 
 
 # ---- prepare ----------------------------------------------------------------------------------------
@@ -85,33 +89,121 @@ def _returns(node, source):
     return ' '.join(text(returned, source).removeprefix(':').split()) if returned is not None else ''
 
 
-def declarations(data, rel):
-    """{name: facts} of the module-level functions the adapter can wrap: `function f` and `const f = (...) =>`
-    (also `export`ed). `line` is the line of the statement the plugin edits; `returns` the return type it declares."""
-    from ..structure.readers.common import parse, text
-    from ..structure.readers.registry import language_for
-    source, tree = parse(data, language_for(rel))
+def _coordinates(source):
+    """Translate parser byte offsets to JavaScript lines and UTF-16 columns."""
+    from bisect import bisect_right
+    starts = [0, *(match.end() for match in re.finditer(rb'\r\n|[\r\n]|\xe2\x80[\xa8\xa9]', source))]
+
+    def locate(offset):
+        line = bisect_right(starts, offset)
+        column = len(source[starts[line - 1]:offset].decode('utf-8').encode('utf-16-le')) // 2
+        return line, column
+
+    return locate
+
+
+def _function(node, source, form, insert, **facts):
+    return dict(form=form, line=node.start_point.row + 1, node=node, insert=insert, params=_parameters(node, source),
+                returns=_returns(node, source), is_async=any(child.type == 'async' for child in node.children),
+                generator='generator' in node.type or any(child.type == '*' for child in node.children), **facts)
+
+
+def _property_name(key, source):
+    """Known value of a literal key, as needed to tell whether a later key can replace a function."""
+    from ..structure.readers.common import text
+    if key is None:
+        return None
+    if key.type == 'computed_property_name':
+        value = next((child for child in key.named_children if child.type != 'comment'), None)
+        return _ecma_text(value, source)[0] if value is not None and value.type == 'string' else None
+    if key.type == 'string':
+        return _ecma_text(key, source)[0]
+    spelling = text(key, source)
+    return None if '\\' in spelling else spelling
+
+
+def _members(holder, obj, source, insert, shared):
+    from collections import Counter
+    from ..structure.readers.common import text
+    props = [item for item in obj.named_children if item.type != 'comment']
+    keys = [item.child_by_field_name('name') if item.type == 'method_definition' else
+            item if item.type == 'shorthand_property_identifier' else item.child_by_field_name('key') for item in props]
+    names = [_property_name(key, source) for key in keys]
+    counts = Counter(names)
+    last_spread = max((index for index, item in enumerate(props) if item.type == 'spread_element'), default=-1)
+    last_dynamic = max((index for index, key in enumerate(keys) if key is not None and names[index] is None), default=-1)
+    for index, (item, key) in enumerate(zip(props, keys)):
+        member = item if item.type == 'method_definition' else item.child_by_field_name('value')
+        if key is None or member is None or member.type not in (*FUNCTION_VALUES, 'method_definition'):
+            continue
+        spelling = text(key, source)
+        declared = member.child_by_field_name('name')
+        map_qual = text(declared, source) if declared is not None else \
+            f'<anonymous@{member.start_point.row + 1},{member.start_point.column + 1}>'
+        if any(child.type in ('get', 'set') for child in member.children):
+            reason = 'a getter or setter is not wrapped: reading the property runs it'
+        elif key.type != 'property_identifier' or '\\' in spelling or (item.type == 'pair' and spelling == '__proto__'):
+            reason = 'its key is not a plain name; it is not wrapped'
+        elif shared:
+            reason = 'its object shares its const declaration with other names; it is not wrapped'
+        elif counts[spelling] != 1:
+            reason = 'its key is written twice in its object; it is not wrapped'
+        elif index < last_spread:
+            reason = 'a spread after it in its object can replace it; it is not wrapped'
+        elif index < last_dynamic:
+            reason = 'a computed key after it in its object can replace it; it is not wrapped'
+        else:
+            reason = ''
+        yield f'{holder}.{spelling}', _function(member, source, 'member', insert, holder=holder, key=spelling,
+                                               map_qual=map_qual, reason=reason)
+
+
+def _declarations(source, tree):
+    from ..structure.readers.common import text
     found = {}
+    locate = _coordinates(source)
+    directive = True
+    first = None
     for statement in tree.root_node.named_children:
+        if statement.type in ('hash_bang_line', 'comment'):
+            continue
+        if directive and statement.type == 'expression_statement' and [
+                child.type for child in statement.named_children if child.type != 'comment'] == ['string']:
+            continue
+        directive = False
+        if first is None:
+            first = locate(statement.start_byte)
         inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
         if inner is None:
             continue
         if inner.type in WRAPPABLE:
             name = text(inner.child_by_field_name('name'), source)
-            found.setdefault(name, dict(form='function', line=inner.start_point.row + 1, node=inner,
-                                        params=_parameters(inner, source), returns=_returns(inner, source),
-                                        is_async=text(inner, source).startswith('async')))
+            if name:
+                found.setdefault(name, _function(inner, source, 'function', first))
         elif inner.type == 'lexical_declaration' and text(inner, source).startswith('const'):
-            for declarator in inner.named_children:
+            declarators = [item for item in inner.named_children if item.type == 'variable_declarator']
+            insert = locate(statement.end_byte)
+            for declarator in declarators:
                 value = declarator.child_by_field_name('value')
                 name = declarator.child_by_field_name('name')
-                if declarator.type == 'variable_declarator' and value is not None and name is not None \
-                        and value.type in ('arrow_function', 'function_expression', 'function'):
-                    found.setdefault(text(name, source), dict(form='const', line=declarator.start_point.row + 1, node=value,
-                                                              params=_parameters(value, source),
-                                                              returns=_returns(value, source),
-                                                              is_async=text(value, source).startswith('async')))
+                if value is None or name is None or name.type != 'identifier':
+                    continue
+                owner = text(name, source)
+                if value.type in FUNCTION_VALUES:
+                    found.setdefault(owner, _function(value, source, 'const', insert, const_at=locate(inner.start_byte)))
+                while value.type in _ECMA_WRAPPERS:
+                    value = next(child for child in value.named_children if child.type != 'comment')
+                if value.type == 'object':
+                    for member, facts in _members(owner, value, source, insert, len(declarators) != 1):
+                        found.setdefault(member, facts)
     return found
+
+
+def declarations(data, rel):
+    """Module-level functions and the functions held by const object literals, with their insertion positions."""
+    from ..structure.readers.common import parse
+    from ..structure.readers.registry import language_for
+    return _declarations(*parse(data, language_for(rel)))
 
 
 _VITE_EXTENSIONS = ('.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json')     # Vite's default resolve.extensions
@@ -171,7 +263,14 @@ def sealed_source(data, rel, name, read=None, tables=None):
     from ..structure.readers.common import parse, text, walk
     from ..structure.readers.registry import language_for
     source, tree = parse(data, language_for(rel))
-    found = declarations(data, rel)
+    declared = _declarations(source, tree)
+    selected = declared.get(name)
+    if selected is None:
+        return '', MODULE_FUNCTIONS
+    if selected.get('reason'):
+        return '', selected['reason']
+    member = selected['form'] == 'member'
+    found = {key: facts for key, facts in declared.items() if facts['form'] != 'member'}
     constants, blocked, imported = {}, set(), {}
     for statement in tree.root_node.named_children:
         inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
@@ -236,8 +335,6 @@ def sealed_source(data, rel, name, read=None, tables=None):
                 target = target.child_by_field_name('object')
             if target is not None and target.type == 'identifier' and text(target, source) in module_names:
                 blocked.add(text(target, source))
-    if name not in found:
-        return '', 'only module-level functions can be compared'
     # TypeScript's own syntax, which JavaScript does not parse: a parameter's or result's type, a type guard's
     # `x is T` and an assertion's `asserts x`, and type parameters and arguments
     omitted = {'type_annotation', 'type_predicate_annotation', 'asserts_annotation', 'type_parameters', 'type_arguments'}
@@ -279,6 +376,7 @@ def sealed_source(data, rel, name, read=None, tables=None):
             elif why is not None:
                 folded[constant] = value
     pending, used, pieces = [name], set(), []
+    selected_member = None
     while pending:
         current = pending.pop()
         if current in used:
@@ -289,10 +387,12 @@ def sealed_source(data, rel, name, read=None, tables=None):
         if current in imported:
             pieces.append(f'const {current} = {imported[current]};')
             continue
-        if current in found:
-            function = found[current]
+        function = selected if current == name else found.get(current)
+        if function is not None:
             node = function['node']
             bad = next((child.type for child in walk(node) if child.type in forbidden), None)
+            if function['form'] == 'member' and (function['is_async'] or function['generator']):
+                return '', 'is async' if function['is_async'] else 'is a generator'
             spelled = {text(child, source) for child in walk(node) if child.type in ('identifier', 'shorthand_property_identifier')}
             for alias in spelled & {alias for alias, value in imported.items() if type(value) is tuple}:
                 value = _literal_table(read, rel, imported[alias][0], tables).get(imported[alias][1])
@@ -304,11 +404,14 @@ def sealed_source(data, rel, name, read=None, tables=None):
             shadowed = sorted(spelled & blocked)
             if shadowed:
                 return '', BINDING + shadowed[0]
-            if function['is_async'] or 'generator' in node.type or bad:
-                said = UNRUN_CONSTRUCTS[bad] if bad else 'is a generator' if 'generator' in node.type else 'is async'
+            if function['is_async'] or function['generator'] or bad:
+                said = UNRUN_CONSTRUCTS[bad] if bad else 'is a generator' if function['generator'] else 'is async'
                 return '', said
             code = stripped(node)
-            pieces.append(code if function['form'] == 'function' else f'const {current} = {code};')
+            if function['form'] == 'member':
+                selected_member = f'({{ {code} }}).{function["key"]}' if node.type == 'method_definition' else code
+            else:
+                pieces.append(code if function['form'] == 'function' else f'const {current} = {code};')
             pending.extend(text(child, source) for child in walk(node)
                            if child.type == 'identifier' and text(child, source) in found.keys() | constants.keys() | imported.keys())
         else:
@@ -321,7 +424,10 @@ def sealed_source(data, rel, name, read=None, tables=None):
                 return '', f'uses {current}: {reasons[current]}'
             else:
                 return '', 'uses nonliteral constant ' + current
-    return '\n'.join(reversed(pieces)), ''
+    body = '\n'.join(reversed(pieces))
+    if member:
+        return f'const {MEMBER_CALL} = (() => {{\n{body}\nreturn {selected_member};\n}})();', ''
+    return body, ''
 
 
 _ECMA_WRAPPERS = ('parenthesized_expression', 'as_expression', 'satisfies_expression', 'non_null_expression')
@@ -411,6 +517,52 @@ def _ecma_literal(value):
 
 def _top_level(qual):
     return '.' not in qual and not qual.startswith('<')
+
+
+def _member_name(row):
+    raw = row['raw']
+    if raw.get('holder') and raw.get('member'):
+        return f'{raw["holder"]}.{raw["member"]}'
+    return ''
+
+
+def _function_site(row):
+    """Whether an ECMA declaration is a function the adapter plans or explains when edited."""
+    raw = row.get('raw', {})
+    return row['kind'] in ('function', 'method') and (
+        raw.get('holder_kind') in ('class', 'object') or raw.get('declaration_kind') == 'method_definition'
+        or raw.get('callback', '').endswith(':') or _top_level(row['qual']))
+
+
+def _function_fingerprint(row):
+    """Pair a function and its unchanged source across changes to line-numbered map names."""
+    raw = row['raw']
+    if member := _member_name(row):
+        key = member
+    elif raw['name'].startswith('<anonymous@'):
+        key = (raw['scope'], raw.get('callback'), raw['declaration_kind'])
+    else:
+        key = raw['declared_qual']
+    return key, row['fp']
+
+
+def _point_declaration(row, declared):
+    if row['raw'].get('holder_kind') == 'class':
+        return _member_name(row) or row['qual'], None, 'class methods and class fields are not wrapped'
+    name = _member_name(row) or row['qual']
+    found = declared.get(name)
+    if found is None:
+        # A plain function and an object method can share the map's unqualified name.
+        original = row['raw'].get('declared_qual')
+        candidate = declared.get(original)
+        if candidate is not None and candidate['form'] != 'member' and candidate['line'] == row['line']:
+            return original, candidate, ''
+        # A non-identifier property can lack holder facts in the map. Find the AST declaration by its map name.
+        for key, candidate in declared.items():
+            if candidate.get('map_qual') == row['qual'] and candidate['line'] == row['line']:
+                name, found = key, candidate
+                break
+    return name, found, found.get('reason', '') if found is not None else MODULE_FUNCTIONS
 
 
 def _binding_spelling(data, rel, name):
@@ -533,7 +685,7 @@ UNRUN_CONSTRUCTS = {'enum_declaration': 'holds an enum', 'internal_module': 'hol
                     'jsx_self_closing_element': 'holds a JSX element', 'meta_property': 'reads new.target or import.meta',
                     'accessibility_modifier': 'holds a public, private or protected modifier',
                     'readonly': 'holds a readonly modifier', 'this': 'reads this', 'await_expression': 'holds an await',
-                    'yield_expression': 'holds a yield'}
+                    'yield_expression': 'holds a yield', 'super': 'reads super'}
 NO_BASELINE = 'no baseline'     # a copy's version at the baseline when the run has none to compare with
 
 
@@ -542,6 +694,7 @@ def plan(cfg, commit, changed, key):
     (`commit` None: outside Git, before the first commit, a recorded task start this repository lacks) nothing has
     changed and only the same-name copies are planned, each with no version at the baseline (`NO_BASELINE`): as in
     pytest, copies that disagree are then red (design 4.7, D13: the title says nothing was compared)."""
+    from collections import Counter
     from contextlib import closing
     from ..map.common import git_blob, git_renames
     from ..structure import build
@@ -561,6 +714,15 @@ def plan(cfg, commit, changed, key):
             if anchor.kind == 'sensor' and _ecma(anchor.file) and anchor.source_role != 'test':
                 wanted[anchor.target] = (anchor.name, True, anchor.file, anchor.qual, '')
         old_sources, readers, touched, constants = {}, {}, set(), {}
+        sources, current_nodes = {}, {}
+
+        def source_nodes(rel, data=None):
+            if rel not in current_nodes:
+                sources[rel] = (cfg.root / rel).read_bytes() if data is None else data
+                current_nodes[rel] = {row['qual']: row for row in extract(
+                    cfg.root, rel, sources[rel], modules[rel], False)['nodes'] if _function_site(row)}
+            return current_nodes[rel]
+
         marked = {}         # the `same NAME` marks of each changed file at the baseline, as (name, function)
         renamed = git_renames(cfg.root, commit) if commit else {}    # a moved file's baseline version is at its old path
         for rel in changed:
@@ -571,19 +733,28 @@ def plan(cfg, commit, changed, key):
             old = git_blob(cfg.root, commit, renamed.get(rel, rel))
             old_sources[rel] = old
             before = extract(cfg.root, rel, old, modules[rel], False) if old is not None else dict(nodes=[], const_tables=[])
-            # a file's facts hold `anchors` only when it has a flowguard comment, as `anchors.collect` reads them
-            marked[rel] = {(row['name'], row['qual']) for row in before.get('anchors', ()) if row['kind'] == 'sensor'}
             data = (cfg.root / rel).read_bytes()
             now = extract(cfg.root, rel, data, modules[rel], False)
+            sources[rel] = data
+            current_nodes[rel] = {row['qual']: row for row in now['nodes'] if _function_site(row)}
+            prior_names = {row['qual']: member for row in before['nodes'] if _function_site(row) and (member := _member_name(row))}
+            # Compare a mark on a member by its actual name even when an arrow moved within the file.
+            marked[rel] = {(row['name'], prior_names.get(row['qual'], row['qual']))
+                           for row in before.get('anchors', ()) if row['kind'] == 'sensor'}
             constants[rel] = _const_reads(data, rel)
             prior = {row['qual']: row['fp'] for row in before['nodes']}
+            prior_functions = Counter(_function_fingerprint(row) for row in before['nodes'] if _function_site(row))
             # what this change touches (a known entry's site, D31): a declaration it adds, edits or removes
             touched.update(modules[rel] + ':' + row['qual'] for row in now['nodes'] if prior.get(row['qual']) != row['fp'])
             touched.update(modules[rel] + ':' + qual for qual in prior.keys() - {row['qual'] for row in now['nodes']})
-            for row in now['nodes']:
+            for row in current_nodes[rel].values():
                 ident = modules[rel] + ':' + row['qual']
-                if row['kind'] == 'function' and _top_level(row['qual']) and prior.get(row['qual']) != row['fp'] and ident not in wanted:
-                    wanted[ident] = (row['qual'], False, rel, row['qual'], 'its code changed')
+                fingerprint = _function_fingerprint(row)
+                if prior_functions[fingerprint]:
+                    prior_functions[fingerprint] -= 1
+                elif ident not in wanted:
+                    name = _member_name(row) or row['qual']
+                    wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
             names = _constants_changed(before, now, _const_reads(old, renamed.get(rel, rel)) if old is not None else {}, constants[rel])
             if names:               # like the pytest side: a function reading a changed constant changed too
                 readers.setdefault(rel, set()).update(names)
@@ -595,14 +766,16 @@ def plan(cfg, commit, changed, key):
                 continue
             # an importing file's own constants that read an imported changed one changed too (CAP = LIMIT + 1)
             names = _derived(names, constants[rel] if rel in constants else _const_reads((cfg.root / rel).read_bytes(), rel))
-            lines = (cfg.root / rel).read_text(encoding='utf-8').splitlines()
+            lines = (cfg.root / rel).read_text(encoding='utf-8').split('\n')
             spelled = re.compile(r'\b(?:' + '|'.join(map(re.escape, sorted(names))) + r')\b')
-            for row in graph.nodes(file=rel):
-                if row['kind'] != 'function' or not _top_level(row['qual']) or row['id'] in wanted:
+            for row in source_nodes(rel).values():
+                ident = modules[rel] + ':' + row['qual']
+                if ident in wanted:
                     continue
-                read = sorted(set(spelled.findall('\n'.join(lines[row['line'] - 1:row['end_line']]))))
+                read = sorted(set(spelled.findall('\n'.join(lines[row['line'] - 1:row['end']]))))
                 if read:
-                    wanted[row['id']] = (row['qual'], False, rel, row['qual'], 'a constant it reads changed: ' + ', '.join(read))
+                    wanted[ident] = (_member_name(row) or row['qual'], False, rel, row['qual'],
+                                     'a constant it reads changed: ' + ', '.join(read))
         numbers, strings = {}, {}
         for row in graph.numbers():
             numbers.setdefault((row['file'], row['function']), []).append(row['value'])
@@ -615,15 +788,16 @@ def plan(cfg, commit, changed, key):
         tables, old_tables = {}, {}         # each imported file's literals, read once per version
         baseline_files = {renamed.get(rel, rel): data for rel, data in old_sources.items()}    # by baseline path
         for ident, (name, anchored, rel, qual, why) in sorted(wanted.items()):
+            node = source_nodes(rel).get(qual)
             if rel not in parsed:
-                parsed[rel] = declarations((cfg.root / rel).read_bytes(), rel)
-            found = parsed[rel].get(qual)
-            line = graph.node(ident)['line'] if graph.node(ident) else 0
-            if found is None:
-                unplanned.append(dict(id=ident, name=name, rel=rel, line=line,
-                                      reason='only module-level function f and const f = (...) => are observed; this function is not wrapped'))
+                parsed[rel] = declarations(sources[rel], rel)
+            display, found, unavailable = _point_declaration(node, parsed[rel]) if node is not None else (qual, None, MODULE_FUNCTIONS)
+            line = node['line'] if node is not None else (graph.node(ident) or {}).get('line', 0)
+            name = name if anchored else display
+            if unavailable:
+                unplanned.append(dict(id=ident, name=name, rel=rel, line=line, reason=unavailable))
                 continue
-            closed, skip = sealed_source((cfg.root / rel).read_bytes(), rel, qual,
+            closed, skip = sealed_source(sources[rel], rel, display,
                                          lambda path: (cfg.root / path).read_bytes() if (cfg.root / path).is_file() else None, tables)
             from ..structure.readers.common import parse, walk, text
             from ..structure.readers.ecma import literal
@@ -637,20 +811,24 @@ def plan(cfg, commit, changed, key):
                     extra_numbers.append(number)
             old_rel = renamed.get(rel, rel)     # a moved file's baseline imports name files next to its old path
             old = old_sources.get(rel) if rel in old_sources else git_blob(cfg.root, commit, old_rel) if commit else None
-            was = declarations(old, old_rel).get(qual) if old is not None else None
-            prior, old_skip = (sealed_source(old, old_rel, qual, lambda path: baseline_files.get(path) if path in baseline_files
+            was = declarations(old, old_rel).get(display) if old is not None else None
+            prior, old_skip = (sealed_source(old, old_rel, display, lambda path: baseline_files.get(path) if path in baseline_files
                                              else git_blob(cfg.root, commit, path), old_tables) if was is not None
                                else ('', ABSENT if commit else NO_BASELINE))
-            points.append(dict(id=ident, name=name, anchored=anchored, why=why, owner=ident in owners, rel=rel, file=(cfg.root / rel).as_posix(), fn=qual,
+            member = found['form'] == 'member'
+            recordable = not (found['is_async'] or found['generator']) and skip != BINDING + display
+            if member and skip:
+                recordable = recordable and anchored and skip not in ('reads this', 'reads super') and not skip.startswith(BINDING)
+            points.append(dict(id=ident, name=name, anchored=anchored, why=why, owner=ident in owners, rel=rel, file=(cfg.root / rel).as_posix(), fn=display,
                                line=found['line'], target_line=line, form=found['form'], params=found['params'],
-                               returns=found['returns'], skip=skip,
-                               recordable=(not found['is_async'] and 'generator' not in found['node'].type
-                                           and skip != BINDING + qual),
+                               returns=found['returns'], skip=skip, recordable=recordable, insert=found['insert'],
+                               const_at=found.get('const_at'), holder=found.get('holder'), key=found.get('key'),
+                               call=MEMBER_CALL if member else display,
                                binding_edited=_binding_edited(cfg, graph, rel, skip, old_sources, modules),
                                source=closed, old_source=prior, old_skip=old_skip, old_params=was['params'] if was else [],
                                changed=((rel in changed or rel in readers) and (old is None or closed != prior)),
                                # this change writes its `same NAME` mark: its file is changed and lacked the mark
-                               marked=anchored and rel in marked and (name, qual) not in marked[rel],
+                               marked=anchored and rel in marked and (name, display) not in marked[rel],
                                consts=numbers.get((rel, qual), []) + extra_numbers, labels=sorted(set(strings.get((rel, qual), [])))))
         known, inputs = _catalog(cfg, graph)
     groups = {}
@@ -1202,7 +1380,7 @@ def closed_rows(data, records):
                     continue
                 key = (ident, prior, json.dumps(args, sort_keys=True))
                 keys[key] = len(jobs)
-                jobs.append(dict(source=source, fn=point['fn'], args=args))
+                jobs.append(dict(source=source, fn=point['call'], args=args))
     outcomes = []
     if jobs:
         run = subprocess.run(['node', str(ADAPTER / 'sealed.mjs')], input=json.dumps(jobs), capture_output=True,

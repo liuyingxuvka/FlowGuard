@@ -1,6 +1,6 @@
 // FlowGuard vitest adapter (minimal: vitest, ESM only). Python (`python -m flowguard.intent.vitest prepare`)
-// writes a plan of real calls to record. This plugin only adds a recorder after each planned function;
-// a const function becomes let so the recorder can remove itself. No old or copy module is imported.
+// writes a plan of real calls to record. The plugin attaches recorders as their function bindings become available.
+// A planned const function becomes let so its recorder can be assigned. No old or copy module is imported.
 // It also adds FlowGuard's own test project (session.test.mjs), run after the project's tests
 // (sequence.groupOrder): its one test case fails on a red, so the red is in vitest's results (JSON, junit) too.
 // A run whose path filters, -t or --project leave that test out is judged by the global setup's teardown: its red
@@ -21,6 +21,9 @@ const GLOBAL_SETUP = path.join(HERE, 'global-setup.mjs');
 const SESSION = 'session.test.mjs';
 const SESSION_FOLDER = ['node_modules', '.cache', 'flowguard'];
 const LAST = 1000;               // the session project's group comes after the others (vitest spreads its groups: keep it small)
+const LINE_END = /\r\n|[\r\n\u2028\u2029]/g;
+const WORKER = 'globalThis.process?.env.VITEST_WORKER_ID';
+const RECORDER = 'globalThis.__flowguard_vitest_runtime__';
 
 // One spelling of a file for plan lookups: forward slashes, no query, a lower-case drive letter on Windows.
 export function normalize(file, windows = process.platform === 'win32') {
@@ -45,7 +48,7 @@ export function vitestServer(config) {
   return false;
 }
 
-function sourceMap(code, file) {
+function sourceMap(code, file, starts, inserts) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const vlq = (number) => {
     let value = Math.abs(number) * 2 + (number < 0 ? 1 : 0), out = '';
@@ -54,10 +57,17 @@ function sourceMap(code, file) {
   };
   let previous = 0;
   // lines as JavaScript counts them (CR LF, LF, CR, U+2028, U+2029): stack positions are read in those lines
-  const mappings = code.split(/\r\n|[\n\r\u2028\u2029]/).map((line, index) => {
-    const first = 'AA' + (index ? 'C' : 'A') + vlq(-previous);
-    previous = line.length;
-    return first + ',CAAC'.repeat(line.length);
+  const mappings = code.split(LINE_END).map((line, index) => {
+    let generated = 0, shift = 0;
+    const segments = [];
+    for (let column = 0; column <= line.length; column++) {
+      shift += inserts.get(starts[index] + column)?.length ?? 0;
+      const position = column + shift;
+      segments.push(vlq(position - generated) + 'A' + (column ? 'A' : index ? 'C' : 'A') + vlq(column - previous));
+      generated = position;
+      previous = column;
+    }
+    return segments.join(',');
   }).join(';');
   return { version: 3, sources: [file], sourcesContent: [code], names: [], mappings };
 }
@@ -71,6 +81,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
   const windows = process.platform === 'win32';
   const files = new Map(Object.entries(plan.files).map(([file, entry]) => [normalize(file, windows), { file, ...entry }]));
   const own = new Set([RUNTIME, GLOBAL_SETUP].map((file) => normalize(file, windows)));
+  const runtimePath = normalize(RUNTIME, windows);
   let viteRoot = root, injected = false;
   const available = typeof process.getBuiltinModule === 'function';
   const lookup = (id) => {
@@ -99,6 +110,11 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
         const test = config.test ??= {};
         const setup = test.setupFiles == null ? [] : Array.isArray(test.setupFiles) ? test.setupFiles : [test.setupFiles];
         test.setupFiles = [RUNTIME, ...setup.filter((file) => normalize(file, windows) !== normalize(RUNTIME, windows))];
+        const filter = test.onStackTrace;
+        test.onStackTrace = function (error, frame) {
+          if (normalize(frame.file ?? '', windows) === runtimePath) return false;
+          return filter ? filter.call(this, error, frame) : true;
+        };
       }
       // the package whose tests run: a planned point in another package is not "not reached" by them
       process.env.FLOWGUARD_VITEST_PACKAGE = config.root;
@@ -138,21 +154,33 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
       if (!available || id.includes('?') || id.includes('\0')) return null;
       const entry = lookup(id);
       if (!entry || !entry.points.some((point) => point.recordable !== false)) return null;
-      const lines = code.split('\n');
-      const tail = ['const __fg_rt = globalThis.__flowguard_vitest_runtime__;'];
+      const starts = [0, ...Array.from(code.matchAll(LINE_END), (ending) => ending.index + ending[0].length)];
+      const offset = ([line, column]) => starts[line - 1] + column + (line === 1 && code.startsWith('\ufeff') ? 1 : 0);
+      const inserts = new Map(), bindings = new Set();
       for (const point of entry.points) {
         if (point.recordable === false) continue;
         if (point.form === 'const') {
-          const index = point.line - 1;
-          if (!/\bconst\s/.test(lines[index] ?? '')) {
+          const at = offset(point.const_at);
+          if (code.slice(at, at + 5) !== 'const') {
             throw new Error(`flowguard: ${point.rel}:${point.line} is not the const declaration of ${point.fn}`);
           }
-          lines[index] = lines[index].replace(/\bconst(\s)/, 'let  $1');
+          bindings.add(at);
         }
-        const meta = { id: point.id, rel: point.rel, fn: point.fn, line: point.line };
-        tail.push(`${point.fn} = __fg_rt.wrap(${JSON.stringify(meta)}, ${point.fn}, (original) => { ${point.fn} = original; });`);
+        const meta = JSON.stringify({ id: point.id, rel: point.rel, fn: point.fn, line: point.line });
+        const install = point.form === 'member'
+          ? `${RECORDER}.member(${meta}, ${point.holder}, ${JSON.stringify(point.key)})`
+          : `${point.fn} = ${RECORDER}.wrap(${meta}, ${point.fn})`;
+        const at = offset(point.insert);
+        inserts.set(at, (inserts.get(at) ?? '') + `;if (${WORKER}) ${install};`);
       }
-      return { code: lines.join('\n') + '\n' + tail.join('\n') + '\n', map: sourceMap(code, id) };
+      let edited = code;
+      for (const at of [...bindings].sort((a, b) => b - a)) {
+        edited = edited.slice(0, at) + 'let  ' + edited.slice(at + 5);
+      }
+      for (const [at, text] of [...inserts].sort((a, b) => b[0] - a[0])) {
+        edited = edited.slice(0, at) + text + edited.slice(at);
+      }
+      return { code: edited, map: sourceMap(code, id, starts, inserts) };
     },
   };
 }

@@ -1296,6 +1296,305 @@ def _fees_project(home, name):
     return root
 
 
+def _vitest_project_outcomes(root, home, *, plain=False):
+    results = root / '.flowguard/cache/fixture-results.json'
+    args = ['--reporter=default', '--reporter=json', f'--outputFile.json={results}']
+    if plain:
+        args += ['--config', 'vitest.plain.mjs']
+    if results.exists():
+        results.unlink()
+    code, text = _vitest(root, home, *args)
+    if not results.is_file():
+        return code, text, {}
+    report = json.loads(results.read_text(encoding='utf-8'))
+    tests = {case['fullName']: (case['status'], case['failureMessages'])
+             for suite in report['testResults'] if suite['name'].endswith('.test.ts')
+             for case in suite['assertionResults']}
+    return code, text, tests
+
+
+def test_vitest_wraps_members_where_they_appear_without_changing_project_observations(vitest_home):
+    root = vitest_home / 'members'
+    service = """
+        export const service = {
+          label(active: boolean) { return active ? 'On' : 'Inactive'; },
+          double(n: number) { return n * 2; },
+          async load(n: number) { return n; },
+          other() { return this.label(true); },
+          arrow: (n: number) => n * 2,
+          expr: function (n: number) { return n + 4; },
+          get size() { return 7; },
+        };
+        export const aliasLabel = service.label;
+        export function topLevel(n: number) { return n + 1; }
+        export const table = { topLevel };
+        export const frozen = Object.freeze({ pick(n: number) { return n + 1; } });
+        export const freezeLater = { pick(n: number) { return n + 1; } };
+        Object.freeze(freezeLater);
+        export class Store { total(n: number) { return n + 1; } }
+    """
+    edges = """
+        const source = { n: 1 };
+        export const withSpread = { pick(n: number) { return n + 1; }, ...source };
+        export const twice = { pick(n: number) { return n + 0; }, pick(n: number) { return n + 1; } };
+        export const left = { pick(n: number) { return n + 1; } }, right = 0;
+        export const keyed = { ['comp'](n: number) { return n + 1; }, 'string': (n: number) => n + 1 };
+        export const checked = ({ pick(n: number) { return n + 1; } } as const) satisfies { pick(n: number): number };
+        ;(globalThis as any).checkedValue = checked.pick(1);
+        export const standalone = (n: number) => n + 1;
+        export const alias = standalone;
+    """
+    _commit(root, {
+        'package.json': '{"name":"members","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/service.ts': service,
+        'src/edges.ts': edges,
+        'src/again.ts': "export { service as again } from './service';",
+        'vitest.plain.mjs': """
+            import { defineConfig } from 'vitest/config';
+            export default defineConfig({ test: { include: ['tests/*.test.ts'] } });
+        """,
+        'tests/member.test.ts': """
+            import { expect, it, vi } from 'vitest';
+            import { inspect } from 'node:util';
+            import { writeFileSync } from 'node:fs';
+            import { aliasLabel, freezeLater, frozen, service, Store, table, topLevel } from '../src/service';
+            import { again } from '../src/again';
+            import { alias, checked, keyed, left, standalone, twice, withSpread } from '../src/edges';
+            const errorText = (action: () => void) => {
+              try { action(); } catch (error) { return [error.name, error.message]; }
+            };
+            it('observes project operations', async () => {
+              const { label, arrow } = service, original = topLevel;
+              const descriptors = Object.getOwnPropertyDescriptor(service, 'label')!;
+              const spy = vi.spyOn(service, 'arrow');
+              for (let n = 0; n < 30; n++) service.arrow(n);
+              const spying = [vi.isMockFunction(service.arrow), spy.mock.calls.length, spy.mock.contexts.every(x => x === service)];
+              spy.mockRestore();
+              for (let n = 0; n < 60; n++) { topLevel(n); service.arrow(n); }
+              const labelSpy = vi.spyOn(service, 'label').mockReturnValue('Spied');
+              const spied = service.other();
+              labelSpy.mockRestore();
+              const getterSpy = vi.spyOn(service, 'size', 'get').mockReturnValue(8);
+              const size = service.size;
+              getterSpy.mockRestore();
+              service.arrow = (n: number) => n;
+              const assigned = service.arrow(5);
+              service.arrow = arrow;
+              expect(service).toEqual({ ...service });
+              expect(service).toStrictEqual({ ...service });
+              expect(service).toEqual(expect.objectContaining({ label: expect.any(Function) }));
+              expect(service).toMatchSnapshot();
+              const observed = {
+                calls: [service.label(false), service.other(), service.other.call({ label: () => 'Rebound' }),
+                        label(false), label.bind(null)(true), Reflect.apply(label, null, [false]), service.double(3),
+                        service.arrow(1), service.expr(2), await service.load(3), frozen.pick(2), freezeLater.pick(2),
+                        new Store().total(2), withSpread.pick(2), twice.pick(2), left.pick(2), keyed.comp(2),
+                        keyed.string(2), checked.pick(2), (globalThis as any).checkedValue, standalone(2)],
+                identities: [aliasLabel === label, again === service, table.topLevel === topLevel, original === topLevel,
+                             service.arrow === arrow, service.label === label, alias === standalone],
+                spying, spied, size, assigned,
+                entries: [Object.keys(service), Object.entries(service).map(([key]) => key), Object.getOwnPropertyNames(service)],
+                metadata: [label.name, label.length, typeof label, label instanceof Function,
+                           descriptors.writable, descriptors.enumerable, descriptors.configurable, descriptors.value === label],
+                appearances: [String(label), label.toString(), `${label}`, JSON.stringify(service),
+                              inspect(service), Object.prototype.toString.call(service)],
+                frozen: [Object.isFrozen(frozen), Object.isFrozen(freezeLater), errorText(() => { freezeLater.pick = arrow; })],
+                errors: [errorText(() => structuredClone(service)), errorText(() => new label(true))],
+              };
+              writeFileSync('.flowguard/cache/observed.json', JSON.stringify(observed));
+              expect(spying).toEqual([true, 30, true]);
+            });
+        """,
+        'tests/__snapshots__/member.test.ts.snap': """
+            // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+            exports[`observes project operations 1`] = `
+            {
+              "arrow": [Function],
+              "double": [Function],
+              "expr": [Function],
+              "label": [Function],
+              "load": [Function],
+              "other": [Function],
+              "size": 8,
+            }
+            `;
+        """,
+        'tests/member-auto.test.ts': """
+            import { expect, it, vi } from 'vitest';
+            import { service } from '../src/service';
+            vi.mock('../src/service');
+            it('automocks the object', () => {
+              expect(vi.isMockFunction(service.label)).toBe(true);
+              expect(service.label(true)).toBeUndefined();
+            });
+        """,
+        'tests/member-spy.test.ts': """
+            import { expect, it, vi } from 'vitest';
+            import { service } from '../src/service';
+            vi.mock('../src/service', { spy: true });
+            it('spies on the object module', () => {
+              expect(vi.isMockFunction(service.label)).toBe(true);
+              expect(service.label(true)).toBe('On');
+              expect(service.label).toHaveBeenCalledWith(true);
+            });
+        """,
+        'tests/member-factory.test.ts': """
+            import { expect, it, vi } from 'vitest';
+            import { aliasLabel, service } from '../src/service';
+            vi.mock('../src/service', async importOriginal => {
+              const actual = await importOriginal<typeof import('../src/service')>();
+              return { ...actual, service: { ...actual.service, double: vi.fn(() => 10) } };
+            });
+            it('spreads original members in a mock factory', () => {
+              expect(service.double(3)).toBe(10);
+              expect(service.label).toBe(aliasLabel);
+              expect(service.label(false)).toBe('Off');
+            });
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {
+        'src/service.ts': service.replace("'Inactive'", "'Off'").replace('return n * 2;', 'return n + n;')
+                                 .replace('=> n * 2', '=> n * 3').replace('return n + 1;', 'return 1 + n;')
+                                 .replace('return n;','return n + 0;').replace("this.label(true)", "this.label(!false)")
+                                 .replace('return 7;', 'return 8;'),
+        'src/edges.ts': edges.replace('n + 1', '1 + n'),
+    })
+    observation = root / '.flowguard/cache/observed.json'
+    plain_code, plain_text, plain_tests = _vitest_project_outcomes(root, vitest_home, plain=True)
+    expected_tests = ('observes project operations', 'automocks the object', 'spies on the object module',
+                      'spreads original members in a mock factory')
+    assert plain_code == 0 and plain_tests == dict.fromkeys(expected_tests, ('passed', [])), plain_text
+    plain_data = json.loads(observation.read_text(encoding='utf-8'))
+    code, text, tests = _vitest_project_outcomes(root, vitest_home)
+    assert code == plain_code and tests == plain_tests, text
+    assert json.loads(observation.read_text(encoding='utf-8')) == plain_data, text
+    block = '\n'.join(_block(text))
+    assert "changed: service.label (service.ts:2): (active=false) was 'Inactive', now 'Off'; 1/2 inputs differ" in block, block
+    assert 'changed: service.arrow (service.ts:6): (n=1) was 2, now 3' in block, block
+    assert 'service.double' not in block, block
+    shown = _cli_fixture.last(root)
+    for reason in ('is async', 'reads this', 'a getter or setter is not wrapped',
+                   'a spread after it in its object can replace it', 'its key is written twice in its object',
+                   'its object shares its const declaration with other names', 'its key is not a plain name',
+                   'class methods and class fields are not wrapped'):
+        assert reason in shown, shown
+
+
+def test_vitest_global_setup_and_reported_error_frames_match_the_unwrapped_project(vitest_home):
+    root = vitest_home / 'member-setup'
+    config = """
+        import { defineConfig } from 'vitest/config';
+        export default defineConfig({ test: { include: ['tests/*.test.ts', 'flowguard.static.test.mjs'],
+                                              globalSetup: './setup.ts', onStackTrace: (_err, frame) => {
+          if (frame.file?.endsWith('/runtime.mjs')) throw new Error('project filter saw a recorder frame');
+          return true;
+        } } });
+    """
+    _commit(root, {
+        'package.json': '{"name":"member-setup","private":true,"type":"module","scripts":{"test":"vitest run"},'
+                        '"devDependencies":{"vitest":"' + VITEST + '"}}',
+        'vitest.config.mjs': config,
+        'vitest.plain.mjs': config.replace(", 'flowguard.static.test.mjs'", ''),
+        'src/failure.ts': "export function read() { return 'ready'; }\n"
+                          "/* one line\u2028next line */\r\n"
+                          "export const service = { fail() { throw new Error('own method'); } }; "
+                          "export function fail() { throw new Error('own function'); }\r\n",
+        'setup.ts': """
+            import { read } from './src/failure';
+            export default () => console.log('setup saw', read());
+        """,
+        'tests/failure.test.ts': """
+            import { expect, it } from 'vitest';
+            import { fail, read, service } from '../src/failure';
+            it('keeps global setup', () => expect(read()).toBe('ready'));
+            it('fails in a function', () => fail());
+            it('fails in a method', () => service.fail());
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    file = root / 'src/failure.ts'
+    file.write_bytes(file.read_bytes().replace(b"return 'ready';", b"return 'rea' + 'dy';")
+                     .replace(b"Error('own ", b"Error('own ' + '"))
+    plain_code, plain_text, plain_tests = _vitest_project_outcomes(root, vitest_home, plain=True)
+    code, text, tests = _vitest_project_outcomes(root, vitest_home)
+    assert plain_code == code == 1 and 'setup saw ready' in plain_text and 'setup saw ready' in text, text
+    assert {name: result[0] for name, result in tests.items()} == {name: result[0] for name, result in plain_tests.items()}, text
+    own_frames = lambda output: [line.strip() for line in output.splitlines() if '❯' in line and ('src/failure.ts:' in line or 'runtime.mjs:' in line)]
+    assert own_frames(plain_text) and own_frames(text) == own_frames(plain_text), text
+    for name in ('fails in a function', 'fails in a method'):
+        assert not any('runtime.mjs:' in msg for msg in plain_tests[name][1]), plain_tests[name]
+        assert any('runtime.mjs:' in msg for msg in tests[name][1]), tests[name]
+
+
+def test_vitest_compares_a_method_against_its_same_name_function(vitest_home):
+    root = vitest_home / 'member-copy'
+    source = """
+        export const format = {
+          // flowguard: same STATUS
+          label(active: boolean) { return active ? 'On' : 'Inactive'; },
+        };
+        // flowguard: same STATUS
+        export function labelOf(active: boolean) { return active ? 'On' : 'Inactive'; }
+    """
+    _commit(root, {
+        'package.json': '{"name":"member-copy","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/labels.ts': source,
+        'tests/labels.test.ts': """
+            import { expect, it } from 'vitest';
+            import { format, labelOf } from '../src/labels';
+            it('labels both paths', () => {
+              expect(format.label(false)).toBeTruthy();
+              expect(labelOf(false)).toBe('Inactive');
+            });
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/labels.ts': source.replace("'Inactive'", "'Off'", 1)})
+    code, text = _vitest(root, vitest_home)
+    assert code == 1 and "red: same STATUS: on active=false: labels.ts:format.label returns 'Off', labels.ts:labelOf returns 'Inactive'" in text, text
+
+
+def test_vitest_plans_a_member_that_reads_a_changed_constant_and_keeps_its_member_name(tmp_path):
+    source = """
+        import { LIMIT } from './limit';
+        export const service = {
+          pass: (n: number) => n >= LIMIT,
+          keep() { return 1; },
+        };
+    """
+    _commit(tmp_path, {'src/limit.ts': 'export const LIMIT = 3;', 'src/service.ts': source})
+    _write(tmp_path, {'src/limit.ts': 'export const LIMIT = 4;', 'src/service.ts': '// A heading.\n' + textwrap.dedent(source).lstrip()})
+    plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
+    [point] = [row for entry in plan['files'].values() for row in entry['points']]
+    assert (point['fn'], point['why'], point['changed'], point['old_skip']) == (
+        'service.pass', 'a constant it reads changed: LIMIT', True, ''), point
+    assert _sealed(point['source'], point['call'], [3]) == {'value': False}
+    assert _sealed(point['old_source'], point['call'], [3]) == {'value': True}
+
+
+def test_a_sealed_member_sees_module_helpers_and_preserves_member_restrictions():
+    from flowguard.intent.vitest import MEMBER_CALL, sealed_source
+    source = b"""
+        function helper(n: number) { return n + 4; }
+        export const service = {
+          helper(n: number) { return helper(n); },
+          owner(n: number) { return service.helper(n); },
+          inherited(n: number) { return super.helper(n); },
+          async asyncMethod(n: number) { return await helper(n); },
+        };
+    """
+    closed, reason = sealed_source(source, 'src/service.ts', 'service.helper')
+    assert reason == '' and _sealed(closed, MEMBER_CALL, [1]) == {'value': 5}, closed
+    for member, reason in [('owner', 'uses nonliteral constant service'), ('inherited', 'reads super'),
+                           ('asyncMethod', 'is async')]:
+        assert sealed_source(source, 'src/service.ts', f'service.{member}') == ('', reason)
+
+
 def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
     root = vitest_home / 'nullable'
     normalizer = """
@@ -2725,7 +3024,7 @@ def test_source_only_comparison_has_no_modules_or_implicit_clock(body, reason):
     assert result['error']['name'] == 'ReferenceError' and reason in result['error']['message'], result
 
 
-def test_records_twenty_distinct_primitive_calls_then_removes_its_wrapper(vitest_home):
+def test_records_twenty_distinct_primitive_calls_without_removing_its_wrapper(vitest_home):
     root = vitest_home / 'record-limit'
     _commit(root, {
         'package.json': '{"name":"record-limit","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
@@ -2744,7 +3043,7 @@ def test_records_twenty_distinct_primitive_calls_then_removes_its_wrapper(vitest
               const before = app.sample;
               for (let i=0; i<25; i++) expect(app.sample(0)).toBe(1);
               for (let i=0; i<21; i++) expect(app.sample(i)).toBe(i+1);
-              expect(app.sample).not.toBe(before);
+              expect(app.sample).toBe(before);
               expect(before(30)).toBe(31);
               expect(app.callCount()).toBe(47);
               const dir = process.env.FLOWGUARD_VITEST_OBS;

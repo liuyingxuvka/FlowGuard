@@ -23,6 +23,7 @@ const primitive = (value) => value === null || typeof value === 'boolean' || typ
 const isProxy = builtin?.('util').types.isProxy;
 const prototypeOf = Object.getPrototypeOf, descriptorsOf = Object.getOwnPropertyDescriptors;
 const descriptorOf = Object.getOwnPropertyDescriptor, ownKeys = Reflect.ownKeys, isArray = Array.isArray;
+const defineProperty = Object.defineProperty;
 const ObjectPrototype = Object.prototype, ArrayPrototype = Array.prototype;
 // JSON data FlowGuard may record: primitives, and arrays and plain objects of them (at most 200 values, 6 levels).
 // It is read through property descriptors only, so no project code runs: a proxy, a getter, a class instance, a
@@ -63,14 +64,14 @@ if (builtin) afterAll(() => {
 // only own behaviour is a call: every property (also one set with `Object.assign(f, ...)` or `f.x = ...` before or
 // after wrapping), its prototype, `new` and `instanceof` are the function's own, and `f.toString()`, `String(f)` and
 // `${f}` give its source (only Function.prototype.toString.call(f) says [native code], as for any Proxy).
-export function wrap(point, fn, release) {
+export function wrap(point, fn) {
   if (!builtin) return fn;
   if (typeof fn !== 'function') throw new Error(`flowguard: ${point.rel}:${point.line} ${point.fn} is not a function`);
   const seen = S.seen.get(point.id) ?? new Set();
   S.seen.set(point.id, seen);
-  let stopped = seen.size >= 20, unsupported = false;
+  let unsupported = false;
   const called = (target, self, args) => {
-    if (stopped || seen.size >= 20) return apply(fn, self, args);
+    if (seen.size >= 20) return apply(fn, self, args);
     const start = now();
     let supported = true;
     for (const arg of args) if (!data(arg)) { supported = false; break; }
@@ -86,10 +87,9 @@ export function wrap(point, fn, release) {
           : 'only JSON data arguments and results are recorded' });
         unsupported = true;
       }
-    } else if (!seen.has(key)) {
+    } else if (seen.size < 20 && !seen.has(key)) {
       seen.add(key);
       write({ id: point.id, test: testState().currentTestName ?? '', args: parse(key), result });
-      if (seen.size === 20) { stopped = true; release(fn); }
     }
     S.seconds += inputSeconds + (now() - finish) / 1000;
     if (threw) throw error;
@@ -107,3 +107,13 @@ export function wrap(point, fn, release) {
 }
 const shown = { toString() { return apply(source, S.originals.get(this) ?? this, []); } }.toString;
 S.wrap = wrap;
+
+// Keep the member's attributes and position among its holder's keys.
+export function member(point, holder, key) {
+  const field = descriptorOf(holder, key);
+  if (!field?.writable || typeof field.value !== 'function') {
+    throw new Error(`flowguard: ${point.rel}:${point.line} ${point.fn} is not a function its object holds`);
+  }
+  defineProperty(holder, key, { value: wrap(point, field.value) });
+}
+S.member = member;
