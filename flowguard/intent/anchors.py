@@ -28,7 +28,7 @@ import tokenize
 import types
 import typing
 
-from ..map.common import content_digest, read_source, is_test_file
+from ..map.common import content_digest, read_source, is_test_file, literal_value
 from . import cells
 
 
@@ -102,6 +102,7 @@ class Anchor:
     projection: str = ''     # `-> result[0]` / `-> result.ok`: copies are compared on this part of the result
     fields: tuple = ()       # `fields days=(today - hire.due).days`: rule fields read from each call's own arguments
     returns: str = ''        # the return type its source declares, as written (`bool`, `Project[]`): named, never compared
+    literal: str = ''        # the source value of a static `same` assignment
 
     @property
     def inputs(self):
@@ -520,16 +521,16 @@ def parameter_kind(parameter, actual=...):
         raise ValueError(f'{parameter.name}: simple source type or actual primitive is unavailable') from None
 
 
-def _enum_names(tree):
+def _enum_names(tree, bases=('Enum', 'IntEnum', 'StrEnum')):
     names, modules = set(), set()
     for statement in tree.body:
         if isinstance(statement, ast.ImportFrom) and statement.module == 'enum' and not statement.level:
-            names.update(a.asname or a.name for a in statement.names if a.name in ('Enum', 'IntEnum', 'StrEnum'))
+            names.update(a.asname or a.name for a in statement.names if a.name in bases)
         elif isinstance(statement, ast.Import):
             modules.update(a.asname or a.name for a in statement.names if a.name == 'enum')
     return {n.name for n in tree.body if isinstance(n, ast.ClassDef) and any(
         isinstance(b, ast.Name) and b.id in names or isinstance(b, ast.Attribute) and
-        isinstance(b.value, ast.Name) and b.value.id in modules and b.attr in ('Enum', 'IntEnum', 'StrEnum') for b in n.bases)}
+        isinstance(b.value, ast.Name) and b.value.id in modules and b.attr in bases for b in n.bases)}
 
 
 def _base_type(text):
@@ -713,11 +714,77 @@ def _return_type(node, params):
     return next(iter(kinds)) if len(kinds) == 1 else '?'
 
 
+_SEQUENCES = (tuple, list, set, frozenset)
+_NO_LITERAL = object()
+
+
+def _literal_member(value):
+    """One stable, typed value key for the map, independent of collection ordering in the running process."""
+    kind = type(value)
+    if kind is dict:
+        member = tuple(sorted((_literal_member(key), _literal_member(part)) for key, part in value.items()))
+    elif kind in _SEQUENCES:
+        items = tuple(map(_literal_member, value))
+        member = tuple(sorted(items)) if kind in (set, frozenset) else items
+    else:
+        member = repr(value)
+    return kind.__name__, member
+
+
+def _hashable_literal(value):
+    return all(map(_hashable_literal, value)) if type(value) is tuple else type(value) not in (dict, list, set)
+
+
+def _literal_assignment(node, constructors):
+    """A single, module-level name assigned source literals, including the builtin `frozenset` of a literal."""
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        target = node.targets[0]
+    elif isinstance(node, ast.AnnAssign):
+        target = node.target
+    else:
+        return None
+    if not isinstance(target, ast.Name) or node.value is None:
+        return None
+    expression = node.value
+    if isinstance(expression, ast.Call):
+        if not isinstance(expression.func, ast.Name) or expression.func.id not in constructors:
+            return None
+        if expression.func.id == 'frozenset':
+            if expression.keywords or len(expression.args) > 1:
+                return None
+            items = literal_value(expression.args[0], _NO_LITERAL) if expression.args else ()
+            if type(items) not in (*_SEQUENCES, dict) or not all(map(_hashable_literal, items)):
+                return None
+            values = tuple(sorted({repr(_literal_member(item)) for item in items}))
+            return target.id, ('frozenset', *values), ast.unparse(node.value)
+    value = literal_value(expression, _NO_LITERAL)
+    if value is _NO_LITERAL:
+        return None
+    kind = type(value)
+    if kind is dict:
+        values = sorted(repr(_literal_member(item)) for item in value)
+    else:
+        values = [repr(item) for item in _literal_member(value)[1]] if kind in _SEQUENCES else [repr(_literal_member(value))]
+    return target.id, (kind.__name__, *values), ast.unparse(node.value)
+
+
+def literal_copies_equal(left, right):
+    """Tuple and list order matters within their own type; different sequence types compare by membership."""
+    a, *left = left
+    b, *right = right
+    if a == b:
+        return left == right
+    sequences = {kind.__name__ for kind in _SEQUENCES}
+    return a in sequences and b in sequences and set(left) == set(right)
+
+
 def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
     """Canonical comment parse, called with the extractor's already parsed AST."""
     definitions, entries, problems = _definitions(tree), [], []
     enum_names, annotation = _enum_names(tree), _source_types(tree)
     lines = _lines(text)
+    from ..structure.extract import module_bindings
+    constructors = {'set', 'frozenset'} - module_bindings(tree, text) if 'set' in text else set()
     def issue(level, code, message, line, name=''):
         return Issue(level, code, message, file, line, name)
 
@@ -822,6 +889,18 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
                 problems.append(issue('red', 'syntax', f'invalid {spelling} anchor syntax', line))
                 continue
             name, raw, output_name, output_type, projection = parsed.groups()
+            if kind == 'sensor' and column == 0 and not reference \
+                    and raw is output_name is output_type is projection is None and not fields and not calibrated_by:
+                candidate = next((node for node in tree.body if node.lineno > line), None)
+                if candidate is not None and all(not row.strip() or row.lstrip().startswith('#')
+                                                 for row in lines[line:candidate.lineno - 1]):
+                    literal = _literal_assignment(candidate, constructors)
+                    if literal is not None:
+                        qual, values, written = literal
+                        entries.append(asdict(Anchor('literal', name, file, module, qual, line, candidate.lineno,
+                            values=values, source_digest=source_digest, source_role='test' if is_test else 'production',
+                            owner=reference, literal=written)))
+                        continue
             candidates = following(line, column)
             qual, node, cls = min(candidates, key=lambda x: x[1].lineno) if candidates else ('', None, '')
             declared, context, aliases = [], [], {}
@@ -1149,15 +1228,16 @@ def _conflicts(group):
     input's unit), return types and input types. A label or unit left out, and a type the source does not give, is
     unknown, never a difference."""
     def spelled(anchor):
-        kind = {'sensor': 'same', 'owner': 'together' if anchor.pairs else 'writers'}.get(anchor.kind, anchor.kind)
-        return kind + (' ' + ','.join(map(str, anchor.values)) if anchor.values else '')
+        kind = {'sensor': 'same', 'literal': 'same on a literal',
+                'owner': 'together' if anchor.pairs else 'writers'}.get(anchor.kind, anchor.kind)
+        return kind + (' ' + ','.join(map(str, anchor.values)) if anchor.values and anchor.kind != 'literal' else '')
     def apart(label, values, key=lambda value: value):
         """`label` and each value with its place, of [(value, place)] holding more than one known value; else ''."""
         values = [(value, place) for value, place in values if value not in ('', '?')]
         return label + ', '.join(f'{value} at {place}' for value, place in values) \
             if len({key(value) for value, _ in values}) > 1 else ''
     found = {}
-    if len({(anchor.kind, anchor.values) for anchor in group}) > 1:
+    if len({(anchor.kind, () if anchor.kind == 'literal' else anchor.values) for anchor in group}) > 1:
         found['roles'] = ', '.join(f'{spelled(anchor)} at {_place(anchor)}' for anchor in group)
     inputs = [(set(p.name for p in a.inputs if not (p.inferred and p.source_type == '?')), set(p.name for p in a.inputs))
               for a in group]

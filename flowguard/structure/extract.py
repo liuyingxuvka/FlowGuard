@@ -65,7 +65,7 @@ def _raiser_shadows(body):
     return out
 
 
-def fingerprint(node, name: str) -> str:
+def fingerprint(node, name: str, *, dumped_body=None) -> str:
     """AST hash without the node's own name, its docstring and positions (a recursive call to its
     own name reads as `<self>`, so a rename keeps the fingerprint)."""
     if isinstance(node, ast.ClassDef):
@@ -75,7 +75,12 @@ def fingerprint(node, name: str) -> str:
         parts += sorted(f"def {s.name}" for s in body if isinstance(s, DEFS))
     else:
         parts = [type(node).__name__, ast.dump(node.args), ast.dump(node.returns) if node.returns else ""]
-        parts += [ast.dump(x) for x in node.decorator_list] + [ast.dump(s) for s in strip_doc(node.body)]
+        parts += [ast.dump(x) for x in node.decorator_list]
+        parts.extend(dumped_body if dumped_body is not None else (ast.dump(s) for s in strip_doc(node.body)))
+    return _fingerprint(parts, name)
+
+
+def _fingerprint(parts, name):
     text = "\n".join(parts).replace(f"Name(id={name!r}", "Name(id='<self>'")
     return hashlib.sha256(text.encode()).hexdigest()[:20]
 
@@ -1351,6 +1356,8 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
         return out
     text = read_source(root / rel, data=data)
     tree = syntax_tree(text)
+    from flowguard.intent.anchors import _ENUM_BASES, _enum_names
+    enums = _enum_names(tree, _ENUM_BASES)
     if 'flowguard:' in text:
         from flowguard.intent.anchors import source_facts
         from flowguard.map.common import content_digest
@@ -1396,7 +1403,8 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
                     and len(target.elts) == len(node.value.elts):     # ATOL, RTOL = 1e-8, 1e-9
                 pairs = [(t, v) for t, v in zip(target.elts, node.value.elts) if isinstance(t, ast.Name)]
             for name, value in pairs:
-                if name.id.strip("_").isupper() and len(name.id.strip("_")) > 1 and (src := _src(value, CONST_CHARS)):
+                bare = name.id.strip('_')
+                if bare.isupper() and (len(bare) > 1 or prefix.rstrip('.') in enums) and (src := _src(value, CONST_CHARS)):
                     out["nodes"].append({"qual": prefix + name.id, "kind": "const", "line": node.lineno,
                                          "end": node.end_lineno, "sig": src, "doc": "", "cls": prefix.rstrip("."),
                                          "fp": hashlib.sha256(ast.dump(value).encode()).hexdigest()[:20],
@@ -1416,19 +1424,24 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
                     sig = "(" + ", ".join(ast.unparse(b) for b in node.bases) + ")"
                 else:
                     sig = "(" + ast.unparse(node.args) + ")" + (" -> " + ast.unparse(node.returns) if node.returns else "")
+                dumped_body = None if is_class or is_test else [ast.dump(part) for part in strip_doc(node.body)]
                 row = {"qual": qual, "kind": kind, "line": min([d.lineno for d in node.decorator_list] + [node.lineno]),
                        "end": node.end_lineno,
                        "column": len(text.splitlines()[node.lineno-1].encode('utf-8')[:node.col_offset].decode('utf-8')) + 1,
                        "end_column": len(text.splitlines()[node.end_lineno-1].encode('utf-8')[:node.end_col_offset].decode('utf-8')) + 1,
                        "sig": sig, "cls": cls or "",
                        "doc": (ast.get_docstring(node) or "").strip().split("\n")[0][:100],
-                       "fp": fingerprint(node, node.name), "shape": shape(own), "size": len(own)}
+                       "fp": fingerprint(node, node.name, dumped_body=dumped_body), "shape": shape(own), "size": len(own)}
                 if not is_test and not is_class:
                     raw = fgs.analyze(own, aliases)
                     # a getter read as an attribute, never called: `show` lists its attribute reads (`field_reads`)
                     raw["property"] = cls is not None and any(
                         ast.unparse(item).rpartition('.')[2] in ('property', 'cached_property') for item in node.decorator_list)
                     raw["sites"] = decision_sites(own)
+                    if raw['sites']:
+                        raw['body_fp'] = _fingerprint(dumped_body, node.name)
+                    raw['copy_numbers'] = sorted({item.value for item in own if isinstance(item, ast.Constant)
+                                                  and type(item.value) in (int, float)})
                     raw['results'] = [(n.lineno,'return',n.value.value) for n in own if isinstance(n,ast.Return) and isinstance(n.value,ast.Constant) and isinstance(n.value.value,str)]
                     raw['results'] += [(n.lineno,'raise',a.value) for n in own if isinstance(n,ast.Raise) and isinstance(n.exc,ast.Call)
                                        for a in n.exc.args if isinstance(a,ast.Constant) and isinstance(a.value,str)]
@@ -1448,6 +1461,8 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
                     out["keys"] += [("sql", t[4:], node.lineno, qual) for t in raw["sr"] + raw["sw"] if t.startswith("sql:")]
                     out["writes"] += sql_writes(own, module, rel, qual)
                     out["keys"] += [("file", f, node.lineno, qual) for f in raw["fr"] + raw["fw"]]
+                elif is_class and qual in enums:
+                    row['raw'] = {'enum': True}
                 out["nodes"].append(row)
                 if is_class:
                     visit(node.body, qual + ".", qual, False)

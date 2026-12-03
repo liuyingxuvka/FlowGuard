@@ -83,6 +83,11 @@ SIG_WEIGHT = {"id": 3.0, "env": 3.0, "cfg": 2.5, "set": 3.0, "tup": 2.5, "v": 2.
 STRONG_SIG = {"id", "env", "cfg", "set", "tup", "v", "f"}   # one shared site of these kinds names the decision
 SHOWN_FIRST = ("id", "env", "v", "set", "f", "tup", "cfg", "n", "t", "m", "s", "k", "p", "flag")
 RARE_SHARE = 0.002                                          # a large number in fewer functions than this is rare
+REVIEW_SITES = 5
+
+
+def rare_frequency(df, n):
+    return df <= max(5, RARE_SHARE * n)
 
 
 def site_text(field: str, op: str, const: str) -> str:
@@ -148,14 +153,14 @@ OPS = {"Lt": "<", "Gt": ">", "LtE": "<=", "GtE": ">=", "Eq": "==", "NotEq": "!="
        "truth": "", "has": "has", "lacks": "lacks"}
 
 
-def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=None) -> list[dict]:
+def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=None, *, review=False, scorer=None) -> list[dict]:
     """Other homes by decision-site matching: every function holding a site with one of the home's (or the
     rule's realized) site signatures, with a coverage score weighted by kind x idf.
     A function that does much else is still a candidate. Listed only when it shares one site of a
     strong kind (a constant identity, an environment variable or config key, a literal set, tuple or
     version, a value on a field of the same name, or a large rare number). Each result names the
-    matched sites."""
-    sc = Scorer(con)
+    matched sites. `review` uses only strong matches and requires at least five and 80% in both directions."""
+    sc = scorer or Scorer(con)
     home = sc.row(fid)
     if home is None:
         raise KeyError(f"no node {fid} on the map")
@@ -164,7 +169,7 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
     else:
         groups = [group for group in groups if group["sigs"]]
         mode = 'old sites'
-    if not groups:
+    if not groups or review and len(groups) < REVIEW_SITES:
         return []
     common = sc.common()
     toks = sorted({t for g in groups for t in g["sigs"]})
@@ -181,12 +186,11 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
         if kind == "n":
             body = t[5:].removeprefix("bytes:")
             try:
-                big = abs(float(body)) >= decide.BIG
+                return abs(float(body)) >= decide.BIG and rare_frequency(df.get(t, 0), n)
             except ValueError:
                 return False
-            return big and df.get(t, 0) <= max(5, RARE_SHARE * n)
         if kind == 'r':
-            return df.get(t,0) <= max(5,RARE_SHARE*n)
+            return rare_frequency(df.get(t, 0), n)
         return kind in STRONG_SIG
     skip = set(exclude) | {fid} | {g["node"] for g in groups}
     hits: dict[int, dict[int, set]] = {}               # candidate -> {group: the group's signatures it shares}
@@ -204,15 +208,26 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
     down = {d for (d,) in con.execute("SELECT dst FROM edge WHERE src = ? AND kind = 'calls'", (fid,))}
     out = []
     for nid, matched in hits.items():
-        row = con.execute(f"SELECT id, kind, doc FROM node WHERE nid = ? AND kind IN {FUNCS}", (nid,)).fetchone()
-        if row is None or row[0] in skip:
+        row = con.execute(f"SELECT n.id,n.file,n.line,f.is_test FROM node n JOIN file f ON f.path=n.file "
+                          f"WHERE n.nid=? AND n.kind IN {FUNCS}", (nid,)).fetchone()
+        if row is None or row[0] in skip or review and row[3]:
             continue
         cid = row[0]
         crow = con.execute("SELECT line, field, op, const, sigs FROM site WHERE node = ? ORDER BY line", (cid,)).fetchall()
         rsigs = [set(json.loads(r[4] or "[]")) for r in crow]
         # Only a strong decision-site match names the same decision; weaker shared kinds (a field name,
         # a predicate, half of the sites) were 3.0's weak candidates and were removed for their noise.
-        if not any(group_strong(groups[gi]["sigs"], ts, rsigs, strong) for gi, ts in matched.items()):
+        if review:
+            proofs = {gi: ts for gi, ts in matched.items() if group_strong(groups[gi]["sigs"], ts, rsigs, strong)}
+            if len(proofs) < REVIEW_SITES or 5 * len(proofs) < 4 * len(groups):
+                continue
+            remote = [group['sigs'] for group in site_groups(con, cid)[0]]
+            home_sigs = [group['sigs'] for group in groups]
+            reverse = sum(any(group_strong(sigs, sigs & other, [other], strong) for other in home_sigs) for sigs in remote)
+            if reverse < REVIEW_SITES or 5 * reverse < 4 * len(remote):
+                continue
+            matched = proofs
+        elif not any(group_strong(groups[gi]['sigs'], ts, rsigs, strong) for gi, ts in matched.items()):
             continue
         got = sum(max(weight(t) for t in ts) for ts in matched.values())
         score = got / sum(best_of)
@@ -229,12 +244,34 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
                 where = f"L{at[0]} {site_text(at[1], at[2], at[3])}"[:60] + " " if at else ""
             shown.append(f"{where}({', '.join(dict.fromkeys(decide.say_signature(x) for x in said[:2]))})")
         relation = "calls the home" if cid in up else "called by the home" if cid in down else ""
-        out.append({"id": cid, "score": round(min(score, 1.0), 2), "relation": relation, "how": "sites",
+        out.append({"id": cid, "file": row[1], "line": row[2], "score": round(min(score, 1.0), 2), "relation": relation, "how": "sites",
                     "strength": "strong", "matched": len(matched), "of": len(groups),
                     "reason": f"same decision sites ({len(matched)} of {len(groups)} {mode}): " + "; ".join(shown[:3])
                               + (f"; +{len(shown) - 3} more" if len(shown) > 3 else ""),
                     "sites": shown})
     return out
+
+
+def review_homes(con, ident=None):
+    """Strong production pairs for `check --all`, or the same candidates for one exact function view."""
+    sc = Scorer(con)
+    if ident is not None:
+        source = con.execute(f'SELECT n.file,n.line,n.qual FROM node n JOIN file f ON f.path=n.file '
+                             f'WHERE n.id=? AND n.kind IN {FUNCS} AND f.is_test=0', (ident,)).fetchone()
+        if source:
+            for candidate in site_homes(con, ident, review=True, scorer=sc):
+                yield (ident, *source), candidate
+        return
+    rows = con.execute(f'SELECT n.id,n.file,n.line,n.qual FROM node n JOIN file f ON f.path=n.file '
+                       f'JOIN site s ON s.node=n.id WHERE n.kind IN {FUNCS} AND f.is_test=0 '
+                       'GROUP BY n.id HAVING COUNT(*)>=? ORDER BY n.id', (REVIEW_SITES,))
+    seen = set()
+    for home in rows:
+        for candidate in site_homes(con, home[0], review=True, scorer=sc):
+            pair = frozenset((home[0], candidate['id']))
+            if pair not in seen:
+                seen.add(pair)
+                yield home, candidate
 
 
 def group_strong(gsigs: set, shared: set, rsigs: list[set], strong) -> bool:

@@ -473,7 +473,7 @@ def _anchor_targets(index, references, graph=None):
     return sorted(found.values(), key=lambda a: (a.name, a.file, a.target_line, a.kind))
 
 
-AGREEMENT_KINDS = ('sensor', 'owner')      # the anchors a flowguard agreement comment makes: same (and ref), writers, together
+AGREEMENT_KINDS = ('sensor', 'literal', 'owner')      # same (and ref), writers, together
 
 
 def _field_agreement(anchor):
@@ -1554,7 +1554,9 @@ def _dotted_view_node(graph, query):
 
 
 def _constant_lines(graph, name, declarations):
+    from ..map.common import literal_value
     lines = []
+    named_peers = set()
     plural = len(declarations) > 1
     if plural:
         values = {row['value'] for row in declarations}
@@ -1562,6 +1564,19 @@ def _constant_lines(graph, name, declarations):
     for row in declarations:
         title = '' if plural else name + ' '
         lines.append(f'{row["file"]}:{row["line"]} {title}= {row["value"]}')
+        value = literal_value(row['value'])
+        if len(named_peers) < NODE_NAMES and (type(value) in (tuple, list, set, dict) or type(value) is str and len(value) >= 20):
+            peers = graph.con.execute("SELECT n.file,n.line,n.qual FROM node n JOIN file f ON f.path=n.file "
+                                      "WHERE n.kind='const' AND n.file!=? AND n.file LIKE '%.py' AND f.is_test=0 "
+                                      "AND n.fp=(SELECT fp FROM node WHERE id=?) ORDER BY n.file,n.line,n.qual LIMIT ?",
+                                      (row['file'], row['id'], NODE_NAMES))
+            for peer in peers:
+                if peer not in named_peers:
+                    path, line, qual = peer
+                    lines.append(f'same value as {path}:{line} {qual}')
+                    named_peers.add(peer)
+                    if len(named_peers) == NODE_NAMES:
+                        break
         for reader in graph.constant_readers(row['id']):
             if node := graph.node(reader):
                 lines.append(f'read by {node["qual"]} ({node["file"]}:{node["line"]})')
@@ -1923,8 +1938,12 @@ def show(cfg, query=None, *, full=False, last=False):
         views = []          # one function or a few: each one's node view, before the word matches
         if len(exact) <= NODE_VIEWS:
             writes, callers = (graph.writes(), graph.resolved_calls()[1]) if exact else (None, None)
+            from ..structure.homes import ranked as rank_homes, review_homes
             for _, ident in exact:
                 views += _node_lines(graph, graph.node(ident), ident, full=full, again=ident, writes=writes, callers=callers)
+                if not site:
+                    candidates = rank_homes(candidate for _, candidate in review_homes(graph.con, ident))
+                    views += _candidate_lines(dict(candidates=candidates), full, 'candidate ')
         else:
             ranked.extend((score, f'{ident} {owners[ident]["file"]}:{owners[ident]["line"]}') for score, ident in exact)
         if len(exact) > 1:

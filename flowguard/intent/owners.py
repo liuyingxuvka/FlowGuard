@@ -19,6 +19,7 @@ import os
 import re
 import threading
 import time
+from itertools import combinations
 
 from flowguard.map.common import git_blob, git_renames, git_run, is_test_file, read_source
 
@@ -1327,8 +1328,9 @@ def _declarations(graph):
             item[1].add(row['value'])
     for (name, file), (line, values) in sets.items():
         found.setdefault(name, []).append((file, line, frozenset(values)))
-    for ident, file, line, sig in graph.con.execute("SELECT id, file, line, sig FROM node WHERE kind = 'class' AND file LIKE '%.py'"):
-        if {base.rpartition('.')[2] for base in decide.class_bases(sig or '')} & anchors._ENUM_BASES:
+    from flowguard.structure import store
+    for ident, file, line, sig, raw in graph.con.execute("SELECT id,file,line,sig,raw FROM node WHERE kind='class' AND file LIKE '%.py'"):
+        if store.unpack(raw).get('enum') or {base.rpartition('.')[2] for base in decide.class_bases(sig or '')} & anchors._ENUM_BASES:
             module, _, cls = ident.partition(':')
             values = frozenset(folded[1] for key, folded in graph._value_env(module).items() if key.startswith(cls + '.')
                                and '.' not in key[len(cls) + 1:] and folded and folded[0] in ('str', 'num'))
@@ -1470,7 +1472,7 @@ def _agreements(rows, modules, moved=None):
                 item['alone'].setdefault(resolved(exception.partition('(')[0]), row)
             if row.get('pairs'):
                 item['on'].setdefault(row.get('on') or '', row)
-        elif row['kind'] == 'sensor':
+        elif row['kind'] in ('sensor', 'literal'):
             same.setdefault((row['name'], resolved(row['module'] + ':' + row['qual'])), []).append(row)
     return data, same
 
@@ -1489,7 +1491,8 @@ def _moved_modules(change, paths, current, before):
             return value.replace(module + ':', '<own>:') if isinstance(value, str) else \
                 tuple(own(part) for part in value) if isinstance(value, (list, tuple)) else value
         return repr(sorted(repr(sorted((key, own(value)) for key, value in row.items()
-                                       if key not in ('file', 'module', 'line', 'target_line', 'source_digest')))
+                                       if key not in ('file', 'module', 'line', 'target_line', 'source_digest')
+                                       and not (row.get('kind') == 'literal' and key in ('literal', 'values'))))
                            for row in rows))
     gone = {}
     for path in sorted(paths):
@@ -1529,7 +1532,7 @@ def loosened(change, index):
     """What this change loosened in the agreements of its `flowguard:` comments (D9), each a `loosened` line: an
     `except=` added, also in a new together; a together partner removed (the whole agreement too); an
     `on=` added to or changed in a together that stays; a writer added to a writers agreement that stays; a writers
-    agreement removed; a `same NAME` removed from a function. A 4.2 spelling binds no agreement in 5.0 (it is red at
+    agreement removed; a `same NAME` removed from a function or constant. A 4.2 spelling binds no agreement in 5.0 (it is red at
     its line, `anchors._removed`); here alone, at the baseline and now, it compares as the agreement its red's step
     states (`_stated`), so a rewrite as that step says loosens nothing, while deleting the 4.2 line, or rewriting or
     editing it looser, is loosened as deleting or loosening its rewrite is. The baseline's comments are the old
@@ -1672,12 +1675,16 @@ def loosened(change, index):
     for (name, _), rows in same_now.items():
         row = rows[0]
         if row['qual']:
-            remaining.setdefault(name, []).append(f'{row["file"]}:{row["qual"]}' + (' (ref)' if row['owner'] else ''))
+            remaining.setdefault(name, []).append(row)
+    same_nouns = {'sensor': 'function', 'literal': 'constant'}
     for (name, function), rows in sorted(same_then.items()):
-        members = sorted(remaining.get(name, ()))
-        suffix = f'; same {name} still marks {_counted(len(members), "function")}'
+        members = remaining.get(name, ())
+        counts = Counter(member['kind'] for member in members)
+        marked = ' and '.join(_counted(counts[kind], noun) for kind, noun in same_nouns.items() if counts[kind])
+        suffix = f'; same {name} still marks {marked or _counted(0, same_nouns[rows[0]["kind"]])}'
         if members:
-            suffix += ': ' + ', '.join(members)
+            suffix += ': ' + ', '.join(sorted(f'{member["file"]}:{member["qual"]}' + (' (ref)' if member['owner'] else '')
+                                             for member in members))
         for row in rows[len(same_now.get((name, function), ())):]:
             if row['qual']:
                 moved_function, same_body = change.moves().get(function, ('', False))
@@ -2398,6 +2405,9 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     found = owner_writes(change, index).extend(owner_pairs(change, index))
     found.extend(sources.findings(cfg, graph, change))
     found.extend(loosened(change, index))
+    found.extend(literal_findings(change, index))
+    if everything:
+        found.lines.extend(site_copy_lines(graph))
     found.extend(field_impact(change, index))
     found.extend(_removed_calls(change))
     from . import docs                  # a document's text that describes code this change edits
@@ -2418,6 +2428,52 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
     found.old_parameters = old_parameters(change, index)
     return found
+
+
+def literal_findings(change, index):
+    """One static `same` finding for a named group of source literals, compared to its original pairs."""
+    from .anchors import literal_copies_equal
+    from .signals import finding
+    found = Findings()
+    for name in sorted({anchor.name for anchor in index.entries if anchor.kind == 'literal'}):
+        copies = [anchor for anchor in index.named(name, 'literal') if anchor.source_role == 'production']
+        if len(copies) < 2 or any(issue.name == name and issue.level == 'red' for issue in index.issues):
+            continue
+        pairs = [(left, right) for left, right in combinations(copies, 2)
+                 if not literal_copies_equal(left.values, right.values)]
+        key = f'same:{name}'
+        if not pairs:
+            found.ran.add(key)
+            continue
+        old = {}
+        for copy in copies:
+            if change.baseline and copy.file in change.files:
+                old[copy.target] = next((row['values'] for row in change.old_anchors(copy.file)
+                                         if row['kind'] == 'literal' and row['name'] == name and row['qual'] == copy.qual), None)
+            else:
+                old[copy.target] = copy.values if change.baseline else None
+        fresh = any(old[left.target] is None or old[right.target] is None
+                    or literal_copies_equal(old[left.target], old[right.target]) for left, right in pairs)
+        def place(copy):
+            return f'{copy.file}:{copy.qual}'
+        places = tuple(dict.fromkeys(place(copy) for pair in pairs for copy in pair))
+        messages = [f'{place(left)} and {place(right)} have different literal members' for left, right in pairs]
+        found.issues.append(finding('same', key, f'same {name}', messages, 'keep their literal members in agreement',
+                                    places=places, files={copy.file for copy in copies}, fresh=fresh,
+                                    detail=[f'{place(copy)} = {copy.literal}' for copy in copies]))
+    return found
+
+
+def site_copy_lines(graph):
+    """The strong static decision-site pairs available for deliberate review."""
+    from ..structure.homes import review_homes
+    from .signals import BEFORE_STEP, Line
+    for (ident, path, line, qual), candidate in review_homes(graph.con):
+        here, there = f'{path}:{line}', f'{candidate["file"]}:{candidate["line"]}'
+        other = candidate['id'].partition(':')[2]
+        yield Line('before', f'copies-by-sites:{ident}:{candidate["id"]}', ident,
+                   f'copies-by-sites: {qual} ({here}) and {other} ({there}) share {candidate["matched"]} strong decision sites',
+                   BEFORE_STEP, (here, there), tuple(candidate['sites']))
 
 
 def old_parameters(change, index):
@@ -2648,12 +2704,34 @@ def _similarity(a, b):
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
-def _look_alikes(functions, home, excluded):
+def _rare_numbers(graph):
+    from ..structure.homes import rare_frequency
+    from ..structure.store import unpack
+    key = 'rare_copy_numbers'
+    if key not in graph._derived:
+        counts = Counter()
+        rows = graph.con.execute("SELECT raw FROM node WHERE kind IN ('function','method')").fetchall()
+        for (raw,) in rows:
+            counts.update(unpack(raw).get('copy_numbers', ()))
+        graph._derived[key] = {value for value, count in counts.items() if value not in TRIVIAL and rare_frequency(count, len(rows))}
+    return graph._derived[key]
+
+
+def _look_alikes(functions, home, excluded, rare):
     """Copy candidates of one function: the same number of simple parameters, and a similar body shape
-    or a shared number other than 0, 1, -1 and 2. Static; size never excludes a function."""
-    return [row for row in functions if row['id'] != home['id'] and row['id'] not in excluded and row['simple'] is not None
-            and home['simple'] is not None and len(row['simple']) == len(home['simple'])
-            and (_similarity(row['shape'], home['shape']) >= SIMILAR_SHAPE or row['constants'] & home['constants'])]
+    or a rare shared number beyond the trivial values. The shape evidence is stronger than a number alone."""
+    if home['simple'] is None:
+        return []
+    chosen = []
+    for row in functions:
+        if (row['id'] == home['id'] or row['id'] in excluded or row['simple'] is None
+                or len(row['simple']) != len(home['simple'])):
+            continue
+        score = _similarity(row['shape'], home['shape'])
+        numbers = row['constants'] & home['constants'] & rare
+        if score >= SIMILAR_SHAPE or numbers:
+            chosen.append((score, row, numbers))
+    return sorted(chosen, key=lambda match: (-match[0], match[1]['id']))
 
 
 def look_alikes(cfg, graph, target, excluded=()):
@@ -2663,15 +2741,14 @@ def look_alikes(cfg, graph, target, excluded=()):
     if home is None:
         return []
     out = []
-    for row in _look_alikes(functions, home, set(excluded)):
-        shape, shared = _similarity(row['shape'], home['shape']), sorted(row['constants'] & home['constants'])
+    for shape, row, shared in _look_alikes(functions, home, set(excluded), _rare_numbers(graph)):
         reasons = ([f'similar body {shape:.2f}'] if shape >= SIMILAR_SHAPE else []) + \
-                  ([f'shared number {", ".join(map(repr, shared))}'] if shared else [])
+                  ([f'shared number {", ".join(map(repr, sorted(shared)))}'] if shared else [])
         # Its own strength: `strong` means the same decision sites (structure/homes.py); a look-alike was
         # neither run nor matched by site, so a different field or boundary may share its shape.
         out.append(dict(id=row['id'], file=row['file'], line=row['line'], how='look-alike', strength='look-alike',
                         score=round(shape, 2), reason='look-alike, not run: ' + '; '.join(reasons)))
-    return sorted(out, key=lambda row: (-row['score'], row['id']))
+    return out
 
 
 def _classes(cfg, anchor, literals=()):
@@ -2715,15 +2792,18 @@ def discover(cfg, graph, index, change, *, everything=False):
     classes cannot be built or that cannot run itself, and a look-alike that cannot run or has no comparable input,
     leave copy discovery incomplete (`COPY_DISCOVERY` is not in `found.ran`)."""
     found = Findings()
+    impact = change.impact() if change.baseline else dict(added=[], changed=[])
+    added, edited = set(impact['added']), set(impact['changed'])
     owners = _references(index)
     if not owners:
+        if added:
+            found.lines.extend(_matching_body_leads(graph, added))
         return found
     started = time.perf_counter()
     functions = _functions(graph, cfg)
+    rare = _rare_numbers(graph)
     by_id = {row['id']: row for row in functions}
     registered = {a.target for a in index.entries if a.kind == 'sensor'}
-    impact = change.impact() if change.baseline else dict(added=[], changed=[])
-    added, edited = set(impact['added']), set(impact['changed'])
     candidates_seen, complete = 0, True      # complete: every candidate of every reference compared
     for owner in owners:
         home = by_id.get(owner.target)
@@ -2732,7 +2812,7 @@ def discover(cfg, graph, index, change, *, everything=False):
             continue
         old_owner = _owner_at_baseline(change, owner)
         names = [p.name for p in owner.parameters]
-        candidates = [row for row in _look_alikes(functions, home, registered) if len(row['simple']) == len(names)]
+        candidates = [row for _, row, _ in _look_alikes(functions, home, registered, rare) if len(row['simple']) == len(names)]
         new_owner = change.baseline and not old_owner
         shown = [row for row in candidates if everything or new_owner or row['id'] in added
                  or row['file'] in change.files]
@@ -2803,9 +2883,38 @@ def discover(cfg, graph, index, change, *, everything=False):
                                           step, frozenset(row['id'] for row in members),
                                           frozenset(row['file'] for row in members), **facts))
     found.stats.update(copy_candidates=candidates_seen, copy_seconds=time.perf_counter() - started)
+    covered = {part[0] for issue in found.issues for part in issue.parts}
+    if unmatched := added - covered:
+        found.lines.extend(_matching_body_leads(graph, unmatched, added))
     if complete:
         found.ran.add(COPY_DISCOVERY)
     return found
+
+
+def _matching_body_leads(graph, candidates, added=None):
+    """Show one existing decision implementation of a differently named new body, without replay or a verdict."""
+    from ..structure.store import unpack
+    from .signals import Line
+    added = candidates if added is None else added
+    functions, old = [], {}
+    for ident, path, qual, raw in graph.con.execute(
+            "SELECT n.id,n.file,n.qual,n.raw FROM node n JOIN file f ON f.path=n.file "
+            "WHERE n.kind IN ('function','method') AND f.is_test=0 AND n.file LIKE '%.py' ORDER BY n.id"):
+        if body := unpack(raw).get('body_fp'):
+            row = (ident, path, qual)
+            if ident in candidates:
+                functions.append((*row, body))
+            elif ident not in added:
+                old.setdefault(body, []).append(row)
+    for ident, path, qual, body in functions:
+        match = next(((other_path, other_qual) for _, other_path, other_qual in old.get(body, ())
+                      if qual.rpartition('.')[2] != other_qual.rpartition('.')[2]), None)
+        if match:
+            here, there = f'{path}:{qual}', f'{match[0]}:{match[1]}'
+            yield Line('impact', f'matching-body:{ident}', ident,
+                       f'{here} is new; its body matches {there} (structural similarity 1.00)',
+                       "reusing it or marking both same NAME keeps them together; whether they must stay separate is the owner's decision",
+                       (here, there))
 
 
 def _references(index):
@@ -3019,13 +3128,16 @@ def show_lines(cfg, graph, index, name):
             listed.update(_write_site(row) for _, missing in broken for row in missing)
             if broken:
                 lines.append(_pair_fix(graph, owner, [pair for pair, _ in broken]))
-        if owner.owner:
+        if owner.kind == 'literal':
+            lines.append(f'same {owner.name}{" ref" * owner.owner} {owner.file}:{owner.target_line} '
+                         f'{owner.qual} = {owner.literal}')
+        if owner.kind == 'sensor' and owner.owner:
             functions = _functions(graph, cfg)
             home = next((row for row in functions if row['id'] == owner.target), None)
             registered = {a.target for a in index.entries if a.kind == 'sensor'}
             if home is None:
                 continue
-            similar = _look_alikes(functions, home, registered)
+            similar = [row for _, row, _ in _look_alikes(functions, home, registered, _rare_numbers(graph))]
             lines.append(f'same {owner.name} ref {owner.file}:{owner.target_line}; {len(similar)} unregistered look-alikes '
                          '(not run here; check --all compares them)')
             lines.extend(f'look-alike {row["file"]}:{row["line"]} {row["qual"]}' for row in similar)
@@ -3107,9 +3219,10 @@ def agreement_heads(graph, index):
                          below(anchor.file, _agreement_line(graph, anchor, 'pairs'))]
                 heads.append((anchor.name, _together_head(graph, anchor), anchor.file,
                               [anchor.name, *(pair.partition('=')[0] for pair in anchor.pairs), *filter(None, sites)]))
-        elif anchor.kind == 'sensor':
+        elif anchor.kind in ('sensor', 'literal'):
             heads.append((anchor.name, f'same {anchor.name}{" ref" * anchor.owner} {anchor.file}:{anchor.target_line}',
-                          anchor.file, [anchor.name, *filter(None, [site(anchor.target)])]))
+                          anchor.file, [anchor.name, *filter(None, [f'{anchor.file}:{anchor.qual}' if anchor.kind == 'literal'
+                                                                    else site(anchor.target)])]))
     return heads
 
 
