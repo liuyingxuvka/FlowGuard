@@ -5,6 +5,7 @@ import calendar
 from dataclasses import dataclass, field, replace
 import fnmatch
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -387,6 +388,32 @@ def _bytes_at(cfg, revision, path):
     return _held(cfg, revision, 'blob:' + path, lambda: git_blob(cfg.root, revision, path))
 
 
+def _inside_worktree(top, target):
+    """Keep the path in this checkout, including at a submodule or nested checkout boundary."""
+    return (target.is_relative_to(top)
+            and all(part.casefold() != '.git' for part in target.relative_to(top).parts)
+            and not any((parent / '.git').exists() for parent in target.parents
+                        if parent != top and parent.is_relative_to(top)))
+
+
+def document_path(root, relative):
+    """(checkout, resolved file, Git path, problem) of a document cited by a rule or the ledger."""
+    path = Path(relative)
+    invalid = f'{relative} is not a path relative to the repository'
+    if not relative or path.is_absolute() or path.drive or re.match(r'^[A-Za-z]:', relative):
+        return root, None, '', invalid
+    written = Path(os.path.abspath(root / path))
+    target = (root / path).resolve()
+    if '..' not in path.parts and _inside_worktree(root, written) and _inside_worktree(root, target):
+        return root, target, written.relative_to(root).as_posix(), ''
+    if git_common_directory(root) is None:
+        return root, None, '', invalid
+    top = Path(os.fsdecode(git_run(root, 'rev-parse', '--show-toplevel').stdout).rstrip('\r\n')).resolve()
+    if not _inside_worktree(top, written) or not _inside_worktree(top, target):
+        return top, None, '', f'{relative} lies outside this Git working tree ({top}); documents are read from it'
+    return top, target, written.relative_to(top).as_posix(), ''
+
+
 def _load(raw):
     """(the TOML table, '') of a catalog file's bytes, or (None, what is wrong) when they are not UTF-8 TOML."""
     try:
@@ -657,9 +684,16 @@ def _doc_problem(cfg, path, quote, matches, revision):
     commit whatever its authority_docs held, so that commit's authority_docs is read only for a document holding the
     words, and a pyproject.toml there that cannot be read for them raises UnreadableConfig (`_authority_docs`): the
     source's state there is not known. Now an unlisted document is named first."""
-    if not path or path.startswith('/') or '\\' in path or any(part in ('', '.', '..') for part in path.split('/')):
+    if not path or path.startswith('/') or '\\' in path or any(part in ('', '.') for part in path.split('/')):
         return f'doc {path} is not a path relative to the repository', 'cite a document of this repository by its path'
-    held = _words_problem(path, _bytes_at(cfg, revision, path), quote, matches)
+    top, target, relative, problem = document_path(cfg.root, path)
+    if problem:
+        return f'doc {problem}', 'cite a document of this repository by its path'
+    if revision is None:
+        raw = target.read_bytes() if target.is_file() else None
+    else:
+        raw = _held(cfg, revision, f'doc-blob:{top}:{relative}', lambda: git_blob(top, revision, relative))
+    held = _words_problem(path, raw, quote, matches)
     if revision is not None and held is not None:
         return held
     if not any(fnmatch.fnmatch(path, pattern) for pattern in _authority_docs(cfg, revision)):

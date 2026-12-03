@@ -225,4 +225,5 @@ def test_a_resolved_receiver_connects_moved_writes_and_marked_documentation(tmp_
     _commit(root, message='Delegate the update')
     _write(root, {'app/domain.py': DOMAIN.replace('self.ready = True', 'self.ready = False')})
     code, shown = _flowguard(root, 'check', '--static', '--base', 'HEAD', '--all')
-    assert code == 0 and 'describes app/work.py' in shown and 'Draft.set_ready' in shown, shown
+    assert code == 0, shown
+    assert 'impact: mark of work.py, which work.md:3 describes, calls Draft.set_ready (edited)' in shown, shown

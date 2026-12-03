@@ -2194,7 +2194,8 @@ def test_typescript_copies_that_take_different_parameters_are_one_red_in_check_s
         '// flowguard: same PROJECT_SCOPE(user=user, project=projects)\nexport function visibleProjects'), encoding='utf-8')
     code, text = _flowguard(root, 'check', '--static')
     assert code == 1 and [line for line in text.splitlines() if line.startswith('red: ')] == [
-        'red: comment scope.ts:9: scope.ts:9: same needs one NAME: // flowguard: same NAME -> correct this flowguard comment'], text
+        "red: comment scope.ts:9: scope.ts:9: same needs one NAME, cannot read 'PROJECT_SCOPE(user=user, project=projects)': "
+        "// flowguard: same NAME -> correct this flowguard comment"], text
     # two references of one name: the step is written in the file's own comment syntax
     (root / 'api/src/scope.ts').write_text(textwrap.dedent(PT_SCOPE).lstrip().replace(
         'same PROJECT_SCOPE\n', 'same PROJECT_SCOPE ref\n').replace('projects: Project[]): Project[]', 'project: Project): boolean')

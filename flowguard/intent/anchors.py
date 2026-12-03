@@ -175,20 +175,33 @@ _SESSION_FACTS = ContextVar('flowguard_anchor_session_facts', default=None)
 _TYPES = {'bool': bool, 'int': int, 'float': float, 'str': str, 'None': type(None),
           'Decimal': Decimal, 'date': date, 'datetime': datetime, 'timedelta': timedelta}
 
+_TOOL_PRAGMA = re.compile(r"""
+    '(?:\\.|[^'\\])*(?:'|$) | "(?:\\.|[^"\\])*(?:"|$) | \x60(?:\\.|[^\x60\\])*(?:\x60|$)
+    | (?P<pragma>(?<!\S)(?:
+        \#\s*(?:noqa(?:\s*:\s*[^#]*)? | type:\s*ignore(?:\[[^\]\n]*\])? | (?:pragma|pylint):\s*[^#]*)
+        | //\s*eslint-disable-line(?:\s+(?:(?!//).)*)?
+    ))\s*$
+""", re.X)
 
-def _agreement(kind, body):
+
+def _agreement(kind, body, *, foreign=False):
     """Translate the public spellings into the one existing anchor representation: (kind, body, reference). `same`
     is a `sensor`, `same NAME ref` its reference, and `together` and `writers` are an `owner` of a field."""
+    for token in _TOOL_PRAGMA.finditer(body):
+        if token['pragma'] and token['pragma'].startswith('//') == foreign:
+            body = body[:token.start()].rstrip()
+            break
     if kind == 'same':
         reference = re.match(r'(' + _NAME + r')\s+ref\b(.*)', body)
         return 'sensor', reference[1] + reference[2] if reference else body, bool(reference)
     if kind in ('together', 'writers'):
         parts = re.fullmatch(r'(' + _NAME + r')\s+(\S+)(.*)', body)
         if parts is None:
-            raise ValueError(f'{kind} needs a field and its {"partners" if kind == "together" else "writers"}')
+            rest = f': {body!r}' if body else ''
+            raise ValueError(f'{kind} needs a field and its {"partners" if kind == "together" else "writers"}{rest}')
         name, values, options = parts.groups()
         if kind == 'writers' and options.strip():
-            raise ValueError('writers needs a comma-separated list of functions')
+            raise ValueError(f'writers needs a comma-separated list of functions: {options.strip()!r}')
         if kind == 'together':
             if re.search(r'(?<!\S)(?:writers|with|alone)=', options):
                 raise ValueError('together options are on= and except=')
@@ -886,7 +899,9 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
         else:
             parsed = re.fullmatch(r'(' + _NAME + r')(?:\s*\((.*)\))?(?:\s*->\s*(?:(' + _NAME + r')\s*:\s*(.+)|(' + _PROJECTION + r')))?\s*', body)
             if not parsed or kind == 'event' and (parsed[3] or parsed[5]) or parsed[5] and not _projection_path(parsed[5]):
-                problems.append(issue('red', 'syntax', f'invalid {spelling} anchor syntax', line))
+                unread = (parsed[5] or parsed[3]) if parsed else body
+                problem = f': {unread!r}' if unread else ''
+                problems.append(issue('red', 'syntax', f'invalid {spelling} anchor syntax{problem}', line))
                 continue
             name, raw, output_name, output_type, projection = parsed.groups()
             if kind == 'sensor' and column == 0 and not reference \
@@ -1057,7 +1072,7 @@ def foreign_owners(text, module, file, *, is_test=False, functions=()):
             problems.append(asdict(_removed(spelling, body, file, module, number, locate, followed=bool(following(number)))))
             continue
         try:
-            kind, body, reference = _agreement(spelling, body)
+            kind, body, reference = _agreement(spelling, body, foreign=True)
         except ValueError as error:
             problems.append(asdict(Issue('red', 'syntax', str(error), file, number)))
             continue
@@ -1065,7 +1080,8 @@ def foreign_owners(text, module, file, *, is_test=False, functions=()):
             name = body.strip()
             following_rows = following(number)
             if not re.fullmatch(_NAME, name):
-                problems.append(asdict(Issue('red', 'syntax', f'{file}:{number}: same needs one NAME: // flowguard: same NAME',
+                unread = f', cannot read {name!r}' if name else ''
+                problems.append(asdict(Issue('red', 'syntax', f'{file}:{number}: same needs one NAME{unread}: // flowguard: same NAME',
                                              file, number)))
             elif not following_rows:
                 problems.append(asdict(Issue('red', 'syntax', f'{file}:{number}: same {name} needs a function declared on the next line',
@@ -1095,7 +1111,7 @@ def comment_agreements(text, module, file, *, is_test=False):
     for number, line in enumerate(lines, 1):
         found = _FOREIGN_HEAD.search(line)
         if found and found[1] == 'same':
-            _, name, reference = _agreement('same', found[2])
+            _, name, reference = _agreement('same', found[2], foreign=True)
             if re.fullmatch(_NAME, name.strip()):
                 rows.append(asdict(Anchor('sensor', name.strip(), file, module, '', number, number, source_role=role,
                                           owner=reference)))

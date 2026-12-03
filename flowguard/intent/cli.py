@@ -1736,9 +1736,11 @@ def show(cfg, query=None, *, full=False, last=False):
             target = direct_node
         anchors, pointers = _source_pointers(index, [query], graph, full=full)
         hidden = []         # the number of last-run lines `concerning` leaves out without --full
-        from .docs import described_by, module_lines
+        from .docs import described_by, heading_lines, module_lines
         # A module's view and the texts that describe it (R98); a function's, method's or constant's texts (5.0 gate).
-        module = module_lines(graph, path + '/' if (cfg.root / path).is_dir() else path) if path is not None else None
+        module = module_lines(graph, path + '/' if (cfg.root / path).is_dir() else path, full=full) \
+            if path is not None else None
+        sections = heading_lines(graph, query) if path is None and not site else []
         described = module[1] if module else described_by(graph, *_described_places(graph, query, name, site=site,
                                                                                      target=target, file=spot))
         concerning, listed, known = _concerning(cfg, data, graph, index, query, path=path, node=target,
@@ -1749,7 +1751,8 @@ def show(cfg, query=None, *, full=False, last=False):
         # Every view begins with its header, the map notice and what concerns the query (gate-6: an anchor's view; gate-4:
         # a site query, a map id and a module or document view began with their node or module line, the Map line in
         # their middle).
-        opening = [f'show {query}' + (f' (read as {dotted[1]})' if dotted else ''), *([notice] if notice else []), *concerning]
+        opening = [f'show {query}' + (f' (read as {dotted[1]})' if dotted else ''), *([notice] if notice else []),
+                   *concerning, *sections]
         if anchors:
             display('\n'.join(opening))
             print('\n'.join(pointers))
@@ -1969,7 +1972,7 @@ def show(cfg, query=None, *, full=False, last=False):
             ranked.extend((1000, f'{ident} {path}:{line}') for ident, path, line in declared)
             knows = knows or bool(declared)
         knows = knows or bool(exact) or exact_alias
-        if not knows and not named and not unknown and not _map_knows(graph, name, written):
+        if not knows and not named and not unknown and not sections and not _map_knows(graph, name, written):
             unknown = (f'not on the map: no function, class, type, constant, enum, Prisma model or field, '
                        f'or SQL table or column is named {name} (other string literals and resource text are not searched)')
         ranked.sort(key=lambda row: (-row[0], row[1]))

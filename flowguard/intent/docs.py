@@ -11,8 +11,8 @@ A marker this change writes with a site that names nothing is red; one that an e
 this change removed, is an `impact` line when this change touches it, and `check --all` lists every one.
 
 A text whose site is a file or a folder (`backend/src/services/`) is that module's contract (R98). A change that edits
-a function another module calls, or that calls into another module, names the contracts of those modules too, once
-each, when the change leaves their text as it was: the connected module may now work differently. `show PATH` of a
+a function another module calls names the contract of that caller's module when its text stays as it was:
+the edited function can change what its caller does. `show PATH` of a
 file or folder prints its contracts and the modules it calls and is called by, with theirs (`module_lines`). Both
 read the calls the map resolved (`MapHandle.resolved_calls`: a member call on an imported object whose module defines
 that member counts), never a call matched by a method's name alone.
@@ -31,14 +31,16 @@ from flowguard.map.common import document_text, git_files, is_test_file
 MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
 HEADING = re.compile(r'(#{1,6})\s')
 REVIEW = 'reread that text and correct it if it no longer holds'
+NO_TEXT = 'marker at {place} describes no text'
+TEXT_STEP = 'put the marker above the text it describes'
+DOCUMENT_NAMES = 3
 NO_END = 'no <!-- flowguard: end --> marker ends it'
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
 
 
-def _outside_code(text):
-    """The lines of a Markdown text with its code blanked out: the lines of a fenced code block, and each inline code
-    span on one line. A marker written as code, as a guide shows the syntax, is text a reader sees, not a comment."""
+def _outside_fences(text):
+    """Keep Markdown line numbers while omitting fenced code samples."""
     lines, fence = [], None
     for line in text.splitlines():
         opening = FENCE.match(line)
@@ -50,8 +52,13 @@ def _outside_code(text):
             fence = opening[1]
             lines.append('')
         else:
-            lines.append(SPAN.sub(lambda match: ' ' * len(match[0]), line))
+            lines.append(line)
     return lines
+
+
+def _outside_code(text):
+    """Blank inline code as well as fenced samples when looking for Markdown markup."""
+    return [SPAN.sub(lambda match: ' ' * len(match[0]), line) for line in _outside_fences(text)]
 
 
 def document(name, data):
@@ -69,12 +76,20 @@ def documents(root):
     found = []
     for name in sorted(name for name in git_files(root) if name.endswith('.md')):
         path = root / name
-        if path.is_file():
+        if path.resolve().is_relative_to(root) and path.is_file():
             data = path.read_bytes()
             text, problem = document(name, data)
             if 'flowguard:' in text or problem and b'flowguard:' in data:
                 found.append(name)
     return found
+
+
+def _marker_start(lines, plain, index):
+    start = index + 1
+    while start < len(lines) and (not lines[start].strip()
+                                 or MARKER.search(plain[start]) and not MARKER.sub('', plain[start]).strip()):
+        start += 1
+    return start
 
 
 def markers(text):
@@ -90,10 +105,7 @@ def markers(text):
         match = MARKER.search(line)
         if not match:
             continue
-        start = index + 1
-        while start < len(lines) and (not lines[start].strip()
-                                      or MARKER.search(plain[start]) and not MARKER.sub('', plain[start]).strip()):
-            start += 1          # a blank line, or another marker of a stack above the same text
+        start = _marker_start(lines, plain, index)
         heading = HEADING.match(plain[start]) if start < len(lines) else None
         end = start + 1 if heading else start
         while end < len(lines) and not MARKER.search(plain[end]):
@@ -122,6 +134,7 @@ def findings(change, touched, *, everything=False):
     if not change.baseline:
         return found
     graph, resolve, linked = change.graph, None, None       # both read once, when a marker needs them
+    neighbours = []
     for name in documents(graph.root):
         old = graph._baseline_bytes(change.baseline, name)
         then = document(name, old)[0] if old is not None else None
@@ -134,6 +147,11 @@ def findings(change, touched, *, everything=False):
         before = {(site, span) for site, _, span in markers(then)} if then is not None else set()
         sites_then = {site for site, _ in before}
         for site, line, span in markers(now):
+            place = f'{name}:{line}'
+            if not span:
+                found.issues.append(_input(f'docs:{place}', 'document', place, [NO_TEXT.format(place=place)],
+                                           TEXT_STEP, [name]))
+                continue
             path = site.rpartition(':')[0] or site
             if ':' not in site:             # a file's or a folder's path alone: the text is that module's contract
                 nodes, files = set(), module_files(graph, site)
@@ -143,7 +161,6 @@ def findings(change, touched, *, everything=False):
                 if resolve is None:
                     resolve = site_resolver(graph, change)
                 nodes, files, problem = resolve(site)
-            place = f'{name}:{line}'
             if problem:
                 if site not in sites_then:          # this change wrote the marker
                     step = (f'the marker at {place} needs an exact member name'
@@ -163,11 +180,14 @@ def findings(change, touched, *, everything=False):
                     linked = _linked(graph, touched)
                 links = [(other, how, node) for other, (how, node, path) in linked.items() if path in files]
                 if links:
-                    other, how, node = links[0]
-                    found.lines.append(Line('impact', f'docs:{place}', '', f'{place} describes {site}, whose '
-                                            f'{_site_of(graph, other)} {how} {_site_of(graph, node)}, which this change edits',
-                                            REVIEW, (place,), tuple(f'{_site_of(graph, other)} {how} {_site_of(graph, node)}'
-                                                                    for other, how, node in links)))
+                    other, _, node = links[0]
+                    caller_file, _, caller = _site_of(graph, other).rpartition(':')
+                    _, _, edited = _site_of(graph, node).rpartition(':')
+                    message = f'{caller} of {caller_file}, which {place} describes, calls {edited} (edited)'
+                    detail = tuple(f'{_site_of(graph, other)} calls {_site_of(graph, node)} (edited)'
+                                   for other, _, node in links)
+                    neighbours.append(Line('impact', f'docs:neighbour:{place}', '', message,
+                                           REVIEW, (place, caller_file), detail))
         old_regions = regions(then) if then is not None else []
         regions_then = {(kind, argument) for kind, argument, *_ in old_regions}
         kept = {(kind, argument, body) for kind, argument, _, _, _, body in old_regions}     # as the baseline has them
@@ -186,6 +206,7 @@ def findings(change, touched, *, everything=False):
             else:
                 found.lines.append(Line('impact', f'docs:{place}', '', f'{place} generate {kind} {argument} is out of date',
                                         'python -m flowguard docs rewrites it', (place,), ()))
+    found.lines.extend(neighbours)
     return found
 
 
@@ -287,9 +308,13 @@ def module_files(graph, site):
     """The files a module site covers: a file's path, that file when it exists (an `about` marker may describe a file
     the map does not read, `docker-compose.yml`); a folder's (`path/`), every mapped file under it. Empty when there
     is none."""
+    path = graph.root / site
+    if not site or any(part in ('', '.', '..') for part in site.rstrip('/').split('/')) \
+            or not path.resolve().is_relative_to(graph.root):
+        return set()
     if site.endswith('/'):
         return {path for (path,) in graph.con.execute('SELECT path FROM file') if path.startswith(site)}
-    return {site} if (graph.root / site).is_file() else set()
+    return {site} if path.is_file() else set()
 
 
 def _file_of(graph, node):
@@ -321,18 +346,53 @@ def _linked(graph, touched):
     return linked
 
 
+def _headings(text, marked):
+    """(heading line, heading text, site) for sections with an about marker."""
+    lines, plain = text.splitlines(), _outside_code(text)
+    headings = {index: match for index, value in enumerate(plain) if (match := HEADING.match(value))}
+    for site, line, _ in marked:
+        start = _marker_start(lines, plain, line - 1)
+        index = start if start in headings else max((i for i in headings if i < line), default=-1)
+        if index >= 0:
+            title = MARKER.sub('', lines[index][headings[index].end():]).strip()
+            yield index + 1, re.sub(r'\s+#+$', '', title), site
+
+
 def _marks(graph):
-    """([(document, line, site)] of the about markers of every document the repository holds, [(document, line, kind,
-    argument)] of its generated regions, [what is wrong with each document whose bytes are no UTF-8 or UTF-16 text:
-    its markers are not read])."""
-    found, generating, unread = [], [], []
-    for name in documents(graph.root):
-        text, problem = document(name, (graph.root / name).read_bytes())
-        if problem:
-            unread.append(f'{problem}; its about markers are not read')
-        found.extend((name, line, site) for site, line, _ in markers(text))
-        generating.extend((name, line, kind, argument) for kind, argument, line, *_ in regions(text))
-    return found, generating, unread
+    """Document markers, generated regions, read problems and marked headings, read once per map view."""
+    if 'document_marks' not in graph._derived:
+        found, generating, unread, headings = [], [], [], []
+        for name in documents(graph.root):
+            text, problem = document(name, (graph.root / name).read_bytes())
+            if problem:
+                unread.append(f'{problem}; its about markers are not read')
+            marked = [(site, line, span) for site, line, span in markers(text) if span]
+            found.extend((name, line, site) for site, line, _ in marked)
+            generating.extend((name, line, kind, argument) for kind, argument, line, *_ in regions(text))
+            headings.extend((name, line, title, site) for line, title, site in _headings(text, marked))
+        graph._derived['document_marks'] = found, generating, unread, headings
+    return graph._derived['document_marks']
+
+
+def heading_lines(graph, query):
+    """Search the headings that carry an about marker, apart from document prose."""
+    from .sources import site_resolver
+    words = set(re.findall(r'[^\W_]+', query.casefold()))
+    if not words:
+        return []
+    _, _, _, headings = _marks(graph)
+    resolve, lines = None, []
+    for file, line, title, site in dict.fromkeys(headings):
+        if not words <= set(re.findall(r'[^\W_]+', title.casefold())):
+            continue
+        if ':' in site:
+            resolve = resolve or site_resolver(graph)
+            if resolve(site)[2]:
+                continue
+        elif not module_files(graph, site):
+            continue
+        lines.append(f'{file}:{line} {title!r} describes {site}')
+    return lines
 
 
 def described_by(graph, places, models=()):
@@ -349,7 +409,7 @@ def described_by(graph, places, models=()):
     if not places and not models:
         return []
     from .sources import site_resolver
-    found, generating, unread = _marks(graph)
+    found, generating, unread, _ = _marks(graph)
     resolve, rows, lines = None, {}, []
     for name, line, site in found:
         path, colon, symbol = site.rpartition(':')
@@ -374,7 +434,7 @@ def described_by(graph, places, models=()):
     return list(dict.fromkeys(f'described by {name}:{line} ({what})' for name, line, what in lines)) + unread
 
 
-def module_lines(graph, site):
+def module_lines(graph, site, *, full=False):
     """`show PATH` of an existing file or folder (R98), as (its first line, the texts that describe it, the rest):
     `described by DOC:LINE (about SITE)` for each marker whose file or folder site covers a file of it, with the site it
     names, and `described by DOC:LINE (generate KIND path)` for each generated region that lists the functions or
@@ -389,7 +449,7 @@ def module_lines(graph, site):
     is no source file (`pyproject.toml`); a folder without a file the map reads has none, with the number of Markdown
     documents under it. The repository's root folder `./` holds every mapped file; no about marker names it."""
     if site.endswith('.md'):
-        return [f'document {site}'], [], document_lines(graph, site)
+        return [f'document {site}'], [], document_lines(graph, site, full=full)
     if site.endswith('/'):          # the repository's root folder `./` holds every mapped file
         files = module_files(graph, site) if site != './' else {path for (path,) in graph.con.execute('SELECT path FROM file')}
         if not files:
@@ -405,7 +465,7 @@ def module_lines(graph, site):
     else:
         files = {site}
     contracts = {}          # file -> (place, site) of the markers whose file or folder site covers it
-    found, generating, unread = _marks(graph)
+    found, generating, unread, _ = _marks(graph)
     for name, line, marked in found:
         if ':' not in marked:
             for path in module_files(graph, marked):
@@ -452,18 +512,50 @@ def module_lines(graph, site):
     return head, own, rest + unread
 
 
-def document_lines(graph, name):
+def _unbound_names(graph, text, marked, generated_regions):
+    """Exact file or node spellings in inline code, excluding places already tied by this document."""
+    generated_lines = {i for _, _, _, start, end, _ in generated_regions if end is not None for i in range(start, end)}
+    mentions = dict.fromkeys(match[0][len(match[1]):-len(match[1])].strip()
+                            for index, line in enumerate(_outside_fences(text)) if index not in generated_lines
+                            for match in SPAN.finditer(re.sub(r'<!--.*?-->', '', line)))
+    if not mentions:
+        return []
+    sites = {site for site, _, span in marked if span}
+    folders = [site for site in sites if site.endswith('/')]
+    known, tied = set(), set(sites)
+    for (file,) in graph.con.execute('SELECT path FROM file'):
+        known.add(file)
+        if any(file.startswith(folder) for folder in folders):
+            tied.add(file)
+    for ident, file, qual, short in graph.con.execute("SELECT id,file,qual,short FROM node WHERE kind != 'module'"):
+        site = f'{file}:{qual}'
+        names = {ident, site, qual, short}
+        known.update(names)
+        if site in sites or file in tied:
+            tied.update(names)
+    return [name for name in mentions if name in known and name not in tied]
+
+
+def document_lines(graph, name, *, full=False):
     """`show DOC` of a Markdown document (5.0 gate: Planning Tool's `show docs/FUNCTION_INVENTORY.md` printed only its
     first line): each about marker, `DOC:LINE describes SITE` (`, which names nothing: ...` when its site names nothing,
     read as `findings` reads it), then each generated region, `DOC:LINE generate KIND ARG` with whether it is up to date
     (`stale`): `is up to date`, `is out of date -> python -m flowguard docs rewrites it`, or `cannot be written: ...`.
     A document whose bytes are no UTF-8 or UTF-16 text says so instead."""
     from .sources import site_resolver
-    text, problem = document(name, (graph.root / name).read_bytes())
+    target = graph.root / name
+    if not target.resolve().is_relative_to(graph.root):
+        return [f'{name} lies outside the project root']
+    text, problem = document(name, target.read_bytes())
     if problem:
         return [f'{problem}; its about markers are not read']
     lines, resolve = [], None
-    for site, line, _ in markers(text):
+    marked = markers(text)
+    for site, line, span in marked:
+        place = f'{name}:{line}'
+        if not span:
+            lines.append(f'{NO_TEXT.format(place=place)} -> {TEXT_STEP}')
+            continue
         if ':' not in site:
             files = module_files(graph, site)
             absent = '' if files else (f'site {site}: no mapped file in this folder' if site.endswith('/')
@@ -471,13 +563,20 @@ def document_lines(graph, name):
         else:
             resolve = resolve or site_resolver(graph)
             absent = resolve(site)[2]
-        lines.append(f'{name}:{line} describes {site}' + (f', which names nothing: {absent}' if absent else ''))
+        lines.append(f'{place} describes {site}' + (f', which names nothing: {absent}' if absent else ''))
     out_of_date = {line: problem for line, _, _, _, problem in stale(graph, name, text)}
-    for kind, argument, line, *_ in regions(text):
+    generated_regions = regions(text)
+    for kind, argument, line, *_ in generated_regions:
         state = ('is up to date' if line not in out_of_date else
                  f'cannot be written: {out_of_date[line]}' if out_of_date[line] else
                  'is out of date -> python -m flowguard docs rewrites it')
         lines.append(f'{name}:{line} generate {kind} {argument} {state}')
+    names = _unbound_names(graph, text, marked, generated_regions)
+    lines.extend(f'names {item} (no marker ties it)' for item in (names if full else names[:DOCUMENT_NAMES]))
+    if not full and len(names) > DOCUMENT_NAMES:
+        from .owners import _counted
+        lines.append(f'{_counted(len(names) - DOCUMENT_NAMES, "more name")}: '
+                     f'python -m flowguard show {name} --full lists them all')
     return lines
 
 

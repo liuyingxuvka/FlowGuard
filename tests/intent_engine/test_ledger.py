@@ -170,13 +170,15 @@ def test_a_rule_sentence_missing_from_its_file_is_red(shop):
 
 @pytest.mark.parametrize('rule, problem', [
     (dict(file='missing.md', text=RULE), 'rule file missing.md does not exist'),
-    (dict(file='../outside.md', text=RULE), 'rule file ../outside.md is outside the project'),
+    (dict(file='../outside.md', text=RULE),
+     'rule file ../outside.md lies outside this Git working tree ({root}); documents are read from it'),
     (dict(file=ledger.LEDGER, text='count = 1'), 'rule cannot refer to the ledger itself'),
 ])
 def test_a_rule_must_quote_a_written_rule_inside_the_project(shop, rule, problem):
     append(shop, LOOKUP)
     add_entry(shop, entry('src/shop/stock.py:lookup:KeyError', rule=rule))
-    assert texts(evaluate(shop, head(shop))) == [f'Fallback ledger entry "src/shop/stock.py:lookup:KeyError": {problem}']
+    assert texts(evaluate(shop, head(shop))) == [
+        f'Fallback ledger entry "src/shop/stock.py:lookup:KeyError": {problem.format(root=shop.resolve())}']
 
 
 def test_counts_must_be_equal_in_both_directions(shop):

@@ -700,8 +700,8 @@ def test_a_change_names_the_contracts_of_the_modules_its_edited_functions_connec
     _write(tmp_path, {'app/a.ts': CODE.replace('x * 2', 'x * 3')})
     code, text = _static(tmp_path)
     lines = [line for line in _block(text) if 'billing.md' in line]
-    assert code == 0 and lines == ['impact: billing.md:3 describes app/b.ts, whose app/b.ts:charge calls app/a.ts:rate, '
-                                   'which this change edits -> reread that text and correct it if it no longer holds'], text
+    assert code == 0 and lines == ['impact: charge of b.ts, which billing.md:3 describes, calls rate (edited) -> '
+                                   'reread that text and correct it if it no longer holds'], text
     # A function nobody else calls connects to nothing; a change that also corrects the contract has nothing to say.
     _write(tmp_path, {'app/a.ts': CODE.replace('x + 1', 'x + 2')})
     assert [line for line in _block(_static(tmp_path)[1]) if 'billing.md' in line] == []

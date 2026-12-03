@@ -447,7 +447,8 @@ def render_block(lines, *, title, everything=False, files=()):
     out += [_said(line, names) for line in by['known fixed?']]
     out += [_said(line, names) for line in by['resolved']]
     out += [_said(line, names) for line in by['changed'][:SHOWN['changed']]]
-    out += [_said(line, names) for line in by['impact'][:SHOWN['impact']]]
+    out += [_said(line, names, cap=not line.name.startswith('docs:neighbour:'))
+            for line in by['impact'][:SHOWN['impact']]]
     out += [_said(line, names) for line in by['loosened']]
     # whether the map checks ran decides what `0 red` covers: their item is never one of the summed reasons
     alone, summed, uncalled = [], [], []

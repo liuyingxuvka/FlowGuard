@@ -1428,7 +1428,8 @@ def test_an_owner_line_with_on_out_of_place_names_the_on_form():
         assert [issue['message'] for issue in facts['anchor_issues']] == [message], (line, facts)
     for line, wanted in (('// flowguard: together A.b on=update\n', 'together needs Table.column (or Model.field) and its partners '
                           'Model.field[=value],..., then on= and except=path:function(reason)'),
-                         ('// flowguard: writers A.b f on=create\n', 'writers needs a comma-separated list of functions')):
+                         ('// flowguard: writers A.b f on=create\n',
+                          "writers needs a comma-separated list of functions: 'on=create'")):
         facts = anchors.foreign_owners(line, 'typescript/a.ts', 'a.ts')
         assert [issue['message'] for issue in facts['anchor_issues']] == [wanted], (line, facts)
     facts = anchors.foreign_owners('// flowguard: together A.b C.d on=update except=a.ts:f(why)\n', 'typescript/a.ts', 'a.ts')

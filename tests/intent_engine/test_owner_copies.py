@@ -139,7 +139,7 @@ def test_a_projection_is_written_without_a_colon():
     ''')
     projections = [(row['name'], row['projection'], row['output'], row['output_type']) for row in facts['anchors']]
     assert projections == [('ELIGIBLE', 'result[0]', '', ''), ('ELIGIBLE', 'result.ok', '', '')]
-    assert [issue['message'] for issue in facts['anchor_issues']] == ['invalid same anchor syntax']
+    assert [issue['message'] for issue in facts['anchor_issues']] == ["invalid same anchor syntax: 'BAD -> result()'"]
     first = anchors._anchor(facts['anchors'][0])
     assert anchors.project(first, (False, 'why')) is False
 

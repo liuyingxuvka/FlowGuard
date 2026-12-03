@@ -344,17 +344,18 @@ def parse(text):
 
 
 def _sentence_problem(cfg, rule, texts):
+    from .sources import document_path
     relative, sentence = rule
     if (relative, sentence) in ((PLACEHOLDER_RULE['file'], PLACEHOLDER_RULE['text']), _OLD_PLACEHOLDER_RULE):
         return 'rule is still a placeholder: name the file containing the written rule and quote an exact sentence'
-    target = (cfg.root / relative).resolve()
-    if Path(relative).is_absolute() or not target.is_relative_to(cfg.root):
-        return f"""rule file {relative} is outside the project"""
-    if target == path(cfg).resolve():
-        return 'rule cannot refer to the ledger itself'
-    if not target.is_file():
-        return f"""rule file {relative} does not exist"""
     if relative not in texts:            # read as every project document is, UTF-16 with its BOM too (Z-6)
+        _, target, _, problem = document_path(cfg.root, relative)
+        if problem:
+            return f'rule file {problem}'
+        if target == path(cfg).resolve():
+            return 'rule cannot refer to the ledger itself'
+        if not target.is_file():
+            return f"""rule file {relative} does not exist"""
         decoded, problem = document_text(relative, target.read_bytes())
         texts[relative] = (' '.join(decoded[0].split()) if decoded else ''), problem
     text, problem = texts[relative]
