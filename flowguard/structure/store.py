@@ -35,7 +35,7 @@ from .roots import syspath_entries
 from .paths import project_files
 from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
 
-FORMAT = "flowguard-map-5"
+FORMAT = "flowguard-map-6"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS root(path TEXT PRIMARY KEY, how TEXT, rank INT);
@@ -871,7 +871,8 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     for src, dst, kind, file in _select_in(
             con, "SELECT src, dst, kind, file FROM edge WHERE dst IN ({bindings})", snapshot,
             clock=clock, phase=f'edge lookup of {len(snapshot)} changed nodes'):
-        readers.setdefault(dst, set()).add(src)
+        if kind != 'refers':
+            readers.setdefault(dst, set()).add(src)
         relink.add(file)
         if kind.startswith('imports'):
             importers.add(file)
@@ -1020,7 +1021,7 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
     keep ={k: facts[k] for k in ("imports", "import_lines", "lines_all", "import_reads", "literal_dynamic_imports",
                                   "unknown_dynamic_imports", "lazy", "bound", "keys", "facts", "optional",
                                   "star", "getattr", "submodules", "doc", "typing", "dirrel",
-                                  "handlers", "literal_sets", "assignments", "syntax_calls", "symbol_reads",
+                                  "handlers", "literal_sets", "assignments", "syntax_calls", "symbol_reads", "value_refs",
                                   "language", "parser", "locations", "dependencies", "exports", "bindings",
                                   "binding_unknowns", "syntax_recoveries", "anchors", "anchor_issues",
                                   "writes", "literals", "schema", "field_types", "queries", "value_sets",
@@ -1070,9 +1071,9 @@ def _resolve_call(lk, facts, call: str, sym: str, f: str):
     return _resolve_injected(call, sym, f, facts[f], lk.index, lk.injected)
 
 
-def _follow_export(lk, facts, call: str, sym: str, f: str, depth: int = 4) -> str | None:
+def _follow_export(lk, facts, call: str, sym: str, f: str, depth: int = 4, *, binding=None) -> str | None:
     parts = call.split(".")
-    bound = _scope_imports(facts[f], sym).get(parts[0], "")
+    bound = binding if binding is not None else _scope_imports(facts[f], sym).get(parts[0], "")
     if not bound:
         return None
     mod, _, name = bound.partition(":")
@@ -1150,6 +1151,30 @@ def _link_python_calls(lk, facts, file, data, functions):
             if len(linked) == 1:
                 targets[symbol, call] = next(iter(linked))
     return list(dict.fromkeys(edges)), unres, targets
+
+
+def _link_python_references(lk, facts, file, data):
+    module = lk.primary[file]
+    reads = [row for row in data.get('symbol_reads', ()) if row.get('value_reference')]
+    if not reads:
+        return
+    scopes = {ident for (ident,) in lk.con.execute(
+        "SELECT id FROM node WHERE file=? AND kind IN ('function','method','test')", (file,))}
+    for row in reads:
+        spelling = row['value_reference']
+        scope = row['node'].partition(':')[2]
+        binding = row.get('binding')
+        if binding:
+            # Test files keep references even though their calls do not enter the Python discovery facts.
+            result = _follow_export(lk, facts, spelling, scope, file, binding=binding)
+        else:
+            result = _resolve_call(lk, facts, spelling, scope, file)
+        path, _, name = (result or '').partition('#')
+        if name not in lk.index.get(path, {}) or (name.endswith('.__init__') and not spelling.endswith('.__init__')):
+            continue
+        holder = f'{module}:{row.get("holder", "")}'
+        src = row['node'] if row['node'] in scopes else holder if holder in lk.consts else module
+        yield src, f'{lk.primary[path]}:{name}', 'refers', 'resolved', file, row['line']
 
 
 def _link_file(con, lk: Linker, facts, f: str) -> None:
@@ -1257,6 +1282,7 @@ def _link_file(con, lk: Linker, facts, f: str) -> None:
         "SELECT qual, sig FROM node WHERE file=? AND kind='class'", (f,))}
     calls, unres, resolved = _link_python_calls(lk, facts, f, data, ff.get('functions', {}))
     edges.extend(calls)
+    edges.extend(_link_python_references(lk, facts, f, data))
     for nid, qual, cls, rawb in con.execute(
             "SELECT nid, qual, cls, raw FROM node WHERE file=? AND kind IN ('function','method')", (f,)).fetchall():
         raw = unpack(rawb)
@@ -1306,8 +1332,8 @@ def _link_file(con, lk: Linker, facts, f: str) -> None:
         node = f"{module}:{qual}" if qual and not qual.startswith("<") else module
         keys.append((node, kind, str(value)[:200], line, f))
     seen, unique = set(), []
-    for e in edges:                                    # one edge per (src, dst, kind, provenance), first line kept;
-        key = (e[0], e[1], e[2], e[3], e[5] if e[2].startswith("imports") else 0)   # one per import statement
+    for e in edges:                                    # ordinary links keep their first line; imports and refs keep sites
+        key = (e[0], e[1], e[2], e[3], e[5] if e[2].startswith("imports") or e[2] == 'refers' else 0)
         if key not in seen:
             seen.add(key)
             unique.append(e)

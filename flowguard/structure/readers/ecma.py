@@ -333,7 +333,7 @@ def extract(root, rel, data, module, is_test):
     language = language_for(rel)
     out = blank(module, data, language)
     out.update(queries=[], value_sets=[], typed_fields=[], typed_writes=[], numbers=[], compared_names=[],
-               const_tables=[], table_lookups=[], option_lists=[], type_names=[], module_objects=[])
+               const_tables=[], table_lookups=[], option_lists=[], type_names=[], module_objects=[], value_refs=[])
     source, tree = parse(data, language)
     handed_on = set(propagate_names(root))
     if tree.root_node.has_error:
@@ -1669,6 +1669,33 @@ def extract(root, rel, data, module, is_test):
                                        **position(node, source)))
         return method == 'item assign'
 
+    def value_reference(node, scope):
+        """A function name held in a literal or handed to a call, with any module constant that holds it."""
+        child, parent = node, node.parent
+        literal = False
+        while parent is not None:
+            kind = parent.type
+            if kind in ('object', 'array'):
+                literal = True
+            elif kind == 'pair':
+                if field(parent, 'value') != child:
+                    return None
+            elif kind not in ('parenthesized_expression', 'as_expression', 'satisfies_expression', 'non_null_expression'):
+                break
+            child, parent = parent, parent.parent
+        if parent is not None and parent.type == 'arguments' and parent.parent is not None \
+                and parent.parent.type in ('call_expression', 'new_expression'):
+            return {'usage': 'passed'}
+        if not literal:
+            return None
+        if not scope and parent is not None and parent.type == 'variable_declarator' and field(parent, 'value') == child:
+            declaration = parent.parent
+            name = field(parent, 'name')
+            if name is not None and name.type == 'identifier' and declaration is not None \
+                    and field(declaration, 'kind') is not None and field(declaration, 'kind').type == 'const':
+                return {'holder': text(name, source)}
+        return {}
+
     def visit(node, scope='', cls='', parameters=(), shadows=frozenset(), local_shadows=frozenset(), this_holder=None):
         if node.id in signatures:
             return
@@ -1885,6 +1912,11 @@ def extract(root, rel, data, module, is_test):
                 out['syntax_calls'].append(dict(node=owner,file=rel,text=name,candidate=name,scope=scope,
                     parameters=list(parameters),resolved=None,kind='jsx-element',reason=reason,
                     **position(node,source)))
+        if node.type in ('identifier', 'shorthand_property_identifier'):
+            name = text(node, source)
+            if name not in parameters and name not in shadows and (reference := value_reference(node, scope)) is not None:
+                out['value_refs'].append(dict(node=owner, file=rel, text=name, scope=scope,
+                                              **reference, **position(node, source)))
         if node.type in ('member_expression', 'subscript_expression'):
             parent = node.parent
             written = parent and parent.type == 'assignment_expression' and field(parent, 'left') == node

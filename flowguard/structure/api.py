@@ -1920,6 +1920,19 @@ class MapHandle:
         rows = self.con.execute(sql, (ident, kind) if kind else (ident,)).fetchall()
         return [dict(zip(("src", "dst", "kind", "prov", "file", "line"), r)) for r in rows]
 
+    def references(self, ident: str) -> list[dict]:
+        """Source sites holding or passing a function as data, outside resolved call graphs."""
+        rows = self.edges(ident, direction='in', kind='refers')
+        metadata = {}
+        for file in sorted({row['file'] for row in rows}):
+            found = self.con.execute("SELECT data FROM part WHERE kind='value_refs' AND path=?", (file,)).fetchone()
+            for entry in store.unpack(found[0]) if found else ():
+                if entry.get('resolved') == ident:
+                    metadata[file, entry['owner'], entry['line']] = {
+                        key: entry[key] for key in ('holder', 'usage') if key in entry}
+        return [dict(row, **metadata.get((row['file'], row['src'], row['line']), {}))
+                for row in sorted(rows, key=lambda row: (row['file'], row['line'], row['src']))]
+
     def callers(self, ident: str, depth: int = 1, guessed: bool = False) -> list[str]:
         """Callers up to `depth` levels; guessed edges count only when an observed edge confirms them,
         unless guessed=True."""
@@ -2241,7 +2254,7 @@ class MapHandle:
     def _removed_readers(self, ident: str) -> list[str]:
         con = self.con
         module, _, name = ident.partition(":")
-        out = {s for (s,) in con.execute("SELECT src FROM edge WHERE dst = ?", (ident,))}
+        out = {s for (s,) in con.execute("SELECT src FROM edge WHERE dst = ? AND kind != 'refers'", (ident,))}
         row = con.execute("SELECT readers FROM gone WHERE id = ? ORDER BY build DESC", (ident,)).fetchone()
         if row and row[0]:
             out |= set(json.loads(row[0]))

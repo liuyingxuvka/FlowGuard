@@ -1282,6 +1282,44 @@ def _described_places(graph, query, name, *, site, target, file):
     return (found if len(found) <= NODE_VIEWS else []), models
 
 
+def _reference_lines(graph, ident, tests, *, full, again):
+    """Distinguish values handed to a call from those held by a function, constant or module."""
+    references = sorted(graph.references(ident), key=lambda row: (row['file'] in tests, row['file'], row['line']))
+    if not references:
+        return []
+    cap = 5
+    lines = []
+    in_tests = sum(row['file'] in tests for row in references)
+    if in_tests:
+        lines.append(f'value references: {len(references) - in_tests} in production, {in_tests} in tests')
+    labels = {}
+    for row in references if full else references[:cap]:
+        source = graph.node(row['src'])
+        holder = row.get('holder') or (source['qual'] if source and source['kind'] == 'const' else None)
+        name = holder or (source['qual'] if source else '') or 'module code'
+        start = source['line'] if source and source['qual'] and not holder else row['line']
+        entry = f'{name} ({row["file"]}:{start})'
+        if full and row['line'] != start:
+            entry += f' at :{row["line"]}'
+        if holder or (source and source['kind'] == 'module' and not row.get('usage')):
+            label = 'referenced as a value (no call resolved)'
+            if source and source['kind'] == 'const':
+                readers = graph.constant_readers(row['src'])
+                shown = [view for reader in (readers if full else readers[:cap]) if (view := graph.node(reader))]
+                if shown:
+                    entry += ', read by ' + ', '.join(
+                        f'{view["qual"]} ({view["file"]}:{view["line"]})' for view in shown)
+        elif row.get('usage') == 'passed':
+            label = 'passed as a value by'
+        else:
+            label = 'referenced as a value by'
+        labels.setdefault(label, []).append(entry)
+    lines.extend(f'{label}: ' + ', '.join(entries) for label, entries in labels.items())
+    if not full and len(references) > cap:
+        lines[-1] += f' (+{len(references) - cap} more; python -m flowguard show {_spelled(again)} --full lists them all)'
+    return lines
+
+
 def _node_lines(graph, node, header, *, full, again, writes=None, callers=None):
     """The node view of one map function, method or class (`show module:qual`, `show path:symbol`, and each of the
     few functions an exact name names): `header file:line`, its signature, its doc when it has one, then the fields
@@ -1388,6 +1426,7 @@ def _node_lines(graph, node, header, *, full, again, writes=None, callers=None):
             lines.append(f'and {len(modules) - NODE_NAMES} more modules ({rest})')
         if candidates and (modules and not functions or full and functions):
             lines.append(f'matched by name only ({name_context}): {named(candidate_names)}{name_hint}')
+        lines.extend(_reference_lines(graph, ident, tests, full=full, again=again))
         rendered = []
         for caller in sorted({edge['src'] for edge in graph.edges(ident, direction='in', kind='renders')}):
             view = graph.node(caller)

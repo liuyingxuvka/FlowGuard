@@ -96,6 +96,16 @@ def test_guides_describe_resolved_entries_and_the_owners_questions():
         assert 'Removing an `ask` entry always produces `loosened`' in text
 
 
+def test_show_reference_guidance_distinguishes_python_and_ecma_argument_edges():
+    reference = (SKILL / 'reference.md').read_text(encoding='utf-8')
+    guide = reference.split("A function's `show` view lists resolved value references", 1)[1]
+    guide = ' '.join(guide.split('\n\n', 1)[0].split())
+    assert 'Python calls with a function as an argument keep their existing `calls` edges' in guide
+    assert 'JavaScript and TypeScript function arguments and literal members also produce `refers`' in guide
+    assert 'stay outside call counts, call trees and impact selection' in guide
+    assert '`show NAME --full` lists all of them' in guide
+
+
 def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
     text = (ROOT / 'README.md').read_text(encoding='utf-8')
     shown = re.search(r'```text\n(.*?)\n```', text, re.S)[1]

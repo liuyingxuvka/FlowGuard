@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 from flowguard.map.common import read_source
@@ -613,6 +614,46 @@ def syntax_records(tree, module, rel):
     found = {"handlers": [], "literal_sets": [], "assignments": [], "syntax_calls": [], "symbol_reads": [], "field_types": [],
              "literals": [], "field_reads": []}
     package = module if rel.endswith('__init__.py') else module.rpartition('.')[0]
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def value_position(node):
+        """A literal member or an explicit value, except in a Python call's argument expression."""
+        source = node
+        parent = parents.get(source)
+        literal = False
+        while isinstance(parent, (ast.Dict, ast.List, ast.Tuple, ast.Set, ast.Starred)):
+            if isinstance(parent, ast.Dict) and source not in parent.values:
+                return False
+            if not isinstance(parent, ast.Starred):
+                literal = True
+            source, parent = parent, parents.get(parent)
+        value = literal or (
+            isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.Return, ast.Yield, ast.YieldFrom))
+            and parent.value is source)
+        if not value:
+            return False
+        while parent is not None and not isinstance(parent, (ast.stmt, ast.Lambda)):
+            if isinstance(parent, ast.Call):
+                return False
+            source, parent = parent, parents.get(parent)
+        return True
+
+    def shadowing(body):
+        """Variable bindings hide function names in the entire lexical scope, including before assignment."""
+        names, stack = set(), list(body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (*DEFS, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                continue
+            if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                names.add(node.id)
+            elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+                name = node.rest if isinstance(node, ast.MatchMapping) else node.name
+                if name:
+                    names.add(name)
+            stack.extend(ast.iter_child_nodes(node))
+        return names
+
     aliases = {}
     classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
     functions = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -691,8 +732,10 @@ def syntax_records(tree, module, rel):
         reading = {}
         standalone = None         # an expression statement's outer call, whose result is unused
         mutation_receivers = {}    # receiver nodes of standalone calls; resolved with their field type on the map
-        called = set()            # the ids of the attribute nodes a call calls (`self.save()`): a call, not a read
+        called = set()            # the ids of the Name and Attribute nodes used as callees
         raiser_shadows = frozenset()
+        reference_shadows = shadowing(tree.body)
+        method_receiver = None
 
         def container(self, expression, *, annotation=False):
             if annotation:
@@ -828,13 +871,27 @@ def syntax_records(tree, module, rel):
                 if isinstance(target, ast.Name):
                     self.reading[target.id] = typed.get(id(target))
 
-        def scoped(self, names, visit):
-            """`visit()` with `names` (a lambda's parameters, a comprehension's targets) bound to untyped values, the
-            enclosing scope's `reading` as before afterwards."""
-            old = self.reading
-            self.reading = {**old, **{name: None for name in names}}
-            visit()
-            self.reading = old
+        @contextmanager
+        def scoped(self, reading_names, reference_names):
+            """Apply the reading and reference scopes and yield the enclosing reference scope."""
+            old, shadows, receiver = self.reading, self.reference_shadows, self.method_receiver
+            self.reading = {**old, **{name: None for name in reading_names}}
+            self.reference_shadows = shadows | reference_names
+            if receiver in reference_names:
+                self.method_receiver = None
+            try:
+                yield shadows, receiver
+            finally:
+                self.reading, self.reference_shadows, self.method_receiver = old, shadows, receiver
+
+        def visit_enclosing_references(self, node, enclosing):
+            """Resolve value references in the enclosing scope while keeping legacy call and field readings."""
+            local = self.reference_shadows, self.method_receiver
+            self.reference_shadows, self.method_receiver = enclosing
+            try:
+                self.visit(node)
+            finally:
+                self.reference_shadows, self.method_receiver = local
 
         # String literals that decide or name a value, in the TS/JS reader's terms: comparisons (compare),
         # the containers of `in` tests (member), match cases (case), returned values through ?: and
@@ -880,13 +937,28 @@ def syntax_records(tree, module, rel):
             self.labels(node.body, 'return')
             arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs,
                          *([node.args.vararg] if node.args.vararg else []), *([node.args.kwarg] if node.args.kwarg else [])]
-            self.scoped([arg.arg for arg in arguments], lambda: self.generic_visit(node))
+            names = [arg.arg for arg in arguments]
+            with self.scoped(names, set(names)) as enclosing:
+                self.visit_enclosing_references(node.args, enclosing)
+                self.visit(node.body)
 
         def comprehension(self, node):
-            # A comprehension's targets are its own names: a read through one is untyped.
-            targets = [name.id for generator in node.generators for name in ast.walk(generator.target)
+            targets = [name for generator in node.generators for name in ast.walk(generator.target)
                        if isinstance(name, ast.Name)]
-            self.scoped(targets, lambda: self.generic_visit(node))
+            reading_names = [name.id for name in targets]
+            # An attribute or subscript target reads its base without binding it in the comprehension.
+            reference_names = {name.id for name in targets if isinstance(name.ctx, ast.Store)}
+            first = node.generators[0]
+            # Keep the generic AST visit order. Only the first iterable uses enclosing reference bindings.
+            with self.scoped(reading_names, reference_names) as enclosing:
+                for child in ast.iter_child_nodes(node):
+                    if child is first:
+                        self.visit(first.target)
+                        self.visit_enclosing_references(first.iter, enclosing)
+                        for condition in first.ifs:
+                            self.visit(condition)
+                    else:
+                        self.visit(child)
 
         visit_ListComp = visit_SetComp = visit_GeneratorExp = visit_DictComp = comprehension
 
@@ -943,7 +1015,14 @@ def syntax_records(tree, module, rel):
                 self.raiser_shadows = self.raiser_shadows | hidden | _raiser_shadows(node.body)
             self.reading = {**self.reading, **dict.fromkeys(hidden)}
             self.reading.update((name, (kind, ())) for name, kind in self.typed.items())
+            shadows, receiver = self.reference_shadows, self.method_receiver
+            rebound = shadowing(node.body)
+            self.reference_shadows = shadows | hidden | rebound
+            self.method_receiver = receiver if receiver not in hidden else None
             if method and arguments and arguments[0].arg in ('self', 'cls'):
+                self.method_receiver = arguments[0].arg
+                if self.method_receiver in rebound:
+                    self.method_receiver = None
                 self.reading[arguments[0].arg] = (module + ':' + self.cls, ())
             if node.name in ('__exit__','__aexit__') and exit_may_suppress(node):
                 self.add('handlers',node,kind='exit_method',type='may return true',name=None,end_line=node.end_lineno,
@@ -951,6 +1030,7 @@ def syntax_records(tree, module, rel):
             for child in node.body:
                 self.visit(child)
             self.qual, self.typed, self.bindings, self.reading, self.raiser_shadows = old
+            self.reference_shadows, self.method_receiver = shadows, receiver
 
         visit_AsyncFunctionDef = visit_FunctionDef
 
@@ -990,9 +1070,26 @@ def syntax_records(tree, module, rel):
                      body="\n".join(ast.unparse(n) for n in node.body))
             self.generic_visit(node)
 
+        def read_symbol(self, node, text):
+            callee = id(node) in self.called
+            reference = {}
+            spelling = fgs.dotted(node)
+            if not callee and spelling and value_position(node):
+                name, dot, member = spelling.partition('.')
+                binding = self.bindings.get(name)
+                if dot and name == self.method_receiver and member.isidentifier():
+                    reference['value_reference'] = 'self.' + member
+                elif name not in self.reference_shadows and (not dot or binding):
+                    reference['value_reference'] = spelling
+                    if binding:
+                        reference['binding'] = binding
+                if reference and not self.qual and self.declaring:
+                    reference['holder'] = self.declaring
+            self.add('symbol_reads', node, text=text, resolved=self.resolve(node), read=True, call=callee, **reference)
+
         def visit_Name(self, node):
             if isinstance(node.ctx, ast.Load):
-                self.add('symbol_reads', node, text=node.id, resolved=self.resolve(node), read=True)
+                self.read_symbol(node, node.id)
 
         def visit_Attribute(self, node):
             if isinstance(node.ctx, ast.Load):
@@ -1000,7 +1097,7 @@ def syntax_records(tree, module, rel):
             self.generic_visit(node)
 
         def read_attribute(self, node):
-            self.add('symbol_reads', node, text=ast.unparse(node), resolved=self.resolve(node), read=True)
+            self.read_symbol(node, ast.unparse(node))
             if (typed := self.receiver(node.value)) is not None:
                 facts = {'call': True} if id(node) in self.called else {}
                 if method := self.mutation_receivers.get(id(node)):
@@ -1021,8 +1118,7 @@ def syntax_records(tree, module, rel):
                     self.mutation_receivers[id(expression)] = method
             resolved = self.resolve(node.func)
             dotted = fgs.dotted(node.func)
-            if isinstance(node.func, ast.Attribute):
-                self.called.add(id(node.func))
+            self.called.add(id(node.func))
             whole = WHOLE_READS.get(resolved) if node.args else None
             if whole and (typed := self.receiver(node.args[0])) is not None:
                 # asdict(x), astuple(x), vars(x) read every field of x's class; replace(x, f=...) every field but those
@@ -1076,7 +1172,7 @@ def syntax_records(tree, module, rel):
 
         def visit_ImportFrom(self, node):
             origin = _from_target(node,package)
-            self.bindings.update((name.asname or name.name,origin+'.'+name.name) for name in node.names if name.name!='*')
+            self.bindings.update((name.asname or name.name,origin+':'+name.name) for name in node.names if name.name!='*')
             if not self.in_class_body():
                 self.reading.update((name.asname or name.name, None) for name in node.names if name.name != '*')
 

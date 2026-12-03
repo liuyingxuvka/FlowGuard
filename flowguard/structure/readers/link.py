@@ -39,6 +39,10 @@ def link(con, lk, file, data):
     rows = con.execute('SELECT id,qual,kind,raw FROM node WHERE file=?', (file,)).fetchall()
     from ..store import unpack
     declarations = [(ident, qual, kind, unpack(raw)) for ident, qual, kind, raw in rows]
+    callable_names = {}
+    for ident, qual, kind, raw in declarations:
+        if kind in ('function', 'method') and (data['language'] not in ('javascript', 'typescript', 'tsx') or kind != 'method'):
+            callable_names.setdefault(raw.get('declared_qual', qual), []).append(ident)
     edges = []
 
     def resolve(spelling, importer, kind):
@@ -104,40 +108,43 @@ def link(con, lk, file, data):
     for holder in data.get('module_objects', ()):
         holder['imported_members'] = {member: exported(*imports[name]) for member, name in holder.get('members', {}).items()
                                       if name in imports and name not in rebound}
-    for call in data.get('syntax_calls', []):
-        if 'source_reason' not in call:
-            call['source_reason'] = call.get('reason', '')
-        call['reason'] = call['source_reason']
+    def lexical_binding(site, kind):
         target = None
-        kind = 'renders' if call.get('kind') == 'jsx-element' else 'calls'
-        name, scope = call.get('candidate',call['text']), call.get('scope','')
+        name, scope = site.get('candidate', site['text']), site.get('scope', '')
         if data.get('parse_error'):
-            call['reason']='file has syntax errors; binding is only a partial syntax candidate'
-        namespace = call.get('namespace_candidate', [])
-        if len(namespace) == 2 and namespace[0] in imports and imports[namespace[0]][1] == '*' and namespace[0] not in call.get('parameters',[]) and namespace[0] not in call.get('shadows',[]) and not data.get('parse_error'):
-            target = exported(imports[namespace[0]][0],namespace[1])
-        if not call.get('reason'):
+            return None, 'file has syntax errors; binding is only a partial syntax candidate'
+        namespace = site.get('namespace_candidate', [])
+        if len(namespace) == 2 and namespace[0] in imports and imports[namespace[0]][1] == '*' \
+                and namespace[0] not in site.get('parameters', []) and namespace[0] not in site.get('shadows', []):
+            target = exported(imports[namespace[0]][0], namespace[1])
+        reason = site.get('reason', '')
+        if not reason:
             matches = []
             if name not in imports or kind == 'renders':
                 levels = scope.split('.') if scope else []
                 while True:
-                    expected = '.'.join([*levels,name])
-                    matches = [ident for ident,qual,kind,raw in declarations
-                               if raw.get('declared_qual',qual) == expected and kind in ('function','method')
-                               and (data['language'] not in ('javascript','typescript','tsx') or kind != 'method')]
-                    if len(matches)==1:
-                        target=matches[0];break
+                    expected = '.'.join([*levels, name])
+                    matches = callable_names.get(expected, ())
+                    if len(matches) == 1:
+                        target = matches[0]
+                        break
                     if matches or not levels:
                         break
                     levels.pop()
             if not matches and name in imports:
-                target_file, imported = imports[name]
-                target = exported(target_file,imported)
-        if target and not con.execute("SELECT 1 FROM node WHERE id=? AND kind IN ('function','method')",(target,)).fetchone():
+                target = exported(*imports[name])
+        if target and not con.execute("SELECT 1 FROM node WHERE id=? AND kind IN ('function','method')", (target,)).fetchone():
             target = None
         if target and name in rebound:
-            target=None
-            call['reason']='callee binding may be reassigned by source code'
+            return None, 'callee binding may be reassigned by source code'
+        return target, reason
+
+    for call in data.get('syntax_calls', []):
+        if 'source_reason' not in call:
+            call['source_reason'] = call.get('reason', '')
+        call['reason'] = call['source_reason']
+        kind = 'renders' if call.get('kind') == 'jsx-element' else 'calls'
+        target, call['reason'] = lexical_binding(call, kind)
         call['resolved'] = target
         if target:
             call['reason']=''
@@ -147,6 +154,17 @@ def link(con, lk, file, data):
             if not call.get('reason'):
                 call['reason'] = 'callee has no unique lexical/source binding in the mapped project'
         edges.append((call['node'],dst,kind,prov,file,call['line']))
+    references = set()
+    for site in data.get('value_refs', ()):
+        target, _ = lexical_binding(site, 'refers')
+        site['resolved'] = target
+        if target:
+            src = site['node']
+            if site.get('holder') and module + ':' + site['holder'] in lk.consts:
+                src = module + ':' + site['holder']
+            site['owner'] = src
+            references.add((src, target, 'refers', 'resolved', file, site['line']))
+    edges.extend(sorted(references))
     con.executemany('INSERT INTO edge VALUES(?,?,?,?,?,?)',edges)
     con.executemany('INSERT INTO key VALUES(?,?,?,?,?)',
                     [(module+(':'+qual if qual else ''),kind,value,line,file)
