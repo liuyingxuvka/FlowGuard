@@ -38,7 +38,7 @@ def test_static_run_keeps_pytest_red_until_a_new_pytest_run_covers_it(tmp_path, 
     shown = last(tmp_path).splitlines()
     assert shown[0].startswith(f'FlowGuard {__version__} last run: check --static at '), shown
     assert shown[2].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
-    assert shown[3:6] == ['pytest: exit 1, 0 failed', title, red], shown
+    assert shown[3:6] == ['pytest: exit 1 (FlowGuard red; 0 tests failed)', title, red], shown
     cfg = load_config(tmp_path)
     assert cli.screen(cfg) == 0
     assert '1 red in the last run of pytest: python -m flowguard show --last' in capsys.readouterr().out

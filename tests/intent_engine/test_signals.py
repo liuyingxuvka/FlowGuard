@@ -501,11 +501,13 @@ def test_an_impact_line_of_moved_writes_keeps_what_moved_where_and_its_other_wor
                      'moved to g, which it calls (m.py:7); other callers of g: 1; writes Q.? where it wrote x, y, z (fields '
                      'not visible: data is a parameter); no longer writes P.revision_note, P.revision_author; now deletes P '
                      f'(m.py:12); ... -> {step.format("P.theme")}') and width > signals.WIDTH, shown
-    # any other impact line is cut as before
-    shown = _block([Line('impact', 'impact:m:f', 'm:f', 'f now writes ' + ', '.join(f'P.field_{number}' for number in range(20))
-                         + '; 0 other writers, 1 reader (untyped reads not counted)', step.format('P.field_0'),
-                         ('src/m.py:f',), ())])[1]
-    assert len(shown) == signals.WIDTH and shown.startswith('impact: f now writes P.') and '...' in shown, shown
+    # An ordinary write summary counts the remaining whole names once the ancillary text has given way.
+    fields = ', '.join(f'P.field_{number}' for number in range(20))
+    change = Line('impact', 'impact:m:f', 'm:f', f'f now writes {fields}; 0 other writers, 1 reader (untyped reads not counted)',
+                  step.format('P.field_19'), ('src/m.py:f',), ())
+    shown = _block([change])[1]
+    assert shown == 'impact: f now writes P.field_19 and 19 more -> check them for this change only', shown
+    assert len(shown) <= signals.WIDTH and fields in _block([change], everything=True)[1], shown
 
 
 def test_the_moved_line_of_the_reporting_projects_keeps_a_dropped_field_a_new_write_and_a_delete():
@@ -638,11 +640,11 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
     assert said([(service, '(user, orgUnit): boolean'), (registry, '(user, orgUnits): OrgUnitReference[]')]) == (
         'red: same ORG_UNIT_SCOPE: org-unit.service.ts:orgUnitService.canViewOrgUnit(user, orgUnit): boolean and '
         f'org-unit-reference-registry.ts:listVisibleOrgUnitReferences(user, orgUnits) {tail}')
-    # a shorter step leaves room for both
+    # The longer factual before step still leaves the shorter type and both parameter lists intact.
     assert said([(service, '(user, orgUnit): boolean'), (registry, '(user, orgUnits): OrgUnitReference[]')], 'before') == (
         'before: same ORG_UNIT_SCOPE disagreed at task start: org-unit.service.ts:orgUnitService.canViewOrgUnit(user, '
-        'orgUnit): boolean and org-unit-reference-registry.ts:listVisibleOrgUnitReferences(user, orgUnits): '
-        'OrgUnitReference[] take different parameters -> leave it unless your task is about it')
+        'orgUnit): boolean and org-unit-reference-registry.ts:listVisibleOrgUnitReferences(user, orgUnits) '
+        'take different parameters -> there at task start; yours to change if your task is about it')
     # a return type that holds the words between the copies (`, `, ` and `) gives way whole too, and the next one
     # where the line is still too long
     assert said([(service, '(user, orgUnit): Promise<boolean>'),
@@ -673,10 +675,10 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
     # of more than three copies three are named, the others counted, as before
     assert said([(service, '(user, orgUnit): boolean'), (registry, '(user, orgUnits): OrgUnitReference[]'),
                  (planning, '(orgUnits, user): OrgUnit[]'), ('x/a.ts:f', '(a)'), ('x/b.ts:g', '(b)')], 'before') == (
-        'before: same ORG_UNIT_SCOPE disagreed at task start: org-unit.service.ts:orgUnitService.canViewOrgUnit(user, '
-        'orgUnit): boolean, org-unit-reference-registry.ts:listVisibleOrgUnitReferences(user, orgUnits), '
-        'ProjectPlanningContent.tsx:visibleOrgUnits(orgUnits, user) and 2 other copies take different parameters -> '
-        'leave it unless your task is about it')
+        'before: same ORG_UNIT_SCOPE disagreed at task start: org-unit.service.ts:orgUnitService.canViewOrgUnit, '
+        'org-unit-reference-registry.ts:listVisibleOrgUnitReferences, '
+        'ProjectPlanningContent.tsx:visibleOrgUnits and 2 other copies take different parameters -> '
+        'there at task start; yours to change if your task is about it')
 
 
 def test_a_single_not_compared_item_keeps_its_name_and_place_and_its_reasons_give_way_first():
@@ -749,7 +751,7 @@ def test_same_name_copies_are_worded_for_the_43_lines_without_choosing_a_copy():
     lines, _ = signals.deliver([old], touched_functions={'a.py:f|b.py:g'}, touched_files=())
     assert [(line.kind, line.text, line.step) for line in lines] == [
         ('before', 'same WEEKS disagreed at task start on year=2025: b.py:g returns 52, a.py:f returns 53',
-         'leave it unless your task is about it')]
+         'there at task start; yours to change if your task is about it')]
 
 
 def test_an_old_rule_finding_is_before_with_the_before_step_and_its_own_step_in_its_detail_where_its_files_are_touched():
@@ -757,7 +759,7 @@ def test_an_old_rule_finding_is_before_with_the_before_step_and_its_own_step_in_
     the task start is old (`Engine.anchor_errors`): its line is before, reads on after a colon as the copies' before line
     does, and is touched where the rule's file or a copy's file is.
     Review of 5.1 (FT4 nit 0, R99, R101): its line ended with the rule's own step, `-> inspect rule scope_rule.py:3 and
-    correct its source, ...`, beside `-> leave it unless your task is about it` on the copies' line: one old fact with
+    correct its source, ...`, beside `-> there at task start; yours to change if your task is about it` on the copies' line: one old fact with
     two steps, one of which asks the agent to correct a rule for a fact his task did not touch. It ends with
     BEFORE_STEP as every before line does; the rule's step stays first in its detail, as a copies line keeps its own."""
     what = ('same anchor PROJECT_SCOPE: scope.py:can_view(user, project) and scope.py:visible_projects(user, projects) '
@@ -767,7 +769,7 @@ def test_an_old_rule_finding_is_before_with_the_before_step_and_its_own_step_in_
                             files=('tests/intent/scope_rule.py', 'scope.py'), detail=[step], fresh=False)
     lines, _ = signals.deliver([issue], touched_functions=(), touched_files={'scope.py'})
     assert [(line.kind, line.text, line.step, line.detail) for line in lines] == [
-        ('before', f'rule SCOPE was broken at task start: {what}', 'leave it unless your task is about it', (step,))], lines
+        ('before', f'rule SCOPE was broken at task start: {what}', 'there at task start; yours to change if your task is about it', (step,))], lines
     assert signals.deliver([issue], touched_functions=(), touched_files={'other.py'})[0] == []
     assert [line.kind for line in signals.deliver([issue], touched_functions=(), touched_files=(), everything=True)[0]] == [
         'before']
@@ -1253,7 +1255,7 @@ def test_a_known_entry_naming_an_old_same_name_disagreement_is_its_known_line_in
     result = _run(root)
     assert result.returncode == 0 and block(result)[1:] == [
         'before: same WEEKS disagreed at task start on year=2025: policy.py:weeks returns 52, policy.py:iso_weeks returns 53 '
-        '-> leave it unless your task is about it', "loosened: known.iso-weeks removed from known.toml -> name it in your report; loosening an agreement is the owner's decision"
+        '-> there at task start; yours to change if your task is about it', "loosened: known.iso-weeks removed from known.toml -> name it in your report; loosening an agreement is the owner's decision"
     ], result.stdout
 
 
@@ -1350,7 +1352,7 @@ def test_an_intent_item_failing_only_on_a_source_broken_at_task_start_passes_and
     touched = _run(root)
     assert touched.returncode == 0 and '5 passed' in touched.stdout, touched.stdout + touched.stderr
     assert [line for line in block(touched) if line.startswith(('red: ', 'before: '))] == [
-        'before: source STANDING_RULE at decisions.py:2 was broken at task start -> leave it unless your task is about it'
+        'before: source STANDING_RULE at decisions.py:2 was broken at task start -> there at task start; yours to change if your task is about it'
     ], touched.stdout
 
 

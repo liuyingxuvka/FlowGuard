@@ -57,6 +57,7 @@ class Issue:
                                  # its subject ('a.py:f and b.py:f differ'); '' for a line per member
     broken: str = ''             # what a before line says of an old member after its place; '' for its family's
                                  # (`signals.BROKEN`): 'was a diverged copy of the reference at task start'
+    held_files: tuple = ()       # files that established `held` at task start, including any removed since then
 
 
 def _findings():
@@ -321,10 +322,13 @@ def deletes(change):
         member = named(ident)
         what = (f'deletes {parent}; {actions} child tables {", ".join(parts)} are not deleted, cleared or counted in the same operation'
                 + (' (calls resolved by name)' if by_name else ''))
+        detail = tuple(f'{child} ({", ".join(relation["keys"])}, {relation["on_delete"] or "Restrict"})'
+                       for child, relations in open_children.items() for relation in relations)
         found.issues.append(Issue(name, 4, f'delete {parent} ({function})', text, step,
                                   frozenset({member}), frozenset({file}),
                                   family='delete', subject=f'delete {parent}', parts=((member, place(calls[0]), what, step),),
-                                  fresh=frozenset({member}) if fresh else frozenset(), detail=(f'delete at {_places(calls)}',)))
+                                  fresh=frozenset({member}) if fresh else frozenset(),
+                                  detail=(f'delete at {_places(calls)}', *detail)))
     return found
 
 
@@ -451,6 +455,7 @@ def delete_rules(change):
     refuses to delete, or nulls what the other keeps. One issue per pair, named by its two schemas (a file, or
     a schema folder `prisma/schema/`) in path order (whichever the pair is read against), listing every
     relation, new when this change adds a relation that differs."""
+    from .owners import _counted
     found = _findings()
     found.ran.add('ondelete')
     rules = change.graph.schema_delete_rules()
@@ -486,12 +491,13 @@ def delete_rules(change):
         schema, description, relations = item['schema'], item['description'], item['relations']
         head = f'onDelete differs: {description} against {schema}: '
         legend = f'parentheses show {schema}\'s rule first, then this description\'s rule'
-        text = head + f'{len(relations)} relations ({legend}): ' + listed(relations)
+        count = _counted(len(relations), 'relation')
+        text = head + f'{count} ({legend}): ' + listed(relations)
         name = 'ondelete:' + '~'.join(sorted((schema, description)))
-        step = ('align deletion rules in both schemas, including the test schema; if the differences are meant (for example, SQL Server '
-                f'disallows multiple cascade paths), {_leave(name)}')
+        step = ('the schemas give these relations different deletion rules; whether they must differ is the owner\'s decision '
+                f'(SQL Server can disallow multiple cascade paths); {_leave(name)}')
         fresh = [relation for relation in relations if before is not None and before.isdisjoint(idents(item, relation))]
-        what = (f'differs on {len(relations)} relations from {schema}'
+        what = (f'differs on {count} from {schema}'
                 + (f', {len(fresh)} added in this change' if fresh else '') + ': ' + _ascii_part(listed(fresh or relations)))
         found.issues.append(Issue(name, 4, f'onDelete {_short_path(description)}', text, step, frozenset(),
                                   _schema_files(change.graph, schema, description),
@@ -771,12 +777,13 @@ def writers(change, index, rows=None, *, listed=False):
         # What held at task start (code-2): the files that wrote it at the baseline, not with the writers this change
         # adds. A field the baseline had no such problem of has only members this change added, which state no fact.
         started = before[name] if before is not None and name in before else rows
+        held_files = tuple(dict.fromkeys(row['file'] for row in started))
         found.issues.append(Issue(f'writers:{name}', 6, f'write {name}', text, step,
                                   frozenset(row_function(row) for row in rows), frozenset(files),
                                   family='writers',
                                   subject=f'no writers agreement for {name}',
-                                  held=f'{name} has no writers agreement and '
-                                       f'{len({row["file"] for row in started})} files write it',
+                                  held=f'{name} has no writers agreement and {len(held_files)} files write it',
+                                  held_files=held_files,
                                   parts=tuple((function, place(row), what, WRITER_STEP)
                                               for function, row in sorted(members.items())),
                                   fresh=frozenset(set(members) - then.get(name, set())) if then is not None else frozenset()))
@@ -1008,7 +1015,8 @@ def summary(issues, regions, unwritable):
     documents that are out of date (`docs.findings`), and `unwritable`, how many of them cannot be written."""
     ordered = _order([issue for issue in issues if issue.rank != LINES_ONLY])
     problems = [issue for issue in ordered if issue.rank != 6]
-    return dict(count=len(problems), writers=len(ordered) - len(problems), top=[issue.short for issue in ordered[:3]],
+    fields = [issue.name.partition(':')[2] for issue in ordered if issue.rank == 6]
+    return dict(count=len(problems), writers=len(fields), top=[issue.short for issue in problems[:3]], writer_fields=fields[:3],
                 regions=regions, unwritable=unwritable)
 
 
@@ -1023,11 +1031,17 @@ def brief_lines(cfg):
         return []
     from .owners import _counted
     lines = []
-    if data['count'] or data['writers']:
-        others = data['writers']
-        lines.append(_counted(data['count'], 'open structure issue')
-                     + (f' ({_counted(others, "other field")} {"has" if others == 1 else "have"} multiple writers and no writer agreement)' if others else '')
-                     + '; highest severity: ' + '; '.join(data['top']) + ' (last check; check --static --all lists each with its next step, check --all also copies that drifted apart)')
+    top = data['top']
+    fields = data.get('writer_fields')
+    if fields is None:       # older summaries mixed the writer fields in with the highest-severity issues
+        fields = [name.removeprefix('write ') for name in top if name.startswith('write ')]
+        top = [name for name in top if not name.startswith('write ')]
+    if data['count']:
+        lines.append(_counted(data['count'], 'open structure issue') + ('; highest severity: ' + '; '.join(top) if top else '')
+                     + ' (last check; check --static --all lists each with its next step, check --all also copies that drifted apart)')
+    if others := data['writers']:
+        lines.append(f'{_counted(others, "field")} {"has" if others == 1 else "have"} multiple writers and no writer agreement'
+                     + (': ' + ', '.join(fields) if fields else '') + ' (last check; check --static --all lists each)')
     regions, unwritable = data['regions'], data['unwritable']
     counted, when = f'{regions} generated region{"s" * (regions != 1)}', '(last check or docs run)'
     if not regions:

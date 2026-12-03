@@ -261,9 +261,13 @@ def test_generated_regions_are_written_from_the_map_and_named_when_out_of_date(t
     _write(tmp_path, {'docs/jobs.md': REGIONS + '\nMore text.\n'})       # this change writes the four regions
     code, text = _static(tmp_path)
     from tests.intent_engine._cli_fixture import last
-    assert code == 0 and [line for line in last(tmp_path).splitlines() if 'jobs.md' in line] == [
-        f'impact: docs/jobs.md:{line} generate {what} is out of date -> python -m flowguard docs rewrites it' for line, what in
-        [(3, 'fields Job'), (6, 'values JobKind'), (9, 'functions app/jobs.ts'), (12, 'constants app/jobs.ts')]], text
+    positions = [(3, 'fields Job'), (6, 'values JobKind'), (9, 'functions app/jobs.ts'), (12, 'constants app/jobs.ts')]
+    expected = []
+    for number, what in positions:
+        place = f'docs/jobs.md:{number}'
+        expected.append(f'impact: {place} generate {what} is out of date -> python -m flowguard docs rewrites it')
+        expected.append(f'    at {place}')
+    assert code == 0 and [line for line in last(tmp_path).splitlines() if 'jobs.md' in line] == expected, text
     code, out = _flowguard(tmp_path, 'docs')
     assert code == 0 and out.splitlines() == [f'docs/jobs.md:{line} generate {what}: rewritten' for line, what in
                                               [(3, 'fields Job'), (6, 'values JobKind'), (9, 'functions app/jobs.ts'), (12, 'constants app/jobs.ts')]], out
@@ -1041,7 +1045,7 @@ def test_a_module_connects_only_through_the_calls_the_map_resolved(tmp_path):
         'show frontend/src/components/AbsenceSyncDialog.tsx', 'module frontend/src/components/AbsenceSyncDialog.tsx: 1 file, 1 function',
         'described by no text: put <!-- flowguard: about frontend/src/components/AbsenceSyncDialog.tsx --> above the '
         'Markdown text that is its contract']
-    # An edit of allocationService.get connects to no utility; one of the resolved caller names the contract.
+    # Neither a guessed call nor an edit of a caller changes what the described utility does.
     def named():
         code, text = _static(tmp_path)
         assert code == 0, text
@@ -1050,10 +1054,7 @@ def test_a_module_connects_only_through_the_calls_the_map_resolved(tmp_path):
     assert named() == []
     _write(tmp_path, {'backend/src/services/allocation.service.ts': PT_ALLOCATION,
                       'backend/src/services/capacity.service.ts': PT_CAPACITY.replace('1 - ', '2 - ')})
-    said = named()         # the block cuts the middle of the line: it is 214 characters long
-    assert len(said) == 1 and said[0].startswith('impact: utils.md:3 describes backend/src/utils/, whose backend/src/utils/') \
-        and said[0].endswith('capacity.service.ts:capacityOf, which this change edits -> reread that text and correct it '
-                             'if it no longer holds'), said
+    assert named() == []
 
 
 
@@ -1165,12 +1166,10 @@ def test_a_member_call_on_an_imported_object_connects_the_module_that_defines_th
     code, out = _flowguard(tmp_path, 'show', 'backend/src/services/notification.service.ts:markEntryRead')
     assert code == 0 and 'called by 1 function through a resolved call: <anonymous@7,31> ' \
         '(backend/src/api/routes/notification.routes.ts:7)' in out.splitlines(), out
-    # An edit of the caller names the audit contract (R98).
+    # An edit of the caller leaves the described audit code unchanged.
     _write(tmp_path, {absence: PT_ABSENCE.replace("action: 'APPROVE'", "action: 'APPROVED'")})
     code, text = _static(tmp_path)
-    assert code == 0 and [line for line in _block(text) if 'audit.md' in line] == [
-        'impact: audit.md:3 describes backend/src/services/audit.service.ts, whose backend/sr.../services/absence.service.ts'
-        ':approveLeave, which this change edits -> reread that text and correct it if it no longer holds'], text
+    assert code == 0 and [line for line in _block(text) if 'audit.md' in line] == [], text
     # A parameter named logger is not the import: an edit of that function connects to nothing.
     _write(tmp_path, {absence: PT_ABSENCE.replace("'a parameter of", "'one parameter of")})
     code, text = _static(tmp_path)

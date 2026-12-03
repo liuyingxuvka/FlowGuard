@@ -59,6 +59,7 @@ def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_an
         'pytest: exit 1, 2 failed, 1 error',         # pytest's own outcome: the first line counts agreements
         'FlowGuard 4.2 (since aaaaaaa): 1 red, 2 not compared; 0.5 s',
         'red: together A: src/deep/a.py:f writes A without B -> also write B in f', '    JS/TS calls resolved by name',
+        '    at src/deep/a.py:f',
         '    finding pair:A>B',          # the name known add takes; a line that is no finding has none
         'not compared: N -> not a failure', '    uses attribute close', 'not compared: M -> not a failure', '    uses attribute close',
         'ignored: 2 (act = "ignore")',
@@ -72,6 +73,7 @@ def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_an
     shown = capsys.readouterr().out.splitlines()
     assert shown[1:] == ['pytest: exit 1, 2 failed, 1 error', 'FlowGuard 4.2 (since aaaaaaa): 1 red, 2 not compared; 0.5 s',
                          'red: together A: src/deep/a.py:f writes A without B -> also write B in f', '    JS/TS calls resolved by name',
+                         '    at src/deep/a.py:f',
                          '    finding pair:A>B', 'not compared: N -> not a failure', '    uses attribute close', 'not compared: M -> not a failure',
                          '    uses attribute close'], shown
     (tmp_path / '.flowguard').mkdir(exist_ok=True)
@@ -234,7 +236,7 @@ plugin._save_readings = _slow
     failures = [failure.text for failure in ET.parse(tmp_path / 'junit.xml').iter('failure')]
     assert [text.splitlines()[0] for text in failures] == [title], (failures, title)
     shown = last(tmp_path).splitlines()
-    assert shown[1:3] == ['pytest: exit 1, 0 failed', title], (shown, title)
+    assert shown[1:3] == ['pytest: exit 1 (FlowGuard red; 0 tests failed)', title], (shown, title)
     assert float(title.rpartition('; ')[2].removesuffix(' s')) >= 0.4, title
 
 
@@ -275,7 +277,7 @@ def test_each_vitest_package_keeps_its_own_last_run_and_another_packages_pass_ne
     assert capsys.readouterr().out.splitlines() == [
         f'FlowGuard 5.1.0 last run: vitest api/ at {at(20.0)}', 'FlowGuard 5.1 (since aaaaaaa): 0 red; 0.5 s',
         f'FlowGuard 5.1.0 last run: vitest web/ at {at(10.0)}', 'FlowGuard 5.1 (since aaaaaaa): 1 red; 0.5 s',
-        'red: ' + RED[3] + ' -> ' + RED[4], '    finding same:WEB_LIMIT',
+        'red: ' + RED[3] + ' -> ' + RED[4], *('    at ' + place for place in RED[5]), '    finding same:WEB_LIMIT',
         f'FlowGuard 5.1.0 last run: check --static at {at(5.0)}', 'FlowGuard 5.1 (since aaaaaaa): 0 red; 0.5 s']
     assert cli.screen(cfg) == 0
     assert capsys.readouterr().out.splitlines()[-1] == '1 red in the last run of web/: python -m flowguard show --last'
@@ -308,7 +310,8 @@ def test_a_vitest_run_that_never_reported_says_so_above_its_packages_earlier_lin
     assert capsys.readouterr().out.splitlines() == [
         f'FlowGuard 5.1.0 last run: vitest web/ at {at(10.0)}',
         f'a vitest run of web/ started at {at(15.0)} did not report; the lines below are from the run at {at(10.0)}',
-        'FlowGuard 5.1 (since aaaaaaa): 1 red; 0.5 s', 'red: ' + RED[3] + ' -> ' + RED[4], '    finding same:WEB_LIMIT',
+        'FlowGuard 5.1 (since aaaaaaa): 1 red; 0.5 s', 'red: ' + RED[3] + ' -> ' + RED[4],
+        *('    at ' + place for place in RED[5]), '    finding same:WEB_LIMIT',
         f'FlowGuard {__version__}: a vitest run of api/ started at {at(12.0)} did not report; no earlier run of api/ is recorded']
     assert cli.screen(cfg) == 0      # the package's last reported reds still stand
     assert capsys.readouterr().out.splitlines()[-1] == '1 red in the last run of web/: python -m flowguard show --last'

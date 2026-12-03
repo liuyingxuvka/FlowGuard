@@ -605,9 +605,9 @@ def test_a_document_without_the_words_at_the_baseline_is_before_whatever_its_aut
     assert _flowguard(root, 'new-task').returncode == 0
     mapped = kind in ('tool', 'toml')         # [tool.flowguard] itself cannot be read: exclude's reader cannot either
     model = 'DOC[rules] (model only: bind the actual code home)'
-    entry = ('before: source rule.exact-add at rules.toml:rule.exact-add was broken at task start -> leave it unless '
-             'your task is about it')
-    intent = 'before: source DOC at add.py:4 was broken at task start -> leave it unless your task is about it'
+    entry = ('before: source rule.exact-add at rules.toml:rule.exact-add was broken at task start '
+             '-> quote the document exactly')
+    intent = 'before: source DOC at add.py:4 was broken at task start -> there at task start; yours to change if your task is about it'
 
     def lines(result, *prefixes):
         text = display_text(result)

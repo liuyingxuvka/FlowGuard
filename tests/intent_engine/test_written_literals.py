@@ -76,7 +76,8 @@ def test_a_typescript_true_holds_a_together_value_spelled_true_or_True(tmp_path,
     # The seed creates that omit the field were already there: before, and the services' creates are not.
     code, text = _static(tmp_path, '--all')
     assert _lines(text, 'before: ') == [
-        'before: together Employee.name at seed.ts:main was broken at task start -> leave it unless your task is about it'], text
+        'before: together Employee.name at seed.ts:main was broken at task start '
+        f'-> also write Employee.planningEnabled={spelled} in main'], text
     # A create writing false, and a new seed create without the field, are red; the mirror under except= is not.
     seed = (tmp_path / 'prisma/seed.ts').read_text(encoding='utf-8')
     _write(tmp_path, {'src/employee.service.ts': service + IMPORT + DISABLED, 'prisma/seed.ts': seed + SEED_TEAM})

@@ -277,7 +277,7 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
     in the observations folder, the report prints them), each line once; the session test fails on the reds the
     static test did not already fail on. A wired static test that did not run in this run is not compared (D19)."""
     from flowguard.intent.config import INIT_MARK
-    from flowguard.intent.signals import Line, last_run
+    from flowguard.intent.signals import Ignored, Line, last_run
     _commit(tmp_path, {
         'web/src/a.ts': '// flowguard: same LIMIT\nexport function over(x: number) { return x > 3; }\n',
         'web/src/b.ts': '// flowguard: same LIMIT\nexport function enough(x: number) { return x > 3; }\n',
@@ -303,7 +303,8 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
                             'also write Order.tax in save', ('shop/orders.ts:save',)),
                        Line('not compared', 'not compared:shop/legacy.ts', '', 'shop/legacy.ts', 'not a failure', ('shop/legacy.ts',),
                             ('cannot be parsed: line 3',))],
-                      2, scope='repo', run='check --static', stamp=0, baseline=head, kind='HEAD', title='FlowGuard', seconds=2.5)
+                      Ignored(2, ('reviewed-copies',)), scope='repo', run='check --static', stamp=0, baseline=head,
+                      kind='HEAD', title='FlowGuard', seconds=2.5)
     code, saved = _report(tmp_path, plan, package='web', records=records, static=static, in_test=True)
     block = _cli_fixture.block(saved['text'])
     assert code == 1 and (saved['status'], saved['red']) == (1, 1), saved       # the static test failed on its reds itself
@@ -316,7 +317,7 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
     shown = _cli_fixture.last(tmp_path)
     # the package's own slot, with the full version (5.0: `FlowGuard last run: vitest at`)
     assert shown.splitlines()[0].startswith(f'FlowGuard {__version__} last run: vitest web/ at ') and shown.splitlines()[1] == block[0], shown
-    assert 'ignored: 2 (act = "ignore")' in shown, shown
+    assert 'ignored: 1 entry (2 members) (act = "ignore")' in shown, shown
 
 
 def test_a_known_entry_this_run_speaks_for_keeps_its_own_line_beside_the_map_checks():
@@ -325,7 +326,7 @@ def test_a_known_entry_this_run_speaks_for_keeps_its_own_line_beside_the_map_che
     own = [Line('known', 'known.limit', 'a.ts:f|b.ts:g', 'known.limit at a.ts:f, b.ts:g', 'an open question for the owner, not asked yet')]
     static = [Line('known', 'known.limit', '', 'known.limit at a.ts:f, b.ts:g', 'an open question for the owner, not asked yet'),
               Line('known', 'known.other', '', 'known.other at c.ts:h', 'left as it is on purpose; yours to change only if your task is about it'),
-              Line('before', 'pair:X>Y', 'c.ts:h', 'together X at c.ts:h was broken at task start', 'leave it unless your task is about it')]
+              Line('before', 'pair:X>Y', 'c.ts:h', 'together X at c.ts:h was broken at task start', 'there at task start; yours to change if your task is about it')]
     assert merged(own, static, {'known.limit'}) == [static[2], own[0], static[1]]
     assert merged(own, static, set()) == [static[2], own[0], static[0], static[1]]
     # the map checks found the entry's finding gone: their known fixed? is listed (D8) instead of this run's known line
@@ -1694,7 +1695,7 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
     # pytest compares), not the retired fractional grid. The copies already differed at 4 (6 and 7), the input
     # closest to the real lateFee(2, true); the new comments register them, the old code is compared (4.5).
     assert 'before: same LATE_FEE disagreed at task start on days=4, member=true: late-fee.ts:lateFee returns 6, ' \
-           'fee-preview.ts:lateFee returns 7 -> leave it unless your task is about it' in block, block
+           'fee-preview.ts:lateFee returns 7 -> there at task start; yours to change if your task is about it' in block, block
     # the step names where the code disagrees: the preview, not the copy that follows the rule
     rule = ('red: rule FEE_WINDOW: days=5 member=true: rule 7, code 9 at fee-preview.ts:lateFee -> change the code so '
             'fee-preview.ts:lateFee follows rule FEE_WINDOW')
@@ -1859,7 +1860,7 @@ def test_a_disagreeing_same_name_pair_is_compared_again_in_a_run_without_a_ts_ch
     other.write_text(other.read_text() + '// a comment\n')
     code, text = _vitest(root, vitest_home)
     assert code == 0 and 'before: same LIMIT disagreed at task start on x=3: a.ts:over returns false, b.ts:enough returns true ' \
-                         '-> leave it unless your task is about it' in _block(text), text
+                         '-> there at task start; yours to change if your task is about it' in _block(text), text
     other.write_text(other.read_text().replace('// a comment\n', '').replace('x >= 3', 'x > 3'))
     _write(root, {'.flowguard/known.toml': '''
         [known.limit]
@@ -2154,7 +2155,7 @@ def test_typescript_copies_that_take_different_parameters_are_judged_against_the
     # whose static test reports as in one filtered to the copies' test, where it alone said `before` and the full run red
     (root / 'api/src/scope.ts').write_text(textwrap.dedent(PT_SCOPE).lstrip() + '\n// a note\n', encoding='utf-8')
     before = PT_SCOPE_RED.replace('red: same PROJECT_SCOPE: ', 'before: same PROJECT_SCOPE disagreed at task start: ').replace(
-        'check whether these are copies of one decision, then correct the code or the marks', 'leave it unless your task is about it')
+        'check whether these are copies of one decision, then correct the code or the marks', 'there at task start; yours to change if your task is about it')
     for filtered in ((), ('tests/scope.test.ts',)):
         code, text = _vitest(root / 'api', vitest_home, *filtered)
         assert code == 0 and [line for line in _block(text) if line.startswith(('red: ', 'before: '))] == [before], text
@@ -3305,7 +3306,7 @@ def test_an_old_copy_difference_does_not_hide_a_newly_broken_pair(tmp_path, refe
         assert red == ('same LIMIT: on days=4: the reference src/chart.ts:chart and src/report.ts:report return false, '
                        'src/calendar.ts:calendar returns true', 'make src/calendar.ts:calendar agree with the reference'), red
         assert before == ('same LIMIT disagreed at task start on days=3: the reference src/chart.ts:chart and src/calendar.ts:calendar '
-                          'return true, src/report.ts:report returns false', 'leave it unless your task is about it'), before
+                          'return true, src/report.ts:report returns false', 'there at task start; yours to change if your task is about it'), before
     else:
         assert 'on days=4: ' in red[0] and 'src/calendar.ts:calendar returns true' in red[0] and 'reference' not in red[0], red
         assert 'on days=3: ' in before[0] and 'src/report.ts:report returns false' in before[0] and 'reference' not in before[0], before
@@ -3667,7 +3668,7 @@ def test_an_intent_rule_citing_a_rule_has_the_source_gate_of_pytest(vitest_home)
     code, text = _vitest(root, vitest_home)
     shown = _cli_fixture.last(root)
     assert code == 0 and 'red: rule CALC_RULE' not in shown, shown
-    assert 'before: source CALC_RULE at tests/intent/calc.py:2 was broken at task start -> leave it unless your task is about it\n' \
+    assert 'before: source CALC_RULE at tests/intent/calc.py:2 was broken at task start -> there at task start; yours to change if your task is about it\n' \
            f'    {gone}' in shown, shown
 
 

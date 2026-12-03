@@ -10,6 +10,7 @@ Any (PEMELPM-317, PEMELPM-333).
 import subprocess
 import sys
 
+from tests.intent_engine import _cli_fixture
 from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _pytest, _static, _write
 
 DOMAIN = '''
@@ -154,14 +155,15 @@ def test_an_agreement_this_change_adds_over_an_old_writer_says_what_held_at_task
     code, text = _static(root, '--all')
     assert code == 0 and [line for line in _block(text, everything=True) if line.startswith('before: writers')] == [
         'before: writers Project.dirty at domain.py:Project.save already wrote Project.dirty outside this agreement at '
-        'task start; this change added the agreement -> leave it unless your task is about it'], text
+        'task start; this change added the agreement -> call Project.mark_changed or Project.mark_saved instead'], text
+    assert 'agreement: app/domain.py:' in _cli_fixture.last(root)
     # the same writer under an agreement the task start had broke it
     root = _commit(tmp_path / 'committed', {**BASE, 'app/domain.py': saving, 'tests/test_domain.py': TEST})
     _write(root, {'app/domain.py': saving.replace('"untitled"', '"new"')})
     code, text = _static(root, '--all')
     assert code == 0 and [line for line in _block(text, everything=True) if line.startswith('before: writers')] == [
-        'before: writers Project.dirty at domain.py:Project.save was broken at task start -> leave it unless your task '
-        'is about it'], text
+        'before: writers Project.dirty at domain.py:Project.save was broken at task start '
+        '-> call Project.mark_changed or Project.mark_saved instead'], text
 
 
 def test_together_agreements_and_candidates_count_functions_not_class_bodies(tmp_path):
@@ -257,9 +259,9 @@ def test_type_checking_imports_and_any_type_writes_and_reads_as_the_class_they_n
     code, shown = _flowguard(root, 'show', '--last')
     impact = [line for line in shown.splitlines() if line.startswith('impact: ')]
     assert not [line for line in impact if 'Any.' in line or 'object.' in line], impact
-    assert [line for line in impact if line.startswith('impact: checking_typed ')] == [
-        'impact: checking_typed now writes Project.dirty; 5 other writers, 2 readers (untyped reads and writes not counted) -> check '
-        'them for this change only (python -m flowguard show Project.dirty)'], impact
+    assert impact == ['impact: Project.dirty is newly written by runtime_typed, checking_typed, optional_typed, quoted_typed '
+                      '(app/work.py); 6 writers, 2 readers (untyped reads and writes not counted) '
+                      '-> check them for this change only (python -m flowguard show Project.dirty)'], impact
     code, text = _flowguard(root, 'show', 'Any.dirty')
     assert code == 0 and 'writes Any.dirty' not in text, text
 

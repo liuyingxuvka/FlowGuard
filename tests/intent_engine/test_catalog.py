@@ -1538,9 +1538,9 @@ def test_show_of_a_function_or_file_lists_the_last_run_s_lines_placed_there(tmp_
     assert cli.static_check(cfg, everything=True) == 0
     block = capsys.readouterr().out.splitlines()
     leader = ('before (last run): together Project.leaderId at backend/src/services/project.service.ts:create was broken '
-              'at task start -> leave it unless your task is about it')
+              'at task start -> also write ProjectMember in create')
     move = ('before (last run): together PspElement.parentPspId at backend/src/services/psp-element.service.ts:move was '
-            'broken at task start -> leave it unless your task is about it')
+            'broken at task start -> also write PspElement.hierarchyLevel in move')
     assert leader.replace(' (last run)', '').replace('backend/src/services/', '') in block, block
     # After the agreements, one line each with its kind: the node, the object.method, the bare name and the file.
     lines = shown(node)
@@ -1573,7 +1573,7 @@ def test_a_site_query_whose_symbol_names_no_function_there_lists_only_what_is_at
     assert cli.static_check(cfg, everything=True) == 0
     capsys.readouterr()
     leader = ('before (last run): together Project.leaderId at backend/src/services/project.service.ts:create was broken '
-              'at task start -> leave it unless your task is about it')
+              'at task start -> also write ProjectMember in create')
     for query in ('backend/src/services/absence.service.ts:create', 'backend/prisma/schema.prisma:create'):
         lines = shown(query)
         assert lines[:2] == [f'show {query}', notice], lines

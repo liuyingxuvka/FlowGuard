@@ -303,20 +303,19 @@ def _site_of(graph, node):
 
 def _linked(graph, touched):
     """{function of another file: (how, edited function, its file)} for the functions this change edits (`touched`): the
-    functions of other files that call one ('calls') and those one calls ('is called by'), by the calls the map
+    functions of other files that call one ('calls'), by the calls the map
     resolved (`MapHandle.resolved_calls`: a call matched by its name alone connects nothing), first edited function
     by id."""
     if not touched:
         return {}
-    down, up = graph.resolved_calls()
+    _, callers = graph.resolved_calls()
     linked = {}
     for node in sorted(touched):
         home = _file_of(graph, node)
-        for others, how in ((up.get(node, ()), 'calls'), (down.get(node, ()), 'is called by')):
-            for other in sorted(others):
-                path = _file_of(graph, other)
-                if other not in touched and path not in ('', home):
-                    linked.setdefault(other, (how, node, path))
+        for other in sorted(callers.get(node, ())):
+            path = _file_of(graph, other)
+            if other not in touched and path not in ('', home):
+                linked.setdefault(other, ('calls', node, path))
     return linked
 
 

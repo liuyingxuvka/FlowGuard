@@ -1292,18 +1292,16 @@ def declarations_differ(change):
     finding only where this change edits the statements of the field's table (`health.sql_touched`, gate-7)."""
     found = Findings()
     found.ran.add('declarations')
-    named = [(name, items, ' -> keep one definition and reference it elsewhere; use different names if intentionally different') for name, items in _declarations(change.graph).items()]
-    fields = [(name, items, ' -> add missing values; mark an unused description or remove it') for name, items in change.graph.field_declarations().items()]
-    field_names = {name for name, _, _ in fields}
-    for name, items, step in sorted(named + fields):
+    named, fields = _declarations(change.graph), change.graph.field_declarations()
+    for name, items in sorted([*named.items(), *fields.items()]):
         if len(items) < 2 or len({values for _, _, values in items}) < 2:
             continue
-        found.issues.append(_declarations_issue(change, name, items, step.removeprefix(' -> '), field=name in field_names))
+        found.issues.append(_declarations_issue(change, name, items, field=name in fields))
     return found
 
 
-def _declarations_issue(change, name, items, step, *, field=False):
-    from .health import Issue, LINES_ONLY
+def _declarations_issue(change, name, items, *, field=False):
+    from .health import Issue, LINES_ONLY, _leave
     ordered = sorted(items)
     def declared(values):
         return ' | '.join(map(repr, sorted(values, key=repr)))
@@ -1318,9 +1316,11 @@ def _declarations_issue(change, name, items, step, *, field=False):
         model = name.partition('.')[0]
         tables = {table for table, models in change.graph._models().by_table.items() if model in models}
         files = sql_touched(change, files, tables | {model.casefold()})
-    return Issue(f'declarations:{name}', LINES_ONLY, f'declarations {name}', f'declarations differ: {name}: {first}:{line} {what}',
-                 step, frozenset(), files, family='declarations', subject=f'declarations {name}',
-                 parts=(('', f'{first}:{line}', what, step),), fresh=frozenset({''}) if fresh else frozenset())
+    finding = f'declarations:{name}'
+    own_step = f'these declarations differ in their values; whether they must differ is the owner\'s decision; {_leave(finding)}'
+    return Issue(finding, LINES_ONLY, f'declarations {name}', f'declarations differ: {name}: {first}:{line} {what}',
+                 own_step, frozenset(), files, family='declarations', subject=f'declarations {name}',
+                 parts=(('', f'{first}:{line}', what, own_step),), fresh=frozenset({''}) if fresh else frozenset())
 
 
 def _declared(change, name, file, *, field, then):
@@ -1694,16 +1694,18 @@ UNSEEN = {'condition': 'where FlowGuard did not see {} run every time', 'callbac
 
 
 def field_impact(change, index):
-    """One `impact` line (4.6) per function this change edits or adds whose set of written fields (`Model.field`
+    """An `impact` line (4.6) when this change edits or adds a function whose set of written fields (`Model.field`
     or `table.column`, bookkeeping columns aside) differs from the baseline code's: the fields it now writes and no
-    longer writes, how many other production functions write the first of them (seed, backfill and migration
+    longer writes, how many other production functions write each of them (seed, backfill and migration
     scripts aside) and whether several files write it without a writers agreement (an open `writers:` problem), and
     how many functions read its model (`MapHandle.queries`, and `MapHandle.sql_reads` of its table; model-level, tests
     included) or, for a field of a Python class, read that field (`MapHandle.field_reads`: through self, an annotated
     name or a declared field type, tests included; the line says `(untyped reads not counted)`, for a read through a
     name nothing types is not one; 5.0.1 said `0 readers of Settings` for every Python class). Counts and one name
     only; the first ten of each in the detail, and a last detail line counts the readers past them;
-    `show NAME` lists them. A test's, a seed script's or a module's own code is no function this reports.
+    `show NAME` lists them. Several new writers of an existing field share its line; a new Python class's field writes
+    have one count in the block and the individual facts in `show --last`. A test's, a seed script's or a module's own
+    code is no function this reports.
 
     A field it no longer writes is said as what the code shows of it (PTWF-FIa, PTWF-V125, PEMEL17-18, PTWF-4255):
     while the function still writes that model with data whose fields are not visible (`health.unseen_write`), `update
@@ -1788,10 +1790,107 @@ def field_impact(change, index):
             nodes[ident] = tuple(row) if row else (ident.partition(':')[2] or ident, '', 0)
         return nodes[ident]
 
-    open_writers, readers_of = None, {}
+    open_writers, readers_of, writers_of = None, {}, {}
     unnamed_fields = None
+
+    def counts_for(field, row, own, *, grouped=False):
+        """The field's standalone counts and fuller detail. `own` are the writers the line already names."""
+        nonlocal open_writers, unnamed_fields
+        if field not in writers_of:
+            writers_of[field] = {writer for writer, items in now.items() if field in items}
+        others = sorted(writers_of[field] - own)
+        model = field.rpartition('.')[0]
+        if row.get('language', 'python') == 'python' and row['how'] == 'attribute':
+            # A Python class's field: the functions that read it as `MapHandle.field_reads` types a read (through
+            # self, an annotated name or a declared field type), which a read through an untyped name is not.
+            if field not in readers_of:
+                readers_of[field] = sorted({row_function(read) for read in graph.field_reads(field)})
+            readers, read = readers_of[field], field
+            if unnamed_fields is None:
+                unnamed_fields = {item['field'] for item in graph.writes(by_name=True)
+                                  if item['language'] == 'python' and item['how'] == 'name'}
+            counted = f', {_counted(len(readers), "reader")}'
+            if row['field'] in unnamed_fields:
+                counted += ' (untyped reads and writes not counted)'
+            elif not grouped:
+                counted += ' (untyped reads not counted)'
+        else:
+            table = row.get('table') or model         # SQL that reads the table (FROM, JOIN) reads the model too
+            if (model, table) not in readers_of:
+                readers_of[model, table] = sorted({row_function(query) for query in [*graph.queries(model), *graph.sql_reads(table)]})
+            readers, read = readers_of[model, table], model
+            counted = f', {_counted(len(readers), "reader")} of {model}'
+        if open_writers is None:
+            open_writers = {issue.name for issue in writers(change, index).issues}
+        counted = _counted(len(writers_of[field]), 'writer') + counted if grouped else _counted(len(others), 'other writer') + counted
+        if f'writers:{field}' in open_writers:
+            writer_count, separator, reader_count = counted.partition(', ')
+            counted = writer_count + ' (no writers agreement)' + separator + reader_count
+        detail = [f'other writer of {field}: {other}' for other in others[:10]]
+        detail += [f'reader of {read}: {reader}' for reader in readers[:10]]
+        if len(readers) > 10:
+            detail.append(f'{_counted(len(readers) - 10, "more reader")} of {read}: '
+                          f'python -m flowguard show {field} --full lists them')
+        return counted, detail
+
+    previous_paths = {new: old for old, new in change.renamed().items()}
+    old_classes, by_field, new_classes, grouped_fields = {}, {}, {}, {}
+    for function, (added, _) in changes.items():
+        if function in absorbed or not added:
+            continue
+        name, file, _ = node(function)
+        owner = name.rpartition('.')[0]
+        module = function.partition(':')[0]
+        for field in added:
+            row = now[function][field]
+            class_field = (owner and row.get('language', 'python') == 'python' and row['how'] == 'attribute'
+                           and field.rpartition('.')[0] == owner.rpartition('.')[2])
+            if class_field and module:
+                if file not in old_classes:
+                    previous = previous_paths.get(file, file)
+                    old_classes[file] = {item['qual'] for item in change.old_part(previous, 'nodes') or ()
+                                         if item['kind'] == 'class'}
+                if owner not in old_classes[file]:
+                    new_classes.setdefault((file, owner), []).append((function, field))
+                    grouped_fields.setdefault(function, set()).add(field)
+                    continue
+            by_field.setdefault(field, []).append(function)
+
+    def location(function):
+        name, file, line = node(function)
+        return f'{file}:{line} {name}' if file and line else function
+
+    for (file, owner), members in new_classes.items():
+        fields = {field for _, field in members}
+        places = tuple(dict.fromkeys(location(function) for function, _ in members))
+        detail = []
+        for function, field in sorted(members, key=lambda member: (node(member[0])[2], member[1])):
+            counted, facts = counts_for(field, now[function][field], {function})
+            detail += [f'{node(function)[0]} now writes {field} at {location(function)}; {counted}', *facts]
+        found.lines.append(Line('impact', f'impact:class:{file}:{owner}', members[0][0],
+                                f'{owner} is new and writes {_counted(len(fields), "field")} ({file})', places=places,
+                                detail=tuple(detail)))
+    for field, functions in by_field.items():
+        if len(functions) < 2:
+            continue
+        functions.sort(key=lambda function: (node(function)[1], node(function)[2], function))
+        files = tuple(dict.fromkeys(node(function)[1] for function in functions if node(function)[1]))
+        if len(files) == 1:
+            authors = ', '.join(node(function)[0].rpartition('.')[2] for function in functions) + f' ({files[0]})'
+        else:
+            authors = ', '.join(position_spelling(graph, function) for function in functions)
+        counted, detail = counts_for(field, now[functions[0]][field], set(functions), grouped=True)
+        detail = [*(f'new writer of {field}: {location(function)}' for function in functions), *detail]
+        found.lines.append(Line('impact', f'impact:field:{field}', functions[0],
+                                f'{field} is newly written by {authors}; {counted}',
+                                f'check them for this change only (python -m flowguard show {field})',
+                                tuple(location(function) for function in functions), tuple(detail)))
+        for function in functions:
+            grouped_fields.setdefault(function, set()).add(field)
+
     for function, (added, removed) in changes.items():
-        if function in absorbed:
+        added = [field for field in added if field not in grouped_fields.get(function, ())]
+        if function in absorbed or not (added or removed):
             continue
         moved = moves.get(function, [])
         taken = {key for _, keys in moved for key in keys}
@@ -1803,32 +1902,10 @@ def field_impact(change, index):
                 hidden.setdefault(holder, []).append(key)
             else:
                 gone.append(key)
-        shown = (added or [key for _, keys in moved for key in keys] or [key for keys in hidden.values() for key in keys]
-                 or gone)[0]
-        # a field it no longer writes: the baseline's row
-        row = now[function][shown] if shown in now.get(function, {}) else then[function][shown]
-        model = shown.rpartition('.')[0]
-        mover = next((callee for callee, keys in moved if shown in keys), None)
-        others = sorted({other for other, items in now.items() if other not in (function, mover) and shown in items})
-        if row.get('language', 'python') == 'python' and row['how'] == 'attribute':
-            # A Python class's field: the functions that read it as `MapHandle.field_reads` types a read (through
-            # self, an annotated name or a declared field type), which a read through an untyped name is not.
-            if shown not in readers_of:
-                readers_of[shown] = sorted({row_function(read) for read in graph.field_reads(shown)})
-            readers, read = readers_of[shown], shown
-            if unnamed_fields is None:
-                unnamed_fields = {item['field'] for item in graph.writes(by_name=True)
-                                  if item['language'] == 'python' and item['how'] == 'name'}
-            trust = 'untyped reads and writes not counted' if row['field'] in unnamed_fields else 'untyped reads not counted'
-            counted = f', {_counted(len(readers), "reader")} ({trust})'
-        else:
-            table = row.get('table') or model         # SQL that reads the table (FROM, JOIN) reads the model too
-            if (model, table) not in readers_of:
-                readers_of[model, table] = sorted({row_function(query) for query in [*graph.queries(model), *graph.sql_reads(table)]})
-            readers, read = readers_of[model, table], model
-            counted = f', {_counted(len(readers), "reader")} of {model}'
-        if open_writers is None:
-            open_writers = {issue.name for issue in writers(change, index).issues}
+        fields = [*added, *(key for _, keys in moved for key in keys),
+                  *(key for keys in hidden.values() for key in keys), *gone]
+        shown = fields[0]
+        row = now.get(function, {}).get(shown) or then[function][shown]
         qual = function.partition(':')[2] or function
         here = f'{row["file"]}:{qual}'
         said, places, detail = [], [here], []
@@ -1898,18 +1975,18 @@ def field_impact(change, index):
             at = f'{deleted[function][gone_from]["file"]}:{deleted[function][gone_from]["line"]}'
             said.append(f'now deletes {gone_from} ({at})')
             places.append(at)
-        counts = _counted(len(others), "other writer") + (' (no writers agreement)' if f'writers:{shown}' in open_writers else '') + counted
         text = '; '.join(said)
-        if compact_move:
-            detail.append(counts)
-        else:
-            text += '; ' + counts
-        detail = tuple(detail) + tuple(f'other writer of {shown}: {other}' for other in others[:10]) \
-            + tuple(f'reader of {read}: {reader}' for reader in readers[:10]) \
-            + ((f'{_counted(len(readers) - 10, "more reader")} of {read}: python -m flowguard show {shown} --full lists '
-                'them',) if len(readers) > 10 else ())
+        for field in fields:
+            mover = next((callee for callee, keys in moved if field in keys), None)
+            counted, facts = counts_for(field, now.get(function, {}).get(field) or then[function][field], {function, mover})
+            label = f'{field}: ' if len(fields) > 1 else ''
+            if not compact_move:
+                text += '; ' + label + counted
+            if compact_move or label:
+                detail.append(label + counted)
+            detail += facts
         step = '' if compact_move else f'check them for this change only (python -m flowguard show {shown})'
-        found.lines.append(Line('impact', f'impact:{function}', function, text, step, tuple(places), detail))
+        found.lines.append(Line('impact', f'impact:{function}', function, text, step, tuple(places), tuple(detail)))
     return found
 
 

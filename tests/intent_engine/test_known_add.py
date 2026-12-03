@@ -188,8 +188,8 @@ def test_a_sql_file_kept_in_the_repository_describes_the_tables_it_creates_and_a
     is recorded by naming a table of one of its files: its finding's place is the folder, which is no site, and 5.0.1's
     refusal named only a function, constant or Model.field as the site to give."""
     _commit(tmp_path, CENTRAL)
-    old = ('before: columns migrations/ against prisma/schema.prisma at migrations/ was broken at task start -> leave it '
-           'unless your task is about it')
+    old = ('before: columns migrations/ against prisma/schema.prisma at migrations/ was broken at task start '
+           '-> add the missing columns and tables; if this description is obsolete, mark it unused or remove it (migrations/)')
     code, text = _static(tmp_path, '--all')
     assert code == 0 and _block(text, everything=True) == [old], text
     _write(tmp_path, {'db/central/install.sql': '''

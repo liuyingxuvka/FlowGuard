@@ -2505,9 +2505,12 @@ def _internal_error(session, state, error):
     from .cache import save_last, task_writer
     from ..structure.store import MapCacheError
     line = internal_error_line(error)
-    if session.exitstatus == pytest.ExitCode.OK:
+    flowguard_red = session.exitstatus == pytest.ExitCode.OK
+    if flowguard_red:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     state.pytest_outcome = session_outcome(session, state)
+    if flowguard_red:
+        state.pytest_outcome['flowguard_red'] = True
     observed = state.observations
     if observed is not None:
         observed.lines = [*observed.lines, line]
@@ -2601,11 +2604,15 @@ def _verify(session, exitstatus):
         _completion_policy(session, state, declared)
         if not no_test:
             state.rule_contracts()
+    flowguard_red = False
     if state.observations is not None and state.observations.report() and not no_test:
+        flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     state.session_red[:0] = state.session_errors
     exitstatus = session.exitstatus
     state.pytest_outcome = session_outcome(session, state)
+    if flowguard_red:
+        state.pytest_outcome['flowguard_red'] = True
     early = ended_early(session, state, ended, unrun) if not no_test else ''
     from . import cache
     from ..structure.store import MapCacheError

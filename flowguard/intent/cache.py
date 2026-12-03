@@ -755,6 +755,30 @@ def read_runs(cfg):
     return sorted(runs, key=recency, reverse=True)
 
 
+def saved_line_locations(cfg, runs):
+    """The last mapped definition of the functions whose saved lines supplied no positions."""
+    from ..structure.store import MapCacheError
+    functions = {line['function'] for run in runs for line in run.get('lines', ())
+                 if line['function'] and not line['places']}
+    if not functions:
+        return {}
+    path = cfg.cache / 'map.sqlite'
+    locations = {}
+    try:
+        if not path.is_file():
+            return locations
+        with _read_only(path) as con:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='node'").fetchone():
+                return locations
+            for function in sorted(functions):
+                row = con.execute('SELECT file, line, qual FROM node WHERE id = ?', (function,)).fetchone()
+                if row and row[0] and row[1]:
+                    locations[function] = f'{row[0]}:{row[1]} {row[2]}'
+    except (sqlite3.DatabaseError, OSError) as error:
+        raise MapCacheError(path, 'saved report locations could not be read', error) from error
+    return locations
+
+
 def read_last(cfg, scope=REPO):
     """The last run of one slot (`read_runs`), None when that slot holds none."""
     return next((run for run in read_runs(cfg) if run['scope'] == scope), None)

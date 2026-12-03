@@ -663,7 +663,7 @@ def test_same_name_copy_union_finds_a_baseline_disagreement_and_reports_it_as_be
     assert result.returncode == 0 and '1 passed' in result.stdout, text
     assert [line for line in text.splitlines() if line.startswith(('red: ', 'before: '))] == [
         'before: same STANDING disagreed at task start on days=91: policy.py:owner returns False, policy.py:peer returns True '
-        '-> leave it unless your task is about it'], text
+        '-> there at task start; yours to change if your task is about it'], text
 
 
 def test_fixture_constant_override_never_enters_the_sealed_comparison(tmp_path):

@@ -258,6 +258,7 @@ def test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_s
                          "(flowguard/intent/plugin.py:" + lines[1].rpartition('plugin.py:')[2]], lines
     assert lines[1].endswith(' _verify)') and lines[0].split(': ', 1)[1].startswith('1 red;'), lines
     shown = last(root)
-    assert f'pytest: exit 1, {1 if failing else 0} failed' in shown and lines[1] in shown, shown
+    outcome = 'pytest: exit 1, 1 failed' if failing else 'pytest: exit 1 (FlowGuard red; 0 tests failed)'
+    assert outcome in shown.splitlines() and lines[1] in shown, shown
     assert '    Traceback (most recent call last):' in shown and "    KeyError: 'src/app/comparison_commands.py'" in shown, shown
     assert 'in broken' in shown, shown

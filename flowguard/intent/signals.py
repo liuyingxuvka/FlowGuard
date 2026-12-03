@@ -71,7 +71,7 @@ FAMILIES = {
     'declarations': (False, 'impact', True),
     'writers': (False, None, True),     # fields several files write without an agreement: shown in impact lines
 }
-BEFORE_STEP = 'leave it unless your task is about it'
+BEFORE_STEP = 'there at task start; yours to change if your task is about it'
 # What a before line says of an old member, unless its finding says it (`Issue.broken`); else 'was broken at task start'.
 # A structural resemblance breaks nothing. A before line of these families whose text names its places reads on after a
 # colon (`rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: ...`).
@@ -86,7 +86,7 @@ COPIES = 'copies'
 # The families whose impact line states its finding's own step in place of IMPACT_STEP: a new writer has nothing to
 # fix, only a design matter; copies say how they resemble and who decides (COPIES); a table no code FlowGuard reads
 # creates rows of may be filled elsewhere, and `fix it` would ask for a creation path no one asked for (PTWF-V116a).
-OWN_STEP = ('writers', COPIES, 'uncreated')
+OWN_STEP = ('writers', COPIES, 'uncreated', 'declarations', 'ondelete')
 # The steps of known lines say what is known and who decides (R101): FlowGuard orders no question to the owner; the
 # agent decides when to raise one.
 KNOWN_STEPS = {'leave': 'left as it is on purpose; yours to change only if your task is about it',
@@ -110,6 +110,15 @@ def ignore_covers(issue, entries):
     brief leaves it out of its count of open structure problems (`health.assess`)."""
     acts = [entry.act for entry in entries if entry.finding == issue.name]
     return FAMILIES[issue.family][2] and bool(acts) and all(act == 'ignore' for act in acts)
+
+
+class Ignored(int):
+    """The member count and distinct catalog entries covering those members."""
+
+    def __new__(cls, members, entries=()):
+        count = super().__new__(cls, members)
+        count.entries = frozenset(entries)
+        return count
 
 
 def _known_step(entry):
@@ -200,7 +209,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     for entry in entries:
         if entry.act not in ACTS:
             raise ValueError(f'known.{entry.id}: act is one of {", ".join(ACTS)}, not {entry.act!r}')
-    lines, ignored, said, names = [], set(), set(), set()      # said: entries that already have a line
+    lines, ignored, ignored_entries, said, names = [], set(), set(), set(), set()
     for issue in issues:
         if issue.family not in FAMILIES:
             raise ValueError(f'{issue.name}: family {issue.family!r} is not a key of signals.FAMILIES')
@@ -213,19 +222,21 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
         naming = [entry for entry in entries if entry.finding == issue.name]
         speaking = [entry for entry in naming if entry.act != 'ignore']
         ignoring = ignore_covers(issue, entries)
+        if ignoring:
+            ignored_entries.update(entry.id for entry in naming)
         names.add(issue.name)
         verb = issue.broken or BROKEN.get(issue.family, 'was broken at task start')
         copies = issue.family == COPIES
         members = tuple(dict.fromkeys(part[1] for part in issue.parts if part[1] and isinstance(part[1], str))) if copies else ()
         # one impact line for a finding this change added every member of, when it gives the text naming them all
         joint = bool(issue.joint) and issue.fresh == {part[0] for part in issue.parts}
+        before = []
         for function, place, what, step in issue.parts:
             # A tuple of places is named by `what` itself, which reads on after the subject (and after the verb of a
             # before line: `same N disagreed at task start on year=2025: ...`).
             many = isinstance(place, tuple)
             places = tuple(place) if many else (place,) if place else ()
             text = f'{issue.subject}: {place} {what}' if place and not many else f'{issue.subject}: {what}'
-            where = ', '.join(places)
             held = places + tuple(other for other in members if other not in places)   # a line's places
             if function in issue.fresh and red:
                 lines.append(Line('red', issue.name, function, text, step, places,
@@ -253,18 +264,42 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
                                           + (f' at {", ".join(named)}{counted}' if named else '') + _asked(entry),
                                           _known_step(entry), named, _known_detail(entry, present=True)))
                         said.add(entry.id)
-                if not speaking and issue.held:     # a fact that held, not an agreement that was broken
-                    lines.append(Line('before', issue.name, function,
-                                      f'{issue.held}: {what}; so at task start' if many else
-                                      f'{issue.held}, {place} among them; so at task start' if place else
-                                      f'{issue.held}; so at task start', BEFORE_STEP, places, issue.detail))
+                if not speaking and (issue.held or copies):
+                    before.append((function, places, what, step))
                 elif not speaking:
                     # `same N disagreed at task start on x=3: ...`; a copies line of no input reads on after a colon
                     colon = ': ' if issue.family in BROKEN and not what.startswith('on ') else ' '
+                    detail = issue.detail + ((what,) if what and not many else ())
+                    if function and function in touched_functions:
+                        detail += (f'this change edits {function.partition(":")[2] or function}',)
                     lines.append(Line('before', issue.name, function,
                                       f'{issue.subject} {verb}{colon}{what}' if many else
                                       f'{issue.subject} at {place} {verb}' if place else f'{issue.subject} {verb}',
-                                      BEFORE_STEP, held, issue.detail + ((step,) if copies else ())))
+                                      step if everything else BEFORE_STEP, held, detail))
+        if before:
+            function, places, what, step = before[0]
+            detail = list(issue.detail)
+            for member, sites, fact, own_step in before:
+                if fact:
+                    detail.append(f'{", ".join(sites)}: {fact}' if sites else fact)
+                if member and member in touched_functions:
+                    detail.append(f'this change edits {member.partition(":")[2] or member}')
+                if own_step and not everything:
+                    detail.append(own_step)
+            if issue.held:
+                places = tuple(dict.fromkeys(site for _, sites, _, _ in before for site in sites))
+                files_at_places = set(map(_path_of, places))
+                files = ', '.join(issue.held_files or dict.fromkeys(map(_path_of, places)))
+                places += tuple(file for file in issue.held_files if file not in files_at_places)
+                text = issue.held + (f' ({files})' if files else '') + '; so at task start'
+            else:
+                partner = next((other for other in members if other not in places), '')
+                place = places[0] if len(places) == 1 else ''
+                text = (f'{issue.subject} at {place} differed from {partner} at task start' if place and partner else
+                        f'{issue.subject} at {place} {verb}' if place else f'{issue.subject} {verb}: {what}')
+                places += tuple(other for other in members if other not in places)
+            lines.append(Line('before', issue.name, function, text, step if everything else BEFORE_STEP, places,
+                              tuple(dict.fromkeys(detail))))
     for entry in entries:
         if entry.id in said:
             continue
@@ -297,7 +332,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     unique = {}
     for line in lines:
         unique.setdefault((line.kind, line.name, line.function), line)
-    return sorted(unique.values(), key=lambda line: KINDS.index(line.kind)), len(ignored)
+    return sorted(unique.values(), key=lambda line: KINDS.index(line.kind)), Ignored(len(ignored), ignored_entries)
 
 
 # ---- the end-of-run block (4.3) -------------------------------------------------------------------
@@ -550,7 +585,7 @@ def _short_paths(paths, files=()):
     return shown
 
 
-_WRITTEN = re.compile(r'(?:#|//) flowguard: ')       # where a step's comment to write begins
+_WRITTEN = re.compile(r'(?:#|//) flowguard: |python -m flowguard known add ')
 
 
 def _said(line, names, *, cap=True):
@@ -568,7 +603,7 @@ def _said(line, names, *, cap=True):
     if cap and len(stepped) > PLACES - len(shown):
         room = PLACES - len(shown)
         step = _cut(step, stepped[room:], _more_places(len(stepped) - room))
-    # a comment the step tells the user to write keeps its paths whole: a shortened one would name no file
+    # A copied comment or known command needs its canonical paths and finding names.
     written = step[found.start():] if (found := _WRITTEN.search(step)) else ''
     said = _shorten(f'{line.kind}: {text}' + (f' -> {step[:len(step) - len(written)]}' if step else ''),
                     line.places, names) + written
@@ -628,9 +663,13 @@ def _cap(said, paths=(), places=()):
         return _width(text, (*places, *paths))
     if width(said) <= WIDTH:
         return said
-    if said.startswith('impact: ') and any(kind in ('moved', 'via') for kind, _, _ in
-                                           _clauses(said.rpartition(' -> ')[0][len('impact: '):])):
-        return _cap_moved(said, width)
+    if said.startswith('impact: '):
+        body = said.partition(' -> ')[0].removeprefix('impact: ')
+        clauses = _clauses(body)
+        if any(kind in ('moved', 'via') for kind, _, _ in clauses):
+            return _cap_moved(said, width)
+        if any(kind in ('change', 'new-writers') for kind, _, _ in clauses):
+            return _cap_writes(said, clauses, width)
     if (signatures := _signatures(said, places)) is not None:
         return _cap_parameters(signatures, width)
     head, _, body = said.partition(': ')
@@ -669,6 +708,50 @@ def _cap(said, paths=(), places=()):
     return head + ''.join(piece for piece, _ in pieces) + arrow + step
 
 
+def _cap_writes(said, clauses, width):
+    """Keep whole field names as the show link, counts and finally long field lists give way."""
+    _, arrow, step = said.partition(' -> ')
+    link = re.search(r' \(python -m flowguard show ([^()]+)\)$', step)
+    if link:
+        step = step[:link.start()]
+    counts = re.compile(r'(?:\S+: )?\d+ (?:other )?writers?\b')
+    words = [text for _, _, text in clauses]
+    counted = [index for index, text in enumerate(words) if counts.match(text)]
+    for index in counted:
+        words[index] = re.sub(r' \((?:no writers agreement|untyped reads not counted)\)', '', words[index])
+
+    def line():
+        return 'impact: ' + '; '.join(word for word in words if word) + (arrow + step if step else '')
+
+    if len(counted) > 1 and width(line()) > WIDTH:
+        fields = [re.match(r'(\S+): (\d+) other writers?, (\d+) readers?\b', words[index]) for index in counted]
+        if all(fields):
+            names = [field[1].rpartition('.')[2] for field in fields]
+            if len(set(names)) != len(names):
+                names = [field[1] for field in fields]
+            compact = 'other writers/readers: ' + ', '.join(f'{name} {field[2]}/{field[3]}'
+                                                            for name, field in zip(names, fields))
+            for index in counted:
+                words[index] = ''
+            words[counted[0]] = compact
+            if width(line()) > WIDTH:
+                step = ''
+
+    for index in reversed(counted):
+        if width(line()) <= WIDTH:
+            break
+        words[index] = ''
+    for index, (kind, parts, text) in sorted(enumerate(clauses), key=lambda item: -len(item[1][2])):
+        if width(line()) <= WIDTH:
+            break
+        if kind == 'change':
+            head, model, fields, tail = parts
+            names = fields.split(', ')
+            shown = link[1] if link and link[1] in names else names[0]
+            words[index] = min(text, head + _fields_counted(fields, shown, model) + tail, key=len)
+    return line()
+
+
 def _give(pieces, rank, least, excess):
     """The longest stretches of `rank` among `pieces` ([text, rank]) give way in their middle together, to one length,
     until `excess` characters are gone or each keeps `least`."""
@@ -702,7 +785,7 @@ def _cap_moved(said, width):
     Planning Tool's and PEMEL's names the kept clauses and the step alone pass it), counting names would buy nothing:
     the line keeps every field name and the callers counts and drops only the writer and reader counts, as `_cap`
     keeps a line's words. `show --last` keeps the whole line."""
-    body, arrow, step = said.rpartition(' -> ')
+    body, arrow, step = said.partition(' -> ')
     named = re.search(r'python -m flowguard show (\S+?)\)?\Z', step)
     shown = named[1] if named else None
     clauses = [[kind, parts, text] for kind, parts, text in _clauses(body[len('impact: '):])]
@@ -754,8 +837,9 @@ _CLAUSES = (('moved', re.compile(r"((?:\S+'s|its) writes of )()(.+?)( moved to \
             ('via', re.compile(r'(\S+ \(.*?\), which it calls (?:where FlowGuard did not see the call run every time|in a '
                                r'callback), writes )()(.+)()\Z')),
             ('callers', re.compile(r'(other callers of \S+: )(.+?)(?: and (\d+) more)?\Z')),
-            ('counts', re.compile(r'\d+ other writers?\b.*\Z')),
+            ('counts', re.compile(r'(?:\S+: )?\d+ other writers?\b.*\Z')),
             ('hidden', re.compile(r'((?:\S+ )?writes (\S+)\.\? where it wrote )([^()]+?)( \(fields not visible\b.*\))\Z')),
+            ('new-writers', re.compile(r'\S+ is newly written by .+\Z')),
             ('change', re.compile(r'((?:\S+ )?(?:now|no longer) writes )()(.+)()\Z')))
 
 
@@ -985,6 +1069,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
         payload['timing'] = timing
     if function_tests:
         payload['function_tests'] = function_tests
+    if entries := getattr(ignored, 'entries', ()):
+        payload['ignored_entries'] = sorted(entries)
     return payload
 
 

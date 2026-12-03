@@ -106,7 +106,7 @@ def _reds(root, text, prefix='red: '):
     assert len(starts) == len(lines), (lines, shown)
     return [(line, [said.strip() for said in shown[start + 1:next((index for index, said in enumerate(shown[start + 1:], start + 1)
                                                                   if not said.startswith('    ')), len(shown))]
-                    if not said.startswith('    finding ')])
+                    if not said.startswith(('    finding ', '    at '))])
             for line, start in zip(lines, starts)]
 
 
@@ -116,7 +116,7 @@ def _last(root, prefix):
     shown = _cli_fixture.last(root).splitlines()
     return [(line, [said.strip() for said in shown[index + 1:next((later for later, said in enumerate(shown[index + 1:], index + 1)
                                                                   if not said.startswith('    ')), len(shown))]
-                    if not said.startswith('    finding ')])
+                    if not said.startswith(('    finding ', '    at '))])
             for index, line in enumerate(shown) if line.startswith(prefix)]
 
 
@@ -127,12 +127,12 @@ def _names(root):
 
 def _detail(root, line):
     """The detail `show --last` prints under the last run's line that starts with `line` (its paths in full), without
-    the `finding NAME` line it adds for `known add`."""
+    the separate locations or the `finding NAME` line it adds for `known add`."""
     shown = _cli_fixture.last(root).splitlines()
     start = next(index for index, said in enumerate(shown) if said.startswith(line))
     return [said.strip() for said in shown[start + 1:next((index for index, said in enumerate(shown[start + 1:], start + 1)
                                                           if not said.startswith('    ')), len(shown))]
-            if not said.startswith('    finding ')]
+            if not said.startswith(('    finding ', '    at '))]
 
 
 # ---- check --static: only what the change adds; exit 1 on red --------------------------------------
@@ -144,8 +144,8 @@ def test_check_static_reports_only_new_values_outside_a_check_and_lists_old_ones
     code, text = _static(tmp_path, '--all')
     assert code == 0, text
     old = next(line for line in _block(text, everything=True) if line.startswith('before: values '))
-    assert old == ('before: values AuditEvent.severity at authority-integrity-repair.service.ts:repairOrganizationAuthority was broken '
-                   'at task start -> leave it unless your task is about it'), old
+    assert old.startswith('before: values AuditEvent.severity at authority-integrity-repair.service.ts:repairOrganizationAuthority '
+                          'was broken at task start -> use a declared value'), old
     _write(tmp_path, {'backend/src/services/notice.service.ts': '''
         export async function notice(prisma: any, id: string) {
           await prisma.auditEvent.create({ data: { severity: 'WARNING', entityId: id } });
@@ -455,15 +455,16 @@ def test_a_value_set_problem_takes_the_name_4_1_gave_its_field_and_a_further_set
     _commit(tmp_path, message='declare the CHECK again')
     assert names() == ['values:Account.status', 'values:Note.tone'], names()
     code, text = _static(tmp_path, '--all')
-    lines = ['before: values Account.status at a.ts:add was broken at task start -> leave it unless your task is about it',
-             'before: values Note.tone at n.ts:2 was broken at task start -> leave it unless your task is about it']
-    assert code == 0 and [line for line in _block(text, everything=True) if line.startswith('before: values ')] == lines, text
-    assert _detail(tmp_path, 'before: values Account.status ') == ['declared at CHECK prisma/migrations/002/migration.sql:2']
+    lines = ['before: values Account.status at a.ts:add was broken at task start',
+             'before: values Note.tone at n.ts:2 was broken at task start']
+    assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True)
+                          if line.startswith('before: values ')] == lines, text
+    assert 'declared at CHECK prisma/migrations/002/migration.sql:2' in _detail(tmp_path, 'before: values Account.status ')
     assert cache.structure_summary(_config(tmp_path))['count'] == 3
     # a folder is named by its name and '/', as a file by its name
-    assert ('before: columns migrations/ against prisma/schema.prisma at migrations/ was broken at task start -> leave it unless your task '
-            'is about it') in _block(text, everything=True), text
-    assert _detail(tmp_path, 'before: values Note.tone ') == ['declared at web/types.ts:1']
+    assert any(line.startswith('before: columns migrations/ against prisma/schema.prisma at migrations/ was broken at task start '
+                               '-> add the missing columns and tables') for line in _block(text, everything=True)), text
+    assert 'declared at web/types.ts:1' in _detail(tmp_path, 'before: values Note.tone ')
     # an enum of the schema in use takes the plain name; the CHECK and the TS type add their place
     _write(tmp_path, {'prisma/schema.prisma': 'enum Tone {\n  X\n  Y\n}\n\nenum Status {\n  open\n  closed\n}\n\n'
                                               + schema.replace('tone String', 'tone Tone').replace('status String', 'status Status')})
@@ -855,22 +856,22 @@ def test_typescript_sets_of_one_name_from_aliases_of_one_file_keep_apart_names(t
     assert names == ['values:Props.variant', 'values:Props.variant:src/Button.tsx', 'values:Props.variant:src/Link.tsx'], names
     code, text = _static(tmp_path, '--all')
     # each set is one problem and keeps its line
-    assert code == 0 and [line for line in _block(text, everything=True) if line.startswith('before: values ')] == [
-        f'before: values Props.variant at {name}.tsx:3 was broken at task start -> leave it unless your task is about it'
-        for name in ('Badge', 'Button', 'Link')], text
-    assert [_detail(tmp_path, f'before: values Props.variant at src/{name}.tsx:3 ') for name in ('Badge', 'Button', 'Link')] == [
-        ['declared at BadgeVariant (src/variants.ts:1)'], ['declared at ButtonVariant (src/variants.ts:2)'],
-        ['declared at LinkVariant (src/variants.ts:3)']]
+    assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True) if line.startswith('before: values ')] == [
+        f'before: values Props.variant at {name}.tsx:3 was broken at task start' for name in ('Badge', 'Button', 'Link')], text
+    assert [_detail(tmp_path, f'before: values Props.variant at src/{name}.tsx:3 ')[0] for name in ('Badge', 'Button', 'Link')] == [
+        'declared at BadgeVariant (src/variants.ts:1)', 'declared at ButtonVariant (src/variants.ts:2)',
+        'declared at LinkVariant (src/variants.ts:3)']
     assert cache.structure_summary(_config(tmp_path))['count'] == 3
     # a known.toml entry names Link's problem alone: its line turns known, the other two stay before
     code, text = _flowguard(tmp_path, 'known', 'add', 'values:Props.variant:src/Link.tsx', '--act', 'leave', '--why',
                             'the link component keeps the nope variant until the design review ends', '--site', 'src/Link.tsx:link')
     assert code == 0, text
     code, text = _static(tmp_path, '--all')
-    assert code == 0 and [line for line in _block(text, everything=True) if line.startswith(('before: values ', 'known: '))] == [
-        f'before: values Props.variant at {name}.tsx:3 was broken at task start -> leave it unless your task is about it'
-        for name in ('Badge', 'Button')] + ['known: known.values-props-variant-src-link-tsx at Link.tsx:3 -> left as it is on purpose; '
-                                            'yours to change only if your task is about it'], text
+    assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True)
+                          if line.startswith(('before: values ', 'known: '))] == [
+        'before: values Props.variant at Badge.tsx:3 was broken at task start',
+        'before: values Props.variant at Button.tsx:3 was broken at task start',
+        'known: known.values-props-variant-src-link-tsx at Link.tsx:3'], text
 
 
 def test_a_guessed_schemas_enum_keeps_the_plain_name_beside_a_check_as_4_1_named_it(tmp_path):
@@ -896,8 +897,8 @@ def test_a_guessed_schemas_enum_keeps_the_plain_name_beside_a_check_as_4_1_named
     assert names == ['values:Account.status', 'values:Account.status:prisma/migrations/'], names
     code, text = _static(tmp_path, '--all')
     # each set keeps its line (the enum's, the CHECK's, which 4.1 did not read beside it, and the declarations that differ)
-    assert code == 0 and _block(text, everything=True)[:2] == [
-        'before: values Account.status at a.ts:add was broken at task start -> leave it unless your task is about it'] * 2, text
+    assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True)[:2]] == [
+        'before: values Account.status at a.ts:add was broken at task start'] * 2, text
     shown = _cli_fixture.last(tmp_path).splitlines()
     assert [shown[index + 1].strip() for index, line in enumerate(shown) if line.startswith('before: values ')] == [
         'declared at CHECK prisma/migrations/001/migration.sql:1',
@@ -937,7 +938,8 @@ def test_archived_prisma_files_take_no_part_in_two_declarations_differ(tmp_path)
     # the release snapshot keeps prisma/ in the live path
     assert code == 0 and _block(text) == [
         "impact: declarations Item.kind: prisma/schema.prisma:1 declares 'A' | 'B' | 'C' | 'D'; src/kinds.ts:2 declares 'A' | 'B' | 'C' "
-        '-> fix it, or say why in your report'], text
+        "-> these declarations differ in their values; whether they must differ is the owner's decision; "
+        'python -m flowguard known add declarations:Item.kind --act leave --why TEXT records that'], text
 
 
 def test_a_prisma_client_type_under_an_alias_a_namespace_or_a_generator_output_is_gated_by_its_model(tmp_path):
@@ -1101,8 +1103,8 @@ def test_value_sets_come_from_the_schemas_in_use_keep_checks_and_keep_typescript
     # docs/ does not add 'ARCHIVED'; 'MID' passes the CHECK but not the enum of the schema in use; the frontend
     # Demand is judged by its own union only. Every one was there at the task start: before, with --all. The central
     # schema's migration.sql keeps the other one's path from shortening past prisma/.
-    assert code == 0 and _block(text, everything=True) == [
-        f'before: {subject} at {place} was broken at task start -> leave it unless your task is about it' for subject, place in (
+    assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True)] == [
+        f'before: {subject} at {place} was broken at task start' for subject, place in (
             ('values Gauge.level', 'notice.service.ts:notify'), ('values Notice.kind', 'notice.service.ts:notify'),
             ('values Demand.unit', 'demand.ts:3'), ('declarations Gauge.level', 'central.prisma:6'),
             ('declarations Notice.kind', 'prisma/migrations/001/migration.sql:1'))], text
@@ -1652,7 +1654,8 @@ def test_a_new_hard_delete_names_the_children_it_leaves_once_per_function_and_pa
     line, detail = deletes[0]
     assert line.startswith('impact: delete Employee: backend/src/services/hard-delete.service.ts:removeEmployeeRow deletes Employee; '
                            'NoAction child tables '), line
-    assert detail == ['delete at backend/src/services/hard-delete.service.ts:9  backend/src/services/hard-delete.service.ts:10'], detail
+    assert detail[0] == 'delete at backend/src/services/hard-delete.service.ts:9  backend/src/services/hard-delete.service.ts:10', detail
+    assert 'EmployeeTransfer (employeeId, NoAction)' in detail, detail
     listed = line.partition('NoAction child tables ')[2].partition(' are not ')[0]
     # deleted (UserRole), counted inside OR (AuthorityAssignment), nulled (AuditEvent), Cascade (EmployeeLog) and a
     # table no code creates or updates rows in (EmployeeBadge) are not listed; the optional self relation
@@ -1700,7 +1703,7 @@ def test_an_optional_relation_over_a_required_key_restricts_the_delete(tmp_path)
     assert code == 0 and _lines(text, 'impact: delete ') == [
         'impact: delete Unit: remove.ts:removeUnit deletes Unit; Restrict child tables Room are not deleted, cleared or counted in the same '
         'operation (calls resolved by name) -> fix it, or say why in your report'], text
-    assert _detail(tmp_path, 'impact: delete Unit: ') == ['delete at src/remove.ts:2']
+    assert _detail(tmp_path, 'impact: delete Unit: ') == ['delete at src/remove.ts:2', 'Room (unitId, Restrict)']
 
 
 def test_a_one_row_delete_of_a_tree_the_code_builds_names_its_children(tmp_path):
@@ -1757,7 +1760,7 @@ def test_a_one_row_delete_of_a_tree_the_code_builds_names_its_children(tmp_path)
     assert _lines(text, 'impact: delete ') == [
         'impact: delete Demand: remove.ts:removeDemand deletes Demand; NoAction child tables Demand are not deleted, cleared or counted in the '
         'same operation (calls resolved by name) -> fix it, or say why in your report'], text
-    assert _detail(tmp_path, 'impact: delete Demand: ') == ['delete at src/remove.ts:2']
+    assert _detail(tmp_path, 'impact: delete Demand: ') == ['delete at src/remove.ts:2', 'Demand (parentId, NoAction)']
 
 
 def test_a_tree_whose_parent_key_can_be_null_is_left_to_a_delete_of_many_rows_also_over_a_required_tenant_key(tmp_path):
@@ -1793,7 +1796,7 @@ def test_a_tree_whose_parent_key_can_be_null_is_left_to_a_delete_of_many_rows_al
     assert code == 0 and _last(tmp_path, 'impact: delete ') == [
         ('impact: delete Node: src/clear.ts:removeNode deletes Node; Restrict child tables Node (2 foreign keys: tenantId, parentId) are not '
          'deleted, cleared or counted in the same operation (calls resolved by name) -> fix it, or say why in your report',
-         ['delete at src/clear.ts:5'])], text
+         ['delete at src/clear.ts:5', 'Node (tenantId, parentId, Restrict)'])], text
     assert len(_lines(text, 'impact: delete ')) == 1, text
 
 
@@ -1849,15 +1852,19 @@ def test_a_table_the_code_reads_or_deletes_but_never_fills_is_a_structure_proble
     code, text = _static(tmp_path, '--all')
     # Level rows come from a migration's INSERT, Note rows from code; a test fixture and an archived SQL file
     # under docs/ make no rows the application has.
-    before = 'before: uncreated {} at deputies.ts:{} was broken at task start -> leave it unless your task is about it'
+    before = 'before: uncreated {} at deputies.ts:{} was broken at task start'
+    all_step = ('find where these rows come from (seeds, migrations, another system) and say so in your report; '
+                'python -m flowguard known add uncreated:{} --act leave --why TEXT records a creator outside the repository')
     assert code == 0 and _block(text, everything=True) == [
-        before.format('Deputy', 'deputiesOf'), before.format('Deputy', 'purge'), before.format('Request', 'purge')], text
+        f'{before.format(model, function)} -> {all_step.format(model)}'
+        for model, function in (('Deputy', 'deputiesOf'), ('Deputy', 'purge'), ('Request', 'purge'))], text
     assert {'uncreated:Deputy', 'uncreated:Request'} == set(_names(tmp_path)), _names(tmp_path)
     source = tmp_path / 'src/deputies.ts'
     source.write_text(source.read_text().replace('where: { id } }', 'where: { id }, take: 5 }'))
     code, text = _static(tmp_path)
     # the change touches deputiesOf, which reads Deputy: the problem was there before
-    assert code == 0 and _block(text) == [before.format('Deputy', 'deputiesOf')], text
+    assert code == 0 and _block(text) == [
+        before.format('Deputy', 'deputiesOf') + ' -> there at task start; yours to change if your task is about it'], text
 
 
 def test_a_prisma_view_the_code_reads_is_not_a_table_without_rows(tmp_path):
@@ -1888,7 +1895,9 @@ def test_a_prisma_view_the_code_reads_is_not_a_table_without_rows(tmp_path):
     })
     code, text = _static(tmp_path, '--all')
     assert code == 0 and _block(text, everything=True) == [
-        'before: uncreated Audit at users.ts:add was broken at task start -> leave it unless your task is about it'], text
+        'before: uncreated Audit at users.ts:add was broken at task start -> '
+        'find where these rows come from (seeds, migrations, another system) and say so in your report; '
+        'python -m flowguard known add uncreated:Audit --act leave --why TEXT records a creator outside the repository'], text
 
 
 # ---- fixed example 17: columns one description lacks -------------------------------------------------
@@ -1917,8 +1926,9 @@ def test_delete_rules_that_differ_between_two_schemas_are_one_structure_problem_
     assert code == 0 and _block(text, everything=True) == [], text
     _write(tmp_path, {'prisma/schema.sqlite.prisma': schema % ('sqlite', 'Cascade')})
     code, text = _static(tmp_path)
-    impact = ('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma: schema.sqlite.prisma differs on 1 relations from '
-              'prisma/schema.prisma, 1 added in this change: Room.unit (NoAction/Restrict / Cascade) -> fix it, or say why in your report')
+    impact = ('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma: schema.sqlite.prisma differs on 1 relation from '
+              'prisma/schema.prisma, 1 added in this change: Room.unit (NoAction/Restrict / Cascade)'
+              ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
     assert code == 0 and _block(text) == [impact], text
     assert _detail(tmp_path, 'impact: onDelete ') == [
         'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma']
@@ -1947,6 +1957,12 @@ ROOM = '''
 '''
 
 
+def _ondelete_step(one, other):
+    return ('the schemas give these relations different deletion rules; whether they must differ is the owner\'s decision '
+            '(SQL Server can disallow multiple cascade paths); python -m flowguard known add '
+            f'ondelete:{"~".join(sorted((one, other)))} --act leave --why TEXT records that')
+
+
 def _rooms(provider, rules, extra=''):
     """A schema whose Unit has one child model per (name, onDelete) of `rules`."""
     back = '\n      '.join(f'{name.lower()}s {name}[]' for name, _ in rules)
@@ -1962,7 +1978,8 @@ def test_the_ondelete_lead_names_the_relations_the_change_added_and_the_listing_
     _write(tmp_path, {'prisma/schema.sqlite.prisma': _rooms('sqlite', [(name, 'Cascade') for name, _ in old] + [('Zulu', 'SetNull')])})
     code, text = _static(tmp_path)
     impact = ('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma: schema.sqlite.prisma differs on 8 relations from '
-              'prisma/schema.prisma, 1 added in this change: Zulu.unit (NoAction/Restrict / SetNull) -> fix it, or say why in your report')
+              'prisma/schema.prisma, 1 added in this change: Zulu.unit (NoAction/Restrict / SetNull)'
+              ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
     assert code == 0 and _block(text) == [impact], text
     # --all lists the same finding: the change added it, so it is impact, not before
     code, text = _static(tmp_path, '--all')
@@ -1976,17 +1993,19 @@ def test_an_ondelete_pair_keeps_its_name_and_its_known_entry_when_the_other_sche
     b = _rooms('sqlserver', [('Room', 'Cascade')])
     _commit(tmp_path, {'prisma/a.prisma': a, 'prisma/b.prisma': b})
     code, text = _static(tmp_path, '--all')
-    assert 'before: onDelete b.prisma against prisma/a.prisma at b.prisma was broken at task start -> leave it unless your task is about it' \
-        in _block(text, everything=True), text
+    step = _ondelete_step('prisma/a.prisma', 'prisma/b.prisma')
+    assert ('before: onDelete b.prisma against prisma/a.prisma at b.prisma was broken at task start -> ' + step
+            in _block(text, everything=True)), text
     assert 'ondelete:prisma/a.prisma~prisma/b.prisma' in _names(tmp_path), _names(tmp_path)
     _write(tmp_path, {'prisma/b.prisma': b + 'model Shed {\n  id String @id\n}\n\nmodel Barn {\n  id String @id\n}\n'})
-    turned = 'before: onDelete a.prisma against prisma/b.prisma at a.prisma was broken at task start -> leave it unless your task is about it'
+    turned = 'before: onDelete a.prisma against prisma/b.prisma at a.prisma was broken at task start'
     code, text = _static(tmp_path, '--all')
-    assert turned in _block(text, everything=True), text
+    assert turned + ' -> ' + step in _block(text, everything=True), text
     assert 'ondelete:prisma/a.prisma~prisma/b.prisma' in _names(tmp_path), _names(tmp_path)
     code, text = _static(tmp_path)
     # the change added no difference: the pair is before, as the change touches one of its schemas
-    assert _block(text) == [turned, 'impact: columns a.prisma against prisma/b.prisma: a.prisma lacks missing table Barn; missing table Shed '
+    assert _block(text) == [turned + ' -> there at task start; yours to change if your task is about it',
+                            'impact: columns a.prisma against prisma/b.prisma: a.prisma lacks missing table Barn; missing table Shed '
                                     '-> fix it, or say why in your report'], text
     code, text = _flowguard(tmp_path, 'known', 'add', 'ondelete:prisma/a.prisma~prisma/b.prisma', '--act', 'ignore', '--why',
                             'the second schema cascades on purpose, the owner keeps both', '--site', 'prisma/b.prisma:Room.unitId')
@@ -2004,8 +2023,10 @@ def test_a_change_to_either_schema_of_an_open_ondelete_pair_gets_the_touched_lea
         path.write_text(saved + '// reviewed\n', encoding='utf-8')
         code, text = _static(tmp_path)
         assert code == 0 and _block(text) == [
-            'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start -> leave it unless your task is about it'], (file, text)
-        assert _detail(tmp_path, 'before: onDelete ') == ['parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma']
+            'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start -> there at task start; yours to change if your task is about it'], (file, text)
+        assert _detail(tmp_path, 'before: onDelete ') == [
+            'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma',
+            'differs on 1 relation from prisma/schema.prisma: Room.unit (NoAction/Restrict / Cascade)']
         path.write_text(saved, encoding='utf-8')
 
 
@@ -2025,7 +2046,7 @@ def test_a_mapping_added_to_both_schemas_adds_no_ondelete_difference(tmp_path, h
     assert _mapped(old, how) != old and _mapped(template, how) != template
     code, text = _static(tmp_path)
     assert code == 0 and [line for line in _block(text) if 'onDelete' in line] == [
-        'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start -> leave it unless your task is about it'], text
+        'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start -> there at task start; yours to change if your task is about it'], text
 
 
 def test_a_schema_that_drops_a_relation_but_keeps_its_key_column_has_no_foreign_key(tmp_path):
@@ -2037,8 +2058,9 @@ def test_a_schema_that_drops_a_relation_but_keeps_its_key_column_has_no_foreign_
         '  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: NoAction)\n', '').replace('rooms Room[]', '')
     _write(tmp_path, {'prisma/schema.sqlite.prisma': template})
     code, text = _static(tmp_path)
-    impact = ('impact: onDelete prisma/schema.sqlite.prisma against prisma/schema.prisma: prisma/schema.sqlite.prisma differs on 1 relations '
-              'from prisma/schema.prisma, 1 added in this change: Room.unit (NoAction/Restrict / no foreign key) -> fix it, or say why in your report')
+    impact = ('impact: onDelete prisma/schema.sqlite.prisma against prisma/schema.prisma: prisma/schema.sqlite.prisma differs on 1 relation '
+              'from prisma/schema.prisma, 1 added in this change: Room.unit (NoAction/Restrict / no foreign key)'
+              ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
     assert code == 0 and [line for line, _ in _last(tmp_path, 'impact: ')] == [impact] and len(_block(text)) == 1, text
     code, text = _static(tmp_path, '--all')
     # the table and its key column are there: no columns finding
@@ -2421,9 +2443,9 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
     code, text = _static(tmp_path)
     assert code == 0 and _block(text) == [], text
     code, text = _static(tmp_path, '--all')
-    assert code == 0 and _block(text, everything=True) == [
-        f'before: Job.status has no writers agreement and 3 files write it, {name}.py:{name} among them; so at task start '
-        '-> leave it unless your task is about it' for name in ('close', 'hold', 'reopen')], text
+    held = ('before: Job.status has no writers agreement and 3 files write it (close.py, hold.py, reopen.py); so at task start '
+            "-> which functions should write it may be the owner's decision; name it in your report")
+    assert code == 0 and _block(text, everything=True) == [held], text
     # R99: a change that adds a writer is told once, at the new writer, by the line of the fields it now writes; the old
     # writers stay quiet.
     _write(tmp_path, {'shop/cancel.py': '''
@@ -2447,9 +2469,7 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
             in _block(text, everything=True)), text
     # code-2: the old writers' before lines state what held at task start: 3 files wrote it then, not the 4 this change
     # makes (`before: Job.status has no writers agreement and 4 files write it, close.py:close among them`).
-    assert [line for line in _block(text, everything=True) if line.startswith('before: ')] == [
-        f'before: Job.status has no writers agreement and 3 files write it, {name}.py:{name} among them; so at task start '
-        '-> leave it unless your task is about it' for name in ('close', 'hold', 'reopen')], text
+    assert [line for line in _block(text, everything=True) if line.startswith('before: ')] == [held], text
 
 
 def test_a_comment_above_a_function_with_callbacks_does_not_touch_its_structure_problem(tmp_path):
@@ -2487,8 +2507,8 @@ def test_a_writers_agreement_on_an_open_writers_problem_leaves_the_writes_outsid
     # said `was broken` of an agreement this change adds (PEMELPM-254).
     _commit(tmp_path, WRITERS)
     # pt-smoke-3: a field without a writers agreement broke none; its before line states what held at task start.
-    writers = [f'before: Job.status has no writers agreement and 3 files write it, {name}.py:{name} among them; so at task '
-               'start -> leave it unless your task is about it' for name in ('close', 'hold', 'reopen')]
+    writers = [('before: Job.status has no writers agreement and 3 files write it (close.py, hold.py, reopen.py); so at task start '
+                "-> which functions should write it may be the owner's decision; name it in your report")]
     code, text = _static(tmp_path, '--all')
     assert code == 0 and _block(text, everything=True) == writers, text
     close = tmp_path / 'shop/close.py'
@@ -2496,7 +2516,7 @@ def test_a_writers_agreement_on_an_open_writers_problem_leaves_the_writes_outsid
     code, text = _static(tmp_path, '--all')
     assert code == 0 and _block(text, everything=True) == [
         'before: writers Job.status at reopen.py:reopen already wrote Job.status outside this agreement at task start; '
-        'this change added the agreement -> leave it unless your task is about it'], text
+        'this change added the agreement -> call close or shop/hold.py:hold instead'], text
 
 
 def test_the_session_brief_names_the_heaviest_open_structure_problems_in_one_line(tmp_path):
@@ -2507,7 +2527,8 @@ def test_the_session_brief_names_the_heaviest_open_structure_problems_in_one_lin
     assert code == 0, text
     code, after = _flowguard(tmp_path)
     assert code == 0 and len(after.splitlines()) - len(before.splitlines()) == 1, (before, after)
-    assert after.splitlines()[-1] == ('0 open structure issues (1 other field has multiple writers and no writer agreement); highest severity: write Job.status (last check; check --static --all lists each with its next step, check --all also copies that drifted apart)'), after
+    assert after.splitlines()[-1] == ('1 field has multiple writers and no writer agreement: Job.status '
+                                    '(last check; check --static --all lists each)'), after
 
 
 

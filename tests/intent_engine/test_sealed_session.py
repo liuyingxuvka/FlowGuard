@@ -717,7 +717,7 @@ def test_same_name_copies_that_take_different_parameters_are_named_as_such(tmp_p
     result = _run(root)
     assert result.returncode == 0 and block(result)[1:] == [
         'before: same PROJECT_SCOPE disagreed at task start: policy.py:can_view(user, project) and '
-        'policy.py:visible_projects(user, projects) take different parameters -> leave it unless your task is about it'], _text(result)
+        'policy.py:visible_projects(user, projects) take different parameters -> there at task start; yours to change if your task is about it'], _text(result)
 
 
 def test_unannotated_copies_that_take_different_parameters_are_judged_by_their_task_start_facts_in_pytest_and_check(tmp_path):
@@ -731,7 +731,7 @@ def test_unannotated_copies_that_take_different_parameters_are_judged_by_their_t
              SCOPE_TEST.replace('from scope', 'from policy'))
     policy = tmp_path / 'policy.py'
     before = ('before: same PROJECT_SCOPE disagreed at task start: policy.py:can_view(user, project) and '
-              'policy.py:visible_projects(user, projects) take different parameters -> leave it unless your task is about it')
+              'policy.py:visible_projects(user, projects) take different parameters -> there at task start; yours to change if your task is about it')
 
     def runs():
         """The red and before lines of pytest and check, with their exits."""
@@ -816,17 +816,17 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     assert runs(tmp_path) == [(0, [])] * 3
     code, brief = flowguard(tmp_path, 'new-task')
     assert code == 0 and not [line for line in brief if ' red ' in f' {line} '], brief
-    # every old finding is listed with --all, as the copies' other findings are
+    # --all lists the old finding with its own step, even when neither copy was touched.
     before = ('before: same PROJECT_SCOPE disagreed at task start: scope.py:can_view(user, project): bool and '
-              'scope.py:visible_projects(user, projects): list take different parameters -> leave it unless your task is '
-              'about it')
-    assert said(flowguard(tmp_path, 'check', '--static', '--all')[1]) == [before]
+              'scope.py:visible_projects(user, projects): list take different parameters')
+    inspect = 'check whether these are copies of one decision, then correct the code or the marks'
+    assert said(flowguard(tmp_path, 'check', '--static', '--all')[1]) == [f'{before} -> {inspect}']
     # Review of 5.1 (FT2 open 2 and 4): a change that edits another line of a copy's file leaves the copies as they
     # were: their finding is before in every run, where it was red in check --static and pytest and in check (whose
     # own comparison judged by the touched files too, beside pytest's before for unannotated copies)
     helper = '\n\ndef helper():\n    return 1\n'
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip() + helper, encoding='utf-8')
-    assert runs(tmp_path) == [(0, [before])] * 3
+    assert runs(tmp_path) == [(0, [f'{before} -> there at task start; yours to change if your task is about it'])] * 3
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip(), encoding='utf-8')
     # a known entry naming it is honoured: --all lists the entry, a run that touches none of the copies says nothing
     assert flowguard(tmp_path, 'known', 'add', 'same:PROJECT_SCOPE', '--act', 'leave', '--why', 'two decisions')[0] == 0
@@ -916,7 +916,7 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     # Review of 5.1 (FT4 nit 0, R99, R101): that before line ended with the rule's red step, `-> inspect rule
     # decisions.py:2 and correct its source, binding or regression rows`, beside the copies' `-> leave it unless your
     # task is about it`: an old fact with a step that asks the agent to correct the rule. It ends as every before line
-    # does; the rule's step stays first in show --last's detail.
+    # does; the rule's step stays first in show --last's detail and appears in --all.
     from tests.intent_engine._cli_fixture import main
 
     def flowguard(*arguments):
@@ -935,11 +935,13 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     copies = ('same anchor PROJECT_SCOPE: policy.py:can_view(user, project): bool and policy.py:visible_projects(user, '
               'projects): list take different parameters')
     step = 'inspect rule decisions.py:2 and correct its source, binding or regression rows'
-    leave = 'leave it unless your task is about it'
-    rule_before = f'before: rule SCOPE was broken at task start: {copies} -> {leave}'
+    leave = 'there at task start; yours to change if your task is about it'
+    rule_before = f'before: rule SCOPE was broken at task start: {copies}'
+    compact_rule = ('before: rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: policy.py:can_view(user, '
+                    f'project) and policy.py:visible_projects(user, projects) take different parameters -> {leave}')
     same_before = ('before: same PROJECT_SCOPE disagreed at task start: policy.py:can_view(user, project): bool and '
-                   'policy.py:visible_projects(user, projects): list take different parameters -> leave it unless your task '
-                   'is about it')
+                   'policy.py:visible_projects(user, projects): list take different parameters')
+    same_block = f'{same_before} -> {leave}'
     detail = ("    if requirements changed, first store the owner's new typed words with python -m flowguard req add - --id "
               'R<n>, or his pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE '
               '--picked "TEXT", then update rule tests/intent/decisions.py:2')
@@ -948,18 +950,19 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     # a helper appended to the copies' file leaves them as they were: before in every run, the rule's own step in its
     # detail
     policy.write_text(policy.read_text(encoding='utf-8') + '\n\ndef helper():\n    return 1\n', encoding='utf-8')
-    assert runs() == ([(0, [same_before]), (0, [rule_before, same_before]), (0, [rule_before, same_before])],
+    assert runs() == ([(0, [same_block]), (0, [compact_rule, same_block]), (0, [compact_rule, same_block])],
                       ['3 passed, 4 unverified'])
     shown = last(tmp_path).splitlines()
-    at = shown.index(rule_before)
+    at = shown.index(f'{rule_before} -> {leave}')
     assert shown[at + 1:at + 3] == ['    ' + step.replace('rule decisions.py', 'rule tests/intent/decisions.py'), detail], shown
-    # --all states both in full
-    assert flowguard('check', '--all') == (0, [rule_before, same_before])
+    # --all states both signatures in full with the findings' own steps.
+    assert flowguard('check', '--all') == (0, [f'{rule_before} -> {step}',
+        f'{same_before} -> check whether these are copies of one decision, then correct the code or the marks'])
     # an edit of the rule's file alone touches the rule's line, not the copies'
     policy.write_text(textwrap.dedent(TYPED_SCOPE).lstrip(), encoding='utf-8')
     rule_file = tmp_path / 'tests/intent/decisions.py'
     rule_file.write_text(rule_file.read_text(encoding='utf-8') + '# a note\n', encoding='utf-8')
-    assert runs()[0][1:] == [(0, [rule_before])] * 2
+    assert runs()[0][1:] == [(0, [compact_rule])] * 2
     # a rule red for another reason that leaves its declaration as it was (a source this change edits) states that
     # alone, never also the copies' fact as before
     rule_file.write_text(textwrap.dedent(SCOPE_RULE).lstrip().replace('three days', 'four days'), encoding='utf-8')
@@ -1033,9 +1036,12 @@ def test_a_rule_this_change_writes_rebinds_or_gives_rows_on_copies_that_took_dif
     assert flowguard('new-task')[0] == 0
     assert runs() == ([(0, [])] * 2, ['3 passed, 4 unverified']), shape
     rule_file.write_text(rule_file.read_text(encoding='utf-8') + '# a note\n', encoding='utf-8')
-    assert runs()[0] == [(0, [red.replace('red: rule SCOPE:', 'before: rule SCOPE was broken at task start:').replace(
-        'inspect rule decisions.py:2 and correct its source, binding or regression rows',
-        'leave it unless your task is about it')])] * 2, shape
+    before = ('before: rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: policy.py:can_view(user, '
+              'project) and policy.py:visible_projects(user, projects) take different parameters -> there at task start; '
+              'yours to change if your task is about it')
+    assert runs()[0] == [(0, [before])] * 2, shape
+    assert _lines(tmp_path, 'before') == [before.replace('project) and', 'project): bool and').replace(
+        'projects) take', 'projects): list take')], shape
 
 
 def test_copies_that_declare_other_types_keep_a_line_at_each_comment_that_names_the_difference(tmp_path):

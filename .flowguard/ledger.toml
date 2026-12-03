@@ -583,6 +583,11 @@ count = 1
 reason = "When new-task has committed its start but the map cannot be compacted, the brief prints SQLite's original error while retaining the stored baseline and disposable map."
 rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
+["flowguard/intent/cli.py:show_last:MapCacheError"]
+count = 1
+reason = "When the map cannot supply locations absent from a saved finding, show prints the original cache error alongside the stored report and leaves both caches as they are."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/plugin.py:Observations.__init__:MapError"]
 count = 2
 reason = "A baseline cache failure is reported once with its original error and refuses dependent comparisons and cache writes while ordinary pytest tests run. The existing Git diff handler leaves the changed-file sets empty when Git cannot supply the source paths."

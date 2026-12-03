@@ -1845,9 +1845,11 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     heading = signals.title(lines, baseline=result['baseline'], kind=result['baseline_kind'], ahead=result['baseline_ahead'],
                             seconds=seconds, note=waited_note(waits))
     text = signals.render_block(lines, title=heading, files=files)
+    if static:
+        ignored = signals.Ignored(ignored + static['ignored'], ignored.entries | set(static.get('ignored_entries', ())))
     # this package's slot (`cache.vitest_scope`): another package's run keeps its own, and this one replaces the start
     # its preparation noted
-    cache.keep_last(cfg, signals.last_run(lines, ignored + (static['ignored'] if static else 0),
+    cache.keep_last(cfg, signals.last_run(lines, ignored,
                                           scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
                                           baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
                                           seconds=seconds, compared=result['comparisons'], timing=timing))

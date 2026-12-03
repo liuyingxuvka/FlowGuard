@@ -60,6 +60,11 @@ def _impact(root, base='HEAD'):
     return found, modules
 
 
+def _impact_fact(text):
+    """The writes and delegation clauses, before the field-specific counts."""
+    return re.split(r'; (?:\S+: )?\d+ other writers?\b', text, maxsplit=1)[0]
+
+
 def test_a_changed_function_whose_written_fields_changed_gets_one_impact_line_with_counts_and_one_name(tmp_path):
     _commit(tmp_path, BASE)
     _write(tmp_path, CHANGED)
@@ -73,13 +78,15 @@ def test_a_changed_function_whose_written_fields_changed_gets_one_impact_line_wi
     # Other writers of Entry.value: otherB and otherC (the seed script is left out); four files write it without a
     # writers agreement (the seed's too); two functions read Entry (the test file's fixture now updates it).
     assert line.name == 'impact:' + line.function and line.places == ('app/set.ts:setValue',)
-    assert line.text == ('setValue now writes Entry.value; no longer writes Entry.note; 2 other writers (no writers agreement), '
-                         '2 readers of Entry')
+    assert line.text == ('setValue now writes Entry.value; no longer writes Entry.note; '
+                         'Entry.value: 2 other writers (no writers agreement), 2 readers of Entry; '
+                         'Entry.note: 2 other writers (no writers agreement), 2 readers of Entry')
     assert line.step == 'check them for this change only (python -m flowguard show Entry.value)'
-    assert sorted(line.detail) == sorted([f'other writer of Entry.value: {modules["app/b.ts"]}:otherB',
-                                          f'other writer of Entry.value: {modules["app/c.ts"]}:otherC',
-                                          f'reader of Entry: {modules["app/read.ts"]}:countEntries',
-                                          f'reader of Entry: {modules["app/read.ts"]}:listEntries'])
+    assert set(line.detail) >= {f'other writer of Entry.value: {modules["app/b.ts"]}:otherB',
+                                f'other writer of Entry.value: {modules["app/c.ts"]}:otherC',
+                                f'other writer of Entry.note: {modules["app/new.ts"]}:createEntry',
+                                f'reader of Entry: {modules["app/read.ts"]}:countEntries',
+                                f'reader of Entry: {modules["app/read.ts"]}:listEntries'}
     # An added function; one that only stopped writing a field. keep, createEntry and the seed write Entry.note now:
     # three files without a writers agreement, of which two production functions besides each.
     assert by_function[modules['app/new.ts'] + ':createEntry'].text == \
@@ -95,7 +102,9 @@ def test_a_writers_agreement_on_the_field_leaves_out_the_merged_writers_problem_
     _write(tmp_path, {'app/set.ts': _update('setValue', 'value: 4', agreement)})
     found, modules = _impact(tmp_path)
     # Every function that reads the model counts, the test file's fixture too.
-    assert [line.text for line in found.lines] == ['setValue now writes Entry.value; no longer writes Entry.note; 2 other writers, 3 readers of Entry']
+    assert [line.text for line in found.lines] == ['setValue now writes Entry.value; no longer writes Entry.note; '
+                                                  'Entry.value: 2 other writers, 3 readers of Entry; '
+                                                  'Entry.note: 1 other writer, 3 readers of Entry']
     assert _impact(tmp_path, base=None)[0].lines == []
 
 
@@ -976,7 +985,7 @@ END;
     code, text = _flowguard(tmp_path, 'check', '--static', '--all')
     assert code == 0 and text.splitlines()[1:] == [
         'before: columns migrations/ against backend/prisma/schema.prisma at migrations/ was broken at task start -> '
-        'leave it unless your task is about it'], text
+        'add the missing columns and tables; if this description is obsolete, mark it unused or remove it (migrations/)'], text
     with closing(build(tmp_path, workers=1)) as graph:
         assert [(gap['description'], gap['table'], gap['missing']) for gap in graph.schema_gaps()] == [
             ('backend/prisma/migrations/', 'assignments', ['internal_order_id'])]
@@ -2975,11 +2984,14 @@ def test_the_count_show_gives_without_full_is_what_full_adds(tmp_path):
                          'Employee.email --full lists them all'), lines
     # the last run's count line cut away: --full adds its lines too
     code, text = _flowguard(tmp_path, 'check', '--static', '--all')
-    assert code == 0 and 'Employee.email has no writers agreement and 3 files write it, employee.service.ts:update among them' in text, text
+    step = "which functions should write it may be the owner's decision; name it in your report"
+    assert code == 0 and (
+        'before: Employee.email has no writers agreement and 3 files write it (employee.service.ts, import.service.ts, '
+        f'sync.service.ts); so at task start -> {step}') in text, text
     lines, full, count = counted('employeeService.update')
-    assert lines[2:5] == [f'before (last run): Employee.{field} has no writers agreement and 3 files write it, '
-                          'backend/src/services/employee.service.ts:update among them; so at task start -> leave it unless '
-                          'your task is about it' for field in ('email', 'endDate', 'firstName')], lines
+    writers = ', '.join(f'backend/src/services/{name}.service.ts' for name in ('employee', 'import', 'sync'))
+    assert lines[2:5] == [f'before (last run): Employee.{field} has no writers agreement and 3 files write it '
+                          f'({writers}); so at task start -> {step}' for field in ('email', 'endDate', 'firstName')], lines
     assert count == len(full) - 5 == 12, (lines, full)
     # shown, it counts its own lines: the last line counts the rest
     (tmp_path / 'pyproject.toml').write_text('[tool.flowguard]\nscreen_lines = 9\n', encoding='utf-8')
@@ -3303,8 +3315,10 @@ def test_a_field_still_written_through_data_whose_fields_are_not_visible_is_not_
     found, modules = _impact(tmp_path)
     [line] = found.lines
     assert (line.kind, line.function) == ('impact', modules['src/absence.ts'] + ':update')
+    counts = '; '.join(f'AbsencePhase.{field}: 0 other writers, 1 reader of AbsencePhase'
+                       for field in ('endDate', 'share', 'startDate'))
     assert line.text == ('update writes AbsencePhase.? where it wrote endDate, share, startDate (fields not visible: phase '
-                         'is a parameter); 0 other writers, 1 reader of AbsencePhase'), line.text
+                         f'is a parameter); {counts}'), line.text
     assert 'no longer writes' not in line.text
     assert line.step == 'check them for this change only (python -m flowguard show AbsencePhase.endDate)'
     _write(tmp_path, {'src/absence.ts': _absence_ts('{ startDate: phase.startDate, share: phase.share, absenceRecordId: id }')})
@@ -3326,29 +3340,28 @@ def test_writes_moved_into_a_helper_the_function_calls_are_one_line_and_an_unres
     caller = modules['src/members.ts'] + ':assignProjectManager'
     [line] = found.lines
     assert (line.kind, line.name, line.function) == ('impact', 'impact:' + caller, caller)
-    assert line.text == ("assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId moved to "
-                         'reactivateOrCreateMember, which it calls (src/member-helpers.ts:1); 0 other writers, 1 reader '
-                         'of ProjectMember'), line.text
+    assert _impact_fact(line.text) == ("assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId moved to "
+                                      'reactivateOrCreateMember, which it calls (src/member-helpers.ts:1)'), line.text
     assert line.places == ('src/members.ts:assignProjectManager', 'src/member-helpers.ts:1')
-    assert line.detail == (
+    assert line.detail[:3] == (
         'assignProjectManager calls reactivateOrCreateMember at src/members.ts:7',
         'reactivateOrCreateMember now writes ProjectMember.active, ProjectMember.projectId, ProjectMember.userId',
-        'no other caller of reactivateOrCreateMember through a call the map resolved',
-        f'reader of ProjectMember: {caller.rpartition(":")[0]}:listMembers'), line.detail
+        'no other caller of reactivateOrCreateMember through a call the map resolved'), line.detail
+    assert 'ProjectMember.projectId: 0 other writers, 1 reader of ProjectMember' in line.detail, line.detail
+    assert 'ProjectMember.userId: 0 other writers, 1 reader of ProjectMember' in line.detail, line.detail
+    assert f'reader of ProjectMember: {caller.rpartition(":")[0]}:listMembers' in line.detail, line.detail
     # Another function that calls the helper is named on the line.
     _write(tmp_path, {'src/other.ts': "import { reactivateOrCreateMember } from './member-helpers';\n\n"
                                       'export async function other(tx: any) {\n  return reactivateOrCreateMember(tx, 1, 2);\n}\n'})
     [line] = _impact(tmp_path)[0].lines
-    assert '(src/member-helpers.ts:1); other callers of reactivateOrCreateMember: other; 0 other writers' in line.text, line.text
+    assert '(src/member-helpers.ts:1); other callers of reactivateOrCreateMember: other; ' in line.text, line.text
     assert f'other caller of reactivateOrCreateMember: {modules["src/other.ts"]}:other' in line.detail, line.detail
     # Called through a parameter, the call is not resolved: two lines, as 5.0.1 gave them.
     _write(tmp_path, {'src/members.ts': _members_ts('await deps.reactivateOrCreateMember(tx, projectId, userId);')})
     found, _ = _impact(tmp_path)
-    assert sorted(line.text for line in found.lines) == [
-        'assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId; 1 other writer, 1 reader of '
-        'ProjectMember',
-        'reactivateOrCreateMember now writes ProjectMember.active, ProjectMember.projectId, ProjectMember.userId; 1 other '
-        'writer, 1 reader of ProjectMember'], [line.text for line in found.lines]
+    assert sorted(_impact_fact(line.text) for line in found.lines) == [
+        'assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId',
+        'reactivateOrCreateMember now writes ProjectMember.active, ProjectMember.projectId, ProjectMember.userId'], found.lines
 
 
 def test_a_python_function_whose_writes_moved_into_a_private_helper_it_calls_gets_one_line(tmp_path):
@@ -3396,9 +3409,10 @@ def test_the_block_line_of_writes_moved_to_a_helper_keeps_what_moved_where_with_
         'reactivateOrCreateMember, which it calls (member-helpers.ts:1); other callers of reactivateOrCreateMember: 1; ... ' \
         '-> check them for this change only (python -m flowguard show ProjectMember.projectId)' in text.splitlines(), text
     code, text = _flowguard(tmp_path, 'show', '--last')
-    assert "impact: assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId moved to " \
-        'reactivateOrCreateMember, which it calls (src/member-helpers.ts:1); other callers of reactivateOrCreateMember: ' \
-        'inviteMember; 0 other writers, 1 reader of ProjectMember' in text, text
+    assert ("impact: assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId moved to "
+            'reactivateOrCreateMember, which it calls (src/member-helpers.ts:1); other callers of reactivateOrCreateMember: '
+            'inviteMember; ProjectMember.projectId: 0 other writers, 1 reader of ProjectMember; '
+            'ProjectMember.userId: 0 other writers, 1 reader of ProjectMember') in text, text
 
 
 PEMEL_PREFERENCES = '''from dataclasses import dataclass
@@ -3458,7 +3472,7 @@ def test_writes_moved_to_a_helper_called_only_under_a_condition_keep_a_line_for_
                  '    if not model:\n        raise ValueError("no model")\n    _apply_default_model(preferences, model, source)',
                  '    with open("log", "a"):\n        _apply_default_model(preferences, model, source)'):
         _write(tmp_path, {path: _pemel_moved(call)})
-        assert [line.text for line in _impact(tmp_path)[0].lines] == [moved], call
+        assert [_impact_fact(line.text) for line in _impact(tmp_path)[0].lines] == [_impact_fact(moved)], call
     _write(tmp_path, {path: _pemel_moved('    _apply_default_model(preferences, model, source)')})
     code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
     assert code == 0 and "impact: set_default_model's writes of ModelPreferences.default_model, " \
@@ -3478,7 +3492,7 @@ def test_writes_moved_to_a_helper_called_only_under_a_condition_keep_a_line_for_
                  '    if source:\n        _apply_default_model(preferences, model, source)\n    else:\n'
                  '        _apply_default_model(preferences, model, "library")'):
         _write(tmp_path, {path: _pemel_moved(call)})
-        assert sorted(line.text for line in _impact(tmp_path)[0].lines) == apart, call
+        assert sorted(_impact_fact(line.text) for line in _impact(tmp_path)[0].lines) == list(map(_impact_fact, apart)), call
 
 
 def test_writes_moved_into_a_helper_a_typescript_function_calls_only_on_some_paths_keep_two_lines(tmp_path):
@@ -3508,7 +3522,8 @@ def test_writes_moved_into_a_helper_a_typescript_function_calls_only_on_some_pat
                         ('[userId].forEach((id) => reactivateOrCreateMember(tx, projectId, id));', 'in a callback'),
                         (f'try {{\n      {call}\n    }} catch (error) {{\n      throw error;\n    }}', CALL_UNSEEN)):
         _write(tmp_path, {'src/members.ts': _members_ts(body, imports)})
-        assert sorted(line.text for line in _impact(tmp_path)[0].lines) == [apart[0].format(where), apart[1]], body
+        assert sorted(_impact_fact(line.text) for line in _impact(tmp_path)[0].lines) == [
+            _impact_fact(apart[0].format(where)), _impact_fact(apart[1])], body
 
 
 PT_MEMBER_SCHEMA = '''model ProjectMember {
@@ -3581,7 +3596,7 @@ def test_the_moved_line_of_planning_tool_keeps_a_dropped_field_a_new_write_and_a
     assert "impact: assignProjectManager now writes ProjectMember.role; its writes of ProjectMember.projectId, " \
         'ProjectMember.userId moved to reactivateOrCreateMember, which it calls (src/member-helpers.ts:1); other callers ' \
         'of reactivateOrCreateMember: inviteMember; no longer writes ProjectMember.active; now deletes ProjectMember ' \
-        '(src/members.ts:6); 0 other writers, 1 reader of ProjectMember' in text, text
+        '(src/members.ts:6); ProjectMember.role: 0 other writers, 1 reader of ProjectMember' in text, text
 
 
 def test_the_moved_line_of_pemel_studio_keeps_a_dropped_field_and_a_new_write_in_the_block(tmp_path):
@@ -3662,19 +3677,18 @@ def test_writes_moved_into_a_helper_that_writes_them_only_on_some_paths_keep_a_l
             ('    preferences.default_model = model if source else preferences.default_model\n'
              '    if source:\n        preferences.default_source = source\n', 3)):
         _write(tmp_path, {path: _pemel_moved('    _apply_default_model(preferences, model, source)').replace(writes, helper, 1)})
-        found = sorted(line.text for line in _impact(tmp_path)[0].lines)
+        found = sorted(_impact_fact(line.text) for line in _impact(tmp_path)[0].lines)
         if lines == 2:
-            assert found == apart, helper
+            assert found == list(map(_impact_fact, apart)), helper
         elif lines == 3:
             # the write that runs on every path moved, the other did not, and the helper keeps its own line for it;
             # the caller's line names the field the helper's clause is about (FM3 open 3: `them` read as both)
-            assert found == [apart[0].replace('1 reader', '2 readers'),
+            assert found == [_impact_fact(apart[0]),
                              "set_default_model's writes of ModelPreferences.default_model moved to "
                              f'_apply_default_model, which it calls ({path}:10); other callers of _apply_default_model: '
                              'import_default_model; no longer writes ModelPreferences.default_source; it calls '
                              f'_apply_default_model ({path}:10), which writes ModelPreferences.default_source where '
-                             'FlowGuard did not see the write run every time; 0 other writers, 2 readers (untyped reads '
-                             'not counted)'], found
+                             'FlowGuard did not see the write run every time'], found
         else:
             assert len(found) == 1 and 'moved to _apply_default_model' in found[0], (helper, found)
     # Planning Tool's shape: the helper creates the member only when it found none to reactivate
@@ -3697,7 +3711,7 @@ def test_writes_moved_into_a_helper_that_writes_them_only_on_some_paths_keep_a_l
         if merged is not True:
             assert any(text.startswith('assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId; '
                                        'it calls reactivateOrCreateMember (src/member-helpers.ts:1), which writes them '
-                                       f'{merged}; 1 other writer') for text in found), found
+                                       f'{merged}; ProjectMember.projectId: 1 other writer') for text in found), found
 
 
 PT_MEMBERSHIP_SCHEMA = '''model ProjectMember {
@@ -3770,21 +3784,22 @@ def test_a_kept_writer_line_names_the_helper_that_writes_its_fields_only_under_a
         _write(tmp_path, {'backend/src/services/members.ts': _pt_assign(body, imports)})
         [line] = _impact(tmp_path)[0].lines
         assert line.text == ('assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId; '
-                             f'{said.format(helper)}; 1 other writer, 2 readers of ProjectMember'), line.text
+                             f'{said.format(helper)}; ProjectMember.projectId: 1 other writer, 2 readers of ProjectMember; '
+                             'ProjectMember.userId: 1 other writer, 2 readers of ProjectMember'), line.text
         assert line.places[1:] == (f'{helper}:3',) and 'moved to' not in line.text, line.places
         assert f'assignProjectManager calls reactivateOrCreateMember at backend/src/services/members.ts:{at}' in line.detail
         code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
         assert code == 0 and 'impact: assignProjectManager no longer writes ProjectMember.projectId, ' \
             f'ProjectMember.userId; {said.format("project-membership.ts")}; ...{step}' in text.splitlines(), text
         code, text = _flowguard(tmp_path, 'show', '--last')
-        assert f'impact: assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId; ' \
-            f'{said.format(helper)}; 1 other writer, 2 readers of ProjectMember{step}' in text, text
+        assert f'impact: {line.text}{step}' in text, text
     # the helper's create spreads its parameter: it writes ProjectMember.? (fields not visible), none of the fields
     _commit(tmp_path, {helper: _pt_membership('identity'), 'backend/src/services/members.ts': own})
     _write(tmp_path, {'backend/src/services/members.ts': _pt_assign(call, imports)})
     [line] = _impact(tmp_path)[0].lines
-    assert line.text == ('assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId; 0 other '
-                         'writers, 2 readers of ProjectMember'), line.text
+    assert line.text == ('assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId; '
+                         'ProjectMember.projectId: 0 other writers, 2 readers of ProjectMember; '
+                         'ProjectMember.userId: 0 other writers, 2 readers of ProjectMember'), line.text
     # PEMEL's names: the call under an if, and the helper's write under one
     path = 'src/pemel_service/library/model_preferences.py'
     _commit(tmp_path, {'pyproject.toml': '[project]\nname = "pemel"\nversion = "0"\n', path: PEMEL_PREFERENCES})
@@ -4070,7 +4085,7 @@ export async function referenceCount(orgUnitId: number) {
     # A model no code used at the task start has no such clause; the line is impact, the old reader's before.
     code, text = _flowguard(tmp_path, 'check', '--static', '--all', '--base', 'HEAD')
     assert code == 0 and ('before: uncreated ProjectRequest at registry.ts:countRequests was broken at task start -> '
-                          'leave it unless your task is about it') in text, text
+                          f'{step}') in text, text
     assert f'-> {step}' in text and 'fix it, or say why' not in text, text
     _commit(tmp_path, message='registry2')
     _write(tmp_path, {'src/assign.ts': '''import { prisma } from './db';

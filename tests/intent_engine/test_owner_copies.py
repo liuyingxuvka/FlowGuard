@@ -523,7 +523,7 @@ def _split_copies(calendar):
 SPLIT_RED = ['red: same LIMIT: on days=4: the reference limits.py:chart and limits.py:report return False, limits.py:calendar '
              'returns True -> make limits.py:calendar agree with the reference']
 SPLIT_BEFORE = ['before: same LIMIT disagreed at task start on days=3: the reference limits.py:chart and limits.py:calendar return True, '
-                'limits.py:report returns False -> leave it unless your task is about it']
+                'limits.py:report returns False -> there at task start; yours to change if your task is about it']
 
 
 def test_check_names_every_copy_that_differs_from_the_owner_on_its_own_input(tmp_path):
@@ -542,7 +542,7 @@ def test_pytest_names_every_copy_that_differs_from_the_owner_on_its_own_input(tm
                    'returns True -> make limits.py:calendar agree with the reference'], text
     assert [line for line in text if line.startswith('before: same LIMIT')] == [
         'before: same LIMIT disagreed at task start on days=3: the reference limits.py:chart and limits.py:calendar return True, '
-        'limits.py:report returns False -> leave it unless your task is about it'], text
+        'limits.py:report returns False -> there at task start; yours to change if your task is about it'], text
 
 
 # ---- fixed examples 10 and 11: the KWP rounding copies ---------------------------------------------------
@@ -626,7 +626,7 @@ def test_a_new_write_outside_a_data_owner_is_red_and_older_ones_are_the_old_ledg
     (tmp_path / 'changed.py').write_text('def unrelated(): return 1\n', encoding='utf-8')
     code, text = _check(tmp_path, '--all')
     assert code == 0 and _block(text)[1:] == [
-        'before: writers hires.reserved at store.py:legacy was broken at task start -> leave it unless your task is about it',
+        'before: writers hires.reserved at store.py:legacy was broken at task start -> call reserve instead',
         'not compared: unrelated (changed.py:1) -> not a failure',
     ], text
     (tmp_path / 'shop/api.py').write_text('def cancel(db, hire_id):\n    db.execute("UPDATE hires SET reserved = 0 WHERE id = ?", (hire_id,))\n', encoding='utf-8')
@@ -1115,8 +1115,8 @@ def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(t
     (tmp_path / 'src/a.ts').write_text(body.format(limit=10).replace('* 100) / 100', '* 1000) / 1000'), encoding='utf-8')
     static = lambda: _check(tmp_path, '--static')
     code, text = static()
-    assert code == 0 and _block(text)[1:] == ['before: copies total at a.ts:total differed from its same-named copies at task start '
-                                              '-> leave it unless your task is about it'], text
+    assert code == 0 and _block(text)[1:] == ['before: copies total at a.ts:total differed from b.ts:total at task start '
+                                              '-> there at task start; yours to change if your task is about it'], text
     _known_ignore(tmp_path, 'copies:total', 'the two totals round differently on purpose until the reports merge')
     code, text = static()
     assert code == 0 and _block(text)[1:] == ['loosened: known.copies-total added with act = "ignore" -> name it in your report; '
@@ -1130,13 +1130,14 @@ def test_a_copies_problem_lists_the_same_functions_after_a_file_is_mapped_again(
             "  for (const item of items) {{\n    if (item > {limit}) {{ sum += item * rate; }} else {{ sum += item; }}\n  }}\n"
             "  return Math.round(sum * 100) / 100;\n}}\n")
     _project(tmp_path, {'src/a.ts': body.format(limit=10), 'src/b.ts': body.format(limit=20), 'src/c.ts': body.format(limit=10)})
-    listed = [f'before: copies save at {name}.ts:save differed from its same-named copies at task start -> leave it unless your task '
-              'is about it' for name in ('a', 'b')]
+    listed = ['before: copies save at a.ts:save differed from b.ts:save at task start']
     code, text = _check(tmp_path, '--static', '--all')
-    assert _block(text)[1:] == listed, text
+    assert [line.partition(' -> ')[0] for line in _block(text)[1:]] == listed, text
+    assert '    at src/a.ts:save' in _cli_fixture.last(tmp_path)
+    assert '    at src/b.ts:save' in _cli_fixture.last(tmp_path)
     (tmp_path / 'src/a.ts').write_text('// rounded to cents\n' + body.format(limit=10), encoding='utf-8')
     code, text = _check(tmp_path, '--static', '--all')
-    assert _block(text)[1:] == listed, text
+    assert [line.partition(' -> ')[0] for line in _block(text)[1:]] == listed, text
 
 
 def test_a_copies_problem_this_task_made_is_impact_and_known_add_with_act_ignore_counts_it(tmp_path):
@@ -1158,7 +1159,7 @@ def test_a_copies_problem_this_task_made_is_impact_and_known_add_with_act_ignore
     code, text = _check(tmp_path, '--static')
     assert code == 0 and _block(text)[1:] == ['loosened: known.copies-save added with act = "ignore" -> name it in your report; '
                                               "loosening an agreement is the owner's decision"], text
-    assert 'ignored: 2 (act = "ignore")' in _cli_fixture.last(tmp_path).splitlines(), _cli_fixture.last(tmp_path)
+    assert 'ignored: 1 entry (2 members) (act = "ignore")' in _cli_fixture.last(tmp_path).splitlines(), _cli_fixture.last(tmp_path)
 
 
 def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path):
@@ -1182,13 +1183,16 @@ def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path
     assert _block(text)[1:] == [], text                      # old: only the --all listing lists it
     code, text = _check(tmp_path, '--all')
     # b/contracts.py and b/kinds.py keep the folder in the name of the a/ files (D17)
+    declaration_step = "these declarations differ in their values; whether they must differ is the owner's decision; " \
+        'python -m flowguard known add declarations:{} --act leave --why TEXT records that'
     assert _block(text)[1:] == [
-        'before: declarations AvailabilityStatus at a/contracts.py:4 was broken at task start -> leave it unless your task is about it'], text
+        'before: declarations AvailabilityStatus at a/contracts.py:4 was broken at task start -> '
+        + declaration_step.format('AvailabilityStatus')], text
     (tmp_path / 'b/kinds.py').write_text('from typing import Literal\nKind = Literal["member", "guest", "staff"]\n', encoding='utf-8')
     code, text = _check(tmp_path)
     assert code == 0 and _block(text)[1:] == [
         "impact: declarations Kind: a/kinds.py:2 declares 'guest' | 'member'; b/kinds.py:2 declares 'guest' | 'member' | 'staff' "
-        '-> fix it, or say why in your report'], text
+        '-> ' + declaration_step.format('Kind')], text
 
 
 def test_two_typescript_union_declarations_with_different_members_are_a_lead(tmp_path):
@@ -1198,7 +1202,8 @@ def test_two_typescript_union_declarations_with_different_members_are_a_lead(tmp
     code, text = _check(tmp_path)
     assert code == 0 and _block(text)[1:] == [
         "impact: declarations LendingStatus: backend/src/lending.ts:1 declares 'ACTIVE' | 'DRAFT' | 'ENDED'; frontend/src/lending.ts:1 declares "
-        "'ACTIVE' | 'DRAFT' -> fix it, or say why in your report"], text
+        "'ACTIVE' | 'DRAFT' -> these declarations differ in their values; whether they must differ is the owner's decision; "
+        'python -m flowguard known add declarations:LendingStatus --act leave --why TEXT records that'], text
 
 
 def test_a_copy_this_change_makes_diverge_from_the_reference_is_new_never_broken_at_task_start(tmp_path):
@@ -1324,11 +1329,13 @@ def test_two_copies_a_task_adds_apart_are_one_impact_line_whose_detail_locates_t
         f'impact: copies display_ancestry: app/psp.py:display_ancestry and web/psp.py:display_ancestry differ -> {step}'], text
     shown = _cli_fixture.last(tmp_path).splitlines()
     line = shown.index(f'impact: copies display_ancestry: app/psp.py:display_ancestry and web/psp.py:display_ancestry differ -> {step}')
-    assert shown[line + 1:line + 5] == [
+    assert shown[line + 1:line + 7] == [
         '    app/psp.py:1 display_ancestry(nodes, start): called by no function through a call the map resolved',
         '    web/psp.py:1 display_ancestry(nodes, start): structural similarity 0.87 to the first copy; called by 1 function '
         'through a resolved call: render (web/view.py:4)',
         '    first difference: app/psp.py:5 break | web/psp.py:5 raise ValueError("cycle")',
+        '    at app/psp.py:display_ancestry',
+        '    at web/psp.py:display_ancestry',
         '    finding copies:display_ancestry'], shown
 
 
@@ -1364,8 +1371,8 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
                     'keeping one implementation or marking each copy same LITERAL makes them agree')
     code, text = _check(tmp_path, '--static', '--all')
     assert code == 0 and _block(text)[1:] == [
-        f'before: copies _literal at {name}:_literal differed from its same-named copies at task start -> leave it unless '
-        'your task is about it' for name in ('build_runtime.py', 'model_source.py')], text
+        'before: copies _literal at build_runtime.py:_literal differed from model_source.py:_literal at task start -> '
+        + step.replace('1.00', '0.89')], text
     brief = brief_lines(load_config(tmp_path))
     assert brief == ['1 open structure issue; highest severity: copy _literal (last check; check --static --all lists each '
                      'with its next step, check --all also copies that drifted apart)'], brief
@@ -1374,17 +1381,17 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
                       encoding='utf-8')
     code, text = _check(tmp_path, '--static')            # the task touches one copy: its line alone (R99)
     assert code == 0 and _block(text)[1:] == [
-        'before: copies _literal at model_source.py:_literal differed from its same-named copies at task start -> leave it '
-        'unless your task is about it'], text
+        'before: copies _literal at model_source.py:_literal differed from build_runtime.py:_literal at task start '
+        '-> there at task start; yours to change if your task is about it'], text
     shown = _cli_fixture.last(tmp_path).splitlines()
-    assert shown[shown.index(_block(text)[1].replace('model_source.py', 'src/app/model_source.py')) + 1:][:5] == [
+    shown_line = _block(text)[1].replace('model_source.py', 'src/app/model_source.py').replace('build_runtime.py', 'packaging/build_runtime.py')
+    assert shown[shown.index(shown_line) + 1:][:3] == [
         '    packaging/build_runtime.py:4 _literal(tree, name): called by no function through a call the map resolved',
         '    src/app/model_source.py:4 _literal(tree, name): structural similarity 1.00 to the first copy; called by no '
         'function through a call the map resolved',
         '    first difference: packaging/build_runtime.py:10 raise LookupError("missing " + name) | '
-        'src/app/model_source.py:10 raise KeyError("no " + name)',
-        f'    {step}',
-        '    finding copies:_literal'], shown
+        'src/app/model_source.py:10 raise KeyError("no " + name)'], shown
+    assert f'    {step}' in shown and '    this change edits _literal' in shown and '    finding copies:_literal' in shown
     code, out = _flowguard(tmp_path, 'known', 'add', 'copies:_literal', '--act', 'ignore', '--why',
                            'the build script must not import the app')
     assert code == 0 and ('known.copies-_literal added to .flowguard/known.toml: act ignore, sites '
@@ -1426,7 +1433,7 @@ def test_a_third_copy_a_task_adds_names_the_copies_it_differs_from_and_its_detai
     assert code == 0 and _block(text)[1:] == [impact], text
     shown = _cli_fixture.last(tmp_path).splitlines()
     line = shown.index(impact.replace('report_', 'app/report_'))
-    assert shown[line + 1:line + 7] == [
+    assert shown[line + 1:line + 10] == [
         '    app/report_a.py:1 _section(title, rows): called by 1 function through a resolved call: build_a (app/report_a.py:8)',
         '    app/report_b.py:1 _section(heading, items): structural similarity 1.00 to the first copy; called by 1 function '
         'through a resolved call: build_b (app/report_b.py:8)',
@@ -1434,6 +1441,9 @@ def test_a_third_copy_a_task_adds_names_the_copies_it_differs_from_and_its_detai
         'through a resolved call: build_c (app/report_c.py:8)',
         '    first difference: app/report_a.py:1 def _section(title, rows): | app/report_b.py:1 def _section(heading, items):',
         '    first difference: app/report_a.py:1 def _section(title, rows): | app/report_c.py:1 def _section(name, entries):',
+        '    at app/report_c.py:_section',
+        '    at app/report_a.py:_section',
+        '    at app/report_b.py:_section',
         '    finding copies:_section'], shown
 
 

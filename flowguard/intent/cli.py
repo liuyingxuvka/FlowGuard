@@ -581,6 +581,8 @@ def _pytest_line(outcome):
     """pytest's own outcome of a session (`plugin.session_outcome`) as `show --last` prints it beside FlowGuard's lines:
     `pytest: exit 1, 1 failed, stopped early (-x)`."""
     errors = outcome['errors']
+    if outcome['exit'] == 1 and outcome.get('flowguard_red') and not (outcome['failed'] or errors or outcome['stopped']):
+        return 'pytest: exit 1 (FlowGuard red; 0 tests failed)'
     return (f'pytest: exit {outcome["exit"]}, {outcome["failed"]} failed' + (f', {errors} error{"s" * (errors != 1)}' if errors else '')
             + (f', {outcome["stopped"]}' if outcome['stopped'] else ''))
 
@@ -608,17 +610,20 @@ def _timing_lines(timing):
     return lines
 
 
-def _finding_line(line):
+def _finding_line(line, *, locations=None):
     """The same complete finding and details in both saved-run views."""
     from .signals import family_of
     result = [f'{line["kind"]}: {line["text"]}' + (f' -> {line["step"]}' if line['step'] else '')]
     result.extend('    ' + detail for detail in line['detail'])
+    if locations is not None:
+        places = line['places'] or [locations.get(line['function'])]
+        result.extend(f'    at {place}' for place in dict.fromkeys(places) if place)
     if family_of(line['name']) not in ('', 'input'):
         result.append(f'    finding {line["name"]}')
     return result
 
 
-def _run_lines(run, full=False):
+def _run_lines(run, full=False, *, locations=None):
     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
     ran it and when (`FlowGuard 5.1.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
     no version), a later start of the slot that did not report, pytest's own outcome, the run's first line, then every
@@ -642,7 +647,7 @@ def _run_lines(run, full=False):
     lines.append(run['title'])
     reasons = {}
     for line in run['lines']:
-        lines.extend(_finding_line(line))
+        lines.extend(_finding_line(line, locations=locations if locations is not None else {}))
         if line['kind'] == 'not compared' and line['function']:
             tests = run.get('function_tests', {}).get(line['function'], ())
             if full and tests:
@@ -660,7 +665,11 @@ def _run_lines(run, full=False):
             more = f' (+{len(places) - 5} locations)' if len(places) > 5 else ''
             lines.append(f'    {len(places)}: {reason} ({shown}){more}')
     if run['ignored']:
-        lines.append(f'ignored: {run["ignored"]} (act = "ignore")')
+        from .owners import _counted
+        if entries := run.get('ignored_entries'):
+            lines.append(f'ignored: {_counted(len(entries), "entry", "entries")} ({_counted(run["ignored"], "member")}) (act = "ignore")')
+        else:
+            lines.append(f'ignored: {run["ignored"]} (act = "ignore")')
     if run.get('compared'):
         lines.append('compared:' if run['run'] == 'vitest' else 'compared, unchanged:')
         lines.extend('    ' + text for text in run['compared'])
@@ -705,14 +714,20 @@ def show_last(cfg, full=False):
     prints it, then what the brief counts
     besides their lines (`_kept_lines`). Read from the cache (`cache.read_runs`, `cache.read`), without building the
     map."""
+    from ..structure.store import MapCacheError
     from .differences import display
     runs, kept = cache.read_runs(cfg), _kept_lines(cfg, cache.read(cfg))
     notices = cache.cache_notices(cfg)
     if not runs and not kept and not notices:
         print('FlowGuard: no last run recorded')
         return 0
+    try:
+        locations = cache.saved_line_locations(cfg, runs)
+    except MapCacheError as error:
+        notices.append(str(error))
+        locations = {}
     display('\n'.join([*(['FlowGuard: no last run recorded'] if not runs else []),
-                       *(line for run in runs for line in _run_lines(run, full)), *notices, *kept]))
+                       *(line for run in runs for line in _run_lines(run, full, locations=locations)), *notices, *kept]))
     return 0
 
 
@@ -2028,12 +2043,12 @@ def _legacy_lines(listed):
     """`--all`: a before line for each kind of handler body of the ledger's unreviewed legacy handlers that do not
     hand their error on (`ledger.open_legacy`, its heading and next step in each line's detail)."""
     from .ledger import LEDGER
-    from .signals import BEFORE_STEP, Line, ascii_text
+    from .signals import Line, ascii_text
     if not listed:
         return []
     heading, *groups, step = (ascii_text(line).strip() for line in listed)
     return [Line('before', 'ledger:legacy:' + group.partition(':')[0], '', 'ledger legacy: ' + group,
-                 BEFORE_STEP, (LEDGER,), (heading, step)) for group in groups]
+                 step.removeprefix('Next: '), (LEDGER,), (heading,)) for group in groups]
 
 
 def _declared_at(model, identifier):

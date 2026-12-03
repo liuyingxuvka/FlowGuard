@@ -42,11 +42,13 @@ def test_an_old_member_is_before_only_when_the_change_touches_its_function_or_wi
         ('red', 'pair:A>B', 'm:f'), ('before', 'pair:A>B', 'm:g')]
     before = deliver([PAIR], touched_functions={'m:g'}, touched_files=())[0][1]
     assert (before.text, before.step) == ('subject pair:A>B at src/b.py:g was broken at task start',
-                                          'leave it unless your task is about it')
+                                          'there at task start; yours to change if your task is about it')
+    assert before.detail == ('writes A', 'this change edits g')
     # The file of an old function-level member is no touch: only its function is.
     assert kinds(deliver([PAIR], touched_functions={'m:other'}, touched_files={'src/b.py'})[0]) == [('red', 'pair:A>B', 'm:f')]
     assert kinds(deliver([PAIR], touched_functions=(), touched_files=(), everything=True)[0]) == [
         ('red', 'pair:A>B', 'm:f'), ('before', 'pair:A>B', 'm:g')]
+    assert deliver([PAIR], touched_functions=(), touched_files=(), everything=True)[0][1].step == 'fix m:g'
 
 
 @pytest.mark.parametrize('act', ['leave', 'ask', 'fix', 'ignore'])
@@ -144,8 +146,7 @@ def test_writers_findings_have_lines_of_their_own_only_with_everything():
     # pt-smoke-3: a field without a writers agreement broke none; its before line states what held at task start.
     held = replace(writers, held='Order.status has no writers agreement and 2 files write it')
     assert [line.text for line in deliver([held], touched_functions=(), touched_files=(), everything=True)[0]
-            if line.kind == 'before'] == ['Order.status has no writers agreement and 2 files write it, src/b.py:g among them; '
-                                          'so at task start']
+            if line.kind == 'before'] == ['Order.status has no writers agreement and 2 files write it (src/b.py); so at task start']
 
 
 @pytest.mark.parametrize('act, step', [

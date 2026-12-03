@@ -814,7 +814,7 @@ def test_check_all_lists_unreviewed_legacy_fallbacks_of_production_code_by_how_t
     legacy = lambda found: [line for line in found.lines if line.name.startswith('ledger:legacy:')]
     assert legacy(_owner_findings(cfg, everything=True)) == _legacy_lines(expected) and not legacy(_owner_findings(cfg))
     assert [(line.kind, line.text, line.step) for line in _legacy_lines(expected)] == [
-        ('before', f'ledger legacy: {text}', 'leave it unless your task is about it') for text in (
+        ('before', f'ledger legacy: {text}', expected[-1].strip().removeprefix('Next: ')) for text in (
             'returns or substitutes another value: 3 handlers: src/shop/stock.py:4 old_reader, web/roles.ts:2 allowedRoles, web/roles.ts:17 scopes',
             'only logs: 1 handler: web/roles.ts:8 notify', 'empty body: 2 handlers: src/shop/stock.py:18 nothing, web/roles.ts:5 syncAll')]
 

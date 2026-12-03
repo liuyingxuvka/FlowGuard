@@ -204,8 +204,14 @@ def test_fields_several_files_write_without_an_agreement_have_lines_only_with_al
     assert (issue.family, issue.subject) == ('writers', 'no writers agreement for Item.note')
     assert issue.fresh == frozenset({_module(tmp_path, 'app/fourth.ts') + ':fourth'})
     assert _kinds(_deliver(found), issue.name) == []           # merged into the impact line of a changed function
-    assert _kinds(_deliver(_found(tmp_path, everything=True), everything=True), issue.name) == [
-        ('before', 'first'), ('before', 'second'), ('before', 'third'), ('impact', 'fourth')]
+    before, impact = (line for line in _deliver(_found(tmp_path, everything=True), everything=True)
+                      if line.name == issue.name)
+    assert before.kind == 'before'
+    assert before.text == ('Item.note has no writers agreement and 3 files write it '
+                           '(app/first.ts, app/second.ts, app/third.ts); so at task start')
+    assert before.places == ('app/first.ts:first', 'app/second.ts:second', 'app/third.ts:third')
+    assert 'this change edits first' in before.detail
+    assert impact.kind == 'impact' and impact.places == ('app/fourth.ts:fourth',)
 
 
 def test_declarations_that_already_differed_are_before_in_a_touched_file_and_new_ones_are_impact(tmp_path):
@@ -216,13 +222,17 @@ def test_declarations_that_already_differed_are_before_in_a_touched_file_and_new
     found = _found(tmp_path)
     kind, tone = _issue(found, 'declarations:Kind'), _issue(found, 'declarations:Tone')
     assert (kind.family, kind.subject, kind.fresh) == ('declarations', 'declarations Kind', frozenset())
-    assert kind.parts == (('', 'app/a.ts:1', "declares 'a' | 'b'; app/b.ts:1 declares 'a' | 'b' | 'c'",
-                           'keep one definition and reference it elsewhere; use different names if intentionally different'),)
+    old_values = "declares 'a' | 'b'; app/b.ts:1 declares 'a' | 'b' | 'c'"
+    owner_step = ("these declarations differ in their values; whether they must differ is the owner's decision; "
+                  'python -m flowguard known add declarations:{} --act leave --why TEXT records that')
+    assert kind.parts == (('', 'app/a.ts:1', old_values, owner_step.format('Kind')),)
     assert tone.fresh == frozenset({''}) and tone.files == frozenset({'app/c.ts', 'app/d.ts'})
-    lines = _deliver(found)
-    assert [(line.kind, line.text) for line in lines if line.name in (kind.name, tone.name)] == [
+    before, impact = (line for line in _deliver(found) if line.name in (kind.name, tone.name))
+    assert [(line.kind, line.text) for line in (before, impact)] == [
         ('before', 'declarations Kind at app/a.ts:1 was broken at task start'),
         ('impact', "declarations Tone: app/c.ts:1 declares 'x' | 'y'; app/d.ts:1 declares 'x' | 'z'")]
+    assert before.detail == (old_values,)
+    assert impact.step == owner_step.format('Tone')
 
 
 # ---- the [structure] section 5.0 removed, a label spelled another way, changed-alone ----------------------------
@@ -303,7 +313,8 @@ def test_the_structure_count_leaves_out_the_findings_only_the_lines_report(tmp_p
         static = owners.static_findings(cfg, graph, index, 'HEAD', everything=True)
         checked = owners.check_findings(cfg, graph, index, 'HEAD', everything=True, static=static)
     for found in (static, checked):
-        assert found.summary == dict(count=1, writers=0, top=['row creation Ghost'], regions=0, unwritable=0), found.summary
+        assert found.summary == dict(count=1, writers=0, top=['row creation Ghost'], writer_fields=[],
+                                     regions=0, unwritable=0), found.summary
     listed, _ = signals.deliver(checked.issues, touched_functions=(), touched_files=(), everything=True)
     assert {'writer:Item.state', 'declarations:Kind', 'uncreated:Ghost'} <= {line.name for line in listed}, listed
 
