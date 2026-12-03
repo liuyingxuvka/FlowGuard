@@ -4085,8 +4085,8 @@ def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_p
     in its tests when an edit lands and api's run prepares the new state of the change. api's preparation removed every
     other plan-*.json, and web's report then stopped with `FileNotFoundError: ... plan-....json` (with real vitest:
     `FAIL |flowguard| session.test.mjs > FlowGuard execution side`, `Tests 1 failed | 2 passed (3)`, exit 1). A
-    preparation now removes only the plans no start note of a run that has not reported names: web's stays while it
-    runs (also when a second run of web/ prepares that state meanwhile), goes with the next preparation after web
+    preparation removes only unleased plans. Web's stays while it runs, including when a second web/ run starts.
+    It goes with the next preparation after web
     reported, and a plan gone anyway (by hand) is one not compared line of the report, which exits 0 and fails no
     session test."""
     import sqlite3
@@ -4101,7 +4101,7 @@ def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_p
                                            encoding='utf-8', newline='\n')      # an edit meanwhile: another state
     api = vitest.prepare(str(root), str(root / 'api'))
     assert web['status'] == api['status'] == 'on' and web['plan'] != api['plan'] and Path(web['plan']).is_file(), (web, api)
-    # a second run of web/ meanwhile, of the new state: its note replaces the first run's, whose plan stays
+    # The second web/ run replaces the first run's start note. The first run's plan remains leased.
     assert vitest.prepare(str(root), str(root / 'web'))['plan'] == api['plan'] and Path(web['plan']).is_file()
     capsys.readouterr()
     observations = tmp_path / 'obs-web'
@@ -4125,6 +4125,217 @@ def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_p
         last = json.loads(con.execute('SELECT v FROM meta WHERE k = ?', ('last_lines:vitest:api',)).fetchone()[0])
     assert 'started' not in last and last['lines'][0]['detail'] == [
         f'its plan was removed after its preparation (.flowguard/cache/vitest/{name})'], last
+
+
+def _overlapping_apps(root):
+    files = {'pyproject.toml': '[tool.flowguard]\n'}
+    for package in ('web', 'api'):
+        files.update({
+            f'{package}/package.json': json.dumps(dict(name=package, private=True, type='module',
+                                                       devDependencies={'vitest': VITEST})),
+            f'{package}/src/a.ts': 'export function f(x: number): number { return x + 1; }\n',
+        })
+    return _commit(root, files)
+
+
+def _edit_addend(root, package, addend):
+    _write(root, {f'{package}/src/a.ts': f'export function f(x: number): number {{ return x + {addend}; }}\n'})
+
+
+def _lease_report(root, plan, package, result):
+    code, text = _report(root, plan['plan'], package=package,
+                         records=[dict(id=f'typescript/{package}/src/a.ts:f', args=[1], result=result)])
+    assert code == 0, text
+    return text
+
+
+def _lease_rows(root):
+    from flowguard.intent.cache import task_reader
+    from flowguard.intent.config import load_config
+
+    with task_reader(load_config(root).cache / 'task.sqlite') as con:
+        row = con.execute("SELECT v FROM meta WHERE k = 'vitest_leases'").fetchone()
+    return json.loads(row[0]) if row else []
+
+
+def test_same_package_overlap_preserves_plans_after_another_package_prepares_and_reports(tmp_path):
+    from flowguard.intent import vitest
+
+    root = _overlapping_apps(tmp_path)
+    assert _flowguard(root, 'new-task')[0] == 0
+    _edit_addend(root, 'web', 2)
+    first = vitest.prepare(root, root / 'web')
+    _edit_addend(root, 'web', 3)
+    second = vitest.prepare(root, root / 'web')
+    _edit_addend(root, 'api', 4)
+    third = vitest.prepare(root, root / 'api')
+    assert len({plan['plan'] for plan in (first, second, third)}) == 3
+
+    api_report = _lease_report(root, third, 'api', 5)
+    first_report = _lease_report(root, first, 'web', 3)
+
+    _edit_addend(root, 'api', 5)
+    fourth = vitest.prepare(root, root / 'api')
+    assert Path(fourth['plan']).is_file()
+    second_report = _lease_report(root, second, 'web', 4)
+    for (result, text) in [(3, first_report), (4, second_report), (5, api_report)]:
+        assert f'(x=1) was 2, now {result}' in text and 'its plan was removed' not in text, (first_report, second_report, api_report)
+    remaining, = _lease_rows(root)
+    assert remaining[0] == Path(fourth['plan']).relative_to(root).as_posix()
+    assert Path(fourth['plan']).is_file() and not Path(first['plan']).exists()
+    _lease_report(root, fourth, 'api', 6)
+    assert _lease_rows(root) == []
+
+    _edit_addend(root, 'api', 6)
+    final = vitest.prepare(root, root / 'api')
+    path = Path(final['plan'])
+    assert set(path.parent.glob('plan-*.json')) == {path}
+
+
+def test_next_preparation_reclaims_an_expired_lease_and_a_late_report_stays_green(tmp_path):
+    import time
+    from flowguard.intent import cache, vitest
+    from flowguard.intent.config import load_config
+
+    root = _overlapping_apps(tmp_path)
+    assert _flowguard(root, 'new-task')[0] == 0
+    _edit_addend(root, 'web', 2)
+    prior = vitest.prepare(root, root / 'web')['plan']
+    relative = Path(prior).relative_to(root).as_posix()
+    with cache.task_writer(load_config(root)) as con:
+        cache.put_meta(con, 'vitest_leases', json.dumps([[relative, time.time() - 25 * 60 * 60]]))
+    _edit_addend(root, 'web', 3)
+    current = vitest.prepare(root, root / 'web')['plan']
+    assert current != prior and not Path(prior).exists()
+    lease, = _lease_rows(root)
+    assert lease[0] == Path(current).relative_to(root).as_posix()
+
+    status, outcome = _report(root, prior, package='web', in_test=True)
+    assert status == outcome['red'] == 0, outcome
+    assert outcome['text'].splitlines()[1:] == [
+        'not compared: the calls this vitest run recorded (its plan was removed after its preparation) -> not a failure']
+    assert _lease_rows(root) == [lease]
+
+
+def test_vitest_retry_reuses_its_verdict_and_returns_only_one_lease(vitest_home):
+    from flowguard.intent import vitest
+
+    root = _overlapping_apps(vitest_home / 'lease-retry')
+    _write(root, {
+        'web/src/a.ts': '// flowguard: same AMOUNT ref\nexport function f(x: number) { return x + 1; }\n',
+        'web/src/copy.ts': '// flowguard: same AMOUNT\nexport function copy(x: number) { return x + 1; }\n',
+        'web/tests/a.test.ts': "import { expect, it } from 'vitest';\nimport { f } from '../src/a';\n"
+                               "import { copy } from '../src/copy';\nit('calls both', () => {\n"
+                               '  expect(f(1)).toBe(2); expect(copy(1)).toBeGreaterThan(1);\n});\n',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='fixture with wired tests')
+    assert _flowguard(root, 'new-task')[0] == 0
+    copy = root / 'web/src/copy.ts'
+    copy.write_text(copy.read_text(encoding='utf-8').replace('x + 1', 'x + 2'), encoding='utf-8')
+    held = Path(vitest.prepare(root, root / 'web')['plan'])
+    original, = _lease_rows(root)
+    code, text = _vitest(root / 'web', vitest_home, '--retry=2', '--maxWorkers=2', '--reporter=default')
+    assert code == 1 and '(retry x2)' in text and 'red: same AMOUNT' in text, text
+    pending, = _lease_rows(root)
+    assert pending[0] == original[0] == held.relative_to(root).as_posix()
+    assert pending[1] > original[1], (original, pending)
+
+    _edit_addend(root, 'api', 4)
+    vitest.prepare(root, root / 'api')
+    assert held.is_file() and pending in _lease_rows(root)
+
+
+def test_overlapping_real_vitest_runs_compare_each_prepared_source(vitest_home):
+    import time
+    from flowguard.intent import cache, vitest
+    from flowguard.intent.config import load_config
+
+    root = _overlapping_apps(vitest_home / 'lease-overlap')
+    test = '''
+        import { existsSync, writeFileSync } from 'node:fs';
+        import { expect, it } from 'vitest';
+        import { f } from '../src/a';
+
+        it('returns the prepared value', async () => {
+            expect(f(1)).toBe(Number(process.env.EXPECTED));
+            if (process.env.GATE) {
+                writeFileSync(process.env.READY, 'called f');
+                while (!existsSync(process.env.GATE)) {
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                }
+            }
+        }, 120000);
+    '''
+    _write(root, {f'{package}/tests/a.test.ts': test for package in ('web', 'api')})
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='fixture with wired tests')
+    assert _flowguard(root, 'new-task')[0] == 0
+    gate, ready = root / 'continue-first', root / 'first-called'
+    command = [_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=2']
+    processes = []
+
+    def run(package, expected, **environment):
+        process = subprocess.Popen(command, cwd=root / package, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   encoding='utf-8', env=dict(_environment(), EXPECTED=str(expected), **environment))
+        processes.append(process)
+        return process
+
+    def wait_for_launch(process, ready_when):
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if ready_when() or process.poll() is not None:
+                return
+            time.sleep(0.025)
+        raise AssertionError('the running fixture did not reach its preparation or call')
+
+    def finish(process, package, expected):
+        raw, _ = process.communicate(timeout=120)
+        text = display_text(ANSI.sub('', raw))
+        assert process.returncode == 0 and 'its plan was removed' not in text, text
+        assert any(line.startswith(f'changed: f ({package}/src/a.ts:1): (x=1) was 2, now {expected}')
+                   for line in _block(text)), text
+
+    try:
+        _edit_addend(root, 'web', 2)
+        first = run('web', 3, GATE=str(gate), READY=str(ready))
+        wait_for_launch(first, lambda: ready.is_file() and bool(_lease_rows(root)))
+        assert ready.is_file() and first.poll() is None
+        first_lease, = _lease_rows(root)
+
+        _edit_addend(root, 'web', 3)
+        second = run('web', 4)
+        wait_for_launch(second, lambda: any(row != first_lease for row in _lease_rows(root)))
+        earlier = _lease_rows(root)
+        _edit_addend(root, 'api', 4)
+        third = run('api', 5)
+        wait_for_launch(third, lambda: any(row not in earlier for row in _lease_rows(root)))
+        finish(second, 'web', 4)
+        finish(third, 'api', 5)
+        assert _lease_rows(root) == [first_lease] and first.poll() is None
+
+        gate.touch()
+        finish(first, 'web', 3)
+    finally:
+        gate.touch()
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=30)
+
+    assert _lease_rows(root) == []
+    last_web = cache.read_last(load_config(root), 'vitest:web')
+    assert any(line['kind'] == 'changed' and 'now 3' in line['text'] for line in last_web['lines']), last_web
+    _edit_addend(root, 'api', 6)
+    next_plan = Path(vitest.prepare(root, root / 'api')['plan'])
+    assert set(next_plan.parent.glob('plan-*.json')) == {next_plan}
+
+    control = root / 'native.config.mjs'
+    control.write_text("export default { test: { include: ['tests/a.test.ts'] } };\n", encoding='utf-8')
+    native = subprocess.run([*command, '--config', str(control)], cwd=root / 'web', capture_output=True,
+                            encoding='utf-8', timeout=120, env=dict(_environment(), EXPECTED='4'))
+    assert native.returncode == 0, native.stdout + native.stderr
+    assert '1 passed' in native.stdout and 'FlowGuard execution side' not in native.stdout, native.stdout
 
 
 def test_a_vitest_run_whose_preparation_waited_for_the_cache_says_so_in_its_first_line(vitest_home):

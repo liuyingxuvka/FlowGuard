@@ -305,6 +305,7 @@ def test_a_vitest_run_that_never_reported_says_so_above_its_packages_earlier_lin
     cache.keep_last(cfg, _slot('vitest:web', 10.0, [RED]))
     cache.keep_last(cfg, started=('vitest:web', 15.0, 'vitest', len(common.LOCK_WAITS)))
     cache.keep_last(cfg, started=('vitest:api', 12.0, 'vitest', len(common.LOCK_WAITS)))         # api has no earlier run
+    assert 'plan' not in cache.read_last(cfg, 'vitest:web')
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
     at = lambda stamp: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stamp))
     assert capsys.readouterr().out.splitlines() == [

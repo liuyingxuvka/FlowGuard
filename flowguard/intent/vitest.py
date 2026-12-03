@@ -909,10 +909,9 @@ def prepare(root, package=None):
     map checks in its block (design 4.7), and a run without a baseline commit (outside Git, before the first commit, a
     recorded task start this repository lacks) compares its same-name copies as pytest does and says in its title
     that nothing was compared with a baseline (D13). A run that is on notes its start in its package's slot of the last
-    runs (`cache.stamp_start`), which its report replaces; the note names the plan its report reads, which no later
-    preparation removes while the note stands (`cache.keep_last(plan=)`): one plan serves every package's run of
-    this change, and a preparation of another package or of another state of the change removes only plans no run
-    that has not reported reads. vitest shows a successful preparation's stderr nowhere, so the waits of this
+    runs (`cache.stamp_start`), which its report replaces. Each preparation leases its plan (`cache.keep_last`),
+    and only plans without active leases are eligible for removal. A lease expires after 24 hours. vitest shows a
+    successful preparation's stderr nowhere, so the waits of this
     preparation for the map cache's write lock that passed CACHE_NOTICE (`LOCK_WAITS`, whose stderr line `check
     --static` and pytest show) are kept in that note, the note's own wait among them, and the report's first line says
     them: only this package's runs write its slot, under the cache's write lock, so of two packages that both waited
@@ -937,9 +936,7 @@ def prepare(root, package=None):
     on = bool(data['files'] or data['unplanned'] or commit is None or _wired(cfg, package))
     scope = cache.vitest_scope(cfg, package)
     # The run's report replaces its start note; one that never reports (killed, timed out) leaves it, and show --last
-    # says so above the package's earlier lines, never the static test's lines as a finished check. The note names
-    # this plan, and the same write removes each other plan that no start note names: one that belongs to another
-    # change or state, or to a run that reported; never the plan another package's running report reads.
+    # says so above the package's earlier lines. Each active run leases this plan, independent of the package note.
     cache.keep_last(cfg, started=(scope, time.time(), 'vitest', since) if on else None, plan=path)
     data['prepare_seconds'] = time.perf_counter() - started
     atomic_write_text(path, json.dumps(data, ensure_ascii=False))
@@ -967,7 +964,7 @@ def _baseline(cfg):
 
 def _held_plan(path):
     """The plan at `path` as JSON, or None when there is none: not made yet, or removed after its preparation (by
-    hand, or by a later preparation once no start note named it, `cache.keep_last(plan=)`), where a preparation makes
+    hand, or by a later preparation once no active lease names it, `cache.keep_last(plan=)`), where a preparation makes
     it and a report says that it is gone."""
     try:
         return json.loads(path.read_text(encoding='utf-8'))
@@ -1780,19 +1777,29 @@ def _wired(cfg, package):
 
 
 def report(root, plan_path, observations, package=None, *, in_test=False):
-    """Judge this run's observations, merge the map checks the static test saved in this run, print the 4.3 block
-    (`signals.render_block`, a place named by the shortest end of its path no other file of the repository has) and
-    keep its lines for `show --last` in its package's slot; 1 when a line is red. The first line's time is FlowGuard's
-    own: the preparation, the recording, this report and the static test's map checks. `in_test` is the session test
-    (session.test.mjs, run after the project's tests): it keeps the observations and saves the block, its status and the
-    number of its reds the static test did not already fail on, for the session test and the teardown, which prints the
-    block after vitest's summary instead of judging again. A plan removed after the preparation (`_held_plan`) leaves
-    this run's calls unjudged: one not compared line says so (PLAN_GONE), beside the map checks of the static test, and
-    the run is as without FlowGuard (R85)."""
+    """Keep the run's verdict in its observation folder for retries and teardown, or print it in teardown."""
+    from .differences import display
+    from ..map.common import atomic_write_text
+
+    saved = Path(observations) / SESSION
+    if saved.is_file():
+        verdict = json.loads(saved.read_text(encoding='utf-8'))
+    else:
+        verdict = _report_once(root, plan_path, observations, package)
+        if in_test:
+            atomic_write_text(saved, json.dumps(verdict, ensure_ascii=False))
+    if not in_test:
+        shutil.rmtree(observations)
+        display(verdict['text'])
+    return verdict['status']
+
+
+def _report_once(root, plan_path, observations, package):
+    """Judge the run, store its lines for show --last and release its plan lease. A missing plan leaves the recorded
+    calls unjudged and the static checks visible."""
     import os
     from . import cache, signals
     from .config import load_config
-    from .differences import display
     from ..map.common import git_files, waited_note
     started = time.perf_counter()
     cfg = load_config(root)
@@ -1852,15 +1859,9 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     cache.keep_last(cfg, signals.last_run(lines, ignored,
                                           scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
                                           baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
-                                          seconds=seconds, compared=result['comparisons'], timing=timing))
-    status = 1 if red else 0
-    if in_test:
-        (Path(observations) / SESSION).write_text(json.dumps(dict(text=text, status=status, red=mine), ensure_ascii=False),
-                                                  encoding='utf-8')
-    else:
-        shutil.rmtree(observations)     # this run's records are read; the next run starts empty
-        display(text)
-    return status
+                                          seconds=seconds, compared=result['comparisons'], timing=timing),
+                    release=Path(plan_path))
+    return dict(text=text, status=int(bool(red)), red=mine)
 
 
 def main(argv=None):

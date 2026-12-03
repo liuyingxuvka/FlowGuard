@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 import sqlite3
+import time
 
 from .config import intent_files
 from .loader import api_aliases, api_call_name, is_literal, literal_problems
@@ -15,12 +16,14 @@ from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, cache_dir
 
 
 TASK_FORMAT = 'flowguard-task-1'
+LEASES = 'vitest_leases'
+LEASE_SECONDS = 24 * 60 * 60
 # Persisted records are owned by one cache. The format marker and meta container belong to each file's schema.
 CACHE_LAYOUT = {
     'map.sqlite': dict(keys={'brief_counts', 'build', 'built_at', 'reader_digest'}, prefixes=('baseline_facts:',),
                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part'}),
     'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
-                             'ordinary_collection', 'runtime_observations', 'vitest_leases', 'task_start_notice',
+                             'ordinary_collection', 'runtime_observations', LEASES, 'task_start_notice',
                              'previous_task_format', 'map_rebuild_notice', 'site_history_build'}, prefixes=('last_lines:',),
                         tables={'reading', 'result', 'test_dependency', 'site_history'}),
 }
@@ -660,12 +663,11 @@ def save_last(con, payload):
     put_meta(con, _last_key(scope), json.dumps(payload, ensure_ascii=False, sort_keys=True))
 
 
-def stamp_start(con, scope, stamp, run, waits, plan=None):
+def stamp_start(con, scope, stamp, run, waits):
     """Note in the slot `scope` that a run of it (kind `run`) started at `stamp`, before it has any lines (vitest's
     preparation), with `waits`, the (path, seconds) waits of its preparation for the map cache's write lock that passed
-    CACHE_NOTICE (`start_waits` reads them for the run's report), and `plan`, the repository path of the plan file its
-    report reads, which no preparation removes while the note stands (`keep_last(plan=)`). The run's own `save_last`
-    replaces the note; a run that never reports (killed, timed out) leaves it, beside the lines of the slot's earlier
+    CACHE_NOTICE (`start_waits` reads them for the run's report). The run's own `save_last` replaces the note.
+    A run that never reports (killed, timed out) leaves it, beside the lines of the slot's earlier
     run, which stay. A slot without an earlier run gets the note alone."""
     from flowguard import __version__
     _write_transaction(con)
@@ -673,40 +675,47 @@ def stamp_start(con, scope, stamp, run, waits, plan=None):
     earlier = json.loads(row[0]) if row else dict(scope=scope, version=__version__, run=run, stamp=None, baseline=None,
                                                     baseline_kind=None, title=None, seconds=None, lines=[], ignored=0,
                                                     compared=[], pytest=None)
-    put_meta(con, _last_key(scope), json.dumps(dict(earlier, started=stamp, waits=[list(wait) for wait in waits], plan=plan),
+    put_meta(con, _last_key(scope), json.dumps(dict(earlier, started=stamp, waits=[list(wait) for wait in waits]),
                                                ensure_ascii=False, sort_keys=True))
 
 
-def _plans_read(con):
-    """The plan files the start notes of every vitest slot name (`stamp_start`): the plans of runs that have not
-    reported, whose reports may still read them. A note of an earlier FlowGuard names none."""
-    rows = con.execute('SELECT v FROM meta WHERE substr(k, 1, ?) = ?', (len(LAST) + 1, LAST + ':')).fetchall()
-    notes = [json.loads(value) for value, in rows]
-    return {note['plan'] for note in notes if 'started' in note and 'plan' in note and note['plan']}
+def _plan_leases(con):
+    """Each unreturned lease as [repository-relative plan path, start time]."""
+    row = con.execute('SELECT v FROM meta WHERE k = ?', (LEASES,)).fetchone()
+    return json.loads(row[0]) if row else []
 
 
-def keep_last(cfg, payload=None, *, started=None, plan=None):
-    """`save_last` (or, with `started` = (scope, stamp, run, since), `stamp_start`) for a run that holds no map
-    connection of its own (`check`, the vitest preparation and report). A start note keeps this process's waits for
-    the cache's write lock from `LOCK_WAITS[since]` on (`since`: how many it held when the run began), the wait of this
-    note for the lock among them: its slot is written by that package's runs alone, under the write lock, so two
-    packages' runs of one change each keep their own. `plan` is a vitest preparation's plan file, which its start
-    note names (with neither `payload` nor `started`, a preparation whose run is off): in the same write, each other
-    plan of its folder that no start note named before this one is removed (`_plans_read`), so a preparation of
-    another package or of another state of the change never removes the plan a run that has not reported reads, its
-    own package's earlier run's among them (R85)."""
+def keep_last(cfg, payload=None, *, started=None, plan=None, release=None):
+    """Save a run or its start note under the task-cache write lock. `started` holds (scope, stamp, run, since), where
+    `since` selects the waits this preparation records for its package. An active preparation adds one lease for
+    `plan`. A preparation removes expired leases and other plans its leases leave unreferenced. A report releases
+    the oldest lease for `release` in the same transaction that saves the report."""
     from flowguard.map import common
     with task_writer(cfg) as con:
-        read = _plans_read(con) if plan is not None else set()
         if started is not None:
             scope, stamp, run, since = started
-            stamp_start(con, scope, stamp, run, [(cfg.rel(path), seconds) for path, seconds in common.LOCK_WAITS[since:]],
-                        None if plan is None else cfg.rel(plan))
+            stamp_start(con, scope, stamp, run, [(cfg.rel(path), seconds) for path, seconds in common.LOCK_WAITS[since:]])
         elif payload is not None:
             save_last(con, payload)
-        for old in Path(plan).parent.glob('plan-*.json') if plan is not None else ():
-            if old != Path(plan) and cfg.rel(old) not in read:
-                old.unlink(missing_ok=True)
+        if release is not None:
+            leases = _plan_leases(con)
+            name = cfg.rel(Path(release))
+            oldest = min((i for i, (path, _) in enumerate(leases) if path == name),
+                         key=lambda i: leases[i][1], default=None)
+            if oldest is not None:
+                del leases[oldest]
+                put_meta(con, LEASES, json.dumps(leases, ensure_ascii=False))
+        if plan is not None:
+            plan = Path(plan)
+            cutoff = time.time() - LEASE_SECONDS
+            leases = [lease for lease in _plan_leases(con) if lease[1] >= cutoff]
+            if started is not None:
+                leases.append([cfg.rel(plan), stamp])
+            put_meta(con, LEASES, json.dumps(leases, ensure_ascii=False))
+            in_use = {path for path, _ in leases}
+            for old in plan.parent.glob('plan-*.json'):
+                if old != plan and cfg.rel(old) not in in_use:
+                    old.unlink(missing_ok=True)
 
 
 def start_waits(cfg, scope):
