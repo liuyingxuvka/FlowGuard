@@ -92,7 +92,7 @@ def _block(result):
 
 
 def _observations(root):
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         return json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['items']
 
 
@@ -180,7 +180,7 @@ def test_sample_5_the_skipped_save_step_is_a_changed_decision_on_the_real_path(s
     assert '    no flowguard comment: compared because its code changed' in last(shop).splitlines()
     # The test is not run again with the old code (6.5); the real current path is recorded without SAVED.
     assert not any('became' in line for line in block), block
-    with sqlite3.connect(shop / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         events = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['events']
     calls = [event['anchor'] for event in events if event['case'] == 'tests/test_publish.py::test_release' and event['phase'] == 'call']
     assert calls == ['ENTRY', 'PUBLISHED'], events

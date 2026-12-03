@@ -102,6 +102,12 @@ Each task then starts with `python -m flowguard new-task`, which records the sta
 
 ## Recording decisions
 
+`.flowguard/cache/map.sqlite` contains source and Git facts. Removing it frees disk space while
+`task.sqlite` keeps the task start, the last pytest and vitest reports, intent results and plan leases.
+The next `show` or `check` that needs the map rebuilds it. A large project's map may take tens of
+megabytes. Removing the entire `.flowguard/cache` directory also removes `ledger-init.json`. Legacy
+ledger entries are unverified until there is a committed ledger or another recorded initialization.
+
 Two copies that must agree each get a `same` comment; `ref` marks the copy that is right when they differ. Use `#` in Python and `//` in TS/JS:
 
 ```python

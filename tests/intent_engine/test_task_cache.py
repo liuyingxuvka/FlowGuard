@@ -1,0 +1,239 @@
+"""Task receipts survive rebuilding their disposable source map."""
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+
+from flowguard.intent import cache
+from flowguard.intent.config import load_config
+from flowguard.intent.signals import last_run
+from flowguard.structure import store
+from tests._pure_helpers import git, write
+from tests.intent_engine import _cli_fixture as cli
+from tests.intent_engine.test_last_run import _at, _tail, _window
+from tests.intent_engine.test_map_cache_errors import DISK_FULL, repository
+from tests.intent_engine.test_plugin import run
+
+
+def rows(path, sql, parameters=()):
+    with closing(sqlite3.connect(path)) as con:
+        return con.execute(sql, parameters).fetchall()
+
+
+def set_format(path, version):
+    with closing(sqlite3.connect(path)) as con, con:
+        con.execute("UPDATE meta SET v=? WHERE k='format'", (version,))
+
+
+def test_history_is_updated_in_place_when_only_lines_move(tmp_path, capsys):
+    db = repository(tmp_path)
+    write(tmp_path, 'filters.py', ''.join(
+        f"def classify_{n}(item):\n"
+        f"    if item.level == {n}: return 'low'\n"
+        f"    return 'high' if item.enabled is True else 'none'\n\n"
+        for n in range(20)))
+    git(tmp_path, 'add', '.')
+    git(tmp_path, 'commit', '-qm', 'decision source')
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    store.build(tmp_path, workers=1)
+    source = tmp_path / 'filters.py'
+    for _ in range(6):
+        source.write_text('# inserted before the decisions\n' + source.read_text())
+        assert cli.main(['check', '--static'], cwd=tmp_path) == 0
+    task = db.with_name('task.sqlite')
+    assert rows(db, 'SELECT count(*) FROM site') == [(40,)]
+    assert rows(task, 'SELECT count(*) FROM site_history') == [(40,)]
+    assert rows(task, 'SELECT min(line) FROM site_history') == [(7,)]
+    assert not rows(db, "SELECT name FROM sqlite_master WHERE name='site_history'")
+
+
+def test_disposable_map_can_be_removed_without_losing_baseline_or_last_runs(tmp_path, capsys):
+    db = repository(tmp_path)
+    baseline = git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    write(tmp_path, 'app/m0.py', 'def func_0_0(value): return value + 0 + 0\n')
+    git(tmp_path, 'add', '.')
+    git(tmp_path, 'commit', '-qm', 'equivalent change')
+    first = run(tmp_path)
+    assert first.returncode == 0 and '1 passed' in first.stdout, first.stdout + first.stderr
+    cfg = load_config(tmp_path)
+    cache.keep_last(cfg, last_run([], 0, scope='vitest:.', run='vitest', stamp=1.0, baseline=baseline, kind='task',
+                                  title='vitest test receipt', seconds=0.25))
+    saved = cli.last(tmp_path)
+    assert 'vitest test receipt' in saved
+    db.unlink()
+    assert cli.last(tmp_path) == saved
+    second = run(tmp_path)
+    assert second.returncode == 0 and f'since {baseline[:7]}, 1 commit before HEAD' in second.stdout, second.stdout
+    assert 'recorded by this run' not in second.stdout
+    assert rows(db.with_name('task.sqlite'), "SELECT count(*) FROM reading") == [(1,)]
+    assert not rows(db, "SELECT name FROM sqlite_master WHERE name='reading'")
+    assert not rows(db, "SELECT k FROM meta WHERE k LIKE 'last_lines%' OR k='task_baseline'")
+    shutil.rmtree(db.parent)
+    newest = git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+    third = run(tmp_path)
+    assert third.returncode == 0 and f'since {newest[:7]}, recorded by this run' in third.stdout, third.stdout
+    assert f'task start recorded now at HEAD {newest[:7]} (none was recorded)' in cli.last(tmp_path)
+
+
+def test_red_intent_brief_survives_removing_only_the_map(tmp_path, capsys):
+    _window(tmp_path)
+    complete = run(tmp_path)
+    assert complete.returncode == 1, complete.stdout + complete.stderr
+    partial = run(tmp_path, 'tests/test_other.py')
+    assert partial.returncode == 0, partial.stdout + partial.stderr
+    collected_at = _at(tmp_path)
+    line = f'2 red in the intent results (complete collection at {collected_at}): python -m flowguard show --last'
+    assert _tail(tmp_path, capsys) == [line]
+    last_before = cli.last(tmp_path)
+
+    source_map = load_config(tmp_path).cache / 'map.sqlite'
+    source_map.unlink()
+
+    assert _tail(tmp_path, capsys) == [line]
+    assert cli.last(tmp_path) == last_before
+    assert not source_map.exists()
+
+
+def test_old_format_rebuild_explains_the_new_task_start_once(tmp_path, capsys):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    set_format(db, 'flowguard-map-1')
+    with closing(sqlite3.connect(db)) as con, con:
+        con.executemany('INSERT INTO meta VALUES (?,?)', [
+            ('task_baseline', json.dumps({'commit': 'f' * 40})),
+            ('last_lines', 'obsolete run from the old map'),
+        ])
+    task = db.with_name('task.sqlite')
+    task.unlink(missing_ok=True)
+    head = git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+    first = run(tmp_path)
+    assert first.returncode == 0 and '1 passed' in first.stdout, first.stdout + first.stderr
+    assert f'since {head[:7]}, recorded by this run' in first.stdout
+    assert 'map cache rebuilt:' not in first.stdout
+    last = cli.last(tmp_path)
+    assert 'map cache rebuilt: .flowguard/cache/map.sqlite had format flowguard-map-1' in last
+    assert 'obsolete run from the old map' not in last
+    assert cli.main([], cwd=tmp_path) == 0
+    brief = capsys.readouterr().out
+    assert 'map cache rebuilt: .flowguard/cache/map.sqlite had format flowguard-map-1' in brief
+    assert f'task start recorded now at HEAD {head[:7]}' in brief
+    assert 'the task start, last runs and readings kept there were not read' in brief
+    second = run(tmp_path)
+    assert 'recorded by this run' not in second.stdout
+    assert rows(db, "SELECT v FROM meta WHERE k='format'") == [(store.FORMAT,)]
+
+
+def test_rebuild_rollback_does_not_accept_the_new_format(tmp_path):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    set_format(db, 'obsolete-fixture')
+    before = rows(db, 'SELECT id, fp FROM node ORDER BY id')
+    write(tmp_path, 'conftest.py', "FAIL_SQL = 'INSERT OR REPLACE INTO node'\n" + DISK_FULL)
+    failed = run(tmp_path)
+    assert failed.returncode == 1 and '1 passed' in failed.stdout, failed.stdout + failed.stderr
+    assert [line.partition(':')[0] for line in cli.block(failed) if line.startswith('red: ')] == ['red']
+    assert 'database or disk is full' in failed.stdout
+    assert rows(db, "SELECT v FROM meta WHERE k='format'") == [('obsolete-fixture',)]
+    assert rows(db, 'SELECT id, fp FROM node ORDER BY id') == before
+    (tmp_path / 'conftest.py').unlink()
+    succeeded = run(tmp_path)
+    assert succeeded.returncode == 0 and '1 passed' in succeeded.stdout, succeeded.stdout + succeeded.stderr
+    assert rows(db, "SELECT v FROM meta WHERE k='format'") == [(store.FORMAT,)]
+
+
+def test_new_task_prunes_facts_from_older_baselines(tmp_path):
+    db = repository(tmp_path, files=3)
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    for cycle in range(5):
+        for module in range(3):
+            write(tmp_path, f'app/m{module}.py', f'def func_{module}_0(value): return value + {cycle} + 0\n')
+        assert cli.main(['check', '--static'], cwd=tmp_path) == 0
+        facts = rows(db, "SELECT count(*) FROM meta WHERE k LIKE 'baseline_facts:%'")
+        assert facts == [(111,)]
+        git(tmp_path, 'add', '.')
+        git(tmp_path, 'commit', '-qm', 'next baseline')
+        assert cli.main(['new-task'], cwd=tmp_path) == 0
+
+
+def test_task_cache_format_refuses_old_receipts_then_records_a_new_start(tmp_path, capsys):
+    db = repository(tmp_path)
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    task = db.with_name('task.sqlite')
+    assert task.is_file()
+    set_format(task, 'task-from-a-different-version')
+    result = run(tmp_path)
+    assert result.returncode == 0 and 'recorded by this run' in result.stdout, result.stdout + result.stderr
+    assert cli.main([], cwd=tmp_path) == 0
+    assert 'task.sqlite has format task-from-a-different-version; its task start, last runs and readings were not read' in capsys.readouterr().out
+    cfg = load_config(tmp_path)
+    assert cache.task_baseline(cfg)[1] == 'task'
+
+
+def test_new_task_reports_failed_vacuum_after_recording_the_baseline(tmp_path, capsys):
+    db = repository(tmp_path)
+    before = "FAIL_SQL = 'VACUUM'\n" + DISK_FULL
+    assert cli.main(['new-task'], cwd=tmp_path, before_main=before) == 0
+    assert '.flowguard/cache/map.sqlite could not be compacted: database or disk is full' in capsys.readouterr().err
+    cfg = load_config(tmp_path)
+    assert cache.session_baseline(cfg) == git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+    assert rows(db, 'PRAGMA quick_check') == [('ok',)]
+    write(tmp_path, 'conftest.py', before)
+    ordinary = run(tmp_path)
+    assert ordinary.returncode == 0 and '1 passed' in ordinary.stdout, ordinary.stdout + ordinary.stderr
+    assert 'could not be compacted' not in ordinary.stdout + ordinary.stderr
+
+
+def test_directory_link_relocates_one_worktree_cache_without_git_noise(tmp_path):
+    import os
+    import subprocess
+    worktree, disk = tmp_path / 'worktree', tmp_path / 'other-filesystem'
+    worktree.mkdir()
+    disk.mkdir()
+    db = repository(worktree)
+    db.parent.parent.mkdir()
+    if os.name == 'nt':
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(db.parent), str(disk)], check=True, capture_output=True)
+    else:
+        db.parent.symlink_to(disk, target_is_directory=True)
+    exclude = Path(git(worktree, 'rev-parse', '--git-path', 'info/exclude').decode().strip())
+    with (worktree / exclude).open('a', encoding='utf-8') as file:
+        file.write('\n/.flowguard/cache\n')
+    git(worktree, 'check-ignore', '--quiet', '--', '.flowguard/cache')
+    assert cli.main(['new-task'], cwd=worktree) == 0
+    assert cli.main(['check', '--static'], cwd=worktree) == 0
+    assert (disk / 'map.sqlite').samefile(db)
+    assert (disk / 'task.sqlite').samefile(db.with_name('task.sqlite'))
+    assert git(worktree, 'status', '--short') == b''
+
+
+def test_cache_writer_keys_and_tables_have_one_owner(tmp_path):
+    import ast
+    from flowguard.intent import plugin, vitest
+
+    source = repository(tmp_path)
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    assert cli.main(['check', '--static'], cwd=tmp_path) == 0
+    assert run(tmp_path).returncode == 0
+    dynamic_keys = {cache._last_key(scope) for scope in (cache.REPO, cache.STATIC, 'vitest:web')}
+    literal_keys = set()
+    for module in (cache, plugin, vitest, store):
+        tree = ast.parse(Path(module.__file__).read_text(encoding='utf-8'))
+        literal_keys.update(call.args[1].value for call in ast.walk(tree)
+                            if isinstance(call, ast.Call) and len(call.args) > 1
+                            and isinstance(call.func, ast.Name) and call.func.id in ('_meta', 'put_meta')
+                            and isinstance(call.args[1], ast.Constant) and isinstance(call.args[1].value, str))
+
+    def owners(key):
+        return [filename for filename, layout in cache.CACHE_LAYOUT.items()
+                if key in layout['keys'] or key.startswith(layout['prefixes'])]
+
+    for key in literal_keys | dynamic_keys:
+        assert len(owners(key)) == 1, key
+    files = (source, source.with_name('task.sqlite'))
+    for database in files:
+        assert {k for (k,) in rows(database, "SELECT k FROM meta WHERE k<>'format'")
+                if owners(k) != [database.name]} == set()
+        assert {n for (n,) in rows(database, "SELECT name FROM sqlite_master WHERE type='table' AND name<>'meta'")} \
+            == cache.CACHE_LAYOUT[database.name]['tables']

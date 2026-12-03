@@ -374,7 +374,7 @@ def _brief_selection(last, attempt, failed):
     return '; '.join(facts), current
 
 
-def _brief(cfg, data, baseline, note='', *, structure=()):
+def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
     """The brief (design 4.7, at most BRIEF_LINES lines, no map, no project code): the baseline with its note; the
     first rules of .flowguard/rules.toml in file order; the open matters of .flowguard/known.toml (ask, not asked yet;
     ask, asked; fix; leave; never ignore); the last check's lines (`health.brief_lines`: one count of the open
@@ -387,7 +387,7 @@ def _brief(cfg, data, baseline, note='', *, structure=()):
     from .sources import catalog
     version = '.'.join(__version__.split('.')[:2])
     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
-    head = [first + ('; ' + note.removeprefix('baseline: ') if note else '')]
+    head = [first + ('; ' + note.removeprefix('baseline: ') if note else ''), *notices]
     found = catalog(cfg)
     waiting = _known_order(entry for entry in found.known.values() if entry.act != 'ignore')
     runs = cache.read_runs(cfg)
@@ -406,9 +406,11 @@ def _brief(cfg, data, baseline, note='', *, structure=()):
                 f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
                 f'rewrites {"them" if len(stale) > 1 else "it"}'] if stale else []),
              *(f'{error}; its FlowGuard rules block is not compared' for error in unreadable)]
-    known = [_brief_line(_known_brief(entry), len(waiting) - BRIEF_KNOWN if index == BRIEF_KNOWN - 1 else 0)
-             for index, entry in enumerate(waiting[:BRIEF_KNOWN])]
-    slots = min(BRIEF_RULES, BRIEF_LINES - len(head) - len(fixed) - len(known))
+    available = max(0, BRIEF_LINES - len(head) - len(fixed))
+    known_slots = min(BRIEF_KNOWN, available)
+    known = [_brief_line(_known_brief(entry), len(waiting) - known_slots if index == known_slots - 1 else 0)
+             for index, entry in enumerate(waiting[:known_slots])]
+    slots = min(BRIEF_RULES, available - len(known))
     rules = list(found.rules.values())
     shown = [_brief_line(f'rule.{rule.id}: {rule.text}', len(rules) - slots if index == slots - 1 else 0)
              for index, rule in enumerate(rules[:slots])]
@@ -423,13 +425,17 @@ def screen(cfg, *, new_task=False):
     try:
         baseline, note = cache.remember_baseline(cfg, new_task=new_task)
     except MapCacheError as error:
-        if new_task and error.corrupt:
-            raise MapError(f'{error} -> delete .flowguard/cache/map.sqlite, then python -m flowguard new-task') from error
+        if new_task and error.corrupt and error.path.name == 'map.sqlite':
+            raise MapError(f'{error} -> delete .flowguard/cache/map.sqlite (rebuilt on the next run; '
+                           'the task start and last runs are in task.sqlite), then python -m flowguard new-task') from error
         raise
+    vacuum = cache._vacuum_map(cfg) if new_task and baseline is not None else ''
     data = cache.read(cfg)
     from .differences import display
     structure = brief_lines(cfg)        # the last check's counts; the brief builds no map
-    display('\n'.join(_brief(cfg, data, baseline, note, structure=structure)))
+    display('\n'.join(_brief(cfg, data, baseline, note, structure=structure, notices=cache.cache_notices(cfg))))
+    if vacuum:
+        print(vacuum, file=sys.stderr)
     return int(bool(data['summary']['errors']))
 
 
@@ -675,11 +681,12 @@ def show_last(cfg, full=False):
     map."""
     from .differences import display
     runs, kept = cache.read_runs(cfg), _kept_lines(cfg, cache.read(cfg))
-    if not runs and not kept:
+    notices = cache.cache_notices(cfg)
+    if not runs and not kept and not notices:
         print('FlowGuard: no last run recorded')
         return 0
     display('\n'.join([*(['FlowGuard: no last run recorded'] if not runs else []),
-                       *(line for run in runs for line in _run_lines(run)), *kept]))
+                       *(line for run in runs for line in _run_lines(run)), *notices, *kept]))
     return 0
 
 
@@ -2055,8 +2062,8 @@ def static_check(cfg, *, everything=False, base=None):
                                    kind=start[1], title=heading, seconds=seconds)
         with graph.con:
             cache.save_structure(graph.con, found.summary)
-            if not target:          # inside vitest the vitest report keeps the run, these lines among its own
-                cache.save_last(graph.con, payload)
+        if not target:          # inside vitest the vitest report keeps the run, these lines among its own
+            cache.keep_last(cfg, payload)
     status = int(any(line.kind == 'red' for line in lines))
     if target:
         # the vitest report reads this file (`vitest.static_lines`): the payload show --last reads, and the parts of
@@ -2262,9 +2269,8 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
                              and data['test_collection'][file]['tests']
                              and all(data['tests'].get(nodeid, {}).get('outcome') == 'passed'
                                      for nodeid in data['test_collection'][file]['tests']))}
-            with closing(build(cfg.root, roots=cfg.roots)) as graph:
-                cache.save_test_dependencies(graph.con, completed)
-                graph.con.commit()
+            with cache.task_writer(cfg) as con:
+                cache.save_test_dependencies(con, completed)
     from .owners import baseline as owner_baseline
     revision = owner_baseline(cfg, base)
     if revision is not None and executed:
@@ -2287,10 +2293,9 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
                     continue
                 proof = history.proven(cfg, rule, row, revision)
                 proofs.setdefault(rid, []).append(proof)
-        with closing(build(cfg.root, roots=cfg.roots)) as graph:
+        with cache.task_writer(cfg) as con:
             for rid, found in proofs.items():
-                cache.save_proven(graph.con, model.rules[rid], found)
-            graph.con.commit()
+                cache.save_proven(con, model.rules[rid], found)
         data = cache.read(cfg)
     for group in data['results'].values():
         group['items'] = {item: value for item, value in group['items'].items() if item in declared}

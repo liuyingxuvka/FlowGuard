@@ -1,6 +1,8 @@
 """The last run's measured phases add up to the single total in its terminal block."""
 
+from contextlib import closing
 import re
+import sqlite3
 
 import pytest
 
@@ -78,6 +80,38 @@ def test_pytest_reports_zero_baseline_jobs_for_a_new_function(tmp_path):
     shown, time_line, jobs = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(outcome)), PYTEST_PHASES)
     assert jobs == {'baseline runs': 0, 'current runs': 1}, shown
     assert 'baseline runs 0.0 s (0 jobs)' in time_line, shown
+
+
+def test_pytest_attributes_an_old_format_rebuild_to_map_time(tmp_path):
+    root = _commit(tmp_path, {
+        'test_app.py': 'def test_app(): pass\n',
+        'conftest.py': '''
+            from pathlib import Path
+            import time
+            from flowguard.structure import store
+
+            build = store.build
+
+            def slow_old_format(*args, **kwargs):
+                if store.cache_format(Path('.flowguard/cache/map.sqlite')) == 'flowguard-map-1':
+                    time.sleep(0.3)
+                return build(*args, **kwargs)
+
+            store.build = slow_old_format
+        ''',
+    })
+    cfg = load_config(root)
+    cfg.cache.mkdir(parents=True)
+    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as con, con:
+        con.execute('CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)')
+        con.execute("INSERT INTO meta VALUES('format', 'flowguard-map-1')")
+    result = run(root)
+    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+    shown, _, _ = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(result)), PYTEST_PHASES)
+    assert 'map cache rebuilt:' in shown
+    phases = cache.read_last(cfg)['timing']['phases']
+    seconds = next(phase['seconds'] for phase in phases if phase['name'] == 'map')
+    assert seconds >= 0.3, shown
 
 
 def test_vitest_measures_preparation_recording_sealed_work_and_static_checks(vitest_home):

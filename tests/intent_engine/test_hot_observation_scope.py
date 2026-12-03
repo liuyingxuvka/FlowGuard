@@ -162,7 +162,7 @@ def test_unrelated_hot_loop_is_not_monitored_when_the_tree_has_a_change(tmp_path
     # lives in another module that the sealed environment does not load, and `standing` itself did not
     # change, so no change is claimed for it (4.5: before/after only for the changed functions).
     assert 'changed:' not in completed.stdout, completed.stdout
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         payload = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])
     entered = [event['anchor'] for event in payload['events'] if event['phase'] == 'call']
     assert 'PUBLISHED' in entered and 'SAVED' in entered, payload['events']

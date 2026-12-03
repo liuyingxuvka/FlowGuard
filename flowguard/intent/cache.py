@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 import json
 import re
 from pathlib import Path
@@ -10,8 +10,79 @@ import sqlite3
 
 from .config import intent_files
 from .loader import api_aliases, api_call_name, literal_problems
-from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, content_digest, git_common_directory, git_head, \
+from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, cache_dir, content_digest, git_common_directory, git_head, \
     literal_value as _literal
+
+
+TASK_FORMAT = 'flowguard-task-1'
+# Persisted records are owned by one cache. The format marker and meta container belong to each file's schema.
+CACHE_LAYOUT = {
+    'map.sqlite': dict(keys={'brief_counts', 'build', 'built_at', 'reader_digest'}, prefixes=('baseline_facts:',),
+                       tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part'}),
+    'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
+                             'ordinary_collection', 'runtime_observations', 'vitest_leases', 'task_start_notice',
+                             'previous_task_format', 'map_rebuild_notice', 'site_history_build'}, prefixes=('last_lines:',),
+                        tables={'reading', 'result', 'test_dependency', 'site_history'}),
+}
+TASK_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS reading(test TEXT PRIMARY KEY, outcome TEXT, kind TEXT, reason TEXT,
+  phase TEXT, seconds REAL, stamp REAL);
+CREATE TABLE IF NOT EXISTS result(item TEXT PRIMARY KEY, rule TEXT, verdict TEXT, payload TEXT, stamp REAL);
+CREATE TABLE IF NOT EXISTS test_dependency(file TEXT PRIMARY KEY, group_id TEXT, unknown INT);
+CREATE TABLE IF NOT EXISTS site_history(node TEXT, line INT, field TEXT, op TEXT, const TEXT, value TEXT,
+  vkind TEXT, identity TEXT, leads TEXT, neg INT, pred TEXT, file TEXT, sigs TEXT, build INT);
+CREATE INDEX IF NOT EXISTS site_history_node ON site_history(node);
+'''
+
+
+def task_path(map_path):
+    """The task cache that belongs to this map, also for an isolated map built at an explicit path."""
+    return map_path.with_name('task.sqlite') if map_path.name == 'map.sqlite' else map_path.with_suffix('.task.sqlite')
+
+
+def ready_task(con, database='main'):
+    """Read or install the current schema within the writer's transaction."""
+    from ..structure import store
+    before = store.format_of(con, database)
+    if before == TASK_FORMAT:
+        return
+    store.reset_schema(con, TASK_SCHEMA, TASK_FORMAT, database)
+    if before is not None:
+        put_meta(con, 'previous_task_format', before, database=database)
+    # A missing field or literal is distinct from an empty string in historical source.
+    con.execute(f"CREATE UNIQUE INDEX {database}.site_history_key ON site_history("
+                "node, COALESCE(field, x''), COALESCE(op, x''), COALESCE(const, x''), COALESCE(value, x''), "
+                "COALESCE(identity, x''), file, COALESCE(sigs, x''))")
+
+
+@contextmanager
+def task_writer(cfg):
+    """Open one task cache transaction, rollback and close on failure."""
+    from ..structure.store import MapCacheError
+    path = cfg.cache / 'task.sqlite'
+    try:
+        cache_dir(cfg.root)
+        with closing(sqlite3.connect(path, timeout=CACHE_TIMEOUT)) as con, con:
+            begin_write(con)
+            ready_task(con)
+            yield con
+    except (sqlite3.DatabaseError, OSError) as error:
+        raise MapCacheError(path, 'task cache could not be written', error) from error
+
+
+@contextmanager
+def task_reader(path):
+    """An existing task cache of this format, or None, with no writes."""
+    from ..structure.store import MapCacheError, format_of
+    if not path.is_file():
+        yield None
+        return
+    try:
+        with _read_only(path) as con:
+            yield con if format_of(con) == TASK_FORMAT else None
+    except sqlite3.DatabaseError as error:
+        raise MapCacheError(path, 'task cache could not be read', error) from error
 
 
 def _read_only(path):
@@ -23,11 +94,11 @@ def _read_only(path):
 
 # flowguard: writers meta.k put_meta
 # flowguard: writers meta.v put_meta
-def put_meta(con, name, text):
+def put_meta(con, name, text, *, database='main'):
     """The one writer of the test cache's keys in the map's SQLite meta table (the map writes its own keys). Outside a
     transaction it takes the write lock first (`begin_write`), so a run that waits for another run's write says so."""
     _write_transaction(con)
-    con.execute('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', (name, text))
+    con.execute(f'INSERT OR REPLACE INTO {database}.meta(k,v) VALUES(?,?)', (name, text))
 
 
 def base_commit(value):
@@ -55,7 +126,7 @@ def task_baseline(cfg, *, record=False):
     return task_start(cfg, record=record)[:2]
 
 
-def task_start(cfg, *, record=False):
+def task_start(cfg, *, record=False, map_timer=nullcontext):
     """(commit, kind, ahead) of the task-start commit in the existing SQLite meta: kind 'task' for a recorded one,
     `ahead` the number of commits HEAD lies after it (None when HEAD does not descend from it); 'missing' for a
     recorded commit this repository does not have (a shallow clone, history rewritten and collected, a cache from
@@ -69,10 +140,13 @@ def task_start(cfg, *, record=False):
     a run elsewhere neither hides what the task committed nor blames an older commit's changes on it. A detached
     HEAD (a tag or an older commit checked out, a bisect step, a CI checkout) records nothing either: a test run
     there would otherwise fix the next task's start on that commit. Other readers (vitest, `ledger check`,
-    `debug watch`) record nothing."""
+    `debug watch`) record nothing. `map_timer` times a stale map rebuild when the caller reports run phases."""
     if git_common_directory(cfg.root) is None:
         return None, None, None
+    version = _map_version(cfg) if record else None
     recorded = _recorded_baseline(cfg)
+    if record:
+        _replace_stale_map(cfg, version, map_timer=map_timer)
     if recorded is not None:
         known, ahead = _position(cfg, recorded)
         return (recorded, 'task', ahead) if known else (recorded, 'missing', None)
@@ -80,8 +154,11 @@ def task_start(cfg, *, record=False):
     if head is None:
         return None, None, None
     if record and _on_branch(cfg):
-        _record_baseline(cfg, head)
-        return head, 'task', 0
+        recorded, created = _record_baseline(cfg, head, version, replace=False)
+        if created:
+            return head, 'recorded', 0
+        known, ahead = _position(cfg, recorded)
+        return (recorded, 'task', ahead) if known else (recorded, 'missing', None)
     return head, 'HEAD', 0
 
 
@@ -111,13 +188,10 @@ def _on_branch(cfg):
 def _recorded_baseline(cfg):
     """The recorded task-start commit, or None when nothing is recorded; an unreadable record raises."""
     from ..structure.store import MapCacheError
-    path = cfg.cache / 'map.sqlite'
-    if not path.is_file():
-        return None
+    path = cfg.cache / 'task.sqlite'
     try:
-        with _read_only(path) as con:
-            table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
-            row = con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone() if table else None
+        with task_reader(path) as con:
+            row = con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone() if con is not None else None
             if not row:
                 return None
             data = json.loads(row[0])
@@ -129,15 +203,77 @@ def _recorded_baseline(cfg):
         raise MapCacheError(path, 'task baseline could not be read', error) from error
 
 
-def _record_baseline(cfg, commit):
-    """The one write of the task baseline."""
-    from ..structure.store import MapCacheError, connect
+def _map_version(cfg):
+    from ..structure.store import cache_format
+    return cache_format(cfg.cache / 'map.sqlite')
+
+
+def _replace_stale_map(cfg, version, *, map_timer=nullcontext):
+    from ..structure import store
+    if version is not None and version != store.FORMAT:
+        with map_timer():
+            store.build(cfg.root, roots=cfg.roots)
+
+
+def _record_baseline(cfg, commit, map_version=None, *, replace=True):
+    """Keep the one start and prune other baseline facts in the same SQLite transaction."""
+    from ..structure import store
     path = cfg.cache / 'map.sqlite'
     try:
-        with closing(connect(path)) as con, con:
-            put_meta(con, 'task_baseline', json.dumps({'commit': commit}))
+        with closing(store.connect(path)) as con, con:
+            con.execute('ATTACH DATABASE ? AS task', (str(task_path(path)),))
+            begin_write(con)
+            ready_task(con, 'task')
+            old = con.execute("SELECT v FROM task.meta WHERE k='task_baseline'").fetchone()
+            if old and not replace:
+                return json.loads(old[0])['commit'], False
+            if not old:
+                origins = dict(con.execute("SELECT k,v FROM task.meta WHERE k IN ('previous_task_format','map_rebuild_notice')"))
+                ignored_task = origins.get('previous_task_format')
+                ignored_map = map_version if map_version != store.FORMAT else None
+                ignored_map = ignored_map or origins.get('map_rebuild_notice')
+                if ignored_task:
+                    reason = (f'.flowguard/cache/task.sqlite has format {ignored_task}; '
+                              'its task start, last runs and readings were not read')
+                elif ignored_map:
+                    reason = (f'.flowguard/cache/map.sqlite had format {ignored_map}; '
+                              'the task start, last runs and readings kept there were not read')
+                else:
+                    reason = 'none was recorded'
+                put_meta(con, 'task_start_notice', f'task start recorded now at HEAD {commit[:7]} ({reason})', database='task')
+            elif json.loads(old[0])['commit'] != commit:
+                con.execute("DELETE FROM task.meta WHERE k='task_start_notice'")
+            if store.format_of(con) == store.FORMAT:
+                con.execute("DELETE FROM meta WHERE k GLOB 'baseline_facts:*' AND k NOT GLOB ?",
+                            (f'baseline_facts:{commit}:*',))
+            put_meta(con, 'task_baseline', json.dumps({'commit': commit}), database='task')
     except sqlite3.DatabaseError as error:
-        raise MapCacheError(path, 'task baseline could not be written', error) from error
+        raise store.MapCacheError(task_path(path), 'task baseline could not be written', error) from error
+    return commit, True
+
+
+def _vacuum_map(cfg):
+    """Try to reclaim disposable pages at explicit new-task, after committing the start."""
+    path = cfg.cache / 'map.sqlite'
+    try:
+        with closing(sqlite3.connect(path, timeout=CACHE_TIMEOUT)) as con:
+            con.execute('VACUUM')
+    except sqlite3.OperationalError as error:
+        return f'.flowguard/cache/map.sqlite could not be compacted: {error}'
+    return ''
+
+
+def cache_notices(cfg):
+    with task_reader(cfg.cache / 'task.sqlite') as con:
+        if con is None:
+            return []
+        notices = dict(con.execute("SELECT k,v FROM meta WHERE k IN ('map_rebuild_notice','task_start_notice')"))
+    lines = []
+    if 'map_rebuild_notice' in notices:
+        lines.append('map cache rebuilt: .flowguard/cache/map.sqlite had format ' + notices['map_rebuild_notice'])
+    if 'task_start_notice' in notices:
+        lines.append(notices['task_start_notice'])
+    return lines
 
 
 def _commits(number):
@@ -160,10 +296,12 @@ def remember_baseline(cfg, *, new_task=False):
     head = git_head(cfg.root)
     if head is None:
         return None, ''
+    version = _map_version(cfg)
     recorded = _recorded_baseline(cfg)
+    _replace_stale_map(cfg, version)
     known, ahead = _position(cfg, recorded) if recorded is not None else (False, None)
     if new_task:
-        _record_baseline(cfg, head)
+        _record_baseline(cfg, head, version)
         if recorded is None or recorded == head:
             return head, f'baseline: new task from HEAD {head[:12]}'
         if not ahead:
@@ -181,7 +319,7 @@ def remember_baseline(cfg, *, new_task=False):
         return recorded or head, f'baseline: HEAD is detached, so the brief records nothing ({state}); python -m flowguard new-task starts a task here'
     if known and ahead is not None:
         return recorded, f'baseline: task start, {_commits(ahead)} before HEAD; next task: python -m flowguard new-task' if ahead else ''
-    _record_baseline(cfg, head)
+    _record_baseline(cfg, head, version)
     if recorded is not None:
         return head, f'baseline: recorded {recorded[:12]} is ' + ('not an ancestor of HEAD' if known else 'not in this repository') + '; the task starts at HEAD'
     return head, ''
@@ -402,11 +540,9 @@ def declaration_names(cfg, summary, *, deep=False):
 # flowguard: event CHECK_RESULTS(cfg: Config)
 def observations(cfg):
     """Read the last historical observation view only when explicitly requested."""
-    path = cfg.cache / 'map.sqlite'
-    if not path.is_file():
-        return {}
-    with _read_only(path) as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+    path = cfg.cache / 'task.sqlite'
+    with task_reader(path) as con:
+        if con is None:
             return {}
         row = con.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()
     if row is None:
@@ -425,26 +561,22 @@ def read(cfg: Config):
     """One SQLite source; a latest failed attempt stays separate from the last full collection."""
     summary = scan(cfg)
     output = dict(summary=summary, results={}, deps={}, attempt=None, collection=None, tests={}, test_deps={}, traces={}, test_collection={})
-    path = cfg.cache / 'map.sqlite'
-    if not path.is_file():
-        return output
-    with _read_only(path) as con, con:
+    path = cfg.cache / 'task.sqlite'
+    with task_reader(path) as con:
+        if con is None:
+            return output
         con.execute('BEGIN')
-        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         names = ('intent_attempt', 'intent_collection', 'intent_dependencies', 'ordinary_collection')
-        metadata = dict(con.execute('SELECT k,v FROM meta WHERE k IN (?,?,?,?)', names)) if 'meta' in tables else {}
+        metadata = dict(con.execute('SELECT k,v FROM meta WHERE k IN (?,?,?,?)', names))
         for key, name in [('attempt', 'intent_attempt'), ('collection', 'intent_collection'), ('deps', 'intent_dependencies'), ('test_collection', 'ordinary_collection')]:
             if name in metadata:
                 output[key] = json.loads(metadata[name])
-        if 'test_dependency' in tables:
-            output['test_deps'] = {file: dict(group=group, unknown=bool(unknown))
-                                   for file, group, unknown in con.execute('SELECT * FROM test_dependency')}
-        if 'result' in tables:
-            for nodeid, rid, verdict, payload, stamp in con.execute('SELECT item,rule,verdict,payload,stamp FROM result'):
-                output['results'].setdefault(rid, {'items': {}})['items'][nodeid] = json.loads(payload)
-        if 'reading' in tables:
-            output['tests'] = {r[0]: dict(zip(('outcome', 'kind', 'reason', 'phase', 'seconds', 'stamp'), r[1:]))
-                               for r in con.execute('SELECT * FROM reading')}
+        output['test_deps'] = {file: dict(group=group, unknown=bool(unknown))
+                               for file, group, unknown in con.execute('SELECT * FROM test_dependency')}
+        for nodeid, rid, verdict, payload, stamp in con.execute('SELECT item,rule,verdict,payload,stamp FROM result'):
+            output['results'].setdefault(rid, {'items': {}})['items'][nodeid] = json.loads(payload)
+        output['tests'] = {r[0]: dict(zip(('outcome', 'kind', 'reason', 'phase', 'seconds', 'stamp'), r[1:]))
+                           for r in con.execute('SELECT * FROM reading')}
         # Keep raw readings for audit, but an obsolete function/parameter from a
         # completed file collection is not a current failure. A newer partial
         # run remains visible even when its node was not in that older snapshot.
@@ -501,7 +633,6 @@ REPO = 'repo'               # the slot of pytest and check
 STATIC = 'static'           # a standalone check --static
 PARTIAL = 'partial'         # a pytest session that did not cover the full selection
 NARROW_RUNS = frozenset({STATIC, PARTIAL})
-LEGACY_VITEST = 'vitest'    # a 5.0 record of a vitest run, which names no package
 
 
 def vitest_scope(cfg, package):
@@ -514,24 +645,14 @@ def _last_key(scope):
     return LAST if scope == REPO else f'{LAST}:{scope}'
 
 
-def _legacy_vitest(payload):
-    """Is this the one record FlowGuard 5.0 kept, of a vitest run? It names no package and no scope."""
-    return 'scope' not in payload and payload.get('run') == 'vitest'
-
-
 def save_last(con, payload):
     """The last run's lines for `show --last` and the brief, in the slot `payload['scope']` names (a disposable key: the
     next run of that slot replaces it, the other slots stay): a JSON object with the run's scope, FlowGuard's full
     version, stamp, kind ('pytest', 'check', 'check --static', 'vitest'), baseline, title, seconds, every line as a
     dict of `signals.Line`, the number of ignored members, the unchanged points it compared and, for pytest, its own
-    outcome (`signals.last_run`). A vitest run also replaces the record 5.0 kept of a vitest run, which names no package,
-    as the next vitest run replaced it there."""
+    outcome (`signals.last_run`)."""
     _write_transaction(con)
     scope = payload['scope']
-    if scope == LEGACY_VITEST or scope.startswith('vitest:'):
-        row = con.execute('SELECT v FROM meta WHERE k = ?', (LAST,)).fetchone()
-        if row and _legacy_vitest(json.loads(row[0])):
-            con.execute('DELETE FROM meta WHERE k = ?', (LAST,))
     put_meta(con, _last_key(scope), json.dumps(payload, ensure_ascii=False, sort_keys=True))
 
 
@@ -570,23 +691,18 @@ def keep_last(cfg, payload=None, *, started=None, plan=None):
     plan of its folder that no start note named before this one is removed (`_plans_read`), so a preparation of
     another package or of another state of the change never removes the plan a run that has not reported reads, its
     own package's earlier run's among them (R85)."""
-    import sqlite3
     from flowguard.map import common
-    common.cache_dir(cfg.root)
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite', timeout=CACHE_TIMEOUT)) as con:
-        con.execute('CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)')
-        with con:
-            _write_transaction(con)             # the note's own wait for the lock is one of the run's
-            read = _plans_read(con) if plan is not None else set()     # before this note replaces its slot's
-            if started is not None:
-                scope, stamp, run, since = started
-                stamp_start(con, scope, stamp, run, [(cfg.rel(path), seconds) for path, seconds in common.LOCK_WAITS[since:]],
-                            None if plan is None else cfg.rel(plan))
-            elif payload is not None:
-                save_last(con, payload)
-            for old in Path(plan).parent.glob('plan-*.json') if plan is not None else ():
-                if old != Path(plan) and cfg.rel(old) not in read:
-                    old.unlink(missing_ok=True)
+    with task_writer(cfg) as con:
+        read = _plans_read(con) if plan is not None else set()
+        if started is not None:
+            scope, stamp, run, since = started
+            stamp_start(con, scope, stamp, run, [(cfg.rel(path), seconds) for path, seconds in common.LOCK_WAITS[since:]],
+                        None if plan is None else cfg.rel(plan))
+        elif payload is not None:
+            save_last(con, payload)
+        for old in Path(plan).parent.glob('plan-*.json') if plan is not None else ():
+            if old != Path(plan) and cfg.rel(old) not in read:
+                old.unlink(missing_ok=True)
 
 
 def start_waits(cfg, scope):
@@ -594,8 +710,8 @@ def start_waits(cfg, scope):
     preparation's, as (path, seconds) pairs, read without building the map. () when the slot holds no start note (a
     record of a finished run has no waits): a report whose package names another slot than its preparation's (a
     config whose `root` is another folder) finds none of its own there."""
-    with _read_only(cfg.cache / 'map.sqlite') as con:
-        row = con.execute('SELECT v FROM meta WHERE k = ?', (_last_key(scope),)).fetchone()
+    with task_reader(cfg.cache / 'task.sqlite') as con:
+        row = con.execute('SELECT v FROM meta WHERE k = ?', (_last_key(scope),)).fetchone() if con is not None else None
     note = json.loads(row[0]) if row else {}
     return tuple(tuple(wait) for wait in note['waits']) if 'waits' in note else ()
 
@@ -613,21 +729,17 @@ def read_runs(cfg):
     a later start), read without building the map: `repo` (full pytest, check), `static` (standalone check --static)
     and `partial` (pytest with a narrower selection) when newer than the completed repo run, and one `vitest:FOLDER`
     per package whose folder still holds its config.
-    The one record of FlowGuard 5.0 is the `repo` slot, or for a
-    vitest run, which named no package, the slot `vitest` until the next vitest run replaces it. [] when no run stored
-    any."""
-    path = cfg.cache / 'map.sqlite'
-    if not path.is_file():
-        return []
-    with _read_only(path) as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+    [] when no run stored any."""
+    path = cfg.cache / 'task.sqlite'
+    with task_reader(path) as con:
+        if con is None:
             return []
         rows = con.execute('SELECT k, v FROM meta WHERE k = ? OR substr(k, 1, ?) = ?',
                            (LAST, len(LAST) + 1, LAST + ':')).fetchall()
     runs = []
     for key, value in rows:
         payload = json.loads(value)
-        scope = key[len(LAST) + 1:] if key != LAST else LEGACY_VITEST if _legacy_vitest(payload) else REPO
+        scope = key[len(LAST) + 1:] if key != LAST else REPO
         if scope.startswith('vitest:') and not _package_present(cfg, scope):
             continue
         runs.append(dict(payload, scope=scope))
@@ -669,7 +781,6 @@ def test_signature(record):
 def save_test_dependencies(con, records):
     """Store the existing file digest directly, without per-test trace ledgers."""
     _write_transaction(con)
-    con.execute('CREATE TABLE IF NOT EXISTS test_dependency(file TEXT PRIMARY KEY, group_id TEXT, unknown INT)')
     con.executemany('INSERT OR REPLACE INTO test_dependency VALUES(?,?,?)',
                     [(file, test_signature(record)['group'], '<unresolved>' in record)
                      for file, record in records.items()])

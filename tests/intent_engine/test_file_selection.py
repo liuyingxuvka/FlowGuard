@@ -20,7 +20,7 @@ class ForbiddenOrdinaryFootprint:
         raise AssertionError('ordinary tests must not create a dynamic footprint')
 plugin.Footprint = ForbiddenOrdinaryFootprint
 ''') == 0
-    with sqlite3.connect(cfg.cache / 'map.sqlite') as connection:
+    with sqlite3.connect(cfg.cache / 'task.sqlite') as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert not {'footprint', 'trace_value', 'trace_group', 'trace_test'} & tables
         assert connection.execute("SELECT outcome FROM reading WHERE test='tests/test_plain.py::test_plain'").fetchone() == ('passed',)
@@ -50,7 +50,7 @@ def test_retired_trace_group_cannot_lend_a_new_file_digest_its_old_success(tmp_p
     test.write_text('def test_plain(): assert True\n')
     cli.init(cfg)
     assert cli_fixture.check(cfg, everything=True) == 0
-    with sqlite3.connect(cfg.cache / 'map.sqlite') as connection:
+    with sqlite3.connect(cfg.cache / 'task.sqlite') as connection:
         old = connection.execute("SELECT group_id FROM test_dependency WHERE file='tests/test_plain.py'").fetchone()[0]
         connection.executescript('CREATE TABLE trace_group(id TEXT PRIMARY KEY,refs TEXT); CREATE TABLE trace_test(test TEXT PRIMARY KEY,static_group TEXT,observed_group TEXT,unknown INT);')
         connection.execute('INSERT INTO trace_group VALUES(?,?)', (old, 'invalid old trace JSON'))
@@ -59,7 +59,7 @@ def test_retired_trace_group_cannot_lend_a_new_file_digest_its_old_success(tmp_p
     observed = cli_fixture.calls(monkeypatch)
     test.write_text('def test_plain(): assert 2 + 2 == 4\n')
     assert cli_fixture.check(cfg) == 0 and len(observed) == 1
-    with sqlite3.connect(cfg.cache / 'map.sqlite') as connection:
+    with sqlite3.connect(cfg.cache / 'task.sqlite') as connection:
         fresh = connection.execute("SELECT group_id FROM test_dependency WHERE file='tests/test_plain.py'").fetchone()[0]
         assert fresh != old
     observed.clear()

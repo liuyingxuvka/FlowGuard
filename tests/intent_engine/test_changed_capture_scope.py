@@ -83,7 +83,7 @@ def _saved(root):
     result = subprocess.run([sys.executable, '-c', bootstrap, SOURCE, '-q', '-p', 'no:cacheprovider'],
                             cwd=root, capture_output=True, text=True, timeout=180)
     assert '2 passed' in result.stdout, result.stdout + result.stderr
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         text = connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0]
     return json.loads(text)['events'], len(text.encode())
 

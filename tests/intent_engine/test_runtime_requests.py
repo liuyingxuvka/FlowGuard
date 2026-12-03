@@ -51,7 +51,7 @@ raise SystemExit(pytest.main(sys.argv[1:]))
 '''.replace('ERROR', error))
     assert result.returncode == 1, _text(result)
     assert 'INTERNALERROR' not in result.stdout, _text(result)
-    with sqlite3.connect(tmp_path / '.flowguard/cache/map.sqlite') as con:
+    with sqlite3.connect(tmp_path / '.flowguard/cache/task.sqlite') as con:
         payload = json.loads(con.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])
         attempt = json.loads(con.execute("SELECT v FROM meta WHERE k='intent_attempt'").fetchone()[0])
     assert attempt['exit'] == 1 and payload['display_unavailable'] == error

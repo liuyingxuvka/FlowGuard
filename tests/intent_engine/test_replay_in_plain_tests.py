@@ -128,6 +128,7 @@ def test_changed_code_leaves_ordinary_tests_as_their_real_calls_leave_them(tmp_p
         assert '7 passed' in text and 'failed' not in text, text
     # With the plugin the changed points are reported as unverified, never as agreement.
     first, *rest = block(runs['plugin'])
-    assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\): 0 red, 7 not compared; \d+\.\d s', first), outputs['plugin']
+    assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}, recorded by this run\): '
+                        r'0 red, 7 not compared; \d+\.\d s', first), outputs['plugin']
     assert [line for line in rest if line.startswith('not compared: ')] == [
         'not compared: 7 items (no comparable JSON result, uses attribute randint, or 2 other reasons) -> not a failure'], rest

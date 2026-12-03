@@ -1,5 +1,4 @@
 """Selection and final verdict determine whether a pytest run replaces the full record."""
-from contextlib import closing
 import json
 import os
 
@@ -7,7 +6,6 @@ import pytest
 
 from flowguard.intent import cache, cli
 from flowguard.intent.config import load_config
-from flowguard.structure.store import connect
 from tests.intent_engine._cli_fixture import block, last
 from tests.intent_engine.test_static_check import _commit, _flowguard, _write
 from tests.intent_engine.test_last_run import _window
@@ -185,10 +183,9 @@ def test_only_explicit_native_or_plugin_selections_affect_default_collection(tmp
 
 def test_show_last_attributes_unverified_to_earlier_collection(tmp_path, capsys):
     cfg = load_config(tmp_path)
-    cfg.cache.mkdir(parents=True)
     known = ['tests/intent/limit.py::LIMIT[cells]']
     new = 'tests/intent/limit.py::LIMIT[rows]'
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.put_meta(con, 'intent_collection', json.dumps(dict(stamp=10, unverified=known)))
         cache.put_meta(con, 'intent_attempt', json.dumps(dict(stamp=20, unverified=[*known, new])))
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0

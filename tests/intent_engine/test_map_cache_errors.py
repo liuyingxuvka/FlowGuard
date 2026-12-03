@@ -30,7 +30,7 @@ class FullDisk(sqlite3.Connection):
 
 original_connect = sqlite3.connect
 def connect(*args, **kwargs):
-    if str(args[0]).endswith('map.sqlite') and not kwargs.get('uri'):
+    if str(args[0]).endswith(('map.sqlite', 'task.sqlite')) and not kwargs.get('uri'):
         kwargs['factory'] = FullDisk
     return original_connect(*args, **kwargs)
 sqlite3.connect = connect
@@ -131,7 +131,7 @@ def test_bad_cache_does_not_replace_the_projects_test_outcomes(tmp_path, broken)
         path.write_bytes(invalid)
         message = 'file is not a database'
     else:
-        write(tmp_path, 'conftest.py', "FAIL_SQL = 'CREATE TABLE IF NOT EXISTS meta'\n" + DISK_FULL)
+        write(tmp_path, 'conftest.py', "FAIL_SQL = 'CREATE TABLE IF NOT EXISTS main.meta'\n" + DISK_FULL)
         message = 'database or disk is full'
     one_test = run(tmp_path)
     assert '1 passed' in one_test.stdout, one_test.stdout + one_test.stderr
@@ -169,8 +169,9 @@ def test_new_task_names_the_corrupt_file_and_requires_manual_removal(tmp_path, c
     path.write_bytes(invalid)
     assert cli.main(['new-task'], cwd=tmp_path) == 2
     error = capsys.readouterr().err
-    assert '.flowguard/cache/map.sqlite: task baseline could not be read: file is not a database' in error
-    assert 'delete .flowguard/cache/map.sqlite' in error and 'then python -m flowguard new-task' in error
+    assert '.flowguard/cache/map.sqlite: cache format could not be read: file is not a database' in error
+    assert ('delete .flowguard/cache/map.sqlite (rebuilt on the next run; the task start and last runs are in '
+            'task.sqlite), then python -m flowguard new-task') in error
     assert path.read_bytes() == invalid
     path.unlink()
     assert cli.main(['new-task'], cwd=tmp_path) == 0

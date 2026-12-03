@@ -317,6 +317,8 @@ def baseline_label(baseline, kind, ahead=None, option='--flowguard-base'):
         return f'since {short}, not in this repository: nothing compared; run python -m flowguard new-task'
     if kind == 'base':
         return f'since {option} {short}'
+    if kind == 'recorded':
+        return f'since {short}, recorded by this run'
     if kind == 'HEAD':
         return f'since HEAD {short}'
     if ahead:

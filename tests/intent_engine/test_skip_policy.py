@@ -153,7 +153,7 @@ def test_check_all_does_not_accept_collect_only_as_an_unmodeled_project_validati
     output = (root / '.flowguard/cache/check-output.txt').read_text()
     assert 'complete checks require the full ordinary collection' in output
     assert not (root / 'ran').exists()
-    cache = root / '.flowguard/cache/map.sqlite'
+    cache = root / '.flowguard/cache/task.sqlite'
     if cache.exists():
         import json
         import sqlite3

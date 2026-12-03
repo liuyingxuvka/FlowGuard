@@ -34,7 +34,7 @@ from .roots import syspath_entries
 from .paths import project_files
 from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
 
-FORMAT = "flowguard-map-1"
+FORMAT = "flowguard-map-2"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS root(path TEXT PRIMARY KEY, how TEXT, rank INT);
@@ -56,10 +56,6 @@ CREATE TABLE IF NOT EXISTS site(node TEXT, line INT, field TEXT, op TEXT, const 
 CREATE INDEX IF NOT EXISTS site_node ON site(node);
 CREATE INDEX IF NOT EXISTS site_identity ON site(identity);
 CREATE INDEX IF NOT EXISTS site_file ON site(file);
-CREATE TABLE IF NOT EXISTS site_history(node TEXT, line INT, field TEXT, op TEXT, const TEXT, value TEXT,
-  vkind TEXT, identity TEXT, leads TEXT, neg INT, pred TEXT, file TEXT, sigs TEXT, build INT,
-  UNIQUE(node,line,field,op,const,value,identity,file,sigs));
-CREATE INDEX IF NOT EXISTS site_history_node ON site_history(node);
 CREATE TABLE IF NOT EXISTS key(node TEXT, kind TEXT, value TEXT, line INT, file TEXT);
 CREATE INDEX IF NOT EXISTS key_kv ON key(kind, value);
 CREATE INDEX IF NOT EXISTS key_file ON key(file);
@@ -157,25 +153,46 @@ def shape_list(blob) -> list[int]:
 SCHEMA_NAMES = frozenset(re.findall(r'CREATE (?:TABLE|INDEX) IF NOT EXISTS (\w+)', SCHEMA))
 
 
-def _ready(con, path) -> bool:
-    """Does the cache hold every table and index of SCHEMA, the `physical_lines` column and its format row? Read
-    without a lock; a format row of another format raises."""
-    if not SCHEMA_NAMES <= {name for (name,) in con.execute('SELECT name FROM sqlite_master')} or \
-            'physical_lines' not in {row[1] for row in con.execute('PRAGMA table_info(file)')}:
-        return False
-    row = con.execute("SELECT v FROM meta WHERE k='format'").fetchone()
-    if row and row[0] != FORMAT:
-        raise MapError(f'{path}: cache format {row[0]!r} differs from {FORMAT!r}; '
-                       'preserve or remove the disposable cache before rebuilding')
-    return row is not None
+def format_of(con, database='main'):
+    """The cache's recorded format, or None for a new SQLite file."""
+    tables = con.execute(f"SELECT name FROM {database}.sqlite_master WHERE type='table'").fetchall()
+    if ('meta',) not in tables:
+        return 'unrecorded' if tables else None
+    row = con.execute(f"SELECT v FROM {database}.meta WHERE k='format'").fetchone()
+    if not row:
+        return 'unrecorded'
+    return row[0] if isinstance(row[0], str) else repr(row[0])
+
+
+def build_schema(con, schema, version, database='main'):
+    """Install one cache schema in the caller's write transaction."""
+    for sql in schema.split(';'):
+        if sql.strip():
+            con.execute(re.sub(r'(CREATE (?:TABLE|INDEX) IF NOT EXISTS )(\w+)', rf'\g<1>{database}.\2', sql, count=1))
+    con.execute(f"INSERT INTO {database}.meta VALUES('format',?)", (version,))
+
+
+def reset_schema(con, schema, version, database='main'):
+    """Discard a stale cache schema without committing until its replacement is complete."""
+    for kind, name in con.execute(f"SELECT type, name FROM {database}.sqlite_master "
+                                  "WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*'").fetchall():
+        quoted = '"' + name.replace('"', '""') + '"'
+        con.execute(f'DROP {kind} {database}.{quoted}')
+    build_schema(con, schema, version, database)
+
+
+def _ready(con):
+    return format_of(con) == FORMAT and SCHEMA_NAMES <= {
+        name for (name,) in con.execute('SELECT name FROM sqlite_master')}
 
 
 class MapCacheError(MapError):
     """A cache operation refused with the original error and its filesystem context."""
 
     def __init__(self, path, action, error, *, refusal=''):
-        relative = CACHE_RELDIR / 'map.sqlite'
+        relative = CACHE_RELDIR / path.name
         name = relative.as_posix() if path.parts[-len(relative.parts):] == relative.parts else path.as_posix()
+        self.path = path
         self.corrupt = getattr(error, 'sqlite_errorcode', None) == sqlite3.SQLITE_NOTADB
         message = f'{name}: {action}: {error}; {_cache_space(path)}'
         if refusal:
@@ -196,9 +213,9 @@ def _cache_space(path):
 
 def connect(path: Path) -> sqlite3.Connection:
     """SQLite owns serialization and rollback; a failed cache read is never an empty map. A cache that holds the
-    schema and its format row opens without a lock; only a new cache, or one an older FlowGuard made without a table,
-    index or column of SCHEMA, takes the write lock to add them, so opening the cache never waits for another run's
-    build. A project's `.flowguard/cache` is made through `common.cache_dir`, so its `*` .gitignore is there from the
+    schema and its format row opens without a lock. A new cache gets its schema. A cache of a different version
+    is rebuilt with all its source facts by `build`. A project's `.flowguard/cache` is made through `common.cache_dir`,
+    so its `*` .gitignore is there from the
     first command that opens the map (`new-task` included); any other folder is only made."""
     phase = 'open connection'
     try:
@@ -212,22 +229,29 @@ def connect(path: Path) -> sqlite3.Connection:
             con.execute('PRAGMA journal_mode=DELETE')
             con.execute('PRAGMA synchronous=FULL')
             phase = 'read schema'
-            if not _ready(con, path):
+            if format_of(con) is None:
                 phase = 'initialize schema'
                 with con:
                     begin_write(con)
-                    for statement in SCHEMA.split(';'):
-                        if statement.strip():
-                            con.execute(statement)
-                    if 'physical_lines' not in {row[1] for row in con.execute('PRAGMA table_info(file)')}:
-                        con.execute('ALTER TABLE file ADD COLUMN physical_lines INT DEFAULT 0')
-                    if not _ready(con, path):
-                        con.execute("INSERT INTO meta VALUES('format', ?)", (FORMAT,))
+                    if format_of(con) is None:
+                        build_schema(con, SCHEMA, FORMAT)
             cleanup.pop_all()
     except (sqlite3.DatabaseError, OSError) as error:
         raise MapCacheError(path, f'SQLite cache could not be opened ({phase})', error,
                             refusal='no cache result was accepted') from error
     return con
+
+
+def cache_format(path):
+    """A read-only format probe. An unreadable database is an error, never a new cache."""
+    from contextlib import closing
+    if not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=CACHE_TIMEOUT)) as con:
+            return format_of(con)
+    except sqlite3.DatabaseError as error:
+        raise MapCacheError(path, 'cache format could not be read', error) from error
 
 
 class UnreadableConfig(ValueError):
@@ -574,13 +598,24 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
     db_path = Path(db_path) if db_path else root / '.flowguard/cache/map.sqlite'
     con = connect(db_path)
     try:
+        from ..intent import cache
         memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0, phase='plan build')
-        stats = _prepare(con, root, roots, force, workers, memo, ready, clock)
+        stats = _prepare(con, root, roots, force, workers, memo, ready, clock) if _ready(con) else None
         if stats is None:
             with con:
                 clock['phase'] = 'acquire build write lock'
+                con.execute('ATTACH DATABASE ? AS task', (str(cache.task_path(db_path)),))
                 begin_write(con)
                 clock['locked'] = time.perf_counter()
+                clock['phase'] = 'prepare map and task cache schemas'
+                cache.ready_task(con, 'task')
+                if not _ready(con):
+                    before = format_of(con)
+                    clock['phase'] = f'rebuild schema from {before}'
+                    reset_schema(con, SCHEMA, FORMAT)
+                    cache.put_meta(con, 'map_rebuild_notice', before, database='task')
+                if 'workers' not in clock:
+                    clock.update(workers=0, planned=clock['locked'], parsed=clock['locked'])
                 stats = _build(con, root, roots, force, workers, memo, ready, clock)
                 prepared = time.perf_counter()
                 clock['phase'] = 'commit build'
@@ -749,6 +784,11 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     stats = {"files": len(py), "parsed": 0, "linked": 0, "removed": len(removed), "build": None,
              "roots": [{"path": p, "how": h} for p, h in found_roots]}
     build_no = int((con.execute("SELECT v FROM meta WHERE k='build'").fetchone() or [0])[0]) + 1
+    clock['phase'] = 'advance the site history build'
+    previous_history_build = con.execute("SELECT v FROM task.meta WHERE k='site_history_build'").fetchone()
+    from ..intent.cache import put_meta
+    put_meta(con, 'site_history_build', str((int(previous_history_build[0]) if previous_history_build else 0) + 1),
+             database='task')
     touched = redo | removed
     snapshot = {row[0]: row for row in _select_in(
         con, "SELECT id, fp, kind, shape, file, sig, short FROM node WHERE file IN ({bindings})",
@@ -852,7 +892,8 @@ def _delete_file(con, f: str, keep_file: bool) -> None:
 def _unlink_file(con, f: str) -> None:
     """Remove what linking wrote for one file (edges, sites, keys, postings, unresolved calls)."""
     con.execute("DELETE FROM edge WHERE file=? AND prov != 'observed'", (f,))
-    con.execute("INSERT OR IGNORE INTO site_history SELECT *,COALESCE((SELECT CAST(v AS INT)+1 FROM meta WHERE k='build'),1) FROM site WHERE file=?", (f,))
+    con.execute("INSERT INTO task.site_history SELECT *,(SELECT CAST(v AS INT) FROM task.meta WHERE k='site_history_build') "
+                "FROM site WHERE file=? ON CONFLICT DO UPDATE SET line=excluded.line, build=excluded.build", (f,))
     con.execute("DELETE FROM site WHERE file=?", (f,))
     con.execute("DELETE FROM key WHERE file=?", (f,))
     con.execute("DELETE FROM unres WHERE file=?", (f,))

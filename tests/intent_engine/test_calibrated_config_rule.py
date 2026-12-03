@@ -84,7 +84,7 @@ CELLS, ROWS = 'tests/intent/fees.py::FEE[shop.fees.late_fee:cells]', 'tests/inte
 
 
 def _sealed_grey(root):
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as con:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as con:
         results = {item: json.loads(payload) for item, payload in
                    con.execute("SELECT item, payload FROM result WHERE rule='FEE'")}
     for item in (CELLS, ROWS):

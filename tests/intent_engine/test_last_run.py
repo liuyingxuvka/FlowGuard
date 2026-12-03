@@ -13,7 +13,6 @@ from flowguard.intent.health import Issue
 from flowguard.intent.loader import load
 from flowguard.intent.signals import Line
 from flowguard.map import common
-from flowguard.structure.store import connect
 from tests.intent_engine.test_plugin import run
 from tests.intent_engine import _cli_fixture
 from tests.intent_engine.test_static_check import _commit, _git, _static, _write
@@ -23,17 +22,17 @@ def test_the_last_run_round_trips_through_the_cache_meta_and_is_none_before_any_
     cfg = load_config(tmp_path)
     assert cache.read_last(cfg) is None                     # no cache at all
     cfg.cache.mkdir(parents=True)
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.put_meta(con, 'task_baseline', json.dumps({'commit': '0' * 40}))
     assert cache.read_last(cfg) is None                     # a cache without the key
     payload = dict(scope='repo', version='5.1.0', stamp=1.5, run='check --static', baseline='abc', baseline_kind='task',
                    title='FlowGuard 4.2 (since abc)', seconds=0.25, pytest=None,
                    lines=[asdict(Line('red', 'pair:A>B', 'm:f', 'together A: caf\u00e9.py:f writes A', 'also write B',
                                       ('caf\u00e9.py:f',), ('detail',)))], ignored=2, compared=[])
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.save_last(con, payload)
     assert cache.read_last(cfg) == json.loads(json.dumps(payload))
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.save_last(con, dict(payload, lines=[]))       # the next run replaces it
     assert cache.read_last(cfg)['lines'] == []
 
@@ -47,7 +46,7 @@ def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_an
     lines = [Line('red', 'pair:A>B', 'm:f', 'together A: src/deep/a.py:f writes A without B', 'also write B in f', ('src/deep/a.py:f',),
                   ('JS/TS calls resolved by name',)),
              *(Line('not compared', f'not compared:{name}', '', name, 'not a failure', (), ('uses attribute close',)) for name in 'NM')]
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.save_last(con, dict(scope='repo', version='5.1.0', stamp=1.0, run='pytest', baseline='a' * 40, baseline_kind='task',
                                   seconds=0.5, pytest=dict(exit=1, failed=2, errors=1, stopped=''),
                                   title='FlowGuard 4.2 (since aaaaaaa): 1 red, 2 not compared; 0.5 s',
@@ -67,7 +66,7 @@ def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_an
     assert cli.main(['--root', root, 'show', '--last', 'NAME']) == 2
     assert 'show --last takes no NAME' in capsys.readouterr().err
     # A run in which no entry ignored anything says nothing of ignoring.
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.save_last(con, dict(cache.read_last(cfg), ignored=0, compared=[]))
     assert cli.main(['--root', root, 'show', '--last']) == 0
     shown = capsys.readouterr().out.splitlines()
@@ -109,7 +108,7 @@ def test_the_leads_only_show_last_kept_are_gone_since_5_0(tmp_path):
     assert sorted(last) == ['baseline', 'baseline_kind', 'compared', 'ignored', 'lines', 'pytest', 'run', 'scope', 'seconds',
                             'stamp', 'title', 'version'], last
     shown = _cli_fixture.last(tmp_path).splitlines()
-    assert shown[1:] == [last['title']], shown
+    assert shown[1:] == [last['title'], f'task start recorded now at HEAD {last["baseline"][:7]} (none was recorded)'], shown
 
 
 def test_without_a_catalog_file_show_rules_and_rule_names_find_what_they_found_before(tmp_path, capsys):
@@ -265,7 +264,7 @@ def test_each_vitest_package_keeps_its_own_last_run_and_another_packages_pass_ne
         _package(tmp_path, folder)
     cfg = load_config(tmp_path)
     cfg.cache.mkdir(parents=True)
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.save_last(con, _slot('vitest:web', 10.0, [RED]))
         cache.save_last(con, _slot('vitest:api', 20.0))
         cache.save_last(con, _slot('repo', 5.0, run='check --static'))
@@ -281,7 +280,7 @@ def test_each_vitest_package_keeps_its_own_last_run_and_another_packages_pass_ne
     assert cli.screen(cfg) == 0
     assert capsys.readouterr().out.splitlines()[-1] == '1 red in the last run of web/: python -m flowguard show --last'
     # a red in the repo slot too: both runs are named, newest first
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.save_last(con, _slot('repo', 30.0, [('red', 'pair:A>B', 'm:f', 'together A: m.py:f writes A', 'also write B',
                                                    ('m.py:f',))], run='check --static'))
     assert cli.screen(cfg) == 0
@@ -318,28 +317,21 @@ def test_a_vitest_run_that_never_reported_says_so_above_its_packages_earlier_lin
     assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 1
 
 
-def test_the_one_last_run_of_5_0_is_read_as_its_slot(tmp_path, capsys):
-    """A 5.0.1 cache keeps one record under `last_lines`, without scope or version: a pytest, check or check --static
-    run is the `repo` slot, printed as 5.0 printed it; a vitest run named no package, so it is read as `vitest` until the
-    next vitest run of any package replaces it, as the next vitest run replaced it in 5.0."""
+def test_old_map_last_run_is_not_read_as_a_current_task_receipt(tmp_path, capsys):
+    """The old format's one last_lines row can stay on disk until rebuilding, but is never read."""
+    from flowguard.structure.store import connect
     _package(tmp_path, 'web')
     cfg = load_config(tmp_path)
-    cfg.cache.mkdir(parents=True)
-    old = json.loads(json.dumps({key: value for key, value in _slot('repo', 1.0, [RED], run='pytest').items()
-                                 if key not in ('scope', 'version', 'pytest')}))
+    old = {key: value for key, value in _slot('repo', 1.0, [RED], run='pytest').items()
+           if key not in ('scope', 'version', 'pytest')}
     with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+        con.execute("UPDATE meta SET v='flowguard-map-1' WHERE k='format'")
         cache.put_meta(con, 'last_lines', json.dumps(old))
-    assert cache.read_runs(cfg) == [dict(old, scope='repo')]
+    assert cache.read_runs(cfg) == []
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
-    assert capsys.readouterr().out.splitlines()[0] == f'FlowGuard last run: pytest at {time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(1.0))}'
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
-        cache.put_meta(con, 'last_lines', json.dumps(dict(old, run='vitest')))
-    assert [run['scope'] for run in cache.read_runs(cfg)] == ['vitest']
-    assert cli.screen(cfg) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == '1 red in the last run of vitest: python -m flowguard show --last'
+    assert capsys.readouterr().out == 'FlowGuard: no last run recorded\n'
     cache.keep_last(cfg, _slot('vitest:web', 2.0))
     assert [run['scope'] for run in cache.read_runs(cfg)] == ['vitest:web']
-    assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 1
 
 
 def _hand(root):
@@ -424,7 +416,8 @@ def _tail(root, capsys):
     """The brief's lines after its first, as new-task prints them after the last commit."""
     capsys.readouterr()
     assert cli.screen(load_config(root)) in (0, 1)
-    return capsys.readouterr().out.splitlines()[1:]
+    return [line for line in capsys.readouterr().out.splitlines()[1:]
+            if not line.startswith('task start recorded now at HEAD ')]
 
 
 def _at(root):
@@ -477,6 +470,8 @@ def test_a_run_that_selects_no_intent_item_keeps_the_count_and_says_whose_result
     shown = _cli_fixture.last(tmp_path).splitlines()
     assert shown[3].startswith('time: '), shown
     assert any(line.startswith(f'FlowGuard {__version__} last run: pytest at ') for line in shown[3:]), shown
+    recorded = cache.task_baseline(load_config(tmp_path))[0][:7]
+    assert f'task start recorded now at HEAD {recorded} (none was recorded)' in shown
     assert shown[-4:] == [
         f'the last pytest run selected 0 of 3 intent items; the intent results are those of the complete collection at {at}',
         f'red in the intent results of the complete collection at {at} (the brief counts these):',

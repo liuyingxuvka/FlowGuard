@@ -478,7 +478,7 @@ class MapHandle:
         blob = self._baseline_object(revision, path)
         if blob is None:
             return {}
-        key = self._baseline_key(blob, path, module, is_test)
+        key = self._baseline_key(revision, blob, path, module, is_test)
         facts = self._derived.setdefault('baseline_facts', {})
         if key not in facts:
             row = self.con.execute('SELECT v FROM meta WHERE k=?', (key,)).fetchone()
@@ -505,10 +505,10 @@ class MapHandle:
             put_meta(self.con, key + ':' + kind, store.pack([value]))
         put_meta(self.con, key + ':', store.pack(sorted(facts)))
 
-    def _baseline_key(self, blob, path, module, is_test):
+    def _baseline_key(self, revision, blob, path, module, is_test):
         reader = self.con.execute("SELECT v FROM meta WHERE k='reader_digest'").fetchone()[0]
         identity = json.dumps([blob, reader, path, module, bool(is_test)], separators=(',', ':'))
-        return 'baseline_facts:' + sha256_bytes(identity.encode())
+        return f'baseline_facts:{self._baseline_revision(revision)}:' + sha256_bytes(identity.encode())
 
     def _baseline_part(self, revision, path, module, kind, is_test=False):
         """One kind of `_baseline_facts` (None when the record has none, or when the file was absent), kept
@@ -517,7 +517,7 @@ class MapHandle:
         blob = self._baseline_object(revision, path)
         if blob is None:
             return None
-        key = self._baseline_key(blob, path, module, is_test)
+        key = self._baseline_key(revision, blob, path, module, is_test)
         parts = self._derived.setdefault('baseline_parts', {})
         whole = self._derived.get('baseline_facts', {})
         if (key, kind) not in parts and key in whole:
@@ -547,7 +547,7 @@ class MapHandle:
         blob = self._baseline_object(revision, path)
         if blob is None:
             return {}
-        key = self._baseline_key(blob, path, module, is_test)
+        key = self._baseline_key(revision, blob, path, module, is_test)
         if key not in self._derived.get('baseline_facts', {}):
             listed = self.con.execute('SELECT v FROM meta WHERE k=?', (key + ':',)).fetchone()
             if listed is not None:
@@ -1719,7 +1719,12 @@ class MapHandle:
         current_fields = {group.get('field') for group in current}
         related = {sig for group in current for sig in group['sigs'] if sig.startswith(('sg:field:','sg:id:'))}
         found = {}
-        for line,field,op,const,value,identity,raw in self.con.execute('SELECT line,field,op,const,value,identity,sigs FROM site_history WHERE node=? ORDER BY build DESC',(target,)):
+        from ..intent.cache import task_path, task_reader
+        with task_reader(task_path(self.path)) as task:
+            rows = task.execute(
+                'SELECT line,field,op,const,value,identity,sigs FROM site_history WHERE node=? ORDER BY build DESC',
+                (target,)).fetchall() if task is not None else ()
+        for line, field, op, const, value, identity, raw in rows:
             sigs = set(json.loads(raw))
             if not sigs or frozenset(sigs) in current_sets or current and field not in current_fields and not sigs & related:
                 continue

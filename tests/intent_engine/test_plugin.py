@@ -43,8 +43,8 @@ def run(root, *arguments, plugin=True, env=None):
                           cwd=root, capture_output=True, text=True, timeout=60, env=env)
 
 
-def database(root):
-    return sqlite3.connect(root / '.flowguard/cache/map.sqlite')
+def database(root, name='task.sqlite'):
+    return sqlite3.connect(root / '.flowguard/cache' / name)
 
 
 def retired_ledgers(connection):
@@ -563,6 +563,7 @@ def test_child():
     with database(sample) as connection:
         assert not retired_ledgers(connection)
         assert connection.execute("SELECT outcome FROM reading WHERE test='tests/test_child.py::test_child'").fetchone()[0] == 'passed'
+    with database(sample, 'map.sqlite') as connection:
         assert connection.execute("SELECT file,line FROM edge WHERE src='sample.failure:caller' AND dst='sample.failure:leaf' AND prov='resolved' AND kind='calls'").fetchone() == ('src/sample/failure.py', 2)
         assert connection.execute("SELECT count(*) FROM edge WHERE src='sample.failure:caller' AND dst='sample.failure:leaf' AND prov='observed'").fetchone()[0] == 0
     from contextlib import closing
@@ -590,7 +591,7 @@ def test_comprehension_is_covered_by_its_named_owner_and_nested_functions_surviv
     (sample / 'tests/test_comp.py').write_text('import pytest\nfrom sample.policy import accept\nfrom sample.comps import outer\ndef test_comp():\n    assert accept(4) is False\n    assert outer(1)\n')
     result = run(sample)
     assert result.returncode == 0, result.stdout + result.stderr
-    with database(sample) as connection:
+    with database(sample, 'map.sqlite') as connection:
         previous = connection.execute("SELECT fp FROM node WHERE id='sample.comps:outer'").fetchone()[0]
         assert connection.execute("SELECT fp FROM node WHERE id='sample.comps:outer.inner'").fetchone()[0]
         assert not connection.execute("SELECT id FROM node WHERE id LIKE '%<genexpr>%' ").fetchall()
@@ -599,9 +600,10 @@ def test_comprehension_is_covered_by_its_named_owner_and_nested_functions_surviv
     source.write_text(source.read_text().replace('<= 3', '<= 4'))
     result = run(sample)
     assert result.returncode == 0, result.stdout + result.stderr
-    with database(sample) as connection:
+    with database(sample, 'map.sqlite') as connection:
         current = connection.execute("SELECT fp FROM node WHERE id='sample.comps:outer'").fetchone()[0]
         assert current != previous
+    with database(sample) as connection:
         assert connection.execute("SELECT outcome FROM reading WHERE test='tests/test_comp.py::test_comp'").fetchone()[0] == 'passed'
         assert not retired_ledgers(connection)
 

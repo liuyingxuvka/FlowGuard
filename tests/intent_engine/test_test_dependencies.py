@@ -206,7 +206,7 @@ def test_successful_complete_file_collection_retires_only_obsolete_failed_nodeid
     test.write_text(replacement)
     assert cli_fixture.check(cfg, everything=True) == 0
     assert obsolete not in cache.read(cfg)['tests']
-    with sqlite3.connect(cfg.cache / 'map.sqlite') as con:
+    with sqlite3.connect(cfg.cache / 'task.sqlite') as con:
         assert con.execute('SELECT outcome FROM reading WHERE test=?', (obsolete,)).fetchone()[0] == 'failed'
     observed = calls(monkeypatch)
     assert cli_fixture.check(cfg) == 0
@@ -255,7 +255,7 @@ def test_other_file_failure_does_not_keep_an_obsolete_node_current(tmp_path):
     data = cache.read(cfg)
     assert 'tests/test_ordinary.py::test_old' not in data['tests']
     assert data['tests']['tests/test_other.py::test_current_failure']['outcome'] == 'failed'
-    with sqlite3.connect(cfg.cache / 'map.sqlite') as con:
+    with sqlite3.connect(cfg.cache / 'task.sqlite') as con:
         assert con.execute("SELECT outcome FROM reading WHERE test='tests/test_ordinary.py::test_old'").fetchone()[0] == 'failed'
 
 

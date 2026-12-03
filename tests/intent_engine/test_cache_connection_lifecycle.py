@@ -8,6 +8,7 @@ import pytest
 
 from flowguard.intent import cache, plugin
 from flowguard.intent.config import load_config
+from flowguard.structure.store import MapCacheError
 
 
 def capture_connections(monkeypatch):
@@ -34,9 +35,7 @@ def assert_closed(opened):
 @pytest.mark.parametrize('malformed', [False, True])
 def test_cache_read_closes_real_connection_on_return_and_decode_error(tmp_path, monkeypatch, malformed):
     cfg = load_config(tmp_path)
-    cfg.cache.mkdir(parents=True)
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as connection, connection:
-        connection.execute('CREATE TABLE meta(k TEXT, v TEXT)')
+    with cache.task_writer(cfg) as connection:
         connection.execute('INSERT INTO meta VALUES (?, ?)',
                            ('intent_attempt', '{' if malformed else json.dumps({'sentinel': 'ok'})))
     opened = capture_connections(monkeypatch)
@@ -51,14 +50,14 @@ def test_cache_read_closes_real_connection_on_return_and_decode_error(tmp_path, 
 @pytest.mark.parametrize('malformed', [False, True])
 def test_deferred_read_closes_real_connection_on_return_and_query_error(tmp_path, monkeypatch, malformed):
     cfg = load_config(tmp_path)
-    cfg.cache.mkdir(parents=True)
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as connection, connection:
+    with cache.task_writer(cfg) as connection:
+        connection.execute('DROP TABLE result')
         connection.execute('CREATE TABLE result(other TEXT)' if malformed else 'CREATE TABLE result(item TEXT)')
         connection.execute('INSERT INTO result VALUES (?)', ('kept',))
     opened = capture_connections(monkeypatch)
     state = SimpleNamespace(cfg=cfg, collected={'kept', 'missing'}, selected=set(), deferred={'kept', 'missing'})
     if malformed:
-        with pytest.raises(sqlite3.OperationalError, match='no such column: item'):
+        with pytest.raises(MapCacheError, match='no such column: item'):
             plugin._missing(state, {'kept', 'missing'})
     else:
         assert plugin._missing(state, {'kept', 'missing'}) == ['missing']

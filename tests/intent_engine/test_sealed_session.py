@@ -11,7 +11,7 @@ from tests.intent_engine.test_default_runtime_signals import _git, _project, _ru
 
 
 def _report(root):
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as con:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as con:
         return json.loads(con.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['items']
 
 
@@ -538,7 +538,7 @@ def test_the_retired_comparison_table_has_neither_a_writer_nor_a_reader(tmp_path
     path.write_text(path.read_text().replace('n + 1', 'n + 2'))
     result = _run(tmp_path)
     assert result.returncode == 0, _text(result)
-    with sqlite3.connect(tmp_path / '.flowguard/cache/map.sqlite') as con:
+    with sqlite3.connect(tmp_path / '.flowguard/cache/task.sqlite') as con:
         assert not con.execute("SELECT 1 FROM sqlite_master WHERE name='comparison'").fetchone()
     assert 'save_comparisons' not in Path(plugin.__file__).read_text(encoding='utf-8')
 

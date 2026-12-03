@@ -40,14 +40,14 @@ def run(root, *args, inject=''):
 
 
 def metadata(root):
-    with closing(sqlite3.connect(root / '.flowguard/cache/map.sqlite')) as con:
+    with closing(sqlite3.connect(root / '.flowguard/cache/task.sqlite')) as con:
         ordinary = con.execute("SELECT v FROM meta WHERE k='ordinary_collection'").fetchone()
         deps = con.execute('SELECT * FROM test_dependency ORDER BY file').fetchall()
     return ordinary, deps
 
 
 def attempt(root):
-    with closing(sqlite3.connect(root / '.flowguard/cache/map.sqlite')) as con:
+    with closing(sqlite3.connect(root / '.flowguard/cache/task.sqlite')) as con:
         row = con.execute("SELECT v FROM meta WHERE k='intent_attempt'").fetchone()
     assert row is not None, 'the real verification attempt must be stored'
     return json.loads(row[0])

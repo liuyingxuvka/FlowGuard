@@ -100,7 +100,7 @@ def test_without_a_change_the_run_passes_quietly(shop):
     assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\): 0 red, 22 not compared; \d+\.\d s', title), title
     assert rest == ['not compared: 22 items (assumed: confirm against actual owner words, or not exhaustively checked) '
                     '-> not a failure'], rest
-    with sqlite3.connect(shop / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         greys = {item: json.loads(payload)['grey'] for item, payload in connection.execute('SELECT item, payload FROM result')
                  if json.loads(payload)['verdict'] == 'grey'}
         results = {item: json.loads(payload)['verdict'] for item, payload in connection.execute('SELECT item, payload FROM result')}
@@ -132,7 +132,7 @@ def test_a_copy_that_drifts_from_its_owner_is_red_at_both_places(shop):
     assert ('red: same STANDING: on days_after_expiry=4, suspended=False, owed=0: kiosk.py:kiosk_allows and the reference '
             'policy.py:standing_allows return False, preview.py:preview_allows returns True '
             '-> make preview.py:preview_allows agree with the reference') in block(text), text
-    with sqlite3.connect(shop / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         items = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['items']['items']
     assert not any('uses unavailable binding' in reason for item in items for reason in item.get('reasons', ())), items
     assert 'FAILED tests/intent/rules.py::STANDING_RULE[shop.preview.preview_allows:rows]' in text, text

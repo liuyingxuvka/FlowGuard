@@ -129,11 +129,11 @@ def test_a_record_kept_before_its_parts_gets_them_in_one_commit(tmp_path):
     root = project(tmp_path)
     with closing(build(root)) as graph:
         whole = graph._baseline_facts('HEAD', 'app.py', 'app')
-        graph.con.execute("DELETE FROM meta WHERE k LIKE 'baseline_facts:%:%'")
+        graph.con.execute("DELETE FROM meta WHERE k LIKE 'baseline_facts:%:%:%'")
         graph.con.commit()
         graph._derived.clear()
         assert graph._baseline_part('HEAD', 'app.py', 'app', 'nodes') == whole['nodes']
-        kept = graph.con.execute("SELECT COUNT(*) FROM meta WHERE k LIKE 'baseline_facts:%:%'").fetchone()[0]
+        kept = graph.con.execute("SELECT COUNT(*) FROM meta WHERE k LIKE 'baseline_facts:%:%:%'").fetchone()[0]
         assert kept == len(whole) + 1 and not graph.con.in_transaction
 
 
@@ -222,7 +222,7 @@ def test_a_few_kinds_of_baseline_records_give_what_the_whole_records_give(tmp_pa
     for kept_before_parts in (False, True):
         with closing(build(root)) as graph:
             if kept_before_parts:
-                graph.con.execute("DELETE FROM meta WHERE k LIKE 'baseline_facts:%:%'")
+                graph.con.execute("DELETE FROM meta WHERE k LIKE 'baseline_facts:%:%:%'")
                 graph.con.commit()
             monkeypatch.setattr(api.store, 'unpack', counted)
             change = Change(load_config(root), graph, 'HEAD')

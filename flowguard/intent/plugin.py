@@ -15,7 +15,6 @@ import math
 import os
 from pathlib import Path
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -23,7 +22,7 @@ import time
 import pytest
 from _pytest.python import importtestmodule, path_matches_patterns
 
-from ..map.common import CACHE_TIMEOUT, begin_write
+from ..map.common import begin_write
 from .config import load_config, project_code
 from .engine import Engine
 from .loader import load
@@ -36,11 +35,6 @@ _CURRENT = None
 _SIGNALS = ContextVar('flowguard_signals', default=None)
 # the finding family of a declaration's intent items by their kind (a rule's are `rule:`)
 ITEM_KINDS = {'flow': 'flow', 'states': 'states'}
-SCHEMA = '''
-CREATE TABLE IF NOT EXISTS reading(test TEXT PRIMARY KEY, outcome TEXT, kind TEXT, reason TEXT,
-  phase TEXT, seconds REAL, stamp REAL);
-CREATE TABLE IF NOT EXISTS result(item TEXT PRIMARY KEY, rule TEXT, verdict TEXT, payload TEXT, stamp REAL);
-'''
 
 
 class SignalReports(list):
@@ -706,7 +700,8 @@ class Observations:
         task = kind = self.baseline_ahead = None
         if not self.comparison_requested:
             try:
-                task, kind, self.baseline_ahead = cache.task_start(self.cfg, record=not collect_only)
+                task, kind, self.baseline_ahead = cache.task_start(self.cfg, record=not collect_only,
+                                                                  map_timer=partial(state.timed, 'map'))
             except MapError as error:
                 self.baseline_error = error
         self.baseline_kind = 'base' if self.comparison_requested else kind or 'HEAD'
@@ -1434,7 +1429,7 @@ class Observations:
             what, step = signals.split_step(signals.ascii_text(self.map_error))
             named = what.partition(': ')[0]
             detail = ['the map checks of this change did not run', *self.map_missed]
-            cache_path = named == '.flowguard/cache/map.sqlite'
+            cache_path = named in ('.flowguard/cache/map.sqlite', '.flowguard/cache/task.sqlite')
             if cache_path:
                 detail.append('not run: changed-function comparison, writers agreements (the map cache was unavailable)')
                 for refusal in ('; no cache result was accepted', '; no partial build was accepted'):
@@ -2026,12 +2021,9 @@ def pytest_keyboard_interrupt(excinfo):
 def _missing(state, declared):
     missing = (declared - state.collected) | (declared - state.selected - state.deferred)
     if state.deferred:
-        path = state.cfg.cache / 'map.sqlite'
-        cached = set()
-        if path.is_file():
-            with closing(sqlite3.connect(path, timeout=CACHE_TIMEOUT)) as connection, connection:
-                if connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='result'").fetchone():
-                    cached = {row[0] for row in connection.execute('SELECT item FROM result')}
+        from .cache import task_reader
+        with task_reader(state.cfg.cache / 'task.sqlite') as connection:
+            cached = {row[0] for row in connection.execute('SELECT item FROM result')} if connection is not None else set()
         missing |= state.deferred - cached
     return sorted(missing)
 
@@ -2365,12 +2357,13 @@ def _display(session):
                   file=sys.stderr)
             return
         state.observations.payload['display_unavailable'] = type(error).__name__
-        path = state.cfg.cache / 'map.sqlite'
-        if path.is_file():
+        from .cache import task_writer
+        from ..structure.store import MapCacheError
+        if (state.cfg.cache / 'task.sqlite').is_file():
             try:
-                with closing(sqlite3.connect(path, timeout=CACHE_TIMEOUT)) as con, con:
+                with task_writer(state.cfg) as con:
                     _meta(con, 'runtime_observations', state.observations.payload)
-            except sqlite3.Error as failure:
+            except MapCacheError as failure:
                 print(f'FlowGuard: the verdict is committed; recording that its block could not be shown failed: {failure}',
                       file=sys.stderr)
 
@@ -2426,12 +2419,14 @@ def internal_error_line(error):
     whole traceback as its detail, which show --last prints."""
     import traceback
     from .signals import Line
-    frames = traceback.extract_tb(error.__traceback__)
+    from ..structure.store import MapCacheError
+    reported = error.__cause__ if isinstance(error, MapCacheError) and error.__cause__ is not None else error
+    frames = traceback.extract_tb(reported.__traceback__)
     own = [frame for frame in frames if Path(frame.filename).resolve().is_relative_to(_PACKAGE)]
     where = (own or frames)[-1]
     path = Path(where.filename).resolve()
     file = path.relative_to(_PACKAGE.parent).as_posix() if path.is_relative_to(_PACKAGE) else where.filename
-    text = f'session: FlowGuard internal error: {type(error).__name__}: {error} ({file}:{where.lineno} {where.name})'
+    text = f'session: FlowGuard internal error: {type(reported).__name__}: {reported} ({file}:{where.lineno} {where.name})'
     detail = tuple(''.join(traceback.format_exception(type(error), error, error.__traceback__)).rstrip().splitlines())
     return Line('red', 'session:internal error', '', text, '', (), detail)
 
@@ -2442,8 +2437,8 @@ def _internal_error(session, state, error):
     FlowGuard broke), junit's flowguard::session case, and show --last with the whole traceback. A cache that cannot
     take that record is said on stderr with its error's text."""
     from . import signals
-    from .cache import save_last
-    from flowguard.map.common import cache_dir
+    from .cache import save_last, task_writer
+    from ..structure.store import MapCacheError
     line = internal_error_line(error)
     if session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
@@ -2464,12 +2459,9 @@ def _internal_error(session, state, error):
     state.session_red.extend(['red: ' + found.text for found in (observed.session_red if observed is not None else ())]
                              + ['red: ' + line.text])
     try:
-        cache_dir(state.cfg.root)
-        with closing(sqlite3.connect(state.cfg.cache / 'map.sqlite', timeout=CACHE_TIMEOUT)) as con:
-            con.executescript('CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);\n')
-            with con:
-                save_last(con, payload)
-    except (sqlite3.Error, OSError) as failure:
+        with task_writer(state.cfg) as con:
+            save_last(con, payload)
+    except MapCacheError as failure:
         print(f'FlowGuard: show --last could not keep the internal error ({type(error).__name__}): {failure}',
               file=sys.stderr)
 
@@ -2550,11 +2542,14 @@ def _verify(session, exitstatus):
     exitstatus = session.exitstatus
     state.pytest_outcome = session_outcome(session, state)
     early = ended_early(session, state, ended, unrun) if not no_test else ''
-    if state.observations is not None:
-        state.observations.note = no_test or early
-        if state.observations.baseline_error is not None:
-            # This cache refused the baseline. Its single red records why, and it cannot hold this run's record.
-            return
+    from . import cache
+    from ..structure.store import MapCacheError
+    observed = state.observations
+    if observed is not None:
+        observed.note = no_test or early
+        error = observed.baseline_error
+        if isinstance(error, MapCacheError) and error.path.name == 'task.sqlite':
+            return                          # This is the cache that already refused the session.
     missing = _missing(state, declared)
     state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
     attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
@@ -2564,71 +2559,47 @@ def _verify(session, exitstatus):
     if state.complete_collection is not None:
         attempt['complete_collection'] = dict(collected_nodeids=sorted(state.complete_collection),
                                                completed_nodeids=sorted(state.completed))
-    observed = state.observations is not None and (state.observations.records
-                                                   or any(line.kind == 'red' for line in state.observations.lines))
-    # A map this session could not build (the map checks' red line says why, `Observations.report`) is not built again:
-    # the session keeps what needs no map, as one that builds none.
-    unbuilt = state.map is None and state.observations is not None and state.observations.map_error is not None
-    if not declared and not observed or unbuilt:
-        # Standalone pytest does not build a map, but must retire old traces
-        # for a test it ran without recording. Never refresh them by implication.
-        # Recorded anchor events are kept even before the first map exists. A
-        # session that ran no test but prints its block keeps the block alone, so
-        # show --last never prints an earlier run as the last one; without a cache
-        # there is no earlier run to print.
-        path = state.cfg.cache / 'map.sqlite'
-        printed = state.observations is not None and bool(state.observations.text)
-        if (path.is_file() or state.events) and (state.readings or printed):
-            from flowguard.map.common import cache_dir
-            cache_dir(state.cfg.root)
-            with closing(sqlite3.connect(path, timeout=CACHE_TIMEOUT)) as con:
-                con.executescript(SCHEMA + 'CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);\n')
-                with con:
-                    begin_write(con)
-                    if state.readings or no_test:
-                        _meta(con, 'intent_attempt', attempt)
-                    if state.readings:
-                        if not no_test and state.observations is not None and state.observations.payload is not None:
-                            _meta(con, 'runtime_observations', state.observations.payload)
-                        _save_readings(con, state)
-                        _save_ordinary_collection(con, session, state)
-                    if state.observations is not None and state.observations.structure is not None:
-                        from .cache import save_structure
-                        save_structure(con, state.observations.structure)
-                    _save_last(con, state)
+    map_error = observed is not None and observed.map_error is not None
+    needs_map = declared or (observed is not None and observed.records)
+    mapping = state.get_map() if needs_map and not map_error else state.map
+    available_cache = any((state.cfg.cache / name).is_file() for name in ('map.sqlite', 'task.sqlite'))
+    if not (available_cache or state.events or map_error or mapping is not None):
         return
-    with closing(state.get_map()) as mapping:
-        con = mapping.con
-        con.executescript(SCHEMA)
-        begin_write(con)
-        _meta(con, 'intent_attempt', attempt)
-        if not no_test and state.observations is not None and state.observations.payload is not None:
-            _meta(con, 'runtime_observations', state.observations.payload)
-        if state.observations is not None and state.observations.structure is not None:
-            from .cache import save_structure
-            save_structure(con, state.observations.structure)
-        if not no_test and not missing and state.sentinel == 'ok' and not state.session_errors:
-            # A complete collection's results are all the intent results there are: an item no longer declared (a
-            # file's `::load` once it loads, a moved home's, `:live]` outside --deep) is no current result.
-            con.executemany('DELETE FROM result WHERE item=?', [(item,) for (item,) in con.execute('SELECT item FROM result').fetchall()
-                                                                if item not in declared])
-            for item, result in state.results.items():
-                con.execute('INSERT OR REPLACE INTO result VALUES(?,?,?,?,?)', (item, result['rule'], result['verdict'], _json(result), state.started))
-            unverified = sorted(item for (item,) in con.execute("SELECT item FROM result WHERE verdict = 'grey'"))
-            _meta(con, 'intent_collection', dict(attempt, unverified=unverified))
-            from .deps import Now, record
-            from .cache import save_dependencies
-            fresh = {result['rule'] for result in state.results.values() if result['rule'] is not None}
-            records, now, found = {}, Now(state.cfg, mapping), {}     # one session's digests for all records
-            now.archive = state.engine.archive        # the owner words this session's rules already checked
-            for rid in fresh:
-                declaration = model.rules.get(rid) or model.states.get(rid) or model.flows.get(rid)
-                if _refused(model, declaration):
-                    continue        # a declaration the loader refused is judged again once it loads; no record
-                records[rid] = record(state.cfg, model, declaration,
-                                      [r for r in state.results.values() if r['rule'] == rid], mapping, now, found)
-            save_dependencies(con, records)
-        _save_readings(con, state)
-        _save_ordinary_collection(con, session, state)
-        _save_last(con, state)
-        con.commit()
+    complete = not no_test and mapping is not None and not missing and state.sentinel == 'ok' and not state.session_errors
+    records = {}
+    if complete:
+        from .deps import Now, record
+        fresh = {result['rule'] for result in state.results.values() if result['rule'] is not None}
+        now, found = Now(state.cfg, mapping), {}    # one session's digests for every result
+        now.archive = state.engine.archive
+        for rid in fresh:
+            declaration = model.rules.get(rid) or model.states.get(rid) or model.flows.get(rid)
+            if _refused(model, declaration):
+                continue
+            records[rid] = record(state.cfg, model, declaration,
+                                  [r for r in state.results.values() if r['rule'] == rid], mapping, now, found)
+    if mapping is not None and observed is not None and observed.structure is not None:
+        with mapping.con:
+            cache.save_structure(mapping.con, observed.structure)
+    try:
+        with cache.task_writer(state.cfg) as con:
+            _meta(con, 'intent_attempt', attempt)
+            if not no_test and observed is not None and observed.payload is not None:
+                _meta(con, 'runtime_observations', observed.payload)
+            if complete:
+                _meta(con, 'intent_collection', attempt)
+                # A complete collection's results are all the current intent results there are.
+                con.executemany('DELETE FROM result WHERE item=?', [(item,) for (item,) in con.execute('SELECT item FROM result').fetchall()
+                                                                    if item not in declared])
+                for item, result in state.results.items():
+                    con.execute('INSERT OR REPLACE INTO result VALUES(?,?,?,?,?)',
+                                (item, result['rule'], result['verdict'], _json(result), state.started))
+                cache.save_dependencies(con, records)
+            _save_readings(con, state)
+            _save_ordinary_collection(con, session, state)
+            _save_last(con, state)
+    except MapCacheError as error:
+        if not (map_error and error.__cause__ is not None and str(error.__cause__) in observed.map_error):
+            raise
+        # The same storage failure also prevented saving this verdict. Keep the red already shown.
+        print(f'FlowGuard: show --last could not keep the map failure: {error}', file=sys.stderr)

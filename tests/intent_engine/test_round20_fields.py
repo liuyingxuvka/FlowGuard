@@ -53,7 +53,7 @@ def _block(result):
 
 
 def _results(root):
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         return {item: json.loads(payload) for item, payload in connection.execute('SELECT item, payload FROM result')}
 
 

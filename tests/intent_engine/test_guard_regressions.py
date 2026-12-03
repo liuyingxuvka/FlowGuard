@@ -191,12 +191,11 @@ LIMIT.rows(row(days=4,expect=False,why='the real fourth-day correction'))
     proof = history.proven(model.cfg, rule, rule.live_rows[0], base=old)
     assert proof['status'] == 'proven', proof
     assert proof['base'] == old
-    with closing(build(root)) as graph:
-        graph.con.execute('CREATE TABLE result(item TEXT PRIMARY KEY,rule TEXT,verdict TEXT,payload TEXT,stamp REAL)')
-        graph.con.execute('INSERT INTO result VALUES(?,?,?,?,?)',
-                          ('tests/intent/rule.py::LIMIT[rules]', 'LIMIT', 'ok',
-                           json.dumps(dict(kind='rules', verdict='ok', provisional=True, proven_rows=[proof])), 1.0))
-        graph.con.commit()
+    from flowguard.intent import cache
+    with cache.task_writer(model.cfg) as task:
+        task.execute('INSERT INTO result VALUES(?,?,?,?,?)',
+                     ('tests/intent/rule.py::LIMIT[rules]', 'LIMIT', 'ok',
+                      json.dumps(dict(kind='rules', verdict='ok', provisional=True, proven_rows=[proof])), 1.0))
     result = Engine(model).run_rules(rule)
     assert result['provisional'] is False
     assert result['proven_rows'] == [proof]

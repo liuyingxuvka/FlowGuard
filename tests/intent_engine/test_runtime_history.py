@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from flowguard.intent import history
+from flowguard.intent import cache, history
 from flowguard.intent.loader import load
 from tests.intent_engine._source_fixture import annotate, scenario, source_engine, source_sessions
 from tests.intent_engine.test_incremental import fixture, git
@@ -68,7 +68,6 @@ def test_changed_observation_meaning_cannot_use_the_current_anchor_for_old_proof
 
 
 def test_a_cached_old_proof_cannot_replace_execution_at_the_requested_base(tmp_path):
-    from flowguard.structure import build
     root,cfg,module=fixture(tmp_path,'return x<=4')
     git(root,'init','-q');git(root,'add','.');git(root,'commit','-qm','old boundary')
     old=git(root,'rev-parse','HEAD')
@@ -78,11 +77,9 @@ def test_a_cached_old_proof_cannot_replace_execution_at_the_requested_base(tmp_p
     assert previous['status']=='proven',previous
     git(root,'add',module+'.py');git(root,'commit','-qm','correct boundary')
     current=git(root,'rev-parse','HEAD')
-    with closing(build(root,workers=1)) as graph:
-        graph.con.execute('CREATE TABLE IF NOT EXISTS result(item TEXT PRIMARY KEY,rule TEXT,verdict TEXT,payload TEXT,stamp REAL)')
-        graph.con.execute('INSERT OR REPLACE INTO result VALUES(?,?,?,?,?)',
+    with cache.task_writer(cfg) as task:
+        task.execute('INSERT OR REPLACE INTO result VALUES(?,?,?,?,?)',
                           ('tests/intent/limit.py::LIMIT[rules]','LIMIT','ok',json.dumps({'kind':'rules','verdict':'ok','provisional':True,'proven_rows':[previous]}),1.0))
-        graph.con.commit()
     assert history.confirmation(cfg,rule)['cleared']
     observed=history.proven(cfg,rule,row,current)
     assert observed['status']=='regression',observed

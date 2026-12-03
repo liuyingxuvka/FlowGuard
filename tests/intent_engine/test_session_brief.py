@@ -61,7 +61,7 @@ def rules_toml(root, rules):
 
 def result(cfg, *, rule='R0', verdict='red', messages=(), kind='rules'):
     cache.session_baseline(cfg, remember=True)
-    path = cfg.cache / 'map.sqlite'
+    path = cfg.cache / 'task.sqlite'
     with closing(sqlite3.connect(path)) as con, con:
         con.execute('CREATE TABLE IF NOT EXISTS result(item TEXT PRIMARY KEY,rule TEXT,verdict TEXT,payload TEXT,stamp REAL)')
         payload = dict(kind=kind, verdict=verdict, red=list(messages), grey=[], info=[])
@@ -75,7 +75,7 @@ def test_baseline_read_does_not_create_storage_and_start_records_actual_head(tmp
     assert cache.session_baseline(cfg) == head
     assert not cfg.cache.exists()
     assert cache.session_baseline(cfg, remember=True) == head
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as con:
+    with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as con:
         assert json.loads(con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone()[0]) == {'commit': head}
     (root / 'app.py').write_text('def eligible(days: int): return days <= 4\n')
     git(root,'add','app.py'); git(root,'commit','--quiet','-m','fixture change')
@@ -99,7 +99,8 @@ def test_brief_keeps_the_task_baseline_across_commits_and_new_task_starts_the_ne
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
     # The note says why the baseline is where it is, on the first line (design 4.7: the baseline is one line).
-    assert lines == [brief_head(start, 'task start, 2 commits before HEAD; next task: python -m flowguard new-task')], lines
+    assert lines == [brief_head(start, 'task start, 2 commits before HEAD; next task: python -m flowguard new-task'),
+                     f'task start recorded now at HEAD {start[:7]} (none was recorded)'], lines
     assert cache.session_baseline(cfg) == start             # what the task changed stays reported
     assert cli.main(['--root', str(root), 'new-task']) == 0
     head = git(root, 'rev-parse', 'HEAD')
@@ -125,19 +126,20 @@ def test_baseline_schema_is_compatible_with_first_and_warm_map_builds(tmp_path):
     for _ in range(2):
         with closing(build(root, workers=1)) as graph:
             assert graph.node('app:eligible') is not None
-            assert json.loads(graph.con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone()[0])['commit'] == baseline
+            assert graph.con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone() is None
+        with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as con:
+            assert json.loads(con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone()[0])['commit'] == baseline
         assert cache.session_baseline(cfg) == baseline
 
 
-def test_existing_sqlite_tables_survive_baseline_schema_initialization(tmp_path):
+def test_existing_current_task_cache_survives_baseline_recording(tmp_path):
     root, cfg = project(tmp_path)
-    cfg.cache.mkdir(parents=True)
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         con.execute('CREATE TABLE earlier(value TEXT)')
         con.execute("INSERT INTO earlier VALUES('preserve')")
     assert cache.session_baseline(cfg) == git(root,'rev-parse','HEAD')
     cache.session_baseline(cfg, remember=True)
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as con:
+    with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as con:
         assert con.execute('SELECT value FROM earlier').fetchall() == [('preserve',)]
 
 
@@ -145,7 +147,7 @@ def test_existing_sqlite_tables_survive_baseline_schema_initialization(tmp_path)
 def test_invalid_stored_baseline_is_an_error_not_silent_head_fallback(tmp_path, stored):
     _, cfg = project(tmp_path)
     cache.session_baseline(cfg, remember=True)
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as con, con:
+    with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as con, con:
         con.execute("UPDATE meta SET v=? WHERE k='task_baseline'", (stored,))
     with pytest.raises(MapError, match='task baseline could not be read'):
         cache.session_baseline(cfg)
@@ -171,7 +173,9 @@ def test_brief_does_not_build_map_or_execute_project_and_records_session_start(t
     monkeypatch.setattr(cli,'build',forbidden)
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines == [brief_head(git(root, 'rev-parse', 'HEAD')), 'rule.limit: The fourth day stays refused.'], lines
+    head = git(root, 'rev-parse', 'HEAD')
+    assert lines == [brief_head(head), f'task start recorded now at HEAD {head[:7]} (none was recorded)',
+                     'rule.limit: The fourth day stays refused.'], lines
     assert cache.session_baseline(cfg) == git(root,'rev-parse','HEAD')
 
 
@@ -182,7 +186,7 @@ def test_red_overflow_is_counted_and_cached_green_is_not_claimed_current(tmp_pat
     lines = capsys.readouterr().out.splitlines()
     # The brief names no intent rule: the intent results' reds are one count, with the command that lists them. No run
     # made them (5.1: the brief said `20 red in the last run` of results no run had recorded).
-    assert lines[1:] == ['20 red in the intent results: python -m flowguard show --last'], lines
+    assert lines[-1] == '20 red in the intent results: python -m flowguard show --last', lines
     assert 'No disagreement' not in '\n'.join(lines)
     result(cfg,verdict='ok')
     cli.screen(cfg)
@@ -242,7 +246,7 @@ def test_existing_cache_in_a_space_hash_and_unicode_path_is_read_normally(tmp_pa
 def test_brief_drops_failed_readings_of_folders_norecursedirs_keeps_pytest_out_of(tmp_path, capsys):
     root, cfg = project(tmp_path)
     cache.session_baseline(cfg, remember=True)
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as con, con:
+    with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as con, con:
         con.execute('CREATE TABLE IF NOT EXISTS reading(test TEXT PRIMARY KEY, outcome TEXT, kind TEXT, reason TEXT, '
                     'phase TEXT, seconds REAL, stamp REAL)')
         for test in ('tests/legacy/test_old_binding.py', 'tests/test_current.py'):
@@ -321,7 +325,7 @@ def test_the_first_pytest_run_records_the_task_baseline_and_commits_during_the_t
     code, text = _run(root, pytest_run=True)
     # Even an unchanged first run prints its baseline and own timer; HEAD is recorded.
     assert code == 0, text
-    _reported_title(text, f'since {start[:7]}')
+    _reported_title(text, f'since {start[:7]}, recorded by this run')
     assert cache.task_baseline(cfg) == (start, 'task')
     (root / 'app.py').write_text('# flowguard: same LIMIT\ndef eligible(days: int):\n    return days <= 4\n')
     git(root, 'commit', '--quiet', '-am', 'fixture change committed during the task')
@@ -346,7 +350,7 @@ def test_the_first_pytest_run_records_the_task_baseline_and_commits_during_the_t
     assert cache.task_baseline(load_config(clone)) == (head, 'HEAD')
     code, text = _run(clone, pytest_run=True)
     assert code == 0, text
-    _reported_title(text, f'since {head[:7]}')
+    _reported_title(text, f'since {head[:7]}, recorded by this run')
     assert cache.task_baseline(load_config(clone)) == (head, 'task')
 
 
@@ -392,7 +396,7 @@ def test_a_detached_head_or_a_collect_only_session_records_no_task_baseline(tmp_
     assert code == 0 and cache.task_baseline(cfg) == (head, 'HEAD'), text        # discovery on the branch neither
     code, text = _run(root, pytest_run=True)
     assert code == 0 and cache.task_baseline(cfg) == (head, 'task'), text
-    _reported_title(text, f'since {head[:7]}')
+    _reported_title(text, f'since {head[:7]}, recorded by this run')
 
 
 def test_runs_on_a_commit_outside_the_task_never_move_its_baseline(tmp_path):
@@ -653,7 +657,7 @@ def test_the_brief_lists_the_first_rules_in_file_order_and_counts_the_rest(tmp_p
     rules_toml(root, [(f'r{n}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."') for n in range(6)])
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[1:] == ['rule.r0: Rule number 0.', 'rule.r1: Rule number 1.', 'rule.r2: Rule number 2.',
+    assert lines[2:] == ['rule.r0: Rule number 0.', 'rule.r1: Rule number 1.', 'rule.r2: Rule number 2.',
                          'rule.r3: Rule number 3; +2 more: python -m flowguard show rules'], lines
 
 
@@ -668,13 +672,13 @@ def test_the_brief_names_what_the_owner_must_decide_first_and_never_an_ignored_e
     lines = capsys.readouterr().out.splitlines()
     # ask (not asked yet), then ask (asked: still open), then fix, then leave; two at most, the rest counted. 4.3 put an
     # asked question last, and Planning Tool's brief then showed only deferred matters while four questions stood open.
-    assert lines[1:] == ['known.open: open question for the owner: an open question?',
+    assert lines[2:] == ['known.open: open question for the owner: an open question?',
                          'known.asked: asked the owner on 2026-11-12, no answer yet: an asked question?; +2 more: '
                          'python -m flowguard show rules'], lines
     _known(root, [('deferred', 'leave', 'a deferred matter', ''), ('wrong', 'fix', 'a clear error', ''),
                   ('asked', 'ask', 'an asked question', '2026-11-12')])
     assert cli.screen(cfg) == 0
-    assert capsys.readouterr().out.splitlines()[1:] == [
+    assert capsys.readouterr().out.splitlines()[2:] == [
         'known.asked: asked the owner on 2026-11-12, no answer yet: an asked question?',
         'known.wrong: to fix when its code changes: a clear error; +1 more: python -m flowguard show rules']
 
@@ -689,8 +693,8 @@ def test_the_brief_stays_within_eight_lines_with_every_part_present(tmp_path, ca
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 8, lines
-    assert [line.partition(':')[0] for line in lines[1:5]] == ['rule.r0', 'rule.r1', 'rule.r2', 'rule.r3']
-    assert lines[4].endswith('; +5 more: python -m flowguard show rules') and lines[6].endswith('; +2 more: python -m flowguard show rules')
+    assert [line.partition(':')[0] for line in lines[2:5]] == ['rule.r0', 'rule.r1', 'rule.r2']
+    assert lines[4].endswith('; +6 more: python -m flowguard show rules') and lines[6].endswith('; +2 more: python -m flowguard show rules')
     assert lines[7] == ('1 red in the intent results: python -m flowguard show --last; 1 invalid entries in .flowguard/rules.toml or '
                         'known.toml: python -m flowguard show rules'), lines
 
@@ -698,9 +702,8 @@ def test_the_brief_stays_within_eight_lines_with_every_part_present(tmp_path, ca
 def _last_run(cfg, baseline, lines, *, intent_collection=False):
     from dataclasses import asdict
     from flowguard.intent.signals import Line
-    from flowguard.structure.store import connect
     stamp = 1.0
-    with closing(connect(cfg.cache / 'map.sqlite')) as con, con:
+    with cache.task_writer(cfg) as con:
         cache.save_last(con, dict(scope='repo', stamp=stamp, run='check --static', baseline=baseline, baseline_kind='task',
                                   lines=[asdict(Line(*line)) for line in lines]))
         if intent_collection:
@@ -742,7 +745,7 @@ def test_checks_own_pytest_red_counts_with_its_run_and_a_failed_tests_red_line_c
     start = cache.session_baseline(cfg, remember=True)
     test = 'tests/test_a.py::test_x'
     (root / 'tests/test_a.py').write_text('def test_x(): assert False\n')
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as con, con:
+    with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as con, con:
         con.execute('CREATE TABLE IF NOT EXISTS reading(test TEXT PRIMARY KEY, outcome TEXT, kind TEXT, reason TEXT, '
                     'phase TEXT, seconds REAL, stamp REAL)')
         con.execute('INSERT INTO reading VALUES(?,?,?,?,?,?,?)', (test, 'failed', 'code', '', 'call', 0.0, 1.0))
@@ -795,7 +798,8 @@ def test_the_brief_says_when_a_rules_block_differs_from_this_version_s_and_init_
 
     def brief():
         assert cli.screen(cfg) == 0
-        return capsys.readouterr().out.splitlines()
+        return [line for line in capsys.readouterr().out.splitlines()
+                if not line.startswith('task start recorded now at HEAD ')]
     assert len(brief()) == 1                     # no block anywhere: nothing to say
     agents = '# Planning Tool\n\nRead the README.\n\n' + RULES_43 + '\n## Project-specific limits\n\nNo database.\n'
     (root / 'AGENTS.md').write_text(agents, encoding='utf-8')
@@ -830,11 +834,11 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     git(root, 'add', '.')
     git(root, 'commit', '--quiet', '-m', 'rules files')
     assert cli.main(['--root', str(root), 'new-task']) == 0
-    assert len(capsys.readouterr().out.splitlines()) == 1
+    assert len(capsys.readouterr().out.splitlines()) == 2
     # A UTF-16 file with 4.3's block is compared, and init rewrites it in its own encoding and BOM.
     (root / 'CLAUDE.md').write_bytes(b'\xff\xfe' + ('@AGENTS.md\n\n' + RULES_43).replace('\n', '\r\n').encode('utf-16-le'))
     assert cli.screen(cfg) == 0
-    assert capsys.readouterr().out.splitlines()[1:] == [
+    assert capsys.readouterr().out.splitlines()[2:] == [
         f'CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
         'python -m flowguard init rewrites it']
     assert cli.init(cfg) == 0
@@ -842,11 +846,11 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     data = (root / 'CLAUDE.md').read_bytes()
     assert data.startswith(b'\xff\xfe') and data[2:].decode('utf-16-le') == (
         '@AGENTS.md\n\n' + cli.PROJECT_RULES).replace('\n', '\r\n'), data
-    assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 1
+    assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 2
     # A Latin-1 AGENTS.md is no UTF-8 or UTF-16 text: one line names it, and new-task still succeeds.
     (root / 'AGENTS.md').write_bytes('Caf\xe9 notes\n'.encode('latin-1'))
     assert cli.main(['--root', str(root), 'new-task']) == 0
-    assert capsys.readouterr().out.splitlines()[1:] == [
+    assert capsys.readouterr().out.splitlines()[2:] == [
         "AGENTS.md is no UTF-8 or UTF-16 text: 'utf-8' codec can't decode byte 0xe9 in position 3: invalid "
         "continuation byte; its FlowGuard rules block is not compared"]
     # init, which would rewrite the file, fails with the same text instead of guessing an encoding.

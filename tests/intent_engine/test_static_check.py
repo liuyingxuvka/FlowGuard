@@ -175,7 +175,7 @@ def test_the_title_of_check_static_base_names_the_cli_option(tmp_path):
     title = rf'FlowGuard \d+\.\d+ \(since {{}}\): 1 red, 1 impact; \d+\.\d s'
     assert code == 1 and re.fullmatch(title.format('--base HEAD'), text.splitlines()[0]), text      # the option the CLI took
     code, text = _static(tmp_path)
-    assert code == 1 and re.fullmatch(title.format(head[:7]), text.splitlines()[0]), text
+    assert code == 1 and re.fullmatch(title.format(f'{head[:7]}, recorded by this run'), text.splitlines()[0]), text
 
 
 def test_value_sets_come_from_prisma_enums_sql_checks_and_typescript_types(tmp_path):

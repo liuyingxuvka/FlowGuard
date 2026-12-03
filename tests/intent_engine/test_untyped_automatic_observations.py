@@ -9,7 +9,7 @@ from tests.intent_engine.test_default_runtime_signals import _project, _run, _te
 
 
 def observations(root):
-    path=root / '.flowguard/cache/map.sqlite'
+    path=root / '.flowguard/cache/task.sqlite'
     assert path.is_file()
     with sqlite3.connect(path) as connection:
         value=connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()

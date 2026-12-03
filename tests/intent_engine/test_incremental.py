@@ -146,14 +146,11 @@ def test_literal_inline_starred_rows_are_preserved_and_unknown_registration_is_v
 
 def test_same_sqlite_keeps_latest_failed_attempt_and_previous_complete_results(tmp_path):
     _, cfg, _ = fixture(tmp_path)
-    graph = build(cfg.root)
-    graph.con.execute('CREATE TABLE result(item TEXT PRIMARY KEY,rule TEXT,verdict TEXT,payload TEXT,stamp REAL)')
-    graph.con.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('intent::LIMIT[cells]', 'LIMIT', 'ok', '{"verdict":"ok"}', 1))
-    for name, value in [('intent_collection', {'sentinel': 'ok', 'stamp': 1}), ('intent_attempt', {'sentinel': 'failed', 'stamp': 2})]:
-        graph.con.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', (name, json.dumps(value)))
-    cache.save_dependencies(graph.con, {'LIMIT': {'dependencies': {'file:policy.txt': 'old'}, 'reasons': []}})
-    graph.con.commit()
-    graph.close()
+    with cache.task_writer(cfg) as task:
+        task.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('intent::LIMIT[cells]', 'LIMIT', 'ok', '{"verdict":"ok"}', 1))
+        for name, value in [('intent_collection', {'sentinel': 'ok', 'stamp': 1}), ('intent_attempt', {'sentinel': 'failed', 'stamp': 2})]:
+            cache.put_meta(task, name, json.dumps(value))
+        cache.save_dependencies(task, {'LIMIT': {'dependencies': {'file:policy.txt': 'old'}, 'reasons': []}})
     result = cache.read(cfg)
     assert result['attempt']['sentinel'] == 'failed'
     assert result['collection']['sentinel'] == 'ok'
@@ -433,11 +430,8 @@ def test_proven_evidence_survives_reason_edits_but_not_a_changed_expected_answer
     rule = model.rules['LIMIT']
     proof = history.proven(cfg, rule, rule.live_rows[0], base)
     assert proof['status'] == 'proven' and proof['base'] == base
-    graph = build(root)
-    graph.con.execute('CREATE TABLE result(item TEXT PRIMARY KEY,rule TEXT,verdict TEXT,payload TEXT,stamp REAL)')
-    graph.con.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('LIMIT[rules]', 'LIMIT', 'ok', json.dumps({'proven_rows': [proof]}), 1))
-    graph.con.commit()
-    graph.close()
+    with cache.task_writer(cfg) as task:
+        task.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('LIMIT[rules]', 'LIMIT', 'ok', json.dumps({'proven_rows': [proof]}), 1))
     assert history.confirmation(cfg, rule)['cleared']
     path = cfg.intent / 'limit.py'
     path.write_text(path.read_text().replace('fixed fourth value', 'clearer words for the same case'))
@@ -449,11 +443,8 @@ def test_proven_evidence_survives_reason_edits_but_not_a_changed_expected_answer
 def test_entered_or_marked_tests_are_not_observed_case_confirmation(tmp_path):
     root, cfg, _ = fixture(tmp_path)
     model = load(cfg)
-    graph = build(root)
-    graph.con.execute('CREATE TABLE result(item TEXT PRIMARY KEY,rule TEXT,verdict TEXT,payload TEXT,stamp REAL)')
-    graph.con.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('LIMIT[cells]', 'LIMIT', 'ok', json.dumps({'footprint': ['sample:accept'], 'marked': True}), 1))
-    graph.con.commit()
-    graph.close()
+    with cache.task_writer(cfg) as task:
+        task.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('LIMIT[cells]', 'LIMIT', 'ok', json.dumps({'footprint': ['sample:accept'], 'marked': True}), 1))
     assert not history.confirmation(cfg, model.rules['LIMIT'])['cleared']
 
 
@@ -461,19 +452,17 @@ def test_saving_proof_does_not_create_a_fake_pass_or_erase_an_older_valid_proof(
     root, cfg, _ = fixture(tmp_path)
     model = load(cfg)
     rule = model.rules['LIMIT']
-    graph = build(root)
-    graph.con.execute('CREATE TABLE result(item TEXT PRIMARY KEY,rule TEXT,verdict TEXT,payload TEXT,stamp REAL)')
     signature = history.current_row_signature(rule, rule.live_rows[0])
     proof = dict(status='proven', signature=signature, base='a' * 40, homes=[])
-    assert not cache.save_proven(graph.con, rule, [proof])
-    assert graph.con.execute('SELECT COUNT(*) FROM result').fetchone()[0] == 0
-    graph.con.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('LIMIT[rules]', 'LIMIT', 'red', json.dumps({'kind': 'rules', 'verdict': 'red'}), 1))
-    assert cache.save_proven(graph.con, rule, [proof])
-    assert cache.save_proven(graph.con, rule, [dict(status='regression', signature=signature, base='b' * 40)])
-    verdict, encoded = graph.con.execute('SELECT verdict,payload FROM result').fetchone()
+    with cache.task_writer(cfg) as task:
+        assert not cache.save_proven(task, rule, [proof])
+        assert task.execute('SELECT COUNT(*) FROM result').fetchone()[0] == 0
+        task.execute('INSERT INTO result VALUES(?,?,?,?,?)', ('LIMIT[rules]', 'LIMIT', 'red', json.dumps({'kind': 'rules', 'verdict': 'red'}), 1))
+        assert cache.save_proven(task, rule, [proof])
+        assert cache.save_proven(task, rule, [dict(status='regression', signature=signature, base='b' * 40)])
+        verdict, encoded = task.execute('SELECT verdict,payload FROM result').fetchone()
     assert verdict == 'red' and json.loads(encoded)['verdict'] == 'red'
     assert json.loads(encoded)['proven_rows'] == [proof]
-    graph.close()
 
 
 def test_pytest_pythonpath_helper_dependencies_use_the_maps_detected_roots(tmp_path):

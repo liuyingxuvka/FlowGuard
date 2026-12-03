@@ -625,7 +625,7 @@ def sentinel(root):
 
 def attempt(root):
     import sqlite3
-    with closing(sqlite3.connect(root / '.flowguard/cache/map.sqlite')) as connection:
+    with closing(sqlite3.connect(root / '.flowguard/cache/task.sqlite')) as connection:
         return json.loads(connection.execute("SELECT v FROM meta WHERE k='intent_attempt'").fetchone()[0])
 
 

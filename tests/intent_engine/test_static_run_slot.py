@@ -80,7 +80,8 @@ def test_static_only_run_has_the_same_full_view(tmp_path):
     assert [run['scope'] for run in cache.read_runs(cfg)] == ['static']
     assert cache.read_last(cfg) is None
     assert cache.read_last(cfg, 'static')['run'] == 'check --static'
-    heading, title = last(tmp_path).splitlines()
+    heading, title, recorded = last(tmp_path).splitlines()
+    assert recorded.startswith("task start recorded now at HEAD ")
     assert heading.startswith(f'FlowGuard {__version__} last run: check --static at '), heading
     assert title == checked.strip(), checked
 

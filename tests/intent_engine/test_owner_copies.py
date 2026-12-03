@@ -574,10 +574,11 @@ def test_fixed_11_three_changed_unregistered_copies_give_only_their_not_compared
         (tmp_path / relative).write_text(text, encoding='utf-8')
     code, text = _check(tmp_path)
     assert code == 0, text
-    # No rules, so no pytest batch: the title still names the baseline the changed functions were compared with.
+    # This check records the baseline for the changed functions without running a pytest batch.
     title, *lines = _block(text)
     head = _git(tmp_path, 'rev-parse', 'HEAD').strip()
-    assert re.fullmatch(rf'FlowGuard \d+\.\d+ \(since {head[:7]}\): 0 red, 7 not compared; \d+\.\d s', title), text
+    assert re.fullmatch(rf'FlowGuard \d+\.\d+ \(since {head[:7]}, recorded by this run\): '
+                        r'0 red, 7 not compared; \d+\.\d s', title), text
     # None of the changed functions has a flowguard comment: the copy they left behind is no finding.
     assert lines == ['not compared: 7 functions (3/20 inputs not compared: non-finite JSON number) -> not a failure'], text
 

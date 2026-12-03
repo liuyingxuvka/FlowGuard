@@ -238,7 +238,7 @@ def test_changed_dependency_rechecks_the_parent_in_one_real_pytest_session(tmp_p
     assert flows[0]['runtime']['cases'] == 1 and flows[0]['runtime']['checked_relations'] == 2
     assert any('unexecuted source routes remain unverified' in note for note in flows[0]['info'])
     assert all(not checked['deps'][rule]['reasons'] for rule in ('CHECKOUT', 'STANDING', 'STANDING_CHECKOUT'))
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as connection:
+    with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as connection:
         receipts = connection.execute("SELECT item,stamp FROM result WHERE rule IN ('CHECKOUT','STANDING') ORDER BY item").fetchall()
     assert receipts
     observed.clear()
@@ -248,7 +248,7 @@ def test_changed_dependency_rechecks_the_parent_in_one_real_pytest_session(tmp_p
     assert reused['attempt'] == checked['attempt'] and reused['collection'] == checked['collection']
     for rule in ('CHECKOUT', 'STANDING', 'STANDING_CHECKOUT'):
         assert reused['results'][rule] == checked['results'][rule]
-    with closing(sqlite3.connect(cfg.cache / 'map.sqlite')) as connection:
+    with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as connection:
         assert connection.execute("SELECT item,stamp FROM result WHERE rule IN ('CHECKOUT','STANDING') ORDER BY item").fetchall() == receipts
     observed.clear()
     assert cli_fixture.check(cfg, everything=True) == 0

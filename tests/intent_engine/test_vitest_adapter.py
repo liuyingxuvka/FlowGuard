@@ -3907,7 +3907,7 @@ def test_a_red_rule_citing_an_option_the_owner_did_not_pick_prints_it_as_written
 
 # ---- a vitest preparation that waited for another run's write to the cache (round A of 5.1, PTWF-2) ----------
 
-WAITED = re.compile(r'; waited (\d+) s for \.flowguard/cache/map\.sqlite \(another FlowGuard run was writing it\); [0-9.]+ s$')
+WAITED = re.compile(r'; waited (\d+) s for \.flowguard/cache/(?:map|task)\.sqlite \(another FlowGuard run was writing it\); [0-9.]+ s$')
 
 
 def _two_packages(root):
@@ -3931,7 +3931,7 @@ def test_each_package_s_first_line_says_how_long_its_own_preparation_waited_for_
                                            encoding='utf-8', newline='\n')
     monkeypatch.setattr(common, 'CACHE_NOTICE', 0.5)
     api = vitest.prepare(str(root), str(root / 'api'))
-    holder = holding(root / '.flowguard/cache/map.sqlite', 'IMMEDIATE', 2)
+    holder = holding(root / '.flowguard/cache/task.sqlite', 'IMMEDIATE', 2)
     try:
         web = vitest.prepare(str(root), str(root / 'web'))
     finally:
@@ -3992,7 +3992,7 @@ def test_both_packages_whose_preparations_waited_for_the_cache_say_so_each(tmp_p
         assert run.returncode == 0 and 'flowguard: waiting for ' in run.stderr, run.stdout + run.stderr
         prepared['web'] = json.loads(run.stdout.splitlines()[-1])
         data = built(*args, **kwargs)
-        holders.append(holding(root / '.flowguard/cache/map.sqlite', 'IMMEDIATE', 1.5))     # what api's start waits for
+        holders.append(holding(root / '.flowguard/cache/task.sqlite', 'IMMEDIATE', 1.5))     # what api's start waits for
         return data
     monkeypatch.setattr(vitest, 'plan', plan)
     try:
@@ -4081,7 +4081,7 @@ def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_p
     assert (saved['status'], saved['red']) == (0, 0) and saved['text'].splitlines()[1:] == [
         'not compared: the calls this vitest run recorded (its plan was removed after its preparation) -> not a failure'], saved
     assert ': 0 red, 1 not compared; ' in saved['text'].splitlines()[0], saved
-    with closing(sqlite3.connect(root / '.flowguard/cache/map.sqlite')) as con:        # api's slot: its report replaced its note
+    with closing(sqlite3.connect(root / '.flowguard/cache/task.sqlite')) as con:        # api's slot: its report replaced its note
         last = json.loads(con.execute('SELECT v FROM meta WHERE k = ?', ('last_lines:vitest:api',)).fetchone()[0])
     assert 'started' not in last and last['lines'][0]['detail'] == [
         f'its plan was removed after its preparation (.flowguard/cache/vitest/{name})'], last

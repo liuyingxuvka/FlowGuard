@@ -85,7 +85,7 @@ def exercise(root, *, passed='1 passed'):
     text = _text(result)
     assert passed in result.stdout,text
     assert _git(root,'status','--porcelain') == ''
-    cache = root / '.flowguard/cache/map.sqlite'
+    cache = root / '.flowguard/cache/task.sqlite'
     assert cache.is_file(),text
     with sqlite3.connect(cache) as connection:
         metadata = dict(connection.execute('SELECT k,v FROM meta'))

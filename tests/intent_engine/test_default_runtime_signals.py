@@ -51,7 +51,7 @@ def _run(root, *options):
 
 
 def _observations(root):
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         row = connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()
     assert row is not None
     return json.loads(row[0])['items']
@@ -425,7 +425,7 @@ def test_fixed_5_passing_release_test_reports_the_changed_decision_and_records_i
             '-> if you meant it, say so') in text.splitlines(), text
     # The test is not run again with the old code (6.5): no old path, only the real current one.
     assert 'became' not in text, text
-    with sqlite3.connect(tmp_path / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(tmp_path / '.flowguard/cache/task.sqlite') as connection:
         payload = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])
     calls = [event['anchor'] for event in payload['events']
              if event['case'] == 'tests/test_case.py::test_release' and event['phase'] == 'call']

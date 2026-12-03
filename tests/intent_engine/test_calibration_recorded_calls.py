@@ -121,7 +121,7 @@ def test_an_ordinary_run_runs_each_test_body_once_with_calibrated_and_scenario_a
     assert runs and set(runs.values()) == {1}, (runs, result.stdout[-3000:])
     assert {'tests/test_fees.py::test_fee', 'tests/test_fees.py::test_choice'} <= set(runs), runs
     assert result.returncode == 0, result.stdout + result.stderr
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         results = {item.partition('::')[2]: json.loads(payload) for item, payload in connection.execute('SELECT item, payload FROM result')}
     # The calibrated row is evaluated sealed with the named test's own call as its context.
     assert results['FEE[shop.fees.late_fee:rows]']['verdict'] == 'ok', results['FEE[shop.fees.late_fee:rows]']
@@ -165,7 +165,7 @@ def test_a_named_test_that_did_not_run_leaves_the_point_not_compared(tmp_path):
 
 
 def _results(root):
-    with sqlite3.connect(root / '.flowguard/cache/map.sqlite') as connection:
+    with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         return {item.partition('::')[2]: json.loads(payload) for item, payload in connection.execute('SELECT item, payload FROM result')}
 
 
