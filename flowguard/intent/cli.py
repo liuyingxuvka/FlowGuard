@@ -601,6 +601,8 @@ def _timing_lines(timing):
         if 'jobs' in phase:
             count = phase['jobs']
             label += f' ({count} job{"s" * (count != 1)})'
+        if 'parsed' in phase:
+            label += f' ({phase["parsed"]} parsed, {phase["linked"]} linked)'
         if name in ('baseline runs', 'sealed compare'):
             label += size
         parts.append(label)
@@ -1749,7 +1751,10 @@ def show(cfg, query=None, *, full=False, last=False):
                 display('\n'.join(copies))
             return 0
         if module is not None:          # R98: a module's contracts and connections, the texts right after its entries
-            display('\n'.join([*opening, *module[0], *module[2]]))
+            lines = [*opening, *module[0], *module[2]]
+            if not full and any(line.startswith(('calls ', 'called by ')) for line in module[2]):
+                lines = _limit(lines, cfg.screen_lines, f'python -m flowguard show {_spelled(query)} --full lists them all')
+            display('\n'.join(lines))
             return 0
         node = direct_node
         from .owners import _counted, declaration_lines, field_models_line, holder_lines, model_lines

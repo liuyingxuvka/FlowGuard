@@ -122,6 +122,14 @@ def _class_ref(name: str, caller: str, path: str, facts: dict, index: dict, mod_
 
 
 
+def _constructor_calls(facts, paths):
+    """The constructor evidence recorded by the Python reader for these callers."""
+    for path in paths:
+        for symbol, function in facts[path].get("functions", {}).items():
+            for callee, arguments in function.get("ctor_calls", ()):
+                yield path, symbol, callee, arguments
+
+
 def _injected_classes(facts: dict, index: dict, mod_to_path: dict, *, py_paths=(), import_roots=()) -> dict[str, dict[str, str]]:
     """path -> {"Cls|self.attr": "class_path#Other"} for constructor-injected attributes.
 
@@ -129,19 +137,17 @@ def _injected_classes(facts: dict, index: dict, mod_to_path: dict, *, py_paths=(
     constructor call must pass the same class (or a local instance of it), otherwise it stays unresolved.
     """
     evidence: dict[tuple[str, str, str], set[str]] = defaultdict(set)
-    for path, file in facts.items():
-        for symbol, fn in file.get("functions", {}).items():
-            for callee, arguments in fn.get("ctor_calls", ()):
-                cls = _class_ref(callee, symbol, path, facts, index, mod_to_path, py_paths=py_paths, import_roots=import_roots)
-                if not cls:
-                    continue
-                cls_path, cls_name = cls.split("#", 1)
-                params = index.get(cls_path, {}).get(f"{cls_name}.__init__", {}).get("params", [])
-                for slot, argument in arguments:
-                    param = params[slot] if isinstance(slot, int) and slot < len(params) else slot
-                    if isinstance(param, str):
-                        evidence[(cls_path, cls_name, param)].add(
-                            _class_ref(argument, symbol, path, facts, index, mod_to_path, py_paths=py_paths, import_roots=import_roots) or "?")
+    for path, symbol, callee, arguments in _constructor_calls(facts, facts):
+        cls = _class_ref(callee, symbol, path, facts, index, mod_to_path, py_paths=py_paths, import_roots=import_roots)
+        if not cls:
+            continue
+        cls_path, cls_name = cls.split("#", 1)
+        params = index.get(cls_path, {}).get(f"{cls_name}.__init__", {}).get("params", [])
+        for slot, argument in arguments:
+            param = params[slot] if isinstance(slot, int) and slot < len(params) else slot
+            if isinstance(param, str):
+                evidence[(cls_path, cls_name, param)].add(
+                    _class_ref(argument, symbol, path, facts, index, mod_to_path, py_paths=py_paths, import_roots=import_roots) or "?")
     found: dict[str, dict[str, str]] = {}
     for path, file in facts.items():
         for key, param in file.get("injected", {}).items():

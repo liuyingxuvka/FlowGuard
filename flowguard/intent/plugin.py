@@ -130,6 +130,7 @@ class Session:
         self._timing = threading.local()
         self._timing_lock = threading.Lock()
         self.phase_seconds = Counter()
+        self.map_work = Counter()
         self.setup_seconds = 0.0
         self.tool_seconds = time.perf_counter() - timing
 
@@ -227,6 +228,7 @@ class Session:
                 importer = partial(_pytest_loader, session) if session is not None else None
                 self.model = load(self.cfg, pytest_loader=importer)
                 self.phase_seconds['map'] += self.model.map_seconds
+                self.map_work.update(self.model.map_work)
                 self.model.deep = self.config.getoption('--flowguard-deep', default=False)
                 self.engine = Engine(self.model)
         return self.model
@@ -305,6 +307,7 @@ class Session:
             try:
                 with self.timed('map'):
                     self.map = build(self.cfg.root, roots=self.cfg.roots)
+                    self.map_work.update({name: self.map.stats[name] for name in ('parsed', 'linked')})
             except UnreadableConfig as error:
                 raise MapError(str(error)) from error
         return self.map
@@ -1604,7 +1607,8 @@ class Observations:
         changed = [point for point in self.points.values() if point.get('changed')]
         timing = signals.run_timing(phases, jobs={key: self.replay_jobs[key] for key in ('baseline runs', 'current runs')},
                                     changed=len(changed), files=len({point['file'] for point in changed}),
-                                    hooked=len(self.hooked_methods), observations=self.runtime.observation_seconds)
+                                    hooked=len(self.hooked_methods), observations=self.runtime.observation_seconds,
+                                    map_work={name: self.state.map_work[name] for name in ('parsed', 'linked')})
         return signals.last_run(self.lines, self.ignored, scope=self.state.run_scope, run='pytest', stamp=self.state.started,
                                 baseline=self.missing or self.runtime.baseline, kind=self.baseline_kind,
                                 title=self.block(seconds).partition('\n')[0], seconds=seconds, compared=self.compared,

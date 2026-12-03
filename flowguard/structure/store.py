@@ -25,7 +25,7 @@ from pathlib import Path
 
 from flowguard.map.common import CACHE_RELDIR, CACHE_TIMEOUT, DEFAULT_IGNORE, MapError, begin_write, cache_dir, \
     content_digest, is_test_file, matches_any, read_source
-from flowguard.map.discover import _injected_classes, _resolve, _resolve_injected, _scope_imports
+from flowguard.map.discover import _class_ref, _constructor_calls, _injected_classes, _resolve, _resolve_injected, _scope_imports
 from flowguard.map.inventory import list_files
 from . import analysis as fgs
 from . import decide, roots as rootmod
@@ -780,6 +780,7 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     renamed = {f for f in py if f not in changed and old[f][1] != json.dumps(file_names[f])}
     return dict(changed=changed, removed=removed, renamed=renamed, redo=changed | renamed, roots_changed=roots_changed,
                 syspath=syspath, found_roots=found_roots, file_names=file_names, every=every, multi=multi,
+                old_files=old, old_roots=old_roots,
                 changes=bool(changed or removed or renamed or roots_changed))
 
 
@@ -809,6 +810,32 @@ def _parse(root, disk, plan, workers, ready) -> int:
     return used
 
 
+def _constructor_owners(linker, facts, calls):
+    """The files that own classes constructed by the changed callers."""
+    found = set()
+    for file, function, callee, _ in calls:
+        target = _class_ref(callee, function, file, facts, linker.index, linker.mod_to_path,
+                            py_paths=linker.py_paths, import_roots=linker.root_dirs)
+        if target:
+            found.add(target.partition('#')[0])
+    return found
+
+
+def _old_constructor_owners(con, root, plan, paths, clock):
+    """Resolve the disappearing evidence while its own names, imports and class nodes still exist."""
+    data = {path: unpack(blob) for path, blob in _select_in(
+        con, "SELECT path,data FROM part WHERE kind='facts' AND path IN ({bindings})",
+        sorted(paths), clock=clock, phase=f'old constructor lookup of {len(paths)} files')}
+    calls = list(_constructor_calls(data, data))
+    if not calls:
+        return set()
+    names = {path: json.loads(row[1]) for path, row in plan['old_files'].items()}
+    linker = Linker(con, root, names, {}, [path for path, _ in plan['old_roots']])
+    facts = linker.facts()
+    facts.update(data)
+    return _constructor_owners(linker, facts, calls)
+
+
 def _build(con, root, roots, force, workers, memo, ready, clock):
     """The write of one build, under the write lock: the files are read and planned again against the map as it now
     is, so what another process wrote meanwhile counts, and only what still differs is written; a file `ready` holds
@@ -835,18 +862,19 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
         con, "SELECT id, fp, kind, shape, file, sig, short FROM node WHERE file IN ({bindings})",
         sorted(touched), clock=clock, phase=f'snapshot of {len(touched)} files')}
     old_modules = {r[0] for r in snapshot.values() if r[2] in ("module", "alias")}
-    # A constructor call in another file can change an injected collaborator.
-    # Relink possible owner classes from bytes already read; never reparse them just for this.
-    relink = set(redo) | {f for f in py if b"self." in blobs[f] and b"__init__" in blobs[f]}
-    readers = {}
-    for src, dst in _select_in(
-            con, "SELECT src, dst FROM edge WHERE dst IN ({bindings})", snapshot,
+    # A changed or removed constructor call can change which collaborator its target uses.
+    relink_all = roots_changed or bool(renamed)
+    relink = set(redo)
+    if not relink_all:
+        relink |= _old_constructor_owners(con, root, plan, touched, clock)
+    readers, importers = {}, set()
+    for src, dst, kind, file in _select_in(
+            con, "SELECT src, dst, kind, file FROM edge WHERE dst IN ({bindings})", snapshot,
             clock=clock, phase=f'edge lookup of {len(snapshot)} changed nodes'):
         readers.setdefault(dst, set()).add(src)
-    importers = {f for (f,) in _select_in(
-        con, "SELECT DISTINCT file FROM edge WHERE kind LIKE 'imports%' AND dst IN ({bindings})", snapshot,
-        clock=clock, phase=f'import lookup of {len(snapshot)} changed nodes')}
-    relink |= importers
+        relink.add(file)
+        if kind.startswith('imports'):
+            importers.add(file)
     inits = sorted(f for f in importers if f.endswith("__init__.py"))
     relink |= {f for (f,) in _select_in(
         con, "SELECT DISTINCT file FROM edge WHERE kind LIKE 'imports%' AND dst IN "
@@ -884,7 +912,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     relink |= {f for (f,) in _select_in(
         con, "SELECT DISTINCT file FROM unres WHERE last IN ({bindings})", shorts,
         clock=clock, phase=f'unresolved call lookup of {len(shorts)} names')}
-    if roots_changed or renamed:
+    if relink_all:
         relink = set(py)
     relink &= set(py)
     clock['phase'] = 'store import roots'
@@ -893,6 +921,9 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     linker = Linker(con, root, file_names, every, [p for p, _ in found_roots], multi, syspath)
     linker.names = file_names
     facts = linker.facts()
+    if not relink_all:
+        clock['phase'] = 'resolve new constructor owners'
+        relink |= _constructor_owners(linker, facts, _constructor_calls(facts, sorted(redo))) & set(py)
     for f in sorted(relink):
         clock['phase'] = f'link {f}'
         if f not in redo:

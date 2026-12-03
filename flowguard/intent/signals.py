@@ -1039,7 +1039,7 @@ def collect(deliveries, found=None, *, everything=False):
     return lines, ignored
 
 
-def run_timing(phases, *, jobs, changed, files, observations, hooked=None):
+def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_work=None):
     """The measured parts of one run, with its change size and at most three timed observation sites."""
     from heapq import nsmallest
     result = dict(phases=[dict(name=name, seconds=seconds, **({'jobs': jobs[name]} if name in jobs else {}))
@@ -1048,6 +1048,10 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None):
                   observations=nsmallest(3, observations.items(), key=lambda item: (-item[1], item[0])))
     if hooked is not None:
         result['hooked'] = hooked
+    if map_work is not None:
+        for phase in result['phases']:
+            if phase['name'] == 'map':
+                phase.update(map_work)
     return result
 
 
