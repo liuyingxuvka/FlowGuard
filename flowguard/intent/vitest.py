@@ -209,32 +209,48 @@ def declarations(data, rel):
 _VITE_EXTENSIONS = ('.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json')     # Vite's default resolve.extensions
 
 
-def _literal_table(read, rel, specifier, tables):
-    """{name: text} of each `const NAME = literal` (a string, number, boolean or null) at the top level of the
-    project file a relative import names, read with `read(path)` and never run; {} for anything else. The file
-    is the first that exists in the order Vite tries: the exact path, each default extension, then an index
-    file; one Vite would load that is not a script gives {}. `tables` keeps each file's table, so one plan
-    reads and parses each imported file once."""
+def _relative_module(read, rel, specifier, tables):
+    """The first project source Vite resolves for a relative import, parsed once per plan."""
     import posixpath
-    from ..structure.readers.common import parse, text
+    from ..structure.readers.common import parse
     from ..structure.readers.registry import language_for
     if read is None or not specifier.startswith('.'):
-        return {}
+        return None
     base = posixpath.normpath(posixpath.join(posixpath.dirname(rel), specifier))
-    if base in tables:
-        return tables[base]
+    key = ('source', base)
+    if key in tables:
+        return tables[key]
     stem = base.rpartition('.')[0] if base.endswith(('.js', '.mjs', '.cjs')) else base   # TS: ./x.js names x.ts
-    found = {}
+    resolved = None
     for path in (base, *(stem + suffix for suffix in (*_VITE_EXTENSIONS, '.cts', '.cjs')),
                  *(base + '/index' + suffix for suffix in _VITE_EXTENSIONS)):
         if path.startswith('../') or path == '..':
             continue
+        parsed_key = ('file', path)
+        if parsed_key in tables:
+            resolved = tables[parsed_key]
+            break
         data = read(path)
         if data is None:
             continue
-        if language_for(path) is None:
-            break
-        source, tree = parse(data, language_for(path))
+        if _ecma(path):
+            resolved = (path, *parse(data, language_for(path)))
+        tables[parsed_key] = resolved
+        break
+    tables[key] = resolved
+    return resolved
+
+
+def _literal_table(read, rel, specifier, tables):
+    """Literal top-level constants, read without evaluating the rest of the resolved module."""
+    from ..structure.readers.common import text
+    resolved = _relative_module(read, rel, specifier, tables)
+    if resolved is None:
+        return {}
+    path, source, tree = resolved
+    table_key = ('constants', path)
+    if table_key not in tables:
+        found = {}
         for statement in tree.root_node.named_children:
             inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
             if inner is None or inner.type != 'lexical_declaration' or not text(inner, source).startswith('const'):
@@ -249,16 +265,181 @@ def _literal_table(read, rel, specifier, tables):
                     and [child.type for child in value.named_children] == ['number']
                 found.setdefault(text(key, source), text(value, source) if value.type in ('string', 'number', 'true', 'false', 'null')
                                  or negative else None)
-        break
-    tables[base] = {name: value for name, value in found.items() if value is not None}
-    return tables[base]
+        tables[table_key] = {name: value for name, value in found.items() if value is not None}
+    return tables[table_key]
+
+
+_TYPES = {'type_annotation', 'type_predicate_annotation', 'asserts_annotation', 'type_parameters', 'type_arguments',
+          'implements_clause'}
+_TYPE_EXPRESSIONS = {'as_expression', 'satisfies_expression', 'non_null_expression'}
+
+
+def _stripped(node, source):
+    """JavaScript spelling of one declaration after removing TypeScript-only syntax."""
+    if node.type in _TYPES or (node.type == '?' and node.parent.type == 'optional_parameter'):
+        return ''
+    if node.type in _TYPE_EXPRESSIONS:
+        return _stripped(node.named_children[0], source)
+    parts, at = [], node.start_byte
+    for child in node.children:
+        parts.extend((source[at:child.start_byte].decode(), _stripped(child, source)))
+        at = child.end_byte
+    parts.append(source[at:node.end_byte].decode())
+    return ''.join(parts)
+
+
+def _module_literal(node):
+    """Whether a declaration-only module can initialize a constant from literal data."""
+    if node is None:
+        return False
+    if node.type in _ECMA_WRAPPERS:
+        return _module_literal(next((child for child in node.named_children if child.type != 'comment'), None))
+    if node.type in ('number', 'string', 'true', 'false', 'null'):
+        return True
+    if node.type == 'unary_expression':
+        return node.children[0].type in ('+', '-') and _module_literal(node.child_by_field_name('argument'))
+    if node.type == 'pair':
+        key = node.child_by_field_name('key')
+        return key is not None and key.type in ('string', 'property_identifier', 'number') \
+            and _module_literal(node.child_by_field_name('value'))
+    return node.type in ('array', 'object') and all(_module_literal(child) for child in node.named_children if child.type != 'comment')
+
+
+def _declaration_class(node):
+    from ..structure.readers.common import walk
+    for child in walk(node):
+        if child.type in ('decorator', 'class_static_block', 'accessibility_modifier', 'readonly', 'computed_property_name'):
+            return False
+        if child.type == 'extends_clause' and child.child_by_field_name('value').type != 'identifier':
+            return False
+        if child.type in ('public_field_definition', 'field_definition') and any(part.type == 'static' for part in child.children):
+            value = child.child_by_field_name('value')
+            if value is not None and not _module_literal(value):
+                return False
+    return True
+
+
+def _runtime_imports(statement, source, *, include_types=False):
+    from ..structure.readers.common import text
+    if not include_types and any(token.type == 'type' for token in statement.children):
+        return ()
+    clause = next((child for child in statement.named_children if child.type == 'import_clause'), None)
+    found = []
+    for child in clause.named_children if clause is not None else ():
+        if child.type == 'identifier':
+            found.append((text(child, source), 'default'))
+        elif child.type == 'namespace_import':
+            found.append((text(child.named_children[-1], source), '*'))
+        elif child.type == 'named_imports':
+            for item in child.named_children:
+                if item.type != 'import_specifier' or (not include_types and any(token.type == 'type' for token in item.children)):
+                    continue
+                name = item.child_by_field_name('name')
+                found.append((text(item.child_by_field_name('alias') or name, source), text(name, source)))
+    return tuple(found)
+
+
+def _closed_module(read, rel, specifier, tables, modules, loading=()):
+    """Load a declaration module and every runtime dependency without running any top-level work."""
+    from ..structure.readers.common import text
+    resolved = _relative_module(read, rel, specifier, tables)
+    if resolved is None:
+        return None
+    path, source, tree = resolved
+    if path in modules:
+        return path
+    if path in loading or tree.root_node.has_error:
+        return None
+    names, codes, imports, exports = set(), [], {}, {}
+    for statement in tree.root_node.named_children:
+        kind = statement.type
+        if kind in ('comment', 'hash_bang_line'):
+            continue
+        if kind == 'import_statement':
+            if any(token.type == 'type' for token in statement.children):
+                continue
+            origin = statement.child_by_field_name('source')
+            dependency = _closed_module(read, path, text(origin, source)[1:-1], tables, modules, (*loading, path))
+            if dependency is None:
+                return None
+            for alias, name in _runtime_imports(statement, source):
+                if name != '*' and name not in modules[dependency][2]:
+                    return None
+                imports[alias] = dependency, name
+            continue
+        inner = statement.child_by_field_name('declaration') if kind == 'export_statement' else statement
+        if inner is None:
+            clause = next((child for child in statement.named_children if child.type == 'export_clause'), None)
+            if clause is None:
+                return None
+            if any(token.type == 'type' for token in statement.children):
+                continue
+            origin = statement.child_by_field_name('source')
+            dependency = _closed_module(read, path, text(origin, source)[1:-1], tables, modules, (*loading, path)) if origin is not None else None
+            if origin is not None and dependency is None:
+                return None
+            for item in clause.named_children:
+                if item.type != 'export_specifier' or any(token.type == 'type' for token in item.children):
+                    continue
+                name = item.child_by_field_name('name')
+                exports[text(item.child_by_field_name('alias') or name, source)] = dependency, text(name, source)
+            continue
+        if inner.type in ('type_alias_declaration', 'interface_declaration', 'function_signature'):
+            continue
+        if inner.type in (*WRAPPABLE, 'class_declaration'):
+            name = text(inner.child_by_field_name('name'), source)
+            if not name or (inner.type == 'class_declaration' and not _declaration_class(inner)):
+                return None
+            introduced = [name]
+        elif inner.type == 'lexical_declaration' and text(inner, source).startswith('const'):
+            declarations = [part for part in inner.named_children if part.type == 'variable_declarator']
+            if not all(part.child_by_field_name('name').type == 'identifier'
+                       and _module_literal(part.child_by_field_name('value')) for part in declarations):
+                return None
+            introduced = [text(part.child_by_field_name('name'), source) for part in declarations]
+        else:
+            return None
+        names.update(introduced)
+        codes.append(_stripped(inner, source))
+        if kind == 'export_statement':
+            if any(token.type == 'default' for token in statement.children):
+                exports['default'] = None, introduced[0]
+            else:
+                exports.update((name, (None, name)) for name in introduced)
+    if any(name not in (names | imports.keys() if dependency is None else modules[dependency][2])
+           for dependency, name in exports.values()):
+        return None
+    modules[path] = codes, imports, exports
+    return path
+
+
+def _module_bindings(modules, imported):
+    """One namespace per resolved file. Each module has its own local declarations and imported names."""
+    registry = '__flowguard_modules'
+    names = {name for code, imports, _ in modules.values() for name in imports} | imported.keys()
+    written = '\n'.join(line for code, _, _ in modules.values() for line in code)
+    while registry in names or registry in written:
+        registry += '_'
+
+    def binding(path, name):
+        module = f'{registry}[{json.dumps(path)}]'
+        return module if name == '*' else f'{module}[{json.dumps(name)}]'
+
+    lines = [f'const [{", ".join(imported)}] = (() => {{', f'const {registry} = Object.create(null);']
+    for path, (code, imports, exports) in modules.items():
+        lines.append(f'{binding(path, "*")} = (() => {{')
+        lines.extend(f'const {alias} = {binding(*target)};' for alias, target in imports.items())
+        lines.extend(code)
+        published = [f'[{json.dumps(public)}]: {binding(dep, name) if dep is not None else name}'
+                     for public, (dep, name) in exports.items()]
+        lines.append(f'return {{ {", ".join(published)} }};\n}})();')
+    lines.append(f'return [{", ".join(binding(*target) for target in imported.values())}];\n}})();')
+    return '\n'.join(lines)
 
 
 def sealed_source(data, rel, name, read=None, tables=None):
-    """Only the selected function, same-file helpers, and literal constants; never module imports. A name
-    imported from a relative project file whose top level declares it `const NAME = literal` is that literal
-    (`read(path)` gives a file's bytes, or None), read only when the closed source reads the name; any other
-    import stays unavailable. `tables` keeps the imported files' literals across calls (`_literal_table`)."""
+    """Source of the selected function, same-file helpers and constants. Relative imports can supply a literal
+    or a declaration module with declaration-only dependencies. Source is read on demand and parsed once per plan."""
     tables = {} if tables is None else tables
     from ..structure.readers.common import parse, text, walk
     from ..structure.readers.registry import language_for
@@ -277,25 +458,14 @@ def sealed_source(data, rel, name, read=None, tables=None):
         if inner is None:
             continue
         if inner.type == 'import_statement':
-            clause = next((child for child in inner.named_children if child.type == 'import_clause'), None)
             origin = inner.child_by_field_name('source')
             specifier = text(origin, source)[1:-1] if origin is not None else ''
-            for item in clause.named_children if clause is not None else ():
-                if item.type == 'identifier':
-                    blocked.add(text(item, source))
-                elif item.type == 'namespace_import':
-                    blocked.add(text(item.named_children[-1], source))
+            runtime = dict(_runtime_imports(inner, source))
+            for alias, exported in _runtime_imports(inner, source, include_types=True):
+                if alias in runtime and read is not None and specifier.startswith('.'):
+                    imported[alias] = specifier, exported
                 else:
-                    for spec in item.named_children:
-                        alias = spec.child_by_field_name('alias') or spec.child_by_field_name('name')
-                        if alias is None:
-                            continue
-                        if text(inner, source).startswith('import type') or text(spec, source).startswith('type ') \
-                                or read is None or not specifier.startswith('.'):
-                            blocked.add(text(alias, source))
-                            imported.pop(text(alias, source), None)
-                        else:       # a relative project file: read when the closed source reads the name
-                            imported[text(alias, source)] = specifier, text(spec.child_by_field_name('name'), source)
+                    blocked.add(alias)
         if inner.type in ('class_declaration', 'abstract_class_declaration', 'enum_declaration', 'internal_module'):
             name_node = inner.child_by_field_name('name')
             if name_node is not None:
@@ -335,24 +505,9 @@ def sealed_source(data, rel, name, read=None, tables=None):
                 target = target.child_by_field_name('object')
             if target is not None and target.type == 'identifier' and text(target, source) in module_names:
                 blocked.add(text(target, source))
-    # TypeScript's own syntax, which JavaScript does not parse: a parameter's or result's type, a type guard's
-    # `x is T` and an assertion's `asserts x`, and type parameters and arguments
-    omitted = {'type_annotation', 'type_predicate_annotation', 'asserts_annotation', 'type_parameters', 'type_arguments'}
-    wrappers = {'as_expression', 'satisfies_expression', 'non_null_expression'}
     forbidden = UNRUN_CONSTRUCTS
-    def stripped(node):
-        if node.type in omitted or (node.type == '?' and node.parent.type == 'optional_parameter'):
-            return ''
-        if node.type in wrappers:
-            return stripped(node.named_children[0])
-        parts, at = [], node.start_byte
-        for child in node.children:
-            parts.extend((source[at:child.start_byte].decode(), stripped(child)))
-            at = child.end_byte
-        parts.append(source[at:node.end_byte].decode())
-        return ''.join(parts)
     def literal(node):
-        if node.type in wrappers:
+        if node.type in _TYPE_EXPRESSIONS:
             return literal(node.named_children[0])
         if node.type in ('string', 'number', 'true', 'false', 'null'):
             return True
@@ -376,6 +531,7 @@ def sealed_source(data, rel, name, read=None, tables=None):
             elif why is not None:
                 folded[constant] = value
     pending, used, pieces = [name], set(), []
+    modules, provided = {}, {}
     selected_member = None
     while pending:
         current = pending.pop()
@@ -385,7 +541,8 @@ def sealed_source(data, rel, name, read=None, tables=None):
         if current in blocked:
             return '', BINDING + current
         if current in imported:
-            pieces.append(f'const {current} = {imported[current]};')
+            if current not in provided:
+                pieces.append(f'const {current} = {imported[current]};')
             continue
         function = selected if current == name else found.get(current)
         if function is not None:
@@ -394,20 +551,26 @@ def sealed_source(data, rel, name, read=None, tables=None):
             if function['form'] == 'member' and (function['is_async'] or function['generator']):
                 return '', 'is async' if function['is_async'] else 'is a generator'
             spelled = {text(child, source) for child in walk(node) if child.type in ('identifier', 'shorthand_property_identifier')}
-            for alias in spelled & {alias for alias, value in imported.items() if type(value) is tuple}:
-                value = _literal_table(read, rel, imported[alias][0], tables).get(imported[alias][1])
-                if value is None:       # not a literal: unavailable, as any other import
+            for alias in sorted(spelled & {alias for alias, value in imported.items() if type(value) is tuple}):
+                spec, exported = imported[alias]
+                value = _literal_table(read, rel, spec, tables).get(exported)
+                if value is not None:
+                    imported[alias] = value
+                    continue
+                path = _closed_module(read, rel, spec, tables, modules)
+                if path is None or (exported != '*' and exported not in modules[path][2]):
                     blocked.add(alias)
                     del imported[alias]
                 else:
-                    imported[alias] = value
+                    imported[alias] = None
+                    provided[alias] = path, exported
             shadowed = sorted(spelled & blocked)
             if shadowed:
                 return '', BINDING + shadowed[0]
             if function['is_async'] or function['generator'] or bad:
                 said = UNRUN_CONSTRUCTS[bad] if bad else 'is a generator' if function['generator'] else 'is async'
                 return '', said
-            code = stripped(node)
+            code = _stripped(node, source)
             if function['form'] == 'member':
                 selected_member = f'({{ {code} }}).{function["key"]}' if node.type == 'method_definition' else code
             else:
@@ -419,12 +582,14 @@ def sealed_source(data, rel, name, read=None, tables=None):
             if current in folded:
                 pieces.append(f'const {current} = {_ecma_literal(folded[current])};')
             elif literal(node):
-                pieces.append(f'const {current} = {stripped(node)};')
+                pieces.append(f'const {current} = {_stripped(node, source)};')
             elif current in reasons:
                 return '', f'uses {current}: {reasons[current]}'
             else:
                 return '', 'uses nonliteral constant ' + current
     body = '\n'.join(reversed(pieces))
+    if provided:
+        body = _module_bindings(modules, provided) + '\n' + body
     if member:
         return f'const {MEMBER_CALL} = (() => {{\n{body}\nreturn {selected_member};\n}})();', ''
     return body, ''
@@ -1211,6 +1376,28 @@ def wire(cfg, package, *, write=Path.write_text):
 
 # ---- report -----------------------------------------------------------------------------------------
 
+def _utc_date(milliseconds):
+    from datetime import UTC, datetime, timedelta
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    if -62135596800000 <= milliseconds <= 253402300799999:
+        return epoch + timedelta(milliseconds=milliseconds)
+    # JavaScript Date also represents ISO extended years. Shift by whole Gregorian cycles to format those exactly.
+    cycle, remainder = divmod(milliseconds - 946684800000, 146097 * 86400000)
+    date = datetime(2000, 1, 1, tzinfo=UTC) + timedelta(milliseconds=remainder)
+    year = date.year + 400 * cycle
+    written = f'{year:04d}' if 0 <= year <= 9999 else f'{year:+07d}'
+    return {'$date': written + _iso_date(date)[4:]}
+
+
+def _iso_date(value):
+    return value.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def _raised(error):
+    type_name, name = error['type'], error['name']
+    return type_name if type_name == name else f'{type_name} ({name})'
+
+
 def value(encoded):
     """A recorded value in Python: numbers, strings, booleans, None (null and undefined), datetimes, lists,
     dicts; a thrown error is cells.Raised; unseen data is None with `unseen` set by the caller."""
@@ -1225,9 +1412,9 @@ def value(encoded):
     if '$undef' in encoded:
         return None
     if '$date' in encoded:
-        return None if encoded['$date'] == 'Invalid' else datetime.fromisoformat(encoded['$date'].replace('Z', '+00:00'))
+        return _utc_date(encoded['$date'])
     if '$threw' in encoded:
-        return C.Raised(Exception(f'{encoded["$threw"]["name"]}: {encoded["$threw"]["message"]}'))
+        return C.Raised(Exception(f'{_raised(encoded["$threw"])}: {encoded["$threw"]["message"]}'))
     if '$big' in encoded:
         return int(encoded['$big'])
     if '$set' in encoded:
@@ -1437,7 +1624,7 @@ def _plain(encoded):
         if isinstance(item, C.Raised):
             return {'raises': str(item.error)}
         if isinstance(item, datetime):
-            return item.isoformat()
+            return {'$date': _iso_date(item)}
         if isinstance(item, frozenset):
             return [json.loads(member) for member in sorted(item)]
         if isinstance(item, tuple):
@@ -1456,8 +1643,9 @@ def _shown(encoded):
 
 
 def _rule_shown(item):
+    from datetime import datetime
     from .cells import show_value
-    return _shown(item) if item is None or type(item) is bool else show_value(item)
+    return _shown(item) if item is None or type(item) in (bool, datetime) else show_value(item)
 
 
 def judge(cfg, data, records, package=None, named=frozenset()):
@@ -1534,9 +1722,13 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                 skipped(subject, shown, function=ident, places=(where,))
             continue
         actual_rows = [row for row in collected if row['actual']]
+        raised = {json.dumps(record['args'], sort_keys=True) for record in calls.get(ident, ()) if record.get('raised')}
+        def replayed_error(row):
+            return (isinstance(row['old'], dict) and '$threw' in row['old'] and _same(row['old'], row['now'])
+                    and row['call_key'] not in raised)
         compared = [row for row in actual_rows if not (isinstance(row['old'], dict) and '$missing' in row['old'])
-                    and not (isinstance(row['old'], dict) and '$threw' in row['old'] and _same(row['old'], row['now']))]
-        if any(isinstance(row['old'], dict) and '$threw' in row['old'] and _same(row['old'], row['now']) for row in actual_rows):
+                    and not replayed_error(row)]
+        if any(replayed_error(row) for row in actual_rows):
             reasons.append('both versions raised the same exception')
         changes = [row for row in compared if not _same(row['old'], row['now'])]
         if changes:

@@ -2313,23 +2313,28 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     # the planning_tool_static files are new in this change as well: their own 'WARN' is red too
     assert run.returncode == 1 and 'FAIL FlowGuard check --static: FlowGuard: 2 red, see the FlowGuard block at the end' in output, output
     assert red in output.splitlines(), output
-    # Inside a vitest run with FlowGuard's plugin the lines go to <obs>/static.json, for the plugin's block at the end;
-    # the test prints nothing and fails with the same one line.
+    assert not run.stderr, run
+    details = [
+        "values AuditEvent.severity: backend/src/services/authority/authority-integrity-repair.service.ts:repairOrganizationAuthority writes "
+        "'WARN' outside 'INFO'|'WARNING'|'ERROR'|'CRITICAL'",
+        "values AuditEvent.severity: backend/src/services/notice.service.ts:notice writes 'WARN' outside 'INFO'|'WARNING'|'ERROR'|'CRITICAL'",
+    ]
+    # An observed run prints the red details immediately and keeps them in static.json for the final block.
     observations = tmp_path / 'obs'
     run = _run_generated(root, generated, env=dict(FLOWGUARD_VITEST_OBS=str(observations)))
-    # stdout holds the stub runner's one line; stderr holds nothing
-    assert run.returncode == 1 and (run.stdout.splitlines(), run.stderr.splitlines()) == (
-        ['FAIL FlowGuard check --static: FlowGuard: 2 red, see the FlowGuard block at the end'], []), run
+    assert run.returncode == 1 and run.stdout.splitlines() == [
+        'FAIL FlowGuard check --static: FlowGuard: 2 red, see the FlowGuard block at the end'], run
+    assert run.stderr.splitlines() == [
+        'FlowGuard map checks finished (the run continues; the block at the end is the result):',
+        *(f'red: {detail} -> use a declared value' for detail in details),
+    ], run
     # one shape: what show --last keeps of the run (`signals.last_run`), with the parts of its first line
     from flowguard.intent import signals
     from flowguard.intent.vitest import static_lines
     saved = json.loads((observations / 'static.json').read_text(encoding='utf-8'))
     assert sorted(saved) == ['baseline', 'baseline_kind', 'compared', 'ignored', 'lines', 'pytest', 'run', 'scope', 'seconds',
                              'stamp', 'title', 'title_parts', 'version'], saved
-    assert [line['text'] for line in saved['lines'] if line['kind'] == 'red'] == [
-        "values AuditEvent.severity: backend/src/services/authority/authority-integrity-repair.service.ts:repairOrganizationAuthority writes "
-        "'WARN' outside 'INFO'|'WARNING'|'ERROR'|'CRITICAL'",
-        "values AuditEvent.severity: backend/src/services/notice.service.ts:notice writes 'WARN' outside 'INFO'|'WARNING'|'ERROR'|'CRITICAL'"]
+    assert [line['text'] for line in saved['lines'] if line['kind'] == 'red'] == details
     head = _git(root, 'rev-parse', 'HEAD').strip()
     assert saved['title_parts'] == dict(baseline=head, kind='task', ahead=0, option='--base'), saved
     assert (saved['run'], saved['baseline'], saved['baseline_kind']) == ('check --static', head, 'task'), saved

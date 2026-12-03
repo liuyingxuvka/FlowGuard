@@ -8,7 +8,7 @@ const join = builtin?.('path').join;
 const thread = builtin?.('worker_threads').threadId;
 const clock = builtin?.('perf_hooks').performance;
 const now = clock?.now.bind(clock);
-const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
+const stringify = JSON.stringify.bind(JSON);
 const finite = Number.isFinite;
 const apply = Reflect.apply, read = Reflect.get, own = Object.hasOwn;
 const source = Function.prototype.toString;
@@ -22,31 +22,49 @@ S.hookSeconds ??= 0;
 S.observationSeconds ??= new Map();
 const primitive = (value) => value === null || typeof value === 'boolean' || typeof value === 'string'
   || (typeof value === 'number' && finite(value) && !(value === 0 && 1 / value === -Infinity));
-const isProxy = builtin?.('util').types.isProxy;
+const types = builtin?.('util').types;
 const prototypeOf = Object.getPrototypeOf, descriptorsOf = Object.getOwnPropertyDescriptors;
 const descriptorOf = Object.getOwnPropertyDescriptor, ownKeys = Reflect.ownKeys, isArray = Array.isArray;
-const defineProperty = Object.defineProperty;
+const defineProperty = Object.defineProperty, create = Object.create, setPrototypeOf = Object.setPrototypeOf;
+const assign = Object.assign;
 const ObjectPrototype = Object.prototype, ArrayPrototype = Array.prototype;
-// JSON data FlowGuard may record: primitives, and arrays and plain objects of them (at most 200 values, 6 levels).
-// It is read through property descriptors only, so no project code runs: a proxy, a getter, a class instance, a
-// toJSON (also one a project set on Object or Array's prototype), a symbol key, a hole, undefined or -0 is no data.
-// A key that starts with $ is none either: FlowGuard's own encodings (`vitest.value`) use that prefix.
-function data(value, budget = { left: 200 }, depth = 0) {
-  if (primitive(value)) return true;
-  if (value === null || typeof value !== 'object' || depth > 6 || --budget.left < 0 || isProxy(value)) return false;
-  const array = isArray(value), prototype = prototypeOf(value);
-  if (array ? prototype !== ArrayPrototype : prototype !== ObjectPrototype && prototype !== null) return false;
-  if (descriptorOf(ObjectPrototype, 'toJSON') || (array && descriptorOf(ArrayPrototype, 'toJSON'))) return false;
-  const own = descriptorsOf(value);
-  for (const key of ownKeys(own)) {
-    if (typeof key === 'symbol') return false;
-    if (array && key === 'length') continue;
-    const field = own[key];
-    if (key.startsWith('$') || !('value' in field) || !field.enumerable) return false;
-    if (!data(field.value, budget, depth + 1)) return false;
+const DatePrototype = Date.prototype, dateTime = DatePrototype.getTime;
+const NO_DATA = Symbol('no data');
+
+function dateData(value, prototype) {
+  const constructorOnly = (item) => ownKeys(item).every((key) => key === 'constructor');
+  if (!constructorOnly(value)) return NO_DATA;
+  for (let layer = prototype; layer !== DatePrototype; layer = prototypeOf(layer)) {
+    if (layer === null || types.isProxy(layer) || !constructorOnly(layer)) return NO_DATA;
   }
-  if (array) for (let index = 0; index < value.length; index++) if (!own[index]) return false;
-  return true;
+  const time = apply(dateTime, value, []);
+  if (!finite(time)) return NO_DATA;
+  const out = create(null);
+  out.$date = time;
+  return out;
+}
+
+// Read the JSON shape through descriptors and encode Date by its native milliseconds. The encoder's arrays and
+// objects have no prototypes, so stringifying them cannot run the project's toJSON or a getter.
+function data(value, budget = { left: 200 }, depth = 0) {
+  if (primitive(value)) return value;
+  if (value === null || typeof value !== 'object' || depth > 6 || --budget.left < 0 || types.isProxy(value)) return NO_DATA;
+  const array = isArray(value), prototype = prototypeOf(value);
+  if (types.isDate(value)) return dateData(value, prototype);
+  if (array ? prototype !== ArrayPrototype : prototype !== ObjectPrototype && prototype !== null) return NO_DATA;
+  if (descriptorOf(ObjectPrototype, 'toJSON') || (array && descriptorOf(ArrayPrototype, 'toJSON'))) return NO_DATA;
+  const fields = descriptorsOf(value), encoded = array ? setPrototypeOf([], null) : create(null);
+  for (const key of ownKeys(fields)) {
+    if (typeof key === 'symbol') return NO_DATA;
+    if (array && key === 'length') continue;
+    const field = fields[key];
+    if (key.startsWith('$') || !own(field, 'value') || !field.enumerable) return NO_DATA;
+    const item = data(field.value, budget, depth + 1);
+    if (item === NO_DATA) return NO_DATA;
+    encoded[key] = item;
+  }
+  if (array) for (let index = 0; index < value.length; index++) if (!own(fields, index)) return NO_DATA;
+  return encoded;
 }
 
 function write(record) {
@@ -54,7 +72,7 @@ function write(record) {
   // globalSetup owns this directory; the worker must neither create it nor use a project's fs mock.
   S.out ??= join(dir, `obs-${pid}-${thread}.jsonl`);
   // Node's native UTF-8 path writes directly; appendFileSync delegates through mutable fs exports.
-  writeData(S.out, stringify(record) + '\n', { encoding: 'utf8', flag: 'a' });
+  writeData(S.out, stringify(assign(create(null), record)) + '\n', { encoding: 'utf8', flag: 'a' });
 }
 
 if (builtin) afterAll(() => {
@@ -79,23 +97,31 @@ export function wrap(point, fn) {
   const called = (target, self, args) => {
     if (seen.size >= 20) return apply(fn, self, args);
     const start = now();
+    const encoded = setPrototypeOf([], null);
     let supported = true;
-    for (const arg of args) if (!data(arg)) { supported = false; break; }
-    const key = supported ? stringify(args) : null;
+    for (let index = 0; index < args.length; index++) {
+      const item = data(args[index]);
+      if (item === NO_DATA) { supported = false; break; }
+      encoded[index] = item;
+    }
+    const key = supported ? stringify(encoded) : null;
     const inputSeconds = (now() - start) / 1000;
     let result, threw = false, error;
     try { result = apply(fn, self, args); }
     catch (caught) { threw = true; error = caught; }
     const finish = now();
-    if (!supported || threw || !data(result)) {
+    const answer = threw || !supported ? NO_DATA : data(result);
+    if (!supported || (!threw && answer === NO_DATA)) {
       if (!unsupported) {
-        write({ id: point.id, reason: threw ? 'the real call raised; no exception object is inspected'
-          : 'only JSON data arguments and results are recorded' });
+        write({ id: point.id, reason: 'only JSON data arguments and results are recorded' });
         unsupported = true;
       }
     } else if (seen.size < 20 && !seen.has(key)) {
       seen.add(key);
-      write({ id: point.id, test: testState().currentTestName ?? '', args: parse(key), result });
+      const record = { id: point.id, test: testState().currentTestName ?? '', args: encoded };
+      if (threw) record.raised = true;
+      else record.result = answer;
+      write(record);
     }
     const elapsed = inputSeconds + (now() - finish) / 1000;
     S.seconds += elapsed;

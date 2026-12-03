@@ -2985,11 +2985,7 @@ function findPython() {
   return { command: null, prefix: [], tried };
 }
 
-function reds(lines, stdout) {
-  // The red lines the check found: those of static.json, or the count on the block's first line.
-  if (lines !== null) {
-    return fs.existsSync(lines) ? JSON.parse(fs.readFileSync(lines, 'utf8')).lines.filter((line) => line.kind === 'red').length : 0;
-  }
+function stdoutReds(stdout) {
   const first = /^FlowGuard \\d+\\.\\d+ \\(.*\\): (\\d+) red[,;]/m.exec(stdout);
   return first ? Number(first[1]) : 0;
 }
@@ -3022,8 +3018,16 @@ const ABSENT = PYTHON.command === null && !process.env.FLOWGUARD_PYTHON;
     console.error((run.stderr || '').trimEnd());
   }
   if (run.error) throw run.error;
-  const red = run.status === 1 ? reds(lines, stdout) : 0;
-  if (red > 0) throw new Error('FlowGuard: ' + red + ' red, see the FlowGuard block at the end');
+  if (run.status === 1) {
+    const findings = lines !== null && fs.existsSync(lines)
+      ? JSON.parse(fs.readFileSync(lines, 'utf8')).lines.filter((line) => line.kind === 'red') : [];
+    if (findings.length > 0) {
+      console.error('FlowGuard map checks finished (the run continues; the block at the end is the result):');
+      for (const line of findings) console.error('red: ' + line.text + (line.step ? ' -> ' + line.step : ''));
+    }
+    const red = lines === null ? stdoutReds(stdout) : findings.length;
+    if (red > 0) throw new Error('FlowGuard: ' + red + ' red, see the FlowGuard block at the end');
+  }
   if (run.status !== 0) {
     throw new Error('FlowGuard check --static exit ' + run.status + (output ? ':\\n' + output : ''));
   }

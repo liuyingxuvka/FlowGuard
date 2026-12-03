@@ -683,6 +683,37 @@ def test_named_property_functions_keep_their_earlier_legacy_reference(tmp_path):
     assert not evaluate(tmp_path, baseline=head(tmp_path)).red
 
 
+@pytest.mark.parametrize('extension', ['ts', 'tsx'])
+def test_typescript_partial_grammar_names_location_and_ledger_keeps_handlers(tmp_path, extension):
+    examples = {
+        'partial1': ('  f<typeof import("m")>();', 'ERROR at 2:23'),
+        'partial2': ("const m = await importOriginal<typeof import('./x')>();", 'ERROR at 1:52'),
+        'partial3': ("export type { A, B }\nfrom './types';", "MISSING ';' at 2:5"),
+        'partial4': ('const r = await client.tag<unknown>`select ${x}`;', "MISSING '!' at 1:36"),
+        'partial5': ('interface Box<in out T> { value: T }', 'ERROR at 1:18'),
+        'invalid': ('const x = ;', 'ERROR at 1:9'),
+    }
+    for name, (source, _) in examples.items():
+        if name == 'partial1':
+            source = 'export function read() { try {\n' + source + '\n} catch (error) { return 0; } }'
+        write(tmp_path, f'src/{name}.{extension}', source + '\n')
+    controls = ('type T = typeof import("m"); f<T>();', "export type { A, B } from './types';",
+                'const r = await client.tag`select ${x}`;')
+    for number, source in enumerate(controls, start=1):
+        write(tmp_path, f'src/control{number}.{extension}', source + '\n')
+    git(tmp_path, 'init', '-q')
+    init(tmp_path)
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'partial grammar inputs')
+    result = evaluate(tmp_path, baseline=head(tmp_path))
+    assert result.entries == result.fallbacks == 1 and not result.red, result
+    for name, (_, reason) in examples.items():
+        prefix = f'src/{name}.{extension} is unverified: '
+        assert any(line.startswith(prefix) and reason in line and 'tree-sitter-typescript 0.23.2' in line
+                   for line in result.grey), result.grey
+    assert len(result.grey) == len(examples) and not any('control' in line for line in result.grey), result.grey
+
+
 def test_a_typescript_catch_that_ends_quietly_is_red_and_one_that_hands_the_error_on_is_not(tmp_path):
     write(tmp_path, 'web/read.ts', 'function read(){ try { work(); } catch (error) { return 0; } }\n')
     write(tmp_path, 'web/route.ts', 'function route(req, res, next){ try { work(); } catch (err) { next(err); } }\n'

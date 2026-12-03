@@ -661,10 +661,13 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
             baseline_totals[reference_key(entry.key)] += entry.count
     overfull = {entry.key for entry in legacy if reference is not None
                 and totals[reference_key(entry.key)] > reference.get(reference_key(entry.key), 0)}
-    split = _migration_entries(result.red, entries, found, older, overfull)
-    paired = _paired_changes(change, {key: entry for key, entry in entries.items() if key not in split}, old,
-                             {key: items for key, items in found.items() if key not in split}, result)
+    complete = {key: items for key, items in found.items() if items[0].file not in unread}
+    split = _migration_entries(result.red, entries, complete, older, overfull)
+    paired = _paired_changes(change, {key: entry for key, entry in entries.items()
+                                     if key not in split and key.partition(':')[0] not in unread}, old,
+                             {key: items for key, items in complete.items() if key not in split}, result)
     reported = set()
+    absent_from_partial = set()
     for key in sorted((set(found) | set(entries)) - malformed - paired - split):
         items, entry = found.get(key, []), entries.get(key)
         file = key.partition(':')[0]
@@ -685,6 +688,7 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
         if not items:
             if file in unread:
                 result.grey.append(f"""{key} is unverified: {unread[file]}""")
+                absent_from_partial.add(file)
             elif not covered(file):
                 result.red.append(Finding(f"""File for fallback ledger entry {_quote(key)} is outside the ledger scan scope""",
                                           ('remove this entry or correct [tool.flowguard.ledger] paths/exclude',)))
@@ -735,10 +739,14 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
             callback = next((item.callback for item in items if item.callback), ())
             result.red.append(Finding(text + _callback(first.function, callback), tuple(fix), file))
         elif len(items) < listed:
-            result.red.append(Finding(f"""Fewer fallbacks: {_quote(key)} records {_counted(listed, "handler")}, but only {len(items)} {"remains" if len(items) == 1 else "remain"} ({_where(items)})""",
-                                      (f"""change this entry to count = {len(items)}""",)))
+            if file in unread:
+                result.grey.append(f'{key} is unverified: {unread[file]}')
+            else:
+                result.red.append(Finding(f"""Fewer fallbacks: {_quote(key)} records {_counted(listed, "handler")}, but only {len(items)} {"remains" if len(items) == 1 else "remain"} ({_where(items)})""",
+                                          (f"""change this entry to count = {len(items)}""",)))
+    observed_files = {items[0].file for items in found.values()}
     for file, reason in sorted(unread.items()):
-        if not any(key.partition(':')[0] == file for key in entries):
+        if file not in absent_from_partial or file in observed_files:
             result.grey.append(f"""{file} is unverified: {reason}""")
     return result
 

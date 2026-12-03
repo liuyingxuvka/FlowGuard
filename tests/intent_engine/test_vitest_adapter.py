@@ -1314,6 +1314,281 @@ def _vitest_project_outcomes(root, home, *, plain=False):
     return code, text, tests
 
 
+def test_vitest_replays_dates_without_serializing_project_objects(vitest_home):
+    root = vitest_home / 'date-values'
+    source = """
+        export function active(start: Date | null, end: Date | null, day: Date) {
+          return (start === null || day >= start) && (end === null || day <= end);
+        }
+        export function finish(facts: { dates: Date[]; days: number }) {
+          return new Date(facts.dates[0].getTime() + facts.days * 86400000);
+        }
+        export function stamp(text: string) { return 'date ' + new Date(text); }
+        export function kind(value: Date | string) { return typeof value; }
+        export function invalid(value: Date) { return typeof value; }
+        export function labelled(value: Date) { return typeof value; }
+        export function tagged(value: Date) { return typeof value; }
+        export function current() { return new Date().getTime(); }
+        export function activeFake(end: Date, day: Date) { return day <= end; }
+    """
+    _commit(root, {
+        'package.json': '{"name":"date-values","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/dates.ts': source,
+        'vitest.plain.mjs': """
+            import { defineConfig } from 'vitest/config';
+            export default defineConfig({ test: { include: ['tests/*.test.ts'] } });
+        """,
+        'tests/dates.test.ts': """
+            import { expect, it, vi } from 'vitest';
+            import { active, activeFake, current, finish, invalid, kind, labelled, stamp, tagged } from '../src/dates';
+            const start = new Date('2026-01-01T00:00:00Z'), end = new Date('2026-01-31T00:00:00Z');
+            it('checks the end day', () => expect(typeof active(start, end, end)).toBe('boolean'));
+            it('checks the day after the end', () => expect(active(start, end, new Date('2026-02-01T00:00:00Z'))).toBe(false));
+            it('checks an open interval', () => expect(active(null, null, end)).toBe(true));
+            it('checks a fake-timer date', () => {
+              vi.useFakeTimers();
+              try {
+                vi.setSystemTime(end);
+                expect(typeof activeFake(end, new Date())).toBe('boolean');
+              } finally {
+                vi.useRealTimers();
+              }
+            });
+            it('returns a date from a nested input', () => expect(finish({ dates: [start], days: 1 })).toBeInstanceOf(Date));
+            it('checks a date and a same-text string', () => {
+              expect(typeof kind(end)).toBe('string');
+              expect(typeof kind('2026-01-31T00:00:00.000Z')).toBe('string');
+            });
+            it('does not call a project serializer', () => {
+              const serializer = vi.spyOn(Date.prototype, 'toJSON').mockImplementation(() => { throw Error('serializer ran'); });
+              try {
+                expect(finish({ dates: [end], days: 1 })).toBeInstanceOf(Date);
+                expect(stamp('2026-01-31T00:00:00Z')).toContain('2026');
+              } finally {
+                serializer.mockRestore();
+              }
+            });
+            it('preserves ordinary calls with unsupported values', () => {
+              class Labelled extends Date { label() { return 'date'; } }
+              expect(invalid(new Date('invalid'))).toBeTruthy();
+              expect(labelled(new Labelled(end.getTime()))).toBeTruthy();
+              expect(tagged(Object.assign(new Date(end), { tag: true }))).toBeTruthy();
+              expect(current()).toBeGreaterThan(0);
+            });
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/dates.ts': source.replace('day <= end', 'day < end')
+                                        .replace('facts.days * 86400000', '(facts.days - 1) * 86400000')
+                                        .replace("'date ' + new Date(text)", "`date ${new Date(text)}`")
+                                        .replace('return typeof value;', 'return typeof value + "!";')
+                                        .replace('new Date().getTime()', 'new Date().valueOf()')})
+    plain_code, plain_text, plain_tests = _vitest_project_outcomes(root, vitest_home, plain=True)
+    code, text, tests = _vitest_project_outcomes(root, vitest_home)
+    assert plain_code == code == 0 and plain_tests == tests, (plain_text, text)
+    shown = _cli_fixture.last(root)
+    assert 'day=Date(2026-01-31T00:00:00.000Z)) was true, now false; 1/3 inputs differ' in shown, shown
+    assert 'changed: activeFake' in shown, shown
+    assert 'was Date(2026-01-02T00:00:00.000Z), now Date(2026-01-01T00:00:00.000Z)' in shown, shown
+    assert '(value=Date(2026-01-31T00:00:00.000Z))' in shown and "(value='2026-01-31T00:00:00.000Z')" in shown, shown
+    assert 'changed: stamp' not in shown, shown
+    for name in ('invalid', 'labelled', 'tagged'):
+        assert any(key.startswith(name + ' (') and values == ['only JSON data arguments and results are recorded']
+                   for key, values in _cli_fixture.unchecked(root).items()), shown
+    assert any(values == ['uses Date without arguments'] for values in _cli_fixture.unchecked(root).values()), shown
+
+
+def test_vitest_replays_throwing_calls_without_reading_the_real_error_object(vitest_home):
+    root = vitest_home / 'recorded-throw'
+    source = """
+        export function guard(taken: boolean, id: string) {
+          if (taken) throw new RangeError(`slot ${id} is taken`);
+          return id;
+        }
+        export function propagate(error: Error) { throw error; }
+        export const heldError = new Error();
+        export let messageReads = 0;
+        Object.defineProperty(heldError, 'message', {
+          get() { ++messageReads; throw new Error('message getter ran'); },
+        });
+        // flowguard: same HELD_THROW
+        export function throwHeld(id: string) {
+          if (id === 'held') throw heldError;
+          return id;
+        }
+    """
+    _commit(root, {
+        'package.json': '{"name":"recorded-throw","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/guard.ts': source,
+        'vitest.plain.mjs': """
+            import { defineConfig } from 'vitest/config';
+            export default defineConfig({ test: { include: ['tests/*.test.ts'] } });
+        """,
+        'tests/guard.test.ts': """
+            import { expect, it } from 'vitest';
+            import fs from 'node:fs';
+            import path from 'node:path';
+            import { guard, heldError, messageReads, propagate, throwHeld } from '../src/guard';
+            it('checks both guard paths', () => {
+              expect(guard(false, 'a')).toBe('a');
+              try { guard(true, 'b'); } catch (error) { expect(error).toBeInstanceOf(Error); }
+            });
+            it('propagates the identical error without reading it', () => {
+              let reads = 0;
+              const error = new Error();
+              Object.defineProperty(error, 'message', { get() { ++reads; throw new Error('read'); } });
+              try { propagate(error); } catch (caught) { expect(caught).toBe(error); }
+              expect(reads).toBe(0);
+            });
+            it('records plain arguments for the original throw without reading its message', () => {
+              let caught;
+              try { throwHeld('held'); } catch (error) { caught = error; }
+              expect(caught).toBe(heldError);
+              expect(messageReads).toBe(0);
+              const dir = process.env.FLOWGUARD_VITEST_OBS;
+              if (dir) {
+                const records = fs.readdirSync(dir).filter(name => name.endsWith('.jsonl')).flatMap(name =>
+                  fs.readFileSync(path.join(dir, name), 'utf8').trim().split('\\n').filter(Boolean).map(JSON.parse));
+                const calls = records.filter(record => record.id?.endsWith(':throwHeld'));
+                expect(calls).toHaveLength(1);
+                expect(calls[0]).toMatchObject({ args: ['held'], raised: true });
+                expect(calls[0]).not.toHaveProperty('result');
+              }
+            });
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    plain_code, plain_text, plain_tests = _vitest_project_outcomes(root, vitest_home, plain=True)
+    assert plain_code == 0, plain_text
+    for edited, expected in (
+            (source.replace('is taken', 'is unavailable'), 'now raises RangeError: slot b is unavailable'),
+            (source.replace('RangeError', 'TypeError'), 'now raises TypeError: slot b is taken'),
+            (source.replace('return id;', "return id + '';"), ''),
+            (source.replace('throw new RangeError(`slot ${id} is taken`)', "return id + '!'"), "now 'b!'")):
+        _write(root, {'src/guard.ts': edited.replace('throw error;', 'throw (error);')})
+        code, text, tests = _vitest_project_outcomes(root, vitest_home)
+        assert code == plain_code and tests == plain_tests, text
+        shown = _cli_fixture.last(root)
+        if expected:
+            assert "(taken=true, id='b') was raises RangeError: slot b is taken, " + expected in shown, shown
+            assert '1/2 inputs differ' in shown, shown
+        else:
+            assert 'changed: guard' not in shown and 'both versions raised the same exception' not in shown, shown
+        reasons = _cli_fixture.unchecked(root)
+        assert reasons['propagate (src/guard.ts:5)'] == ['only JSON data arguments and results are recorded'], shown
+
+
+def test_vitest_prints_a_static_red_while_a_project_test_is_still_running(vitest_home):
+    import time
+    root = vitest_home / 'early-static-red'
+    source = """
+        // flowguard: same LIMIT
+        export function left(x: number) { return x < 3; }
+        // flowguard: same LIMIT
+        export function right(x: number) { return x < 3; }
+    """
+    _commit(root, {
+        'package.json': '{"name":"early-static-red","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/limit.ts': source,
+        'tests/wait.test.ts': """
+            import { it } from 'vitest';
+            import { existsSync } from 'node:fs';
+            it('waits for the harness to release it', async () => {
+              while (!existsSync('.flowguard/cache/release')) {
+                await new Promise(resolve => setTimeout(resolve, 50));
+              }
+            }, 120000);
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/limit.ts': source.replace('right(x: number) { return x', 'right(y: number) { return y')})
+    output = root / '.flowguard/cache/early.txt'
+    release = root / '.flowguard/cache/release'
+    command = [_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--reporter=default', '--maxWorkers=4']
+    with output.open('wb') as stream, subprocess.Popen(command, cwd=root, stdout=stream, stderr=subprocess.STDOUT,
+                                                      env=_environment()) as running:
+        try:
+            deadline = time.monotonic() + 120
+            prefix = ''
+            while time.monotonic() < deadline and running.poll() is None:
+                prefix = ANSI.sub('', output.read_text(encoding='utf-8', errors='replace'))
+                if 'flowguard.static.test.mjs (1 test | 1 failed)' in prefix:
+                    break
+                time.sleep(0.05)
+            assert running.poll() is None and not release.exists(), prefix
+            assert 'FlowGuard map checks finished (the run continues; the block at the end is the result):' in prefix, prefix
+            assert 'red: same LIMIT: ' in prefix, prefix
+        finally:
+            release.touch()
+        assert running.wait(timeout=45) == 1, output.read_text()
+    text = output.read_text(encoding='utf-8')
+    assert any(line.startswith('red: same LIMIT: ') for line in _block(text)), text
+    _write(root, {'src/limit.ts': source})
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and 'FlowGuard map checks finished' not in text, text
+
+
+def test_vitest_seals_transitive_declaration_modules_for_imported_error_types(vitest_home):
+    root = vitest_home / 'declaration-imports'
+    source = """
+        import { HeldError, ClosedError } from './errors';
+        export function guard(taken: boolean, id: string) {
+          if (taken) throw new HeldError(`slot ${id} is taken`);
+          return id;
+        }
+    """
+    _commit(root, {
+        'package.json': '{"name":"declaration-imports","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/base.ts': "export class BaseError extends Error {}\n",
+        'src/errors.ts': """
+            import { BaseError } from './base';
+            export class HeldError extends BaseError {}
+            export class ClosedError extends BaseError {}
+        """,
+        'src/guard.ts': source,
+        'tests/guard.test.ts': """
+            import { expect, it } from 'vitest';
+            import { guard } from '../src/guard';
+            it('checks both guard paths', () => {
+              expect(guard(false, 'a')).toBe('a');
+              expect(() => guard(true, 'b')).toThrow('slot b is taken');
+            });
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/guard.ts': source.replace('throw new HeldError', 'throw new ClosedError')})
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and ('was raises HeldError (Error): slot b is taken, now raises ClosedError (Error): slot b is taken'
+                          in _cli_fixture.last(root)), text
+
+
+@pytest.mark.parametrize('library', [
+    b"export class HeldError extends Error {}\nboot();",
+    b"const setting = boot();\nexport class HeldError extends Error {}",
+    b"export class HeldError extends boot() {}",
+    b"export class HeldError extends Error { static setting = boot(); }",
+    b"import { Thing } from '@example/client';\nexport class HeldError extends Error {}",
+    b"import './setup';\nexport class HeldError extends Error {}",
+])
+def test_vitest_does_not_seal_imports_with_top_level_work_or_external_dependencies(library):
+    from flowguard.intent.vitest import sealed_source
+    files = {'src/err.ts': library, 'src/setup.ts': b'boot();'}
+    code = b"import { HeldError } from './err'; export function guard() { throw new HeldError('stopped'); }"
+    assert sealed_source(code, 'src/guard.ts', 'guard', files.get) == ('', 'uses imported or mutable binding HeldError')
+
+
+def test_vitest_displays_extended_date_years_as_dates_instead_of_strings():
+    from flowguard.intent.vitest import _shown
+    assert _shown({'$date': -8640000000000000}) == 'Date(-271821-04-20T00:00:00.000Z)'
+    assert _shown({'$date': 8640000000000000}) == 'Date(+275760-09-13T00:00:00.000Z)'
+    assert _shown({'$date': -62167219200000}) == 'Date(0000-01-01T00:00:00.000Z)'
+    assert _shown('0000-01-01T00:00:00.000Z') == "'0000-01-01T00:00:00.000Z'"
+
+
 def test_vitest_wraps_members_where_they_appear_without_changing_project_observations(vitest_home):
     root = vitest_home / 'members'
     service = """
@@ -2016,8 +2291,8 @@ def test_type_guard_copies_are_compared_and_a_pair_this_change_broke_is_red(vite
     from flowguard.intent.vitest import sealed_source
     asserting = b"export function check(age: unknown): asserts age is number {\n  if (typeof age !== 'number') throw new TypeError('no age');\n}\n" \
                 b"export function present(value: unknown): asserts value {\n  if (!value) throw new TypeError('empty');\n}\n"
-    for name, args, answer in (('check', ['x'], {'error': {'name': 'TypeError', 'message': 'no age'}}),
-                               ('present', [0], {'error': {'name': 'TypeError', 'message': 'empty'}})):
+    for name, args, answer in (('check', ['x'], {'error': {'name': 'TypeError', 'type': 'TypeError', 'message': 'no age'}}),
+                               ('present', [0], {'error': {'name': 'TypeError', 'type': 'TypeError', 'message': 'empty'}})):
         source, why = sealed_source(asserting, 'src/check.ts', name)
         assert not why and 'asserts' not in source and ' is ' not in source, (source, why)
         assert _sealed(source, name, args) == answer, source
@@ -3291,6 +3566,19 @@ def _reasons(lines):
     return {line.text: line.detail for line in lines if line.kind == 'not compared'}
 
 
+def test_a_returned_call_whose_sealed_versions_both_raise_is_not_compared(tmp_path):
+    source = "export function guard(x: number) { if (Math.sqrt(x) === 0) throw new RangeError('zero'); return x; }\n"
+    _commit(tmp_path, {'src/guard.ts': source})
+    _write(tmp_path, {'src/guard.ts': source.replace('return x;', 'return x + 0;')})
+    call = dict(id='typescript/src/guard.ts:guard', args=[0])
+    # A test can override Math.sqrt while both sealed versions use the native function.
+    _, lines = _judged(tmp_path, [dict(call, result=0)])
+    assert {line.kind for line in lines} == {'not compared'}, lines
+    assert _reasons(lines) == {'guard (src/guard.ts:1)': ('both versions raised the same exception',)}, lines
+    _, lines = _judged(tmp_path, [dict(call, raised=True)])
+    assert not lines, lines
+
+
 def test_a_function_that_takes_and_returns_json_data_is_compared_sealed(tmp_path):
     # 4.3 compared only primitive results; a function that builds an object from a row is compared now.
     _commit(tmp_path, {'src/edit.ts': 'export function edit(row: { id: string; n: number }) { return { id: row.id, value: row.n * 2 }; }\n'})
@@ -3787,6 +4075,35 @@ def test_a_real_same_file_helper_named_number_does_not_replace_the_comparison_co
                          input=json.dumps([dict(source=source, fn='f', args=[5])]), capture_output=True,
                          text=True, check=True, timeout=30)
     assert json.loads(run.stdout) == [{'value': 15}], run.stdout + run.stderr
+
+
+def test_a_real_same_file_helper_named_date_does_not_replace_the_comparison_codec():
+    from flowguard.intent.vitest import sealed_source
+    code = b'''
+        function Date(x: number) { return x + 10; }
+        export function add(x: number) { return Date(x); }
+        export function echo(x: { getTime(): number }) { return [Date(x.getTime()), x]; }
+    '''
+    for name, argument, expected in (
+        ('add', 5, 15),
+        ('echo', {'$date': 5}, [15, {'$date': 5}]),
+    ):
+        source, reason = sealed_source(code, 'src/dates.ts', name)
+        assert not reason, reason
+        assert _sealed(source, name, [argument]) == {'value': expected}
+
+
+def test_a_real_same_file_helper_named_symbol_does_not_replace_the_comparison_codec():
+    from flowguard.intent.vitest import sealed_source
+    source, reason = sealed_source(b'''
+        function Symbol(x: number) {
+            if (x === undefined) throw new Error('missing');
+            return x + 10;
+        }
+        export function f(x: number) { return Symbol(x); }
+    ''', 'src/sample.ts', 'f')
+    assert not reason, reason
+    assert _sealed(source, 'f', [5]) == {'value': 15}
 
 
 def test_a_construct_the_sealed_comparison_does_not_run_is_named_in_words_in_its_reason():

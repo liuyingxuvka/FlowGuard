@@ -1143,6 +1143,8 @@ def _spelled(value, *, ecma=False):
     import json
     from pathlib import PurePosixPath, PureWindowsPath
     def rendering(item, *, nested=False):
+        if ecma and _encoded_date(item):
+            return f'Date({item["$date"]})'
         if type(item) is dict:
             return '{' + ', '.join(f'{json.dumps(key, ensure_ascii=False)}: {rendering(item[key], nested=True)}'
                                    for key in sorted(item)) + '}'
@@ -1158,15 +1160,19 @@ def _spelled(value, *, ecma=False):
     return rendering(value).replace(' -> ', ' -\\u003e ')
 
 
-def _keyed(before, after):
+def _encoded_date(value):
+    return type(value) is dict and set(value) == {'$date'}
+
+
+def _keyed(before, after, *, ecma=False):
     """Whether two values are read key by key (`_differences`): two dicts, or two lists of dicts of one length."""
     if type(before) is dict and type(after) is dict:
-        return True
+        return not (ecma and (_encoded_date(before) or _encoded_date(after)))
     return (type(before) is list and type(after) is list and len(before) == len(after) > 0
-            and all(type(item) is dict for item in (*before, *after)))
+            and all(type(item) is dict and not (ecma and _encoded_date(item)) for item in (*before, *after)))
 
 
-def _differences(before, after, path='', *, typed=False):
+def _differences(before, after, path='', *, typed=False, ecma=False):
     """(added [(path, value)], removed [path], changed [(path, old, new)], equal) of two values `_keyed` reads, key by
     key in JSON's key order and item by item: a nested pair it reads too is read the same way (`summary.total`,
     `rows[1].b`, `[0].value` of a list), any other pair is compared whole by its JSON as `value_text` spells it (one
@@ -1194,8 +1200,8 @@ def _differences(before, after, path='', *, typed=False):
             added.append((where, new))
         elif same(old, new):
             equal += 1
-        elif _keyed(old, new):
-            more = _differences(old, new, where, typed=typed)
+        elif _keyed(old, new, ecma=ecma):
+            more = _differences(old, new, where, typed=typed, ecma=ecma)
             added, removed, changed, equal = added + more[0], removed + more[1], changed + more[2], equal + more[3]
         else:
             changed.append((where, old, new))
@@ -1209,9 +1215,9 @@ def _keys_said(before, after, *, ecma=False, typed=False):
     any other pair (a raised exception too), and for one whose values differ only where `value_text` spells them
     alike."""
     raised = any(type(value) is dict and set(value) == {'raises'} for value in (before, after))
-    if raised or not _keyed(before, after):
+    if raised or not _keyed(before, after, ecma=ecma):
         return ''
-    added, removed, changed, equal = _differences(before, after, typed=typed)
+    added, removed, changed, equal = _differences(before, after, typed=typed, ecma=ecma)
     named = [*(('adds', f'{where}={_spelled(new, ecma=ecma)}') for where, new in added),
              *(('removes', where) for where in removed),
              *(('changes', f'{where} from {_spelled(old, ecma=ecma)} to {_spelled(new, ecma=ecma)}')

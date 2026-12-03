@@ -1,6 +1,7 @@
 """JS/TS syntax facts. Lexical declarations are facts; runtime dispatch stays unknown."""
 from __future__ import annotations
 import ast
+import json
 from .common import blank, parse, text, position, fingerprint, walk
 from ..analysis import kinds_shape
 
@@ -337,7 +338,20 @@ def extract(root, rel, data, module, is_test):
     source, tree = parse(data, language)
     handed_on = set(propagate_names(root))
     if tree.root_node.has_error:
-        out['parse_error'] = 'grammar contains ERROR/missing nodes; facts are partial syntax only'
+        broken = tree.root_node
+        while not broken.is_missing and broken.type != 'ERROR':
+            broken = next(child for child in broken.children if child.has_error or child.is_missing)
+        place = position(broken, source)
+        at = f'{place["line"]}:{place["column"]}'
+        if broken.is_missing:
+            diagnostic = f'MISSING {broken.type!r} at {at}'
+        else:
+            found = text(broken, source)
+            excerpt = found[:80] + ('...' if len(found) > 80 else '')
+            diagnostic = f'ERROR at {at} ({json.dumps(excerpt, ensure_ascii=False)})'
+        parser = out['parser']
+        out['parse_error'] = (f'grammar contains {diagnostic}; {parser["grammar"]} {parser["grammar_version"]}; '
+                              'facts are partial syntax only')
     out['exports'], out['bindings'] = {}, []
     used, signatures, overloads = set(), set(), {}
 
@@ -776,6 +790,13 @@ def extract(root, rel, data, module, is_test):
         name = text(identifier, source)
         item = identifier.parent
         while item is not None:
+            if item.type == 'for_in_statement' and name in bound_names(field(item, 'left')):
+                body, over = field(item, 'body'), field(item, 'right')
+                if body is not None and body.start_byte <= identifier.start_byte < body.end_byte:
+                    loop = next(child.type for child in item.children if child.type in ('in', 'of'))
+                    origin = text(field(over, 'function'), source) + '(...)' if over.type == 'call_expression' else text(over, source)
+                    return None, [], (f'{name} is the loop variable of for...{loop} over {origin}; '
+                                      'the fields of its elements are not visible')
             if item.type in FUNCTIONS:
                 parameters = field(item, 'parameters') or field(item, 'parameter')
                 if parameters is not None and name in {text(x, source) for x in walk(parameters) if x.type == 'identifier'}:

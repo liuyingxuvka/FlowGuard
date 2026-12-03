@@ -2796,6 +2796,25 @@ PT_CALENDAR_WRITERS = {
 }
 
 
+def test_prisma_unknown_fields_name_the_loop_binding_and_its_source(tmp_path):
+    from flowguard.structure.readers.ecma import extract
+    source = b"""
+        export async function save(db, rows) {
+          for (const batch of split(rows, 100)) {
+            await db.item.createMany({ data: batch });
+          }
+          for (const key in rows) {
+            await db.item.createMany({ data: key });
+          }
+        }
+    """
+    writes = extract(tmp_path, 'src/batches.ts', source, 'typescript/src/batches', False)['writes']
+    assert [row['reason'] for row in writes if row['method'] == 'createMany'] == [
+        'batch is the loop variable of for...of over split(...); the fields of its elements are not visible',
+        'key is the loop variable of for...in over rows; the fields of its elements are not visible',
+    ], writes
+
+
 def test_the_writers_comment_a_structure_line_suggests_is_one_the_check_reads(tmp_path):
     """pt-smoke-0 (2026-11): `show CapacityCalendarEntry.value` on Planning Tool suggested `// flowguard: writers
     CapacityCalendarEntry.value backend/src/services/capacity.service.ts:updateCalendarEntry,...`; pasted unchanged,
