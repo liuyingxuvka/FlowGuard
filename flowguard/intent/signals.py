@@ -1481,12 +1481,12 @@ def copy_inputs(recorded, numbers, limit=64):
     """The inputs same-name copies are compared on (design 4.5), at most `limit`, and what that cut left out.
 
     In this order: the recorded inputs; the first recorded input that has a number, with each numeric field set to
-    each number the copies use, so that every number is tried; each recorded input with each number in each numeric
-    field; the neighbours (+1 and -1) of the numeric fields of all of these. Up to half of the inputs are kept for
-    the numbers before the recorded inputs are cut, so neither many recorded calls nor a long table pushes the other
+    zero and each number the copies use; each recorded input with each of those numbers in each numeric field;
+    the neighbours (+1 and -1) of the numeric fields of all of these. Up to half of the inputs are kept for the
+    numbers before the recorded inputs are cut, so neither many recorded calls nor a long table pushes the other
     out. Equal JSON is kept once and a non-finite number never enters; an int and a float stay apart (1 is not 1.0),
     and a bool or None is no number. Rows are made one at a time until `limit` are kept. `recorded` and the inputs
-    are {field: value}; the cut is {'recorded': recorded inputs left out, 'numbers': numbers that no input tries}."""
+    are {field: value}. The cut counts recorded inputs and numbers from the copies that no input tries."""
     import itertools
     import json
     import math
@@ -1495,9 +1495,10 @@ def copy_inputs(recorded, numbers, limit=64):
     numeric = lambda row: [key for key, value in row.items() if type(value) in (int, float)]
     numbers = list({(type(number), number): number for number in numbers
                     if type(number) in (int, float) and math.isfinite(number)}.values())
+    spread_numbers = [0, *(number for number in numbers if type(number) is not int or number != 0)]
     recorded = list({encode(row): row for row in recorded if finite(row)}.values())
     def spread(rows):
-        return ({**row, key: number} for row in rows for key in numeric(row) for number in numbers)
+        return ({**row, key: number} for row in rows for key in numeric(row) for number in spread_numbers)
     def neighbours(rows):
         return ({**row, key: row[key] + step} for row in rows for key in numeric(row) for step in (-1, 1))
     first = next(([row] for row in recorded if numeric(row)), [])

@@ -1629,6 +1629,77 @@ def test_vitest_compares_an_arrow_member_marked_same_by_its_member_name(vitest_h
                for entry in plan['files'].values() for point in entry['points']), plan
 
 
+def test_vitest_same_name_copies_try_zero_in_addition_to_recorded_nullable_ids(vitest_home):
+    root = vitest_home / 'zero-id'
+    source = """
+        // flowguard: same IS_ROOT
+        export function isRoot(parentId: number | null): boolean { return parentId === null; }
+    """
+    _commit(root, {
+        'package.json': '{"name":"zero-id","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/tree.ts': source,
+        'src/view.ts': source,
+        'tests/tree.test.ts': """
+            import { expect, it } from 'vitest';
+            import { isRoot } from '../src/tree';
+            it('distinguishes ordinary inputs', () => {
+              expect(isRoot(null)).toBe(true);
+              expect(isRoot(5)).toBe(false);
+            });
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/view.ts': source.replace('parentId === null', '!parentId')})
+    code, text = _vitest(root, vitest_home)
+    assert code == 1 and ('red: same IS_ROOT: on parentId=0: tree.ts:isRoot returns false, view.ts:isRoot returns true '
+                          '-> decide which copy is right, then make the other agree') in _block(text), text
+    _commit(root, message='copies differ at zero')
+    assert _flowguard(root, 'new-task')[0] == 0
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and not any('same IS_ROOT' in line for line in _block(text)), text
+    _write(root, {'src/view.ts': source.replace('parentId === null', '!parentId') + '\n// Edited comment.\n'})
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and ('before: same IS_ROOT disagreed at task start on parentId=0: tree.ts:isRoot returns false, '
+                          'view.ts:isRoot returns true -> there at task start; yours to change if your task is about it') in _block(text), text
+
+
+def test_vitest_same_name_copies_ignore_equal_errors_on_synthetic_inputs(vitest_home):
+    root = vitest_home / 'zero-rate'
+    source = """
+        // flowguard: same RATE
+        export function rate(x: number): number {
+          if (Math.sqrt(x) === 0) throw new RangeError('zero');
+          return 10 / (x || 1);
+        }
+    """
+    test = """
+        import { expect, it, vi } from 'vitest';
+        import { rate } from '../src/rate';
+        it('calculates the rate at ordinary inputs', () => expect(rate(5)).toBe(2));
+    """
+    _commit(root, {
+        'package.json': '{"name":"zero-rate","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/rate.ts': source,
+        'src/peer.ts': source,
+        'tests/rate.test.ts': test,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and 'all copies raised the same exception' not in text, text
+    # A test override lets the recorder receive the input, while the two sealed copies still raise on it.
+    _write(root, {'tests/rate.test.ts': test + """
+        it('records an input made safe by the test', () => {
+          const sqrt = vi.spyOn(Math, 'sqrt').mockReturnValue(1);
+          expect(rate(0)).toBe(10);
+          sqrt.mockRestore();
+        });
+    """})
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and 'not compared: RATE (all copies raised the same exception)' in text, text
+
+
 def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
     root = vitest_home / 'nullable'
     normalizer = """
@@ -3466,7 +3537,7 @@ def test_recorded_inputs_alone_over_the_cap_still_leave_every_constant_a_place_i
         ('red', 'same LIMIT: on days=7: src/g.ts:g, src/h.ts:h and src/k.ts:k return false, 1 other copy returns true')], lines
     assert reds[0].detail == ('copies: src/f.ts:f, src/g.ts:g, src/h.ts:h, src/k.ts:k',), reds      # a line names three copies
     assert not [line for line in lines if line.kind == 'before'], lines
-    assert _reasons(lines)['LIMIT'] == ('compared on 64 inputs; 2 recorded inputs left out',), lines
+    assert _reasons(lines)['LIMIT'] == ('compared on 64 inputs; 3 recorded inputs left out',), lines
 
 
 @pytest.mark.parametrize('prefix,expression,name', [

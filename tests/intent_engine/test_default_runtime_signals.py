@@ -13,7 +13,7 @@ import textwrap
 
 import pytest
 
-from tests.intent_engine._cli_fixture import block as _block, display_text as _text, last as _last
+from tests.intent_engine._cli_fixture import block as _block, display_text as _text, last as _last, main as _flowguard
 
 
 def _git(root, *arguments):
@@ -455,6 +455,75 @@ def test_fixed_6_same_name_copies_disagree_on_a_real_shared_input(tmp_path):
     assert [line for line in text.splitlines() if line.startswith('red: ')] == [
         'red: same STANDING: on days=7: policy.py:standing returns True, policy.py:preview returns False '
         '-> decide which copy is right, then make the other agree'], text
+
+
+def test_same_name_copies_try_zero_and_keep_the_existing_baseline_partition(tmp_path):
+    source = '''
+        # flowguard: same IS_ROOT
+        def is_root(parent_id):
+            return parent_id is None
+    '''
+    test = '''
+        import policy
+        import view
+
+        def test_tree():
+            assert policy.is_root(None) is view.is_root(None) is True
+            assert policy.is_root(5) is view.is_root(5) is False
+    '''
+    policy = _project(tmp_path, source, test)
+    view = tmp_path / 'view.py'
+    view.write_text(policy.read_text(encoding='utf-8'), encoding='utf-8')
+    _git(tmp_path, 'add', 'view.py')
+    _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'second copy')
+    test_file = tmp_path / 'tests/test_case.py'
+    test_file.write_text(test_file.read_text(encoding='utf-8') + '\n# Test-only edit.\n', encoding='utf-8')
+    result = _run(tmp_path)
+    assert result.returncode == 0 and not [line for line in _text(result).splitlines() if 'same IS_ROOT' in line], _text(result)
+    view.write_text(view.read_text(encoding='utf-8').replace('parent_id is None', 'not parent_id'), encoding='utf-8')
+    result = _run(tmp_path)
+    red = ('red: same IS_ROOT: on parent_id=0: policy.py:is_root returns False, view.py:is_root returns True '
+           '-> decide which copy is right, then make the other agree')
+    assert result.returncode == 1 and red in _text(result), _text(result)
+    _git(tmp_path, 'add', 'view.py')
+    _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'copies differ at zero')
+    assert _flowguard(['--root', str(tmp_path), 'new-task'], cwd=tmp_path) == 0
+    result = _run(tmp_path)
+    assert result.returncode == 0 and not [line for line in _text(result).splitlines() if 'same IS_ROOT' in line], _text(result)
+    view.write_text(view.read_text(encoding='utf-8') + '\n# Copy comment.\n', encoding='utf-8')
+    result = _run(tmp_path)
+    assert result.returncode == 0 and ('before: same IS_ROOT disagreed at task start on parent_id=0: '
+                                       'policy.py:is_root returns False, view.py:is_root returns True') in _text(result), _text(result)
+
+
+def test_same_name_copies_ignore_matching_synthetic_errors_but_keep_the_recorded_error(tmp_path):
+    _project(tmp_path, '''
+        # flowguard: same RATE
+        def current(x):
+            return 10 / x
+
+        # flowguard: same RATE
+        def later(x):
+            return 10 / x
+    ''', '''
+        from policy import current, later
+
+        def test_rate():
+            for x in (1, 5):
+                assert current(x) == later(x) == 10 / x
+    ''')
+    result = _run(tmp_path)
+    assert result.returncode == 0 and 'copies raise exceptions' not in _text(result), _text(result)
+    test_file = tmp_path / 'tests/test_case.py'
+    test_file.write_text(test_file.read_text(encoding='utf-8') + textwrap.dedent('''
+        def test_zero_rate():
+            import pytest
+            for rate in (current, later):
+                with pytest.raises(ZeroDivisionError):
+                    rate(0)
+    '''), encoding='utf-8')
+    result = _run(tmp_path)
+    assert result.returncode == 0 and 'not compared: RATE (copies raise exceptions)' in _text(result), _text(result)
 
 
 def test_fixed_7_rule_failure_preserves_its_independent_source_sentence(tmp_path):

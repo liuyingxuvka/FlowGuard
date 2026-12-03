@@ -446,6 +446,7 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
         return R._encoded_equal(left, right)
     numbers = [number for point in points for number in _sealed_numbers(ast.parse(source(point)), point['qual']) or ()]
     inputs, left = signals.copy_inputs(recorded, numbers)
+    recorded_keys = {json.dumps(row, sort_keys=True) for row in recorded}
     if not inputs and no_inputs:
         out.grey.append(name + ': ' + no_inputs)
     if cut := signals.copy_cut(name, 64, left):
@@ -490,8 +491,9 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
         if len(outcomes) < 2:
             continue
         if all(result['status'] == 'raised' for result in outcomes) and all(equal(result, outcomes[0]) for result in outcomes[1:]):
-            out.grey.append(name + ': copies raise exceptions')
-            continue
+            if json.dumps(row, sort_keys=True) in recorded_keys:
+                out.grey.append(name + ': copies raise exceptions')
+                continue
         rows.append((row,
                      [(point['target'], value(result)) for point, result, _ in answered],
                      {point['target']: (value(past), past['status'] == 'raised') for point, _, past in answered

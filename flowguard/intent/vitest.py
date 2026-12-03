@@ -1413,13 +1413,14 @@ def closed_rows(data, records):
         called = recorded[ident]
         rows[ident] = []
         for args in wanted[ident]:
+            key = json.dumps(args, sort_keys=True)
             now = outcome(ident, False, args)
             if isinstance(now, dict) and '$missing' in now:
                 continue
             old = outcome(ident, True, args)
             rows[ident].append(dict(
                 **{'in': list(zip(point['params'], args))}, now=now, old=old,
-                actual=json.dumps(args, sort_keys=True) in called,
+                actual=key in called, call_key=key,
                 same=any(_same(args, sample) for sample in shared.get(point['name'], ())),
                 copies={copy['id']: outcome(copy['id'], False, args) for copy in point['copies']},
                 old_copies={copy['id']: outcome(copy['id'], True, args) for copy in point['copies']}))
@@ -1562,6 +1563,8 @@ def judge(cfg, data, records, package=None, named=frozenset()):
         places = {target: f'{points[target]["rel"]}:{points[target]["fn"]}' for target in group}     # the 4.3 places
         reference = next((places[target] for target in group if points[target].get('owner')), None)
         samples = [row for row in rows.get(ident, ()) if row['same']]
+        recorded_keys = {json.dumps(record['args'], sort_keys=True) for target in group
+                         for record in calls.get(target, ()) if 'args' in record}
         current_rows, compared_inputs = [], []
         # JS/TS passes arguments by position: copies whose parameter names differ at a position an input fills
         # (a check of one project beside a projection of projects) are given it as different inputs; a TS/JS comment
@@ -1582,8 +1585,9 @@ def judge(cfg, data, records, package=None, named=frozenset()):
             if len(answers) < 2:
                 continue
             if all(threw(answer) for _, answer in answers) and all(_same(answer, answers[0][1]) for _, answer in answers):
-                skipped(point['name'], ['all copies raised the same exception'])
-                continue
+                if row['call_key'] in recorded_keys:
+                    skipped(point['name'], ['all copies raised the same exception'])
+                    continue
             if len(answers) == len(group):
                 compared_inputs.append(inputs)
             current_rows.append((inputs, answers, {places[target]: (answer, threw(answer)) for target, answer in old if not missing(answer)},

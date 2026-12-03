@@ -225,8 +225,8 @@ def test_every_constant_is_compared_even_after_many_recorded_calls(tmp_path):
 
 
 def test_recorded_inputs_alone_over_the_cap_still_leave_every_constant_a_place(tmp_path):
-    # Four copies, 20 distinct far calls each: 80 recorded inputs, more than the 64 compared. The constants 3
-    # and 7 keep their place before the recorded inputs are cut, and the cut is named.
+    # Four copies, 20 distinct far calls each: 80 recorded inputs, more than the 64 compared. Zero and the
+    # constants 3 and 7 keep their places before the recorded inputs are cut, and the cut is named.
     copies = ''.join(f'''
         # flowguard: same STANDING
         def copy{number}(days: int) -> bool:
@@ -238,7 +238,7 @@ def test_recorded_inputs_alone_over_the_cap_still_leave_every_constant_a_place(t
     result, text, report = _copies(tmp_path, copies, test, ('return days <= 3', 'return days <= 7'))
     red, = _named(_lines(tmp_path, 'red'), 'STANDING')
     assert result.returncode == 1 and 'days=7' in red and not _lines(tmp_path, 'before'), text
-    assert any('STANDING: compared on 64 inputs; 18 recorded inputs left out' in line
+    assert any('STANDING: compared on 64 inputs; 19 recorded inputs left out' in line
                for line in text.splitlines() + _reasons(report)), text
 
 

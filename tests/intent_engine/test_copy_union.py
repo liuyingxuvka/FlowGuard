@@ -1,5 +1,5 @@
-"""The inputs same-name copies are compared on (design 4.5): the union of the recorded calls, each recorded
-number +-1 and the copies' numeric constants, at most 64 inputs, judged input by input."""
+"""The inputs same-name copies are compared on (design 4.5): recorded calls, zero, numbers in the copies and
+neighbours of all of them, at most 64 inputs, judged input by input."""
 import ast
 
 from flowguard.intent import signals
@@ -33,15 +33,18 @@ def _union(recorded, numbers):
 def test_recorded_inputs_come_first_then_every_constant_then_the_neighbours():
     recorded = [{'days': days} for days in range(100, 500, 10)]           # 40 recorded calls
     inputs, left = signals.copy_inputs(recorded, [3, 7])
-    assert inputs[:40] == recorded and inputs[40:42] == [{'days': 3}, {'days': 7}], inputs[38:44]
-    assert inputs[42:44] == [{'days': 99}, {'days': 101}], inputs[40:46]
+    assert inputs[:40] == recorded and inputs[40:43] == [{'days': 0}, {'days': 3}, {'days': 7}], inputs[38:45]
+    assert inputs[43:45] == [{'days': 99}, {'days': 101}], inputs[41:47]
     assert len(inputs) == 64 and left == dict(recorded=0, numbers=0), (len(inputs), left)
 
 
 def test_the_neighbours_of_recorded_numbers_and_of_constants_are_tried():
     # each neighbour moves one field and keeps the others as recorded
     assert _union([{'x': 100, 'y': 200}], []) == [
-        {'x': 100, 'y': 200}, {'x': 99, 'y': 200}, {'x': 101, 'y': 200}, {'x': 100, 'y': 199}, {'x': 100, 'y': 201}]
+        {'x': 100, 'y': 200}, {'x': 0, 'y': 200}, {'x': 100, 'y': 0},
+        {'x': 99, 'y': 200}, {'x': 101, 'y': 200}, {'x': 100, 'y': 199}, {'x': 100, 'y': 201},
+        {'x': -1, 'y': 200}, {'x': 1, 'y': 200}, {'x': 0, 'y': 199}, {'x': 0, 'y': 201},
+        {'x': 99, 'y': 0}, {'x': 101, 'y': 0}, {'x': 100, 'y': -1}, {'x': 100, 'y': 1}]
     inputs = _union([{'days': 0, 'name': 'a'}], [3])
     assert inputs == [{'days': 0, 'name': 'a'}, {'days': 3, 'name': 'a'}, {'days': -1, 'name': 'a'},
                       {'days': 1, 'name': 'a'}, {'days': 2, 'name': 'a'}, {'days': 4, 'name': 'a'}], inputs
@@ -52,7 +55,7 @@ def test_no_more_than_64_inputs_and_each_only_once():
     inputs = _union(recorded, [1000, 2000, 1000.0])
     assert len(inputs) == 64 and inputs[:30] == recorded, len(inputs)
     assert len({repr(sorted(row.items())) for row in inputs}) == 64
-    assert _union([{'a': 1}, {'a': 1}], []) == [{'a': 1}, {'a': 0}, {'a': 2}]
+    assert _union([{'a': 1}, {'a': 1}], []) == [{'a': 1}, {'a': 0}, {'a': 2}, {'a': -1}]
     # the same number of several copies is one number; 3 and 3.0 stay two
     assert _union([{'a': 0}], [3, 3, 3.0, 3]) == [{'a': 0}, {'a': 3}, {'a': 3.0}, {'a': -1}, {'a': 1},
                                                   {'a': 2}, {'a': 4}, {'a': 2.0}, {'a': 4.0}]
@@ -61,15 +64,17 @@ def test_no_more_than_64_inputs_and_each_only_once():
 def test_a_boolean_or_none_never_gains_arithmetic_or_constants_and_infinity_never_enters():
     inputs = _union([{'flag': True, 'none': None}, {'flag': False, 'none': None}], [3, float('inf')])
     assert inputs == [{'flag': True, 'none': None}, {'flag': False, 'none': None}], inputs
-    assert _union([{'rate': 1.5}], [float('inf'), float('nan')]) == [{'rate': 1.5}, {'rate': 0.5}, {'rate': 2.5}]
+    assert _union([{'rate': 1.5}], [float('inf'), float('nan')]) == [
+        {'rate': 1.5}, {'rate': 0}, {'rate': 0.5}, {'rate': 2.5}, {'rate': -1}, {'rate': 1}]
+    assert _union([{'values': [5], 'label': 'present'}], []) == [{'values': [5], 'label': 'present'}]
 
 
 def test_recorded_inputs_alone_over_the_cap_leave_every_constant_its_place_and_the_cut_is_counted():
     # 80 recorded calls (four copies, 20 each) would fill the 64 inputs alone and push 3 and 7 out.
     recorded = [{'days': days} for days in range(1000, 1800, 10)]
     inputs, left = signals.copy_inputs(recorded, [3, 7])
-    assert inputs == [*recorded[:62], {'days': 3}, {'days': 7}], inputs[60:]
-    assert left == dict(recorded=18, numbers=0), left
+    assert inputs == [*recorded[:61], {'days': 0}, {'days': 3}, {'days': 7}], inputs[60:]
+    assert left == dict(recorded=19, numbers=0), left
 
 
 def test_a_lookup_table_takes_at_most_half_the_inputs_and_the_untried_numbers_are_counted():
@@ -78,8 +83,8 @@ def test_a_lookup_table_takes_at_most_half_the_inputs_and_the_untried_numbers_ar
     table = list(range(10_000, 15_000))
     inputs, left = signals.copy_inputs(recorded, table * 3)
     assert len(inputs) == 64 and inputs[:32] == recorded[:32], inputs[:34]
-    assert inputs[32:] == [{**recorded[0], 'a': number} for number in range(10_000, 10_032)], inputs[32:]
-    assert left == dict(recorded=28, numbers=4968), left
+    assert inputs[32:] == [*({**recorded[0], 'a': number} for number in range(10_000, 10_031)), recorded[32]], inputs[32:]
+    assert left == dict(recorded=27, numbers=4969), left
 
 
 def test_the_union_is_built_lazily_and_stops_at_the_cap():
@@ -93,7 +98,7 @@ def test_the_union_is_built_lazily_and_stops_at_the_cap():
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert len(inputs) == 64 and left == dict(recorded=28, numbers=1968), left
+    assert len(inputs) == 64 and left == dict(recorded=27, numbers=1969), left
     assert peak < 2_000_000, peak
 
 
