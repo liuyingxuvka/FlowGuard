@@ -2190,6 +2190,40 @@ class MapHandle:
         return out
 
 
+def function_moves(before, after, renamed):
+    """Use Git renames first, then a unique matching body within the same source file.
+
+    The input rows are (id, path, qualified name, fingerprint). Stable
+    names cannot be borrowed as evidence for a deleted function.
+    """
+    from collections import defaultdict
+    old_ids = {row[0] for row in before}
+    new_ids = {row[0] for row in after}
+    by_name, by_body = {}, defaultdict(list)
+    for row in after:
+        ident, path, qual, digest = row
+        if ident not in old_ids:
+            by_name[path, qual] = row
+            by_body[path, digest].append(row)
+    exact, selected = {}, defaultdict(list)
+    for ident, path, qual, digest in before:
+        if ident not in new_ids and (home := renamed.get(path)) is not None:
+            candidate = by_name.get((home, qual))
+            if candidate is not None:
+                exact[ident] = candidate[0], digest == candidate[3]
+    reserved = {target for target, _ in exact.values()}
+    for ident, path, qual, digest in before:
+        if ident in new_ids or ident in exact:
+            continue
+        home = renamed.get(path, path)
+        matches = [row for row in by_body[home, digest] if row[0] not in reserved]
+        if len(matches) == 1:
+            target = matches[0]
+            selected[target[0]].append((ident, digest == target[3]))
+    exact.update({options[0][0]: (target, options[0][1]) for target, options in selected.items() if len(options) == 1})
+    return exact
+
+
 def _without_moves(delta):
     """Delta rows without nested callbacks that only moved. A callback is named by where it starts
     (`<anonymous@LINE,COL>`), so a line added above it (a comment, an owner anchor) gives the same code

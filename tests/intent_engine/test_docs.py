@@ -879,7 +879,7 @@ def test_show_says_a_text_describes_a_name_only_through_a_marker_check_accepts_o
     code, text = _static(tmp_path)
     reds = [line for line in _block(text) if line.startswith('red:')]
     assert code == 1 and len(reds) == 1 and reds[0].startswith(f'red: about {capacity}:getHolidayOverlap: site ') \
-        and reds[0].endswith('in the marker at FUNCTION_INVENTORY.md:5'), text
+        and reds[0].endswith('the marker at FUNCTION_INVENTORY.md:5 needs an exact member name'), text
 
     def described(query):
         code, out = _flowguard(tmp_path, 'show', query)

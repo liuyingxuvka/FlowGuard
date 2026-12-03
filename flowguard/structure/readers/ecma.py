@@ -810,10 +810,16 @@ def extract(root, rel, data, module, is_test):
                 add_write(rows, base, prefix + [text(item, source)], 'field', item)
             elif item.type == 'spread_element':
                 inner = unwrap(item.named_children[0]) if item.named_children else None
+                previous = len(rows)
                 if inner is not None and inner.type in ('object', 'ternary_expression', 'binary_expression', 'identifier', 'call_expression'):
                     object_fields(inner, base, prefix, rows, depth + 1)
                 else:
                     add_write(rows, base, prefix + ['...'], 'spread', item, 'spread object: written fields are not visible')
+                if inner is not None:
+                    spread = text(inner, source)
+                    for row in rows[previous:]:
+                        if row['leaf'] == 'opaque' and row['path'][-1:] == ['...']:
+                            row['reason'] = f'the fields of the spread {spread} are not visible'
             elif item.type == 'pair':
                 key = field(item, 'key')
                 name = text(key, source) if key.type == 'property_identifier' else string(key)

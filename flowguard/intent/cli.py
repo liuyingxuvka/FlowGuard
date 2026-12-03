@@ -789,7 +789,8 @@ def show_catalog(cfg, query, full=False):
     resolved, unresolved = [], []
     if found.known:                     # only a known entry's sites need the map
         with closing(build(cfg.root, roots=cfg.roots)) as graph:
-            resolved, unresolved = known_sites(graph, found.known.values())
+            from .owners import Change, baseline
+            resolved, unresolved = known_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
     sites = {entry.id: entry for entry in resolved}
     problems = [*found.issues, *unresolved]
     archive, data, runs = shared_archive(cfg.root), cache.read(cfg), cache.read_runs(cfg)
@@ -1677,6 +1678,10 @@ def show(cfg, query=None, *, full=False, last=False):
             display('\n'.join(opening))
             print('\n'.join(pointers))
             if members := {anchor.target for anchor in anchors if anchor.kind == 'sensor'}:
+                from .owners import Change, baseline
+                change = Change(cfg, graph, baseline(cfg))
+                for old, previous, new, current in change.moved_members(query, members):
+                    display(f'{old}:{previous} moved to {new}:{current} in this change')
                 run = next((entry for entry in cache.read_runs(cfg) if entry['run'] in ('pytest', 'check')), None)
                 if run:
                     reasons = [reason for line in run['lines']
@@ -1739,6 +1744,12 @@ def show(cfg, query=None, *, full=False, last=False):
             return 0
         if node:
             display('\n'.join([*opening, *_node_lines(graph, node, query, full=full, again=query)]))
+            if '.' in node['qual'] or site and '.' in name:
+                for anchor in index.entries:
+                    if anchor.target == node['id'] and anchor.line:
+                        from ..map.common import read_source
+                        comment = read_source(cfg.root / anchor.file).splitlines()[anchor.line - 1].strip()
+                        display('comment spelling: ' + comment)
             if node['kind'] == 'test':
                 return 0
             found = graph.search_homes(node['id'], k=None,
@@ -1862,7 +1873,9 @@ def show(cfg, query=None, *, full=False, last=False):
         exact_lines = [line for score, line in ranked if score >= 1000]
         strings = [] if site else _string_facts(graph, query)
         ordered = [*exact_lines, *views] if schema else [*views, *exact_lines]
-        head = [*opening, *strings, *([unknown] if unknown else []), *ordered]
+        from .owners import name_only_calls
+        unresolved = [f'call by name: {place}' for place in name_only_calls(graph, name)] if unknown else []
+        head = [*opening, *strings, *([unknown] if unknown else []), *unresolved, *ordered]
         complete = [*head, *([f'word matches: the {_counted(len(matches), "line")} below only share'
                               f'{"s" if len(matches) == 1 else ""} a word with {query}'] if matches else []), *matches]
         from .differences import display          # a structure line carries Chinese text: escape what the console cannot show

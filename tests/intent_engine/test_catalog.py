@@ -185,7 +185,6 @@ BASE = 'sites = ["src/fees.py:fee"]\nwhy = "w"\nact = "leave"\n'
     (BASE.replace('src/fees.py:fee', 'src/../fees.py:fee'), 'site src/../fees.py:fee needs a repository-relative path before the colon (forward slashes, no ..)'),
     (BASE.replace('src/fees.py:fee', 'src\\\\fees.py:fee'), 'site src\\fees.py:fee needs a repository-relative path before the colon (forward slashes, no ..)'),
     (BASE.replace('src/fees.py:fee', 'src/fees.py:'), 'site src/fees.py: needs a function, object.method, constant or Model.field after the colon'),
-    (BASE.replace('src/fees.py:fee', 'src/gone.py:fee'), 'site src/gone.py:fee: src/gone.py is not a file of this repository'),
     (BASE.replace('"w"', '" "'), 'why says what the matter is: it is empty'),
     (BASE.replace('"leave"', '"maybe"'), "act is one of leave, ask, fix, ignore, not 'maybe'"),
     (BASE.replace('"leave"', '"ask"'), 'act = "ask" needs ask: the question for the owner'),
@@ -206,6 +205,18 @@ def test_every_invalid_known_entry_is_an_input_finding_and_counts_nothing(tmp_pa
     assert list(found.known) == ['ok'], found
     problems = _problems(found, 'known-entry:known.x').split('; ')
     assert any(item.startswith(problem) for item in problems), problems
+
+
+
+def test_a_missing_known_site_is_refused_when_the_map_can_check_its_history(tmp_path):
+    entry = BASE.replace('src/fees.py:fee', 'src/gone.py:fee')
+    cfg = _project(tmp_path, rules=None, known='[known.x]\n' + entry + '\n[known.ok]\n' + BASE)
+    found = sources.catalog(cfg)
+    with closing(build(tmp_path)) as graph:
+        known, issues = sources.known_sites(graph, found.known.values())
+    assert [entry.id for entry in known] == ['ok']
+    assert len(issues) == 1 and issues[0].name == 'known-entry:known.x'
+    assert 'site src/gone.py:fee: src/gone.py is not a file of this repository' in issues[0].parts[0][2]
 
 
 def test_an_ignore_entry_of_a_structure_finding_is_valid(tmp_path):

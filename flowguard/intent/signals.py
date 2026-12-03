@@ -607,7 +607,8 @@ def _cap(said, paths=(), places=()):
     subject, colon, body = body.partition(': ') if ': ' in body[:80] else ('', '', body)
     body, arrow, step = body.rpartition(' -> ') if ' -> ' in body else (body, '', '')
     head = head + ': ' + subject + colon
-    kept = {piece for piece in (*places, *paths, *(f'{name} {NO_TEXT}' for name in unreadable)) if piece}
+    missing = re.findall(r'names nothing in [^:;\s]+|\S+ is the one member of that name', said)
+    kept = {piece for piece in (*places, *paths, *missing, *(f'{name} {NO_TEXT}' for name in unreadable)) if piece}
     pattern = '(' + '|'.join(re.escape(piece) for piece in sorted(kept, key=len, reverse=True)) + ')' if kept else None
     def stretches(text, rank):
         """[text, rank] of the stretches of `text` between its places (rank None: a place, never cut)."""

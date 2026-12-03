@@ -28,6 +28,36 @@ TIMEOUT = 2.0                # seconds for one function's replay before it is li
 PEERS = 40                   # look-alikes of one changed function replayed at most, the most similar first
 
 
+def renamed_imports(graph, renamed):
+    """Module names proven by Git moves within an import root."""
+    from .runtime import _module_at
+    names = {path: module for path, module in graph.con.execute("SELECT path, module FROM file WHERE path LIKE '%.py'")}
+    return {previous: names[new] for old, new in renamed.items() if new in names
+            if (previous := _module_at(old, new, names[new])) and previous != names[new]}
+
+
+def rewrite_renamed_imports(tree, imports, package=''):
+    """Normalize import paths in an old AST for comparison, without mutating its cached source."""
+    from copy import deepcopy
+    if not imports:
+        return tree
+    result = deepcopy(tree)
+    for node in ast.walk(result):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                alias.name = imports.get(alias.name, alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if not node.level:
+                node.module = imports.get(node.module, node.module)
+            elif package and node.module and node.level <= len(package.split('.')):
+                parent = '.'.join(package.split('.')[:len(package.split('.')) - node.level + 1])
+                actual = parent + '.' + node.module
+                moved = imports.get(actual, '')
+                if moved.startswith(parent + '.'):
+                    node.module = moved[len(parent) + 1:]
+    return result
+
+
 @dataclass
 class Findings:
     """What the map checks found, for the 4.3 lines (`signals.deliver`): the findings with their members, the lines
@@ -121,10 +151,80 @@ class Change:
         if not hasattr(self, '_touched'):
             from flowguard.structure.api import _without_moves
             delta = self.delta(sorted(self.files)) if self.baseline else []
-            edited = [ident for ident, change, *_ in _without_moves(delta) if change in ('changed', 'added')]
+            pure_moves = {target for target, unchanged in self.moves().values() if unchanged}
+            pure_moves.update(self._import_moves(delta))
+            edited = [ident for ident, change, *_ in _without_moves(delta)
+                      if change in ('changed', 'added') and ident not in pure_moves]
             self._touched = {named(ident) for ident in edited} | {_member(ident) for ident in edited
                                                                   if _member(ident) != named(ident)}
         return self._touched
+
+    def _import_moves(self, delta):
+        """Changed Python functions whose old AST matches after rewriting proven imports."""
+        from .runtime import _functions
+        from ..structure.extract import fingerprint
+        imports = renamed_imports(self.graph, self.renamed())
+        if not imports:
+            return set()
+        current = {row[0]: row[3] for row in delta if row[1] == 'changed'}
+        matched = set()
+        for path in self.files:
+            if not path.endswith('.py') or not self.old_part(path, 'nodes'):
+                continue
+            module = self.module(path)
+            package = module if path.endswith('__init__.py') else module.rpartition('.')[0]
+            tree = rewrite_renamed_imports(ast.parse(self.old_text(path)), imports, package)
+            for qual, node in _functions(tree):
+                ident = f'{module}:{qual}'
+                if ident in current and fingerprint(node, node.name) == current[ident]:
+                    matched.add(ident)
+        return matched
+
+    def moves(self):
+        """Old function ids with one current home, and whether their fingerprints match."""
+        from flowguard.structure.api import function_moves
+        if not hasattr(self, '_moves'):
+            old, new = [], []
+            for path in sorted(self.baseline_paths()):
+                module = self.module(path)
+                old.extend((f'{module}:{node["qual"]}', path, node['qual'], node['fp'])
+                           for node in self.old_part(path, 'nodes') or ()
+                           if node['kind'] in ('function', 'method'))
+            for path in sorted(self.files):
+                new.extend(self.graph.con.execute(
+                    "SELECT id, file, qual, fp FROM node WHERE file = ? AND kind IN ('function','method')", (path,)))
+            self._moves = function_moves(old, new, self.renamed())
+        return self._moves
+
+    def moved_members(self, name, targets):
+        """(old path, old qual, new path, new qual) of unique moved same-name copies."""
+        def find():
+            old = {}
+            for path in self.baseline_paths():
+                module = self.module(path)
+                nodes = {node['qual']: node for node in self.old_part(path, 'nodes') or ()}
+                for row in self.old_part(path, 'anchors') or ():
+                    if row['kind'] == 'sensor' and row['name'] == name and row['qual'] in nodes:
+                        ident = f'{module}:{row["qual"]}'
+                        if self.graph.node(ident) is None:
+                            old[ident] = path, row['qual'], nodes[row['qual']]['fp']
+            candidates = {}
+            for target in sorted(targets):
+                node = self.graph.node(target)
+                if node and not any(previous['qual'] == node['qual']
+                                    for previous in self.old_part(node['file'], 'nodes') or ()):
+                    candidates[target] = node
+            matches = {}
+            for ident, (path, qual, digest) in old.items():
+                paired, same_body = self.moves().get(ident, ('', False))
+                choices = [paired] if same_body and paired in candidates else [
+                    target for target, node in candidates.items() if node['fp'] == digest]
+                if len(choices) == 1:
+                    matches.setdefault(choices[0], []).append((path, qual))
+            return [(older[0][0], older[0][1], candidates[target]['file'], candidates[target]['qual'])
+                    for target, older in sorted(matches.items()) if len(older) == 1]
+
+        return self.held(('same-member-moves', name), find)
 
     def edited(self, ident):
         """Whether this change edits the text of the function or method `ident` (map id) of a file it changes: a line
@@ -1500,10 +1600,61 @@ def loosened(change, index):
     for (name, function), rows in sorted(same_then.items()):
         for row in rows[len(same_now.get((name, function), ())):]:
             if row['qual']:
+                moved_function, same_body = change.moves().get(function, ('', False))
+                moves = change.moved_members(name, {target for group, target in same_now if group == name})
+                if (same_body and (name, moved_function) in same_now
+                        or any((row['file'], row['qual']) == pair[:2] for pair in moves)):
+                    continue
+                if graph.node(function) is None and (row['file'] in change.files):
+                    imports = graph.con.execute("SELECT data FROM part WHERE kind='facts.imports' AND path=?",
+                                                (row['file'],)).fetchone()
+                    imported = (store.unpack(imports[0]) or {}).get(row['qual']) if imports else None
+                    target = graph.canonical(imported) if imported else None
+                    reference = next((item for item in same_now.get((name, target), ()) if item.get('owner')), None)
+                    if reference is not None:
+                        before = f'{row["file"]}:{row["qual"]}'
+                        after = f'{reference["file"]}:{reference["qual"]}'
+                        found.lines.append(Line('impact', f'same:{name}:delegated:{function}', function,
+                                                f'same {name}: copy {before} deleted; it now marks {after} (ref)',
+                                                '', (before, after)))
+                        continue
                 line(f'same:{name}:{function}', f'same {name} removed from {row["file"]}:{row["qual"]}', row, function)
             else:       # a JS/TS comment read as text names no function (`comment_agreements`): its line instead
                 place = f'{row["file"]}:{row["line"]}'
                 line(f'same:{name}:{place}', f'same {name} removed from {place}', row)
+    return found
+
+
+def name_only_calls(graph, name):
+    """Unresolved callers that still use a particular short function name."""
+    from flowguard.structure.analysis import COMMON
+    if not name.isidentifier() or name in COMMON:
+        return []
+    return [f'{file}:{ident.partition(":")[2] or "<module>"}'
+            for ident, file in graph.con.execute(
+                'SELECT node, file FROM unres WHERE last = ? ORDER BY file, node', (name,))]
+
+
+def _removed_calls(change):
+    """Facts about remaining name-only calls to deleted or renamed functions."""
+    from .signals import Line
+    found = Findings()
+    if not change.baseline:
+        return found
+    removed = {node['qual'].rpartition('.')[2]
+               for path in change.baseline_paths() for node in change.old_part(path, 'nodes') or ()
+               if node['kind'] in ('function', 'method')}
+    for name in sorted(removed):
+        if change.graph.con.execute(
+                "SELECT 1 FROM node WHERE short = ? AND kind IN ('function','method') LIMIT 1", (name,)).fetchone():
+            continue
+        calls = name_only_calls(change.graph, name)
+        if calls:
+            noun = 'call' if len(calls) == 1 else 'calls'
+            verb = 'uses' if len(calls) == 1 else 'use'
+            found.lines.append(Line('impact', f'impact:removed-call:{name}', '',
+                                    f'{name} was removed; {len(calls)} {noun} by name still {verb} it: {calls[0]}',
+                                    '', tuple(calls[:3]), tuple(calls[1:])))
     return found
 
 
@@ -1547,7 +1698,7 @@ def field_impact(change, index):
     callback` where it sits in more anonymous callbacks than the baseline's write), `them` (`it` for one field) only
     where those are every field the line names, the fields by name otherwise; the detail gives the call. The block cuts these lines by their
     own rule (`signals._cap_moved`)."""
-    from .health import _test_files, deleted_model, unseen_write, written_field, writers
+    from .health import _production_write, _test_files, deleted_model, unseen_write, written_field, writers
     from .signals import Line
     found = Findings()
     touched = change.touched() if change.baseline else set()
@@ -1575,13 +1726,19 @@ def field_impact(change, index):
 
     now, unseen, deleted, every = facts(change.writes())
     then, _, deleted_then, _ = facts(change.baseline_writes())
+    for previous, (target, _) in change.moves().items():
+        old, new = named(previous), named(target)
+        if old in then and old != new:
+            then.setdefault(new, {}).update(then[old])
+        if old in deleted_then and old != new:
+            deleted_then.setdefault(new, {}).update(deleted_then[old])
     changes = {}
     for function in sorted(touched):
         written, before = now.get(function, {}), then.get(function, {})
         added, removed = sorted(written.keys() - before.keys()), sorted(before.keys() - written.keys())
         if added or removed:
             changes[function] = added, removed
-    moves, delegated, calls = _moved_writes(graph, changes, now, then, unseen, every)
+    moves, delegated, calls, routes = _moved_writes(graph, changes, now, then, unseen, every)
     movers, given = {}, {}
     for function, moved in moves.items():
         for callee, keys in moved:
@@ -1647,6 +1804,7 @@ def field_impact(change, index):
         qual = function.partition(':')[2] or function
         here = f'{row["file"]}:{qual}'
         said, places, detail = [], [here], []
+        compact_move = False
 
         def called(callee):
             """(name, place) of `callee`, and the detail lines of the calls of it: a JS/TS call edge holds the call's
@@ -1662,11 +1820,27 @@ def field_impact(change, index):
             said.append(f'{qual} now writes {", ".join(added)}')
         for callee, keys in moved:
             name, at, calling_at = called(callee)
+            route = routes[function, callee]
+            compact_move |= bool(route)
+            invisible = {key.rpartition('.')[0] for key in keys if key not in now.get(callee, {})}
+            prefix = (f"{qual}'s" if not said else 'its') + f' writes of {", ".join(keys)} moved to {name}, which '
             calling = sorted(caller for caller in calls[1].get(callee, ()) if caller not in (function, callee))
             listed = ', '.join(node(caller)[0] for caller in calling[:CALLERS_NAMED]) \
                 + (f' and {len(calling) - CALLERS_NAMED} more' if len(calling) > CALLERS_NAMED else '')
-            said.append((f"{qual}'s" if not said else 'its') + f' writes of {", ".join(keys)} moved to {name}, which it '
-                        f'calls ({at})' + (f'; other callers of {name}: {listed}' if listed else ''))
+            if invisible:
+                compact_move = True
+                scope = [f'{model}.? ({unseen[callee][model]["reason"]})' for model in sorted(invisible)]
+                explicit = sorted({f'{holder}.{field}' for row in change.writes()
+                                   if row_function(row) == callee and not row.get('unclear')
+                                   if (write := _production_write(row, tests)) is not None
+                                   for holder, field in (write,) if holder in invisible and field})
+                route_text = ('calls through ' + ', '.join(node(hop)[0] for hop in route) + ' and which it '
+                              if route else '')
+                said.append(prefix + route_text + 'writes ' + ' and '.join([*scope, *explicit]))
+            elif route:
+                said.append(prefix + 'it calls through ' + ', '.join(node(hop)[0] for hop in route) + f' ({at})')
+            else:
+                said.append(prefix + f'it calls ({at})' + (f'; other callers of {name}: {listed}' if listed else ''))
             places.append(at)
             detail += calling_at
             if callee in absorbed:
@@ -1696,15 +1870,18 @@ def field_impact(change, index):
             at = f'{deleted[function][gone_from]["file"]}:{deleted[function][gone_from]["line"]}'
             said.append(f'now deletes {gone_from} ({at})')
             places.append(at)
-        text = '; '.join(said) + f'; {_counted(len(others), "other writer")}' \
-            + (' (no writers agreement)' if f'writers:{shown}' in open_writers else '') + counted
+        counts = _counted(len(others), "other writer") + (' (no writers agreement)' if f'writers:{shown}' in open_writers else '') + counted
+        text = '; '.join(said)
+        if compact_move:
+            detail.append(counts)
+        else:
+            text += '; ' + counts
         detail = tuple(detail) + tuple(f'other writer of {shown}: {other}' for other in others[:10]) \
             + tuple(f'reader of {read}: {reader}' for reader in readers[:10]) \
             + ((f'{_counted(len(readers) - 10, "more reader")} of {read}: python -m flowguard show {shown} --full lists '
                 'them',) if len(readers) > 10 else ())
-        found.lines.append(Line('impact', f'impact:{function}', function, text,
-                                f'check them for this change only (python -m flowguard show {shown})', tuple(places),
-                                detail))
+        step = '' if compact_move else f'check them for this change only (python -m flowguard show {shown})'
+        found.lines.append(Line('impact', f'impact:{function}', function, text, step, tuple(places), detail))
     return found
 
 
@@ -1725,7 +1902,7 @@ def _moved_writes(graph, changes, now, then, unseen, every):
     still writes with data whose fields are not visible is none (`unseen`: it may still write it). `down` and `up` are
     the resolved calls by named function, read only when some function stopped writing a field."""
     if not any(removed for _, removed in changes.values()):
-        return {}, {}, ({}, {})
+        return {}, {}, ({}, {}), {}
     down, up, through = {}, {}, {}
     for src, targets in graph.resolved_calls()[0].items():
         for target in targets:
@@ -1734,22 +1911,46 @@ def _moved_writes(graph, changes, now, then, unseen, every):
                 down.setdefault(caller, set()).add(callee)
                 up.setdefault(callee, set()).add(caller)
                 through.setdefault((caller, callee), set()).add(src)
-    moves, maybe, paths = {}, {}, _Paths(graph)
+    moves, maybe, paths, routes = {}, {}, _Paths(graph), {}
+
+    def callees(function):
+        reached, pending = {function}, [(function, (), 0)]
+        for _ in range(3):
+            following = []
+            for caller, route, callbacks in pending:
+                for callee in sorted(down.get(caller, ()) - reached if caller in down else ()):
+                    reach = paths.call(caller, callee, through[caller, callee])
+                    if reach is None:
+                        if not route and paths.found_call(caller, callee, through[caller, callee]):
+                            yield callee, route, None
+                        continue
+                    reached.add(callee)
+                    yield callee, route, callbacks + reach
+                    following.append((callee, (*route, callee), callbacks + reach))
+            pending = following
+
     for function, (_, removed) in changes.items():
         left = [key for key in removed if key.rpartition('.')[0] not in unseen.get(function, {})]
+        if not left:
+            continue
         some = maybe.setdefault(function, {})
-        for callee in sorted(down.get(function, ())):
-            if not (taken := [key for key in left if key in now.get(callee, {})]):
+        for callee, route, reach in callees(function):
+            homes = {key: every[callee][key] if key in now.get(callee, {}) else
+                     [unseen[callee][holder]] if (holder := key.rpartition('.')[0]) in unseen.get(callee, {}) else ()
+                     for key in left}
+            if not (taken := [key for key, rows in homes.items() if rows]):
                 continue
-            if (reach := paths.call(function, callee, through[function, callee])) is None:
-                if paths.found_call(function, callee, through[function, callee]):
-                    for key in taken:
+            if reach is None:
+                for key in taken:
+                    if key in now.get(callee, {}):
                         some.setdefault(key, (callee, ('call', 'condition')))
                 continue
-            inside = {key: paths.write(callee, every[callee][key]) for key in taken}
+            inside = {key: paths.write(callee, homes[key]) for key in taken}
             for key in taken:
+                if key not in now.get(callee, {}):
+                    continue
                 if inside[key] is None:
-                    if paths.found_write(callee, every[callee][key]):
+                    if paths.found_write(callee, homes[key]):
                         some.setdefault(key, (callee, ('write', 'condition')))
                 elif reach + inside[key] > _callbacks(then[function][key]):
                     some.setdefault(key, (callee, ('call' if reach > _callbacks(then[function][key]) else 'write',
@@ -1757,7 +1958,10 @@ def _moved_writes(graph, changes, now, then, unseen, every):
             if taken := [key for key in taken if inside[key] is not None
                          and reach + inside[key] <= _callbacks(then[function][key])]:
                 moves.setdefault(function, []).append((callee, taken))
+                routes[function, callee] = route
                 left = [key for key in left if key not in taken]
+            if not left:
+                break
     delegated = {}
     for function, some in maybe.items():
         moved = {key for _, keys in moves.get(function, ()) for key in keys}
@@ -1767,7 +1971,7 @@ def _moved_writes(graph, changes, now, then, unseen, every):
                 grouped.setdefault((callee, how), []).append(key)
         if grouped:
             delegated[function] = [(callee, sorted(keys), how) for (callee, how), keys in sorted(grouped.items())]
-    return moves, delegated, (down, up)
+    return moves, delegated, (down, up), routes
 
 
 def _callbacks(row):
@@ -2032,6 +2236,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     found.extend(sources.findings(cfg, graph, change))
     found.extend(loosened(change, index))
     found.extend(field_impact(change, index))
+    found.extend(_removed_calls(change))
     from . import docs                  # a document's text that describes code this change edits
     found.extend(docs.findings(change, touched_functions(change), everything=everything))
     found.extend(health.values(change))
@@ -2044,6 +2249,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     if replay:
         found.extend(discover(cfg, graph, index, change, everything=everything))
         found.extend(changed_alone(cfg, graph, index, change))
+    found.issues = sources.remaining_finding_sites(cfg, graph, found.issues)
     found = families_ran(health.assess(found), index)
     found.ran.add('pair')
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)

@@ -213,12 +213,18 @@ def test_an_old_same_name_spelling_in_js_compares_on_its_function(tmp_path):
     sensor = '// flowguard: sensor LABEL\nexport function label(x: string) { return x; }\n'
     reference = '// flowguard: owner LABEL\nexport function label(x: string) { return x + 1; }\n'
     _commit(tmp_path, {'prisma/schema.prisma': SCHEMA, 'app/a.ts': _app(label=sensor), 'app/ref.ts': reference})
-    _write(tmp_path, {'app/a.ts': _app(), 'app/ref.ts': reference.replace('owner LABEL', 'same LABEL ref')})
+    current_reference = reference.replace('owner LABEL', 'same LABEL ref')
+    _write(tmp_path, {'app/a.ts': _app(), 'app/ref.ts': current_reference})
     assert _loosened(tmp_path)[0] == []
-    # Deleted, or left on the line above another function, each is a same NAME removed from its function.
-    _write(tmp_path, {'app/a.ts': _app(label=sensor.replace('export function label', 'export function other')),
+    # The renamed copy keeps its mark and body. The reference loses its mark.
+    renamed = sensor.replace('export function label', 'export function other')
+    _write(tmp_path, {'app/a.ts': _app(label=renamed),
                       'app/ref.ts': reference.replace('// flowguard: owner LABEL\n', '')})
-    assert sorted(_loosened(tmp_path)[0]) == ['same LABEL removed from app/a.ts:label', 'same LABEL removed from app/ref.ts:label']
+    assert _loosened(tmp_path)[0] == ['same LABEL removed from app/ref.ts:label']
+    # Actual deletion and a renamed mark on a different body still lose the old copy.
+    for current_copy in ('', renamed.replace('return x;', 'return x.trim();')):
+        _write(tmp_path, {'app/a.ts': _app(label=current_copy), 'app/ref.ts': current_reference})
+        assert _loosened(tmp_path)[0] == ['same LABEL removed from app/a.ts:label']
 
 
 def test_an_old_spelling_in_a_file_the_change_leaves_alone_still_states_its_agreement(tmp_path):

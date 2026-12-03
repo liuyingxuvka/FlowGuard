@@ -144,9 +144,10 @@ def findings(change, touched, *, everything=False):
             place = f'{name}:{line}'
             if problem:
                 if site not in sites_then:          # this change wrote the marker
-                    found.issues.append(_input(f'docs:{place}', f'about {site}', place, [problem],
-                                               f'name one function, constant or Model.field, a file or a folder (path/), in the marker at {place}',
-                                               [name]))
+                    step = (f'the marker at {place} needs an exact member name'
+                            if 'member of that name' in problem or 'members of that name:' in problem else
+                            f'name one function, constant or Model.field, a file or a folder (path/), in the marker at {place}')
+                    found.issues.append(_input(f'docs:{place}', f'about {site}', place, [problem], step, [name]))
                 elif everything or path in change.baseline_paths():
                     found.lines.append(Line('impact', f'docs:{place}', '', f'{place} describes {site}, which names nothing now',
                                             'update that text and its marker, or remove them', (place,), (problem,)))

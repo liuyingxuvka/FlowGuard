@@ -803,6 +803,7 @@ class Observations:
                     self.rules.setdefault(home.target, []).append(rule)
         self.by_file, self.rels = {}, {}
         views, trees, facts, dumps = {}, {}, {}, {}
+        moved_imports, mapped_modules = {}, {}
         def parsed(file):
             """(tree now, tree at the baseline) of a changed file; of another file, which reads a changed constant
             through an import, its one tree twice. A baseline version that does not parse reads as an empty module:
@@ -818,6 +819,11 @@ class Observations:
                     old_tree, why = _parse_baseline(old) if old else (None, '')
                     if why:
                         self.unparsed[file] = f'{path} {why}'
+                    if old_tree is not None and moved_imports:
+                        from .owners import rewrite_renamed_imports
+                        module = mapped_modules.get(file, '')
+                        package = module if file.endswith('__init__.py') else module.rpartition('.')[0]
+                        old_tree = rewrite_renamed_imports(old_tree, moved_imports, package)
                     trees[file] = tree, old_tree or ast.Module(body=[], type_ignores=[])
                 else:
                     trees[file] = tree, tree
@@ -840,6 +846,10 @@ class Observations:
             # looked for (`project`), not of every file
             modules = {path: module for path, module, error in graph.con.execute('SELECT path, module, parse_error FROM file')
                        if path.endswith('.py') and not error}
+            mapped_modules.update(modules)
+            if self.renamed:
+                from .owners import renamed_imports
+                moved_imports.update(renamed_imports(graph, {old: new for new, old in self.renamed.items()}))
             importers = {}          # module: the files importing from it, or it as a submodule (`from P import M`)
             for row in graph.imports(declarations=True):
                 if row['file'] in modules and row.get('module'):

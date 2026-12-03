@@ -403,7 +403,7 @@ def _date_problem(text):
     return ''
 
 
-def _site_problem(cfg, site, revision):
+def _site_problem(cfg, site, revision, *, defer_missing=False):
     """'' for a site spelt `path:symbol`, its path relative to the repository (and a file of the working tree), or for
     a Markdown file's path alone (a document), else what is wrong. Which function, method, holder.method, constant
     or Model.field it names is read on the map (`known_sites`)."""
@@ -419,7 +419,7 @@ def _site_problem(cfg, site, revision):
         return f'site {site} needs a repository-relative path before the colon (forward slashes, no ..)'
     if not document and not re.fullmatch(r'(?:[^\W\d]|\$)[\w$]*(?:\.(?:[^\W\d]|\$)[\w$]*)*', symbol):
         return f'site {site} needs a function, object.method, constant or Model.field after the colon'
-    if revision is None and not (cfg.root / path).is_file():
+    if revision is None and not defer_missing and not (cfg.root / path).is_file():
         return f'site {site}: {path} is not a file of this repository'
     return ''
 
@@ -466,7 +466,8 @@ def _known_entry(cfg, value, revision):
         if not isinstance(sites, list) or not sites:
             problems.append('sites is a non-empty list of path:symbol')
             sites = []
-        problems.extend(problem for problem in (_site_problem(cfg, site, revision) for site in sites) if problem)
+        problems.extend(problem for problem in (_site_problem(cfg, site, revision, defer_missing=True)
+                                                for site in sites) if problem)
     why, act, finding = text.get('why', ''), text.get('act', ''), text.get('finding', '')
     if 'why' in text and not why.strip():
         problems.append('why says what the matter is: it is empty')
@@ -906,10 +907,18 @@ def site_resolver(graph, change=None):
         path, colon, symbol = site.rpartition(':')
         if not colon and site.endswith('.md'):
             if not (graph.root / site).is_file():
-                return nodes, files, f'site {site}: no such document in this repository'
+                problem = (f'{site} was deleted in this change' if change and change.baseline
+                           and graph._baseline_bytes(change.baseline, site) is not None
+                           else f'no such document in this repository')
+                return nodes, files, f'site {site}: {problem}'
             return nodes, {site}, ''
         module = modules.get(path)
         if module is None:
+            if not (graph.root / path).is_file():
+                problem = (f'{path} was deleted in this change' if change and change.baseline
+                           and graph._baseline_bytes(change.baseline, path) is not None
+                           else f'{path} is not a file of this repository')
+                return nodes, files, f'site {site}: {problem}'
             return nodes, files, f'site {site}: the map reads no {path} (excluded, or no source or schema file)'
         found = list(positions[module].get(symbol, ()))
         mapped = [row[0] for row in graph.con.execute("SELECT id FROM node WHERE module=? AND kind='const' AND qual=?",
@@ -936,7 +945,22 @@ def site_resolver(graph, change=None):
             fields.append(symbol)
         count = len(found) + len(declared) + len(fields)
         if count != 1:
-            return nodes, files, (f'site {site} names ' + (f'{count} declarations' if count else 'nothing') + f' in {path}: '
+            extra = ''
+            if not count:
+                previous = f'{module}:{symbol}'
+                moved, unchanged = change.moves().get(previous, ('', False)) if change else ('', False)
+                if unchanged and (current := graph.node(moved)):
+                    extra = f'; its code is now {current["qual"]} ({current["file"]}:{current["line"]})'
+                elif '.' not in symbol:
+                    members = sorted(qual for qual in positions[module] if qual.endswith('.' + symbol))
+                    if len(members) == 1:
+                        extra = f'; {path}:{members[0]} is the one member of that name'
+                    elif members:
+                        extra = '; members of that name: ' + ', '.join(f'{path}:{member}' for member in members)
+            problem = f'site {site} names ' + (f'{count} declarations' if count else 'nothing') + f' in {path}'
+            if extra:
+                return nodes, files, problem + extra
+            return nodes, files, (problem + ': '
                                   + ('name one table or table.column of that file' + ('' if tables else
                                                                                       ' (the map reads no table statement in it)')
                                      if sql else 'name one function, object.method, constant or Model.field of that file'))
@@ -1003,15 +1027,25 @@ def known_sites(graph, entries, change=None):
     resolve = site_resolver(graph, change)
     resolved, issues = [], []
     for entry in entries:
-        nodes, files, problems, each = set(), set(), [], []
+        nodes, files, problems, each, remaining = set(), set(), [], [], []
         for site in entry.sites:
             found, held, problem = resolve(site)
             if problem:
                 problems.append(problem)
+            else:
+                remaining.append(site)
             nodes.update(found)
             files.update(held)
             each.append((frozenset(found), frozenset(held)))
         if problems:
+            for index, problem in enumerate(problems):
+                if 'was deleted in this change' in problem:
+                    if len(entry.sites) == 1:
+                        problems[index] += "; it was the entry's only site"
+                    else:
+                        verb = 'remains' if len(remaining) == 1 else 'remain'
+                        places = ': ' + ', '.join(remaining) if remaining else ''
+                        problems[index] += f'; {len(remaining)} of {len(entry.sites)} sites {verb}' + places
             issues.append(_input(f'known-entry:known.{entry.id}', f'known.{entry.id}', f'{KNOWN}:known.{entry.id}', problems,
                                  f'correct the sites of [known.{entry.id}] in {KNOWN}', [KNOWN]))
         else:
@@ -1029,6 +1063,35 @@ def input_findings(cfg, mapped):
     if not now.known:
         return list(now.issues)
     return [*now.issues, *known_sites(mapped(), now.known.values())[1]]
+
+
+def remaining_finding_sites(cfg, graph, issues):
+    """Point from a stale known site to other current members of its own finding."""
+    invalid = {issue.subject: issue for issue in issues if issue.name.startswith('known-entry:')
+               and ('names nothing in' in issue.text or 'was deleted in this change' in issue.text)}
+    if not invalid:
+        return issues
+    records = catalog(cfg).known
+    by_name = {}
+    for issue in issues:
+        by_name.setdefault(issue.name, []).append(issue)
+    updates = {}
+    for subject, problem in invalid.items():
+        entry = records.get(subject.removeprefix('known.'))
+        if not entry or not entry.finding:
+            continue
+        sites = set()
+        for finding in by_name.get(entry.finding, ()):
+            for target, _, _, _ in finding.parts:
+                node = graph.node(target) if target else None
+                if node:
+                    site = f'{node["file"]}:{node["qual"]}'
+                    if site not in entry.sites:
+                        sites.add(site)
+        if sites:
+            note = f'{entry.finding} still has: ' + ', '.join(f'--site {site}' for site in sorted(sites))
+            updates[problem.name] = replace(problem, detail=(*problem.detail, note))
+    return [updates.get(issue.name, issue) for issue in issues]
 
 
 def _cited_files(source):
@@ -1082,6 +1145,9 @@ def findings(cfg, graph, change):
             problem = _problem(source, cfg, archive, baseline=baseline)
             if problem is None:
                 continue
+            if source.kind == 'doc' and baseline and not (cfg.root / source.path).is_file() \
+                    and graph._baseline_bytes(baseline, source.path) is not None:
+                problem = f'{source.path} was deleted in this change', problem[1]
             old = before.get(entry.id)
             try:
                 held = (baseline is not None and old is not None and old.source == entry.source
