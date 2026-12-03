@@ -1,4 +1,8 @@
 """Last-run diagnostics distinguish observed calls from untested edits."""
+import time
+
+from flowguard.intent import cache
+from flowguard.intent.config import load_config
 from tests._pure_helpers import git, write
 from tests.intent_engine._cli_fixture import last, main
 from tests.intent_engine.test_session_finish import _pytest
@@ -78,7 +82,26 @@ def test_show_same_lists_current_copy_refusals_and_clears_after_comparison(tmp_p
     output = capsys.readouterr().out
     assert 'copies not compared in the last run:' in output
     assert 'labels.py:' in output and 'preview' in output and 'holds a try statement' in output
+
+    cfg = load_config(tmp_path)
+    with cache.task_writer(cfg) as connection:
+        cache.stamp_start(connection, cache.PARTIAL, time.time(), 'pytest', ())
+    saved = last(tmp_path).splitlines()
+    receipts = [line for line in saved if 'did not report' in line or 'last run:' in line]
+    assert len(receipts) == 2 and 'did not report' in receipts[0], saved
+    assert 'last run: pytest at ' in receipts[1]
+    assert any('holds a try statement' in line for line in saved)
+    assert main(['show', 'LABEL'], cwd=tmp_path) == 0
+    assert capsys.readouterr().out == output
+
     write(tmp_path, 'labels.py', ref + '\n' + copy.replace('text.strip()', 'text.strip(" ")'))
+    assert _pytest(tmp_path, '-k', 'test_both').returncode == 0
+    saved = last(tmp_path)
+    assert 'last run: partial pytest at ' in saved and 'did not report' not in saved
+    assert 'holds a try statement' in saved
+    assert main(['show', 'LABEL'], cwd=tmp_path) == 0
+    assert 'copies not compared in the last run:' not in capsys.readouterr().out
+
     assert _pytest(tmp_path).returncode == 0
     assert main(['show', 'LABEL'], cwd=tmp_path) == 0
     assert 'copies not compared in the last run:' not in capsys.readouterr().out

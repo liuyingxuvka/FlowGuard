@@ -346,7 +346,8 @@ def _red_tail(still, runs, last, reds, collection):
         parts.append(f'{len(reds["results"])} red in the intent results'
                      + (f' (complete collection at {_when(made)})' if made is not None else ''))
     if still:
-        single_full = list(still) == [latest] and all(run['scope'] not in cache.NARROW_RUNS for run in runs)
+        single_full = list(still) == [latest] and all(run['stamp'] is None or run['scope'] not in cache.NARROW_RUNS
+                                                    for run in runs)
         where = '' if single_full else f'{"s" * (len(still) > 1)} of {" and ".join(still)}'
         parts.append(f'{sum(still.values())} red in the last run{where}')
     return '; '.join(parts) + ': python -m flowguard show --last' if parts else ''
@@ -592,11 +593,14 @@ def _when(stamp):
 
 def _pytest_line(outcome):
     """pytest's own outcome of a session (`plugin.session_outcome`) as `show --last` prints it beside FlowGuard's lines:
-    `pytest: exit 1, 1 failed, stopped early (-x)`."""
+    `pytest: exit 1, 1 failed, stopped early (-x)` or `pytest --collect-only: exit 0, no test ran`."""
     errors = outcome['errors']
-    if outcome['exit'] == 1 and outcome.get('flowguard_red') and not (outcome['failed'] or errors or outcome['stopped']):
+    mode = outcome.get('mode')
+    if not mode and outcome['exit'] == 1 and outcome.get('flowguard_red') and not (outcome['failed'] or errors or outcome['stopped']):
         return 'pytest: exit 1 (FlowGuard red; 0 tests failed)'
-    return (f'pytest: exit {outcome["exit"]}, {outcome["failed"]} failed' + (f', {errors} error{"s" * (errors != 1)}' if errors else '')
+    command = f'pytest {mode}' if mode else 'pytest'
+    result = 'no test ran' if mode else f'{outcome["failed"]} failed'
+    return (f'{command}: exit {outcome["exit"]}, {result}' + (f', {errors} error{"s" * (errors != 1)}' if errors else '')
             + (f', {outcome["stopped"]}' if outcome['stopped'] else ''))
 
 
@@ -638,7 +642,7 @@ def _finding_line(line, *, locations=None):
     return result
 
 
-def _run_lines(run, full=False, *, locations=None):
+def _run_lines(run, full=False, *, locations=None, has_full=False):
     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
     ran it and when (`FlowGuard 5.1.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
     no version), a later start of the slot that did not report, pytest's own outcome, the run's first line, then every
@@ -651,7 +655,9 @@ def _run_lines(run, full=False, *, locations=None):
     started = run.get('started') and (f'a {run["run"]} run' + (f' of {package}' if package else '')
                                       + f' started at {_when(run["started"])} did not report')
     if run['stamp'] is None:        # a start note alone (`cache.stamp_start`)
-        return [f'{who}: {started}; no earlier run' + (f' of {package}' if package else '') + ' is recorded']
+        place = f' of {package}' if package else ''
+        earlier = '' if run['scope'] == cache.PARTIAL and has_full else f'; no earlier run{place} is recorded'
+        return [f'{who}: {started}{earlier}']
     selection = run.get('selection')
     suffix = f' ({"; ".join(selection)})' if selection else ''
     lines = [f'{who} last run: {name} at {_when(run["stamp"])}{suffix}']
@@ -721,6 +727,11 @@ def _kept_lines(cfg, data):
             selected = '' if last is None else '; the last pytest run selected it' if reading['stamp'] == last else \
                 f'; not selected by the last pytest run, at {_when(last)}'
             lines.append(f'    {test}: {reading["outcome"]}' + (f' ({why})' if why else '') + f' at {_when(reading["stamp"])}{selected}')
+    if data['retired_tests']:
+        lines.append('tests that failed and are no longer collected:')
+        for test in sorted(data['retired_tests']):
+            stamp = data['test_collection'][test.partition('::')[0]]['stamp']
+            lines.append(f'    {test}: no longer collected (file collected at {_when(stamp)})')
     return lines
 
 
@@ -742,8 +753,10 @@ def show_last(cfg, full=False):
     except MapCacheError as error:
         notices.append(str(error))
         locations = {}
+    has_full = any(run['scope'] == cache.REPO and run['stamp'] is not None for run in runs)
     display('\n'.join([*installation, *(['FlowGuard: no last run recorded'] if not runs else []),
-                       *(line for run in runs for line in _run_lines(run, full, locations=locations)), *notices, *kept]))
+                       *(line for run in runs for line in _run_lines(run, full, locations=locations, has_full=has_full)),
+                       *notices, *kept]))
     return 0
 
 
@@ -1771,7 +1784,8 @@ def show(cfg, query=None, *, full=False, last=False):
                 change = Change(cfg, graph, baseline(cfg))
                 for old, previous, new, current in change.moved_members(query, members):
                     display(f'{old}:{previous} moved to {new}:{current} in this change')
-                run = next((entry for entry in cache.read_runs(cfg) if entry['run'] in ('pytest', 'check')), None)
+                run = next((entry for entry in cache.read_runs(cfg)
+                            if entry['stamp'] is not None and entry['run'] in ('pytest', 'check')), None)
                 if run:
                     reasons = [reason for line in run['lines']
                                if line['kind'] == 'not compared' and line['text'] == query

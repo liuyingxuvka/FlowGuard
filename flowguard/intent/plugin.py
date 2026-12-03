@@ -104,10 +104,12 @@ class Session:
         self.failures = dict(failed=0, error=0)     # pytest's own counts of the session's failed and error reports
         self.pytest_outcome = None                   # `session_outcome`, fixed with the session's verdict (`_verify`)
         self.selection = ()                         # why the run is partial, fixed with its verdict
-        self.no_test = ''                           # a pytest usage error or empty collection, as reported by pytest
+        self.mode, self.no_test = '', False          # collection/setup mode or a pytest run with no executed tests
+        self.start_error = None                     # the task cache refused the start, reported with the map checks
         self.addopts_env = os.environ.get('PYTEST_ADDOPTS', '')
         self.internal_block = ''        # the block of FlowGuard's own error when the session has no observations
         self.ordinary_files, self.ordinary_deselected = set(), False
+        self.node_files = set()                     # files named by individual pytest node selectors
         self.plugin_deselected = set()
         self.last_test = None
         self.completed = set()
@@ -717,12 +719,11 @@ class Observations:
         # move it, and say why). --flowguard-base names its own baseline and records nothing, and so does a session
         # that only collects tests (IDE discovery), which is no task's first run. The title says how far HEAD
         # lies after a recorded start, and names one this repository lacks (kind 'missing': nothing is compared).
-        collect_only = bool(state.config.getoption('collectonly', default=False))
-        self.baseline_error = None
+        self.baseline_error = state.start_error
         task = kind = self.baseline_ahead = None
-        if not self.comparison_requested:
+        if self.baseline_error is None and not self.comparison_requested:
             try:
-                task, kind, self.baseline_ahead = cache.task_start(self.cfg, record=not collect_only,
+                task, kind, self.baseline_ahead = cache.task_start(self.cfg, record=not state.mode,
                                                                   map_timer=partial(state.timed, 'map'))
             except MapError as error:
                 self.baseline_error = error
@@ -1821,6 +1822,8 @@ def _selection(state, missing, declared, early, no_test):
         elif value or name == 'flowguard_rules' and value is not None:
             reasons.append(f'{flag} {value}'.rstrip())
     reasons.extend(f'-o {value}' for value in _collection_overrides(options))
+    if state.mode and state.mode not in reasons:
+        reasons.append(state.mode)
     if state.plugin_deselected and any(arg.startswith('-') for arg in arguments):
         count = len(state.plugin_deselected)
         reasons.append(f'deselected {count} test{"s" if count != 1 else ""}')
@@ -1865,6 +1868,29 @@ def pytest_configure(config):
     _session(config)
     if not config.pluginmanager.has_plugin('flowguard-block'):
         config.pluginmanager.register(Block(), 'flowguard-block')
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionstart(session):
+    """Record the controller's start before collecting any tests. Only its final report can give it a verdict."""
+    from .cache import PARTIAL, stamp_start, task_writer
+    from ..map.common import LOCK_WAITS
+    from ..structure.store import MapCacheError
+
+    config = session.config
+    state = config._flowguard_intent
+    state.mode = next((COLLECTION_SELECTORS[name] for name in ('collectonly', 'setupplan', 'setuponly')
+                       if getattr(config.option, name, False)), '')
+    if state.previous_session is not None or _SIGNALS.get() is not None or hasattr(config, 'workerinput'):
+        return
+    since = len(LOCK_WAITS)
+    with state.timed():
+        try:
+            with task_writer(state.cfg) as con:
+                waits = [(state.cfg.rel(path), seconds) for path, seconds in LOCK_WAITS[since:]]
+                stamp_start(con, PARTIAL, state.started, 'pytest', waits)
+        except MapCacheError as error:
+            state.start_error = error
 
 
 def _refuse_distribution(config):
@@ -2017,11 +2043,15 @@ class IntentItem(pytest.Item):
 
 
 @pytest.hookimpl(tryfirst=True)
-def pytest_collection_modifyitems(config, items):
+def pytest_collection_modifyitems(session, config, items):
     from .calibration import probe_context
     if probe_context(config):
         return  # A private source subtree cannot replace the real collection.
     state = config._flowguard_intent
+    # Pytest has already resolved filename and --pyargs selectors, including their invocation directory.
+    # Pytest 8.0 stores each resolved argument as a (path, parts) tuple. Later versions give it named fields.
+    arguments = (arg if isinstance(arg, tuple) else (arg.path, arg.parts) for arg in session._initial_parts)
+    state.node_files = {state.cfg.rel(path) for path, parts in arguments if parts}
     state.marked = [f'{state.cfg.rel(item.path)}:{item.reportinfo()[1] + 1}' for item in items
                     if not isinstance(item, IntentItem) and any(item.iter_markers('rule'))]
     state.collected = {i.nodeid for i in items if isinstance(i, IntentItem)}
@@ -2205,7 +2235,7 @@ def _skip_reason(report):
 def pytest_runtest_protocol(item, nextitem):
     state = item.config._flowguard_intent
     from .runtime import _PRIVATE
-    if _PRIVATE.get():
+    if _PRIVATE.get() or state.mode:
         yield
         return
     if isinstance(item, IntentItem):
@@ -2353,19 +2383,23 @@ def _save_readings(con, state):
 
 def _save_ordinary_collection(con, session, state):
     options = session.config.option
-    if (session.exitstatus not in {pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED} or state.session_errors or state.early_exit or state.ordinary_deselected
-            or options.collectonly or getattr(options, 'setuponly', False) or getattr(options, 'setupplan', False)
-            or options.keyword or options.markexpr or getattr(options, 'deselect', ())
-            or any('::' in arg for arg in session.config.args)):
+    collecting = state.mode == COLLECTION_SELECTORS['collectonly']
+    filters = ('keyword', 'markexpr', 'deselect', 'lf', 'stepwise', 'stepwise_skip')
+    completed = {pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED}
+    if collecting:
+        completed.add(pytest.ExitCode.NO_TESTS_COLLECTED)
+    if (session.exitstatus not in completed or state.session_errors
+            or state.early_exit or state.ordinary_deselected or state.mode and not collecting
+            or any(getattr(options, name, None) for name in filters) or _collection_overrides(options)
+            or any(reading['phase'] == 'collect' for reading in state.readings.values())):
         return
     from .cache import save_test_collection
-    files = {file: set() for file in state.ordinary_files}
-    for test in state.ordinary_selected:
+    files = {file: set() for file in state.ordinary_files - state.node_files}
+    selected = (item.nodeid for item in state.source_items) if collecting else state.ordinary_selected
+    for test in selected:
         if test.partition('::')[0] in files:
             files[test.partition('::')[0]].add(test)
-    files = {file: tests for file, tests in files.items() if tests <= state.readings.keys()
-             and not any(test.partition('::')[0] == file and reading['phase'] == 'collect'
-                         for test, reading in state.readings.items())}
+    files = {file: tests for file, tests in files.items() if collecting or tests <= state.readings.keys()}
     save_test_collection(con, files, state.started)
 
 
@@ -2582,8 +2616,9 @@ def session_outcome(session, state):
                        else f'stopped early ({session.shouldfail})')
     elif session.shouldstop:
         stopped.append(f'stopped early ({session.shouldstop})')
-    return dict(exit=int(session.exitstatus), failed=state.failures['failed'], errors=state.failures['error'],
-                stopped='; '.join(stopped))
+    outcome = dict(exit=int(session.exitstatus), failed=state.failures['failed'], errors=state.failures['error'],
+                   stopped='; '.join(stopped))
+    return dict(outcome, mode=state.mode) if state.mode else outcome
 
 
 def _unrun(state):
@@ -2622,7 +2657,7 @@ def _verify(session, exitstatus):
     ended, unrun = exitstatus, len(_unrun(state))     # as pytest ended the session; before the completion policy runs
     no_test = (f'no test ran (pytest exit {int(ended)})'
                if ended in (pytest.ExitCode.USAGE_ERROR, pytest.ExitCode.NO_TESTS_COLLECTED) else '')
-    state.no_test = no_test
+    state.no_test = bool(no_test or state.mode)
     if state.complete_collection is not None:
         unfinished = state.complete_collection - state.completed
         if unfinished:
@@ -2630,7 +2665,7 @@ def _verify(session, exitstatus):
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
     with state.timed('verification'):
         _completion_policy(session, state, declared)
-        if not no_test:
+        if not state.no_test:
             state.rule_contracts()
     flowguard_red = False
     if state.observations is not None and state.observations.report() and not no_test:
@@ -2665,7 +2700,7 @@ def _verify(session, exitstatus):
     available_cache = any((state.cfg.cache / name).is_file() for name in ('map.sqlite', 'task.sqlite'))
     if not (available_cache or state.events or map_error or mapping is not None):
         return
-    complete = not no_test and mapping is not None and not missing and state.sentinel == 'ok' and not state.session_errors
+    complete = not state.no_test and mapping is not None and not missing and state.sentinel == 'ok' and not state.session_errors
     records = {}
     if complete:
         from .deps import Now, record
@@ -2684,7 +2719,7 @@ def _verify(session, exitstatus):
     try:
         with cache.task_writer(state.cfg) as con:
             _meta(con, 'intent_attempt', attempt)
-            if not no_test and observed is not None and observed.payload is not None:
+            if not state.no_test and observed is not None and observed.payload is not None:
                 _meta(con, 'runtime_observations', observed.payload)
             if complete:
                 _meta(con, 'intent_collection', attempt)

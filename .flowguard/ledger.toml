@@ -598,6 +598,11 @@ count = 2
 reason = "A baseline cache failure is reported once with its original error and refuses dependent comparisons and cache writes while ordinary pytest tests run. The existing Git diff handler leaves the changed-file sets empty when Git cannot supply the source paths."
 rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
+["flowguard/intent/plugin.py:pytest_sessionstart:MapCacheError"]
+count = 1
+reason = "If task storage refuses a pytest start, its transaction rolls back and the original error reaches the map checks while application tests continue under pytest."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
 ["flowguard/intent/plugin.py:Observations.__init__:(MapError, UnreadableConfig)"]
 count = 1
 reason = "When the flowguard comments cannot be read at session start because the map's import roots cannot be (a pyproject.toml they read whose bytes are no UTF-8 text or no TOML, or a table of another type, or a map a removed spelling needs that cannot be built), it keeps the error's text in map_error and an empty index; the session compares no function, report gives the text as the one red map checks line with exit 1, and the project's tests run with pytest's own summary (R85)."

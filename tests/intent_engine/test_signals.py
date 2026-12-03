@@ -1167,7 +1167,7 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
     `FlowGuard 5.0 (since 3e4ecdc): 0 red; 0.1 s`: nothing said that the run stopped or that a selected test never ran.
     An internal error, an interrupt and -x each say so in the first line, with the exit the shell sees and how many of
     the selected tests ran; show --last keeps that line. Neither completion nor collection says it ended early.
-    Collection still reports a changed function that no test ran."""
+    Collection records its own mode and that no test ran."""
     import os
     from tests.intent_engine.test_plugin import run
     from tests.intent_engine._cli_fixture import block, last
@@ -1188,10 +1188,11 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
             assert uncalled in shown[1:], result.stdout
         assert untimed(last(tmp_path).splitlines()[2]) == untimed(shown[0]), mode
     environment = {name: value for name, value in os.environ.items() if name != 'MODE'}
-    for options, heading, body in (((), first, []), (('--collect-only',), f'{first}, 1 not compared', [uncalled])):
+    for options in ((), ('--collect-only',)):
         result = run(tmp_path, *options, env=environment)
         shown = block(result)
-        assert result.returncode == 0 and untimed(shown[0]) == heading and shown[1:] == body, (options, result.stdout)
+        assert result.returncode == 0 and untimed(shown[0]) == first and shown[1:] == [], (options, result.stdout)
+    assert 'pytest --collect-only: exit 0, no test ran' in last(tmp_path).splitlines()
 
 
 def test_the_early_end_and_the_completion_policy_count_the_same_tests(tmp_path):

@@ -14,6 +14,7 @@ from tests.intent_engine.test_plugin import run
 
 
 DISK_FULL = """\
+from pathlib import Path
 import sqlite3
 from flowguard.structure import store
 
@@ -30,11 +31,15 @@ class FullDisk(sqlite3.Connection):
 
 original_connect = sqlite3.connect
 def connect(*args, **kwargs):
-    if str(args[0]).endswith(('map.sqlite', 'task.sqlite')) and not kwargs.get('uri'):
+    if not kwargs.get('uri') and Path(args[0]).name == FAIL_CACHE:
         kwargs['factory'] = FullDisk
     return original_connect(*args, **kwargs)
 sqlite3.connect = connect
 """
+
+
+def disk_full(database, statement):
+    return f'FAIL_CACHE = {database!r}\nFAIL_SQL = {statement!r}\n' + DISK_FULL
 
 
 def repository(root, files=1, functions=1):
@@ -111,31 +116,32 @@ sqlite3.connect = limited
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
 
 
-def map_red(result, *, message, size):
+def map_red(result, *, message, size, database='map.sqlite'):
     assert result.returncode == 1, result.stdout + result.stderr
     assert 'INTERNALERROR' not in result.stdout, result.stdout + result.stderr
     reds = [line for line in cli.block(result) if line.startswith('red: ')]
-    assert len(reds) == 1 and reds[0].startswith('red: map checks: .flowguard/cache/map.sqlite:'), reds
+    assert len(reds) == 1 and reds[0].startswith(f'red: map checks: .flowguard/cache/{database}:'), reds
     assert message in reds[0]
     assert f'{size} bytes' in reds[0]
     assert re.search(r'\b\d+ bytes free on its filesystem', reds[0])
     return reds[0]
 
 
-@pytest.mark.parametrize('broken', ['corrupt', 'first-write'])
+@pytest.mark.parametrize('broken', ['corrupt', 'first-write', 'task-start'])
 def test_bad_cache_does_not_replace_the_projects_test_outcomes(tmp_path, broken):
     path = repository(tmp_path)
+    database = 'task.sqlite' if broken == 'task-start' else 'map.sqlite'
     if broken == 'corrupt':
         path.parent.mkdir(parents=True)
         invalid = os.urandom(4096)
         path.write_bytes(invalid)
         message = 'file is not a database'
     else:
-        write(tmp_path, 'conftest.py', "FAIL_SQL = 'CREATE TABLE IF NOT EXISTS main.meta'\n" + DISK_FULL)
+        write(tmp_path, 'conftest.py', disk_full(database, 'CREATE TABLE IF NOT EXISTS main.meta'))
         message = 'database or disk is full'
     one_test = run(tmp_path)
     assert '1 passed' in one_test.stdout, one_test.stdout + one_test.stderr
-    map_red(one_test, message=message, size=4096 if broken == 'corrupt' else 0)
+    map_red(one_test, message=message, size=4096 if broken == 'corrupt' else 0, database=database)
 
     write(tmp_path, 'test_secondary.py', """\
 from pathlib import Path
@@ -183,7 +189,7 @@ def test_failed_incremental_map_keeps_the_last_snapshot_and_one_diagnostic(tmp_p
     store.build(tmp_path, workers=1)
     before, size = map_contents(path), path.stat().st_size
     edit(tmp_path)
-    fail = "FAIL_SQL = 'INSERT OR REPLACE INTO node'\n" + DISK_FULL
+    fail = disk_full('map.sqlite', 'INSERT OR REPLACE INTO node')
     assert cli.main(['check', '--static'], cwd=tmp_path, before_main=fail) == 2
     error = capsys.readouterr().err
     assert 'database or disk is full' in error and 'store app/m0.py' in error

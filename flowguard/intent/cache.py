@@ -568,7 +568,8 @@ def observations(cfg):
 def read(cfg: Config):
     """One SQLite source; a latest failed attempt stays separate from the last full collection."""
     summary = scan(cfg)
-    output = dict(summary=summary, results={}, deps={}, attempt=None, collection=None, tests={}, test_deps={}, traces={}, test_collection={})
+    output = dict(summary=summary, results={}, deps={}, attempt=None, collection=None, tests={}, retired_tests={},
+                  test_deps={}, traces={}, test_collection={})
     path = cfg.cache / 'task.sqlite'
     with task_reader(path) as con:
         if con is None:
@@ -592,8 +593,13 @@ def read(cfg: Config):
         def current(test):
             saved = output['test_collection'].get(test.partition('::')[0])
             return (not saved or test in saved['tests']
-                    or readings.get(test, {}).get('stamp', 0) >= saved['stamp'])
-        output['tests'] = {test: value for test, value in readings.items() if current(test)}
+                    or readings[test]['stamp'] >= saved['stamp'])
+        output['tests'] = {}
+        for test, reading in readings.items():
+            if current(test):
+                output['tests'][test] = reading
+            elif reading['outcome'] == 'failed':
+                output['retired_tests'][test] = reading
     return output
 
 
@@ -609,7 +615,8 @@ def save_test_collection(con, files, stamp):
     _write_transaction(con)
     row = con.execute("SELECT v FROM meta WHERE k='ordinary_collection'").fetchone()
     current = json.loads(row[0]) if row else {}
-    current.update({file: dict(tests=sorted(tests), stamp=stamp) for file, tests in files.items()})
+    current.update({file: dict(tests=sorted(tests), stamp=stamp) for file, tests in files.items()
+                    if file not in current or current[file]['stamp'] <= stamp})
     put_meta(con, 'ordinary_collection', json.dumps(current, sort_keys=True))
 
 
@@ -653,6 +660,11 @@ def _last_key(scope):
     return LAST if scope == REPO else f'{LAST}:{scope}'
 
 
+def _stored_run(con, scope):
+    row = con.execute('SELECT v FROM meta WHERE k = ?', (_last_key(scope),)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
 def save_last(con, payload):
     """The last run's lines for `show --last` and the brief, in the slot `payload['scope']` names (a disposable key: the
     next run of that slot replaces it, the other slots stay): a JSON object with the run's scope, FlowGuard's full
@@ -661,21 +673,37 @@ def save_last(con, payload):
     outcome (`signals.last_run`)."""
     _write_transaction(con)
     scope = payload['scope']
+    pending = (_stored_run(con, PARTIAL) or {}) if scope in (REPO, PARTIAL) else {}
+    started = pending.get('started')
+    if scope == PARTIAL and started is not None and started > payload['stamp']:
+        full = _stored_run(con, REPO)
+        if full and payload['stamp'] <= full['stamp']:
+            return
+        payload = dict(payload, started=started, waits=pending['waits'])
     put_meta(con, _last_key(scope), json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    if scope == REPO and started is not None:
+        if payload['run'] == 'pytest' and started == payload['stamp']:
+            con.execute('DELETE FROM meta WHERE k = ?', (_last_key(PARTIAL),))
+        elif pending['stamp'] is not None and pending['stamp'] <= payload['stamp']:
+            stamp_start(con, PARTIAL, started, 'pytest', pending['waits'])
 
 
 def stamp_start(con, scope, stamp, run, waits):
-    """Note in the slot `scope` that a run of it (kind `run`) started at `stamp`, before it has any lines (vitest's
-    preparation), with `waits`, the (path, seconds) waits of its preparation for the map cache's write lock that passed
-    CACHE_NOTICE (`start_waits` reads them for the run's report). The run's own `save_last` replaces the note.
-    A run that never reports (killed, timed out) leaves it, beside the lines of the slot's earlier
-    run, which stay. A slot without an earlier run gets the note alone."""
+    """Record a start before a verdict exists. A note can preserve a slot's earlier lines while the run is active.
+    Pytest starts in the partial slot and keeps no partial lines already covered by a full run. Vitest also keeps
+    the (path, seconds) preparation waits that passed CACHE_NOTICE for its report."""
     from flowguard import __version__
     _write_transaction(con)
-    row = con.execute('SELECT v FROM meta WHERE k = ?', (_last_key(scope),)).fetchone()
-    earlier = json.loads(row[0]) if row else dict(scope=scope, version=__version__, run=run, stamp=None, baseline=None,
-                                                    baseline_kind=None, title=None, seconds=None, lines=[], ignored=0,
-                                                    compared=[], pytest=None)
+    earlier = _stored_run(con, scope)
+    if scope == PARTIAL and earlier is not None:
+        if (earlier.get('started') or 0) > stamp:
+            return
+        full = _stored_run(con, REPO)
+        if full and (earlier['stamp'] is None or earlier['stamp'] <= full['stamp']):
+            earlier = None
+    if earlier is None:
+        earlier = dict(scope=scope, version=__version__, run=run, stamp=None, baseline=None, baseline_kind=None,
+                       title=None, seconds=None, lines=[], ignored=0, compared=[], pytest=None)
     put_meta(con, _last_key(scope), json.dumps(dict(earlier, started=stamp, waits=[list(wait) for wait in waits]),
                                                ensure_ascii=False, sort_keys=True))
 
@@ -725,8 +753,7 @@ def start_waits(cfg, scope):
     record of a finished run has no waits): a report whose package names another slot than its preparation's (a
     config whose `root` is another folder) finds none of its own there."""
     with task_reader(cfg.cache / 'task.sqlite') as con:
-        row = con.execute('SELECT v FROM meta WHERE k = ?', (_last_key(scope),)).fetchone() if con is not None else None
-    note = json.loads(row[0]) if row else {}
+        note = (_stored_run(con, scope) or {}) if con is not None else {}
     return tuple(tuple(wait) for wait in note['waits']) if 'waits' in note else ()
 
 

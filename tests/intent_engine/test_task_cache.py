@@ -12,7 +12,7 @@ from flowguard.structure import store
 from tests._pure_helpers import git, write
 from tests.intent_engine import _cli_fixture as cli
 from tests.intent_engine.test_last_run import _at, _tail, _window
-from tests.intent_engine.test_map_cache_errors import DISK_FULL, repository
+from tests.intent_engine.test_map_cache_errors import disk_full, repository
 from tests.intent_engine.test_plugin import run
 
 
@@ -130,7 +130,7 @@ def test_rebuild_rollback_does_not_accept_the_new_format(tmp_path):
     store.build(tmp_path, workers=1)
     set_format(db, 'obsolete-fixture')
     before = rows(db, 'SELECT id, fp FROM node ORDER BY id')
-    write(tmp_path, 'conftest.py', "FAIL_SQL = 'INSERT OR REPLACE INTO node'\n" + DISK_FULL)
+    write(tmp_path, 'conftest.py', disk_full('map.sqlite', 'INSERT OR REPLACE INTO node'))
     failed = run(tmp_path)
     assert failed.returncode == 1 and '1 passed' in failed.stdout, failed.stdout + failed.stderr
     assert [line.partition(':')[0] for line in cli.block(failed) if line.startswith('red: ')] == ['red']
@@ -173,7 +173,7 @@ def test_task_cache_format_refuses_old_receipts_then_records_a_new_start(tmp_pat
 
 def test_new_task_reports_failed_vacuum_after_recording_the_baseline(tmp_path, capsys):
     db = repository(tmp_path)
-    before = "FAIL_SQL = 'VACUUM'\n" + DISK_FULL
+    before = disk_full('map.sqlite', 'VACUUM')
     assert cli.main(['new-task'], cwd=tmp_path, before_main=before) == 0
     assert '.flowguard/cache/map.sqlite could not be compacted: database or disk is full' in capsys.readouterr().err
     cfg = load_config(tmp_path)
