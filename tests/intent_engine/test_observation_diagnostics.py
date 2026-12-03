@@ -55,18 +55,19 @@ def test_current():
           .replace('Message("old")', 'Message("new")') + '\n\ndef current(value):\n    return str(value)\n')
     run = _pytest(tmp_path)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert '0 red' in run.stdout and '4 not compared' in run.stdout
+    assert '0 red' in run.stdout and '2 not compared' in run.stdout
+    shown = last(tmp_path)
+    assert 'was (5, 6), now (7, 6)' in shown
+    assert "was 'Example.txt', now 'example.txt'" in shown
     reasons = unchecked(tmp_path)
     for name, message in (
-        ('dimensions', 'its result is a tuple, not JSON data'),
-        ('basename', 'argument path:'),
         ('label', 'returns Message (a str subclass); only exact JSON types are compared'),
         ('current', 'new since the task start'),
     ):
         (subject,) = [subject for subject in reasons if subject.startswith(f'{name} (preview.py:')]
         assert any(message in text for text in reasons[subject]), last(tmp_path)
     (current,) = [reasons[key] for key in reasons if key.startswith('current (preview.py:')]
-    assert any('argument value:' in why for why in current)
+    assert not any('argument value:' in why for why in current)
 
 
 def test_static_all_surfaces_saved_untouched_runtime_refusals(tmp_path, capsys, monkeypatch):

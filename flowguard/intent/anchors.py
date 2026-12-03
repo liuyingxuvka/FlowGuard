@@ -1393,7 +1393,8 @@ def _source(root, anchor):
 
 def _literal_globals(tree):
     """Fold literals and known stdlib value constructors, never project imports."""
-    result = {}
+    from .runtime import _fold, _immutable_form
+    result = {'tuple': tuple, 'frozenset': frozenset}
     for statement in tree.body:
         if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             result.pop(statement.name, None)
@@ -1414,17 +1415,22 @@ def _literal_globals(tree):
                 value = ast.literal_eval(statement.value)
             except (ValueError, SyntaxError):
                 call = statement.value
-                constructor = previous.get(call.func.id) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) else None
-                if constructor not in (Decimal, date, datetime, timedelta):
-                    continue
-                try:
-                    value = constructor(*(ast.literal_eval(v) for v in call.args), **{k.arg: ast.literal_eval(k.value) for k in call.keywords})
-                except (ValueError, TypeError, SyntaxError, ArithmeticError):
-                    continue
+                if _immutable_form(call):
+                    value, why = _fold(call, lambda name: (previous[name], '') if name in previous else (None, 'unfolded name ' + name))
+                    if why:
+                        continue
+                else:
+                    constructor = previous.get(call.func.id) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) else None
+                    if constructor not in (Decimal, date, datetime, timedelta):
+                        continue
+                    try:
+                        value = constructor(*(ast.literal_eval(v) for v in call.args), **{k.arg: ast.literal_eval(k.value) for k in call.keywords})
+                    except (ValueError, TypeError, SyntaxError, ArithmeticError):
+                        continue
             for target in targets:
                 if isinstance(target, ast.Name):
                     result[target.id] = value
-    return result
+    return {name: value for name, value in result.items() if value is not tuple and value is not frozenset}
 
 
 def _read_decision(function, parameters, env, file, line, name, initial=()):

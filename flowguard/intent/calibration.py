@@ -20,7 +20,7 @@ import types
 
 from . import sites
 from .cells import Raised
-from .runtime import _PRIVATE, outcome_equal
+from .runtime import _PRIVATE, _decoded, outcome_equal
 
 _FACTS = ContextVar('flowguard_calibration_facts', default=None)
 _CURRENT = ContextVar('flowguard_calibration_session', default=None)
@@ -233,14 +233,14 @@ def _sensor(root, anchor, values):
         if anchor.fields and (reading.fields is None or reading.field_reasons):
             return _unavailable('; '.join(reading.field_reasons) or 'actual calibration fields are unavailable')
         signature = inspect.signature(function, follow_wrapped=False)
-        bound = inspect.BoundArguments(signature, dict(reading.sample['inputs']))
+        bound = inspect.BoundArguments(signature, _decoded(reading.sample['inputs']))
         expected, reason = scope.runtime.guarded(function, bound)
         if reason:
             return _unavailable(reason)
         actual = reading.actual[1]
         # A raised exception agrees by its type and message, as the sealed environment reports it.
         agrees = outcome_equal(actual, expected) if isinstance(actual, Raised) else \
-            not isinstance(expected, Raised) and outcome_equal(reading.json_result, expected)
+            not isinstance(expected, Raised) and outcome_equal(_decoded(reading.json_result), expected)
         if not agrees:
             return _unavailable('actual named-test outcome differs from the sealed source outcome')
         if failed := _passed(scope, item):
@@ -539,7 +539,7 @@ def _sealed_call(scope, item, index, test, calls, event, inputs, passed, changed
     if isinstance(reading, dict):
         return reading
     signature = inspect.signature(function, follow_wrapped=False)
-    bound = inspect.BoundArguments(signature, dict(reading.sample['inputs']))
+    bound = inspect.BoundArguments(signature, _decoded(reading.sample['inputs']))
     recorded = source + (reading.index,)
     if recorded not in answers:
         answers[recorded] = scope.runtime.guarded(function, bound)
@@ -548,7 +548,7 @@ def _sealed_call(scope, item, index, test, calls, event, inputs, passed, changed
         return _unavailable(reason)
     actual = reading.actual[1]
     agrees = outcome_equal(actual, expected) if isinstance(actual, Raised) else \
-        not isinstance(expected, Raised) and outcome_equal(reading.json_result, expected)
+        not isinstance(expected, Raised) and outcome_equal(_decoded(reading.json_result), expected)
     if not agrees:
         return _unavailable(f'not compared: the scenario test\'s recorded call of {anchor.name} differs from its sealed '
                             'source outcome')
@@ -561,7 +561,7 @@ def _sealed_call(scope, item, index, test, calls, event, inputs, passed, changed
     if failure:
         return failure
     for parameter, name in arguments.items():
-        sample = reading.sample['inputs']
+        sample = _decoded(reading.sample['inputs'])
         if parameter not in sample or not outcome_equal(sample[parameter], inputs[name]):
             has = f'{parameter}={sample[parameter]!r}' if parameter in sample else f'no {parameter}'
             return _unavailable(f'not compared: the recorded call of {anchor.name} has {has} while the scenario test\'s '
@@ -600,8 +600,9 @@ def _call_reading(scope, item, anchor, function, event):
         if reading.sample is None or reading.actual is None:
             continue
         inputs = reading.sample['inputs']
-        if all(parameter.source in inputs and parameter.name in event.values
-               and outcome_equal(inputs[parameter.source], event.values[parameter.name]) for parameter in anchor.parameters):
+        decoded = _decoded(inputs)
+        if all(parameter.source in decoded and parameter.name in event.values
+               and outcome_equal(decoded[parameter.source], event.values[parameter.name]) for parameter in anchor.parameters):
             calls[json.dumps(inputs, sort_keys=True)] = reading      # one call: the same encoded inputs
     if len(calls) > 1:
         return _unavailable(f'not compared: the scenario test made several recorded calls of {anchor.name} that its '

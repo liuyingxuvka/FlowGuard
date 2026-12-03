@@ -397,7 +397,8 @@ def test_module_literal_container_of_another_module_is_read_from_source_only_whe
             ('POLICY = (7,)\n', 'POLICY = (3,)\n', dict(status='ok', value=False), dict(status='ok', value=True)),
             ('POLICY = {"grace": 7}\n', 'POLICY = {"grace": 3}\n', dict(status='unavailable', reason='uses unavailable attribute POLICY'),
              dict(status='unavailable', reason='uses unavailable attribute POLICY')),
-            ('POLICY = (7,)\n', 'POLICY = tuple([3])\n', dict(status='unavailable', reason='uses unavailable attribute POLICY'),
+            ('POLICY = (7,)\n', 'POLICY = tuple([3])\n',
+             dict(status='unavailable', reason='uses POLICY: r19_settings.py:1 calls a function when the module loads'),
              dict(status='ok', value=True))):
         settings = module(tmp_path, current, 'r19_settings')
         read = '[0]' if current.startswith('POLICY = (') else '["grace"]'
@@ -580,7 +581,8 @@ def test_changed_import_alias_cannot_borrow_the_current_helper_as_old(tmp_path):
     with runtime.hook(m.f):
         assert m.f(4) is False
     old, new = sealed_pair(runtime, runtime.readings[0], FILE, 'f')
-    assert old == new == dict(status='unavailable', reason='uses unavailable binding decide')
+    assert old == dict(status='ok', value=True)
+    assert new == dict(status='ok', value=False)
 
 
 def test_changed_imported_helper_is_compared_at_its_own_definition(tmp_path):
@@ -593,13 +595,15 @@ def test_changed_imported_helper_is_compared_at_its_own_definition(tmp_path):
         assert m.f(4) is False
     caller, = [reading for reading in runtime.readings if reading.target.endswith(':f')]
     helper, = [reading for reading in runtime.readings if reading.target.endswith(':before')]
-    # The unchanged caller cannot load the helper's module; the changed helper itself is compared.
-    assert sealed_pair(runtime, caller, FILE, 'f') == (dict(status='unavailable', reason='uses unavailable binding decide'),) * 2
+    # An explicit replay of the unchanged caller uses each version of the imported helper.
+    old, new = sealed_pair(runtime, caller, FILE, 'f')
+    assert old == dict(status='ok', value=True)
+    assert new == dict(status='ok', value=False)
     old, new = sealed_pair(runtime, helper, 'r19_alias_helpers.py', 'before')
     assert helper.sample['inputs'] == {'x': 4} and differs(old, new) and (value(old), value(new)) == (True, False)
 
 
-def test_changed_module_import_and_callable_assignment_bindings_are_unavailable(tmp_path):
+def test_missing_module_baseline_and_callable_assignment_remain_unavailable(tmp_path):
     module(tmp_path, 'def allowed(x: int):\n    return x <= 4\n', 'r19_old_rules')
     module(tmp_path, 'def allowed(x: int):\n    return x <= 3\n', 'r19_new_rules')
     old = 'import r19_old_rules as rules\ndef f(x: int):\n    return rules.allowed(x)\n'
@@ -607,10 +611,11 @@ def test_changed_module_import_and_callable_assignment_bindings_are_unavailable(
     runtime = Runtime(tmp_path, previous={'r19_candidate.py': old})
     with runtime.hook(m.f):
         assert m.f(4) is False
-    # The baseline has no source of the module it imports, so its name is unknown; the current one has no
-    # literal `allowed` (a function): neither is compared.
-    assert sealed_pair(runtime, runtime.readings[0], FILE, 'f') == (dict(status='unavailable', reason='uses attribute allowed'),
-                                                                   dict(status='unavailable', reason='uses unavailable attribute allowed'))
+    # Only the current import has a source for its version.
+    old_outcome, new_outcome = sealed_pair(runtime, runtime.readings[0], FILE, 'f')
+    assert old_outcome == dict(status='unavailable', reason='uses allowed: r19_old_rules.py has no baseline version')
+    assert new_outcome == dict(status='ok', value=False)
+    assert not comparable(old_outcome, new_outcome)
     old = 'from r19_old_rules import allowed as before\nfrom r19_new_rules import allowed as after\ndecide = before\ndef f(x: int):\n    return decide(x)\n'
     m = module(tmp_path, old.replace('decide = before', 'decide = after'))
     runtime = Runtime(tmp_path, previous={'r19_candidate.py': old})

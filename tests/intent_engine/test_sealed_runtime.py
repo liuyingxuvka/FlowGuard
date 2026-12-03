@@ -318,8 +318,6 @@ def test_a_literal_constant_of_a_project_module_is_read_from_its_source(tmp_path
      'uses unavailable binding GRACE_DAYS'),
     ('GRACE_DAYS = 3\nif FLAG:\n    GRACE_DAYS = 9\n', 'from shop.settings import GRACE_DAYS\ndef allows(days): return days <= GRACE_DAYS\n',
      'uses unavailable binding GRACE_DAYS'),
-    ('def GRACE_DAYS(): return 3\n', 'from shop.settings import GRACE_DAYS\ndef allows(days): return days <= GRACE_DAYS()\n',
-     'uses unavailable binding GRACE_DAYS'),
     ('from os import sep as GRACE_DAYS\n', 'from shop.settings import GRACE_DAYS\ndef allows(days): return days <= GRACE_DAYS\n',
      'uses unavailable binding GRACE_DAYS'),
     ('GRACE_DAYS = 3\n', 'from shop.missing import GRACE_DAYS\ndef allows(days): return days <= GRACE_DAYS\n',
@@ -332,6 +330,13 @@ def test_a_literal_constant_of_a_project_module_is_read_from_its_source(tmp_path
 def test_anything_but_a_literal_project_constant_stays_not_compared(tmp_path, settings, policy, reason):
     runtime, source, imports = _project_settings(tmp_path, settings, policy)
     assert sealed(source, 'allows', [3], {}, imports) == {'status': 'unavailable', 'reason': reason}
+
+
+def test_a_project_function_is_compiled_from_its_source(tmp_path):
+    settings = 'def GRACE_DAYS(): return 3\n'
+    policy = 'from shop.settings import GRACE_DAYS\ndef allows(days): return days <= GRACE_DAYS()\n'
+    _, source, imports = _project_settings(tmp_path, settings, policy)
+    assert sealed(source, 'allows', [3], {}, imports) == {'status': 'ok', 'value': True}
 
 
 def test_an_installed_module_of_the_same_name_is_never_read(tmp_path, monkeypatch):
@@ -577,7 +582,7 @@ def test_the_clock_raises_inside_the_sealed_environment():
 
 
 @pytest.mark.parametrize('argument', [
-    lambda index: (index % 3,),                         # a tuple
+    lambda index: type('Pair', (tuple,), {})((index % 3,)),  # a tuple subclass
     lambda index: __import__('datetime').date(2026, 1, 1 + index % 3),
     lambda index: {index % 3: 1},                       # a dict with an int key
 ])

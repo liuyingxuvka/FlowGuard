@@ -2113,12 +2113,12 @@ def _replay(function, rows, names, previous=None):
 
 def _same(left, right):
     """Equal sealed outcomes; unavailable inputs and the same raised exception are not comparisons."""
-    from .runtime import outcome_equal
+    from .runtime import _decoded, outcome_equal
     if left['status'] == 'unavailable' or right['status'] == 'unavailable':
         return None
     if left['status'] == right['status'] == 'raised':
         return None if left['error'] == right['error'] else False
-    return left['status'] == right['status'] == 'ok' and outcome_equal(left['value'], right['value'])
+    return left['status'] == right['status'] == 'ok' and outcome_equal(_decoded(left['value']), _decoded(right['value']))
 
 
 def _show(value):
@@ -2127,7 +2127,8 @@ def _show(value):
 
 
 def _outcome(value):
-    return f'raised {value["error"]["type"]}' if value['status'] == 'raised' else _show(value['value'])
+    from .runtime import _decoded
+    return f'raised {value["error"]["type"]}' if value['status'] == 'raised' else _show(_decoded(value['value']))
 
 
 def _not_compared(left, right):

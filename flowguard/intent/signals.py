@@ -960,7 +960,7 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
 KEYS = 3                    # keys a changed line names of a dict result that changed; more are counted
 
 
-def changed_line(name, target, file, line, changes, compared, *, cause=None, why='', ecma=False):
+def changed_line(name, target, file, line, changes, compared, *, cause=None, why='', ecma=False, decode=None):
     """The `changed` line of a function whose sealed run answers its recorded inputs differently than at the baseline
     (`changed: {function} ({file}:{line}): ...`, `name` the function's own name, also of a `same NAME` copy):
     `changes` [(inputs, old, new)], the first of the smallest inputs shown, `compared` the number of inputs compared.
@@ -978,11 +978,15 @@ def changed_line(name, target, file, line, changes, compared, *, cause=None, why
         least = C.smallest([row['inputs'] for row in rows], points)
         first = next((row for row in rows if row['inputs'] == least), first)
     def said(row):
-        inputs = ', '.join(f'{key}={value_text(value, ecma=ecma)}' for key, value in row['inputs'].items())
+        inputs = ', '.join(f'{key}={value_text(decode(value) if decode is not None else value, ecma=ecma)}'
+                           for key, value in row['inputs'].items())
         return f'({inputs}) {row["keys"] or row["whole"]}'
     for row in rows:
-        row.update(keys=_keys_said(row['before'], row['after'], ecma=ecma),
-                   whole=f'was {value_text(row["before"], ecma=ecma)}, now {value_text(row["after"], ecma=ecma)}')
+        before, after = row['before'], row['after']
+        if decode is not None:
+            before, after = decode(before), decode(after)
+        row.update(keys=_keys_said(before, after, typed=decode is not None, ecma=ecma),
+                   whole=f'was {value_text(before, ecma=ecma)}, now {value_text(after, ecma=ecma)}')
     place = f'{file}:{line}' if line else file
     detail = [f'in full: {first["whole"]}'] if first['keys'] else []
     detail += [said(row) + (f'; in full: {row["whole"]}' if row['keys'] else '') for row in rows if row is not first]
@@ -1008,9 +1012,21 @@ def value_text(value, *, ecma=False):
 def _spelled(value, *, ecma=False):
     """A JSON value as `value_text` spells it, a dict of the one key `raises` as data too (only a result is raised)."""
     import json
-    as_json = type(value) in (dict, list) or (ecma and (value is None or type(value) is bool))
-    text = json.dumps(value, ensure_ascii=False, sort_keys=True) if as_json else repr(value)
-    return text.replace(' -> ', ' -\\u003e ')
+    from pathlib import PurePosixPath, PureWindowsPath
+    def rendering(item, *, nested=False):
+        if type(item) is dict:
+            return '{' + ', '.join(f'{json.dumps(key, ensure_ascii=False)}: {rendering(item[key], nested=True)}'
+                                   for key in sorted(item)) + '}'
+        if type(item) is list:
+            return '[' + ', '.join(rendering(value, nested=True) for value in item) + ']'
+        if type(item) is tuple:
+            return '(' + ', '.join(rendering(value) for value in item) + (',' if len(item) == 1 else '') + ')'
+        if type(item) is PurePosixPath or type(item) is PureWindowsPath:
+            name = 'PosixPath' if type(item) is PurePosixPath else 'WindowsPath'
+            return f'{name}({item.as_posix()!r})'
+        as_json = nested or (ecma and (item is None or type(item) is bool))
+        return json.dumps(item, ensure_ascii=False) if as_json else repr(item)
+    return rendering(value).replace(' -> ', ' -\\u003e ')
 
 
 def _keyed(before, after):
@@ -1021,13 +1037,17 @@ def _keyed(before, after):
             and all(type(item) is dict for item in (*before, *after)))
 
 
-def _differences(before, after, path=''):
+def _differences(before, after, path='', *, typed=False):
     """(added [(path, value)], removed [path], changed [(path, old, new)], equal) of two values `_keyed` reads, key by
     key in JSON's key order and item by item: a nested pair it reads too is read the same way (`summary.total`,
     `rows[1].b`, `[0].value` of a list), any other pair is compared whole by its JSON as `value_text` spells it (one
     key order, NaN equal to NaN, 1 apart from 1.0 and from True); `equal` counts the keys found equal."""
     import json
     def same(left, right):
+        if typed:
+            from .runtime import _checked, _encoded_equal
+            trail = frozenset()
+            return _encoded_equal(_checked(left, trail), _checked(right, trail))
         return json.dumps(left, sort_keys=True, ensure_ascii=False) == json.dumps(right, sort_keys=True, ensure_ascii=False)
     added, removed, changed, equal = [], [], [], 0
     if type(before) is list:
@@ -1046,14 +1066,14 @@ def _differences(before, after, path=''):
         elif same(old, new):
             equal += 1
         elif _keyed(old, new):
-            more = _differences(old, new, where)
+            more = _differences(old, new, where, typed=typed)
             added, removed, changed, equal = added + more[0], removed + more[1], changed + more[2], equal + more[3]
         else:
             changed.append((where, old, new))
     return added, removed, changed, equal
 
 
-def _keys_said(before, after, *, ecma=False):
+def _keys_said(before, after, *, ecma=False, typed=False):
     """What changed between a dict result and its baseline (or a list of dicts as long), key by key (`_differences`):
     `now adds demandPeriodConvention='legacy-half-open', removes legacy, changes reportVersion from 1 to 2 (3 other
     keys equal)`, at most KEYS keys named and the others counted (`(2 more keys differ, 3 other keys equal)`); '' for
@@ -1062,7 +1082,7 @@ def _keys_said(before, after, *, ecma=False):
     raised = any(type(value) is dict and set(value) == {'raises'} for value in (before, after))
     if raised or not _keyed(before, after):
         return ''
-    added, removed, changed, equal = _differences(before, after)
+    added, removed, changed, equal = _differences(before, after, typed=typed)
     named = [*(('adds', f'{where}={_spelled(new, ecma=ecma)}') for where, new in added),
              *(('removes', where) for where in removed),
              *(('changes', f'{where} from {_spelled(old, ecma=ecma)} to {_spelled(new, ecma=ecma)}')

@@ -5,6 +5,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 from tests.intent_engine._cli_fixture import block, last
 from tests.intent_engine.test_default_runtime_signals import _project, _git, _text
 
@@ -94,7 +96,8 @@ def _assert_rule_red_only_with_its_items(tmp_path):
     assert 'FAILED tests/intent/decisions.py::STANDING_RULE' in text, text
 
 
-def test_changed_import_binding_is_not_silent_when_the_unanchored_body_is_unchanged(tmp_path):
+@pytest.mark.parametrize('guarded', [False, True])
+def test_changed_import_binding_is_not_silent_when_the_unanchored_body_is_unchanged(tmp_path, guarded):
     policy = _project(tmp_path, '''
         from helper import before as decide
         def permit(x: int) -> bool:
@@ -103,8 +106,10 @@ def test_changed_import_binding_is_not_silent_when_the_unanchored_body_is_unchan
         from policy import permit
         def test_native():
             assert permit(0) is True
+            assert permit(4) is False
     ''')
-    (tmp_path / 'helper.py').write_text('def before(x): return x <= 4\ndef after(x): return x <= 3\n')
+    after = 'def after(x):\n    try:\n        return x <= 3\n    finally:\n        pass\n' if guarded else 'def after(x): return x <= 3\n'
+    (tmp_path / 'helper.py').write_text('def before(x): return x <= 4\n' + after, encoding='utf-8')
     _git(tmp_path, 'add', 'helper.py')
     _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'helper baseline')
     policy.write_text(policy.read_text().replace('before as decide', 'after as decide'))
@@ -112,7 +117,12 @@ def test_changed_import_binding_is_not_silent_when_the_unanchored_body_is_unchan
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0, text
-    assert 'not compared: permit (policy.py:2) (uses unavailable binding decide) -> not a failure' in block(result), text
+    if guarded:
+        shown = last(tmp_path)
+        assert 'not compared: permit (policy.py:2)' in shown and 'uses after (helper.py): holds a try statement' in shown, shown
+    else:
+        assert ('changed: permit (policy.py:2): (x=4) was True, now False; 1/2 inputs differ -> if you meant it, say so'
+                in block(result)), text
     assert 'total 0 classes，changed 0 classes' not in text, text
 
 

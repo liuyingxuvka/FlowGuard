@@ -432,7 +432,7 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
     def value(result):
         return result.get('value') if result['status'] == 'ok' else {'raises': result.get('error')}
     def equal(left, right):
-        return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+        return R._encoded_equal(left, right)
     numbers = [number for point in points for number in _sealed_numbers(ast.parse(source(point)), point['qual']) or ()]
     inputs, left = signals.copy_inputs(recorded, numbers)
     if not inputs and no_inputs:
@@ -492,13 +492,17 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
         return [(', '.join(f'{key}={show(value)}' for key, value in row.items()), [(labels[target], value) for target, value in now],
                  {labels[target]: past for target, past in old.items()}, {labels[target] for target in unknown})
                 for row, now, old, unknown in rows]
-    open_lines = signals.copy_partition(spelled(places, C.show), equal, C.show, owner, len(points))[2]
+    def show(value):
+        return C.show(R._decoded(value))
+    def show_value(value):
+        return signals.value_text(R._decoded(value))
+    open_lines = signals.copy_partition(spelled(places, show), equal, show, owner, len(points))[2]
     if open_lines:
         why = '; '.join(f'{place}: {reason}' for place, reason in unrun.items() if reason)
         out.grey.append(name + ': baseline comparison unavailable' + (f' ({why})' if why else '') + '; current copies disagree ('
                         + '; '.join(f'{where}, {text}' for where, text, _, _ in open_lines) + ')')
     reference = next((named[point['target']] for point in points if point['anchor'].owner), None)
-    fresh, old, _ = signals.copy_partition(spelled(named, signals.value_text), equal, signals.value_text, reference, len(points),
+    fresh, old, _ = signals.copy_partition(spelled(named, show_value), equal, show_value, reference, len(points),
                                           words=signals.copy_says)
     if unfit and not said:
         # an old matter where every copy took these parameters at the baseline as well (R99, `took`), else this change's
@@ -600,6 +604,7 @@ def baseline_call(sample, now, old, name):
     change (Planning Tool G80: `undefined [directory unavailable]`, `raises TypeError ... positional argument`). Its
     reason is `signals.parameters_differ`."""
     import inspect
+    from .runtime import _decoded
     from .signals import parameters_differ
     P = inspect.Parameter
     (current, spelled), (past, was) = now, old
@@ -607,7 +612,8 @@ def baseline_call(sample, now, old, name):
     inputs, variadic = sample['inputs'], (P.VAR_POSITIONAL, P.VAR_KEYWORD)
     for key, item in inputs.items():
         default = current.parameters[key].default if key in current.parameters else _UNREAD
-        if key not in past.parameters and not (default is not _UNREAD and type(default) is type(item) and default == item):
+        value = _decoded(item)
+        if key not in past.parameters and not (default is not _UNREAD and type(default) is type(value) and default == value):
             return None, why
     arguments, gap = {}, False      # gap: a positional parameter of the baseline left to its default
     for key, parameter in past.parameters.items():
@@ -1053,12 +1059,12 @@ class Observations:
             phase = 'baseline runs' if old else 'current runs'
             self.replay_jobs[phase] += 1
             with self.state.timed(phase):
-                return self.runtime.evaluate_sealed(file, module, text, point['qual'], sample['args'], sample['kwargs'],
-                                                    historical=old)
+                return self.runtime.evaluate_sealed(file, module, text, point['qual'], R._decoded(sample['args']),
+                                                    R._decoded(sample['kwargs']), historical=old)
         def value(out):
             return out.get('value') if out['status'] == 'ok' else {'raises': out.get('error')}
         def equal(left, right):
-            return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+            return R._encoded_equal(left, right)
         def comparable(a, b):
             return (a['status'] != 'unavailable' and b['status'] != 'unavailable'
                     and not (a['status'] == b['status'] == 'raised' and a['error'] == b['error']))
@@ -1108,7 +1114,7 @@ class Observations:
             from . import signals
             if changes:
                 self.changes.append(signals.changed_line(point['qual'], target, point['file'], line, changes, len(rows),
-                                                         why=point['why'] if point['anchor'] is None else ''))
+                                                         why=point['why'] if point['anchor'] is None else '', decode=R._decoded))
             elif reasons:
                 self._unchecked_point(point, line, reasons)
             elif self.comparison_requested:

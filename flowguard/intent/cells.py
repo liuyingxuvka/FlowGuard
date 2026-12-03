@@ -684,6 +684,8 @@ def same(expected, got) -> bool:
         return isinstance(got, Raised) and expected.matches(got.error)
     if isinstance(got, Raised) or isinstance(got, Refused):
         return False
+    if type(expected) is tuple or type(got) is tuple:
+        return type(expected) is type(got) and len(expected) == len(got) and all(same(a, b) for a, b in zip(expected, got))
     if isinstance(expected, bool) or isinstance(got, bool):
         return type(expected) is type(got) and expected == got
     if isinstance(expected, (int, float, Decimal)) and isinstance(got, (int, float, Decimal)):

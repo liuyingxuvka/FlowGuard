@@ -12,7 +12,7 @@ import itertools
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PosixPath, PurePath, PurePosixPath, PureWindowsPath, WindowsPath
 import re
 import sys
 import threading
@@ -155,14 +155,9 @@ def unguarded():
         _LOCAL.guard = previous
 
 
-def _json(value, *, arguments=False, result=False):
-    """The one JSON text of exact JSON data; anything else is refused before it is encoded."""
-    if arguments:
-        for name, argument in value.items():
-            _checked(argument, frozenset(), f'argument {name}')
-    else:
-        _checked(value, frozenset(), 'result' if result else '')
-    return json.dumps(value, allow_nan=False, ensure_ascii=True, separators=(',', ':'))
+def _json(value, *, context=''):
+    """JSON text of an inert snapshot, with reserved keys escaped before adding type tags."""
+    return json.dumps(_checked(value, frozenset(), context=context), allow_nan=False, ensure_ascii=True, separators=(',', ':'))
 
 
 def _type_name(value):
@@ -170,32 +165,76 @@ def _type_name(value):
     return str.__str__(type.__dict__['__qualname__'].__get__(type(value)))
 
 
-def _checked(value, trail, where=''):
+def _checked(value, trail, *, context=''):
     kind = type(value)
-    if kind in (type(None), bool, int, float, str):
+    if kind is type(None) or kind is bool or kind is int or kind is float or kind is str:
         if kind is float and not _FINITE(value):
-            raise Refused(f'{where}: non-finite JSON number' if where else 'non-finite JSON number')
-    elif kind in (list, dict):
+            raise Refused(_located('non-finite JSON number', context))
+        return value
+    if kind is PurePosixPath or kind is PosixPath:
+        return {'__path__': ['posix', PurePath.as_posix(value)]}
+    if kind is PureWindowsPath or kind is WindowsPath:
+        return {'__path__': ['windows', PurePath.as_posix(value)]}
+    if kind is list or kind is dict or kind is tuple:
         if id(value) in trail:
-            raise Refused(f'{where}: cyclic JSON value' if where else 'cyclic JSON value')
+            raise Refused(_located('cyclic JSON value', context))
         trail = trail | {id(value)}
-        if kind is dict and any(type(key) is not str for key in value):
-            raise Refused(f'{where}: JSON object keys must be strings' if where else 'JSON object keys must be strings')
-        for item in value.values() if kind is dict else value:
-            _checked(item, trail, where)
-    else:
-        raise Refused(_json_refusal(value, where) if where else 'not JSON data')
+        if kind is dict:
+            if any(type(key) is not str for key in value):
+                raise Refused(_located('JSON object keys must be strings', context))
+            return {('_' + key if key.startswith('__') else key): _checked(
+                item, trail, context=f'argument {key}' if context == 'arguments' else context)
+                    for key, item in value.items()}
+        items = [_checked(item, trail, context=context) for item in value]
+        return {'__tuple__': items} if kind is tuple else items
+    bases = type.__dict__['__mro__'].__get__(kind)
+    if any(base is PurePath for base in bases):
+        message = f'a Path subclass ({_type_name(value)}) is not JSON data'
+        raise Refused(_located(message, context))
+    if context == 'result' and any('__dataclass_fields__' in type.__dict__['__dict__'].__get__(base) for base in bases):
+        raise Refused(f'its result is a dataclass ({_type_name(value)}), not JSON data')
+    if context and any(base is str for base in bases):
+        kind_name = _type_name(value)
+        if context == 'result':
+            raise Refused(f'returns {kind_name} (a str subclass); only exact JSON types are compared')
+        raise Refused(f'{context} is a str subclass ({kind_name}); only exact JSON types are compared')
+    raise Refused(f'{context}: {_type_name(value)} is not JSON data' if context else 'not JSON data')
 
 
-def _json_refusal(value, where):
-    kind = _type_name(value)
-    if any(base is str for base in type.__dict__['__mro__'].__get__(type(value))):
-        if where == 'result':
-            return f'returns {kind} (a str subclass); only exact JSON types are compared'
-        return f'{where} is a str subclass ({kind}); only exact JSON types are compared'
-    if where == 'result' and type(value) is tuple:
-        return 'its result is a tuple, not JSON data'
-    return f'{where}: {kind} is not JSON data'
+def _located(message, context):
+    return f'{context}: {message}' if context else message
+
+
+def _decoded(value):
+    """Restore only FlowGuard's tags to native inert values. Real dictionary keys are unescaped once."""
+    if type(value) is list:
+        return [_decoded(item) for item in value]
+    if type(value) is not dict:
+        return value
+    if value.keys() == {'__tuple__'}:
+        return tuple(_decoded(item) for item in value['__tuple__'])
+    if value.keys() == {'__path__'}:
+        flavour, spelling = value['__path__']
+        return (PureWindowsPath if flavour == 'windows' else PurePosixPath)(spelling)
+    return {(key[1:] if key.startswith('___') else key): _decoded(item) for key, item in value.items()}
+
+
+def _encoded_equal(left, right):
+    """Exact equality for typed snapshots, with pathlib's equality for paths of the same flavour."""
+    kind = type(left)
+    if kind is not type(right):
+        return False
+    if kind is dict:
+        if left.keys() != right.keys():
+            return False
+        if left.keys() == {'__path__'}:
+            return _decoded(left) == _decoded(right)
+        return all(_encoded_equal(item, right[key]) for key, item in left.items())
+    if kind is list:
+        return len(left) == len(right) and all(_encoded_equal(a, b) for a, b in zip(left, right))
+    if kind is float and left == right == 0:
+        return math.copysign(1, left) == math.copysign(1, right)
+    return left == right
 
 
 def _clock(*args, **kwargs):
@@ -222,7 +261,8 @@ _METHODS = frozenset(('real imag numerator denominator year month day hour minut
     'date weekday isoweekday isocalendar isoformat fromisoformat total_seconds '
     'lower upper strip lstrip rstrip split rsplit splitlines join replace startswith endswith find rfind '
     'count index isalpha isdigit isdecimal isalnum isspace capitalize title casefold zfill '
-    'keys values items get copy bit_length as_integer_ratio quantize normalize is_finite').split())
+    'keys values items get copy bit_length as_integer_ratio quantize normalize is_finite '
+    'as_posix name suffix stem parts parent').split())
 
 
 _MAIN = ast.dump(ast.parse('__name__ == "__main__"', mode='eval').body)
@@ -231,7 +271,7 @@ _MAIN = ast.dump(ast.parse('__name__ == "__main__"', mode='eval').body)
 def _immutable(value):
     """A value no code can change in place: what a project module may give another module's sealed def."""
     return type(value) in (type(None), bool, int, float, complex, str, bytes) or (
-        type(value) is tuple and all(_immutable(item) for item in value))
+        type(value) in (tuple, frozenset) and all(_immutable(item) for item in value))
 
 
 def _loads(tree):
@@ -283,7 +323,7 @@ def _loaded_imports(tree):
 
 @dataclass(frozen=True)
 class _Module:
-    """One project module source the sealed environment reads literal constants from (`Runtime.imports`)."""
+    """One project source for sealed constants and module-level helpers (`Runtime.imports`)."""
     runtime: object
     file: str
     name: str
@@ -307,11 +347,44 @@ class _Module:
             raise Refused('uses ' + member + ': ' + reason)
         return self.literals(member)[member]
 
-    def namespace(self, binding):
-        """The module as attribute chains read it: its literal constants, or none when loading it could change
-        them (`_withheld` then keeps why, for the attribute chain that reads one; sealed code reads no `_` name)."""
+    def function(self, member, chain, compiled):
+        """Compile an eligible helper in its own fresh globals without executing its module's top level."""
+        if member.startswith('__'):
+            return _MISSING
+        if self.runtime._text(self.file, self.old) is None:
+            raise Refused(f'uses {member}: {self.file} has no baseline version')
+        tree = self.runtime._tree(self.file, self.old)
+        if not any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == member for node in tree.body):
+            return _MISSING
+        key = self.file, member, self.old
+        if key in chain:
+            raise Refused(f'uses {member} ({self.file}): a cycle of imported functions')
+        if key not in compiled:
+            try:
+                text = self.runtime._text(self.file, self.old)
+                imports = self.runtime.imports(self.file, self.name, self.old)
+                compiled[key] = _closed(text, member, imports, chain=chain, compiled=compiled,
+                                        prepared=lambda: self.runtime._prepared_scope(self.file, self.name, text, self.old))
+            except Refused as error:
+                raise Refused(f'uses {member} ({self.file}): {error}') from None
+        return compiled[key]
+
+    def namespace(self, binding, *, fixed=False):
+        """A source namespace: it only supplies fixed constants and helpers compiled on first reference."""
+        if fixed or self.runtime._text(self.file, self.old) is None:
+            return _ModuleNamespace(self, fixed)
         reason, literals = self._loading(binding), self.literals(binding)
-        return types.SimpleNamespace(_withheld=(reason, frozenset(literals))) if reason else types.SimpleNamespace(**literals)
+        return (_ModuleNamespace(self, fixed, _withheld=(reason, frozenset(literals))) if reason
+                else _ModuleNamespace(self, fixed, **literals))
+
+
+class _ModuleNamespace(types.SimpleNamespace):
+    __slots__ = ('_source', '_fixed')
+
+    def __init__(self, source, fixed, **values):
+        super().__init__(**values)
+        self._source = source
+        self._fixed = fixed
 
 
 class _Import:
@@ -319,39 +392,64 @@ class _Import:
     (`member` None; `bound` when it binds X rather than an `as` name) or `from X import member`. `imports`
     finds a project module's source (`Runtime.imports`); nothing is imported or executed. A `fixed` binding is one
     the file's own top level reads or may change while it loads (`_scope`): only an immutable literal of it is read."""
-    __slots__ = ('imports', 'module', 'level', 'member', 'bound', 'fixed')
+    __slots__ = ('imports', 'module', 'level', 'member', 'bound', 'fixed', 'rebound')
 
     def __init__(self, imports, module, level, member=None, bound=False):
         self.imports, self.module, self.level, self.member, self.bound = imports, module, level, member, bound
         self.fixed = False
+        self.rebound = False
 
-    def value(self):
-        """The literal or module namespace the binding reads, or _MISSING when it is no project literal (or, `fixed`,
-        no immutable one); Refused when loading the module could change the value."""
-        found = self._found()
-        return _MISSING if self.fixed and found is not _MISSING and not _immutable(found) else found
+    def value(self, chain=None, compiled=None):
+        """Read a literal for folding, or a requested namespace or source-only helper during compilation."""
+        found = self._found(None if self.rebound else chain, compiled)
+        return _MISSING if self.fixed and chain is None and found is not _MISSING and not _immutable(found) else found
 
-    def _found(self):
+    def _found(self, chain, compiled):
+        def find(name, level):
+            found = self.imports(name, level)
+            missing = getattr(self.imports, 'missing', None)
+            return missing(name, level) if found is None and chain is not None and missing is not None else found
+
         if self.member is None:
-            found = self.imports(self.module, 0)
+            found = find(self.module, 0)
             if found is None:
                 return _MISSING
-            space, parts = found.namespace(self.module), self.module.split('.')
+            space, parts = found.namespace(self.module, fixed=self.fixed), self.module.split('.')
+            if self.rebound:
+                space._source = None
             for depth in range(len(parts) - 1, 0, -1) if self.bound else ():
-                parent = self.imports('.'.join(parts[:depth]), 0)
-                outer = parent.namespace(self.module) if parent is not None else types.SimpleNamespace()
+                parent = find('.'.join(parts[:depth]), 0)
+                outer = parent.namespace(self.module, fixed=self.fixed) if parent is not None else types.SimpleNamespace()
+                if self.rebound and parent is not None:
+                    outer._source = None
                 setattr(outer, parts[depth], space)
                 space = outer
             return space
         owner = self.imports(self.module, self.level)
-        if owner is not None and self.member in owner.literals(self.member):
-            return owner.value(self.member)
-        child = self.imports(self.module + '.' + self.member if self.module else self.member, self.level)
-        return child.namespace(self.member) if child is not None else _MISSING      # `from package import module`
+        if owner is not None:
+            if self.member in owner.literals(self.member):
+                return owner.value(self.member)
+            if chain is not None and (function := owner.function(self.member, chain, compiled)) is not _MISSING:
+                return function
+        child = find(self.module + '.' + self.member if self.module else self.member, self.level)
+        if child is not None:
+            space = child.namespace(self.member, fixed=self.fixed)      # `from package import module`
+            if self.rebound:
+                space._source = None
+            return space
+        missing_owner = find(self.module, self.level) if owner is None else None
+        if missing_owner is not None:
+            raise Refused(f'uses {self.member}: {missing_owner.file} has no baseline version')
+        return _MISSING
 
 
 _FOLDED = {ast.Add: '+', ast.Sub: '-', ast.Mult: '*', ast.Div: '/', ast.FloorDiv: '//', ast.Mod: '%', ast.Pow: '**',
            ast.UAdd: '+', ast.USub: '-'}
+
+
+def _immutable_form(node):
+    return isinstance(node, ast.Tuple) or (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id in ('tuple', 'frozenset') and len(node.args) <= 1 and not node.keywords)
 
 
 def _foldable(node, env):
@@ -359,7 +457,16 @@ def _foldable(node, env):
     can be changed through the new binding: an operation gives a new value, and a bare name is folded only when it
     names a number, a text or another fold (an alias of a list or a module could change it in place)."""
     if isinstance(node, ast.Name):
-        return type(env.get(node.id)) in (int, float, str, _Fold)
+        found = env.get(node.id, _MISSING)
+        return type(found) is _Fold or _immutable(found)
+    if _immutable_form(node):
+        if isinstance(node, ast.Tuple):
+            return all(_foldable(item, env) for item in node.elts)
+        constructor = env.get(node.func.id)
+        if constructor is not tuple and constructor is not frozenset:
+            return False
+        return not node.args or _foldable(node.args[0], env) or (isinstance(node.args[0], (ast.List, ast.Set))
+                and all(_foldable(item, env) for item in node.args[0].elts))
     return all(isinstance(part, (ast.Name, ast.Load, ast.Constant, ast.UnaryOp, ast.BinOp, *_FOLDED)) for part in ast.walk(node))
 
 
@@ -423,6 +530,12 @@ def _fold(node, lookup, leaf=None):
         if isinstance(node, ast.Constant):
             done.append(node.value)
             continue
+        if leaf is None and _immutable_form(node):
+            value, why = _fold_collection(node, lookup)
+            if why:
+                return None, why
+            done.append(value)
+            continue
         if isinstance(node, ast.Name) or not arithmetic:
             value, why = lookup(node.id) if isinstance(node, ast.Name) else \
                 leaf(node) if leaf is not None else (None, 'cannot fold ' + type(node).__name__)
@@ -443,6 +556,32 @@ def _fold(node, lookup, leaf=None):
     return done[0], ''
 
 
+def _fold_collection(node, lookup):
+    """One immutable collection assembled from literal values and already folded names."""
+    constructor, source = (tuple, node) if isinstance(node, ast.Tuple) else (lookup(node.func.id)[0],
+                                                                          next(iter(node.args), None))
+    if constructor is not tuple and constructor is not frozenset:
+        return None, f'{node.func.id} is not the builtin constructor'
+    if source is None:
+        return constructor(), ''
+    if isinstance(source, (ast.List, ast.Set, ast.Tuple)):
+        items = []
+        for item in source.elts:
+            value, why = _fold(item, lookup)
+            if why:
+                return None, why
+            items.append(value)
+    else:
+        items, why = _fold(source, lookup)
+        if why:
+            return None, why
+        if type(items) not in (str, bytes, tuple, frozenset):
+            return None, 'its input is not an immutable collection'
+    if not all(_immutable(item) for item in items):
+        return None, 'its items are not immutable'
+    return constructor(set(items) if isinstance(source, ast.Set) else items), ''
+
+
 def _receiver(function, arguments):
     """The parameter holding the receiver of a method call (self, or cls of a class method), or None: the
     function is that argument's class attribute as a plain or class method, found without running code."""
@@ -458,7 +597,7 @@ def _receiver(function, arguments):
 
 def _register(value, spaces):
     """Each module namespace a resolved import binding holds, as a namespace attribute chains may read."""
-    if type(value) is types.SimpleNamespace:
+    if type(value) in (types.SimpleNamespace, _ModuleNamespace):
         spaces[id(value)] = value
         for item in vars(value).values():
             _register(item, spaces)
@@ -575,8 +714,10 @@ def _scope(tree, imports=None, *, imported=False):
                'datetime': types.SimpleNamespace(date=_Date, datetime=_DateTime, timedelta=timedelta)}
     spaces = {id(space): space for space in modules.values()}
     env = _Globals(__builtins__=_BUILTINS, **_BUILTINS)
+    env.blocked_namespaces = {}
     functions, blocked, literals = {}, set(), set()
     code, ours = set(), set()       # the names of this module's defs and classes, and those whose value may hold one
+    bound_before = set()
 
     def effects(nodes, bound, hooks=(), reads=True):
         """(names to make unavailable, project bindings to fix) for running `nodes`, which bind `bound` in the
@@ -598,14 +739,14 @@ def _scope(tree, imports=None, *, imported=False):
             value = env.get(name, _MISSING)
             if value is _MISSING:
                 return running and (name in functions or name in blocked or name not in vars(builtins))
-            return type(value) is not _Import and not _settled(value)
+            return type(value) is not _Import and id(value) not in spaces and not _settled(value)
         names = {name for name in read_now if changeable(name, True)} | {name for name in read_later if changeable(name, False)}
         fixed = {name for name in read_now | read_later if type(env.get(name)) is _Import}
         if not reads:
             names, fixed = set(), set()
         if runs:
             names.update(name for name, value in env.items()
-                         if name != '__builtins__' and type(value) is not _Import and not _settled(value))
+                         if name != '__builtins__' and type(value) is not _Import and id(value) not in spaces and not _settled(value))
             fixed.update(name for name, value in env.items() if type(value) is _Import)
         ours.update(name for name in handed if name in blocked or type(env.get(name)) is _Import)
         if runs or (read_now | read_later) & mine:
@@ -629,11 +770,14 @@ def _scope(tree, imports=None, *, imported=False):
             for name in fixed - names:
                 env[name].fixed = True
             functions[n.name] = n
+            if id(env.get(n.name)) in spaces:
+                env.blocked_namespaces[n.name] = n.lineno
             env.pop(n.name, None)
             blocked.discard(n.name)
             literals.discard(n.name)
             code.add(n.name)
             ours.discard(n.name)
+            bound_before.add(n.name)
             continue
         if isinstance(n, ast.Import):
             for a in n.names:
@@ -643,6 +787,8 @@ def _scope(tree, imports=None, *, imported=False):
                     values[name] = modules[a.name]
                 elif imports is not None:    # `import X.Y as Z` binds the module X.Y; `import X.Y` binds X
                     values[name] = _Import(imports, a.name, 0, bound=not a.asname)
+                    values[name].rebound = name in bound_before
+                bound_before.add(name)
         elif isinstance(n, ast.ImportFrom):
             for a in n.names:
                 if a.name == '*':
@@ -655,8 +801,10 @@ def _scope(tree, imports=None, *, imported=False):
                 if not n.level and n.module in modules:
                     if not a.name.startswith('_') and hasattr(modules[n.module], a.name):
                         values[name] = getattr(modules[n.module], a.name)
-                elif imports is not None and not a.name.startswith('_'):
+                elif imports is not None and not a.name.startswith('__'):
                     values[name] = _Import(imports, n.module or '', n.level, a.name)
+                    values[name].rebound = name in bound_before
+                bound_before.add(name)
         elif isinstance(n, (ast.Assign, ast.AnnAssign)):
             if n.value is None:
                 continue
@@ -675,13 +823,17 @@ def _scope(tree, imports=None, *, imported=False):
             # A literal or a fold reads nothing that could change; it, or a target's subscript or attribute, may
             # still run this module's code (`BOX + 1`).
             bound = {p.id for target in targets for p in ast.walk(target) if isinstance(p, ast.Name) and isinstance(p.ctx, ast.Store)}
+            bound_before.update(bound)
             read, fixed = effects([n], bound - set(values), reads=value is _MISSING)
             names |= read
         else:
             names = _binds(n)
+            bound_before.update(names)
             read, fixed = effects([n], names)
             names = names | read
         for name in names:
+            if id(env.get(name)) in spaces:
+                env.blocked_namespaces[name] = n.lineno
             functions.pop(name, None)
             env.pop(name, None)
             blocked.add(name)
@@ -689,6 +841,9 @@ def _scope(tree, imports=None, *, imported=False):
         for name in fixed - names:
             env[name].fixed = True
         env.update(values)
+        for name, value in values.items():
+            if id(value) in spaces:
+                env.blocked_namespaces.pop(name, None)
         blocked.difference_update(values)
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             code.difference_update(names)
@@ -705,7 +860,11 @@ def _scope(tree, imports=None, *, imported=False):
     return env, functions, blocked, spaces, literals
 
 
-def _closed(source, qual, imports=None, *, prepared=None):
+def _closed(source, qual, imports=None, *, chain=frozenset(), prepared=None, compiled=None):
+    compiled = {} if compiled is None else compiled
+    origin = getattr(imports, 'origin', None)
+    if origin:
+        chain = chain | {(origin[0], qual, origin[1])}
     if prepared is None:
         env, functions, blocked, spaces, _ = _scope(ast.parse(source), imports)
     else:
@@ -716,6 +875,7 @@ def _closed(source, qual, imports=None, *, prepared=None):
         mutable = (dict, list, set, tuple, types.SimpleNamespace)
         env = _Globals((name, copy.deepcopy(value, memo) if type(value) in mutable else value)
                        for name, value in template.items())
+        env.blocked_namespaces = template.blocked_namespaces
         blocked = set(blocked)
         spaces = {id(space): space for prior in namespaces.values() for space in (memo.get(id(prior), prior),)}
     if qual in blocked:
@@ -746,7 +906,7 @@ def _closed(source, qual, imports=None, *, prepared=None):
         local.update(p.id for p in ast.walk(n) if isinstance(p, ast.Name) and isinstance(p.ctx, ast.Store))
         for part in ast.walk(n):        # an import or a fold is read only when the function or a helper reads its name
             if isinstance(part, ast.Name) and part.id not in local and type(env.get(part.id)) is _Import:
-                value = env[part.id].value()
+                value = env[part.id].value(chain, compiled)
                 if value is _MISSING:
                     del env[part.id]
                     blocked.add(part.id)
@@ -775,12 +935,24 @@ def _closed(source, qual, imports=None, *, prepared=None):
                     and part.id not in local and part.id not in functions and part.id not in env):
                 raise Refused('uses ' + part.id)
             if isinstance(part, ast.Attribute):
+                if part.attr.startswith('_') or isinstance(part.ctx, (ast.Store, ast.Del)):
+                    raise Refused('uses attribute ' + part.attr)
+                if isinstance(part.value, ast.Name) and part.value.id not in local \
+                        and (line := env.blocked_namespaces.get(part.value.id)) is not None:
+                    where = f'{origin[0]}:{line}' if origin else f'line {line}'
+                    raise Refused(f'uses {part.value.id}, which top-level code at {where} may change')
                 namespace = space(part.value)
                 module = namespace is not None
+                if type(namespace) is _ModuleNamespace and not hasattr(namespace, part.attr):
+                    function = (_MISSING if namespace._source is None else namespace._source.function(part.attr, chain, compiled))
+                    if function is not _MISSING:
+                        setattr(namespace, part.attr, function)
+                    elif namespace._fixed:
+                        raise Refused('uses attribute ' + part.attr)
                 if module and not hasattr(namespace, part.attr):
                     reason, names = vars(namespace).get('_withheld', ('', ()))
                     raise Refused('uses ' + part.attr + ': ' + reason if part.attr in names else 'uses unavailable attribute ' + part.attr)
-                if part.attr.startswith('_') or isinstance(part.ctx, (ast.Store, ast.Del)) or part.attr not in _METHODS and not module:
+                if part.attr not in _METHODS and not module:
                     raise Refused('uses attribute ' + part.attr)
         todo.extend(p.id for p in ast.walk(n) if isinstance(p, ast.Name) and isinstance(p.ctx, ast.Load)
                     and p.id in functions and p.id not in local)
@@ -814,12 +986,12 @@ def sealed(source, qual, args, kwargs, imports=None, *, prepared=None):
             fn = _closed(source, qual, imports)
         else:
             fn = _closed(source, qual, imports, prepared=prepared)
-        values = json.loads(_json({'args': list(args), 'kwargs': kwargs}))
+        values = _decoded(_checked({'args': list(args), 'kwargs': kwargs}, frozenset()))
         value = _value(fn, types.SimpleNamespace(args=values['args'], kwargs=values['kwargs']))
         if isinstance(value, cells.Raised):
             error = value.error
             return dict(status='raised', error=dict(type=type(error).__name__, message=str(error)))
-        return dict(status='ok', value=json.loads(_json(value)))
+        return dict(status='ok', value=_checked(value, frozenset(), context='result'))
     except Refused as error:
         return dict(status='unavailable', reason=str(error))
     except (ValueError, SyntaxError, TypeError, RecursionError) as error:
@@ -1432,7 +1604,7 @@ class Patch:
             if result['status'] == 'raised':
                 error = result['error']
                 raise getattr(builtins, error['type'], ValueError)(error['message'])
-            return result['value']
+            return _decoded(result['value'])
         return call
 
 
@@ -1488,7 +1660,7 @@ class Runtime:
         if not own or parts[len(parts) - len(own):] != own:
             return lambda name, level: None          # the name does not follow the path: no import root
         prefix = parts[:len(parts) - len(own)]
-        def find(name, level):
+        def find(name, level, *, missing=False):
             if level:
                 base = own if package else own[:-1]
                 if level - 1 > len(base):
@@ -1498,9 +1670,13 @@ class Runtime:
                 return None
             for candidate in (Path(*prefix, *name.split('.'), '__init__.py'), Path(*prefix, *name.split('.')).with_suffix('.py')):
                 relative = candidate.as_posix()
-                if self._project_file(str(self.root / relative)) and self._text(relative, old) is not None:
+                version = False if missing else old
+                if self._project_file(str(self.root / relative)) and self._text(relative, version) is not None:
                     return _Module(self, relative, name, old)
             return None
+        find.origin = file, old
+        if old:
+            find.missing = lambda name, level: find(name, level, missing=True)
         return find
 
     def _text(self, file, old):
@@ -1598,12 +1774,12 @@ class Runtime:
         # cache hit, so differing source with a colliding hash cannot be reused.
         key = file, module, historical, source
         if key not in self._scopes:
-            self._scopes[key] = _scope(self._parsed(source), self.imports(file, module, historical))
+            self._scopes[key] = _scope(self._parsed(source, file), self.imports(file, module, historical))
         return self._scopes[key]
 
     def evaluate_sealed(self, file, module, source, qual, args, kwargs, *, historical=False):
         """Evaluate the function in a fresh copy of the cached source scope."""
-        return sealed(source, qual, args, kwargs,
+        return sealed(source, qual, args, kwargs, self.imports(file, module, historical),
                       prepared=lambda: self._prepared_scope(file, module, source, historical))
 
     def safety(self, function, arguments=None, seen=None, *, historical=False, node=None, reads=None):
@@ -1636,7 +1812,7 @@ class Runtime:
         if answer['status'] == 'raised':
             error = answer['error']
             return cells.Raised(getattr(builtins, error['type'], ValueError)(error['message'])), ''
-        return answer['value'], ''
+        return _decoded(answer['value']), ''
 
     def field_values(self, original, bound, fields, line, reading):
         """Explicit fields use the same closed engine; opaque context stays unavailable."""
@@ -1650,7 +1826,7 @@ class Runtime:
                 if answer['status'] != 'ok':
                     reading.field_reasons.append('field ' + name + ': ' + answer.get('reason', str(answer.get('error'))))
                     return
-                values[name] = answer['value']
+                values[name] = _decoded(answer['value'])
             reading.fields = values
         except (OSError, ValueError, TypeError) as error:
             reading.field_reasons.append(str(error))
@@ -1671,7 +1847,7 @@ class Runtime:
         receiver = _receiver(function, bound.arguments)
         try:    # the call's arguments decide args and kwargs; a method call is looked up without its receiver
             key, reason = _json({k: v for k, v in bound.arguments.items() if k != receiver},
-                                arguments=not retain_actual), ''
+                                context='' if retain_actual else 'arguments'), ''
         except (Refused, ValueError, TypeError, RecursionError) as error:
             key, reason = None, str(error)
         seen = self._seen.setdefault(function, {}) if not private else None
@@ -1724,7 +1900,7 @@ class Runtime:
     def _record(self, reading, recorded, value=None, *, raised=False, retain_actual=True):
         if not raised:
             try:
-                reading.json_result = json.loads(_json(value, result=not retain_actual))
+                reading.json_result = _checked(value, frozenset(), context='' if retain_actual else 'result')
             except (Refused, ValueError, TypeError, RecursionError) as error:
                 reading.sample = None
                 reading.reasons.append(str(error))

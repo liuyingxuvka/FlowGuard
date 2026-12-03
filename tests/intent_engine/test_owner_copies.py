@@ -285,12 +285,13 @@ def test_fixed_6_copies_with_different_return_forms_are_compared_through_their_p
     policy.write_text(policy.read_text(encoding='utf-8').replace('overdue_days <= 3', 'overdue_days <= 5'), encoding='utf-8')
     result = _pytest(tmp_path)
     text = _text(result)
-    # Both ordinary calls still run and retain their original projections. Their tuple/dataclass
-    # results are not JSON, so the closed comparison must stay explicitly unverified.
+    # Native pytest still passes. The tuple projection is available, while the dataclass leaves the agreement unverified.
     assert result.returncode == 0 and '1 passed' in result.stdout, text
     line, = _cli_fixture.block(result)[1:]
-    assert 'eligible (policy.py:11)' in line and 'preview (policy.py:16)' in line
-    assert 'its result is a tuple, not JSON data' in line and 'Answer is not JSON data' in line
+    assert line == ('not compared: 2 items: preview (policy.py:16) and ELIGIBLE (its result is a dataclass, '
+                    'or policy.py:16 preview uses unavailable binding Answer) -> not a failure'), text
+    last = _cli_fixture.last(tmp_path)
+    assert 'its result is a dataclass (Answer), not JSON data' in last, last
 
 
 # ---- T5 (R99): copies no test reached say nothing unless this change edits or marks one -------------------
