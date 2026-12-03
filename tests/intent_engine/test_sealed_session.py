@@ -445,7 +445,8 @@ def test_a_changed_function_or_a_name_with_two_copies_this_change_edits_is_due_a
                                              'def double(db, days: int) -> bool:\n    return days < 4'))
     result = _run(tmp_path)
     assert result.returncode == 0, _text(result)
-    assert 'TWIN: no comparable JSON result' in _reasons(_report(tmp_path)), _report(tmp_path)    # a copy this change edits
+    assert any(reason.startswith('TWIN (policy.py:') and 'argument db:' in reason
+               for reason in _reasons(_report(tmp_path))), _report(tmp_path)    # a copy this change edits
 
 
 @pytest.mark.parametrize('helper, call', [

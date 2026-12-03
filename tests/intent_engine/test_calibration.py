@@ -113,14 +113,16 @@ def test_ambiguous_calls_and_missing_target_stay_grey(tmp_path):
     anchor = project(tmp_path, '''# flowguard: same limit(x: count) -> allowed: bool calibrated_by=test_policy.py::test_native
 def limit(x: int) -> bool:
     return x <= 3
-''', 'from policy import limit\ndef test_native():\n    assert limit(1)\n    assert limit(2)\n')
+''', 'from policy import limit\ndef test_native():\n    for _ in range(4):\n        assert limit(2)\n')
     bind_anchor(tmp_path, anchor)
     result = calibration.execute(tmp_path, anchor, {'x': 5})
-    assert result.status == 'grey' and 'exactly once' in ' '.join(result.reasons)
-    (tmp_path / 'test_policy.py').write_text('def test_native(): assert True\n')
+    assert result.status == 'grey'
+    assert 'test_policy.py::test_native reached policy.py:limit 4 times' in ' '.join(result.reasons)
+    (tmp_path / 'test_policy.py').write_text('from policy import limit\ndef test_native(): assert True\n')
     bind_anchor(tmp_path, anchor)
     result = calibration.execute(tmp_path, anchor, {'x': 5})
     assert result.status == 'grey' and result.value is None
+    assert 'reached policy.py:limit 0 times (it ran and passed)' in ' '.join(result.reasons)
 
 
 def test_unstable_external_state_cannot_calibrate(tmp_path):

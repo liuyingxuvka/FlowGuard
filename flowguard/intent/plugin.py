@@ -771,6 +771,8 @@ class Observations:
         self.hooked_methods = set()
         self.structure = None
         self.old_copies = set()     # the same names whose copies this change leaves as they were (`_compare`)
+        self.fresh_copies = set()
+        self.checked_copies = set()
         self.old_parameters = None  # the same names whose copies took their different parameters at the task start
                                     # (`_parameters_then`)
         self.event_record = self.capture = None
@@ -998,7 +1000,8 @@ class Observations:
                 if receiver is not None:
                     self.hooked_methods.add(point['target'])
             except (ValueError, TypeError, sites.NotMutable) as error:
-                self.grey.append(point['name'] + ': ' + str(error))
+                line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
+                self._unchecked_point(point, line, [str(error)])
                 self.unhooked.add(point['target'])      # its not compared line says why (`_compare` adds none)
 
     def _recorded(self, point, reading):
@@ -1080,6 +1083,10 @@ class Observations:
                 if source(point, True) is not None and point['file'] not in self.unparsed else None
             signature = _signature(source(point), point['qual']) if past is not None else None
             for sample in calls:
+                if past is None and source(point, True) is not None and point['file'] not in self.unparsed \
+                        and '.' not in point['qual']:
+                    reasons.append('new since the task start')
+                    continue
                 call, why = baseline_call(sample, signature, past, point['qual'].rpartition('.')[2]) \
                     if past is not None and signature is not None \
                     else (sample, '')
@@ -1102,8 +1109,7 @@ class Observations:
                 self.changes.append(signals.changed_line(point['qual'], target, point['file'], line, changes, len(rows),
                                                          why=point['why'] if point['anchor'] is None else ''))
             elif reasons:
-                self._unchecked(f'{point["name"]} ({point["file"]}:{line})', reasons, function=target,
-                                places=(f'{point["file"]}:{line}',))
+                self._unchecked_point(point, line, reasons)
             elif self.comparison_requested:
                 self.compared.append(f'{point["name"]} ({point["file"]}:{line}): {len(rows)} inputs compared, none differs')
         groups = {}
@@ -1128,7 +1134,9 @@ class Observations:
             # them they say nothing, and when a test's call of one gave no JSON input neither does that (`report`);
             # check --all compares every group itself
             fresh = any(map(self._touched_copy, points))
-            if not fresh:
+            if fresh:
+                self.fresh_copies.add(name)
+            else:
                 self.old_copies.add(name)
                 if not any(point['target'] in reached for point in points):
                     continue
@@ -1136,6 +1144,8 @@ class Observations:
             found = compare_copies(name, points, recorded, source, run, self._place,
                                    no_inputs='no recorded JSON inputs' if fresh else '', said=name in apart,
                                    took=name in self._parameters_then())
+            if fresh or found.ran:
+                self.checked_copies.add(name)
             self.grey.extend(found.grey)
             if found.issue is not None:
                 self.copies.append(found.issue)
@@ -1328,9 +1338,11 @@ class Observations:
             # more same-name copies this change edits or marks (`_compare`). A lone unchanged `same` function has nothing
             # to compare it with.
             copies = Counter(point['name'] for point in self.points.values() if point['anchor'] and point['kind'] == 'sensor')
-            self.grey.extend(point['name'] + ': no comparable JSON result' for index, point, _, _, _ in self.records
-                             if self.runtime.readings[index].sample is None
-                             and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies))
+            for index, point, _, _, _ in self.records:
+                reading = self.runtime.readings[index]
+                if reading.sample is None and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies):
+                    line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
+                    self._unchecked_point(point, line, reading.reasons or ['no comparable JSON result'])
             for item, result in self.state.results.items():
                 if result.get('verdict') == 'grey':
                     self._unchecked(item.partition('::')[2], [str(reason) for reason in result.get('grey', ())] or ['unverified'])
@@ -1408,7 +1420,11 @@ class Observations:
         for place in self.state.marked:
             self._found('input', f'marker:{place}', f'marker {place}', *signals.split_step(removed('pytest.mark.rule')),
                         places=(place,), files=(place.rpartition(':')[0],))
-        items = [dict(name='uncovered', status='grey', complete=False, changes=[], changed=0, total=0, reasons=[reason]) for reason in dict.fromkeys([*self.grey, *syntax])] + items
+        ignored_reasons = [[reason] for reason in dict.fromkeys([*self.grey, *syntax])]
+        ignored_reasons.extend([f'{subject}: {reason}' for reason in entry['reasons']]
+                               for (subject, function), entry in self.unchecked.items() if function)
+        items = [dict(name='uncovered', status='grey', complete=False, changes=[], changed=0, total=0, reasons=reasons)
+                 for reasons in ignored_reasons] + items
         fallbacks = self.state.ledger()
         if self.state.ledger_judged and not fallbacks.grey:
             self.ran.add('ledger')          # every entry and handler compared with the map
@@ -1441,11 +1457,19 @@ class Observations:
                         places=(named,) if not cache_path and named in self.repository else (), detail=detail)
         for reason in dict.fromkeys(self.grey):
             subject, why = signals._grey(signals.ascii_text(reason))
+            if why == 'async/generator anchor is not observed by this synchronous scope':
+                matches = [(key, entry) for key, entry in self.unchecked.items()
+                           if key[1].rpartition(':')[2] == subject]
+                if len(matches) == 1:
+                    (label, function), entry = matches[0]
+                    self._unchecked(label, [why], function=function, places=entry['places'])
+                    continue
             self._unchecked(subject or why, [why])
         report = dict(baseline=self.missing or self.runtime.baseline, baseline_kind=self.baseline_kind,
                       baseline_ahead=self.baseline_ahead,
                       source_changed=self.changed or bool(self.mapped),
                       comparison_requested=self.comparison_requested and not self.state.no_test, items=items,
+                      checked_copies=sorted(self.checked_copies),
                       seconds=self.state.tool_seconds + getattr(self.runtime, 'seconds', 0) + time.perf_counter() - timing)
         delivery = self.delivery()
         self.lines, self.ignored = signals.collect([delivery], found)
@@ -1498,8 +1522,13 @@ class Observations:
         issues += self.copies + self.issues
         touched = {target for target, point in self.points.items() if point.get('changed')}
         touched |= {part[0] for issue in self.copies if issue.files & self.touched for part in issue.parts}
-        unchecked = [signals.not_compared(subject, entry['reasons'], function=function, places=entry['places'])
-                     for (subject, function), entry in self.unchecked.items()]
+        unchecked = []
+        for (subject, function), entry in self.unchecked.items():
+            point = self.points.get(function)
+            reasons = entry['reasons']
+            if point and not point['changed'] and point['name'] not in self.fresh_copies:
+                reasons = [*reasons, signals.UNTOUCHED_COMPARISON]
+            unchecked.append(signals.not_compared(subject, reasons, function=function, places=entry['places']))
         return signals.delivery(issues, [*self.changes, *unchecked], touched_functions=touched, touched_files=self.touched,
                                 ran=self.ran)
 
@@ -1552,6 +1581,10 @@ class Observations:
         """Add why `subject` (a function when `function`, its id) was not compared."""
         entry = self.unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[]))
         entry['reasons'].extend(reason for reason in reasons if reason not in entry['reasons'])
+
+    def _unchecked_point(self, point, line, reasons):
+        place = f'{point["file"]}:{line}'
+        self._unchecked(f'{point["name"]} ({place})', reasons, function=point['target'], places=(place,))
 
     def _site(self, target):
         """A function's place as the 4.3 lines spell one: `path:qualified name`."""

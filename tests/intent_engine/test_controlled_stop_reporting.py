@@ -53,10 +53,13 @@ def test_native_refusal_is_not_a_harness_failure(tmp_path):
 
 def test_swallowing_baseexception_cannot_supply_an_absent_anchor_reading(tmp_path):
     anchor = native_project(tmp_path, body='try:\n    raise ValueError("swallowed harness failure")\nexcept BaseException:\n    pass')
-    bind_anchor(tmp_path, anchor)
+    _, item = bind_anchor(tmp_path, anchor)
     actual = calibration.execute(tmp_path, anchor, {'x': 5})
     assert actual.status == 'grey' and actual.value is None
-    assert 'actual anchor exactly once' in ' '.join(actual.reasons)
+    assert actual.reasons == (
+        f'{item.nodeid} reached policy_stop_reporting.py:limit 0 times (it ran and passed); '
+        'a calibrated_by test is read only when it reaches its anchor once',
+    )
 
 
 @pytest.mark.parametrize('phase', ['setup','teardown'])

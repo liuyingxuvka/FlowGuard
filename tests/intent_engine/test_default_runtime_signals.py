@@ -83,7 +83,7 @@ def test_fixed_1_a_database_call_is_not_compared_and_never_claims_a_complete_gre
     text = _text(result)
     assert result.returncode == 0 and '1 passed' in result.stdout, text
     # The connection argument is not JSON: the call is not compared, and says why (4.5, 6.4).
-    assert 'not compared: AVAILABLE (no comparable JSON result) -> not a failure' in text.splitlines(), text
+    assert 'not compared: can_hire (policy.py:3) (argument db: Connection is not JSON data) -> not a failure' in text.splitlines(), text
     assert not re.search(r'changed:.*AVAILABLE|AVAILABLE.*classes', text), text
     assert not [item for item in _observations(tmp_path)['items'] if item.get('name') == 'AVAILABLE'], text
     policy.write_text(original)
@@ -131,7 +131,7 @@ def test_fixed_2_database_writes_stay_grey_without_replaying_the_effect(tmp_path
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0, text
-    assert 'not compared: COUNTED (no comparable JSON result) -> not a failure' in text.splitlines(), text
+    assert 'not compared: hire_count (policy.py:3) (argument db: Connection is not JSON data) -> not a failure' in text.splitlines(), text
 
 
 def test_fixed_3_old_function_uses_old_module_constant_on_the_recorded_call(tmp_path):
@@ -577,7 +577,7 @@ def test_fixed_9_reused_connection_calls_run_once_each_and_are_not_compared(tmp_
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0 and '1 passed' in result.stdout, text   # the project's own row count holds
-    assert 'not compared: STANDING (no comparable JSON result) -> not a failure' in text.splitlines(), text
+    assert 'not compared: standing (policy.py:4) (argument db: Connection is not JSON data) -> not a failure' in text.splitlines(), text
     assert not re.search(r'changed:.*STANDING|STANDING[^\n]*classes', text), text
     report = _observations(tmp_path)
     assert not [item for item in report['items'] if item.get('name') == 'STANDING'], report

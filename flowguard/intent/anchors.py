@@ -7,6 +7,7 @@ Unproved initialization/calls stay grey and require a calibrated project test.
 from __future__ import annotations
 
 import ast
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
@@ -1777,10 +1778,9 @@ def _import_reasons(cfg, anchor, tree, function):
     """Verify initialization before importing an otherwise unobserved function."""
     from .imports import _find
     from ..structure.paths import project_code
-    reasons, checked = [], set()
-    def unknown(message):
-        if message not in reasons:
-            reasons.append(message)
+    reasons, checked, pending = {}, set(), deque()
+    def unknown(message, depth=0):
+        reasons[message] = min(depth, reasons.get(message, depth))
     if anchor.receiver:
         unknown('instance/class receiver needs a calibrated project test')
     if isinstance(function, ast.AsyncFunctionDef) or function.args.vararg or function.args.kwarg:
@@ -1793,23 +1793,25 @@ def _import_reasons(cfg, anchor, tree, function):
     bindings |= {a.asname or a.name for s in tree.body if isinstance(s, ast.ImportFrom) for a in s.names}
     imports = {}
 
-    def annotation_safe(node):
+    def annotation_safe(node, type_names):
         if node is None or isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, str)):
             return True
         if isinstance(node, ast.Name):
-            return node.id in _TYPES or node.id in imports or node.id in definitions
+            return node.id in _TYPES or node.id in type_names or node.id in definitions
         if isinstance(node, ast.Subscript):
-            return isinstance(node.value, ast.Name) and imports.get(node.value.id) in ('Literal', 'Optional', 'Annotated') and \
-                (annotation_safe(node.slice) or isinstance(node.slice, ast.Tuple) and all(annotation_safe(x) for x in node.slice.elts))
+            return isinstance(node.value, ast.Name) and type_names.get(node.value.id) in ('Literal', 'Optional', 'Annotated') and \
+                (annotation_safe(node.slice, type_names) or isinstance(node.slice, ast.Tuple)
+                 and all(annotation_safe(x, type_names) for x in node.slice.elts))
         if isinstance(node, ast.Constant):
             return type(node.value) in (bool, int, float)
-        return isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr) and annotation_safe(node.left) and annotation_safe(node.right)
+        return isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr) and \
+            annotation_safe(node.left, type_names) and annotation_safe(node.right, type_names)
 
-    def definition_safe(node, postponed):
+    def definition_safe(node, postponed, type_names):
         if isinstance(node, ast.ClassDef):
             if node.decorator_list or node.keywords or any(not isinstance(b, ast.Name) or b.id != 'object' for b in node.bases):
                 unknown(f'module class initialization is not proved pure: {node.name}')
-            statements(node.body, postponed)
+            statements(node.body, postponed, type_names)
             return
         if node.decorator_list:
             unknown(f'function decorators are not proved pure: {node.name}')
@@ -1818,10 +1820,11 @@ def _import_reasons(cfg, anchor, tree, function):
                 ast.literal_eval(value)
             except (ValueError, SyntaxError):
                 unknown(f'function default initialization is not a literal: {node.name}')
-        if not postponed and not all(annotation_safe(x) for x in [node.returns, *[a.annotation for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)]]):
+        if not postponed and not all(annotation_safe(x, type_names)
+                                     for x in [node.returns, *[a.annotation for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)]]):
             unknown(f'function annotation initialization is not proved pure: {node.name}')
 
-    def imported(module, names, here):
+    def imported(module, names, origin=None, depth=0):
         if module in _PURE_MODULES and not project_code(getattr(sys.modules.get(module), '__file__', None) or 'built-in', cfg.root):
             return
         for count in range(1, len(module.split('.')) + 1):
@@ -1836,29 +1839,30 @@ def _import_reasons(cfg, anchor, tree, function):
             if not str(spec.origin).endswith('.py') or not project_code(spec.origin, cfg.root):
                 unknown(f'module initialization of {name} is not proved pure')
                 continue
-            module_safe(Path(spec.origin), name)
+            pending.append((Path(spec.origin), name, origin, depth))
         # A from import may initialize a child submodule, not only its package.
-        for member in names:
+        for member in sorted(names):
             child = _find(module + '.' + member)
             if child and child.origin:
                 if str(child.origin).endswith('.py') and project_code(child.origin, cfg.root):
-                    module_safe(Path(child.origin), module + '.' + member)
+                    pending.append((Path(child.origin), module + '.' + member, origin, depth))
                 else:
                     unknown(f'imported child initialization is not proved pure: {module}.{member}')
 
-    def statements(body, postponed=False, module=''):
+    def statements(body, postponed, type_names, module='', path='', origin=None, depth=0):
         for statement in body:
             if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                definition_safe(statement, postponed)
+                definition_safe(statement, postponed, type_names)
             elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str) or isinstance(statement, ast.Pass):
                 continue
             elif isinstance(statement, ast.ImportFrom) and statement.module == '__future__':
                 if any(a.name != 'annotations' for a in statement.names):
                     unknown('unknown future initialization')
             elif isinstance(statement, (ast.Import, ast.ImportFrom)):
+                imported_at = f'{path}:{statement.lineno}' if path else None
                 if isinstance(statement, ast.Import):
                     for alias in statement.names:
-                        imported(alias.name, set(), module)
+                        imported(alias.name, set(), imported_at, depth + 1)
                 else:
                     name = statement.module or ''
                     if statement.level:
@@ -1871,36 +1875,47 @@ def _import_reasons(cfg, anchor, tree, function):
                     names = {a.name for a in statement.names}
                     if '*' in names:
                         unknown('star import initialization is not proved pure')
-                    imported(name, names, module)
+                    imported(name, names, imported_at, depth + 1)
                     if name in _TYPE_IMPORTS and module == anchor.module:
-                        imports.update({a.asname or a.name: a.name for a in statement.names if a.name in _TYPE_IMPORTS[name]})
+                        type_names.update({a.asname or a.name: a.name for a in statement.names if a.name in _TYPE_IMPORTS[name]})
             elif isinstance(statement, (ast.Assign, ast.AnnAssign)):
                 targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
                 if not all(isinstance(t, ast.Name) for t in targets):
-                    unknown('module initialization writes an attribute or item')
+                    if origin is not None:
+                        unknown(f'{origin} imports {module}, whose initialization writes an attribute or item '
+                                f'at {path}:{statement.lineno}', depth)
+                    else:
+                        unknown('module initialization writes an attribute or item')
                 if statement.value is not None:
                     try:
                         ast.literal_eval(statement.value)
                     except (ValueError, SyntaxError):
                         unknown('module initialization computes a nonliteral value')
-                if isinstance(statement, ast.AnnAssign) and not postponed and not annotation_safe(statement.annotation):
+                if isinstance(statement, ast.AnnAssign) and not postponed and not annotation_safe(statement.annotation, type_names):
                     unknown('module field annotation initialization is not proved pure')
             elif isinstance(statement, ast.If) and ast.dump(statement.test) == ast.dump(ast.parse('__name__ == "__main__"', mode='eval').body):
-                statements(statement.orelse, postponed, module)
+                statements(statement.orelse, postponed, type_names, module, path, origin, depth)
             else:
                 unknown(f'module initialization contains {type(statement).__name__}')
 
-    def module_safe(path, module):
+    def module_safe(path, module, origin, depth):
         path = path.resolve()
         if path in checked:
             return
         checked.add(path)
         module_tree = tree if path == (cfg.root / anchor.file).resolve() else ast.parse(read_source(path), str(path))
         postponed = any(isinstance(s, ast.ImportFrom) and s.module == '__future__' and any(a.name == 'annotations' for a in s.names) for s in module_tree.body)
-        statements(module_tree.body, postponed, module)
+        type_names = imports if module == anchor.module else {}
+        statements(module_tree.body, postponed, type_names, module, cfg.rel(path), origin, depth)
 
     # Importing a package child executes each parent initializer as well.
-    imported(anchor.module, set(), anchor.module)
+    imported(anchor.module, set())
+    # Visit the nearest import first, including a direct import discovered after an indirect one.
+    while pending:
+        module_safe(*pending.popleft())
     if (bindings & set(_TYPES)) - set(imports):
         unknown('simple type name is shadowed by a project binding')
-    return reasons
+    if reasons:
+        unknown('a calibrated_by=TEST binding reads the call from that test\'s own run, without this proof',
+                depth=max(reasons.values()) + 1)
+    return sorted(reasons, key=reasons.__getitem__)

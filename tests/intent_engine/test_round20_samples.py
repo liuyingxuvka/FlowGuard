@@ -114,9 +114,9 @@ def test_sample_1_a_database_decision_is_not_compared_and_names_itself(shop):
     head = _git(shop, 'rev-parse', 'HEAD').strip()
     assert title.startswith(f'FlowGuard {VERSION} (since {head[:7]}): 0 red, 2 not compared; '), title
     # The connection argument is not JSON: no change is claimed for it either way (4.5, 6.4).
-    assert block == ['not compared: 2 items: _tmp_x.py and AVAILABLE (cannot be parsed: SyntaxError: invalid syntax line 3, '
-                     'or no comparable JSON result) -> not a failure'], block
-    assert '    no comparable JSON result' in last(shop).splitlines()
+    assert block == ['not compared: 2 items: can_hire (store.py:12) and _tmp_x.py (argument db: Connection is not JSON data, '
+                     'or cannot be parsed: SyntaxError: invalid syntax line 3) -> not a failure'], block
+    assert '    argument db: Connection is not JSON data' in last(shop).splitlines()
     assert not any(line.startswith('changed: can_hire') for line in block), block
 
 
@@ -131,14 +131,14 @@ def test_sample_2_a_database_write_is_not_compared_and_the_table_has_one_row(sho
         if label == 'plugin':
             # the STANDING copies, which no test of tests/test_store.py reaches and this change leaves as they were, are
             # an old matter and say nothing (R99)
-            assert _block(result)[1] == ['not compared: 2 items: _tmp_x.py and HIRES (cannot be parsed: SyntaxError: '
-                                         'invalid syntax line 3, or no comparable JSON result) -> not a failure'], text
-            assert any('HIRES: no comparable JSON result' in reason for item in _observations(shop)['items']
+            assert _block(result)[1] == ['not compared: 2 items: hire_count (store.py:18) and _tmp_x.py (argument db: Connection is not JSON data, '
+                                         'or cannot be parsed: SyntaxError: invalid syntax line 3) -> not a failure'], text
+            assert any('HIRES (shop/store.py:18): argument db: Connection is not JSON data' in reason for item in _observations(shop)['items']
                        for reason in item.get('reasons', ())), text
     assert rows == {'plugin': 1, 'without': 1}
     result, text = _pytest(shop)                         # the full suite shows the same line, with HIRES's reason
-    assert result.returncode == 0 and 'HIRES' in _block(result)[1][-1], text
-    assert 'no comparable JSON result' in unchecked(shop)['HIRES'], last(shop)
+    assert result.returncode == 0 and 'hire_count (store.py:18)' in _block(result)[1][-1], text
+    assert 'argument db: Connection is not JSON data' in unchecked(shop)['HIRES (shop/store.py:18)'], last(shop)
 
 
 def test_sample_3_a_helper_constant_makes_the_copies_disagree_at_its_own_value(shop):
@@ -218,8 +218,8 @@ def test_sample_9_both_database_calls_run_once_and_are_not_compared(shop):
     _edit(shop, 'shop/members.py', '    return days_after_expiry <= 3\n', '    return days_after_expiry <= 7\n')
     result, text = _pytest(shop)
     assert result.returncode == 0 and '12 passed' in result.stdout, text       # one debt row, as the test asserts
-    assert _block(result)[1] == ['not compared: 2 items: _tmp_x.py and BORROW (cannot be parsed: SyntaxError: invalid syntax '
-                                 'line 3, or no comparable JSON result) -> not a failure'], text
+    assert _block(result)[1] == ['not compared: 2 items: may_borrow (members.py:11) and _tmp_x.py (argument db: Connection is not JSON data, '
+                                 'or cannot be parsed: SyntaxError: invalid syntax line 3) -> not a failure'], text
     assert not [item for item in _observations(shop)['items'] if item.get('name') == 'BORROW'], _observations(shop)
 
 

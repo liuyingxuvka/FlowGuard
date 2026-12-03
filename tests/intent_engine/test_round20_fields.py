@@ -140,8 +140,8 @@ def test_sample_13_a_partial_run_without_the_rule_items_names_the_unread_field(s
     result, text = _pytest(shop, 'tests/test_hires.py')
     assert result.returncode == 0 and '1 passed' in result.stdout, text
     block = _block(result)
-    assert block == ['not compared: 2 items: BORROW and MAY_BORROW (field days: uses attribute due, no verified current reading '
-                     'in this test context, or 1 other reason) -> not a failure'], block
+    assert block == ['not compared: 2 items: may_borrow (hires.py:25) and BORROW (not JSON data, field days: uses attribute due, '
+                     'or 1 other reason) -> not a failure'], block
     shown = last(shop).splitlines()
     assert shown[shown.index('not compared: BORROW -> not a failure') + 1] == '    field days: uses attribute due', shown
 

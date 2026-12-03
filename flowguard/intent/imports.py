@@ -371,7 +371,10 @@ def prepare(root, *, host=False):
             if path in changed:
                 linecache.cache.pop(getattr(module, '__file__', str(path)), None)
         if root == _finder.host or _finder.active:
-            raise ValueError('project source changed during pytest verification; start a fresh verification process')
+            files = sorted(path.relative_to(root).as_posix() for path in changed)
+            more = f' (+{len(files) - 3})' if len(files) > 3 else ''
+            raise ValueError('project source changed during pytest verification: ' + ', '.join(files[:3]) + more
+                             + ' differ from the bytes loaded; start a fresh verification process')
         _finder.forget(root)
     importlib.invalidate_caches()
     return claimed

@@ -178,6 +178,17 @@ def test_everything_lists_every_line_uncut_and_one_line_per_item_not_compared():
     assert block[-1] == 'not compared: subject 3: file3.py:f3 broke -> do it', block
 
 
+def test_untouched_refusal_marker_never_hides_a_red_line():
+    detail = ('not touched by this change',)
+    red = _line('red', 0, detail=detail)
+    unchecked = _line('not compared', 1, detail=detail)
+    for everything in (False, True):
+        assert _block([red, unchecked], everything=everything) == [
+            f'FlowGuard {VERSION} (since aaaaaaa): 1 red; 1.2 s',
+            'red: subject 0: file0.py:f0 broke -> do it',
+        ]
+
+
 def test_a_line_keeps_200_characters_besides_its_places_and_its_subject_places_and_step():
     deep = 'src/' + '/'.join(f'level{number}' for number in range(30)) + '/policy.py'
     line = Line('red', 'rule:R', 'm:f', f'rule R: {"a" * 150} at {deep}:standing and {"b" * 150}', 'change the code',

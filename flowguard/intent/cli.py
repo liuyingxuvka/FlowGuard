@@ -628,11 +628,22 @@ def _run_lines(run):
     if run.get('pytest'):
         lines.append(_pytest_line(run['pytest']))
     lines.append(run['title'])
+    reasons = {}
     for line in run['lines']:
         lines.append(f'{line["kind"]}: {line["text"]}' + (f' -> {line["step"]}' if line['step'] else ''))
         lines.extend('    ' + detail for detail in line['detail'])
         if family_of(line['name']) not in ('', 'input'):          # the name known add takes
             lines.append(f'    finding {line["name"]}')
+        if line['kind'] == 'not compared' and line['function']:
+            for reason in line['detail']:
+                group = reasons.setdefault(reason, set())
+                group.update(line['places'])
+    if len(reasons) > 1 or any(len(group) > 1 for group in reasons.values()):
+        lines.append('not compared by reason:')
+        for reason, places in sorted(reasons.items(), key=lambda group: (-len(group[1]), group[0])):
+            shown = ', '.join(sorted(places)[:5])
+            more = f' (+{len(places) - 5} locations)' if len(places) > 5 else ''
+            lines.append(f'    {len(places)}: {reason} ({shown}){more}')
     if run['ignored']:
         lines.append(f'ignored: {run["ignored"]} (act = "ignore")')
     if run.get('compared'):
@@ -1979,6 +1990,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
     own.lines += lines
     # A same-name group the batch compared (a changed copy it observed, or copies it found differing) is its own.
     compared = {item['name'] for part in reports for item in part['items'] if item.get('file')}
+    compared |= {name for part in reports for name in part.get('checked_copies', ())}
     compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
     compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
     issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
@@ -2024,13 +2036,41 @@ def _show_signals(text, status):
                 pass
 
 
+def _saved_untouched_refusals(cfg, graph, index, baseline, touched):
+    """Recent Python runtime refusals for the same baseline and unchanged source sites.
+
+    A standalone static review displays the observations with their provenance. Its receipt keeps only this
+    run's own static findings.
+    """
+    from . import signals
+    if not baseline or baseline == ':':      # the index is not an immutable baseline
+        return []
+    revision = graph._baseline_revision(baseline)
+    runs = (run for run in cache.read_runs(cfg) if run['run'] in ('pytest', 'check') and run['stamp'] is not None
+            and run['baseline'] == revision)
+    anchors = {(anchor.target, f'{anchor.name} ({anchor.file}:{anchor.target_line})') for anchor in index.entries
+               if anchor.kind in ('sensor', 'event') and anchor.file.endswith('.py') and anchor.target not in touched}
+    kept = {}
+    for run in sorted(runs, key=lambda run: run['stamp'], reverse=True):
+        for line in run['lines']:
+            target = line['function']
+            if line['kind'] != 'not compared' or (target, line['text']) not in anchors or target in kept:
+                continue
+            if signals.UNTOUCHED_COMPARISON in line['detail']:
+                reasons = '; '.join(line['detail'])
+                text = f'{line["text"]} ({reasons}; saved by {run["run"]} at {_when(run["stamp"])})'
+                kept[target] = signals.Line(**dict(line, text=text, detail=()))
+    return list(kept.values())
+
+
 def static_check(cfg, *, everything=False, base=None):
     """`check --static`: the map checks alone, without pytest: the fallback ledger, owner writes and pairs,
     values outside declared sets, new spellings, unchanged copies, deletes that leave children, missing columns,
     the catalog and touched structure problems (`owners.static_findings`), with the flowguard comments, as the 4.3
     block (`signals.collect`, `render_block`). Only what this change adds is red; `everything` (`--all`) lists every
-    old finding as before and has no budget. The first line always
-    prints, with the whole command's seconds; the lines are kept for `show --last`, and a place is named by the
+    old finding as before and has no budget. A standalone review with `--all` also shows relevant saved runtime
+    refusals marked untouched. The first line always prints, with the whole command's seconds. This run's own
+    lines are kept for `show --last`, and a place is named by the
     shortest end of its path that no other file of the repository has. With FLOWGUARD_LINES set (the static test
     inside a vitest run, `NPM_CHECK`) the payload `show --last` keeps (`signals.last_run`) and the parts of its first
     line (`title_parts`, the keywords of `signals.title`) go to that JSON file for the vitest report's block, nothing
@@ -2054,6 +2094,7 @@ def static_check(cfg, *, everything=False, base=None):
                                          found, everything=everything)
         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
+        saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
         seconds = time.perf_counter() - timing
         parts = dict(baseline=start[0], kind=start[1], ahead=start[2], option='--base')
         heading = signals.title(lines, **parts, seconds=seconds)
@@ -2072,6 +2113,9 @@ def static_check(cfg, *, everything=False, base=None):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(dict(payload, title_parts=parts), ensure_ascii=False, sort_keys=True), encoding='utf-8')
     else:
+        if saved:
+            lines = [*lines, *saved]
+            heading = signals.title(lines, **parts, seconds=seconds)
         _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files), status)
     return status
 

@@ -288,8 +288,9 @@ def test_fixed_6_copies_with_different_return_forms_are_compared_through_their_p
     # Both ordinary calls still run and retain their original projections. Their tuple/dataclass
     # results are not JSON, so the closed comparison must stay explicitly unverified.
     assert result.returncode == 0 and '1 passed' in result.stdout, text
-    assert _cli_fixture.block(result)[1:] == [
-        'not compared: ELIGIBLE (no recorded JSON inputs, or no comparable JSON result) -> not a failure'], text
+    line, = _cli_fixture.block(result)[1:]
+    assert 'eligible (policy.py:11)' in line and 'preview (policy.py:16)' in line
+    assert 'its result is a tuple, not JSON data' in line and 'Answer is not JSON data' in line
 
 
 # ---- T5 (R99): copies no test reached say nothing unless this change edits or marks one -------------------
@@ -386,7 +387,7 @@ def test_copies_a_test_reached_only_with_dates_say_nothing_until_this_change_edi
             assert iso_week_number(datetime.date(2026, 1, 1)) == 1 and granularity_for_span(3) == 'DAY'
     """})
     chart, toolbar = root / 'planning/chart.py', root / 'planning/toolbar.py'
-    line = 'not compared: ISO_WEEK_NUMBER (no recorded JSON inputs, or no comparable JSON result) -> not a failure'
+    reason = 'argument day:'
     def said():
         result = _pytest(root)
         assert result.returncode == 0 and '1 passed' in result.stdout, _text(result)
@@ -398,7 +399,8 @@ def test_copies_a_test_reached_only_with_dates_say_nothing_until_this_change_edi
     assert code == 0 and 'not compared: ISO_WEEK_NUMBER -> not a failure' in _block(text), text     # --all lists it
     chart.write_text(textwrap.dedent(WEEK_CHART).lstrip(), encoding='utf-8')
     toolbar.write_text(textwrap.dedent(WEEK_TOOLBAR).lstrip().replace('// 7 + 1', '// 7 + 2 - 1'), encoding='utf-8')
-    assert said() == [line]                               # an edit of a copy
+    line, = said()                                       # an edit of a copy
+    assert 'ISO_WEEK_NUMBER' in line and reason in line, line
 
 
 # ---- round 22 F1: a same-name red names every copy's answer and chooses none -------------------------------

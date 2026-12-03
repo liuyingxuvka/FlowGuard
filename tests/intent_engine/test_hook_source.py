@@ -414,8 +414,9 @@ def test_a_source_saved_during_the_run_never_changes_a_test_outcome(tmp_path, sa
         assert lines[1:] == ['changed: area (mod.py:5): (w=0, h=5) was 0, now 1; 1/4 inputs differ -> if you meant it, '
                              'say so'], lines
     else:
-        assert lines[1:] == ['not compared: area (source of app/mod.py changed on disk after import) -> not a failure'], \
-            lines
+        assert lines[1:] == [
+            'not compared: area (mod.py:5) (source of app/mod.py changed on disk after import) -> not a failure'
+        ], lines
 
 
 def test_a_status_taken_while_the_file_was_just_saved_proves_no_unchanged_bytes(tmp_path):

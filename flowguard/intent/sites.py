@@ -552,8 +552,11 @@ def orderable(v) -> bool:
 
 
 def _interception(fn):
-    if fn.__code__.co_freevars:
-        raise NotMutable('calibration closure is unsupported')
+    free = fn.__code__.co_freevars
+    if free == ('__class__',) and 'super' in fn.__code__.co_names:
+        raise NotMutable('uses super() (free variable __class__): its calls are not recorded')
+    if free:
+        raise NotMutable('is a closure over ' + ', '.join(free))
     # Such a call returns a coroutine or a generator, not its result: say which the function is.
     for kind, test in (('an async generator', inspect.isasyncgenfunction), ('async', inspect.iscoroutinefunction),
                        ('a generator', inspect.isgeneratorfunction)):
@@ -561,7 +564,7 @@ def _interception(fn):
             raise NotMutable(f'is {kind}; its calls are not recorded')
     signature = inspect.signature(fn, follow_wrapped=False)
     if any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in signature.parameters.values()):
-        raise NotMutable('calibration variadic signature is unsupported')
+        raise NotMutable('takes *args or **kwargs')
     original = types.FunctionType(fn.__code__, fn.__globals__, fn.__name__)
     key = '__flowguard_calibration_' + str(id(original))
     while key in fn.__globals__ or key in signature.parameters:
@@ -585,7 +588,7 @@ def intercepted(fn, callback, *, keep=None, prepared=None):
     """
     fn = unwrap(fn)
     if not isinstance(fn, types.FunctionType):
-        raise NotMutable('calibration target is not a Python function')
+        raise NotMutable('is not a Python function')
     fingerprint = None
     if prepared is not None:
         _imported(fn)  # Every test still checks the file against the bytes read at import.

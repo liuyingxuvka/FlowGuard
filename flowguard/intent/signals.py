@@ -326,6 +326,13 @@ def baseline_label(baseline, kind, ahead=None, option='--flowguard-base'):
     return f'since {short}'
 
 
+UNTOUCHED_COMPARISON = 'not touched by this change'
+
+
+def _untouched(line):
+    return line.kind == 'not compared' and UNTOUCHED_COMPARISON in line.detail
+
+
 def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note=''):
     """The first line of a run: `FlowGuard 4.3 (since 99f025e): 1 red, 2 known; 3.4 s`. Every kind is counted before
     the budget, red always, the others when there are any; `seconds` is FlowGuard's own work in the run. `note` says
@@ -334,7 +341,7 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
     or, for a vitest run, how long its preparation waited for another FlowGuard run's write to the cache
     (`common.waited_note`: `0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it);
     8.5 s`); '' for a run that finished without either."""
-    counts = Counter(line.kind for line in lines)
+    counts = Counter(line.kind for line in lines if not _untouched(line))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
     return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option)}): {", ".join(told)}'
             + (f'; {_one_line(note)}' if note else '') + f'; {seconds:.1f} s')
@@ -353,8 +360,8 @@ def render_block(lines, *, title, everything=False, files=()):
     not: a copies line whose step alone passes WIDTH keeps its words, and those two lines are longer than WIDTH where what they keep is. It names
     at most three places; a place's path is its file name (the shortest unique end of the path where another path
     has that name, of the block or of the repository's file list `files`, read once per run).
-    `everything` (`--all`): every line, uncut."""
-    lines = sorted(lines, key=lambda line: KINDS.index(line.kind))
+    `everything` (`--all`): every visible line, uncut. Untouched runtime refusals stay in the run's receipt."""
+    lines = sorted((line for line in lines if not _untouched(line)), key=lambda line: KINDS.index(line.kind))
     names = _short_paths((path for line in lines for path in map(_path_of, line.places) if path), files)
     out = [title]
     if everything:
@@ -404,13 +411,29 @@ def _summary(lines, names):
         for reason in dict.fromkeys(_reason(reason) for reason in line.detail or ('no reason recorded',)):
             reasons[reason] += 1
     ranked = [reason for reason, _ in sorted(reasons.items(), key=lambda item: -item[1])]
+    effects = [reason for line in lines for reason in line.detail if 'whose initialization writes' in reason]
+    effects = list(dict.fromkeys(effects))
+    if effects:
+        said = effects[0] + (f' and {len(effects) - 1} more (show --last)' if len(effects) > 1 else '')
+        return _summary_subjects(lines, names, said)
     noun = 'function' if all(line.function for line in lines) else 'item'
+    python = all(line.places and _path_of(line.places[0]).endswith('.py') for line in lines)
+    if noun == 'function' and python and 1 < len(lines) <= PLACES and len(ranked) > 1:
+        items = [f'{line.function.rpartition(":")[2]}: {_reason(line.detail[0])}' for line in lines if line.detail]
+        named = f'not compared: {len(lines)} functions (' + '; '.join(items) + f') -> {NOT_COMPARED_STEP}'
+        if len(named) <= WIDTH:
+            return named
     if len(ranked) == 1:
         said = ranked[0]
     elif len(ranked) == 2:
         said = f'{ranked[0]}, or {ranked[1]}'
     else:
         said = f'{ranked[0]}, {ranked[1]}, or {len(ranked) - 2} other reason{"s" * (len(ranked) > 3)}'
+    return _summary_subjects(lines, names, said)
+
+
+def _summary_subjects(lines, names, said):
+    noun = 'function' if all(line.function for line in lines) else 'item'
     subjects = [_shorten(_unarrowed(_function_named(line)), line.places, names) for line in lines]
     counted = f'{len(lines)} {noun}{"s" * (len(lines) != 1)}'
     named = [subjects[0]] if len(lines) == 1 else \
@@ -440,7 +463,9 @@ def _function_named(line):
 def _reason(text):
     """A reason as the not compared line sums it up: its head, before a parenthesis or a semicolon, at most 80
     characters, its own next step after a colon (the whole reason is the line's detail in `show --last`)."""
-    head = re.split(r' \(|; ', _unarrowed(text).removeprefix('not compared: '), maxsplit=1)[0].strip()
+    text = _unarrowed(text).removeprefix('not compared: ')
+    stop = r'; ' if 'subclass' in text else r' \(|; '
+    head = re.split(stop, text, maxsplit=1)[0].strip()
     return head if len(head) <= 80 else head[:77] + '...'
 
 

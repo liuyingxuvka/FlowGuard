@@ -155,9 +155,13 @@ def unguarded():
         _LOCAL.guard = previous
 
 
-def _json(value):
+def _json(value, *, arguments=False, result=False):
     """The one JSON text of exact JSON data; anything else is refused before it is encoded."""
-    _checked(value, frozenset())
+    if arguments:
+        for name, argument in value.items():
+            _checked(argument, frozenset(), f'argument {name}')
+    else:
+        _checked(value, frozenset(), 'result' if result else '')
     return json.dumps(value, allow_nan=False, ensure_ascii=True, separators=(',', ':'))
 
 
@@ -166,21 +170,32 @@ def _type_name(value):
     return str.__str__(type.__dict__['__qualname__'].__get__(type(value)))
 
 
-def _checked(value, trail):
+def _checked(value, trail, where=''):
     kind = type(value)
     if kind in (type(None), bool, int, float, str):
         if kind is float and not _FINITE(value):
-            raise Refused('non-finite JSON number')
+            raise Refused(f'{where}: non-finite JSON number' if where else 'non-finite JSON number')
     elif kind in (list, dict):
         if id(value) in trail:
-            raise Refused('cyclic JSON value')
+            raise Refused(f'{where}: cyclic JSON value' if where else 'cyclic JSON value')
         trail = trail | {id(value)}
         if kind is dict and any(type(key) is not str for key in value):
-            raise Refused('JSON object keys must be strings')
+            raise Refused(f'{where}: JSON object keys must be strings' if where else 'JSON object keys must be strings')
         for item in value.values() if kind is dict else value:
-            _checked(item, trail)
+            _checked(item, trail, where)
     else:
-        raise Refused('not JSON data')
+        raise Refused(_json_refusal(value, where) if where else 'not JSON data')
+
+
+def _json_refusal(value, where):
+    kind = _type_name(value)
+    if any(base is str for base in type.__dict__['__mro__'].__get__(type(value))):
+        if where == 'result':
+            return f'returns {kind} (a str subclass); only exact JSON types are compared'
+        return f'{where} is a str subclass ({kind}); only exact JSON types are compared'
+    if where == 'result' and type(value) is tuple:
+        return 'its result is a tuple, not JSON data'
+    return f'{where}: {kind} is not JSON data'
 
 
 def _clock(*args, **kwargs):
@@ -1655,11 +1670,12 @@ class Runtime:
         bound.apply_defaults()
         receiver = _receiver(function, bound.arguments)
         try:    # the call's arguments decide args and kwargs; a method call is looked up without its receiver
-            key, reason = _json({k: v for k, v in bound.arguments.items() if k != receiver}), ''
+            key, reason = _json({k: v for k, v in bound.arguments.items() if k != receiver},
+                                arguments=not retain_actual), ''
         except (Refused, ValueError, TypeError, RecursionError) as error:
             key, reason = None, str(error)
         seen = self._seen.setdefault(function, {}) if not private else None
-        if seen is not None and key is not None and key in seen:
+        if seen is not None and key is not None and key in seen and not named:
             # This encoded input was recorded before (design 4.5): one encode and one lookup, no reading.
             reading = seen[key]
             reading.tests.add(self.test)
@@ -1672,10 +1688,8 @@ class Runtime:
         if retain_actual:
             reading.actual_inputs = dict(bound.arguments)
         if key is None or receiver is not None:
-            reading.reasons.append(reason or 'not JSON data')       # a receiver is never JSON data
-            if not retain_actual:
-                reading.reasons.append('input types: ' + ', '.join(
-                    name + '=' + _type_name(value) for name, value in bound.arguments.items()))
+            receiver_reason = 'not JSON data' if retain_actual else 'a method: its receiver is not JSON data'
+            reading.reasons.append(reason or receiver_reason)
         else:
             reading.sample = dict(args=json.loads(_json(list(bound.args))), kwargs=json.loads(_json(dict(bound.kwargs))),
                                   inputs=json.loads(key))
@@ -1710,12 +1724,10 @@ class Runtime:
     def _record(self, reading, recorded, value=None, *, raised=False, retain_actual=True):
         if not raised:
             try:
-                reading.json_result = json.loads(_json(value))
+                reading.json_result = json.loads(_json(value, result=not retain_actual))
             except (Refused, ValueError, TypeError, RecursionError) as error:
                 reading.sample = None
                 reading.reasons.append(str(error))
-                if not retain_actual:
-                    reading.reasons.append('result type: ' + _type_name(value))
         if recorded is not None:
             recorded(reading)
 

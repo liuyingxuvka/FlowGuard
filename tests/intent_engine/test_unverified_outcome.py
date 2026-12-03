@@ -182,8 +182,10 @@ def test_check_all_fails_a_grey_rule_quoting_the_owner_and_an_unverified_section
     _git(root, 'commit', '-qm', 'owner words')
     checked, text = _cli(root, 'check', '--all')
     assert checked.returncode == 1, text
-    assert ('red: rule LIMIT_RULE: cites original words from the owner (R1), but is now grey (unverified): module initialization of json '
-            'is not proved pure -> restore observability so the rule is checked again') in text.splitlines(), text
+    (line,) = [line for line in text.splitlines() if line.startswith('red: rule LIMIT_RULE:')]
+    assert "cites original words from the owner (R1), but is now grey (unverified)" in line
+    assert 'module initialization of json is not proved pure' in line
+    assert line.endswith('-> restore observability so the rule is checked again')
     # the line names no way out, and neither does its detail in show --last: the grey reasons alone
     assert not [line for line in last(root).splitlines() if '[unverified]' in line], last(root)
     (root / ledger.LEDGER).parent.mkdir(exist_ok=True)
@@ -421,14 +423,14 @@ def test_a_result_that_is_no_longer_json_is_not_compared(tmp_path):
     _change(root, 'gate.py', '    return age >= 18', '    return Answer(age >= 18)')
     result, text = _pytest(root, '-q')
     assert result.returncode == 0 and '2 passed' in text and not re.search(r'^red: ', text, re.M), text
-    assert block(result)[1:] == ['not compared: GATE (no comparable JSON result) -> not a failure'], text
+    assert block(result)[1:] == ['not compared: gate (gate.py:8) (result: Answer is not JSON data) -> not a failure'], text
     # The baseline already returned the object: the same not-compared line, still no failure.
     shared = _project(tmp_path / 'shared', dict(GATE, **{'gate.py': textwrap.dedent(GATE['gate.py']).replace(
         '    return age >= 18', '    return Answer(age >= 18)')}))
     _change(shared, 'gate.py', 'age >= 18', 'age >= 21')
     result, text = _pytest(shared, '-q')
     assert result.returncode == 0 and not re.search(r'^red: ', text, re.M), text
-    assert block(result)[1:] == ['not compared: GATE (no comparable JSON result) -> not a failure'], text
+    assert block(result)[1:] == ['not compared: gate (gate.py:8) (result: Answer is not JSON data) -> not a failure'], text
 
 
 def test_a_call_that_became_a_generator_or_coroutine_is_not_compared(tmp_path):
@@ -445,21 +447,21 @@ def test_a_call_that_became_a_generator_or_coroutine_is_not_compared(tmp_path):
         result, text = _pytest(root, '-q')
         assert result.returncode == 0 and '2 passed' in text and not re.search(r'^red: ', text, re.M), (name, text)
         assert _gate_not_compared(result, reason.partition(';')[0]), (name, text)
-        assert reason in unchecked(root)['GATE'] and 'calibration' not in unchecked(root)['GATE'], (name, text)
+        assert reason in unchecked(root)['GATE (gate.py:8)'] and 'calibration' not in unchecked(root)['GATE (gate.py:8)'], (name, text)
     # A test that never enters the generator: the same not-compared line.
     root = _project(tmp_path / 'unentered', GATE)
     _change(root, 'gate.py', '    return age >= 18', '    yield age >= 18')
     result, text = _pytest(root, '-q')
     assert result.returncode == 0 and 'observation lost' not in text, text
     assert _gate_not_compared(result, 'is a generator'), text
-    assert 'is a generator; its calls are not recorded' in unchecked(root)['GATE'], text
+    assert 'is a generator; its calls are not recorded' in unchecked(root)['GATE (gate.py:8)'], text
 
 
 def _gate_not_compared(result, reason):
     """The block says GATE was not compared, with the hook's `reason`, on its one not compared line (the function
     `gate` itself may be counted beside it, as Python 3.11 observes an unentered generator)."""
     lines = block(result)[1:]
-    return (len(lines) == 1 and lines[0].startswith('not compared: ') and 'GATE' in lines[0].partition(' (')[0]
+    return (len(lines) == 1 and lines[0].startswith('not compared: ') and 'gate (gate.py:8)' in lines[0]
             and reason in lines[0] and lines[0].endswith(' -> not a failure'))
 
 

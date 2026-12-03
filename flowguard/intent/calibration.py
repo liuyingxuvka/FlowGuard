@@ -96,13 +96,23 @@ def _context(root, selector):
                 entry = files.setdefault(Path(path).resolve(), [])
             entry.append((item, module))
         scope.files = files
-    matches = []
-    for item, module in scope.files.get(expected, ()):
+    matches, parametrized = [], []
+    collected = scope.files.get(expected, ())
+    for item, module in collected:
         prefix = module.nodeid + '::'
-        if item.nodeid.startswith(prefix) and item.nodeid[len(prefix):] == selected:
+        if not item.nodeid.startswith(prefix):
+            continue
+        member = item.nodeid[len(prefix):]
+        if member == selected:
             matches.append(item)
+        elif member.startswith(selected + '['):
+            parametrized.append(item.nodeid)
     if len(matches) != 1:
-        raise ValueError('calibration must name exactly one collected test, including its parameter id')
+        names = [item.nodeid for item in matches] or parametrized
+        if names:
+            raise ValueError(f'calibration test {selector} names {len(names)} collected tests: '
+                             + ', '.join(names) + '; add the parameter id')
+        raise ValueError(f'calibration test {selector} is not collected in this run ({len(collected)} tests of {file} collected)')
     item = matches[0]
     return scope, item
 
@@ -175,8 +185,11 @@ def _recorded(scope, item, function):
         if item.nodeid not in scope.runtime.ran:
             return _unavailable('not compared: the named test did not run in this session')
     if len(found) != 1:
-        return _passed(scope, item) or _unavailable('test must reach the actual anchor exactly once; '
-                                                     'target may be absent or ambiguous')
+        file = Path(function.__code__.co_filename).resolve().relative_to(scope.runtime.root).as_posix()
+        return _passed(scope, item) or _unavailable(
+            f'{item.nodeid} reached {file}:{function.__qualname__} {len(found)} times'
+            + (' (it ran and passed)' if not found else '')
+            + '; a calibrated_by test is read only when it reaches its anchor once')
     reading = found[0]
     actual = reading.actual[1] if reading.actual is not None else None
     if isinstance(actual, Raised) and not isinstance(actual.error, Exception):
