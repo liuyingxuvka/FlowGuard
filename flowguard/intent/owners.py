@@ -967,7 +967,7 @@ class _Calls:
             self._by_id = {}
             def add(ident, file, qual, data):
                 target = (ident, file, qual, data.get('holder') or (qual.rpartition('.')[0] if '.' in qual else ''))
-                name = data.get('name') or qual.rpartition('.')[2].split('@')[0]
+                name = data.get('member') or data.get('name') or qual.rpartition('.')[2].split('@')[0]
                 found.setdefault((self.python(file), name), []).append(target)
                 self._by_id[ident] = name, target
                 return target
@@ -1137,7 +1137,7 @@ class _Pairs:
     def __init__(self, change):
         self.change = change
         self.tests = {path for (path,) in change.graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
-        self.trees, self.every = {}, {}
+        self.trees, self.every, self.callers = {}, {}, {}
 
     def writes(self, target, *, old=False):
         """`graph.writes(target, by_name=True)` (`old`: `Change.baseline_writes`), every row read once per side."""
@@ -1152,6 +1152,41 @@ class _Pairs:
         if function not in self.trees:
             self.trees[function] = operation(self.change.graph, function, fold=_member)
         return self.trees[function]
+
+    def caller_levels(self, function):
+        """Callers up to three edges away, ordered by the first level that reaches them."""
+        if function not in self.callers:
+            levels = {}
+            for depth in range(1, 4):
+                for caller in _call_tree(self.change.graph, function, 0, up=depth, fold=_member):
+                    if caller != function:
+                        levels.setdefault(caller, depth)
+            self.callers[function] = levels
+        return self.callers[function]
+
+    def partner_details(self, owner, pair, target, written, value, members):
+        partners = self.partners(owner, target, self.writes(written), value)
+        details = []
+        for function, held in members.items():
+            operation = self.tree_of(function)
+            for row in partners:
+                if row['file'] in self.tests or is_test_file(row['file']):
+                    continue
+                writer = _pair_function(row)
+                location = f'{row["file"]}:{row["line"]}'
+                if writer not in operation:
+                    details.append(f'{pair} is written by {row["function"]} ({location}), outside the operation of '
+                                   f'{held["function"]} (callers 3 up / 3 down)')
+                if writer == function:
+                    continue
+                first, second = self.caller_levels(function), self.caller_levels(writer)
+                common = first.keys() & second.keys()
+                if common:
+                    caller = min(common, key=lambda node: (first[node] + second[node], node))
+                    place = self.change.graph.node(caller)
+                    shown = f'{place["qual"]} ({place["file"]}:{place["line"]})' if place else caller
+                    details.append(f'nearest common caller of {held["function"]} and {row["function"]}: {shown}')
+        return list(dict.fromkeys(details))
 
     def triggers(self, owner, written):
         """The writes of `written` the agreement holds: production code of its own class, its `on=` kind, outside
@@ -1242,6 +1277,7 @@ def owner_pairs(change, index):
             detail += [f'{_pair_place(row)}: {_pair_place(unsure)} writes {pair}, but {why}: not confirmed'
                        for row, (unsure, why) in unconfirmed.values()]
             detail += [_plain(row) for row in missing if _name_only(row)]
+            detail += pairs.partner_details(owner, pair, target, written, value, members)
             if any(calls.values()):
                 detail.append('JS/TS calls resolved by name')
             found.issues.append(Issue(

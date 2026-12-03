@@ -116,6 +116,22 @@ def test_a_pair_finding_names_its_family_subject_and_one_part_per_function(tmp_p
     assert lines[0].text == 'together Central.orgUnitId: src/admin.ts:editCentral writes Central.orgUnitId without Local.unitId'
 
 
+def test_a_missing_pair_reports_the_partner_writer_outside_its_operation(tmp_path):
+    _project(tmp_path, {'src/local.ts': '''
+        export async function moveLocal(db, id, unit) {
+          await db.local.update({ where: { id }, data: { unitId: unit } });
+        }
+    '''}, CENTRAL)
+    _write(tmp_path, {'src/central.ts': '''
+        export async function moveCentral(db, id, unit) {
+          await db.central.update({ where: { id }, data: { orgUnitId: unit } });
+        }
+    '''})
+    [issue], _, _ = _pairs(tmp_path)
+    assert ('Local.unitId is written by moveLocal (src/local.ts:2), outside the operation of moveCentral '
+            '(callers 3 up / 3 down)') in issue.detail, issue
+
+
 def test_without_a_baseline_no_pair_member_is_fresh(tmp_path):
     _project(tmp_path, {'src/admin.ts': '''
         export async function editCentral(prisma: any, id: string, unit: string) {

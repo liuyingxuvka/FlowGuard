@@ -1596,6 +1596,39 @@ def test_a_sealed_member_sees_module_helpers_and_preserves_member_restrictions()
         assert sealed_source(source, 'src/service.ts', f'service.{member}') == ('', reason)
 
 
+def test_vitest_compares_an_arrow_member_marked_same_by_its_member_name(vitest_home):
+    root = vitest_home / 'arrow-same'
+    source = """
+        export const formats = {
+          // flowguard: same LABEL
+          label: (flag: boolean) => flag ? 'On' : 'Off',
+        };
+        // flowguard: same LABEL
+        export function labelOf(flag: boolean) { return flag ? 'On' : 'Off'; }
+    """
+    _commit(root, {
+        'package.json': '{"name":"arrow-same","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/labels.ts': source,
+        'tests/labels.test.ts': """
+            import { expect, it } from 'vitest';
+            import { formats, labelOf } from '../src/labels';
+            it('labels both paths', () => {
+              expect(formats.label(false)).toBeTruthy();
+              expect(labelOf(false)).toBe('Off');
+            });
+        """,
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/labels.ts': source.replace("'Off'", "'Ended'", 1)})
+    code, text = _vitest(root, vitest_home)
+    assert code == 1 and "red: same LABEL: on flag=false: labels.ts:formats.label returns 'Ended', labels.ts:labelOf returns 'Off'" in text, text
+    assert 'needs a function declared on the next line' not in text, text
+    plan = json.loads(Path(_prepare(root)['plan']).read_text(encoding='utf-8'))
+    assert any(point['id'].endswith(':formats.label') and point['fn'] == 'formats.label'
+               for entry in plan['files'].values() for point in entry['points']), plan
+
+
 def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
     root = vitest_home / 'nullable'
     normalizer = """

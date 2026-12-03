@@ -543,6 +543,80 @@ def _paired_changes(change, entries, old, found, result):
     return paired
 
 
+def _legacy_member_key(item, members):
+    """A handler's 5.x key, derived from the declarations that now name an object member or class field."""
+    from ..structure.readers.ecma import named_scope
+    names = item.function.split('.')
+    for qual, start, lexical in members:
+        width = len(qual)
+        if names[:width] == qual:
+            names[start:width] = [lexical] if lexical else []
+    return f'{item.file}:{named_scope(".".join(names))}:{item.caught}'
+
+
+def _member_migrations(graph, found):
+    from ..structure.readers.ecma import named_scope
+    from ..structure.store import unpack
+    scopes, older = {}, {}
+    for key, items in found.items():
+        item = items[0]
+        if item.language not in ECMA or '.' not in item.function:
+            continue
+        if item.file not in scopes:
+            members = []
+            for qual, facts in graph.con.execute("SELECT qual, raw FROM node WHERE file=? AND kind IN ('function','method')",
+                                                (item.file,)):
+                raw = unpack(facts) if facts else {}
+                holder, member = raw.get('holder'), raw.get('member')
+                if not holder or not member or raw.get('declaration_kind') not in (
+                        'arrow_function', 'function_expression', 'generator_function'):
+                    continue
+                own = raw.get('name')
+                if not (own == f'{holder}.{member}' or (raw.get('holder_kind') == 'class' and own == member)):
+                    continue
+                scope = raw.get('scope') or ''
+                start = len(named_scope(scope).split('.')) if named_scope(scope) != '<module>' else 0
+                members.append((named_scope(qual).split('.'), start, raw.get('lexical_name')))
+            scopes[item.file] = sorted(members, key=lambda member: len(member[0]), reverse=True)
+        prior = _legacy_member_key(item, scopes[item.file])
+        if prior != key:
+            older[key] = prior
+    return older
+
+
+def _migration_entries(findings, entries, found, older, overfull):
+    """Split an old entry only where its missing count exactly matches unlisted member handlers."""
+    moved = {}
+    for key, prior in older.items():
+        if prior in entries and prior not in overfull and key not in entries:
+            moved.setdefault(prior, {})[key] = found[key]
+    covered = set()
+    for prior, replacements in moved.items():
+        original = entries[prior]
+        kept = len(found.get(prior, ()))
+        missing = original.count - kept
+        if missing != sum(map(len, replacements.values())):
+            continue
+        handlers = ', '.join(f'{items[0].function} ({_where(items)})' for items in replacements.values())
+        text = (f'{_quote(prior)} counts {missing} handlers that FlowGuard 6.0 lists under the members holding them: '
+                f'{handlers}; 5.x listed a handler of an object property or class field function under the function around it')
+        fixes = []
+        fixups = [(prior, kept), *((key, len(items)) for key, items in replacements.items())]
+        for key, count in fixups:
+            if not count:
+                fixes.append(f'remove {_quote(key)}')
+                continue
+            rule = LEGACY_RULE if original.legacy else dict(zip(('file', 'text'), original.rule))
+            fixes.extend(_entry_lines(key, count, reason=original.reason, rule=rule))
+            if original.reviewed:
+                fixes.append(f'{REVIEWED} = {_quote(original.reviewed)}')
+        if not original.legacy:
+            fixes.append('a reason written for several handlers may not describe each one: reread it')
+        findings.append(Finding(text, tuple(fixes), original.key.partition(':')[0], '6.0 reads these entries for them:'))
+        covered.update((prior, *replacements))
+    return covered
+
+
 def evaluate(cfg, graph, *, baseline=None) -> Result:
     """Compare the ledger with the code. `baseline` is the task's baseline commit (None outside Git)."""
     ledger = path(cfg)
@@ -553,6 +627,7 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
                     reviewed=sum(bool(entry.reviewed) for entry in entries.values()), red=red, sections=sections)
     if malformed is None:
         return result                       # An unreadable ledger is compared with nothing until it is corrected.
+    from collections import Counter
     from .owners import Change, _counted
     from flowguard.map.common import is_test_file
     found, unread, raisers = _handler_facts(cfg, graph)
@@ -572,19 +647,39 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
     files = {key.partition(':')[0] for key in entries.keys() | found.keys()}
     old = _old_fallbacks(change, files) if change is not None and entries else {}
     old_entries = parse(before_bytes.decode('utf-8-sig'))[0] if legacy and before_bytes is not None else {}
-    paired = _paired_changes(change, entries, old, found, result)
-    for key in sorted((set(found) | set(entries)) - malformed - paired):
+    older = _member_migrations(graph, found)
+
+    def reference_key(key):
+        return key if reference is not None and key in reference else older.get(key, key)
+
+    totals, baseline_totals = Counter(), Counter()
+    for entry in legacy:
+        totals[reference_key(entry.key)] += entry.count
+    for entry in old_entries.values():
+        if entry.legacy:
+            baseline_totals[reference_key(entry.key)] += entry.count
+    overfull = {entry.key for entry in legacy if reference is not None
+                and totals[reference_key(entry.key)] > reference.get(reference_key(entry.key), 0)}
+    split = _migration_entries(result.red, entries, found, older, overfull)
+    paired = _paired_changes(change, {key: entry for key, entry in entries.items() if key not in split}, old,
+                             {key: items for key, items in found.items() if key not in split}, result)
+    reported = set()
+    for key in sorted((set(found) | set(entries)) - malformed - paired - split):
         items, entry = found.get(key, []), entries.get(key)
         file = key.partition(':')[0]
         listed = entry.count if entry else 0
-        if entry and entry.legacy and reference is not None and entry.count > reference.get(key, 0):
-            previous = old_entries.get(key)
-            destination = result.before if previous and previous.legacy and previous.count >= listed else result.red
-            destination.append(Finding(
-                f'Only ledger init may record legacy entries: {_quote(key)} claims {_counted(listed, "legacy handler")}; '
-                f'{provenance} {reference.get(key, 0)}',
-                ('legacy entries cannot increase: supply the real reason and rule'
-                 + ('' if not items or not items[0].refused else '; this form cannot be registered; fix the code'),), file))
+        if key in overfull:
+            prior = reference_key(key)
+            if prior not in reported:
+                claimed, permitted = totals[prior], reference.get(prior, 0)
+                previous = f' (5.x\'s {_quote(prior)} included)' if claimed != listed or prior != key else ''
+                destination = result.before if baseline_totals[prior] >= claimed else result.red
+                destination.append(Finding(
+                    f'Only ledger init may record legacy entries: {_quote(key)} claims {_counted(claimed, "legacy handler")}'
+                    f'{previous}; {provenance} {permitted}',
+                    ('legacy entries cannot increase: supply the real reason and rule'
+                     + ('' if not items or not items[0].refused else '; this form cannot be registered; fix the code'),), file))
+                reported.add(prior)
             continue
         if not items:
             if file in unread:

@@ -1265,7 +1265,7 @@ class MapHandle:
             if not file or not ecma(file) or '<anonymous' in qual:
                 continue
             data = store.unpack(raw) if raw else {}
-            name = data.get('name') or qual.rpartition('.')[2]
+            name = data.get('member') or data.get('name') or qual.rpartition('.')[2]
             by_name.setdefault(name, []).append((ident, file))
             holder = data.get('holder') or (qual.rpartition('.')[0] if '.' in qual else '')
             if holder:
@@ -1717,17 +1717,17 @@ class MapHandle:
         rows = self.schemas() if schemas is None else schemas
         return gaps([row for row in rows if not self.archived(row['file'])], self.prisma_schemas_in_use(), self.package)
 
-    def schema_delete_rules(self, schemas=None):
+    def schema_delete_rules(self, schemas=None, *, include_details=False):
         """Relations whose delete rule differs between two Prisma schemas of one database, the pairs
         `schema_gaps` compares (`readers.prisma.delete_rules`): a provider template that cascades or nulls
         where the schema in use refuses the delete, or either schema without a foreign key the other has.
         `schemas` replaces the map's descriptions. A Prisma schema whose datasource has a provider and no url
-        takes the url its `prisma.config.*` gives (`_config_url`)."""
+        takes the url its `prisma.config.*` gives (`_config_url`). Details give the providers, keys and defaults."""
         from .readers.prisma import delete_rules
         rows = self.schemas() if schemas is None else schemas
         rows = [dict(row, url=self._config_url(row['file'])) if row.get('kind') == 'prisma' and row['provider'] and not row['url']
                 else row for row in rows if not self.archived(row['file'])]
-        return delete_rules(rows, self.prisma_schemas_in_use(), self.package)
+        return delete_rules(rows, self.prisma_schemas_in_use(), self.package, include_details=include_details)
 
     def calls(self, *, include_reads=False, language=None):
         """Syntactic calls; optionally include symbol reads, never execution evidence."""

@@ -485,7 +485,7 @@ def key_required(field, model) -> bool:
 
 
 def _foreign_keys(schema):
-    """[(table, key columns, parent table, Model.field, delete rule)] of one Prisma schema's relations
+    """[(table, key columns, parent table, Model.field, delete rule, is default)] of a Prisma schema's relations
     (`schema_folders`: a schema folder's files together) that hold a foreign key (`@relation(fields: [...])`
     on a `model`), in schema order: the tables and the key columns as mapped (`@@map`, `@map`; case folded,
     columns sorted), the way the database names the key, so a model or relation renamed under the same mapping
@@ -500,12 +500,13 @@ def _foreign_keys(schema):
         fields = {field['name']: field for field in model['fields']}
         for field in model['fields']:
             if field.get('relation') and field['relation'].get('fields'):
-                rule = field.get('on_delete') or ('Restrict' if key_required(field, model) else 'SetNull')
+                written = field.get('on_delete')
+                rule = written or ('Restrict' if key_required(field, model) else 'SetNull')
                 columns = tuple(sorted((fields[name]['column'] if name in fields else name).casefold()
                                        for name in field['relation']['fields']))
                 parent = tables[field['type']] if field['type'] in tables else field['type']
                 out.append((model['table'].casefold(), columns, parent.casefold(), f"{model['name']}.{field['name']}",
-                            'NoAction/Restrict' if rule in ('NoAction', 'Restrict') else rule))
+                            'NoAction/Restrict' if rule in ('NoAction', 'Restrict') else rule, not written))
     return out
 
 
@@ -529,7 +530,7 @@ def _matched(mine, theirs):
     return pairs + [(None, other) for other in rest]
 
 
-def delete_rules(schemas, in_use=frozenset(), package=None) -> list[dict]:
+def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=False) -> list[dict]:
     """Relations whose delete rule differs between two Prisma schemas of one database (the pairs `gaps`
     compares): {schema, description, relations: [(Model.field, rule in schema, rule in description, key)]}
     by name. Relations are matched by their foreign key (`_matched`; `key` is `table(columns)->parent`, the
@@ -554,6 +555,14 @@ def delete_rules(schemas, in_use=frozenset(), package=None) -> list[dict]:
         table, columns, parent = key[:3]
         return table in tables and parent in tables and all(column in tables[table]['columns'] for column in columns)
 
+    def key_text(key):
+        table, columns, parent = key[:3]
+        return f'{table}({",".join(columns)})->{parent}'
+
+    def side(path, key):
+        return dict(provider=by_name[path]['provider'], key=key_text(key) if key else None,
+                    default=key[5] if key else False)
+
     out = []
     for (left, _), (right, _) in _schema_pairs(described, in_use, package):
         differ, same = [], one_database(left, right)
@@ -562,8 +571,12 @@ def delete_rules(schemas, in_use=frozenset(), package=None) -> list[dict]:
                 continue
             rule, other = mine[4] if mine else None, theirs[4] if theirs else None
             if rule != other:
-                table, columns, parent, name, _ = mine or theirs
-                differ.append((name, rule, other, f'{table}({",".join(columns)})->{parent}'))
+                key = mine or theirs
+                differ.append(((key[3], rule, other, key_text(key)), (side(left, mine), side(right, theirs))))
         if differ:
-            out.append(dict(schema=left, description=right, relations=sorted(differ, key=lambda item: (item[0], item[3]))))
+            differ.sort(key=lambda item: (item[0][0], item[0][3]))
+            finding = dict(schema=left, description=right, relations=[row for row, _ in differ])
+            if include_details:
+                finding['relation_details'] = [facts for _, facts in differ]
+            out.append(finding)
     return out

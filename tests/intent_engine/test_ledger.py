@@ -581,6 +581,106 @@ def test_other_languages_supply_rows_through_the_same_fields(tmp_path):
         'typescript', '', 'log', node='typescript/src/employee.service.ts:<anonymous@2178>')]} and unread == {}
 
 
+@pytest.mark.parametrize('extension', ['ts', 'js'])
+def test_member_catches_use_member_keys_and_split_a_committed_legacy_entry(tmp_path, extension):
+    source = """
+        export function ordinary() { try { work(); } catch (error) { return 0; } }
+        export const service = {
+          remove: async () => { try { work(); } catch (error) { return 0; } },
+          archive: async function () { try { work(); } catch (error) { return 0; } },
+          async rename() { try { work(); } catch (error) { return 0; } },
+        };
+        export const team = {
+          remove: () => { try { work(); } catch (error) { return 0; } },
+        };
+        try { work(); } catch (error) { log(error); }
+    """
+    file = f'src/service.{extension}'
+    write(tmp_path, file, textwrap.dedent(source).lstrip())
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    git(tmp_path, 'init', '-q')
+    original = ledger.HEADER
+    for function, count in (('<module>', 4), ('ordinary', 1), ('rename', 1)):
+        original += '\n' + '\n'.join(ledger._entry_lines(f'{file}:{function}:any', count, reason=ledger.LEGACY_REASON,
+                                                       rule=ledger.LEGACY_RULE)) + '\n'
+        if function == '<module>':
+            original += 'reviewed = "a temporary service failure is displayed as an empty result"\n'
+    write(tmp_path, ledger.LEDGER, original)
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', '5.x ledger')
+    with closing(build(tmp_path, workers=1)) as graph:
+        found, unread = ledger.fallbacks(load_config(tmp_path), graph)
+    fields = ('service.remove', 'service.archive', 'team.remove')
+    assert set(found) == {f'{file}:{name}:any' for name in ('<module>', 'ordinary', 'rename', *fields)} and not unread, found
+    result = evaluate(tmp_path, baseline=head(tmp_path))
+    [red] = result.red
+    assert f'"{file}:<module>:any" counts 3 handlers' in red.text, red
+    assert all(f'{name} ({file}:' in red.text for name in fields), red
+    assert red.fix.count('reviewed = "a temporary service failure is displayed as an empty result"') == 4, red
+    assert original == (tmp_path / ledger.LEDGER).read_text(encoding='utf-8')
+    assert len(evaluate(tmp_path, baseline=head(tmp_path)).red) == 1
+    migrated = ledger.HEADER
+    for function in ('<module>', 'ordinary', 'rename', *fields):
+        migrated += '\n' + '\n'.join(ledger._entry_lines(f'{file}:{function}:any', 1, reason=ledger.LEGACY_REASON,
+                                                       rule=ledger.LEGACY_RULE)) + '\n'
+    write(tmp_path, ledger.LEDGER, migrated)
+    assert not evaluate(tmp_path, baseline=head(tmp_path)).red
+    write(tmp_path, ledger.LEDGER, migrated.replace(f'["{file}:<module>:any"]\ncount = 1',
+                                                    f'["{file}:<module>:any"]\ncount = 4'))
+    assert any('Only ledger init may record legacy entries' in line for line in texts(evaluate(tmp_path, baseline=head(tmp_path))))
+
+
+def test_member_keys_keep_containing_function_and_class_scope(tmp_path):
+    write(tmp_path, 'src/shapes.ts', """
+        export function make() {
+          const svc = { go: async () => { try { work(); } catch (error) { return 0; } } };
+          class Inner { go = () => { try { work(); } catch (error) { return 0; } } }
+          return [svc, Inner];
+        }
+        export class Panel {
+          handle = () => Promise.resolve().then(() => { try { work(); } catch (error) { return 0; } });
+          open() { try { work(); } catch (error) { return 0; } }
+        }
+        const flags = { go() { try { work(); } catch (error) { return 0; } } };
+        const formats = { go() { try { work(); } catch (error) { return 0; } } };
+        let mutable = { run: () => { try { work(); } catch (error) { return 0; } } };
+        const nested = { wrapped: { run: () => { try { work(); } catch (error) { return 0; } } } };
+        export default { run: () => { try { work(); } catch (error) { return 0; } } };
+    """)
+    with closing(build(tmp_path, workers=1)) as graph:
+        found, unread = ledger.fallbacks(load_config(tmp_path), graph)
+    assert {key.split(':')[1]: len(items) for key, items in found.items()} == {
+        'make.svc.go': 1, 'make.Inner.go': 1, 'Panel.handle': 1, 'Panel.open': 1, 'go': 2, '<module>': 3,
+    }, found
+    assert not unread, unread
+
+
+def test_named_property_functions_keep_their_earlier_legacy_reference(tmp_path):
+    source = '''
+        export const service = {
+          load: function* legacyName() { try { yield item(); } catch (error) { return 0; } },
+        };
+        export class Panel {
+          handle = function original() { try { work(); } catch (error) { return 0; } };
+        }
+    '''
+    file = 'src/functions.js'
+    write(tmp_path, file, textwrap.dedent(source).lstrip())
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    git(tmp_path, 'init', '-q')
+    recorded = ledger.HEADER
+    for function in ('legacyName', 'Panel.original'):
+        recorded += '\n' + '\n'.join(ledger._entry_lines(f'{file}:{function}:any', 1, reason=ledger.LEGACY_REASON,
+                                                       rule=ledger.LEGACY_RULE)) + '\n'
+    write(tmp_path, ledger.LEDGER, recorded)
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', '5.x ledger')
+    result = evaluate(tmp_path, baseline=head(tmp_path))
+    assert len(result.red) == 2 and 'service.load' in result.red[0].text and 'Panel.handle' in result.red[1].text, result
+    write(tmp_path, ledger.LEDGER, recorded.replace('legacyName', 'service.load').replace('Panel.original', 'Panel.handle'))
+    assert not evaluate(tmp_path, baseline=head(tmp_path)).red
+
+
 def test_a_typescript_catch_that_ends_quietly_is_red_and_one_that_hands_the_error_on_is_not(tmp_path):
     write(tmp_path, 'web/read.ts', 'function read(){ try { work(); } catch (error) { return 0; } }\n')
     write(tmp_path, 'web/route.ts', 'function route(req, res, next){ try { work(); } catch (err) { next(err); } }\n'

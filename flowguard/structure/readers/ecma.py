@@ -136,7 +136,49 @@ def anonymous(node):
     such a callback's calls and writes as those of the function it is in (`owners.named`)."""
     parent = node.parent
     return node.child_by_field_name('name') is None and not (
-        parent is not None and parent.type in ('variable_declarator', 'export_statement'))
+        parent is not None and parent.type in ('variable_declarator', 'export_statement')) and object_member(node) is None
+
+
+FIELD_KEYS = {'public_field_definition': 'name', 'field_definition': 'property'}
+
+
+def object_member(node):
+    """The holder and key of a function-valued const object property, or the key of a class field."""
+    parent = node.parent
+    if node.type not in ('arrow_function', 'function_expression', 'generator_function') or parent is None:
+        return None
+    if parent.child_by_field_name('value') != node:
+        return None
+    body = parent.parent
+    if parent.type in FIELD_KEYS and body is not None and body.type == 'class_body':
+        key = parent.child_by_field_name(FIELD_KEYS[parent.type])
+        if key is None or key.type != 'property_identifier':
+            return None
+        enclosing = body.parent
+        holder = None
+        if enclosing is not None and enclosing.type == 'class':
+            holder = enclosing.child_by_field_name('name')
+            declarator = enclosing.parent
+            while declarator is not None and declarator.type in WRAPPERS:
+                declarator = declarator.parent
+            if holder is None and declarator is not None and declarator.type == 'variable_declarator':
+                holder = declarator.child_by_field_name('name')
+            if holder is None or holder.type not in ('identifier', 'type_identifier'):
+                return None
+        return holder, key
+    if parent.type != 'pair':
+        return None
+    key, body = parent.child_by_field_name('key'), parent.parent
+    if key is None or key.type != 'property_identifier' or body is None or body.type != 'object':
+        return None
+    declarator = body.parent
+    while declarator is not None and declarator.type in WRAPPERS:
+        declarator = declarator.parent
+    if (declarator is None or declarator.type != 'variable_declarator' or declarator.parent is None
+            or declarator.parent.type != 'lexical_declaration' or not any(token.type == 'const' for token in declarator.parent.children)):
+        return None
+    holder = declarator.child_by_field_name('name')
+    return (holder, key) if holder is not None and holder.type == 'identifier' else None
 
 
 # The parts of a statement or expression that run whenever it does (`call_on_every_path`): of these kinds the parts
@@ -403,6 +445,9 @@ def extract(root, rel, data, module, is_test):
         return set()
 
     def name_of(node):
+        if (member := object_member(node)) is not None:
+            owner, key = member
+            return (text(owner, source) + '.' if owner is not None else '') + text(key, source)
         if anonymous(node):
             return f'<anonymous@{node.start_point.row + 1},{node.start_point.column + 1}>'
         name = field(node, 'name')
@@ -1122,8 +1167,8 @@ def extract(root, rel, data, module, is_test):
         if node.type == 'method_definition':
             body, member = parent, name_of(node)
         elif node.type in ('arrow_function', 'function_expression', 'generator_function') \
-                and parent.type in ('pair', 'public_field_definition') and field(parent, 'value') == node \
-                and (key := field(parent, 'key' if parent.type == 'pair' else 'name')) is not None \
+                and parent.type in ('pair', *FIELD_KEYS) and field(parent, 'value') == node \
+                and (key := field(parent, FIELD_KEYS.get(parent.type, 'key'))) is not None \
                 and key.type == 'property_identifier':
             body, member = parent.parent, text(key, source)
         else:
@@ -1488,6 +1533,8 @@ def extract(root, rel, data, module, is_test):
                 this_holder = (raw['holder'], raw['static_member']) if raw['holder'] and scope in ('', raw['holder']) else None
             if node.id in overloads:
                 row['raw']['overload_of'] = overloads[node.id]
+            if object_member(node) is not None and field(node, 'name') is not None:
+                row['raw']['lexical_name'] = text(field(node, 'name'), source)
             if not scope and name.startswith('<anonymous') and (registered := registration(node)) is not None:
                 row['raw']['callback'] = registered     # a module-level callback: how its module registers it
             out['nodes'].append(row)

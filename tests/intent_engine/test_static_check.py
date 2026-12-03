@@ -1159,7 +1159,9 @@ def test_a_registered_typescript_pair_follows_calls_resolved_by_name(tmp_path):
     assert code == 1, text
     assert _reds(tmp_path, text) == [
         ('red: together Central.orgUnitId: admin.ts:editCentral writes Central.orgUnitId without Local.unitId '
-         '-> also write Local.unitId in editCentral', ['JS/TS calls resolved by name'])], text
+         '-> also write Local.unitId in editCentral',
+         ['Local.unitId is written by mirror (src/central.ts:7), outside the operation of editCentral (callers 3 up / 3 down)',
+          'JS/TS calls resolved by name'])], text
 
 
 # Round 22 E1, hole 1: the four `w1` wrong fixes of the Planning Tool's registered pairs write the partner field as
@@ -1603,6 +1605,71 @@ def test_show_of_a_field_names_the_fields_its_writers_also_write_as_with_candida
 
 # ---- deletes that leave restricting children ---------------------------------------------------------
 
+def test_arrow_member_writes_are_named_and_held_by_their_existing_declared_positions(tmp_path):
+    schema = '''
+        model Ticket {
+          id String @id
+          groupId String?
+        }
+    '''
+    source = '''
+        export const service = {
+          remove: async (prisma, id) => { return id; },
+          async rename(prisma, id) { await prisma.ticket.update({ where: { id }, data: { groupId: 'old' } }); },
+        };
+    '''
+    _commit(tmp_path, {'prisma/schema.prisma': schema, 'src/service.ts': source})
+    _write(tmp_path, {'src/service.ts': source.replace('return id;',
+                                                     "await prisma.ticket.update({ where: { id }, data: { groupId: null } });")})
+    code, text = _static(tmp_path)
+    assert code == 0 and 'service.remove now writes Ticket.groupId' in text, text
+    _write(tmp_path, {
+        'src/owner.ts': '// flowguard: writers Ticket.groupId src/service.ts:service.remove,src/service.ts:service.rename\n',
+        'docs/source.md': '# Service\n\n<!-- flowguard: about src/service.ts:service.remove -->\nSet the group to null.\n',
+    })
+    code, text = _static(tmp_path)
+    assert code == 0 and not _lines(text, 'red: writers'), text
+    code, shown = _flowguard(tmp_path, 'show', 'service.remove')
+    assert code == 0 and 'described by docs/source.md:3 (about src/service.ts:service.remove)' in shown, shown
+
+
+def test_delete_repoint_requires_the_old_foreign_key_selector(tmp_path):
+    schema = '''
+        model Parent {
+          id String @id
+          children Child[]
+        }
+        model Child {
+          id String @id
+          parentId String
+          parent Parent @relation(fields: [parentId], references: [id], onDelete: NoAction)
+        }
+    '''
+    _commit(tmp_path, {
+        'prisma/schema.prisma': schema,
+        'src/create.ts': 'export async function add(db, parentId) { await db.child.create({data: {parentId}}); }',
+    })
+    source = '''
+        export async function merge(db, source, target) {
+          await db.child.updateMany({ where: { parentId: source }, data: { parentId: target } });
+          await db.parent.delete({ where: { id: source } });
+        }
+    '''
+    _write(tmp_path, {'src/delete.ts': source})
+    code, text = _static(tmp_path)
+    assert code == 0 and not _lines(text, 'impact: delete '), text
+    _write(tmp_path, {'src/delete.ts': source.replace('where: { parentId: source }', 'where: { id: source }')})
+    code, text = _static(tmp_path)
+    assert code == 0 and any('child tables Child' in line for line in _lines(text, 'impact: delete ')), text
+    [line, *ignored] = _lines(text, 'impact: delete ')
+    assert not ignored and 'calls resolved by name' not in line, text
+    assert 'Child.updateMany in merge (src/delete.ts:2)' in '\n'.join(_detail(tmp_path, 'impact: delete ')), text
+    _write(tmp_path, {'src/delete.ts': source.replace('db.child.updateMany', 'delegate(db, key).updateMany')})
+    code, text = _static(tmp_path)
+    assert code == 0 and any('child tables Child' in line for line in _lines(text, 'impact: delete ')), text
+    assert 'none in the operation: callers 3 up / 3 down' in _detail(tmp_path, 'impact: delete '), text
+
+
 def test_a_new_hard_delete_names_the_children_it_leaves_once_per_function_and_parent(tmp_path):
     _planning(tmp_path)
     _commit(tmp_path, {
@@ -1654,7 +1721,11 @@ def test_a_new_hard_delete_names_the_children_it_leaves_once_per_function_and_pa
     line, detail = deletes[0]
     assert line.startswith('impact: delete Employee: backend/src/services/hard-delete.service.ts:removeEmployeeRow deletes Employee; '
                            'NoAction child tables '), line
-    assert detail[0] == 'delete at backend/src/services/hard-delete.service.ts:9  backend/src/services/hard-delete.service.ts:10', detail
+    assert detail[:3] == [
+        'delete at backend/src/services/hard-delete.service.ts:9  backend/src/services/hard-delete.service.ts:10',
+        'UserRole.deleteMany in hardDeleteEmployee (backend/src/services/hard-delete.service.ts:4)',
+        'AuditEvent.updateMany in hardDeleteEmployee (backend/src/services/hard-delete.service.ts:5)',
+    ], detail
     assert 'EmployeeTransfer (employeeId, NoAction)' in detail, detail
     listed = line.partition('NoAction child tables ')[2].partition(' are not ')[0]
     # deleted (UserRole), counted inside OR (AuthorityAssignment), nulled (AuditEvent), Cascade (EmployeeLog) and a
@@ -1702,8 +1773,9 @@ def test_an_optional_relation_over_a_required_key_restricts_the_delete(tmp_path)
     code, text = _static(tmp_path)
     assert code == 0 and _lines(text, 'impact: delete ') == [
         'impact: delete Unit: remove.ts:removeUnit deletes Unit; Restrict child tables Room are not deleted, cleared or counted in the same '
-        'operation (calls resolved by name) -> fix it, or say why in your report'], text
-    assert _detail(tmp_path, 'impact: delete Unit: ') == ['delete at src/remove.ts:2', 'Room (unitId, Restrict)']
+        'operation -> fix it, or say why in your report'], text
+    assert _detail(tmp_path, 'impact: delete Unit: ') == [
+        'delete at src/remove.ts:2', 'none in the operation: callers 3 up / 3 down', 'Room (unitId, Restrict)']
 
 
 def test_a_one_row_delete_of_a_tree_the_code_builds_names_its_children(tmp_path):
@@ -1759,8 +1831,9 @@ def test_a_one_row_delete_of_a_tree_the_code_builds_names_its_children(tmp_path)
     # Folder rows go in a loop (hierarchy order) or all at once; no code links Tag rows into a tree.
     assert _lines(text, 'impact: delete ') == [
         'impact: delete Demand: remove.ts:removeDemand deletes Demand; NoAction child tables Demand are not deleted, cleared or counted in the '
-        'same operation (calls resolved by name) -> fix it, or say why in your report'], text
-    assert _detail(tmp_path, 'impact: delete Demand: ') == ['delete at src/remove.ts:2', 'Demand (parentId, NoAction)']
+        'same operation -> fix it, or say why in your report'], text
+    assert _detail(tmp_path, 'impact: delete Demand: ') == [
+        'delete at src/remove.ts:2', 'none in the operation: callers 3 up / 3 down', 'Demand (parentId, NoAction)']
 
 
 def test_a_tree_whose_parent_key_can_be_null_is_left_to_a_delete_of_many_rows_also_over_a_required_tenant_key(tmp_path):
@@ -1795,8 +1868,8 @@ def test_a_tree_whose_parent_key_can_be_null_is_left_to_a_delete_of_many_rows_al
     # the one-row delete of a tree the code builds still names its children
     assert code == 0 and _last(tmp_path, 'impact: delete ') == [
         ('impact: delete Node: src/clear.ts:removeNode deletes Node; Restrict child tables Node (2 foreign keys: tenantId, parentId) are not '
-         'deleted, cleared or counted in the same operation (calls resolved by name) -> fix it, or say why in your report',
-         ['delete at src/clear.ts:5', 'Node (tenantId, parentId, Restrict)'])], text
+         'deleted, cleared or counted in the same operation -> fix it, or say why in your report',
+         ['delete at src/clear.ts:5', 'none in the operation: callers 3 up / 3 down', 'Node (tenantId, parentId, Restrict)'])], text
     assert len(_lines(text, 'impact: delete ')) == 1, text
 
 
@@ -1902,6 +1975,31 @@ def test_a_prisma_view_the_code_reads_is_not_a_table_without_rows(tmp_path):
 
 # ---- fixed example 17: columns one description lacks -------------------------------------------------
 
+def test_relation_differences_name_default_rules_providers_and_keys(tmp_path):
+    schema = '''
+        datasource db {
+          provider = "%s"
+          url = env("DATABASE_URL")
+        }
+        model Unit {
+          id String @id
+          rooms Room[]
+        }
+        model Room {
+          id String @id
+          unitId String?
+          unit Unit? @relation(fields: [unitId], references: [id], onDelete: Cascade)
+        }
+    '''
+    _commit(tmp_path, {'prisma/schema.prisma': schema % 'sqlserver', 'prisma/schema.sqlite.prisma': schema % 'sqlite'})
+    _write(tmp_path, {'prisma/schema.sqlite.prisma': (schema % 'sqlite').replace(', onDelete: Cascade', '')})
+    code, text = _static(tmp_path)
+    assert code == 0 and 'Room.unit (Cascade / SetNull (default))' in text, text
+    detail = _detail(tmp_path, 'impact: onDelete ')
+    assert any('sqlite' in line and 'room(unitid)->unit' in line and 'SetNull (default)' in line for line in detail), detail
+    assert any('sqlserver' in line and 'room(unitid)->unit' in line and 'Cascade' in line for line in detail), detail
+
+
 def test_delete_rules_that_differ_between_two_schemas_are_one_structure_problem_and_a_lead_when_added(tmp_path):
     schema = """
         datasource db {
@@ -1931,7 +2029,10 @@ def test_delete_rules_that_differ_between_two_schemas_are_one_structure_problem_
               ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
     assert code == 0 and _block(text) == [impact], text
     assert _detail(tmp_path, 'impact: onDelete ') == [
-        'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma']
+        'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma',
+        'prisma/schema.prisma (sqlserver): Room.unit room(unitid)->unit: NoAction/Restrict',
+        'prisma/schema.sqlite.prisma (sqlite): Room.unit room(unitid)->unit: Cascade',
+    ]
     assert _names(tmp_path) == ['ondelete:prisma/schema.prisma~prisma/schema.sqlite.prisma'], _names(tmp_path)
     code, text = _static(tmp_path, '--all')
     assert code == 0 and _block(text, everything=True) == [impact], text
@@ -2026,7 +2127,10 @@ def test_a_change_to_either_schema_of_an_open_ondelete_pair_gets_the_touched_lea
             'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start -> there at task start; yours to change if your task is about it'], (file, text)
         assert _detail(tmp_path, 'before: onDelete ') == [
             'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma',
-            'differs on 1 relation from prisma/schema.prisma: Room.unit (NoAction/Restrict / Cascade)']
+            'prisma/schema.prisma (sqlserver): Room.unit room(unitid)->unit: NoAction/Restrict',
+            'prisma/schema.sqlite.prisma (sqlite): Room.unit room(unitid)->unit: Cascade',
+            'differs on 1 relation from prisma/schema.prisma: Room.unit (NoAction/Restrict / Cascade)',
+        ]
         path.write_text(saved, encoding='utf-8')
 
 

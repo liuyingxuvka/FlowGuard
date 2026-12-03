@@ -233,12 +233,18 @@ def _restricts(child):
 
 
 def _handled(child, parent, rows, queries, back):
-    """Does one of these writes or reads delete, null or count the child's rows of this parent?"""
+    """Does a write or read delete, clear, repoint or count the child's rows of this parent?"""
     keys = set(child['keys']) | {child['relation']}
     for row in rows:
-        if row.get('model') == child['child'] and (row['kind'] in DELETING or row['field'] in child['keys']
-                                                   and None in (row.get('values') or ()) and not row.get('partial')
-                                                   or row['kind'] == 'disconnect'):
+        if row.get('model') != child['child']:
+            continue
+        if row['kind'] in DELETING or row['kind'] == 'disconnect':
+            return True
+        if row['field'] not in child['keys'] or row.get('partial'):
+            continue
+        if None in (row.get('values') or ()):
+            return True
+        if row['kind'] in ('update', 'updateMany') and any(key == row['field'] for key, _ in row.get('selector') or ()):
             return True
     for row in queries:
         if row.get('model') == child['child'] and set(row['keys']) & keys:
@@ -306,7 +312,7 @@ def deletes(change):
                 open_children.setdefault(child['child'], []).append(child)
         if not open_children:
             continue
-        by_name = 'name' in tree.values() or ident.startswith(('typescript/', 'javascript/', 'tsx/'))
+        by_name = 'name' in tree.values()
         parts = []
         for name, relations in open_children.items():
             keys = [key for relation in relations for key in relation['keys']]
@@ -320,15 +326,22 @@ def deletes(change):
         fresh = bool(change.baseline) and (file in change.files and _fresh_delete(change, file, function, parent)
                                           or bool(change.files & {child['file'] for items in open_children.values() for child in items}))
         member = named(ident)
+        child_models = {child['child'] for child in children}
+        cleanup = sorted({(row['file'], row.get('call_line', row['line']), row['function'], row['model'], row['kind'])
+                          for row in near if 'kind' in row and row.get('model') in child_models
+                          and (row['kind'] in DELETING or row['kind'] in ('update', 'updateMany', 'disconnect'))})
+        detail = [f'delete at {_places(calls)}']
+        detail.extend(f'{model}.{kind} in {function} ({rel}:{line})' for rel, line, function, model, kind in cleanup)
+        if not cleanup:
+            detail.append('none in the operation: callers 3 up / 3 down')
         what = (f'deletes {parent}; {actions} child tables {", ".join(parts)} are not deleted, cleared or counted in the same operation'
                 + (' (calls resolved by name)' if by_name else ''))
-        detail = tuple(f'{child} ({", ".join(relation["keys"])}, {relation["on_delete"] or "Restrict"})'
-                       for child, relations in open_children.items() for relation in relations)
+        detail.extend(f'{child} ({", ".join(relation["keys"])}, {relation["on_delete"] or "Restrict"})'
+                      for child, relations in open_children.items() for relation in relations)
         found.issues.append(Issue(name, 4, f'delete {parent} ({function})', text, step,
                                   frozenset({member}), frozenset({file}),
                                   family='delete', subject=f'delete {parent}', parts=((member, place(calls[0]), what, step),),
-                                  fresh=frozenset({member}) if fresh else frozenset(),
-                                  detail=(f'delete at {_places(calls)}', *detail)))
+                                  fresh=frozenset({member}) if fresh else frozenset(), detail=tuple(detail)))
     return found
 
 
@@ -458,7 +471,7 @@ def delete_rules(change):
     from .owners import _counted
     found = _findings()
     found.ran.add('ondelete')
-    rules = change.graph.schema_delete_rules()
+    rules = change.graph.schema_delete_rules(include_details=True)
     if not rules:
         return found
 
@@ -471,9 +484,16 @@ def delete_rules(change):
         pair, rules = frozenset((item['schema'], item['description'])), frozenset({(item['schema'], rule), (item['description'], other)})
         return {(pair, 'key', key, rules), (pair, 'name', name, rules)}
 
-    def listed(relations):
-        return ', '.join(f'{name} ({NO_KEY if rule is None else rule} / {NO_KEY if other is None else other})'
-                        for name, rule, other, _ in relations)
+    def action(rule, side):
+        return NO_KEY if rule is None else rule + (' (default)' if side['default'] else '')
+
+    def listed(relations, details):
+        parts = []
+        for row in relations:
+            name, rule, other, _ = row
+            schema, description = details[row]
+            parts.append(f'{name} ({action(rule, schema)} / {action(other, description)})')
+        return ', '.join(parts)
 
     before = None
     changed = {item for item in change.files if item.endswith('.prisma')}
@@ -489,21 +509,28 @@ def delete_rules(change):
                                for relation in item['relations']))
     for item in rules:
         schema, description, relations = item['schema'], item['description'], item['relations']
+        details = dict(zip(relations, item['relation_details']))
+        detail = [f'parentheses show the rule of {schema} first, then that of {description}']
+        for side, path in enumerate((schema, description)):
+            provider = details[relations[0]][side]['provider'] or 'provider unspecified'
+            keys = [f'{row[0]} {details[row][side]["key"] or NO_KEY}: {action(row[side + 1], details[row][side])}'
+                    for row in relations]
+            detail.append(f'{path} ({provider}): ' + '; '.join(keys))
         head = f'onDelete differs: {description} against {schema}: '
         legend = f'parentheses show {schema}\'s rule first, then this description\'s rule'
         count = _counted(len(relations), 'relation')
-        text = head + f'{count} ({legend}): ' + listed(relations)
+        text = head + f'{count} ({legend}): ' + listed(relations, details)
         name = 'ondelete:' + '~'.join(sorted((schema, description)))
         step = ('the schemas give these relations different deletion rules; whether they must differ is the owner\'s decision '
                 f'(SQL Server can disallow multiple cascade paths); {_leave(name)}')
         fresh = [relation for relation in relations if before is not None and before.isdisjoint(idents(item, relation))]
         what = (f'differs on {count} from {schema}'
-                + (f', {len(fresh)} added in this change' if fresh else '') + ': ' + _ascii_part(listed(fresh or relations)))
+                + (f', {len(fresh)} added in this change' if fresh else '') + ': ' + _ascii_part(listed(fresh or relations, details)))
         found.issues.append(Issue(name, 4, f'onDelete {_short_path(description)}', text, step, frozenset(),
                                   _schema_files(change.graph, schema, description),
                                   family='ondelete', subject=f'onDelete {description} against {schema}',
                                   parts=(('', description, what, step),), fresh=frozenset({''}) if fresh else frozenset(),
-                                  detail=(f'parentheses show the rule of {schema} first, then that of {description}',)))
+                                  detail=tuple(detail)))
     return found
 
 
