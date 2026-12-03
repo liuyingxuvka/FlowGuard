@@ -2329,8 +2329,12 @@ def test_the_overflow_of_show_spells_a_phrase_query_so_cmd_exe_reads_it_too(tmp_
     code, text = _flowguard(tmp_path, 'show', 'employee unit')
     # single quotes ('employee unit') are no quotes in cmd.exe: the owner's Windows console would split the query
     assert code == 0 and text.splitlines()[-1] == (
-        '... 5 more lines, 4 of them only share a word with employee unit: python -m flowguard show "employee unit" '
+        '... 6 more lines, 4 of them only share a word with employee unit: python -m flowguard show "employee unit" '
         '--full lists them all'), text
+    code, text = _flowguard(tmp_path, 'show', 'employee unit', '--full')
+    lines = text.splitlines()
+    assert code == 0 and lines[2].startswith('not on the map: '), text
+    assert lines[3] == 'word matches: the 4 lines below only share a word with employee unit', text
 
 
 def test_init_writes_a_jest_test_for_a_jest_project_and_keeps_a_foreign_file(tmp_path):

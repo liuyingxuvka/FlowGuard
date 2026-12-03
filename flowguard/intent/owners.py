@@ -2954,7 +2954,7 @@ def _where(places):
     return ', '.join(places[:3]) + (f' and {len(places) - 3} more' if len(places) > 3 else '')
 
 
-def value_sets_named(graph, name):
+def value_sets_named(graph, name, *, file=None):
     """[(values, where, files, used, enum)] of the value sets declared under `name`, one selection for the values lines
     of `show NAME` (`declaration_lines`) and a `generate values NAME` region (`docs.generated`): for `Model.field` the
     map's value sets of that key (`MapHandle.value_sets`: an enum of a schema in use, a CHECK, a TS type's member),
@@ -2968,22 +2968,22 @@ def value_sets_named(graph, name):
     found = {}
     if dot and field and '.' not in field:
         for item in graph.value_sets():
-            if item['name'] == name and not _declared_by_tests(item):
+            if item['name'] == name and not _declared_by_tests(item) and (file is None or file in item['files']):
                 places, files, kinds = found.setdefault(tuple(item['values']), ([], [], set()))
                 places.append(item['where'])
                 files.extend(item['files'])
                 kinds.add(item['kind'])
         rows = [(values, _where(places), tuple(dict.fromkeys(files)), True, 'prisma-enum' in kinds)
                 for values, (places, files, kinds) in found.items()]
-        return rows + _schema_enums(graph, model=model, field=field)
+        return rows + [row for row in _schema_enums(graph, model=model, field=field) if file is None or file in row[2]]
     for item in graph.declarations(exported=False):
-        if item['name'] == name and not is_test_file(item['file']):
+        if item['name'] == name and not is_test_file(item['file']) and (file is None or file == item['file']):
             places, files = found.setdefault(tuple(item['values']), ([], []))
             places.append(f'{item["file"]}:{item["line"]}')
             files.append(item['file'])
     rows = [(values, _where(places), tuple(dict.fromkeys(files)), True, False)
             for values, (places, files) in found.items()]
-    return rows + _schema_enums(graph, enum=name)
+    return rows + [row for row in _schema_enums(graph, enum=name) if file is None or file in row[2]]
 
 
 def _schema_enums(graph, *, enum=None, model=None, field=None):
@@ -3071,14 +3071,14 @@ def _schema_models(schema, models):
     return {model for model in held if len(model) == longest}
 
 
-def _zod_lines(graph, names, models):
+def _zod_lines(graph, names, models, *, paths=None):
     """The `zod key` lines of `declaration_lines` for the object keys `names` (`zod_bounds`, matched by the name
     alone): those of the field's own schema objects first, the ones that belong to one of `models` among the map's
     Prisma models and `models` (`_schema_models`, gate-3), then one line that says the others are keys of the same name
     in other schema objects, then those; in file and line order."""
     keys = {}
     for key in dict.fromkeys(names):
-        keys.update(zod_bounds(graph, key))
+        keys.update(zod_bounds(graph, key, paths=paths))
     every = [*models, *(item['name'] for schema in graph.schemas() if schema['kind'] == 'prisma'
                         for item in schema.get('models', ()))]
     own, other = [], []
@@ -3092,7 +3092,7 @@ def _zod_lines(graph, names, models):
     return [*own, said, *other]
 
 
-def declaration_lines(graph, name):
+def declaration_lines(graph, name, *, file=None):
     """`show NAME` (4.4): what the map already read about a name, ahead of who writes and reads it. For `Model.field`
     or `table.column`, the Prisma fields it names (`mapped_fields`: by the model's name or `@@map` table, the field's
     name or `@map` column), each distinct declaration in the Prisma schemas and in the SQL files with the files that
@@ -3117,13 +3117,14 @@ def declaration_lines(graph, name):
     from ..structure.readers.sql import describe
 
     lines = []
+    schemas = [schema for schema in graph.schemas() if file is None or file == schema['file']]
     model, dot, field = name.partition('.')
     if dot and field and '.' not in field:
         if not model_known(graph, model):
             return lines
         mapped = mapped_fields(graph, name)
         declared, tables, wanted = {}, {model.casefold()}, {field.casefold()}
-        for schema in graph.schemas():
+        for schema in schemas:
             for item in schema.get('models', ()) if schema['kind'] == 'prisma' else ():
                 for column in item.get('fields', ()):
                     spelled = f'{item["name"]}.{column["name"]}'
@@ -3137,7 +3138,7 @@ def declaration_lines(graph, name):
         # Each SQL description's column as the columns check reads it (`sql.describe` of the files that are not
         # `archived`): the type its last declaration gives, a migrations folder's rebuilds applied (pt-smoke-1), and
         # the column an upgrade script adds to a table another file creates (code-0).
-        for description in describe([schema for schema in graph.schemas() if not graph.archived(schema['file'])]):
+        for description in describe([schema for schema in schemas if not graph.archived(schema['file'])]):
             for key, table in description['tables'].items():
                 if key in tables:
                     for column, last in table['declared'].items():
@@ -3150,7 +3151,7 @@ def declaration_lines(graph, name):
                         if column in wanted:
                             sql.setdefault(f'{last["table"]}.{last["name"]} {last["type"] or "(no type)"}',
                                            []).append(f'{last["file"]}:{last["line"]}')
-        for schema in graph.schemas():
+        for schema in schemas:
             if schema['kind'] != 'sql':
                 continue
             for item in [*schema.get('tables', ()), *schema.get('changes', ())]:
@@ -3167,22 +3168,23 @@ def declaration_lines(graph, name):
         lines.extend(f'range {text} ({_where(places)})' for text, places in bounded.items())
         if not field_absent(graph, model, field):        # a key of a field the model lacks matches by its name alone
             lines.extend(_zod_lines(graph, [field, *(own for _, own in mapped.values())],
-                                    [model, *(owner for owner, _ in mapped.values())]))
+                                    [model, *(owner for owner, _ in mapped.values())],
+                                    paths={file} if file is not None else None))
         for spelled in dict.fromkeys([name, *mapped]):
             lines.extend(f'values {spelled}: {" | ".join(map(str, values))} ({where})'
-                         for values, where, *_ in value_sets_named(graph, spelled))
+                         for values, where, *_ in value_sets_named(graph, spelled, file=file))
         return list(dict.fromkeys(lines))
     constants, tables = {}, {}
-    declared_at = {(item['file'], item['line']) for item in graph.declarations(exported=False) if item['name'] == name}
+    declared_at = {(item['file'], item['line']) for item in graph.declarations(exported=False) if item['name'] == name and (file is None or file == item['file'])}
     for row in graph.assignments():
-        if row.get('target') == name and not row.get('field') and row.get('literal') and ':' not in row['node'] \
+        if (file is None or file == row['file']) and row.get('target') == name and not row.get('field') and row.get('literal') and ':' not in row['node'] \
                 and not is_test_file(row['file']) and (row['file'], row['line']) not in declared_at:
             constants.setdefault(json.dumps(row['value'], ensure_ascii=False), []).append(f'{row["file"]}:{row["line"]}')
     # The tables the labels check reads, their labels as the source spells them; a `{K: 'V'} as const` code object
     # is a value set: its values line only.
     labelled = set()
     for row in graph.labels_read(graph.label_rows()):
-        if row['name'] == name and (row['file'], row['line']) not in declared_at and not is_test_file(row['file']):
+        if (file is None or file == row['file']) and row['name'] == name and (row['file'], row['line']) not in declared_at and not is_test_file(row['file']):
             labels = ', '.join(f'{key} {_spelled_value(row["written"][key])}' for key in row['values'])
             tables.setdefault(labels, []).append(f'{row["file"]}:{row["line"]}')
             labelled.add((row['file'], row['line']))
@@ -3190,17 +3192,17 @@ def declaration_lines(graph, name):
     # source spells it; one with any other value, or a member the reader leaves out, prints nothing.
     objects = {}
     for row in graph.label_rows():
-        if row['kind'] == 'const_tables' and row['name'] == name and row['whole'] and None not in row['written'].values() \
+        if (file is None or file == row['file']) and row['kind'] == 'const_tables' and row['name'] == name and row['whole'] and None not in row['written'].values() \
                 and not is_test_file(row['file']) and (row['file'], row['line']) not in declared_at | labelled:
             value = '{ ' + ', '.join(f'{key}: {spelled}' for key, spelled in row['written'].items()) + ' }'
             objects.setdefault(value, []).append(f'{row["file"]}:{row["line"]}')
     lines.extend(f'const {name} = {value} ({_where(places)})' for value, places in [*constants.items(), *objects.items()])
-    for spelled, file, line in _called_constants(graph, name, declared_at):        # gate-4: a zod schema, a call
-        lines.append(f'{spelled} ({file}:{line})')
-        lines.extend(f'zod key {key} in {schema}: {bounds} (' + _where([f'{file}:{at}' for at in places]) + ')'
-                     for (_, schema, key, bounds), places in zod_bounds(graph, schema=name, paths={file}).items())
+    for spelled, path, line in _called_constants(graph, name, declared_at, file=file):        # gate-4: a zod schema, a call
+        lines.append(f'{spelled} ({path}:{line})')
+        lines.extend(f'zod key {key} in {schema}: {bounds} (' + _where([f'{path}:{at}' for at in places]) + ')'
+                     for (_, schema, key, bounds), places in zod_bounds(graph, schema=name, paths={path}).items())
     lines.extend(f'values {name}: {" | ".join(map(str, values))} ({where})'
-                 for values, where, *_ in value_sets_named(graph, name))
+                 for values, where, *_ in value_sets_named(graph, name, file=file))
     lines.extend(f'table {name}: {labels} ({_where(places)})' for labels, places in tables.items())
     return list(dict.fromkeys(lines))
 
@@ -3227,7 +3229,7 @@ def _first_call(node):
     return found
 
 
-def _called_constants(graph, name, excluded=frozenset()):
+def _called_constants(graph, name, excluded=frozenset(), *, file=None):
     """[(declaration, file, line)] of the JS/TS module-level declarations of `name` outside test files whose value is
     no literal and holds a call (gate-4, Planning Tool's `show batchAssignSchema` printed only names that share a
     word): the keyword and the value up to its first call (`_first_call`), as the source spells it with its white
@@ -3240,7 +3242,7 @@ def _called_constants(graph, name, excluded=frozenset()):
     from ..structure.readers.registry import ECMA, language_for
     rows = {}
     for row in graph.assignments(include_unknown=True):
-        if row.get('target') == name and not row.get('field') and not row.get('literal') and row.get('form') == 'declarator' \
+        if (file is None or file == row['file']) and row.get('target') == name and not row.get('field') and not row.get('literal') and row.get('form') == 'declarator' \
                 and ':' not in row['node'] and language_for(row['file']) in ECMA and not is_test_file(row['file']) \
                 and (row['file'], row['line']) not in excluded:
             rows.setdefault(row['file'], set()).add(row['line'])
@@ -3270,7 +3272,7 @@ def _called_constants(graph, name, excluded=frozenset()):
     return found
 
 
-def model_lines(graph, name):
+def model_lines(graph, name, *, file=None):
     """`show MODEL` and `show table` (5.0, Planning Tool's `show CapacityCalendarEntry` printed only functions that
     share a word with it): a Prisma model of that name or `@@map` table, or a SQL table of that name, as one line per
     Prisma schema that declares it, with its `@@map` table and its number of fields (`model CapacityCalendarEntry
@@ -3284,7 +3286,8 @@ def model_lines(graph, name):
     from ..structure.readers.sql import describe
     folded = name.casefold()
     lines, models, tables = [], set(), set()
-    for schema in graph.schemas():
+    schemas = [schema for schema in graph.schemas() if file is None or schema['file'] == file]
+    for schema in schemas:
         for item in schema.get('models', ()) if schema['kind'] == 'prisma' else ():
             table = item.get('table') or item['name']
             if item['name'] == name or table.casefold() == folded:
@@ -3294,7 +3297,7 @@ def model_lines(graph, name):
                 lines.append(f'model {item["name"]}{mapped}: {_counted(len(item.get("fields", ())), "field")} '
                              f'({schema["file"]}:{item["line"]})')
     tables.add(folded)
-    for description in describe([schema for schema in graph.schemas() if not graph.archived(schema['file'])]):
+    for description in describe([schema for schema in schemas if not graph.archived(schema['file'])]):
         for key, table in sorted(description['tables'].items()):
             if key in tables:
                 columns = 'columns the CREATE TABLE ... AS SELECT does not spell' if table['columns'] is None \

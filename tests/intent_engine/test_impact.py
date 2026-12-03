@@ -1939,7 +1939,7 @@ export const OFFSET = -NOT_FOUND_INDEX;
     for name in ('API_PREFIX', 'ROUTE_BASE', 'OFFSET'):
         assert shown(name) == [], name
     assert shown('NO_SUCH_LIMIT') == ['not on the map: no function, class, type, constant, enum, Prisma model or field, '
-                                      'or SQL table or column is named NO_SUCH_LIMIT']
+                                      'or SQL table or column is named NO_SUCH_LIMIT (other string literals and resource text are not searched)']
 
 
 KNOWN_TABLES = """[known.role-abbreviations]
@@ -2354,7 +2354,8 @@ def test_show_of_an_exact_function_or_object_method_name_prints_its_node_view_be
         'tsx/frontend/src/components/employee-utilization/UtilizationTable.tsx:percentToHours', f'{test}:<anonymous@3,27>',
         f'{test}:<anonymous@3,27>.<anonymous@4,37>'}, full
     assert lines[5:] == ['... 6 more lines, 5 of them only share a word with convertPercentToHours: python -m flowguard '
-                         'show convertPercentToHours --full lists them all'], lines
+                         'show convertPercentToHours --full lists them all'
+                         f' (exact view: python -m flowguard show typescript/{conversion}:convertPercentToHours)'], lines
     # object.method: the method of that object, what it writes; a route's `capacityService.updateCalendarEntry(...)`,
     # with `capacityService` imported from the module that defines it, is a resolved call (H4-0)
     service = 'backend/src/services/capacity.service.ts'
@@ -2700,7 +2701,8 @@ def test_show_says_in_one_line_when_the_map_knows_no_such_name_and_names_the_nea
     _commit(tmp_path, {**PT_CAPACITY, 'tools/limits.py': 'MAX_IMPORT_ROWS = 500\n',
                        'backend/src/types/employee.types.ts': 'export interface UpdateEmployeeInput {\n  name: string;\n}\n',
                        'backend/prisma/report-views.sql': 'CREATE TABLE report_rows (\n  id INT,\n  booked_hours DECIMAL(10,2)\n);\n'})
-    unknown = 'not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named {}'
+    unknown = ('not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named {} '
+               '(other string literals and resource text are not searched)')
     for query in ('zebraQuokka', 'zebra.quokka'):
         assert _shown_lines(tmp_path, query)[2:] == [unknown.format(query)], query
     lines = _shown_lines(tmp_path, 'frobnicate_widget_count')
@@ -2716,8 +2718,9 @@ def test_show_says_in_one_line_when_the_map_knows_no_such_name_and_names_the_nea
     # a field far from every field of the model names none
     assert _shown_lines(tmp_path, 'CapacityCalendarEntry.approvedBy')[2] == (
         'not on the map: Prisma model CapacityCalendarEntry has no field approvedBy')
-    for query in ('MAX_IMPORT_ROWS', 'UpdateEmployeeInput', 'booked_hours', 'report_rows', 'percent hours'):
+    for query in ('MAX_IMPORT_ROWS', 'UpdateEmployeeInput', 'booked_hours', 'report_rows'):
         assert not [line for line in _shown_lines(tmp_path, query) if line.startswith('not on the map')], query
+    assert _shown_lines(tmp_path, 'percent hours')[2] == unknown.format('percent hours')
 
 
 PT_HOLDERS = {
@@ -3133,7 +3136,7 @@ def test_show_of_a_field_this_change_stopped_writing_lists_its_writes_and_reads_
     lines = _shown_lines(tmp_path, 'Pane.title')
     assert lines[1:4] == [
         'not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named '
-        'Pane.title',
+        'Pane.title (other string literals and resource text are not searched)',
         'writes Pane.title app/panel.py:6 Pane.__init__ (assign) at the task start',
         'reads Pane.title app/panel.py:9 Pane.label (attribute) at the task start'], lines
     # a field the code writes now shows the code now only

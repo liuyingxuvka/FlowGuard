@@ -395,6 +395,10 @@ def module_lines(graph, site):
             return [f'folder {site}: no source file the map reads'
                     + (f'; {count} Markdown document{"s" * (count != 1)}' if count else '')], [], []
     elif not graph.con.execute('SELECT 1 FROM file WHERE path = ?', (site,)).fetchone():
+        from ..structure.readers.registry import language_for
+        from ..structure.store import mapped
+        if language_for(site) and not mapped(graph.root, [site]):
+            return [f'{site} is excluded from the map'], [], []
         return [f'{site}: no source file the map reads, and no Markdown document'], [], []
     else:
         files = {site}
@@ -424,7 +428,10 @@ def module_lines(graph, site):
         return f'; described by {", ".join(dict.fromkeys(places))}' if places else ''
     own = list(dict.fromkeys(f'described by {place} ({marked if marked.startswith("generate ") else "about " + marked})'
                              for path in sorted(files) for place, marked in contracts.get(path, [])))
-    head = [f'module {site}: {len(files)} file{"s" * (len(files) != 1)}, {named} function{"s" * (named != 1)}']
+    tests = sum(count for path, count in graph.con.execute("SELECT file,count(*) FROM node WHERE kind='test' GROUP BY file")
+                if path in files)
+    head = [f'module {site}: {len(files)} file{"s" * (len(files) != 1)}, {named} function{"s" * (named != 1)}'
+            + (f', {tests} test function{"s" * (tests != 1)}' if tests else '')]
     rest = [] if own or site == './' else [       # no marker names the root
         f'described by no text: put <!-- flowguard: about {site} --> above the Markdown text that is its contract']
     rest += [f'calls {path} ({count} call{"s" * (count != 1)}{described(path)})' for path, count in sorted(outward.items())]

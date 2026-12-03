@@ -605,6 +605,16 @@ def _timing_lines(timing):
     return lines
 
 
+def _finding_line(line):
+    """The same complete finding and details in both saved-run views."""
+    from .signals import family_of
+    result = [f'{line["kind"]}: {line["text"]}' + (f' -> {line["step"]}' if line['step'] else '')]
+    result.extend('    ' + detail for detail in line['detail'])
+    if family_of(line['name']) not in ('', 'input'):
+        result.append(f'    finding {line["name"]}')
+    return result
+
+
 def _run_lines(run, full=False):
     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
     ran it and when (`FlowGuard 5.1.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
@@ -612,7 +622,6 @@ def _run_lines(run, full=False):
     one of its lines (no budget, no cut, full paths) with its detail indented under it; how many members an
     `act = "ignore"` entry of known.toml covered, when any did; and the unchanged points an explicit comparison
     compared."""
-    from .signals import family_of
     who = f'FlowGuard {run["version"]}' if run.get('version') else 'FlowGuard'
     package = _package(run)
     name = f'{run["run"]} {package}' if package else _slot_label(run)
@@ -630,10 +639,7 @@ def _run_lines(run, full=False):
     lines.append(run['title'])
     reasons = {}
     for line in run['lines']:
-        lines.append(f'{line["kind"]}: {line["text"]}' + (f' -> {line["step"]}' if line['step'] else ''))
-        lines.extend('    ' + detail for detail in line['detail'])
-        if family_of(line['name']) not in ('', 'input'):          # the name known add takes
-            lines.append(f'    finding {line["name"]}')
+        lines.extend(_finding_line(line))
         if line['kind'] == 'not compared' and line['function']:
             tests = run.get('function_tests', {}).get(line['function'], ())
             if full and tests:
@@ -911,9 +917,11 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
         file = spot if colon else site          # a document site is its path alone
         if site == query or under(file):
             return 'exact'
-        if node is not None and colon and file == node['file'] and (symbol == node['qual'] or symbol.startswith(
-                node['qual'] + '.') or symbol.rpartition('.')[2] == node['qual']):
-            return 'exact'
+        if node is not None and colon and file == node['file']:
+            if symbol == node['qual'] or symbol.startswith(node['qual'] + '.'):
+                return 'exact'
+            if symbol.rpartition('.')[2] == node['qual']:
+                return 'part' if query == f'{file}:{node["qual"]}' else 'exact'
         return named(symbol, names) if colon and at in (None, file) else ''
 
     def quoted(source):         # a known entry's or a rules.toml rule's source quotes a document of the PATH query
@@ -1307,6 +1315,128 @@ def _choice_view(cfg, identifier, row):
             + '\n'.join(f'picked: {json.dumps(text, ensure_ascii=False)}' for text in row['picked']))
 
 
+def _show_finding(cfg, query):
+    from .differences import display
+    from .sources import catalog
+
+    runs = [run for run in cache.read_runs(cfg) if run['stamp'] is not None]
+    lines = [text for run in runs for line in run['lines'] if line['name'] == query for text in _finding_line(line)]
+    lines.extend(_known_line(entry) for entry in catalog(cfg).known.values() if entry.finding == query)
+    if not lines:
+        last = f" ({runs[0]['run']} at {_when(runs[0]['stamp'])})" if runs else ' (no run recorded)'
+        lines.append(f'finding {query}: not in the last run{last}; python -m flowguard check --static --all lists every finding')
+    display('\n'.join(lines))
+    return 0
+
+
+def _path_notice(cfg, query):
+    """An existing path outside the map, or a path changed since this task's Git baseline."""
+    from ..map.common import git_path_object, git_renames
+    from .owners import baseline
+
+    if not any(mark in query for mark in ('/', '\\', '.')):
+        return ''
+    if ':' in query and not re.match(r'^[A-Za-z]:[/\\]', query):
+        return ''
+    path = (cfg.root / query.replace('\\', '/')).resolve()
+    if not path.is_relative_to(cfg.root):
+        if path.exists():
+            return f'{query} lies outside the project root ({cfg.root}); the map reads only files under it'
+        return ''
+    if path.exists():
+        return ''
+    relative = path.relative_to(cfg.root).as_posix()
+    start = baseline(cfg)
+    if not start or git_path_object(cfg.root, start, relative) is None:
+        return ''
+    moved = next((now for now, old in git_renames(cfg.root, start).items() if old == relative), None)
+    return (f'{relative} moved to {moved} in this change' if moved else
+            f'{relative} was deleted since the task start')
+
+
+def _file_view_node(graph, file, name):
+    """Resolve the same map node through the file or importable name, including functions in test files."""
+    from .anchors import _agreement_positions
+
+    module = graph.con.execute('SELECT module FROM file WHERE path = ?', (file,)).fetchone()
+    if module is None:
+        return None
+    direct = graph.node(module[0] + ':' + name)
+    if (direct is not None and direct['file'] == file and
+            (direct['kind'] != 'const' or direct['language'] == 'python')):
+        return direct
+    found = _agreement_positions(graph, {file: module[0]})[module[0]].get(name, ())
+    return graph.node(found[0]) if len(found) == 1 else None
+
+
+def _dotted_view_node(graph, query):
+    """Read a dotted locator only when one module boundary identifies one map node."""
+    if ':' in query or not all(part.isidentifier() for part in query.split('.')):
+        return None
+    choices = {}
+    for index, character in enumerate(query):
+        if character == '.':
+            spelling = query[:index] + ':' + query[index + 1:]
+            if ident := graph.canonical(spelling):
+                choices[ident] = spelling
+    return next(iter(choices.items())) if len(choices) == 1 else None
+
+
+def _constant_lines(graph, name, declarations):
+    lines = []
+    plural = len(declarations) > 1
+    if plural:
+        values = {row['value'] for row in declarations}
+        lines.append(f'{len(declarations)} declarations' + ('; values differ' if len(values) > 1 else ''))
+    for row in declarations:
+        title = '' if plural else name + ' '
+        lines.append(f'{row["file"]}:{row["line"]} {title}= {row["value"]}')
+        for reader in graph.constant_readers(row['id']):
+            if node := graph.node(reader):
+                lines.append(f'read by {node["qual"]} ({node["file"]}:{node["line"]})')
+        for default in graph.constant_defaults(row['id']):
+            field = default['field'].partition(':')[2]
+            lines.append(f'default of {field} ({default["file"]}:{default["line"]})')
+    return list(dict.fromkeys(lines))
+
+
+def _field_declarations(graph, name):
+    fields = graph.python_fields(name.rpartition('.')[2])
+    if '.' in name:
+        return [row for row in fields if row['field'].partition(':')[2] == name]
+    return fields
+
+
+def _field_fact(row):
+    field = row['field'].partition(':')[2]
+    default = (f', default {row["value"]!r}' if row['literal'] or 'values' in row else
+               f', default {row["expr"]}' if row.get('expr') else '')
+    return f'{field} ({row["file"]}:{row["line"]}{default})'
+
+
+def _string_facts(graph, value):
+    operators = {'Eq': '==', 'NotEq': '!=', 'Lt': '<', 'LtE': '<=', 'Gt': '>', 'GtE': '>=',
+                 'Is': 'is', 'IsNot': 'is not', 'In': 'in', 'NotIn': 'not in'}
+    uses = [f'compared at {file}:{line} {qual}' + (f' ({field} {operators.get(op, op)})' if field else '')
+            for file, line, qual, field, op in graph.string_decisions(value)]
+    for file, line, qual, callee, position in graph.recorded_string_arguments(value):
+        argument = f'argument {position + 1}' if isinstance(position, int) else f'keyword {position}'
+        uses.append(f'{argument} of {callee} in {qual} ({file}:{line})')
+    for row in graph.constant_members(value):
+        role = 'key' if row['context'] == 'constant_key' else 'member'
+        uses.append(f'{role} of {row["declaration"]} ({row["file"]}:{row["line"]})')
+    return [f'string {value!r}: {fact}' for fact in dict.fromkeys(uses)]
+
+
+def _alias_score(name, alias, words):
+    bound = alias.partition(' (')[0]
+    short = bound.partition(':')[2].rpartition('.')[2]
+    query = name.rsplit(':', 1)[-1].rpartition('.')[2]
+    if bound.casefold() == name.casefold() or short.casefold() == query.casefold():
+        return 1000
+    return len(words & tokens(short))
+
+
 def show(cfg, query=None, *, full=False, last=False):
     if last:
         if query:
@@ -1332,6 +1462,14 @@ def show(cfg, query=None, *, full=False, last=False):
                 print(f'OWNER {query}\n' + _stored_text(f'.flowguard/requests/{query}.md', request.read_bytes()))
                 return 0
             raise ValueError(f'{query}: stored original is not verified')
+    if query:
+        from .signals import family_of
+        if ':' in query and family_of(query):
+            return _show_finding(cfg, query)
+        if path_notice := _path_notice(cfg, query):
+            from .differences import display
+            display(f'show {query}\n{path_notice}')
+            return 0
     data = cache.read(cfg)
     rules = data['summary']['rules']
     if not query:
@@ -1398,15 +1536,18 @@ def show(cfg, query=None, *, full=False, last=False):
         # A site as known.toml writes it, `path:symbol` with a file of the repository: the symbol's facts, or the node
         # branch for the function it names (one position of that file, as `sources.site_resolver` reads it).
         spot, colon, name = query.rpartition(':')
-        site = bool(path is None and colon and _repository_path(cfg, spot) == spot and (cfg.root / spot).is_file())
-        target = None
+        file = _repository_path(cfg, spot) if colon else None
+        site = path is None and file is not None and (cfg.root / file).is_file()
+        target = _file_view_node(graph, file, name) if site else None
         if site:
-            from .anchors import _agreement_positions
-            module = graph.con.execute('SELECT module FROM file WHERE path = ?', (spot,)).fetchone()
-            found = _agreement_positions(graph, {spot: module[0]})[module[0]].get(name, ()) if module else ()
-            target = graph.node(found[0]) if len(found) == 1 else None
+            spot = file
         else:
             name = query
+        direct_node = target or (None if site else graph.node(graph.canonical(query) or query))
+        dotted = _dotted_view_node(graph, query) if direct_node is None and path is None and not site else None
+        if dotted:
+            direct_node = graph.node(dotted[0])
+            target = direct_node
         anchors, pointers = _source_pointers(index, [query], graph, full=full)
         hidden = []         # the number of last-run lines `concerning` leaves out without --full
         from .docs import described_by, module_lines
@@ -1422,7 +1563,7 @@ def show(cfg, query=None, *, full=False, last=False):
         # Every view begins with its header, the map notice and what concerns the query (gate-6: an anchor's view; gate-4:
         # a site query, a map id and a module or document view began with their node or module line, the Map line in
         # their middle).
-        opening = [f'show {query}', *([notice] if notice else []), *concerning]
+        opening = [f'show {query}' + (f' (read as {dotted[1]})' if dotted else ''), *([notice] if notice else []), *concerning]
         if anchors:
             display('\n'.join(opening))
             print('\n'.join(pointers))
@@ -1471,10 +1612,26 @@ def show(cfg, query=None, *, full=False, last=False):
         if module is not None:          # R98: a module's contracts and connections, the texts right after its entries
             display('\n'.join([*opening, *module[0], *module[2]]))
             return 0
-        node = target or (None if site else graph.node(graph.canonical(query) or query))
+        node = direct_node
+        from .owners import _counted, declaration_lines, field_models_line, holder_lines, model_lines
+        if node and node['kind'] in ('model', 'table'):
+            schema = model_lines(graph, node['qual'], file=node['file'])
+        elif node is None and not FIELD_QUERY.fullmatch(name):
+            schema = model_lines(graph, name, file=spot if site else None)
+        else:
+            schema = []
+        if schema and (site or node):
+            display('\n'.join([*opening, *schema]))
+            return 0
+        constants = graph.python_constants(node['qual'] if node else name, file=spot if site else None,
+                                           ident=node['id'] if node and node['kind'] == 'const' else None)
+        if constants and (site or node):
+            display('\n'.join([*opening, *_constant_lines(graph, node['qual'] if node else name, constants)]))
+            return 0
         if node:
             display('\n'.join([*opening, *_node_lines(graph, node, query, full=full, again=query)]))
-            # A function an anchor marks is bound already: its reason not to search names no binding step.
+            if node['kind'] == 'test':
+                return 0
             found = graph.search_homes(node['id'], k=None,
                                        bound=any(anchor.target == node['id'] for anchor in index.entries))
             if not found['searched']:
@@ -1482,15 +1639,25 @@ def show(cfg, query=None, *, full=False, last=False):
             if candidates := _candidate_lines(found, full, 'candidate '):
                 print('\n'.join(candidates))
             return 0
+        if site and not graph.con.execute('SELECT 1 FROM file WHERE path = ?', (spot,)).fetchone():
+            display('\n'.join([*opening, f'{spot} is excluded from the map: no mapped file at that path']))
+            return 0
+        fields = _field_declarations(graph, name) if not site else []
+        if len(fields) == 1 and '.' not in name:
+            name = fields[0]['field'].partition(':')[2]
+        if fields and '.' not in name:
+            field_lines = [f'fields named {name}:', *(_field_fact(row) for row in fields)]
+        else:
+            field_lines = []  # the writer view already renders class-body defaults as declarations
         words = tokens(name)
-        from .owners import _counted, declaration_lines, field_models_line, holder_lines, model_lines   # read first
-        read = declaration_lines(graph, name)
-        if not FIELD_QUERY.fullmatch(name):          # a model or table, a field of Prisma models, a method holder
-            read += [*model_lines(graph, name), *filter(None, [field_models_line(graph, name)]),
-                     *holder_lines(graph, name, full=full)]
+        spaced = re.sub(r'[\s_]+', '', name).casefold() if re.search(r'\s', name.strip()) else ''
+        read = [*schema, *_constant_lines(graph, name, constants), *field_lines, *declaration_lines(graph, name, file=spot if site else None)]
+        if not site and not FIELD_QUERY.fullmatch(name):  # fields or holders found elsewhere belong to bare queries
+            read += [*filter(None, [field_models_line(graph, name)]), *holder_lines(graph, name, full=full)]
         ranked = [(3000 - order, line) for order, line in enumerate(read)]
         knows = bool(read)          # the map read the name itself: names that share a word with it wait for --full
-        named = False               # a rule or an import names it too: no `not on the map` line
+        named = False               # a rule names it too: no `not on the map` line
+        exact_alias = False
         unknown, written = '', None
         if FIELD_QUERY.fullmatch(name):      # Model.field or table.column: who writes it
             written = graph.writes(name)
@@ -1498,7 +1665,7 @@ def show(cfg, query=None, *, full=False, last=False):
             # one before it, all within (1998, 2000].
             ranked.extend((2000 - bool(row['unclear']) - order / len(written), line)
                           for order, (row, line) in enumerate(zip(written, _write_lines(cfg, written, fixtures=True))))
-            unknown = _unknown_model(graph, name)
+            unknown = '' if fields else _unknown_model(graph, name)
             from . import health, owners as checks       # several files write it and nobody owns it: say so first
             change = checks.Change(cfg, graph, None)
             for issue in health.writers(change, index, written, listed=True).issues:
@@ -1532,6 +1699,8 @@ def show(cfg, query=None, *, full=False, last=False):
                 if entry.id not in known and (shared := words & tokens(f'{entry.why} {entry.ask}')):
                     ranked.append((900 + len(shared), _known_line(entry)))
         owners = graph.outline(('function', 'method', 'class'))
+        if site:
+            owners = {ident: row for ident, row in owners.items() if row['file'] == spot}
         held = _held_methods(graph, name)
         decided = {}
         for ident, field, identity in graph.con.execute('SELECT node, field, identity FROM site'):
@@ -1540,7 +1709,9 @@ def show(cfg, query=None, *, full=False, last=False):
         for ident, item in owners.items():
             last = item['qual'].rsplit('.', 1)[-1]          # a member the map names by its line, `name@490`, is name
             names = {ident.casefold(), item['qual'].casefold(), last.casefold(), re.sub(r'@\d+$', '', last).casefold()}
-            score = 1000 if name.casefold() in names or ident in held else 0
+            # A compound class name also accepts its spaced spelling.
+            class_words = item['kind'] == 'class' and bool(spaced) and spaced == last.replace('_', '').casefold()
+            score = 1000 if name.casefold() in names or ident in held or class_words else 0
             # Only an owner whose text can hold a query word is split into words (may_share is exact).
             if any(may_share(words, text) for text in decided.get(ident, ())):
                 sites = graph.sites(ident)
@@ -1559,17 +1730,28 @@ def show(cfg, query=None, *, full=False, last=False):
                 views += _node_lines(graph, graph.node(ident), ident, full=full, again=ident, writes=writes, callers=callers)
         else:
             ranked.extend((score, f'{ident} {owners[ident]["file"]}:{owners[ident]["line"]}') for score, ident in exact)
-        for ident, aliases in graph.import_aliases(name).items():       # the names an import binds to an owner
-            item = graph.node(ident)
-            ranked.extend((1000, f'{alias} -> {ident} {item["file"]}:{item["line"]}') for alias in aliases)
-            named = True
-        knows = knows or bool(exact)
-        if not knows and not named and not unknown and not re.search(r'\s', name.strip()) and not _map_knows(graph, name, written):
-            unknown = f'not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named {name}'
+        if not site:
+            for ident, aliases in graph.import_aliases(name).items():
+                item = graph.node(ident)
+                for alias in aliases:
+                    score = _alias_score(name, alias, words)
+                    exact_alias = exact_alias or score == 1000
+                    ranked.append((score, f'{alias} -> {ident} {item["file"]}:{item["line"]}'))
+        if not read and not exact and not exact_alias and not named and written is None:
+            declared = graph.con.execute("SELECT id, file, line FROM node WHERE kind != 'module' AND qual=? "
+                                         "AND (? IS NULL OR file=?) ORDER BY file,line", (name, file, file)).fetchall()
+            ranked.extend((1000, f'{ident} {path}:{line}') for ident, path, line in declared)
+            knows = knows or bool(declared)
+        knows = knows or bool(exact) or exact_alias
+        if not knows and not named and not unknown and not _map_knows(graph, name, written):
+            unknown = (f'not on the map: no function, class, type, constant, enum, Prisma model or field, '
+                       f'or SQL table or column is named {name} (other string literals and resource text are not searched)')
         ranked.sort(key=lambda row: (-row[0], row[1]))
         matches = [line for score, line in ranked if score < 1000]
-        head = [*opening, *([unknown] if unknown else []), *views,
-                *(line for score, line in ranked if score >= 1000)]
+        exact_lines = [line for score, line in ranked if score >= 1000]
+        strings = [] if site else _string_facts(graph, query)
+        ordered = [*exact_lines, *views] if schema else [*views, *exact_lines]
+        head = [*opening, *strings, *([unknown] if unknown else []), *ordered]
         complete = [*head, *([f'word matches: the {_counted(len(matches), "line")} below only share'
                               f'{"s" if len(matches) == 1 else ""} a word with {query}'] if matches else []), *matches]
         from .differences import display          # a structure line carries Chinese text: escape what the console cannot show
@@ -1586,7 +1768,10 @@ def show(cfg, query=None, *, full=False, last=False):
             adds = len(complete) - len(kept) + (hidden[0] - 1 if hidden and marker >= len(kept) else 0)
             sharing = f', {len(matches)} of them only share{"s" if len(matches) == 1 else ""} a word with {query}' \
                 if matches and len(head) >= len(kept) else ''
-            view = [*kept, f'... {adds} more lines{sharing}: python -m flowguard show {_spelled(query)} --full lists them all']
+            qualified = (f' (exact view: python -m flowguard show {_spelled(exact[0][1])})'
+                         if len(exact) == 1 and sharing else '')
+            view = [*kept, f'... {adds} more lines{sharing}: python -m flowguard show {_spelled(query)} --full lists them all'
+                    + qualified]
         display('\n'.join(view))
     return 0
 

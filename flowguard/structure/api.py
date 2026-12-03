@@ -277,6 +277,71 @@ class MapHandle:
         return self._language_rows([self._folded(row) for row in self._syntax('assignments')
                 if include_unknown or row.get('literal',True)],language)
 
+    def python_fields(self, name):
+        """Class-body declaration and default facts for a field name, excluding assignments outside the class body."""
+        targets = {field for _, _, facts in self._kinds('assignments.fields')
+                   for field in facts.get('assignments.fields', ())
+                   if field and field.rpartition('.')[2] == name}
+        if not targets:
+            return []
+        classes = self.outline(('class',))
+        return [self._folded(row) for row in self.assignments_to(targets)
+                if row['node'] in classes and row.get('field') == row['node'] + '.' + name]
+
+    def python_constants(self, name, *, file=None, ident=None):
+        """Python constant declarations of this exact name and optional file or node."""
+        from .readers.registry import language_for
+        rows = self.con.execute("SELECT id, module, qual, file, line, sig FROM node "
+                                "WHERE kind='const' AND (qual=? OR id=?) ORDER BY file,line", (name, ident or ''))
+        return [dict(id=node, module=module, name=qual, file=path, line=line, value=value)
+                for node, module, qual, path, line, value in rows
+                if language_for(path) == 'python' and (not file or file == path) and (not ident or ident == node)]
+
+    def constant_readers(self, constant):
+        """Independent read edges and decision-site identities for one constant."""
+        readers = {src for (src,) in self.con.execute("SELECT src FROM edge WHERE dst = ? AND kind = 'reads'", (constant,))}
+        readers.update(src for (src,) in self.con.execute("SELECT node FROM site WHERE identity = ? OR identity LIKE ?",
+                                                         (constant, constant + "[%")))
+        return sorted(readers)
+
+    def constant_defaults(self, constant):
+        """Defaults that directly name this constant, including a resolved imported alias."""
+        module, _, qual = constant.partition(':')
+        spelling = module + '.' + qual
+        classes = self.outline(('class',))
+        reads = {(row['file'], row['line'], row['node'], row['text'])
+                 for row in self._syntax('symbol_reads') if row['node'] in classes
+                 and (row['resolved'] == spelling or row['resolved'] == qual
+                      and row['node'].partition(':')[0] == module)}
+        return [row for row in self._syntax('assignments')
+                if (row['file'], row['line'], row['node'], row.get('expr')) in reads]
+
+    def constant_members(self, value):
+        """The declarations with this exact string key or member."""
+        return [row for row in self._syntax('literals')
+                if row['context'] in ('constant_key', 'constant_member') and row['value'] == value]
+
+    def string_decisions(self, value):
+        """Exact string values of indexed decision sites and syntactic comparisons."""
+        structured = self.con.execute("SELECT s.file,s.line,n.qual,s.field,s.op FROM site s JOIN node n ON n.id=s.node "
+                                      "WHERE s.vkind='str' AND s.value IN (?, ?) ORDER BY s.file,s.line,n.qual",
+                                      (json.dumps(value), json.dumps(value, ensure_ascii=False))).fetchall()
+        locations = {(file, line, qual) for file, line, qual, _, _ in structured}
+        return [*structured, *((row['file'], row['line'], row['function'], '', '')
+                               for row in self._syntax('literals')
+                               if row['context'] == 'compare' and row['value'] == value
+                               and (row['file'], row['line'], row['function']) not in locations)]
+
+    def recorded_string_arguments(self, value):
+        """Arguments the Python reader already records for its environment-name analysis."""
+        from .extract import ENV_NAME
+        if not ENV_NAME.fullmatch(value):
+            return []
+        rows = self.con.execute("SELECT file,line,qual,raw FROM node WHERE kind IN ('function','method') "
+                                "AND raw <> x'' ORDER BY file,line,qual")
+        return [(file, line, qual, callee, position) for file, line, qual, raw in rows
+                for callee, position, spelling in store.unpack(raw).get('cargs', ()) if spelling == repr(value)]
+
     def _value_env(self, module):
         """The module's folded constants for its own code: own constants and imported ones."""
         from . import decide
@@ -1369,7 +1434,8 @@ class MapHandle:
         """String literals used to decide or name a value: comparisons (compare), switch cases (case),
         returned values (return), union type members (union), `new Set([...])` (set), array elements
         (array) and `.includes()/.has()` arguments (member). Object keys, logging calls and error
-        messages are left out. A JS/TS comparison with a constant's name (`status === ACTIVE`,
+        messages are left out, except for keys and members of literal Python module constants
+        (constant_key and constant_member). A JS/TS comparison with a constant's name (`status === ACTIVE`,
         `kind === Kind.A`) is a compare row with the folded value and `name` (see `_compared_values`)."""
         self._mark_query('literals', language)
         folded = [row for row in self._compared_values() if isinstance(row['value'], str)]
@@ -1901,12 +1967,7 @@ class MapHandle:
         kinds = {i: (self.node(i) or {}).get("kind") for i in changed}
         constants = [{"id": i, "old": o, "new": n} for i, c, _, _, o, n in delta
                      if c == "changed" and kinds.get(i) == "const"]
-        readers = {}
-        for c in constants:
-            found = {s for (s,) in con.execute("SELECT src FROM edge WHERE dst = ? AND kind = 'reads'", (c["id"],))}
-            found |= {s for (s,) in con.execute("SELECT node FROM site WHERE identity = ? OR identity LIKE ?",
-                                                (c["id"], c["id"] + "[%"))}
-            readers[c["id"]] = sorted(found)
+        readers = {constant['id']: self.constant_readers(constant['id']) for constant in constants}
         removed_readers = {i: self._removed_readers(i) for i in removed}
         dirty = set(changed) | set(added) | set(removed) | {r for v in readers.values() for r in v} \
             | {r for v in removed_readers.values() for r in v}

@@ -1011,10 +1011,32 @@ def syntax_records(tree, module, rel):
 
         visit_AsyncWith = visit_With
 
+        def constant_members(self, declaration, name, value):
+            """String keys and members of a module constant, tied to the declaration's location."""
+            if not name or not name.strip('_').isupper():
+                return
+            if (isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == 'frozenset'
+                    and self.resolve(value.func) == 'frozenset' and len(value.args) == 1 and not value.keywords):
+                value = value.args[0]
+                members = value.elts if isinstance(value, (ast.List, ast.Tuple, ast.Set)) else ()
+                context = 'constant_member'
+            elif isinstance(value, ast.Dict):
+                members, context = value.keys, 'constant_key'
+            elif isinstance(value, (ast.Tuple, ast.Set)):
+                members, context = value.elts, 'constant_member'
+            else:
+                return
+            for item in members:
+                if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                    self.add('literals', declaration, column=item.col_offset + 1, value=item.value,
+                             context=context, declaration=name, function='<module>')
+
         def visit_Assign(self, node):
             self.assignment(node, node.targets, node.value)
             named = not self.qual and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
             declaring, self.declaring = self.declaring, node.targets[0].id if named else self.declaring
+            if named:
+                self.constant_members(node, self.declaring, node.value)
             self.generic_visit(node)
             self.declaring = declaring
 
@@ -1043,6 +1065,8 @@ def syntax_records(tree, module, rel):
             if isinstance(node.target, ast.Name) and kind and not self.in_class_body():    # `x: Settings = ...` types x
                 self.reading[node.target.id] = (kind, ())
             declaring, self.declaring = self.declaring, node.target.id if not self.qual and isinstance(node.target, ast.Name) else self.declaring
+            if not self.qual and isinstance(node.target, ast.Name):
+                self.constant_members(node, self.declaring, node.value)
             self.generic_visit(node)
             self.declaring = declaring
 

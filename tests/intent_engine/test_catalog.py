@@ -889,7 +889,7 @@ def test_show_of_a_name_or_path_begins_with_the_known_entries_and_rules_that_con
     # no such name and says so.
     assert shown('frobnicateWidgets') == ['show frobnicateWidgets', NOTICE, 'not on the map: no function, class, type, '
                                           'constant, enum, Prisma model or field, or SQL table or column is named '
-                                          'frobnicateWidgets']
+                                          'frobnicateWidgets (other string literals and resource text are not searched)']
     lines = shown('ProjectRequest.decisionMetadata')
     assert lines[:2] == ['show ProjectRequest.decisionMetadata', NOTICE] and not [
         line for line in lines if line.startswith(('known.', 'rule'))], lines
@@ -1451,8 +1451,10 @@ def test_a_known_entry_s_bare_id_is_that_entry_and_words_find_the_entries_sharin
     whole = capsys.readouterr().out.splitlines()
     assert shown('percent-scale') == whole and whole[0] == 'known.percent-scale: act ask, asked on 2026-11-15', whole
     # an entry that shares a word is the first word match, after the line that says they only share a word
-    assert shown('percent scale')[:4] == ['show percent scale', NOTICE,
-                                          'word matches: the 2 lines below only share a word with percent scale', ASKED]
+    phrase = shown('percent scale')
+    assert phrase[:2] == ['show percent scale', NOTICE]
+    assert phrase[2].startswith('not on the map:')
+    assert phrase[3:5] == ['word matches: the 2 lines below only share a word with percent scale', ASKED]
     # After the exact matches: here the intent rule that decides 'iso weeks in a year'.
     lines = shown('ISO weeks in a year')
     assert lines[:3] == ['show ISO weeks in a year', NOTICE, RULE + ' A year has 53 ISO weeks when its '
