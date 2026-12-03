@@ -321,8 +321,11 @@ def test_req_add_says_how_a_lasting_rule_cites_the_stored_words(shop, tmp_path):
         assert stored.returncode == 0, stored.stdout + stored.stderr
         lines = display_text(stored).splitlines()
         assert lines[0].startswith(f'stored {identifier} (request, sha ')
+        assert lines[1] == (
+            f'{identifier} holds {len(words.read_bytes())} bytes; without --offer the archive does not keep the options '
+            'it answers (req add REPLY --offer FILE --picked TEXT stores them)'), lines
         # The hint names the one place a continuing rule lives (design 4.4) and the one source form it cites.
-        assert lines[1] == ('if these words set a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] '
+        assert lines[2] == ('if these words set a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] '
                             f'text = "..." source = \'{identifier} "<exact words>"\''), lines
 
 

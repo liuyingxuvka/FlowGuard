@@ -20,6 +20,8 @@ The brief from `python -m flowguard` has at most eight lines (the baseline, the 
 
 ## Where rule fields come from
 
+`show rules` and `show rule.<id>` identify the catalog's wording and the checked citation separately. A verified citation can say `(quote found in R1)`, `(quote found in the option R2 picked: the agent's option, the owner's pick)`, or `(sentence found in SPEC.md)`. Each citing intent test has a file, line, and last recorded pytest result. When there is no citation the view says `cited by no intent test: nothing checks this rule against code`. A declaration's view and the catalog entry show up to three literal row inputs per declaration. `--full` lists them all. For a plain `req add` reply shorter than 40 bytes, the receipt identifies `--offer` as the way to keep the options with the reply.
+
 A rule runs only Python functions: one bound to a TS/JS function is red (`... is not Python: a rule runs only Python functions`), and TS/JS copies are compared by `same` alone. A rule bound to an anchor (`anchor="NAME"`) reads its fields, in this order:
 
 1. The anchor's input parameters: the rule's own items run the anchor on each case class of the rule (`NAME[module.function:cells]`) and on its literal rows (`NAME[module.function:rows]`); no scenario test is needed.

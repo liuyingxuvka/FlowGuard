@@ -724,9 +724,11 @@ def _source_lines(text, valid, reason, archive):
         label = 'picked option' if source.kind == 'picked' else 'quote'
         verdict = f'({label} found in {row["id"]}; original unverifiable here)'
     elif source.kind == 'picked':
-        verdict = f'(holds: {CHOICE_NOTE})'
+        verdict = f'(quote found in the option {source.rids[0]} picked: {CHOICE_NOTE})'
+    elif source.kind == 'request':
+        verdict = f'(quote found in {source.rids[0]})'
     else:
-        verdict = '(holds)'
+        verdict = f'(sentence found in {source.path})'
     lines = [f'    source: {text} {verdict}']
     if row and valid:
         if row['protection'] and not row['unverified']:
@@ -745,6 +747,37 @@ def _finding_state(runs, entry):
     return 'found in the last run' if any(name == entry.finding for _, name in names) else 'not reported in the last run'
 
 
+def _literal_rows(item, full):
+    rows = [row['inputs'] for row in item.get('row_records', ()) if row['inputs'] and not row['retired']]
+    if not rows:
+        return ''
+    if full or len(rows) <= 3:
+        return 'rows: ' + ', '.join(rows)
+    return 'rows: ' + ', '.join(rows[:3]) + f' (+{len(rows) - 3})'
+
+
+def _catalog_result(data, item):
+    """Describe the last pytest attempt using the result's existing stored timestamp."""
+    identifier = item['id']
+    prefix = f'{item["file"]}::{identifier}['
+    previous = [result for node, result in data['results'].get(identifier, {}).get('items', {}).items()
+                if node.startswith(prefix)]
+    latest = (data['attempt'] or {}).get('stamp')
+    current = [result for result in previous if latest is not None and result['stamp'] == latest]
+    if not current:
+        stamp = max((result['stamp'] for result in previous if result['stamp'] is not None), default=latest)
+        return f'not run since {_when(stamp)}' if stamp is not None else 'last run: no result recorded'
+    if any(result['verdict'] == 'red' for result in current):
+        return 'last run: failed'
+    if any(result['verdict'] != 'ok' or result.get('before') or result.get('provisional') for result in current):
+        return 'last run: unverified'
+    decision = next((result for result in current if result['kind'] == 'rules'), None)
+    if decision is not None:
+        cells = decision['cells']
+        return f'last run: held on {cells} cell{"s" if cells != 1 else ""}'
+    return 'last run: passed'
+
+
 def show_catalog(cfg, query, full=False):
     """`show rules`: every rule of .flowguard/rules.toml (its text, its source and whether it holds now, the intent
     declarations that cite it), every entry of .flowguard/known.toml (act, why, ask, fix, its sites resolved on the
@@ -759,7 +792,8 @@ def show_catalog(cfg, query, full=False):
             resolved, unresolved = known_sites(graph, found.known.values())
     sites = {entry.id: entry for entry in resolved}
     problems = [*found.issues, *unresolved]
-    archive, cited, runs = shared_archive(cfg.root), citing(cfg), cache.read_runs(cfg)
+    archive, data, runs = shared_archive(cfg.root), cache.read(cfg), cache.read_runs(cfg)
+    cited = citing(data['summary']['rules'])
     table, _, wanted = query.partition('.')
     rules = [rule for rule in found.rules.values() if query == 'rules' or table == 'rule' and rule.id == wanted]
     entries = [entry for entry in found.known.values() if query == 'rules' or table == 'known' and entry.id == wanted]
@@ -771,9 +805,17 @@ def show_catalog(cfg, query, full=False):
              f'{len(problems)} input problems'] if query == 'rules' else []
     for rule in rules:
         valid, reason = catalog_authority(parse(rule.source, strict=True), cfg, archive)
-        lines.append(f'rule.{rule.id}: {rule.text}')
+        lines.append(f'rule.{rule.id}:')
+        lines.append(f'    text (rules.toml wording, not archived words; only its source quote is checked): {rule.text}')
         lines.extend(_source_lines(rule.source, valid, reason, archive))
-        lines.extend(f'    cited by {place}' for place in cited.get(rule.id, ()))
+        declarations = cited.get(rule.id, ())
+        if not declarations:
+            lines.append('    cited by no intent test: nothing checks this rule against code')
+        for item in declarations:
+            lines.append(f'    cited by {item["file"]}:{item["line"]} {item["id"]}')
+            lines.append('      ' + _catalog_result(data, item))
+            if rows := _literal_rows(item, full):
+                lines.append('      ' + rows)
     for entry in entries:
         act = (f'ask, asked on {entry.asked}' if entry.asked else 'ask, not asked yet') if entry.act == 'ask' else entry.act
         lines.append(f'known.{entry.id}: act {act}')
@@ -1504,7 +1546,7 @@ def show(cfg, query=None, *, full=False, last=False):
         if query in rules:
             item = rules[query]
             lines = [f'RULE {query}: {item["decides"]}', item.get('doc', '') if full else '', f'source: {item["source"]}',
-                     f'{item["file"]}:{item["line"]}; {item.get("rows", 0)} literal rows']
+                     f'{item["file"]}:{item["line"]}; {item.get("rows", 0)} literal rows', _literal_rows(item, full)]
             lines[1:1] = [*([notice] if notice else []), *concerning]
             for home in item.get('homes', []) if item.get('kind') == 'rule' else []:
                 lines.append('home ' + home)
@@ -3558,6 +3600,9 @@ def requests(cfg, options):
         item = store_request(cfg.root, raw, identifier=options.identifier, supersedes=options.supersedes,
                              name=_input_name(options.file))
         print(f'stored {item["id"]} ({item["kind"]}, sha {item["sha256"][:12]}, {item["bytes"]} bytes)')
+        if item['bytes'] < 40:
+            print(f'{item["id"]} holds {item["bytes"]} bytes; without --offer the archive does not keep the options '
+                  'it answers (req add REPLY --offer FILE --picked TEXT stores them)')
         from .differences import display
         display(f'if these words set a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] text = "..." '
                 f'source = \'{item["id"]} "<exact words>"\'')

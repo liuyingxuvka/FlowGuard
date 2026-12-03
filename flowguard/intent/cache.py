@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 
 from .config import intent_files
-from .loader import api_aliases, api_call_name, literal_problems
+from .loader import api_aliases, api_call_name, is_literal, literal_problems
 from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, cache_dir, content_digest, git_common_directory, git_head, \
     literal_value as _literal
 
@@ -424,11 +424,15 @@ def scan(cfg, texts=None):
                 errors.append(dict(file=relative, line=call.lineno, msg='row registration unresolved by AST: ' + ast.unparse(node)))
                 return []
             for row in [row for argument in call.args for row in rows(argument)]:
-                fields = {k.arg: ast.dump(k.value, include_attributes=False) for k in row.keywords if k.arg not in {'expect', 'why', 'retired'}}
+                inputs = {k.arg: k.value for k in row.keywords if k.arg is not None and k.arg not in {'expect', 'why', 'retired'}}
+                fields = {name: ast.dump(value, include_attributes=False) for name, value in inputs.items()}
                 values = {k.arg: _literal(k.value) for k in row.keywords}
                 retired = values.get('retired')
                 expect = next((ast.dump(k.value, include_attributes=False) for k in row.keywords if k.arg == 'expect'), '')
-                item['row_records'].append(dict(fields=fields, expect=expect, line=row.lineno, retired=retired, why=values.get('why', '')))
+                literal_inputs = all(k.arg is not None for k in row.keywords) and all(map(is_literal, inputs.values()))
+                shown = ' '.join(f'{name}={ast.unparse(value)}' for name, value in sorted(inputs.items())) if literal_inputs else ''
+                item['row_records'].append(dict(fields=fields, expect=expect, line=row.lineno, retired=retired,
+                                                why=values.get('why', ''), inputs=shown))
                 item['retired' if retired else 'rows'] += 1
     def refs(node, names, imported):
         if isinstance(node, ast.Constant):
@@ -574,7 +578,7 @@ def read(cfg: Config):
         output['test_deps'] = {file: dict(group=group, unknown=bool(unknown))
                                for file, group, unknown in con.execute('SELECT * FROM test_dependency')}
         for nodeid, rid, verdict, payload, stamp in con.execute('SELECT item,rule,verdict,payload,stamp FROM result'):
-            output['results'].setdefault(rid, {'items': {}})['items'][nodeid] = json.loads(payload)
+            output['results'].setdefault(rid, {'items': {}})['items'][nodeid] = dict(json.loads(payload), stamp=stamp)
         output['tests'] = {r[0]: dict(zip(('outcome', 'kind', 'reason', 'phase', 'seconds', 'stamp'), r[1:]))
                            for r in con.execute('SELECT * FROM reading')}
         # Keep raw readings for audit, but an obsolete function/parameter from a

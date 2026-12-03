@@ -1,7 +1,9 @@
 """`.flowguard/rules.toml` and `.flowguard/known.toml` (design 4.4): one parser each, fail-closed (an invalid entry is
 a red input finding and counts nothing), sites resolved on the map, what a change loosened in them, and `show rules`."""
 from contextlib import closing
+import io
 import subprocess
+import sys
 import textwrap
 
 import pytest
@@ -11,6 +13,7 @@ from flowguard.intent.config import load_config
 from flowguard.intent.signals import deliver
 from flowguard.map.requests import store_request
 from flowguard.structure import build
+from tests.intent_engine.test_plugin import run as run_pytest
 
 
 def _git(root, *arguments):
@@ -601,12 +604,16 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
         'FlowGuard rules: 2 in .flowguard/rules.toml, 3 known in .flowguard/known.toml, 1 input problems',
-        'rule.three-days: A loan lasts at most three days.',
-        '    source: doc SPEC.md "At most three days." (holds)',
-        '    cited by tests/intent/days.py:DAYS',
-        'rule.members: Members pay less.',
-        '    source: R1 "Members pay less than others." (holds)',
+        'rule.three-days:',
+        '    text (rules.toml wording, not archived words; only its source quote is checked): A loan lasts at most three days.',
+        '    source: doc SPEC.md "At most three days." (sentence found in SPEC.md)',
+        '    cited by tests/intent/days.py:5 DAYS',
+        '      last run: no result recorded',
+        'rule.members:',
+        '    text (rules.toml wording, not archived words; only its source quote is checked): Members pay less.',
+        '    source: R1 "Members pay less than others." (quote found in R1)',
         '    original: Git first commit',
+        '    cited by no intent test: nothing checks this rule against code',
         'known.scale: act ask, not asked yet',
         '    why: fee reads two scales',
         '    ask: Which scale is stored?',
@@ -617,7 +624,7 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
         '    site src/fees.py:WEEKS',
         '    site src/fees.py:Shop.buy',
         '    finding same:WEEKS: no run recorded',
-        '    source: doc SPEC.md "At most three days." (holds)',
+        '    source: doc SPEC.md "At most three days." (sentence found in SPEC.md)',
         'known.unresolved: act fix',
         '    why: w',
         '    site src/fees.py:nothing (see the input problem below)',
@@ -625,13 +632,13 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
         'src/fees.py: name one function, object.method, constant or Model.field of that file -> correct the sites of '
         '[known.unresolved] in .flowguard/known.toml'], lines
     assert cli.show(cfg, 'rule.three-days') == 0
-    assert capsys.readouterr().out.splitlines() == lines[1:4]
+    assert capsys.readouterr().out.splitlines() == lines[1:6]
     assert cli.show(cfg, 'known.weeks') == 0
     start = lines.index('known.weeks: act leave')
     assert capsys.readouterr().out.splitlines() == lines[start:start + 7]
     (tmp_path / 'SPEC.md').write_text('At most four days.\n', encoding='utf-8')
     assert cli.show(cfg, 'rule.three-days') == 0
-    assert capsys.readouterr().out.splitlines()[1] == (
+    assert capsys.readouterr().out.splitlines()[2] == (
         '    source: doc SPEC.md "At most three days." (does not hold: SPEC.md does not contain "At most three days." '
         '-> quote the document exactly)')
 
@@ -644,6 +651,88 @@ def test_show_of_an_entry_names_the_problem_of_its_file(tmp_path, capsys):
                                                    'not TOML: '), lines
     # The other file's problem is not this entry's.
     assert cli.show(cfg, 'known.scale') == 0 and 'rules-file' not in capsys.readouterr().out
+
+
+def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys):
+    rules = '''
+        [rule.window]
+        text = "Allow requests within three days."
+        source = 'R1 "三天内"'
+        [rule.uncited]
+        text = "Count calendar days from creation."
+        source = 'R1 "三天内"'
+    '''
+    cfg = _project(tmp_path, rules=rules, known=None)
+    store_request(tmp_path, '订单最多三天内可以接受。'.encode(), identifier='R1')
+    _commit(tmp_path)
+    assert cli.show(cfg, 'rules') == 0
+    uncited = capsys.readouterr().out
+    assert uncited.count('(quote found in R1)') == 2, uncited
+    assert uncited.count('cited by no intent test: nothing checks this rule against code') == 2, uncited
+    assert 'text (rules.toml wording, not archived words; only its source quote is checked):' in uncited
+    assert 'your summary' not in uncited
+
+    _commit(tmp_path, {
+        'window.py': '''
+            # flowguard: same WINDOW(days: int) -> allowed: bool
+            def available(days: int) -> bool:
+                return days <= 3
+        ''',
+        'tests/intent/window.py': '''
+            from flowguard.intent import rule, row
+
+            @rule('WINDOW', decides='availability', source='rule.window', fields={'days': int}, anchor='WINDOW', confirmed='R1')
+            def WINDOW(days):
+                return days <= 3
+
+            WINDOW.rows(
+                row(days=0, expect=True, why='same day'),
+                row(days=1, expect=True, why='next day'),
+                row(days=2, expect=True, why='two days'),
+                row(days=3, expect=True, why='last day'),
+                row(days=4, expect=False, why='after window'),
+                row(days=5, expect=False, why='late'),
+            )
+        ''',
+        'tests/test_flowguard_intent.py': cli.SENTINEL,
+        'tests/test_window.py': 'def test_valid():\n    from window import available\n    assert available(3)\n',
+    })
+    assert cli.show(cfg, 'rule.window') == 0
+    text = capsys.readouterr().out
+    assert 'cited by tests/intent/window.py:4 WINDOW' in text and 'last run: no result recorded' in text, text
+    assert 'rows: days=0, days=1, days=2 (+3)' in text, text
+    for query in ('rule.window', 'WINDOW'):
+        assert cli.show(cfg, query, full=True) == 0
+        text = capsys.readouterr().out
+        assert 'rows: days=0, days=1, days=2, days=3, days=4, days=5' in text, text
+
+    result = run_pytest(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert cli.show(cfg, 'rule.window') == 0
+    shown = capsys.readouterr().out
+    assert 'last run: held on ' in shown and ' cells' in shown, shown
+    result = run_pytest(tmp_path, 'tests/test_window.py')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert cli.show(cfg, 'rule.window') == 0
+    shown = capsys.readouterr().out
+    assert 'not run since ' in shown and 'last run: held' not in shown, shown
+
+
+def test_short_plain_request_receipt_says_its_offer_is_not_archived(tmp_path, capsys, monkeypatch):
+    _commit(tmp_path)
+    for identifier, text in [('R37', '同意'), ('R38', 'Use the same calculation whenever the window is checked.')]:
+        raw = text.encode()
+        with io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8') as stdin:
+            monkeypatch.setattr(sys, 'stdin', stdin)
+            assert cli.main(['--root', str(tmp_path), 'req', 'add', '-', '--id', identifier]) == 0
+        receipt = capsys.readouterr().out
+        hint = (f'{identifier} holds 6 bytes; without --offer the archive does not keep the options it answers '
+                '(req add REPLY --offer FILE --picked TEXT stores them)')
+        if identifier == 'R37':
+            assert hint in receipt, receipt
+        else:
+            assert 'without --offer' not in receipt, receipt
+        assert (tmp_path / f'.flowguard/requests/{identifier}.md').read_bytes() == raw
 
 
 # Shaped like Planning Tool's open matters (its known.toml of 2026-11-15): TS services and utils, a Prisma schema, two
@@ -1480,8 +1569,9 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == 'FlowGuard rules: 12 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
     # the owner's pick of an option the agent offered holds as his pick, never as his words (R105)
-    assert sum(line.startswith('rule.') for line in lines) == 12 and sum(line.endswith('(holds)') for line in lines) == 9
-    assert sum(line.endswith("(holds: the agent's option, the owner's pick)") for line in lines) == 3, lines
+    assert sum(line.startswith('rule.') for line in lines) == 12
+    assert sum('(quote found in R' in line for line in lines) == 9
+    assert sum(line.endswith("picked: the agent's option, the owner's pick)") for line in lines) == 3, lines
 
 
 FEES = {

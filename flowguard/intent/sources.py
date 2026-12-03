@@ -1133,15 +1133,13 @@ def catalog_loosened(cfg, change):
     return loosened(catalog(cfg, change.baseline), catalog(cfg))
 
 
-def citing(cfg):
-    """{rule id: ['path:declaration id' of each intent declaration whose source is rule.<id>]}, from the static scan of
-    the intent files (no code runs)."""
-    from .cache import scan
+def citing(declarations):
+    """Group the statically read declarations that cite a catalog rule by that rule's id."""
     found = {}
-    for identifier, item in scan(cfg)['rules'].items():
+    for item in declarations.values():
         match = RULE_FORM.fullmatch(item['source'].strip()) if isinstance(item['source'], str) else None
         if match:
-            found.setdefault(match[1], []).append(f'{item["file"]}:{identifier}')
+            found.setdefault(match[1], []).append(item)
     return found
 
 

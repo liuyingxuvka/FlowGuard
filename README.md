@@ -135,6 +135,8 @@ When the owner picks one of the options you offered, his pick is his original ch
 
 Questions that are not settled go into `.flowguard/known.toml`, which `python -m flowguard known add FINDING --act leave --why TEXT` writes from the last run. Error handlers that may end without raising are listed in `.flowguard/ledger.toml` with a reason each (`python -m flowguard ledger init` records the existing ones), and a new one that is not listed fails the run. `python -m flowguard show rules` lists the rules and open questions together.
 
+In `show rules` and `show rule.<id>`, `(quote found in R1)` confirms where the quotation came from. Each cited intent test has its own last recorded pytest result. A rule without a citation says `cited by no intent test: nothing checks this rule against code`. A plain `req add` reply shorter than 40 bytes gets a receipt explaining that `--offer` stores the options with the reply.
+
 ## Strengths and limits
 
 What FlowGuard does well:

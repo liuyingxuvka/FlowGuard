@@ -129,6 +129,8 @@ def preview_amount(value: float) -> int:
 
 尚未定下的问题放进 `.flowguard/known.toml`，`python -m flowguard known add FINDING --act leave --why TEXT` 会按上次运行写一条。可能不抛出就结束的异常处理列在 `.flowguard/ledger.toml`，每条写明理由（`python -m flowguard ledger init` 记下已有的）；新增一个没列入的，运行就会失败。`python -m flowguard show rules` 把规则和待定问题一起列出来。
 
+`show rules` 和 `show rule.<id>` 中的 `(quote found in R1)` 表示在 R1 存档中找到了这段引文。引用该规则的 intent 测试各自列出上次 pytest 的记录。没有测试引用时会显示 `cited by no intent test: nothing checks this rule against code`。用 `req add` 保存不足 40 字节的普通回复时，回执会说明如何通过 `--offer` 一起保存选项。
+
 ## 优点与局限
 
 FlowGuard 做得好的：

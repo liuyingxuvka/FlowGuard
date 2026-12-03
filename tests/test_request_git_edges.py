@@ -50,7 +50,7 @@ def test_intent_to_add_is_an_unstaged_placeholder_but_a_staged_empty_file_is_an_
     git(root, 'add', '-N', '--', BODY.as_posix(), META.as_posix())
     assert integrity_problem(root, BODY) is None
     _, shown, _ = call(root, capsys, 'show', 'rules')
-    assert '(holds)' in shown and 'intent-to-add, not staged' in shown and 'checkout --' not in shown
+    assert '(quote found in R1)' in shown and 'intent-to-add, not staged' in shown and 'checkout --' not in shown
     _, listed, _ = call(root, capsys, 'req', 'list')
     assert 'local first-write receipt only' in listed and 'intent-to-add, not staged' in listed
     assert 'checkout --' not in listed and (root / BODY).read_bytes() == WORDS
@@ -133,7 +133,7 @@ def test_original_at_a_shallow_boundary_is_reported_as_unverifiable(tmp_path, ca
     _, listed, _ = call(clone, capsys, 'req', 'list')
     assert 'stored, unverifiable here: the history is shallow' in listed
     _, rules, _ = call(clone, capsys, 'show', 'rules')
-    assert '(quote found in R1; original unverifiable here)' in rules and '(holds)' not in rules
+    assert '(quote found in R1; original unverifiable here)' in rules and '(quote found in R1)' not in rules
 
 
 def test_duplicate_id_explains_the_owner_and_leaves_existing_bytes(tmp_path, capsys):

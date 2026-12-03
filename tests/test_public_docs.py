@@ -81,6 +81,14 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
     assert 'ordinary tests' in prompt and 'Do not model the development task' in prompt
 
 
+def test_catalog_source_and_evidence_labels_are_explained_in_the_public_guides():
+    paths = (ROOT / 'README.md', ROOT / 'README.zh-CN.md', ROOT / 'docs/intent-guide.md', SKILL / 'reference.md')
+    for path in paths:
+        text = path.read_text(encoding='utf-8')
+        assert '`(quote found in R1)`' in text, path
+        assert '`cited by no intent test: nothing checks this rule against code`' in text, path
+
+
 def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
     text = (ROOT / 'README.md').read_text(encoding='utf-8')
     shown = re.search(r'```text\n(.*?)\n```', text, re.S)[1]

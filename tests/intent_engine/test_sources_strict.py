@@ -158,8 +158,10 @@ def test_every_reader_of_a_cited_document_decodes_it_as_the_brief_does(tmp_path,
         True, 'doc AGENTS.md')
     assert ledger._sentence_problem(cfg, ('AGENTS.md', 'One route per function.'), {}) == ''
     assert cli.show(cfg, 'rules') == 0
-    assert capsys.readouterr().out.splitlines()[1:3] == [
-        'rule.exact-add: add is exact', '    source: doc AGENTS.md "Add numbers exactly." (holds)']
+    assert capsys.readouterr().out.splitlines()[1:4] == [
+        'rule.exact-add:',
+        '    text (rules.toml wording, not archived words; only its source quote is checked): add is exact',
+        '    source: doc AGENTS.md "Add numbers exactly." (sentence found in AGENTS.md)']
     assert cli.static_check(cfg) == 0
     capsys.readouterr()
     # Bytes that are neither: each reader names the file and gives the decoder's own text.
@@ -1052,9 +1054,11 @@ def test_a_catalog_rule_citing_a_pick_is_a_source_finding_when_the_pick_does_not
     from flowguard.intent import cli
     assert cli.main(['--root', str(tmp_path), 'show', 'rule.psp']) == 0
     assert capsys.readouterr().out.splitlines() == [
-        'rule.psp: Keep one version.',
-        '    source: R106 picked "先保留一个版本" (holds: the agent\'s option, the owner\'s pick)',
-        '    original: Git first commit']
+        'rule.psp:',
+        '    text (rules.toml wording, not archived words; only its source quote is checked): Keep one version.',
+        '    source: R106 picked "先保留一个版本" (quote found in the option R106 picked: the agent\'s option, the owner\'s pick)',
+        '    original: Git first commit',
+        '    cited by no intent test: nothing checks this rule against code']
 
 
 def test_an_intent_rule_citing_a_pick_holds_and_depends_on_the_offer(tmp_path):
