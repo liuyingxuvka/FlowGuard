@@ -156,14 +156,20 @@ def test_writers_findings_have_lines_of_their_own_only_with_everything():
 ])
 def test_known_fixed_needs_a_finding_whose_family_ran_and_that_is_gone(act, step):
     known = [entry('k', act, 'same:ISO_WEEKS', nodes={'m:f'})]
-    lines, _ = deliver([], touched_functions=(), touched_files=(), known=known, ran={'same'})
+    lines, _ = deliver([], touched_functions={'m:f'}, touched_files=(), known=known, ran={'same'})
     assert lines == [Line('known fixed?', 'known.k', '', 'known.k: copies of ISO_WEEKS now agree', step, (), lines[0].detail)]
     # A run that compared only some names (a pytest session's sealed copies) names them: only those ran.
-    assert deliver([], touched_functions=(), touched_files=(), known=known, ran={'same:ISO_WEEKS'})[0] == lines
+    assert deliver([], touched_functions={'m:f'}, touched_files=(), known=known, ran={'same:ISO_WEEKS'})[0] == lines
     assert deliver([], touched_functions=(), touched_files=(), known=known, ran={'same:OTHER'}) == ([], 0)
+    untouched = deliver([], touched_functions=(), touched_files=(), known=known, ran={'same'})[0][0]
+    assert untouched.text == 'known.k: same:ISO_WEEKS no longer found; this change touches none of its sites'
+    assert untouched.step == (step if act == 'ask' else 'whether it still applies is yours to judge; known.k can then be removed')
+    older_entry = entry('default-flag-from-an-earlier-version-of-the-project', act, 'same:ISO_WEEKS', nodes={'m:f'})
+    [receipt], _ = deliver([], touched_functions=(), touched_files=(), known=[older_entry], ran={'same'})
+    assert signals.render_block([receipt], title='check result').splitlines()[1] == f'known fixed?: {receipt.text} -> {receipt.step}'
     rule = [entry('r', act, 'rule:GRACE')]
     assert [(line.kind, line.text) for line in deliver([], touched_functions=(), touched_files=(), known=rule, ran={'rule:GRACE'})[0]] == [
-        ('known fixed?', 'known.r: rule:GRACE no longer found')]
+        ('known fixed?', 'known.r: rule:GRACE no longer found; this change touches none of its sites')]
     # The family did not run: nothing is said to be fixed (a touched site still gives the known line).
     assert deliver([], touched_functions=(), touched_files=(), known=known, ran={'pair'}) == ([], 0)
     touched = deliver([], touched_functions={'m:f'}, touched_files=(), known=known, ran=frozenset())[0]

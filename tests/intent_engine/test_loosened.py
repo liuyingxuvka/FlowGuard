@@ -54,10 +54,10 @@ def test_an_exception_on_an_on_a_writer_or_a_removed_partner_same_or_writers_agr
         'on=update added to together Item.state',
         'app/w.ts:setKind added to writers Item.note',        # a function of another file, spelled as the comment does
         'writers Item.kind removed',
-        'same LABEL removed from app/a.ts:label',
-        'same LABEL removed from app/gone.ts:label',          # a file this change deletes, read at the baseline
+        'same LABEL removed from app/a.ts:label; same LABEL still marks 0 functions',
+        'same LABEL removed from app/gone.ts:label; same LABEL still marks 0 functions',
     ])
-    same = next(line for line in lines if line.text == 'same LABEL removed from app/a.ts:label')
+    same = next(line for line in lines if line.text.startswith('same LABEL removed from app/a.ts:label;'))
     assert same.function == 'typescript/app/a.ts:label' and same.places == ('app/a.ts:9',)      # the baseline's comment
     exception = next(line for line in lines if line.text.startswith('except='))
     assert exception.name == 'loosened:except:Item.state:typescript/app/a.ts:legacy' and exception.places == ('app/a.ts:1',)
@@ -80,6 +80,20 @@ def test_a_new_agreement_with_an_exception_is_loosened_and_tightening_is_not(tmp
     assert _loosened(tmp_path)[0] == ['on=create replaces on=update in together Item.state']
 
 
+def test_removed_copy_and_new_exception_name_what_the_agreements_still_hold(tmp_path):
+    reference = LABEL.replace('same LABEL', 'same LABEL ref')
+    _commit(tmp_path, {'prisma/schema.prisma': SCHEMA, 'app/a.ts': BASE, 'app/names.ts': reference})
+    changed = _app('// flowguard: together Item.state Item.note,Item.kind except=app/a.ts:legacy(old import)',
+                   '// flowguard: writers Item.note setState', label=LABEL.split('\n', 1)[1])
+    _write(tmp_path, {'app/a.ts': changed})
+    texts, lines = _loosened(tmp_path)
+    assert 'same LABEL removed from app/a.ts:label; same LABEL still marks 1 function: app/names.ts:label (ref)' in texts
+    exception = next(line for line in lines if line.text.startswith('except='))
+    assert 'agreement: together Item.state Item.note,Item.kind except=app/a.ts:legacy(old import)' in exception.detail
+    assert 'excepted: app/a.ts:legacy' in exception.detail
+    assert any(line.startswith('still held: setState (app/a.ts:') for line in exception.detail)
+
+
 def test_the_python_comment_spellings_are_read_the_same_way(tmp_path):
     source = '''# flowguard: writers Order.status close
 # flowguard: together Order.status Order.reason,Order.at
@@ -100,7 +114,7 @@ def close(order: Order):
                       .replace('writers Order.status close', 'writers Order.status close,reopen').replace('# flowguard: same LIMIT\n', '')})
     assert sorted(_loosened(tmp_path)[0]) == sorted([
         'Order.at removed from together Order.status', 'except=reopen added to together Order.status',
-        'reopen added to writers Order.status', 'same LIMIT removed from app/order.py:close'])
+        'reopen added to writers Order.status', 'same LIMIT removed from app/order.py:close; same LIMIT still marks 0 functions'])
 
 
 SCRIPT = """export async function main(prisma: any) {
@@ -195,7 +209,8 @@ def limit(order: Order):
                       .replace('writers=close', 'writers=close,reopen').replace('# flowguard: sensor LIMIT\n', '')})
     assert sorted(_loosened(tmp_path)[0]) == sorted([
         'Order.at removed from together Order.status', 'except=reopen added to together Order.status',
-        'reopen added to writers Order.status', 'same LIMIT removed from app/order.py:close'])
+        'reopen added to writers Order.status',
+        'same LIMIT removed from app/order.py:close; same LIMIT still marks 1 function: app/order.py:limit (ref)'])
     # Rewritten as the reds say, nothing is loosened; deleted, each agreement is.
     _write(tmp_path, {'app/order.py': source.replace('# flowguard: owner Order.status writers=close with=Order.reason,Order.at',
                                                      '# flowguard: together Order.status Order.reason,Order.at\n'
@@ -206,7 +221,8 @@ def limit(order: Order):
                       .replace('# flowguard: sensor LIMIT\n', '').replace('# flowguard: owner LIMIT\n', '')})
     assert sorted(_loosened(tmp_path)[0]) == sorted([
         'together Order.status Order.reason,Order.at removed', 'writers Order.status removed',
-        'same LIMIT removed from app/order.py:close', 'same LIMIT removed from app/order.py:limit'])
+        'same LIMIT removed from app/order.py:close; same LIMIT still marks 0 functions',
+        'same LIMIT removed from app/order.py:limit; same LIMIT still marks 0 functions'])
 
 
 def test_an_old_same_name_spelling_in_js_compares_on_its_function(tmp_path):
@@ -220,11 +236,15 @@ def test_an_old_same_name_spelling_in_js_compares_on_its_function(tmp_path):
     renamed = sensor.replace('export function label', 'export function other')
     _write(tmp_path, {'app/a.ts': _app(label=renamed),
                       'app/ref.ts': reference.replace('// flowguard: owner LABEL\n', '')})
-    assert _loosened(tmp_path)[0] == ['same LABEL removed from app/ref.ts:label']
+    assert _loosened(tmp_path)[0] == [
+        'same LABEL removed from app/ref.ts:label; same LABEL still marks 1 function: app/a.ts:other']
     # Actual deletion and a renamed mark on a different body still lose the old copy.
-    for current_copy in ('', renamed.replace('return x;', 'return x.trim();')):
+    for current_copy, survivors in (
+        ('', '1 function: app/ref.ts:label (ref)'),
+        (renamed.replace('return x;', 'return x.trim();'), '2 functions: app/a.ts:other, app/ref.ts:label (ref)'),
+    ):
         _write(tmp_path, {'app/a.ts': _app(label=current_copy), 'app/ref.ts': current_reference})
-        assert _loosened(tmp_path)[0] == ['same LABEL removed from app/a.ts:label']
+        assert _loosened(tmp_path)[0] == [f'same LABEL removed from app/a.ts:label; same LABEL still marks {survivors}']
 
 
 def test_an_old_spelling_in_a_file_the_change_leaves_alone_still_states_its_agreement(tmp_path):
@@ -323,12 +343,14 @@ def test_a_comment_moved_to_a_file_with_a_same_named_function_names_another_func
                       'app/c.ts': 'export function label(x: string) { return x + 1; }\n',
                       'app/d.ts': '// flowguard: same LABEL\n' + 'export function label(x: string) { return x + 2; }\n'})
     texts, lines = _loosened(tmp_path)
-    assert sorted(texts) == ['same LABEL removed from app/c.ts:label', 'save added to writers Item.state']
+    removal = ('same LABEL removed from app/c.ts:label; same LABEL still marks 2 functions: '
+               'app/d.ts:label, app/ref.ts:label (ref)')
+    assert sorted(texts) == [removal, 'save added to writers Item.state']
     writer = next(line for line in lines if line.text.startswith('save added'))
     assert writer.places == ('app/b.ts:1',) and writer.name == 'loosened:writer:Item.state:typescript/app/b.ts:save'
     # Moved beside the other save but naming the first one by its path, the agreement means what it meant.
     _write(tmp_path, {'app/b.ts': '// flowguard: writers Item.state app/a.ts:save\n' + SAVE % 'b'})
-    assert _loosened(tmp_path)[0] == ['same LABEL removed from app/c.ts:label']
+    assert _loosened(tmp_path)[0] == [removal]
 
 
 def test_an_exception_moved_with_its_comment_is_loosened_only_when_it_names_another_function(tmp_path):

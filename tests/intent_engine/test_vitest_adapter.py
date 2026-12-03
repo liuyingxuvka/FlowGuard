@@ -1875,9 +1875,13 @@ def test_a_disagreeing_same_name_pair_is_compared_again_in_a_run_without_a_ts_ch
     code, text = _vitest(root, vitest_home)
     block = _block(text)
     assert code == 0 and not [line for line in block if 'same LIMIT' in line], text
-    # the copies were compared on every copy and agree: the entry naming their disagreement may be fixed
-    assert 'known fixed?: known.limit: copies of LIMIT now agree -> the owner has not answered known.limit: if this change settles it, say so in your report' \
-        in block, block
+    # Both copies agree at the committed baseline. This run did not edit them, and the owner's question stays open.
+    fixed = 'known fixed?: known.limit: same:LIMIT no longer found'
+    step = 'the owner has not answered known.limit: if this change settles it, say so in your report'
+    notes = [line for line in block if line.startswith(fixed)]
+    assert len(notes) == 1 and notes[0].endswith(f'touches none of its sites -> {step}'), block
+    code, shown = _flowguard(root, 'show', '--last')
+    assert code == 0 and f'{fixed}; this change touches none of its sites -> {step}' in shown.splitlines(), shown
 
 
 def test_type_guard_copies_are_compared_and_a_pair_this_change_broke_is_red(vitest_home):

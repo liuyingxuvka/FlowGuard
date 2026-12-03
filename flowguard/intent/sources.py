@@ -1162,28 +1162,55 @@ def findings(cfg, graph, change):
     return found
 
 
-def loosened(old, new):
-    """The `loosened` lines (signals.Line) of rules.toml and known.toml from the catalog `old` (the baseline's) to
-    `new` (D9): a rule removed; a known entry removed, or changed in anything but `asked`; a known entry added with an
-    act other than "ask". An entry or file that is invalid now is an input finding instead. A rule's changed text or
-    source is not loosened."""
-    from .signals import LOOSENED_STEP, Line
+def loosened(old, new, *, authority_state=None):
+    """Catalog changes since the baseline, keeping a known removal's finding for the complete delivery."""
+    from .signals import LOOSENED_STEP, KnownRemoval, Line
     invalid = {issue.name for issue in new.issues}
     lines = []
-    def add(identifier, file, text):
-        lines.append(Line('loosened', f'loosened:{identifier}', '', text, LOOSENED_STEP, (f'{file}:{identifier}',)))
+    def add(identifier, file, text, *, detail=(), finding=''):
+        values = ('loosened', f'loosened:{identifier}', '', text, LOOSENED_STEP, (f'{file}:{identifier}',), detail)
+        lines.append(KnownRemoval(*values, finding) if finding else Line(*values))
+
+    def value(key, text):
+        if key == 'act':
+            return text
+        if isinstance(text, str) and len(text) > 120:
+            text = text[:117] + '...'
+        return json.dumps(text, ensure_ascii=False)
+
     if f'rules-file:{RULES}' not in invalid:
-        for identifier in old.rules:
-            if identifier not in new.rules and f'rules-entry:rule.{identifier}' not in invalid:
-                add(f'rule.{identifier}', RULES, f'rule.{identifier} removed from {RULES}')
+        for identifier, entry in old.rules.items():
+            subject = f'rule.{identifier}'
+            if f'rules-entry:{subject}' in invalid:
+                continue
+            current = new.rules.get(identifier)
+            if current is None:
+                add(subject, RULES, f'{subject} removed from {RULES}')
+            elif entry.source != current.source:
+                add(subject, RULES, f'{subject} changed source', detail=(f'source: {entry.source} -> {current.source}',))
+            elif entry.text != current.text:
+                src = parse(current.source, strict=True)
+                origin = src.rids[0] if src.rids else src.path
+                lines.append(Line('impact', f'rules:{subject}', '', f'rules: {subject} text changed since task start '
+                                  f'(source {origin} unchanged)', places=(f'{RULES}:{subject}',)))
     if f'known-file:{KNOWN}' not in invalid:
         for identifier, entry in old.known.items():
             if identifier in new.known:
                 changed = [key for key in KNOWN_KEYS if key != 'asked' and getattr(new.known[identifier], key) != getattr(entry, key)]
                 if changed:
-                    add(f'known.{identifier}', KNOWN, f'known.{identifier} changed ({", ".join(changed)})')
+                    current = new.known[identifier]
+                    detail = [f'{key}: {value(key, getattr(entry, key))} -> {value(key, getattr(current, key))}'
+                              for key in changed]
+                    if 'finding' not in changed:
+                        detail.append(f'finding: {current.finding or "-"}')
+                    if current.source and authority_state is not None:
+                        detail.append(authority_state(current.source))
+                    add(f'known.{identifier}', KNOWN, f'known.{identifier} changed ({", ".join(changed)})',
+                        detail=tuple(detail))
             elif f'known-entry:known.{identifier}' not in invalid:
-                add(f'known.{identifier}', KNOWN, f'known.{identifier} removed from {KNOWN}')
+                add(f'known.{identifier}', KNOWN, f'known.{identifier} removed from {KNOWN}',
+                    detail=(f'act: {entry.act}', f'finding: {entry.finding or "-"}'),
+                    finding=entry.finding if entry.act != 'ask' else '')
         for identifier, entry in new.known.items():
             if identifier not in old.known and entry.act != 'ask':
                 add(f'known.{identifier}', KNOWN, f'known.{identifier} added with act = "{entry.act}"')
@@ -1196,7 +1223,10 @@ def catalog_loosened(cfg, change):
     if not change.baseline or not (catalog_files(cfg) or any(_bytes_at(cfg, change.baseline, name) is not None
                                                            for name in CATALOG_FILES)):
         return []
-    return loosened(catalog(cfg, change.baseline), catalog(cfg))
+    def authority_state(text):
+        valid, reason = catalog_authority(parse(text, strict=True), cfg, None, baseline=change.baseline)
+        return f'source: {text} ({"quote verified" if valid else "does not hold: " + reason})'
+    return loosened(catalog(cfg, change.baseline), catalog(cfg), authority_state=authority_state)
 
 
 def citing(declarations):

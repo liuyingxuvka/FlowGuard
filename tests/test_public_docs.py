@@ -89,6 +89,13 @@ def test_catalog_source_and_evidence_labels_are_explained_in_the_public_guides()
         assert '`cited by no intent test: nothing checks this rule against code`' in text, path
 
 
+def test_guides_describe_resolved_entries_and_the_owners_questions():
+    for path in (ROOT / 'docs/intent-guide.md', SKILL / 'reference.md'):
+        text = path.read_text(encoding='utf-8')
+        assert '`resolved`' in text
+        assert 'Removing an `ask` entry always produces `loosened`' in text
+
+
 def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
     text = (ROOT / 'README.md').read_text(encoding='utf-8')
     shown = re.search(r'```text\n(.*?)\n```', text, re.S)[1]

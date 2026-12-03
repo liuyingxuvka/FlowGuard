@@ -97,7 +97,7 @@ import re as _re
 from flowguard import __version__
 from flowguard.intent.signals import Line
 
-SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|changed|impact|loosened|not compared): |\+\d+ more: )')
+SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|not compared): |\+\d+ more: )')
 VERSION = '.'.join(__version__.split('.')[:2])
 
 

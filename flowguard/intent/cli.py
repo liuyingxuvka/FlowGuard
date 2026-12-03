@@ -199,12 +199,15 @@ def _known_order(entries):
     return sorted(entries, key=lambda entry: 1 if entry.act == 'ask' and entry.asked else KNOWN_ORDER[entry.act])
 
 
-def _known_brief(entry):
+def _known_brief(entry, runs=()):
     """The words of a known.toml entry, one line in the brief and in `show`."""
     if entry.act == 'ask':
         return (f'known.{entry.id}: asked the owner on {entry.asked}, no answer yet: {entry.ask}' if entry.asked
                 else f'known.{entry.id}: open question for the owner: {entry.ask}')
-    return f'known.{entry.id}: {KNOWN_WORDS[entry.act]}: {entry.why}'
+    words = KNOWN_WORDS[entry.act]
+    if entry.finding and _finding_state(runs, entry) == 'not found in the last run (known fixed?)':
+        words += '; not found in the last run'
+    return f'known.{entry.id}: {words}: {entry.why}'
 
 
 def _brief_reds(cfg, data):
@@ -408,7 +411,7 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
              *(f'{error}; its FlowGuard rules block is not compared' for error in unreadable)]
     available = max(0, BRIEF_LINES - len(head) - len(fixed))
     known_slots = min(BRIEF_KNOWN, available)
-    known = [_brief_line(_known_brief(entry), len(waiting) - known_slots if index == known_slots - 1 else 0)
+    known = [_brief_line(_known_brief(entry, runs), len(waiting) - known_slots if index == known_slots - 1 else 0)
              for index, entry in enumerate(waiting[:known_slots])]
     slots = min(BRIEF_RULES, available - len(known))
     rules = list(found.rules.values())
@@ -741,10 +744,15 @@ def _finding_state(runs, entry):
     """What the last runs (`cache.read_runs`, one per slot) said of a known entry's finding."""
     if not runs:
         return 'no run recorded'
-    names = {(line['kind'], line['name']) for run in runs for line in run['lines']}
-    if ('known fixed?', f'known.{entry.id}') in names:
-        return 'not found in the last run (known fixed?)'
-    return 'found in the last run' if any(name == entry.finding for _, name in names) else 'not reported in the last run'
+    identifier = f'known.{entry.id}'
+    for run in runs:
+        if any(line['kind'] == 'known fixed?' and line['name'] == identifier for line in run['lines']):
+            return 'not found in the last run (known fixed?)'
+        if any(line['name'] == entry.finding or (line['kind'] == 'known' and line['name'] == identifier
+                and f'finding: {entry.finding}' in line.get('detail', ())) for line in run['lines']):
+            return 'found in the last run'
+    return ('not listed in the last run (an old finding is listed only when the change touches it; '
+            'check --static --all lists it)')
 
 
 def _literal_rows(item, full):
@@ -879,9 +887,9 @@ def _structure_line(cfg, issue):
     return f'structure: {issue.text} -> ' + '; '.join(f'known.{entry.id}: {step(entry)}' for entry in naming)
 
 
-def _known_line(entry):
+def _known_line(entry, runs=()):
     """A known.toml entry as `show` lists it: the brief's line with the command that prints the whole entry."""
-    return _brief_line(_known_brief(entry), tail=f' (python -m flowguard show known.{entry.id})')
+    return _brief_line(_known_brief(entry, runs), tail=f' (python -m flowguard show known.{entry.id})')
 
 
 def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(), symbol=None, also=(), full=False,
@@ -998,11 +1006,13 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
         elif token is not None and any(token.search(text or '') for text in (entry.why, entry.ask)):
             by_text.append(entry)
 
+    listed = [*_known_order(by_site), *_known_order(by_text)]
+    known_runs = cache.read_runs(cfg) if listed else ()
+
     def known_line(entry):          # the brief's line; one named through a last part says which site, kept whole
-        line = _known_line(entry)
+        line = _known_line(entry, known_runs)
         head, _, rest = line.partition(': ')
         return f'{head} ({through[entry.id]}): {rest}' if entry.id in through else line
-    listed = [*_known_order(by_site), *_known_order(by_text)]
     lines = [known_line(entry) for entry in listed] + list(described)
     modules = dict(graph.con.execute('SELECT module, path FROM file'))
     heads = agreement_heads(graph, index)
@@ -1817,9 +1827,10 @@ def show(cfg, query=None, *, full=False, last=False):
             if score and rid not in listed:        # a rule that concerns the query is listed first already
                 ranked.append((score, f'rule {rid}: {rule["decides"]} {rule.get("doc", "")}'))
         if re.search(r'\s', name.strip()):        # words: the known entries whose why or ask shares one, after the names
+            known_runs = cache.read_runs(cfg)
             for entry in catalog(cfg).known.values():
                 if entry.id not in known and (shared := words & tokens(f'{entry.why} {entry.ask}')):
-                    ranked.append((900 + len(shared), _known_line(entry)))
+                    ranked.append((900 + len(shared), _known_line(entry, known_runs)))
         owners = graph.outline(('function', 'method', 'class'))
         if site:
             owners = {ident: row for ident, row in owners.items() if row['file'] == spot}

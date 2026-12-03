@@ -33,12 +33,12 @@ def _ordered(values):
                   if type(value) in (dict, list) else C._k(value))
 
 
-# ---- the eight kinds of line (5.0) -----------------------------------------------------------------
+# ---- kinds of report line --------------------------------------------------------------------------
 # Every finding reaches the agent as `Line`s of these kinds, in this order. `deliver` gives each member of a
 # finding its kind from the finding's family, whether this change added it (`Issue.fresh`), what this change
 # touches and the entries of `.flowguard/known.toml`; it reads no map, no Git and no file.
 
-KINDS = ('red', 'before', 'known', 'known fixed?', 'changed', 'impact', 'loosened', 'not compared')
+KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', 'not compared')
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,12 @@ class Line:
     places: tuple = ()          # the repository-relative places `text` names; a copies line's also those of the
                                 # finding's other copies, which its text may leave unnamed (`deliver`)
     detail: tuple = ()          # further lines only `show --last` prints
+
+
+@dataclass(frozen=True)
+class KnownRemoval(Line):
+    """A catalog removal awaiting the run's actual finding coverage."""
+    finding: str = ''
 
 
 # family: (can it be red, the kind of a member this change added when it cannot, may known.toml ignore it)
@@ -143,8 +149,13 @@ def _finding_places(entry, places, touched_functions, touched_files):
     return named, f' ({len(named)} of {len(places)} places)' if len(named) < len(places) else ''
 
 
-def _known_detail(entry):
-    return tuple(f'{key}: {getattr(entry, key)}' for key in ('why', 'ask', 'fix', 'source') if getattr(entry, key))
+def _known_detail(entry, *, present=False):
+    detail = tuple(f'{key}: {getattr(entry, key)}' for key in ('why', 'ask', 'fix', 'source') if getattr(entry, key))
+    return detail + ((f'finding: {entry.finding}',) if present else ())
+
+
+def _not_found(finding, names, ran):
+    return bool(finding and finding not in names and (finding in ran or family_of(finding) in ran))
 
 
 def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset(), everything=False, extra=()):
@@ -170,7 +181,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     entry with `everything`) and that has no line yet is `known`, naming the sites this change touches (every site
     when it touches none) and how many sites the entry has. A known line of an ask entry gives its question after
     its places. `extra` are lines already of their kind
-    (changed, impact, loosened, not compared). Lines are unique by (kind, name, function), the first one kept.
+    (changed, impact, loosened, not compared), and pending known removals. A removed entry without an open question
+    whose finding was checked and is absent becomes `resolved`. Lines are unique by (kind, name, function), the first one kept.
     A part's place is one 'path:symbol' (the line reads `{subject}: {place} {what}`, before `{subject} at {place} was
     broken at task start`) or a tuple of them that `what` names itself (`{subject}: {what}`; before: `{subject}
     disagreed at task start {what}` for same-name copies, `was broken at task start` otherwise). A finding that
@@ -239,7 +251,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
                         named, counted = _finding_places(entry, places, touched_functions, touched_files)
                         lines.append(Line('known', f'known.{entry.id}', function, f'known.{entry.id}'
                                           + (f' at {", ".join(named)}{counted}' if named else '') + _asked(entry),
-                                          _known_step(entry), named, _known_detail(entry)))
+                                          _known_step(entry), named, _known_detail(entry, present=True)))
                         said.add(entry.id)
                 if not speaking and issue.held:     # a fact that held, not an agreement that was broken
                     lines.append(Line('before', issue.name, function,
@@ -256,15 +268,29 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     for entry in entries:
         if entry.id in said:
             continue
-        if entry.finding and (family_of(entry.finding) in ran or entry.finding in ran) and entry.finding not in names:
-            gone = (f'copies of {entry.finding.partition(":")[2]} now agree' if family_of(entry.finding) == 'same'
-                    else f'{entry.finding} no longer found')
+        if _not_found(entry.finding, names, ran):
+            touched = bool(entry.nodes & touched_functions or entry.files & touched_files)
+            gone = f'{entry.finding} no longer found'
+            step = FIXED_STEPS[entry.act].format(id=entry.id)
+            if not touched:
+                gone += '; this change touches none of its sites'
+                if entry.act != 'ask':
+                    step = f'whether it still applies is yours to judge; known.{entry.id} can then be removed'
+            elif family_of(entry.finding) == 'same':
+                gone = f'copies of {entry.finding.partition(":")[2]} now agree'
             lines.append(Line('known fixed?', f'known.{entry.id}', '', f'known.{entry.id}: {gone}',
-                              FIXED_STEPS[entry.act].format(id=entry.id), (), _known_detail(entry)))
+                              step, (), _known_detail(entry)))
         elif entry.act != 'ignore' and (everything or entry.nodes & touched_functions or entry.files & touched_files):
             text, places = _known_sites(entry, touched_functions, touched_files)
             lines.append(Line('known', f'known.{entry.id}', '', text, _known_step(entry), places, _known_detail(entry)))
     for line in extra:
+        if isinstance(line, KnownRemoval):
+            if _not_found(line.finding, names, ran):
+                subject = line.name.removeprefix('loosened:')
+                line = Line('resolved', f'resolved:{subject}', '', f'{subject} removed; {line.finding} is no longer found',
+                            places=line.places, detail=line.detail)
+            else:
+                line = Line(line.kind, line.name, line.function, line.text, line.step, line.places, line.detail)
         if line.kind not in KINDS:
             raise ValueError(f'{line.name}: kind {line.kind!r} is not one of signals.KINDS')
         lines.append(line)
@@ -349,7 +375,7 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
 
 
 def render_block(lines, *, title, everything=False, files=()):
-    """The block a run prints: `title`, then the lines in KINDS order. red, loosened and known fixed? are listed in
+    """The block a run prints: `title`, then the lines in KINDS order. red, loosened, resolved and known fixed? are listed in
     full; of the others at most eleven: changed 3, before and known 2 (known lines first) and one line counting the rest, impact 2, not
     compared the item whose map checks did not report to a vitest run (MAP_CHECKS_NOT_RUN) on a line of its own and one
     line summing every other such line up, and one `+N more` for the changed and impact lines left out. One
@@ -384,6 +410,7 @@ def render_block(lines, *, title, everything=False, files=()):
     out += [_said(line, names) for line in before] + [line for line in count if line.startswith('before')]
     out += [_said(line, names) for line in known] + [line for line in count if line.startswith('known')]
     out += [_said(line, names) for line in by['known fixed?']]
+    out += [_said(line, names) for line in by['resolved']]
     out += [_said(line, names) for line in by['changed'][:SHOWN['changed']]]
     out += [_said(line, names) for line in by['impact'][:SHOWN['impact']]]
     out += [_said(line, names) for line in by['loosened']]
@@ -545,7 +572,8 @@ def _said(line, names, *, cap=True):
     written = step[found.start():] if (found := _WRITTEN.search(step)) else ''
     said = _shorten(f'{line.kind}: {text}' + (f' -> {step[:len(step) - len(written)]}' if step else ''),
                     line.places, names) + written
-    if not cap:
+    # Keep both the evidence and the decision text for an obsolete entry or a removed same registration.
+    if not cap or line.kind == 'known fixed?' or line.name.startswith('loosened:same:'):
         return said
     return _cap(said, [names.get(path, path) for path in map(_path_of, line.places) if path],
                 [_shorten(place, (place,), names) for place in line.places if place])

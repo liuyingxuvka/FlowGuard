@@ -2270,8 +2270,9 @@ def test_check_static_says_known_fixed_for_a_ledger_finding_once_a_ledger_judges
     code, text = _static(tmp_path)
     assert code == 0 and _block(text) == [], text
     assert _flowguard(tmp_path, 'ledger', 'init')[0] == 0
-    fixed = ('known fixed?: known.old-handler: ledger:app.py:2 load returns a default no longer found '
-             '-> it was left on purpose: if you meant to fix it, remove known.old-handler and say so in your report')
+    fixed = ('known fixed?: known.old-handler: ledger:app.py:2 load returns a default no longer found; '
+             'this change touches none of its sites -> whether it still applies is yours to judge; '
+             'known.old-handler can then be removed')
     for command in (('check', '--static'), ('check',)):     # check compares the ledger itself where no intent item runs
         code, text = _flowguard(tmp_path, *command)
         assert code == 0 and _block(text) == [fixed], (command, text)

@@ -613,7 +613,8 @@ def test_check_says_known_fixed_for_a_rule_whose_results_pass_also_when_it_reuse
         assert cli_fixture.check(cfg) == 0
         text = capsys.readouterr().out
         assert bool(observed) is batch and cli_fixture.block(text)[1:] == [
-            'known fixed?: known.limit: rule:LIMIT no longer found -> it was left on purpose: if you meant to fix it, remove known.limit and say so in your report'], text
+            'known fixed?: known.limit: rule:LIMIT no longer found; this change touches none of its sites '
+            '-> whether it still applies is yours to judge; known.limit can then be removed'], text
         observed.clear()
 
 

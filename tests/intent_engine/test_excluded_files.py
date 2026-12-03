@@ -283,14 +283,15 @@ def test_a_newly_excluded_same_copy_is_loosened_in_pytest_and_check(tmp_path):
     (root / 'app/b.py').write_text('# flowguard: same RATE\ndef rate(x):\n    return x * 3\n', encoding='utf-8')
     (root / 'pyproject.toml').write_text(PYPROJECT.format(flowguard='[tool.flowguard]\nexclude = ["app/b.py"]\n'),
                                          encoding='utf-8')
-    line = f'loosened: same RATE removed from b.py:rate{EXCLUDED} -> {signals.LOOSENED_STEP}'
+    remaining = '; same RATE still marks 1 function: app/a.py:rate (ref)'
+    line = f'loosened: same RATE removed from b.py:rate{EXCLUDED}{remaining} -> {signals.LOOSENED_STEP}'
     result = _pytest(root)
     text = display_text(result)
     assert result.returncode == 0 and '1 passed' in text and ': 0 red, 1 loosened;' in text, text
     assert line in text.splitlines(), text
     static = _flowguard(root, 'check', '--static')
     assert static.returncode == 0 and line in display_text(static).splitlines(), static.stdout + static.stderr
-    assert _loosened(root) == ['same RATE removed from app/b.py:rate' + EXCLUDED]
+    assert _loosened(root) == ['same RATE removed from app/b.py:rate' + EXCLUDED + remaining]
 
 
 def test_newly_excluded_together_and_writers_agreements_are_loosened(tmp_path):
@@ -322,7 +323,9 @@ def test_a_newly_excluded_typescript_file_is_read_as_comment_lines_without_a_gra
     def unread(*arguments):
         raise AssertionError(f'a grammar read {arguments[1]}')
     monkeypatch.setattr(registry, 'extract', unread)
-    assert _loosened(tmp_path) == ['same RATE removed from web/a.ts:1' + EXCLUDED, 'same RATE removed from web/b.ts:2' + EXCLUDED,
+    remaining = '; same RATE still marks 0 functions'
+    assert _loosened(tmp_path) == ['same RATE removed from web/a.ts:1' + EXCLUDED + remaining,
+                                   'same RATE removed from web/b.ts:2' + EXCLUDED + remaining,
                                    'together Job.a Job.b removed' + EXCLUDED]
 
 
@@ -354,7 +357,8 @@ def _repaired_baseline(tmp_path, broken, words):
     started = _flowguard(root, 'new-task')
     assert started.returncode == 0, started.stdout + started.stderr
     (root / 'app/b.py').write_text('def rate(x):\n    return x * 2\n', encoding='utf-8')
-    loosened = f'loosened: same RATE removed from b.py:rate -> {signals.LOOSENED_STEP}'
+    loosened = ('loosened: same RATE removed from b.py:rate; same RATE still marks 1 function: app/a.py:rate (ref) '
+                f'-> {signals.LOOSENED_STEP}')
     unknown = 'the files this change takes out of the map'
     subject = f'not compared: {unknown} ({words[:40]}'          # the block's head
     result = _pytest(root)
@@ -432,7 +436,8 @@ def test_a_wrong_baseline_key_that_exclude_s_reader_does_not_read_keeps_the_exac
     (root / 'pyproject.toml').write_bytes(PROJECT + b'\n[tool.flowguard]\nexclude = ["app/b.py"]\n')
     assert _flowguard(root, 'new-task').returncode == 0
     (root / 'app/b.py').write_text('# flowguard: same RATE\ndef rate(x):\n    return x * 3\n', encoding='utf-8')
-    loosened = f'loosened: same RATE removed from b.py:rate{EXCLUDED} -> {signals.LOOSENED_STEP}'
+    loosened = (f'loosened: same RATE removed from b.py:rate{EXCLUDED}; same RATE still marks 1 function: app/a.py:rate '
+                f'-> {signals.LOOSENED_STEP}')
     for run in (_pytest(root), _flowguard(root, 'check', '--static')):
         shown = display_text(run).splitlines()
         assert run.returncode == 0 and 'Traceback' not in run.stdout + run.stderr, run.stdout + run.stderr

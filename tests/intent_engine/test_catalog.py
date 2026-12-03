@@ -552,7 +552,7 @@ def test_what_a_change_loosens_in_the_catalog(tmp_path):
     old = sources.catalog(cfg, head)
     assert sources.loosened(old, sources.catalog(cfg)) == []
     step = "name it in your report; loosening an agreement is the owner's decision"
-    # A rule's text or source changed is not loosened; a rule removed is.
+    # Current wording over the same source emits impact. Removing a rule emits loosened.
     _write(tmp_path, {'.flowguard/rules.toml': RULES.replace('Members pay less.', 'Members pay less, always.').replace(
         '[rule.three-days]\n    text = "A loan lasts at most three days."\n    source = \'doc SPEC.md "At most three days."\'\n', '')})
     # Writing asked is no loosening; changing anything else is, and so is removing an entry or adding one that is
@@ -572,6 +572,7 @@ def test_what_a_change_loosens_in_the_catalog(tmp_path):
     '''})
     assert _lines(old, sources.catalog(cfg)) == [
         ('loosened', 'loosened:rule.three-days', 'rule.three-days removed from .flowguard/rules.toml', step),
+        ('impact', 'rules:rule.members', 'rules: rule.members text changed since task start (source R1 unchanged)', ''),
         ('loosened', 'loosened:known.weeks', 'known.weeks changed (why)', step),
         ('loosened', 'loosened:known.gone', 'known.gone removed from .flowguard/known.toml', step),
         ('loosened', 'loosened:known.deferred', 'known.deferred added with act = "leave"', step)]
@@ -744,6 +745,129 @@ def test_short_plain_request_receipt_says_its_offer_is_not_archived(tmp_path, ca
         else:
             assert 'without --offer' not in receipt, receipt
         assert (tmp_path / f'.flowguard/requests/{identifier}.md').read_bytes() == raw
+
+
+RECORD_FLAG = '''
+    # flowguard: writers Record.flag Record.set_flag
+    class Record:
+        flag: bool
+        def set_flag(self):
+            self.flag = False
+
+    def reset(record: Record):
+        record.flag = True
+'''
+
+KNOWN_FLAG = '''
+    [known.reset]
+    sites = ["src/fees.py:reset"]
+    why = "Resetting a flag writes it directly."
+    act = "leave"
+    finding = "writer:Record.flag"
+'''
+
+
+@pytest.mark.parametrize(('act', 'finding', 'can_resolve'), [
+    ('leave', 'writer:Record.flag', True),
+    ('ask', 'writer:Record.flag', False),
+    ('leave', '', False),
+])
+def test_removing_a_known_entry_depends_on_actual_coverage_and_its_act(tmp_path, capsys, act, finding, can_resolve):
+    known = KNOWN_FLAG.replace('act = "leave"', f'act = "{act}"')
+    if act == 'ask':
+        known += '\nask = "Who decides when to reset?"\n'
+    if not finding:
+        known = known.replace('finding = "writer:Record.flag"', '')
+    cfg = _project(tmp_path, rules=None, known=known, **{'src/fees.py': RECORD_FLAG})
+    _commit(tmp_path)
+    assert cli.screen(cfg, new_task=True) == 0
+    capsys.readouterr()
+    policy = tmp_path / 'src/fees.py'
+    broken = policy.read_text()
+    fixed = broken.replace('record.flag = True', 'record.set_flag()')
+    policy.write_text(fixed)
+    if finding:
+        assert cli.static_check(cfg) == 0
+        assert 'known fixed?: known.reset: writer:Record.flag no longer found' in capsys.readouterr().out
+    (tmp_path / '.flowguard/known.toml').write_text('')
+
+    base = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    for keep_change in (False, True):
+        if keep_change:
+            _commit(tmp_path, message='keep the adjustment')
+            policy.write_text(fixed + '\n# Other documentation\n')
+        assert cli.static_check(cfg) == 0
+        text = capsys.readouterr().out
+        assert ('resolved: known.reset removed; writer:Record.flag is no longer found' in text) == can_resolve, text
+        assert ('loosened: known.reset removed' in text) is not can_resolve, text
+        if can_resolve:
+            with closing(build(tmp_path, workers=1)) as graph:
+                pending = sources.catalog_loosened(cfg, owners.Change(cfg, graph, base))
+            limited, _ = signals.deliver([], touched_functions=(), touched_files=(), extra=pending)
+            assert [line.kind for line in limited] == ['loosened']
+
+    if finding:
+        policy.write_text(broken)
+        assert cli.static_check(cfg, everything=True) == 0
+        text = capsys.readouterr().out
+        assert 'loosened: known.reset removed' in text and 'resolved:' not in text, text
+        assert 'before: writer' in text, text
+
+
+def test_existing_known_finding_is_listed_only_when_the_run_lists_it(tmp_path, capsys):
+    cfg = _project(tmp_path, rules=None, known=KNOWN_FLAG, **{'src/fees.py': RECORD_FLAG})
+    _commit(tmp_path)
+    assert cli.static_check(cfg) == 0
+    capsys.readouterr()
+    assert cli.show(cfg, 'known.reset') == 0
+    text = capsys.readouterr().out
+    assert ('not listed in the last run (an old finding is listed only when the change touches it; '
+            'check --static --all lists it)') in text, text
+    assert cli.static_check(cfg, everything=True) == 0
+    capsys.readouterr()
+    assert cli.show(cfg, 'known.reset') == 0
+    assert 'finding writer:Record.flag: found in the last run' in capsys.readouterr().out
+
+
+def test_untouched_known_result_and_changed_catalog_wording_are_explicit(tmp_path, capsys):
+    rules = '''
+        [rule.flag]
+        text = "Use the setter for a flag."
+        source = 'R73 "use the setter"'
+    '''
+    known = KNOWN_FLAG + '''
+        [known.preview]
+        sites = ["src/fees.py:reset"]
+        why = "Review the structural resemblance."
+        finding = "copies:flag"
+        act = "leave"
+        source = 'R73 "use the setter"'
+    '''
+    cfg = _project(tmp_path, rules=rules, known=known,
+                   **{'src/fees.py': RECORD_FLAG.replace('record.flag = True', 'record.set_flag()')})
+    store_request(tmp_path, b'Always use the setter for flags.\n', identifier='R73')
+    _commit(tmp_path)
+    assert cli.static_check(cfg) == 0
+    text = capsys.readouterr().out
+    assert ('known fixed?: known.reset: writer:Record.flag no longer found; this change touches none of its sites '
+            '-> whether it still applies is yours to judge; known.reset can then be removed') in text, text
+    for view in (lambda: cli.screen(cfg), lambda: cli.show(cfg, 'src/fees.py:reset')):
+        assert view() == 0
+        assert 'left as it is; not found in the last run' in capsys.readouterr().out
+    assert cli.show(cfg, 'known.reset') == 0
+    assert 'finding writer:Record.flag: not found in the last run (known fixed?)' in capsys.readouterr().out
+    _write(tmp_path, {'.flowguard/rules.toml': rules.replace('Use the setter for a flag.', 'Use its setter to write the flag.'),
+                      '.flowguard/known.toml': known.replace('finding = "copies:flag"\n        act = "leave"',
+                                                            'finding = "copies:flag"\n        act = "ignore"')})
+    assert cli.static_check(cfg) == 0
+    assert 'impact: rules: rule.flag text changed since task start (source R73 unchanged)' in capsys.readouterr().out
+    assert cli.show_last(cfg) == 0
+    shown = capsys.readouterr().out
+    assert 'act: leave -> ignore' in shown and 'finding: copies:flag' in shown and 'quote verified' in shown, shown
+    _write(tmp_path, {'.flowguard/rules.toml': rules.replace('use the setter', 'for flags')})
+    assert cli.static_check(cfg) == 0
+    shown = capsys.readouterr().out
+    assert 'loosened: rule.flag changed source' in shown and 'rules: rule.flag text changed' not in shown, shown
 
 
 # Shaped like Planning Tool's open matters (its known.toml of 2026-11-15): TS services and utils, a Prisma schema, two

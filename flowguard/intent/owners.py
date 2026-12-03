@@ -1564,22 +1564,40 @@ def loosened(change, index):
         target, _, qual = position.rpartition(':')
         return qual if target == row['module'] else f'{files.get(target, target)}:{qual}'
 
-    def line(key, text, row, function=''):
+    def line(key, text, row, function='', *, detail=(), suffix=''):
         place = f'{row["file"]}:{row["line"]}'
         if row['file'] in excluded:
             text += ' (its file is now excluded by [tool.flowguard] exclude)'
-        found.lines.append(Line('loosened', f'loosened:{key}', function, text, LOOSENED_STEP, (place,), (f'comment at {place}',)))
+        found.lines.append(Line('loosened', f'loosened:{key}', function, text + suffix, LOOSENED_STEP, (place,),
+                                (f'comment at {place}', *detail)))
 
     def added(new, old):
         """The positions of `new` the baseline's `old` did not allow."""
         return sorted(new.keys() - old.keys())
 
+    pairs = None
     for name in sorted(then.keys() | now.keys()):
         old, new = then.get(name), now.get(name)
         if new is not None:
             for exception in added(new['alone'], old['alone'] if old else {}):
                 row = new['alone'][exception]
-                line(f'except:{name}:{exception}', f'except={spelled(exception, row)} added to together {name}', row)
+                if pairs is None:
+                    pairs = _Pairs(change)
+                source = read_source(graph.root / row['file']).splitlines()[row['line'] - 1]
+                agreement = source.partition('flowguard:')[2].strip()
+                module, _, qual = exception.partition(':')
+                excluded_name = f'{files.get(module, module)}:{qual}'
+                owners = [owner for owner in index.named(name) if owner.kind == 'owner' and owner.pairs
+                          and owner.file == row['file'] and any(value.partition('(')[0] == exception for value in owner.alone)]
+                held = {}
+                for owner in owners:
+                    for write in pairs.triggers(owner, pairs.writes(owner.name)):
+                        member = graph.node(_pair_function(write))
+                        if member is not None and member['qual'] != '<module>':
+                            held[member['id']] = f'{member["qual"]} ({member["file"]}:{member["line"]})'
+                line(f'except:{name}:{exception}', f'except={spelled(exception, row)} added to together {name}', row,
+                     detail=(f'agreement: {agreement}', f'excepted: {excluded_name}',
+                             'still held: ' + (', '.join(held.values()) if held else 'no resolved writers')))
         if old is not None and old['pairs']:
             if new is None or not new['pairs']:
                 line(f'together:{name}', f'together {name} {",".join(old["pairs"])} removed', next(iter(old['pairs'].values())))
@@ -1597,7 +1615,16 @@ def loosened(change, index):
                 for writer in added(new['writers'], old['writers']):
                     row = new['writers'][writer]
                     line(f'writer:{name}:{writer}', f'{spelled(writer, row)} added to writers {name}', row)
+    remaining = {}
+    for (name, _), rows in same_now.items():
+        row = rows[0]
+        if row['qual']:
+            remaining.setdefault(name, []).append(f'{row["file"]}:{row["qual"]}' + (' (ref)' if row['owner'] else ''))
     for (name, function), rows in sorted(same_then.items()):
+        members = sorted(remaining.get(name, ()))
+        suffix = f'; same {name} still marks {_counted(len(members), "function")}'
+        if members:
+            suffix += ': ' + ', '.join(members)
         for row in rows[len(same_now.get((name, function), ())):]:
             if row['qual']:
                 moved_function, same_body = change.moves().get(function, ('', False))
@@ -1618,10 +1645,11 @@ def loosened(change, index):
                                                 f'same {name}: copy {before} deleted; it now marks {after} (ref)',
                                                 '', (before, after)))
                         continue
-                line(f'same:{name}:{function}', f'same {name} removed from {row["file"]}:{row["qual"]}', row, function)
+                line(f'same:{name}:{function}', f'same {name} removed from {row["file"]}:{row["qual"]}', row, function,
+                     suffix=suffix)
             else:       # a JS/TS comment read as text names no function (`comment_agreements`): its line instead
                 place = f'{row["file"]}:{row["line"]}'
-                line(f'same:{name}:{place}', f'same {name} removed from {place}', row)
+                line(f'same:{name}:{place}', f'same {name} removed from {place}', row, suffix=suffix)
     return found
 
 
