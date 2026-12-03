@@ -2410,7 +2410,9 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
     # pytest and check --static print the 4.3 block: fields several files write without an agreement get no line of
     # their own (the impact line of a function whose written fields change names them); --all lists each writer.
     code, text = _pytest(tmp_path)
-    assert code == 0 and _cli_fixture.block(text)[1:] == [], text
+    assert code == 0 and _cli_fixture.block(text)[1:] == [
+        'not compared: 1 changed function ran in no test -> not a failure',
+    ], text
     code, text = _static(tmp_path)
     assert code == 0 and _block(text) == [], text
     code, text = _static(tmp_path, '--all')

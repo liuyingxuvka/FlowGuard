@@ -334,7 +334,7 @@ def test_copies_no_test_reached_say_nothing_until_this_change_edits_or_marks_one
             assert granularity_for_span(3) == 'DAY'
     """})
     chart = root / 'planning/chart.py'
-    line = 'not compared: ISO_WEEKS_IN_YEAR (no recorded JSON inputs) -> not a failure'
+    line = 'not compared: ISO_WEEKS_IN_YEAR (no recorded JSON inputs)'
     def said():
         result = _pytest(root)
         assert result.returncode == 0 and '1 passed' in result.stdout, _text(result)
@@ -343,11 +343,11 @@ def test_copies_no_test_reached_say_nothing_until_this_change_edits_or_marks_one
     chart.write_text(textwrap.dedent(WEEKS_CHART).lstrip().replace('days <= 14', 'days <= 15'), encoding='utf-8')
     assert said() == []                                   # an edit beside a copy is no edit of it
     chart.write_text(textwrap.dedent(WEEKS_CHART).lstrip().replace('year, 12, 28', 'year, 12, 27 + 1'), encoding='utf-8')
-    assert said() == [line]                               # a one-line edit of a copy
+    assert said() == [f'{line}; 1 changed function ran in no test -> not a failure']
     chart.write_text(textwrap.dedent(WEEKS_CHART).lstrip(), encoding='utf-8')
     (root / 'planning/weeks.py').write_text(WEEKS_OF.replace('def weeks_of', '# flowguard: same ISO_WEEKS_IN_YEAR\ndef weeks_of'),
                                             encoding='utf-8')
-    assert said() == [line]                               # a mark this change writes on a function it leaves as it was
+    assert said() == [f'{line} -> not a failure']           # a new mark on a function the change leaves as it was
 
 
 WEEK_CHART = """
@@ -625,7 +625,9 @@ def test_a_new_write_outside_a_data_owner_is_red_and_older_ones_are_the_old_ledg
     (tmp_path / 'changed.py').write_text('def unrelated(): return 1\n', encoding='utf-8')
     code, text = _check(tmp_path, '--all')
     assert code == 0 and _block(text)[1:] == [
-        'before: writers hires.reserved at store.py:legacy was broken at task start -> leave it unless your task is about it'], text
+        'before: writers hires.reserved at store.py:legacy was broken at task start -> leave it unless your task is about it',
+        'not compared: unrelated (changed.py:1) -> not a failure',
+    ], text
     (tmp_path / 'shop/api.py').write_text('def cancel(db, hire_id):\n    db.execute("UPDATE hires SET reserved = 0 WHERE id = ?", (hire_id,))\n', encoding='utf-8')
     code, text = _check(tmp_path)
     assert code == 1, text

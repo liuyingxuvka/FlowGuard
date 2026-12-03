@@ -1161,24 +1161,32 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
     """PEMEL23-1c: a session pytest ended early (INTERNALERROR after 2 of 3 tests, exit 3) printed a plain
     `FlowGuard 5.0 (since 3e4ecdc): 0 red; 0.1 s`: nothing said that the run stopped or that a selected test never ran.
     An internal error, an interrupt and -x each say so in the first line, with the exit the shell sees and how many of
-    the selected tests ran; show --last keeps that line. A finished run, and one that only collects, says nothing."""
+    the selected tests ran; show --last keeps that line. Neither completion nor collection says it ended early.
+    Collection still reports a changed function that no test ran."""
     import os
     from tests.intent_engine.test_plugin import run
     from tests.intent_engine._cli_fixture import block, last
     head = _pemel_mod(tmp_path)
     untimed = lambda line: line.rpartition('; ')[0]
     first = f'FlowGuard {VERSION} (since {head}): 0 red'
-    for mode, options, code, ran in (('internal', (), 3, 2), ('interrupt', (), 2, 1), ('fail', ('-x',), 1, 1)):
+    uncalled = 'not compared: 1 changed function ran in no test -> not a failure'
+    for mode, options, code, ran, heading in (
+        ('internal', (), 3, 2, f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red'),
+        ('interrupt', (), 2, 1, first),
+        ('fail', ('-x',), 1, 1, f'{first}, 1 not compared'),
+    ):
         result = run(tmp_path, '-p', 'no:randomly', *options, env=dict(os.environ, MODE=mode))
         shown = block(result)
-        heading = f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red' if mode == 'internal' else first
         assert result.returncode == code and untimed(shown[0]) == (
             f'{heading}; run ended early (exit {code}): {ran} of 3 selected tests ran, the rest not checked'), (mode, result.stdout)
+        if mode == 'fail':
+            assert uncalled in shown[1:], result.stdout
         assert untimed(last(tmp_path).splitlines()[2]) == untimed(shown[0]), mode
     environment = {name: value for name, value in os.environ.items() if name != 'MODE'}
-    for options in ((), ('--collect-only',)):
+    for options, heading, body in (((), first, []), (('--collect-only',), f'{first}, 1 not compared', [uncalled])):
         result = run(tmp_path, *options, env=environment)
-        assert result.returncode == 0 and untimed(block(result)[0]) == first, (options, result.stdout)
+        shown = block(result)
+        assert result.returncode == 0 and untimed(shown[0]) == heading and shown[1:] == body, (options, result.stdout)
 
 
 def test_the_early_end_and_the_completion_policy_count_the_same_tests(tmp_path):
@@ -1195,9 +1203,10 @@ def test_the_early_end_and_the_completion_policy_count_the_same_tests(tmp_path):
     # pytest's own `!!! _pytest.outcomes.Exit: enough !!!` follows the block here
     first = [line for line in result.stdout.splitlines() if line.startswith(f'FlowGuard {VERSION} (')]
     assert [line.rpartition('; ')[0] for line in first] == [
-        f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red; '
+        f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red, 1 not compared; '
         'run ended early (exit 1): 0 of 4 selected tests ran, the rest not checked'
     ], result.stdout
+    assert 'not compared: 1 changed function ran in no test -> not a failure' in result.stdout.splitlines(), result.stdout
 
 
 def test_a_known_entry_naming_an_old_same_name_disagreement_is_its_known_line_in_pytest(tmp_path):

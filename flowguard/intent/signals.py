@@ -327,6 +327,7 @@ def baseline_label(baseline, kind, ahead=None, option='--flowguard-base'):
 
 
 UNTOUCHED_COMPARISON = 'not touched by this change'
+NO_OBSERVED_CALL = 'ran in no test of this run'
 
 
 def _untouched(line):
@@ -385,11 +386,22 @@ def render_block(lines, *, title, everything=False, files=()):
     out += [_said(line, names) for line in by['impact'][:SHOWN['impact']]]
     out += [_said(line, names) for line in by['loosened']]
     # whether the map checks ran decides what `0 red` covers: their item is never one of the summed reasons
-    alone, summed = [], []
+    alone, summed, uncalled = [], [], []
     for line in by['not compared']:
-        (alone if MAP_CHECKS_NOT_RUN in line.detail else summed).append(line)
+        if NO_OBSERVED_CALL in line.detail:
+            uncalled.append(line)
+        else:
+            (alone if MAP_CHECKS_NOT_RUN in line.detail else summed).append(line)
     out += [_summary([line], names) for line in alone]
-    if summed:
+    if uncalled:
+        count = len(uncalled)
+        clause = f'{count} changed function{"s" if count != 1 else ""} ran in no test'
+        if summed:
+            head = _summary(summed, names).removesuffix(f' -> {NOT_COMPARED_STEP}')
+            out.append(f'{head}; {clause} -> {NOT_COMPARED_STEP}')
+        else:
+            out.append(f'not compared: {clause} -> {NOT_COMPARED_STEP}')
+    elif summed:
         out.append(_summary(summed, names))
     if more := sum(max(0, len(by[kind]) - shown) for kind, shown in SHOWN.items()):
         out.append(f'+{more} more: {MORE}')
@@ -925,7 +937,7 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None):
 
 
 def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
-             selection=None, timing=None):
+             selection=None, timing=None, function_tests=None):
     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
@@ -940,6 +952,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
         payload['selection'] = list(selection)
     if timing is not None:
         payload['timing'] = timing
+    if function_tests:
+        payload['function_tests'] = function_tests
     return payload
 
 

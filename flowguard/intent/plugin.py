@@ -773,6 +773,7 @@ class Observations:
         self.old_copies = set()     # the same names whose copies this change leaves as they were (`_compare`)
         self.fresh_copies = set()
         self.checked_copies = set()
+        self.function_tests = {}
         self.old_parameters = None  # the same names whose copies took their different parameters at the task start
                                     # (`_parameters_then`)
         self.event_record = self.capture = None
@@ -1330,19 +1331,28 @@ class Observations:
                 self._flow_signals()
             items = self._compare()
             # A file a test loaded by path and no test imported: its changed functions were never hooked (`scope`)
+            outside = set()
             for name, (path, loader) in sorted(loaded_outside().items()):
                 file = self.cfg.rel(path)
                 if imported_hash(path) is None and any(point['changed'] for point in self.by_file.get(file, ())):
                     self._unchecked(file, [f'loaded by path as {name} ({loader}), not through import'], places=(file,))
+                    outside.add(file)
             # Only a call due for a comparison is `not compared`: a function that changed itself, or one of two or
             # more same-name copies this change edits or marks (`_compare`). A lone unchanged `same` function has nothing
             # to compare it with.
             copies = Counter(point['name'] for point in self.points.values() if point['anchor'] and point['kind'] == 'sensor')
             for index, point, _, _, _ in self.records:
                 reading = self.runtime.readings[index]
+                self.function_tests.setdefault(point['target'], set()).update(reading.tests)
                 if reading.sample is None and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
                     self._unchecked_point(point, line, reading.reasons or ['no comparable JSON result'])
+            already_reported = {function for _, function in self.unchecked if function}
+            for target, point in self.points.items():
+                if (point['changed'] and point['kind'] == 'sensor' and target not in self.function_tests
+                        and target not in already_reported and point['file'] not in outside):
+                    line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
+                    self._unchecked_point(point, line, [signals.NO_OBSERVED_CALL])
             for item, result in self.state.results.items():
                 if result.get('verdict') == 'grey':
                     self._unchecked(item.partition('::')[2], [str(reason) for reason in result.get('grey', ())] or ['unverified'])
@@ -1470,6 +1480,7 @@ class Observations:
                       source_changed=self.changed or bool(self.mapped),
                       comparison_requested=self.comparison_requested and not self.state.no_test, items=items,
                       checked_copies=sorted(self.checked_copies),
+                      function_tests={target: sorted(tests) for target, tests in self.function_tests.items()},
                       seconds=self.state.tool_seconds + getattr(self.runtime, 'seconds', 0) + time.perf_counter() - timing)
         delivery = self.delivery()
         self.lines, self.ignored = signals.collect([delivery], found)
@@ -1561,7 +1572,8 @@ class Observations:
         return signals.last_run(self.lines, self.ignored, scope=self.state.run_scope, run='pytest', stamp=self.state.started,
                                 baseline=self.missing or self.runtime.baseline, kind=self.baseline_kind,
                                 title=self.block(seconds).partition('\n')[0], seconds=seconds, compared=self.compared,
-                                pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing)
+                                pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing,
+                                function_tests={target: sorted(tests) for target, tests in self.function_tests.items()})
 
     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
         """Add `what` to the finding (name, function) of this session; returns that key."""

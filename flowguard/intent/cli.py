@@ -605,7 +605,7 @@ def _timing_lines(timing):
     return lines
 
 
-def _run_lines(run):
+def _run_lines(run, full=False):
     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
     ran it and when (`FlowGuard 5.1.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
     no version), a later start of the slot that did not report, pytest's own outcome, the run's first line, then every
@@ -635,6 +635,12 @@ def _run_lines(run):
         if family_of(line['name']) not in ('', 'input'):          # the name known add takes
             lines.append(f'    finding {line["name"]}')
         if line['kind'] == 'not compared' and line['function']:
+            tests = run.get('function_tests', {}).get(line['function'], ())
+            if full and tests:
+                others = f' (+{len(tests) - 1})' if len(tests) > 1 else ''
+                noun = 'tests' if len(tests) > 1 else 'test'
+                assertions = 'their' if len(tests) > 1 else 'its'
+                lines.append(f'    ran in {len(tests)} {noun}: {tests[0]}{others}; FlowGuard did not read {assertions} assertions')
             for reason in line['detail']:
                 group = reasons.setdefault(reason, set())
                 group.update(line['places'])
@@ -697,7 +703,7 @@ def show_last(cfg, full=False):
         print('FlowGuard: no last run recorded')
         return 0
     display('\n'.join([*(['FlowGuard: no last run recorded'] if not runs else []),
-                       *(line for run in runs for line in _run_lines(run)), *notices, *kept]))
+                       *(line for run in runs for line in _run_lines(run, full)), *notices, *kept]))
     return 0
 
 
@@ -1420,6 +1426,16 @@ def show(cfg, query=None, *, full=False, last=False):
         if anchors:
             display('\n'.join(opening))
             print('\n'.join(pointers))
+            if members := {anchor.target for anchor in anchors if anchor.kind == 'sensor'}:
+                run = next((entry for entry in cache.read_runs(cfg) if entry['run'] in ('pytest', 'check')), None)
+                if run:
+                    reasons = [reason for line in run['lines']
+                               if line['kind'] == 'not compared' and line['text'] == query
+                               for reason in line['detail']]
+                    reasons.extend(f'{line["text"]} {line["detail"][0]}' for line in run['lines']
+                                   if line['kind'] == 'not compared' and line['function'] in members and line['detail'])
+                    if reasons:
+                        display('copies not compared in the last run: ' + '; '.join(dict.fromkeys(reasons)))
             from .owners import agreement_writes, declaration_lines, other_class, python_read_line, show_lines
             if owned := show_lines(cfg, graph, index, query):     # writes outside its writers, look-alikes
                 display('\n'.join(owned))
@@ -2015,7 +2031,9 @@ def check(cfg, *, everything=False, deep=False, base=None):
     heading = signals.title(lines, baseline=baseline if base is None else base, kind=kind, ahead=ahead, option='--base',
                             seconds=seconds)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
-                                          kind=kind, title=heading, seconds=seconds))
+                                          kind=kind, title=heading, seconds=seconds,
+                                          function_tests={target: tests for part in reports
+                                                          for target, tests in part.get('function_tests', {}).items()}))
     status = int(any(line.kind == 'red' for line in lines))
     _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files), status)
     return status
