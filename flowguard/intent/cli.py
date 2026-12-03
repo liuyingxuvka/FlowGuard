@@ -20,7 +20,7 @@ import typing
 from flowguard import __version__
 from flowguard.map.common import MapError, document_text, git_files
 from flowguard.map.records import NO_ORIGINAL_FACT
-from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, read_request_bytes, retire_request,
+from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines, retire_request,
                                     store_choice, store_request)
 from flowguard.structure import build
 from flowguard.structure.query import may_share, tokens
@@ -404,12 +404,18 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
         tail.append(f'{len(found.issues)} invalid entries in .flowguard/rules.toml or known.toml: python -m flowguard show rules')
     # The project's copy of the rules may still say what this FlowGuard no longer does.
     stale, unreadable = _stale_rules(cfg)
-    fixed = [*structure, *([selection] if selection else []), *(['; '.join(tail)] if tail else []),
+    elsewhere = request_checkout_lines(cfg.root)
+    location = elsewhere[:1]
+    if len(elsewhere) > 1:
+        location[0] += f' (+{len(elsewhere) - 1} other locations: python -m flowguard req list)'
+    fixed = [*location, *structure, *([selection] if selection else []), *(['; '.join(tail)] if tail else []),
              *([f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
                 f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
                 f'rewrites {"them" if len(stale) > 1 else "it"}'] if stale else []),
              *(f'{error}; its FlowGuard rules block is not compared' for error in unreadable)]
-    available = max(0, BRIEF_LINES - len(head) - len(fixed))
+    room = max(0, BRIEF_LINES - len(head))
+    fixed = fixed[:room]
+    available = room - len(fixed)
     known_slots = min(BRIEF_KNOWN, available)
     known = [_brief_line(_known_brief(entry, runs), len(waiting) - known_slots if index == known_slots - 1 else 0)
              for index, entry in enumerate(waiting[:known_slots])]
@@ -3742,6 +3748,8 @@ def requests(cfg, options):
                           for item in items if item['protection'] or item['unverified'])
         counts = ', '.join(f'{count} {source}' for source, count in sorted(sources.items()))
         print(f'requests: {len(items)}' + (f' ({counts})' if counts else '') + '; show ID for the stored words')
+        for location in request_checkout_lines(cfg.root):
+            print(f'  {location}')
         for item in items:
             state = ('retired' if item.get('retired') else 'superseded' if item.get('superseded_by') else 'stored')
             if item.get('invalid') or item.get('edited'):

@@ -9,7 +9,7 @@ import re
 
 from .common import (MapError, decode_text, document_text, git_blob, git_common_directory, git_head, git_run,
                      normalize_newlines, sha256_bytes)
-from .records import (NO_ORIGINAL_FACT, Unverifiable, first_committed_bytes, history_scope, inspect_integrity,
+from .records import (NO_ORIGINAL_FACT, Unverifiable, archive_write_scope, first_committed_bytes, history_scope, inspect_integrity,
                       integrity_problem, prepare_directory, protected_paths, read_original_bytes, receipt_digests,
                       restore_advice, validate_new_files, write_once)
 
@@ -102,22 +102,47 @@ def _store(root, raw, identifier, supersedes, *, name, choice=None):
         raise MapError('request_empty: no owner words received; pass a nonempty file or pipe the request text to stdin')
     if problem := _text_problem(name, raw):
         raise MapError(f'request_unreadable: {problem}')
+    if identifier is not None and not REQUEST_ID.fullmatch(identifier):
+        raise MapError('request_id_invalid: use [A-Za-z][A-Za-z0-9_-]*, for example R9 or Owner_note')
+    with archive_write_scope(root) as common:
+        return _store_locked(root, common, raw, identifier, supersedes, choice)
+
+
+def _store_locked(root, common, raw, identifier, supersedes, choice):
     supersedes = list(dict.fromkeys(supersedes))
     validate_request_links(root, [dict(id=value, part=False) for value in supersedes])
     received = datetime.now(timezone.utc).isoformat()
     digest = sha256_bytes(raw)
-    directory = root / REQUEST_DIR
-    existing = set(_identifiers(root))
-    exists = lambda value: value in existing
+    existing = set(_identifiers(root)) | set(_stems(root, RETIRED_DIR))
+    receipts = _request_receipts(root, common, fresh=True)
+    refs = git_run(root, 'for-each-ref', '--format=%(objectname) %(refname:short)', 'refs/heads', 'refs/remotes').stdout \
+        if common is not None else b''
+
+    def occupied(value):
+        if value in existing:
+            return _occupied(root, value, digest, existing | receipts.keys(), refs)
+        if value in receipts:
+            place, path, _ = receipts[value][0]
+            if path.suffix == '.md' and path.is_file():
+                return f'request_exists: {value} is already stored in {place} (first-write receipt)'
+            return f'request_exists: {value} is occupied by a first-write receipt in {place} for {path.relative_to(place)}'
+        if ref := _request_ref(root, refs, value):
+            return f'request_exists: {value} exists on {ref}'
+        return ''
+
     if identifier is None:
         prefix = 'R' + received[:10].replace('-', '') + '-'
-        identifier = prefix + digest[:4]
-        if exists(identifier):
-            identifier = prefix + digest[:6]
-    if not REQUEST_ID.fullmatch(identifier):
-        raise MapError('request_id_invalid: use [A-Za-z][A-Za-z0-9_-]*, for example R9 or Owner_note')
-    if exists(identifier):
-        raise MapError(_occupied(root, identifier, digest, existing))
+        for width in range(4, len(digest) + 1, 2):
+            identifier = prefix + digest[:width]
+            if not (problem := occupied(identifier)):
+                break
+            same = any(path.suffix == '.md' and original == digest for _, path, original in receipts.get(identifier, ()))
+            if choice is None and (same or 'same bytes are stored' in problem):
+                raise MapError(problem)
+        else:
+            raise MapError(f'request_exists: all automatic IDs for {prefix}{digest} are already occupied; pass --id')
+    elif problem := occupied(identifier):
+        raise MapError(problem)
     item = dict(id=identifier, kind='request' if choice is None else 'choice', sha256=digest, received=received,
                 bytes=len(raw), **(choice[0] if choice else {}))
     if supersedes:
@@ -127,14 +152,96 @@ def _store(root, raw, identifier, supersedes, *, name, choice=None):
     sidecar = body.with_suffix('.json')
     metadata = (json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
     validate_new_files(root, (body, sidecar, *([offer_path(identifier)] if choice else [])))
-    write_once(root, body, raw)
-    if choice:
-        write_once(root, offer_path(identifier), choice[1])
-    write_once(root, sidecar, metadata)
+    created, complete = [], False
+    try:
+        write_once(root, body, raw, _created=created)
+        if choice:
+            write_once(root, offer_path(identifier), choice[1], _created=created)
+        write_once(root, sidecar, metadata, _created=created)
+        complete = True
+    finally:
+        if not complete:
+            for path in reversed(created):
+                path.unlink(missing_ok=True)
     return item
 
 
-def _occupied(root, identifier, digest, existing):
+def _request_ref(root, refs, identifier):
+    """The first local or remote-tracking ref that holds this request or its retirement."""
+    branches = [line.split(b' ', 1) for line in refs.splitlines()]
+    if not branches:
+        return None
+    paths = (REQUEST_DIR / (identifier + '.md'), RETIRED_DIR / (identifier + '.json'))
+    objects = b''.join(oid + b':' + path.as_posix().encode('ascii') + b'\n'
+                       for oid, _ in branches for path in paths)
+    kinds = git_run(root, 'cat-file', '--batch-check=%(objecttype)', input=objects).stdout.splitlines()
+    return next((os.fsdecode(ref) for index, (_, ref) in enumerate(branches)
+                 if b'blob' in kinds[index * len(paths):(index + 1) * len(paths)]), None)
+
+
+def _request_receipts(root, common, *, fresh=False):
+    """ID -> (checkout path, original path, digest) from request and retirement receipts."""
+    found = {}
+    for path, digest in sorted(receipt_digests(root, common, fresh=fresh).items()):
+        parent = path.parent
+        if parent.parts[-len(REQUEST_DIR.parts):] == REQUEST_DIR.parts and path.suffix == '.md':
+            checkout = path.parents[len(REQUEST_DIR.parts)]
+        elif parent.parts[-len(RETIRED_DIR.parts):] == RETIRED_DIR.parts and path.suffix == '.json':
+            checkout = path.parents[len(RETIRED_DIR.parts)]
+        else:
+            continue
+        if REQUEST_ID.fullmatch(path.stem):
+            found.setdefault(path.stem, []).append((checkout, path, digest))
+    return found
+
+
+def requests_elsewhere(root: Path) -> dict:
+    """Absent here, present in a checkout with a shared first-write receipt, grouped by request ID."""
+    root = Path(root).resolve()
+    common = git_common_directory(root)
+    if common is None:
+        return {}
+    foreign = {}
+    heads = {}
+    for identifier, originals in _request_receipts(root, common).items():
+        relative = REQUEST_DIR / (identifier + '.md')
+        if (root / relative).is_file():
+            continue
+        for checkout, path, digest in originals:
+            if checkout != root and path == checkout / relative and path.is_file():
+                if checkout not in heads:
+                    heads[checkout] = git_head(checkout) if git_common_directory(checkout) == common else None
+                if heads[checkout] is not None:
+                    stored = git_blob(checkout, heads[checkout], relative.as_posix())
+                    committed = stored is not None and sha256_bytes(stored) == digest
+                    foreign.setdefault(identifier, []).append((checkout, committed))
+    return foreign
+
+
+def request_checkout_lines(root: Path) -> list[str]:
+    """The request list and brief share the same evidence of an original in another worktree."""
+    by_place = {}
+    for identifier, locations in requests_elsewhere(root).items():
+        for location in locations:
+            by_place.setdefault(location, set()).add(identifier)
+    lines = []
+    for (checkout, committed), identifiers in sorted(by_place.items()):
+        numbers = sorted(int(identifier[1:]) for identifier in identifiers if re.fullmatch(r'R[1-9][0-9]*', identifier))
+        spans = []
+        for number in numbers:
+            if spans and number == spans[-1][1] + 1:
+                spans[-1][1] = number
+            else:
+                spans.append([number, number])
+        names = [f'R{start}-R{end}' if start != end else f'R{start}' for start, end in spans]
+        names.extend(sorted(identifiers - {f'R{number}' for number in numbers}))
+        state = 'committed there' if committed else 'not committed there'
+        verb = 'is' if len(identifiers) == 1 else 'are'
+        lines.append(f'{", ".join(names)} {verb} stored in {checkout} and not in this checkout ({state})')
+    return lines
+
+
+def _occupied(root, identifier, digest, existing, refs):
     body = REQUEST_DIR / (identifier + '.md')
     root_body = root / body
     common = git_common_directory(root)
@@ -152,7 +259,7 @@ def _occupied(root, identifier, digest, existing):
         same = False
     numbered = re.fullmatch(r'(.*?)([0-9]+)', identifier)
     prefix, number = (numbered[1], int(numbered[2]) + 1) if numbered else (identifier + '-', 2)
-    while prefix + str(number) in existing:
+    while prefix + str(number) in existing or _request_ref(root, refs, prefix + str(number)):
         number += 1
     match = f'; the same bytes are stored as {identifier}' if same else ''
     return f'request_exists: {identifier} {occupied}{match}; {prefix}{number} is free'

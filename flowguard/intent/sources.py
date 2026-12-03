@@ -12,7 +12,7 @@ import tomllib
 
 from .api import IntentError
 from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_since, exact_quote, offer_path, quote_matches,
-                                    read_offer_bytes, read_request_bytes, request_states, sidecar_fields)
+                                    read_offer_bytes, read_request_bytes, request_states, requests_elsewhere, sidecar_fields)
 from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run
 
 
@@ -147,6 +147,7 @@ class Archive:
         self.root = Path(root)
         self.present = (self.root / '.flowguard/requests').is_dir()
         self.rows = {}
+        self._elsewhere = None
 
     def read(self, rids):
         """Check the stored requests of `rids` not read yet, with one listing of the archive for all of them
@@ -160,12 +161,25 @@ class Archive:
         self.read([rid])
         return self.rows.get(rid)
 
+    def missing_here(self, rid):
+        """A source missing in the current checkout may have a first-written original in another."""
+        if self._elsewhere is None:
+            self._elsewhere = requests_elsewhere(self.root)
+        places = self._elsewhere.get(rid, ())
+        if places:
+            where = ', '.join(f'{path} ({"committed there" if committed else "not committed there"})'
+                              for path, committed in places)
+            return f'{rid} is stored in {where} and not in this checkout', 'bring the existing request into this checkout'
+        return None
+
     def status(self, rid, quote=None):
         """(valid, reason) of the stored request `rid` cited by the intent form `owner R1`, with its `quote` compared
         to the stored bytes as every source reads them (`_legacy_match`: UTF-8, or UTF-16 by its byte order mark);
         bytes that are no such text do not hold, the reason naming the file and the decoder's text (`_unreadable`)."""
         item = self.row(rid)
         if item is None:
+            if elsewhere := self.missing_here(rid):
+                return False, ' -> '.join(elsewhere)
             return False, f'{rid} missing -> req add the actual owner words'
         if item.get('invalid') or item.get('edited') or item.get('unverified'):
             return False, f'{rid} bytes unverified -> restore the stored original'
@@ -571,6 +585,8 @@ def _request_problem(cfg, archive, rid, quote, matches, revision, baseline, pick
     row = archive.row(rid)
     store = (CHOICE_STEP if picked else STORE_STEP).format(rid=rid)
     if revision is None:
+        if (row is None or row['invalid'] or row['edited']) and (elsewhere := archive.missing_here(rid)):
+            return elsewhere
         if row is None:
             return f'{rid} is not stored', store
         if row['invalid'] or row['edited']:

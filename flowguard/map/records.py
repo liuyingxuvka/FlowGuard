@@ -65,6 +65,23 @@ def _written_directory(root: Path, common):
     return (common / "flowguard" if common is not None else root / ".flowguard/cache") / "written"
 
 
+@contextmanager
+def archive_write_scope(root: Path):
+    """Hold the worktree group's archive write lock until all the record's files and receipts exist."""
+    common = _common_directory(root)
+    lock = _written_directory(root, common).with_name('archive.lock')
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open('a+b') as stream:
+        if os.name == 'nt':
+            import msvcrt
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        yield common
+
+
 def _written_directories(root: Path, common):
     """Receipt directories for path discovery and write refusal; only the current one supplies a digest."""
     current = _written_directory(root, common)
@@ -355,8 +372,8 @@ def _committed_digest(root: Path, relative: str, expected):
     return False
 
 
-def receipt_digests(root, common):
-    """The stored receipt index also keeps evidence of a checkout's old path when it moves."""
+def receipt_digests(root, common, *, fresh=False):
+    """The stored receipt index keeps old checkout paths; writers read it afresh under the lock."""
     def read():
         receipts = {}
         for directory in _written_directories(root, common):
@@ -365,7 +382,7 @@ def receipt_digests(root, common):
                     value = _receipt(path)
                     receipts[Path(value['path'])] = value['sha256']
         return receipts
-    return _cached_history((root, common, 'first-write receipts'), read)
+    return read() if fresh else _cached_history((root, common, 'first-write receipts'), read)
 
 
 def first_committed_bytes(root, relative):

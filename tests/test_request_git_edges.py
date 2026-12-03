@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -41,6 +43,70 @@ def edited_pair(root):
     meta = json.loads((root / META).read_bytes())
     (root / META).write_text(json.dumps(dict(meta, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())),
                              encoding='utf-8')
+
+
+def test_linked_checkouts_reserve_ids_and_show_where_original_words_are(tmp_path, capsys):
+    root = start(tmp_path / 'project')
+    other = tmp_path / 'second checkout'
+    git(root, 'worktree', 'add', '-qb', 'parallel', str(other))
+    first = store_request(root, b'owner note 25\n')
+    second = store_request(other, b'owner note 143\n')
+    assert second['id'].startswith(first['id']) and second['id'] != first['id']
+    store_request(root, WORDS, identifier='R1')
+    store_request(root, b'Require a clear unit.\n', identifier='R2')
+    retire_request(root, 'R2')
+    for identifier in ('R1', 'R2'):
+        code, _, errors = call(other, capsys, 'req', 'add', str(root / BODY), '--id', identifier)
+        assert code == 2 and f'{identifier} is already stored in {root} (first-write receipt)' in errors
+    original = (root / BODY).read_bytes()
+    assert original == WORDS and not (other / BODY).exists()
+    quote(other)
+    _, listed, _ = call(other, capsys, 'req', 'list')
+    assert f'R1-R2' in listed and f'{root}' in listed and 'not committed there' in listed
+    assert str(root) in call(other, capsys)[1]
+    _, shown, _ = call(other, capsys, 'show', 'rules')
+    assert f'R1 is stored in {root}' in shown and 'req add' not in shown
+    assert 'same bytes are stored as R1' in call(root, capsys, 'req', 'add', str(root / BODY), '--id', 'R1')[2]
+
+
+def test_other_branches_and_remote_tracking_refs_reserve_request_ids(tmp_path, capsys):
+    root = start(tmp_path / 'project')
+    other = tmp_path / 'second'
+    git(root, 'worktree', 'add', '-qb', 'parallel', str(other))
+    # A separate clone writes an original without sharing its local receipt with this repository.
+    clone = tmp_path / 'clone'
+    git(root, 'clone', '-q', str(root), str(clone))
+    store_request(clone, b'Separate stock and surplus notes.\n', identifier='R8')
+    stored = commit(clone, 'add archive record')
+    git(root, 'fetch', '-q', str(clone), 'HEAD:refs/heads/notes')
+    candidate = tmp_path / 'owner.md'
+    candidate.write_bytes(WORDS)
+    code, _, errors = call(other, capsys, 'req', 'add', str(candidate), '--id', 'R8')
+    assert code == 2 and 'R8 exists on notes' in errors
+    git(root, 'update-ref', 'refs/remotes/origin/notes', stored)
+    git(root, 'branch', '-D', 'notes')
+    code, _, errors = call(other, capsys, 'req', 'add', str(candidate), '--id', 'R8')
+    assert code == 2 and 'R8 exists on origin/notes' in errors
+
+
+def test_parallel_writers_cannot_share_a_request_id(tmp_path):
+    root = start(tmp_path / 'project')
+    other = tmp_path / 'second'
+    git(root, 'worktree', 'add', '-qb', 'parallel', str(other))
+    start_together = Barrier(2)
+
+    def store(checkout, raw):
+        start_together.wait()
+        return store_request(checkout, raw, identifier='R9')
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tasks = [pool.submit(store, checkout, raw) for checkout, raw in
+                 ((root, WORDS), (other, b'Require a clear unit.\n'))]
+        errors = [future.exception() for future in tasks]
+    assert sum(error is None for error in errors) == 1, errors
+    error, = [error for error in errors if error is not None]
+    assert isinstance(error, MapError) and '(first-write receipt)' in str(error)
+    assert sum((checkout / REQUEST_DIR / 'R9.md').is_file() for checkout in (root, other)) == 1
 
 
 def test_intent_to_add_is_an_unstaged_placeholder_but_a_staged_empty_file_is_an_edit(tmp_path, capsys):

@@ -218,6 +218,8 @@ def test_glossary_and_adoption_records_stored_before_5_0_still_load_list_and_sho
     assert (code, errors) == (0, '') and output == 'OWNER G1\n' + glossary.decode('utf-8') + '\n', output
 
 def test_written_protection_distinguishes_linked_worktrees(tmp_path, capsys):
+    from stored_records import stored_as_given
+
     root = _project(tmp_path / 'main', capsys)
     _git(root, 'init', '-q')
     _git(root, 'add', '.')
@@ -225,10 +227,9 @@ def test_written_protection_distinguishes_linked_worktrees(tmp_path, capsys):
     seed = _git(root, 'rev-parse', 'HEAD').strip().decode()
     peer = tmp_path / 'peer'
     _git(root, 'worktree', 'add', '-qb', 'peer', str(peer))
-    source = tmp_path / 'owner.md'
+    # This duplicate predates the shared allocation guard. Its two originals still verify independently.
     for project, raw in ((root, b'first original\r\n'), (peer, b'second original\r\n')):
-        source.write_bytes(raw)
-        assert _call(project, capsys, 'req', 'add', str(source), '--id', 'R9')[0] == 0
+        stored_as_given(project, 'R9', raw)
         assert _integrity(project)[0] == 0
     _git(peer, 'add', '.flowguard/requests')
     _git(peer, 'commit', '-qm', 'peer request')
