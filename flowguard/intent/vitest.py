@@ -1160,7 +1160,7 @@ def static_test_runs(folder, name):
     return runs, config, tuple(include)
 
 
-def wire(cfg, package):
+def wire(cfg, package, *, write=Path.write_text):
     """Write `flowguard.vitest.mjs` next to package.json and add it to the vitest config; the text init prints."""
     import os
     folder = package.parent
@@ -1172,12 +1172,12 @@ def wire(cfg, package):
     if target.exists() and not target.read_text(encoding='utf-8').startswith(GENERATED):
         raise ValueError(f'{target}: an existing file has this name; rename it, then run init again')
     relative = os.path.relpath(cfg.root, folder).replace(os.sep, '/')
-    target.write_text(MODULE.replace('@ROOT@', json.dumps(relative)).replace('@RECORDED@', json.dumps(RECORDED_PYTHON)),
-                      encoding='utf-8', newline='\n')
+    write(target, MODULE.replace('@ROOT@', json.dumps(relative)).replace('@RECORDED@', json.dumps(RECORDED_PYTHON)),
+          encoding='utf-8', newline='\n')
     config = next((folder / name for name in CONFIGS if (folder / name).is_file()), None)
     if config is None:
         config = folder / 'vitest.config.mjs'
-        config.write_text(INIT_MARK + ": vitest's defaults plus FlowGuard's execution side; "
+        write(config, INIT_MARK + ": vitest's defaults plus FlowGuard's execution side; "
                           "delete this file to undo.\nimport { defineConfig } from 'vitest/config';\n" + IMPORT + "\n"
                           "export default defineConfig({ plugins: [flowguard()] }); // " + MARK + "\n", encoding='utf-8', newline='\n')
         return f'Generated {cfg.rel(target)} and {cfg.rel(config)}: vitest runs FlowGuard\'s execution side (delete both to undo).'
@@ -1204,7 +1204,7 @@ def wire(cfg, package):
         patched = patched[:define.end()] + '\n  plugins: [flowguard()], // ' + MARK + rest
     else:
         return f'Generated {cfg.rel(target)}; no plugins list or defineConfig({{ in {cfg.rel(config)}: {manual}'
-    config.write_text(patched, encoding='utf-8', newline='')
+    write(config, patched, encoding='utf-8', newline='')
     return (f'Wired FlowGuard\'s execution side into {cfg.rel(config)} through {cfg.rel(target)} '
             f'(two lines marked `{MARK}`; delete them to undo).')
 

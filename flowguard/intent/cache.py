@@ -321,7 +321,8 @@ def remember_baseline(cfg, *, new_task=False):
                  f'the task baseline stays at {recorded[:12]}' + (f', {_commits(ahead)} before HEAD' if ahead else ''))
         return recorded or head, f'baseline: HEAD is detached, so the brief records nothing ({state}); python -m flowguard new-task starts a task here'
     if known and ahead is not None:
-        return recorded, f'baseline: task start, {_commits(ahead)} before HEAD; next task: python -m flowguard new-task' if ahead else ''
+        return recorded, (f'baseline: task start, {_commits(ahead)} before HEAD; python -m flowguard new-task starts the next '
+                          'task at HEAD for this working tree, and every agent working in it shares that start') if ahead else ''
     _record_baseline(cfg, head, version)
     if recorded is not None:
         return head, f'baseline: recorded {recorded[:12]} is ' + ('not an ancestor of HEAD' if known else 'not in this repository') + '; the task starts at HEAD'

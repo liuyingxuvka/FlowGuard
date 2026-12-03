@@ -3,6 +3,7 @@ the catalog, the new finding fields and the session's comparison commit on the e
 from contextlib import closing
 from dataclasses import asdict
 import json
+import re
 import time
 
 from flowguard import __version__
@@ -442,7 +443,8 @@ def test_a_load_error_counts_once_and_a_fixed_file_leaves_no_red_after_the_next_
     _commit(tmp_path, {'tests/intent/window.py': (tmp_path / 'tests/intent/window.py').read_text().replace(
         'expect=EXPECTED', 'expect=False')}, 'literal row')
     assert run(tmp_path).returncode == 0
-    assert _tail(tmp_path, capsys) == []
+    tail = _tail(tmp_path, capsys)
+    assert len(tail) == 1 and re.fullmatch(r'the last run covered 0 changed functions in 0 files in \d+\.\d s', tail[0]), tail
 
 
 def test_a_moved_home_leaves_no_red_of_its_old_target(tmp_path, capsys):
@@ -456,7 +458,8 @@ def test_a_moved_home_leaves_no_red_of_its_old_target(tmp_path, capsys):
                        'tests/test_orders.py': 'from app.policy import accept\n\n\ndef test_accept():\n    assert accept(2)\n'},
             'move the window')
     assert run(tmp_path).returncode == 0
-    assert _tail(tmp_path, capsys) == []
+    tail = _tail(tmp_path, capsys)
+    assert len(tail) == 1 and re.fullmatch(r'the last run covered 1 changed functions in 1 files in \d+\.\d s', tail[0]), tail
     capsys.readouterr()
     assert cli.main(['--root', str(tmp_path), 'show', 'WINDOW']) == 0
     shown = capsys.readouterr().out

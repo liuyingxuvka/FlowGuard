@@ -390,11 +390,18 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
     from .sources import catalog
     version = '.'.join(__version__.split('.')[:2])
     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
+    if baseline:
+        first += " (the change is this whole working tree's difference from it)"
     head = [first + ('; ' + note.removeprefix('baseline: ') if note else ''), *notices]
     found = catalog(cfg)
     waiting = _known_order(entry for entry in found.known.values() if entry.act != 'ignore')
     runs = cache.read_runs(cfg)
     last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
+    if note.startswith('baseline: task start,') and last and (metrics := last.get('timing')):
+        head.append(f"the last run covered {metrics['changed']} changed functions in {metrics['files']} files "
+                    f"in {last['seconds']:.1f} s")
+    if _partial_installation(cfg):
+        head.append(NO_RULES_BLOCK)
     reds, failed = _brief_reds(cfg, data)
     before, still = _last_reds(cfg, baseline, runs, data['collection'], reds['result_rules'])
     selection, current = _brief_selection(last, data['attempt'], failed)
@@ -411,7 +418,7 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
     fixed = [*location, *structure, *([selection] if selection else []), *(['; '.join(tail)] if tail else []),
              *([f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
                 f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
-                f'rewrites {"them" if len(stale) > 1 else "it"}'] if stale else []),
+                f'rewrites {"them" if len(stale) > 1 else "it"}' + _stale_rule_numbers(cfg, stale)] if stale else []),
              *(f'{error}; its FlowGuard rules block is not compared' for error in unreadable)]
     room = max(0, BRIEF_LINES - len(head))
     fixed = fixed[:room]
@@ -726,7 +733,8 @@ def show_last(cfg, full=False):
     from .differences import display
     runs, kept = cache.read_runs(cfg), _kept_lines(cfg, cache.read(cfg))
     notices = cache.cache_notices(cfg)
-    if not runs and not kept and not notices:
+    installation = [NO_RULES_BLOCK] if _partial_installation(cfg) else []
+    if not runs and not kept and not notices and not installation:
         print('FlowGuard: no last run recorded')
         return 0
     try:
@@ -734,7 +742,7 @@ def show_last(cfg, full=False):
     except MapCacheError as error:
         notices.append(str(error))
         locations = {}
-    display('\n'.join([*(['FlowGuard: no last run recorded'] if not runs else []),
+    display('\n'.join([*installation, *(['FlowGuard: no last run recorded'] if not runs else []),
                        *(line for run in runs for line in _run_lines(run, full, locations=locations)), *notices, *kept]))
     return 0
 
@@ -1628,6 +1636,8 @@ def show(cfg, query=None, *, full=False, last=False):
         if query:
             raise ValueError('show --last takes no NAME: python -m flowguard show --last')
         return show_last(cfg, full)
+    if query in RULES_FILES and (cfg.root / query).is_file() and _rules_block(_readable_rules(cfg.root / query)[0]):
+        return _show_init_preview(cfg, query)
     from .sources import catalog, catalog_files
     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
         return show_catalog(cfg, query, full)      # without a catalog file these names are looked up as before
@@ -2836,6 +2846,11 @@ def _owner_rules_unverified(cfg, data):
     return issues
 
 
+def _has_flowguard_plugin_option(parts):
+    plugin = 'flowguard.intent.plugin'
+    return '-p' + plugin in parts or any(a == '-p' and b == plugin for a, b in zip(parts, parts[1:]))
+
+
 def _early_plugin(text):
     """Use pytest's project configuration so preparation precedes conftest imports."""
     if text.startswith('\ufeff'):
@@ -2846,11 +2861,11 @@ def _early_plugin(text):
     if not isinstance(options, (str, list)):
         raise ValueError('pytest addopts must be text or a list of text options')
     parts = shlex.split(options) if isinstance(options, str) else list(options)
-    plugin = 'flowguard.intent.plugin'
-    if '-p' + plugin in parts or any(a == '-p' and b == plugin for a, b in zip(parts, parts[1:])):
+    if _has_flowguard_plugin_option(parts):
         return text
     if any(not isinstance(part, str) for part in parts):
         raise ValueError('pytest addopts must be text or a list of text options')
+    plugin = 'flowguard.intent.plugin'
     value = options.rstrip() + ' -p ' + plugin if isinstance(options, str) else [*options, '-p', plugin]
     line = 'addopts = ' + json.dumps(value.lstrip() if isinstance(value, str) else value, ensure_ascii=False) + '\n'
     section = re.search(r'^\[tool\.pytest\.ini_options\][ \t]*(?:#.*)?$', text, re.M)
@@ -3162,7 +3177,7 @@ def _runner_calls(command, runner):
     return calls
 
 
-def _filtered_scripts(cfg, package, runner, name, launch, vm, vm_scripts=frozenset()):
+def _filtered_scripts(cfg, package, runner, name, launch, vm, vm_scripts=frozenset(), *, write=Path.write_text):
     """What init did to the test suite scripts (`test`, `test:unit`, `unit`, ...) so one of them runs `name`;
     the script that runs it (None when init can tell of none); and the watch scripts or other suites that run it.
     init reads a call only when every option it has is one it knows to leave the files alone (`_SAFE`:
@@ -3226,7 +3241,7 @@ def _filtered_scripts(cfg, package, runner, name, launch, vm, vm_scripts=frozens
         if len(spelled.findall(text)) != 1:
             lines.append(f'{where} runs {runner} on named paths only: change it to {new} so it runs {name} too')
             continue
-        package.write_text(spelled.sub(lambda match: match.group(1) + json.dumps(new), text), encoding='utf-8')
+        write(package, spelled.sub(lambda match: match.group(1) + json.dumps(new), text), encoding='utf-8')
         lines.append(f'{where} runs {runner} on named paths only; init added {name}: {new}')
         runners.append((rank, script))
         wired = script
@@ -3322,7 +3337,7 @@ def _test_marks(cfg, files):
     return marks
 
 
-def _npm_check(cfg, package):
+def _npm_check(cfg, package, *, write=Path.write_text):
     """Write the vitest (or, for a jest project, jest) test that runs `check --static`; returns what it did."""
     data, scripts, runner = _package_runner(package)
     if runner is None:
@@ -3352,13 +3367,13 @@ def _npm_check(cfg, package):
             .replace('@RECORDED@', json.dumps(RECORDED_PYTHON)))
     if target.exists() and not target.read_text(encoding='utf-8').startswith(NPM_HEADER):
         raise ValueError(f'{target}: an existing file has this name; rename it, then run init again')
-    target.write_text(text, encoding='utf-8', newline='\n')
+    write(target, text, encoding='utf-8', newline='\n')
     # How the advice starts the runner: as is, but an ES module test of jest under --experimental-vm-modules, the
     # way the first script that does so starts it (`_vm_launch`), else as jest's own documentation spells it.
     launch = 'vitest run' if runner == 'vitest' else 'jest'
     if vm:
         launch = next((_vm_launch(call.prefix) for call in vm_calls if _VM in call.prefix), _JEST_ESM)
-    lines, runs, excluded = _filtered_scripts(cfg, package, runner, target.name, launch, vm, under_vm)
+    lines, runs, excluded = _filtered_scripts(cfg, package, runner, target.name, launch, vm, under_vm, write=write)
     # The line names the script that runs the file: npm test only when the "test" script itself runs it, and never
     # a watch script or a suite that reaches real databases and services.
     if runs is None:
@@ -3388,12 +3403,45 @@ def _npm_check(cfg, package):
     if runner == 'jest':
         return static + '\nThe execution side supports vitest only: this jest project runs check --static alone.'
     from .vitest import wire
-    return static + '\n' + wire(cfg, package)
+    return static + '\n' + wire(cfg, package, write=write)
 
 
 # The conftest lines init wrote before 4.2, when it registered the plugin a second time beside addopts.
 CONFTEST_PLUGIN = ('pytest_plugins = ["flowguard.intent.plugin"]\n',
                    'pytest_plugins = ([pytest_plugins] if isinstance(pytest_plugins, str) else list(pytest_plugins)) + ["flowguard.intent.plugin"]\n')
+
+
+def _conftest_plugin(path, text):
+    """Whether the conftest has plugin settings to keep, and whether its source registers FlowGuard."""
+    import ast
+    from flowguard.map.common import literal_value
+    from flowguard.map.inventory import syntax_tree
+    from flowguard.structure.extract import module_bindings
+
+    if 'pytest_plugins' not in text:
+        return False, False
+    try:
+        tree = syntax_tree(text)
+    except SyntaxError as error:
+        raise ValueError(f'{path}: cannot read pytest plugin registration: {error}') from error
+    for statement in reversed(tree.body):
+        if isinstance(statement, ast.Assign):
+            targets = statement.targets
+        elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+            targets = (statement.target,)
+        else:
+            continue
+        if not any(isinstance(target, ast.Name) and target.id == 'pytest_plugins' for target in targets):
+            continue
+        value = statement.value
+        plugins = literal_value(value)
+        if isinstance(plugins, str):
+            plugins = plugins.split(',')
+        if isinstance(plugins, (tuple, list)):
+            return True, 'flowguard.intent.plugin' in plugins
+        appended = syntax_tree(CONFTEST_PLUGIN[1]).body[0].value
+        return True, ast.dump(value) == ast.dump(appended)
+    return 'pytest_plugins' in module_bindings(tree, text), False
 
 
 def _pytest_config(root, pyproject_text):
@@ -3412,7 +3460,29 @@ def _pytest_config(root, pyproject_text):
     return None
 
 
-def _register_plugin(cfg, conftest, text):
+def _pytest_addopts(root):
+    """Read the effective pytest configuration without importing project files."""
+    pyproject = root / 'pyproject.toml'
+    pyproject_text = pyproject.read_text(encoding='utf-8-sig') if pyproject.is_file() else ''
+    name = _pytest_config(root, pyproject_text)
+    if name is None:
+        return tomllib.loads(pyproject_text).get('tool', {}).get('pytest', {}).get('ini_options', {}).get('addopts', '')
+    path = root / name
+    text = path.read_text(encoding='utf-8-sig')
+    if name.endswith('.toml'):
+        return tomllib.loads(text).get('pytest', {}).get('addopts', '')
+    import configparser
+    # Pytest's INI reader treats [DEFAULT] as an ordinary section.
+    ini = configparser.ConfigParser(interpolation=None, default_section=None)
+    ini.optionxform = str
+    try:
+        ini.read_string(text, source=str(path))
+    except configparser.Error as error:
+        raise ValueError(str(error)) from error
+    return ini.get('tool:pytest' if name == 'setup.cfg' else 'pytest', 'addopts', fallback='')
+
+
+def _register_plugin(cfg, conftest, text, *, write=Path.write_text, remove=Path.unlink):
     """The pyproject.toml text with the plugin registered once: in pytest's addopts when pyproject.toml is
     pytest's configuration (it loads before any conftest), else in the sentinel's conftest.py. A conftest
     line an earlier init wrote beside addopts is removed."""
@@ -3422,12 +3492,13 @@ def _register_plugin(cfg, conftest, text):
         for line in CONFTEST_PLUGIN:
             kept = kept.replace('\n\n' + line, '\n').replace(line, '')
         if kept != content and kept.strip():
-            conftest.write_text(kept.rstrip('\n') + '\n', encoding='utf-8')
+            write(conftest, kept.rstrip('\n') + '\n', encoding='utf-8')
         elif kept != content:
-            conftest.unlink()           # it held nothing but init's own registration
+            remove(conftest)            # it held nothing but init's own registration
         return _early_plugin(text)
-    if 'flowguard.intent.plugin' not in content:
-        conftest.write_text(content.rstrip() + '\n\n' + CONFTEST_PLUGIN['pytest_plugins' in content], encoding='utf-8')
+    bound, loaded = _conftest_plugin(conftest, content)
+    if not loaded:
+        write(conftest, content.rstrip() + '\n\n' + CONFTEST_PLUGIN[bound], encoding='utf-8')
     return text
 
 
@@ -3606,6 +3677,7 @@ OWNER_BLOCK = re.compile(r'^# FlowGuard rules for the project agent[ \t]*\r?\n.*
                          re.M | re.S)
 RULES_HEADING = re.compile(r'^## FlowGuard rules for the project agent\s*$', re.M)
 RULES_FILES = ('AGENTS.md', 'CLAUDE.md')
+NO_RULES_BLOCK = 'no FlowGuard rules block: python -m flowguard init writes it, the sentinel and the CI step'
 
 
 def _rules_rewritten(content, rules, newline):
@@ -3646,6 +3718,56 @@ def _readable_rules(path):
     return decoded
 
 
+def _rules_block(content):
+    """The installed FlowGuard block in any of the forms init recognizes."""
+    if '<!-- flowguard:start -->' in content:
+        return content.partition('<!-- flowguard:start -->')[2].partition('<!-- flowguard:end -->')[0]
+    if heading := RULES_HEADING.search(content):
+        return re.split(r'^## ', content[heading.end():], maxsplit=1, flags=re.M)[0]
+    owner = OWNER_BLOCK.search(content)
+    return owner.group(0) if owner else ''
+
+
+def _rule_differences(content):
+    def numbered(text):
+        return {int(number): line.rstrip('\r') for number, line in re.findall(r'^(\d+)\. (.+)$', text, flags=re.M)}
+    now, expected = numbered(_rules_block(content)), numbered(PROJECT_RULES)
+    return [(number, now.get(number, ''), expected.get(number, ''))
+            for number in sorted(now.keys() | expected.keys()) if now.get(number) != expected.get(number)]
+
+
+def _stale_rule_numbers(cfg, stale):
+    lines = []
+    for name in stale:
+        decoded, _ = _rules_text(cfg.root / name)
+        if decoded:
+            lines.extend(f'rule {number} differs' for number, _, _ in _rule_differences(decoded[0]))
+    return '; ' + ', '.join(dict.fromkeys(lines)) if lines else ''
+
+
+def _partial_installation(cfg):
+    pyproject = cfg.root / 'pyproject.toml'
+    if pyproject.is_file() and 'flowguard' in tomllib.loads(pyproject.read_text(encoding='utf-8-sig')).get('tool', {}):
+        return False
+    for name in RULES_FILES:
+        words, _ = _rules_text(cfg.root / name)
+        if words is None or _rules_block(words[0]):
+            return False
+    return _plugin_loaded(cfg)
+
+
+def _show_init_preview(cfg, name):
+    from .differences import display
+    words = _readable_rules(cfg.root / name)[0]
+    lines = [f'show {name}']
+    for number, current, expected in _rule_differences(words):
+        lines.extend([f'rule {number} differs', f'  current: {number}. {current or "(absent)"}',
+                      f'  init: {number}. {expected or "(absent)"}'])
+    lines.append(f'skill: v{__version__} .agents/skills/flowguard (flowguard-skill-{__version__}.zip)')
+    display('\n'.join(lines))
+    return init(cfg, preview=True)
+
+
 def _stale_rules(cfg):
     """(stale, unreadable): the files of RULES_FILES whose FlowGuard rules block is not the one init writes now (the
     marked block with other words, newlines compared normalized, `normalize_newlines`, or a block written without the
@@ -3680,24 +3802,47 @@ def _sentinel_tree(path, text):
         raise ValueError(f'{path}: an existing test needs merging with the intent sentinel; it does not parse: {error}') from error
 
 
-def init(cfg):
+def init(cfg, *, preview=False):
+    planned = []
+
+    def write(path, content, **options):
+        if preview:
+            planned.append(cfg.rel(path))
+        else:
+            path.write_text(content, **options)
+
+    def remove(path):
+        if preview:
+            planned.append(cfg.rel(path) + ' (remove generated registration)')
+        else:
+            path.unlink()
+
     pyproject = cfg.root / 'pyproject.toml'
     text = pyproject.read_text(encoding='utf-8') if pyproject.is_file() else ''
+    fragment = cfg.root / '.flowguard/ci.yml'
+    write_fragment = fragment.is_file() or not _plugin_loaded(cfg)
     if '[tool.flowguard]' not in text:
         text = text.rstrip() + '\n\n[tool.flowguard]\n'
     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
     held = _sentinel_tree(sentinel, sentinel.read_text(encoding='utf-8')) if sentinel.exists() else None
     if held is not None and held not in {_sentinel_tree(sentinel, known) for known in (SENTINEL, *EARLIER_SENTINELS)}:
         raise ValueError(f'{sentinel}: an existing test needs merging with the intent sentinel')
-    pyproject.write_text(_register_plugin(cfg, sentinel.parent / 'conftest.py', text), encoding='utf-8')
-    cfg.intent.mkdir(parents=True, exist_ok=True)
-    sentinel.parent.mkdir(parents=True, exist_ok=True)
+    if not preview:
+        cfg.intent.mkdir(parents=True, exist_ok=True)
+        sentinel.parent.mkdir(parents=True, exist_ok=True)
+    write(pyproject, _register_plugin(cfg, sentinel.parent / 'conftest.py', text, write=write, remove=remove),
+          encoding='utf-8')
     if held != _sentinel_tree(sentinel, SENTINEL):
-        sentinel.write_text(SENTINEL, encoding='utf-8')
+        write(sentinel, SENTINEL, encoding='utf-8')
+    elif preview:
+        planned.append(cfg.rel(sentinel) + ' (existing sentinel)')
     from .deps import npm_packages, static_only
-    fragment = cfg.root / '.flowguard/ci.yml'
-    fragment.parent.mkdir(parents=True, exist_ok=True)
-    fragment.write_text(CI_STATIC if static_only(cfg) else CI_PYTEST, encoding='utf-8')
+    if write_fragment:
+        if not preview:
+            fragment.parent.mkdir(parents=True, exist_ok=True)
+        write(fragment, CI_STATIC if static_only(cfg) else CI_PYTEST, encoding='utf-8')
+    else:
+        print('CI fragment not written: pytest already loads the plugin')
     agents = cfg.root / 'AGENTS.md'
     # Bytes outside the replaced block are kept, including their line endings.
     content, bom, encoding = _readable_rules(agents)
@@ -3708,7 +3853,10 @@ def init(cfg):
     content, held = _rules_rewritten(content, rules, newline)
     if not held:
         content = (content.rstrip() + newline + newline if content.strip() else '') + rules
-    agents.write_bytes(bom + content.encode(encoding))
+    if preview:
+        planned.append(cfg.rel(agents))
+    else:
+        agents.write_bytes(bom + content.encode(encoding))
     notes += _legacy_instructions(content)
     claude = cfg.root / 'CLAUDE.md'         # a block there is rewritten too; init writes none into it
     if claude.is_file():
@@ -3716,26 +3864,43 @@ def init(cfg):
         ending = '\r\n' if '\r\n' in instructions else '\n'
         rewritten, held = _rules_rewritten(instructions, PROJECT_RULES.replace('\n', ending), ending)
         if held and rewritten != instructions:
-            claude.write_bytes(bom + rewritten.encode(encoding))
+            if preview:
+                planned.append(cfg.rel(claude))
+            else:
+                claude.write_bytes(bom + rewritten.encode(encoding))
             notes.append('CLAUDE.md: its FlowGuard rules block is rewritten')
-    print('Initialized intent sentinel, pytest plugin, CI fragment and seven project rules.')
-    for line in [*notes, *_legacy_binding_lines(cfg, text)]:
-        print(line)
+    if not preview:
+        print('Initialized intent sentinel, pytest plugin' + (', CI fragment' if write_fragment else '') + ' and seven project rules.')
+        for line in [*notes, *_legacy_binding_lines(cfg, text)]:
+            print(line)
     if packages:
         # The generated npm files find this interpreter here; the cache is git-ignored and stays on this machine.
         from flowguard.map.common import cache_dir
-        cache_dir(cfg.root)
-        (cfg.root / RECORDED_PYTHON).write_text(sys.executable, encoding='utf-8')
+        if not preview:
+            cache_dir(cfg.root)
+        write(cfg.root / RECORDED_PYTHON, sys.executable, encoding='utf-8')
     for package in packages:
-        print(_npm_check(cfg, package))
+        note = _npm_check(cfg, package, write=write)
+        if not preview:
+            print(note)
+    if preview:
+        print('init paths:')
+        for path in dict.fromkeys(planned):
+            print('  ' + path)
     return 0
 
 
-def _plugin_loaded(cfg, graph):
-    """Whether pytest's own configuration (pyproject.toml or a mapped conftest.py) loads the FlowGuard plugin."""
-    paths = [cfg.root / 'pyproject.toml'] + [cfg.root / node['file'] for node in graph.nodes(kind='module')
-                                             if node['file'] and node['file'].rpartition('/')[2] == 'conftest.py']
-    return any('flowguard.intent.plugin' in path.read_text(encoding='utf-8-sig') for path in paths if path.is_file())
+def _plugin_loaded(cfg, graph=None):
+    """Whether pytest's configuration or a mapped conftest.py loads the FlowGuard plugin."""
+    options = _pytest_addopts(cfg.root)
+    parts = shlex.split(options) if isinstance(options, str) else options
+    if isinstance(parts, list) and _has_flowguard_plugin_option(parts):
+        return True
+    from ..structure.store import mapped
+    files = [node['file'] for node in graph.nodes(kind='module') if node['file']] if graph is not None else \
+        mapped(cfg.root, sorted(path for path in git_files(cfg.root) if path.rpartition('/')[2] == 'conftest.py'))
+    paths = [cfg.root / path for path in files if path.rpartition('/')[2] == 'conftest.py']
+    return any(_conftest_plugin(path, path.read_text(encoding='utf-8-sig'))[1] for path in paths if path.is_file())
 
 
 def ledger(cfg, operation):

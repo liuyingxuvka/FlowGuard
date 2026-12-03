@@ -49,7 +49,8 @@ VERSION = '.'.join(__version__.split('.')[:2])
 
 def brief_head(baseline, note=''):
     """The brief's first line: the version, the baseline and its note (design 4.7)."""
-    return f'FlowGuard {VERSION} brief, baseline {baseline[:12]}' + (f'; {note}' if note else '')
+    return (f'FlowGuard {VERSION} brief, baseline {baseline[:12]}'
+            " (the change is this whole working tree's difference from it)" + (f'; {note}' if note else ''))
 
 
 def rules_toml(root, rules):
@@ -99,7 +100,8 @@ def test_brief_keeps_the_task_baseline_across_commits_and_new_task_starts_the_ne
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
     # The note says why the baseline is where it is, on the first line (design 4.7: the baseline is one line).
-    assert lines == [brief_head(start, 'task start, 2 commits before HEAD; next task: python -m flowguard new-task'),
+    assert lines == [brief_head(start, 'task start, 2 commits before HEAD; python -m flowguard new-task starts the '
+                                'next task at HEAD for this working tree, and every agent working in it shares that start'),
                      f'task start recorded now at HEAD {start[:7]} (none was recorded)'], lines
     assert cache.session_baseline(cfg) == start             # what the task changed stays reported
     assert cli.main(['--root', str(root), 'new-task']) == 0
@@ -468,7 +470,8 @@ def test_the_brief_on_a_detached_head_neither_moves_nor_records_the_task_baselin
     git(root, 'checkout', '--quiet', '--detach', branch)
     assert brief() == detached.format(f'the task baseline stays at {start[:12]}, 1 commit before HEAD')
     git(root, 'checkout', '--quiet', branch)
-    assert brief() == 'task start, 1 commit before HEAD; next task: python -m flowguard new-task'
+    assert brief() == ('task start, 1 commit before HEAD; python -m flowguard new-task starts the next task at HEAD '
+                       'for this working tree, and every agent working in it shares that start')
     assert cache.task_baseline(cfg) == (start, 'task')
 
 
@@ -707,6 +710,23 @@ def _last_run(cfg, baseline, lines, *, intent_collection=False):
             cache.put_meta(con, 'intent_collection', json.dumps(dict(stamp=stamp, unverified=[])))
 
 
+
+def test_behind_head_brief_includes_the_last_measured_change_size_and_time(tmp_path, capsys):
+    from flowguard.intent import signals
+
+    root, cfg = project(tmp_path, rules=0)
+    start = cache.session_baseline(cfg, remember=True)
+    (root / 'app.py').write_text('def eligible(days: int): return days <= 4\n')
+    git(root, 'commit', '--quiet', '-am', 'fixture change')
+    metrics = signals.run_timing({}, jobs={}, changed=60, files=4, observations={})
+    payload = signals.last_run([], 0, scope=cache.REPO, run='pytest', stamp=1.0, baseline=start,
+                               kind='task', title='FlowGuard', seconds=25.4, timing=metrics)
+    with cache.task_writer(cfg) as con:
+        cache.save_last(con, payload)
+    assert cli.screen(cfg) == 0
+    assert 'the last run covered 60 changed functions in 4 files in 25.4 s' in capsys.readouterr().out
+
+
 def test_new_task_says_which_reds_of_the_previous_task_are_before_now(tmp_path, capsys):
     root, cfg = project(tmp_path, rules=0)
     (root / 'other.py').write_text('def write(): pass\n')
@@ -802,12 +822,13 @@ def test_the_brief_says_when_a_rules_block_differs_from_this_version_s_and_init_
     (root / 'AGENTS.md').write_text(agents, encoding='utf-8')
     (root / 'CLAUDE.md').write_text('@AGENTS.md\n', encoding='utf-8')
     assert brief()[1:] == [f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-                           'python -m flowguard init rewrites it']
+                           'python -m flowguard init rewrites it; rule 3 differs, rule 4 differs, rule 6 differs, rule 7 differs']
     # A block in CLAUDE.md too, and one written without the markers (WorldGuard's layout), CRLF as written on Windows.
     (root / 'CLAUDE.md').write_bytes(('@AGENTS.md\n\n' + RULES_43.split('\n', 1)[1].rsplit('<!--', 1)[0]
                                       + '\n## Other\n').replace('\n', '\r\n').encode())
     assert brief()[1:] == [f'AGENTS.md and CLAUDE.md hold FlowGuard rules blocks that differ from the one FlowGuard '
-                           f'{VERSION} writes: python -m flowguard init rewrites them']
+                           f'{VERSION} writes: python -m flowguard init rewrites them; rule 3 differs, rule 4 differs, '
+                           'rule 6 differs, rule 7 differs']
     assert cli.init(cfg) == 0
     capsys.readouterr()
     assert len(brief()) == 1
@@ -837,7 +858,7 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     assert cli.screen(cfg) == 0
     assert capsys.readouterr().out.splitlines()[2:] == [
         f'CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it']
+        'python -m flowguard init rewrites it; rule 3 differs, rule 4 differs, rule 6 differs, rule 7 differs']
     assert cli.init(cfg) == 0
     capsys.readouterr()
     data = (root / 'CLAUDE.md').read_bytes()
