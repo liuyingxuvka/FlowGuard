@@ -9,6 +9,7 @@ import importlib.util
 import inspect
 import itertools
 import os
+import sys
 import textwrap
 import time
 from contextlib import ExitStack, contextmanager
@@ -66,7 +67,9 @@ class Case:
 
 
 class PredicateError(Exception):
-    pass
+    def __init__(self, message, *, cell=None):
+        super().__init__(message)
+        self.cell = cell
 
 
 class WitnessUnavailable(Exception):
@@ -94,7 +97,7 @@ def eval_rule(r, cell):
     try:
         return r.eval(cell)
     except Exception as e:   # a predicate that fails is the intent's own bug: red, with the cell
-        raise PredicateError(f"{r.id} predicate raised {type(e).__name__}: {e} at {show_cell(cell)}") from e
+        raise PredicateError(f"{r.id} predicate raised {type(e).__name__}: {e} at {show_cell(cell)}", cell=cell) from e
 
 
 @dataclass
@@ -380,6 +383,20 @@ class Engine:
                 footprint=sorted({node for part in parts for node in part.get('footprint', [])}), reasons=reasons, provisional=provisional)
         return self._contracts[child.id]
 
+    def failed_contract(self, rule, error):
+        """Record that this rule's actual checked items cannot establish a lower contract."""
+        from .cells import OTHER
+        wording = str(error).removeprefix(rule.id + ' ')
+        outside = [f'{value!r} stands for any value outside the declared domain {rule.fields[name]!r}'
+                   for name, value in (error.cell or {}).items() if type(value) is str and value == OTHER
+                   and type(rule.fields.get(name)) is tuple and value not in rule.fields[name]]
+        if outside:
+            wording += f' ({"; ".join(outside)}; a predicate returns None where it does not decide)'
+        contract = dict(verdict='red', outcomes=[], complete=False, homes=[home.target for home in rule.homes],
+                        footprint=[], reasons=[wording], provisional=False)
+        self._contracts[rule.id] = contract
+        return contract
+
     def _outcome_cells(self, key, cells):
         allowed = {}
         for parent in self.m.active(key):
@@ -472,7 +489,9 @@ class Engine:
             try:
                 fn = S.resolve(target)
             except (ImportError, AttributeError) as e:   # a gone anchor: red on the screen with its reason
-                self._sites[target] = (None, [], f"{type(e).__name__}: {e}")
+                shadowed = self._home_origin(target, e)
+                reason = f'{type(e).__name__}: {e}'
+                self._sites[target] = (None, [], reason + (f'; {shadowed}' if shadowed else ''))
                 return self._sites[target]
             try:
                 found = S.sites_of(fn)
@@ -480,6 +499,24 @@ class Engine:
                 found = []
             self._sites[target] = (fn, found, None)
         return self._sites[target]
+
+    def _home_origin(self, target, error):
+        """Give the loaded file and the map's origin when a different module owns the imported name."""
+        from types import ModuleType
+        from ..structure.roots import _name_under
+        module = target.partition(':')[0]
+        index = self.m.anchor_index
+        anchors = [anchor for anchor in index.entries if anchor.target == target] if index else []
+        if not anchors:
+            return ''
+        loaded = sys.modules.get(module)
+        path = vars(loaded).get('__file__') if type(loaded) is ModuleType else getattr(error, 'path', None)
+        if type(path) is not str or Path(path).resolve().is_relative_to(self.m.cfg.root):
+            return ''
+        anchor = anchors[0]
+        origin = next((how for root, how in index.root_origins if _name_under(anchor.file, root) == module), '')
+        return (f'{module} was imported from {Path(path).as_posix()}, outside the project; the map names '
+                f'{anchor.file} {module}' + (f' through {origin}' if origin else ''))
 
     def code_space(self, key: str):
         """Cells for rule against code (design 3.1): the key's constants and planes plus the constants of
@@ -1196,6 +1233,7 @@ class Engine:
         """A `fields` anchor's rule fields come from each call's own arguments, so the rule is checked on
         the calls the tests reached (the real call and its replayed input classes), not by calling the
         anchor: `cells` checks every such call against the rule, `rows` each literal row a call reached."""
+        from .signals import rule_call_detail
         names = ', '.join(name for name, _ in home.anchor.fields)
         if self.call_sites is None:
             return dict(kind=part, verdict='grey', red=[], info=[], n=0, bad=0, entered=False,
@@ -1205,18 +1243,18 @@ class Engine:
         red, grey, bad, checked = [], [f'{home.short}: {reason}' for reason in reasons], [], 0
         try:
             if part == 'cells':
-                for inputs, outcome, _ in calls:
+                for inputs, outcome, test in calls:
                     expected = self.effective(rule, inputs)
                     if expected is None or expected is CONFLICT:
                         continue        # no opinion here; a conflict is the [rules] item's red
                     checked += 1
                     if not same(expected, outcome):
-                        bad.append(({name: inputs[name] for name in rule.fields}, expected, outcome, 'cell'))
+                        bad.append(({name: inputs[name] for name in rule.fields}, expected, outcome, 'cell', test))
                 cases = checked
             else:
                 cases = 0
                 for cell, expected, label in self.cases(rule, home, 'rows'):
-                    reached = [outcome for inputs, outcome, _ in calls
+                    reached = [(outcome, test) for inputs, outcome, test in calls
                                if all(name in inputs and outcome_eq(inputs[name], value) for name, value in cell.items())]
                     if not reached:
                         grey.append(f'{home.short}: {label} ({show_cell(cell)}) was not checked by a call reached in tests; '
@@ -1224,12 +1262,12 @@ class Engine:
                         continue
                     cases += 1
                     checked += len(reached)
-                    bad.extend((cell, expected, outcome, label) for outcome in reached if not same(expected, outcome))
+                    bad.extend((cell, expected, outcome, label, test) for outcome, test in reached if not same(expected, outcome))
         except PredicateError as error:
             return dict(kind=part, verdict='red', red=[str(error)], grey=[], info=[], n=0, bad=0, entered=True)
         if bad:
             first = smallest([b[0] for b in bad], self.rr_space(rule.decides)[2])
-            cell, expected, got, label = next(b for b in bad if b[0] is first)
+            cell, expected, got, label, _ = next(b for b in bad if b[0] is first)
             red.append(f'{home.short}: {len(bad)} of {checked} calls disagree; smallest {show_cell(cell)} -> '
                        f'rule {show_value(expected)}, code {got!r}' + (f' ({label})' if label != 'cell' else ''))
         if not checked and not grey:
@@ -1237,9 +1275,11 @@ class Engine:
         info = [f'checked on {checked} calls the tests reached ({len(tests)} tests); fields {names} are read from each '
                 'call\'s own arguments, and classes the tests did not reach are not checked']
         files = sorted({test.partition('::')[0] for test in tests} | {home.anchor.file})
+        details = list(dict.fromkeys(rule_call_detail(test, cell, home.anchor.calibrated_by)
+                                     for cell, _, _, _, test in bad if test))
         return dict(kind=part, verdict='red' if red else 'grey' if grey else 'ok', red=red, grey=grey, info=info,
                     n=cases, bad=len(bad), entered=bool(calls), label=f'{checked} calls', tests=tests,
-                    footprint=[home.target], files=files)
+                    footprint=[home.target], files=files, call_details=details)
 
     # ------------------------------------------------------------ probes (design 3.1 constants, 3.6 realized sites)
 

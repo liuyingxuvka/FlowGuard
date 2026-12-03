@@ -116,6 +116,7 @@ class Session:
         self.main_thread = threading.get_ident()
         self.started = time.time()
         self.events, self.anchor_issues = [], []
+        self.anchor_source_issues = set()
         self.calibration_facts, self.anchor_facts = {}, {}
         self._runtime = None
         self.observations = None
@@ -273,13 +274,23 @@ class Session:
     def rule_contracts(self):
         """A rule whose items all ran in this session takes its contract from those actual results;
         a Flow with that rule as a lower model reads it. Rerunning it after more items ran is the same."""
+        from traceback import format_exception
+        from .engine import PredicateError
         model = self.model
         for identifier, rule in model.rules.items():
             required = {model.file_of[identifier] + '::' + name for name in model.items_of(rule)}
             if required <= self.results.keys():
                 parts = [self.results[item] for item in required]
                 owner = model.file_of[identifier] + '::' + identifier + '[rules]'
-                self.results[owner]['own_contract'] = self.engine.contract_summary(rule, parts=parts)
+                result = self.results[owner]
+                if 'own_contract' in result:
+                    continue
+                try:
+                    result['own_contract'] = self.engine.contract_summary(rule, parts=parts)
+                except PredicateError as error:
+                    result['own_contract'] = self.engine.failed_contract(rule, error)
+                    result['contract_failure'] = dict(message=result['own_contract']['reasons'][0],
+                                                      detail=''.join(format_exception(error)).splitlines())
 
     def get_map(self):
         """The session's map, built once. A pyproject.toml the build reads for import roots that cannot be read (a
@@ -1203,19 +1214,15 @@ class Observations:
 
     def rule_calls(self, rule, home):
         """The calls of a `fields` anchor the tests reached in this session, as (rule inputs, outcome,
-        test), and why fields could not be read. `calibrated_by=` keeps the calls of that one test."""
+        test), and why fields could not be read. The calibrated test is special evidence; other observed calls can
+        also disagree with the rule."""
         calls, reasons = [], []
-        selector = home.anchor.calibrated_by
         for index, point, part, unknown, cause in self.records:
             if point['target'] != home.target or index >= len(self.runtime.readings):
                 continue
             reading = self.runtime.readings[index]
-            # A repeated input has one reading for every test that made it: the call is the named test's own.
-            test = next((test for test in sorted(reading.tests) if self._named_test(test, selector)), None) if selector else reading.test
-            if test is None:
-                continue
             rows, why = self._rule_rows(point, reading)
-            calls.extend((inputs, outcome, test) for inputs, outcome in rows)
+            calls.extend((inputs, outcome, test) for inputs, outcome in rows for test in sorted(reading.tests))
             reasons.extend(why)
         return calls, list(dict.fromkeys(reasons))
 
@@ -1229,6 +1236,7 @@ class Observations:
         from . import cells as C
         from .engine import CONFLICT, PredicateError, outcome_eq
         from .loader import item_names
+        from .signals import rule_call_detail
         engine, checked = self.state.engine, {}
         for index, point, part, unknown, cause in self.records:
             if index >= len(self.runtime.readings):
@@ -1271,7 +1279,10 @@ class Observations:
                         continue  # The independent rule conflict above owns this red.
                     if expected is not None and not outcome_eq(expected, actual):
                         said = f'{C.show_cell(inputs)} -> rule {C.show_value(expected)}, code {C.show_value(actual)}'
-                        self._rule_red(rule, f'{said} at {self._site(point["target"])}', place=self._site(point['target']))
+                        selector = point['anchor'].calibrated_by if point['anchor'] else ''
+                        named = tuple(rule_call_detail(test, inputs, selector) for test in sorted(reading.tests) if test)
+                        self._rule_red(rule, f'{said} at {self._site(point["target"])}', place=self._site(point['target']),
+                                       detail=named)
                         break
 
     def _flow_signals(self):
@@ -1282,6 +1293,7 @@ class Observations:
         from .sources import authority, source_text
         state, guards = self.state, {}
         self.grey.extend(state.anchor_issues)
+        self.grey.extend(sorted(state.anchor_source_issues))
         observed_anchors = {event.anchor for event in state.events}
         observed_calls = {event.anchor for event in state.events if event.phase == 'call'}
         for identifier, model in state.model.flows.items():
@@ -1387,6 +1399,8 @@ class Observations:
                     for message in result['anchor_before']:
                         self._rule_red(rule, message, place=self._site(result['target']) if result.get('target') else None,
                                        old=True, files=result.get('files', ()))
+                if (failure := result.get('contract_failure')) is not None:
+                    self._rule_red(model.rules[result['rule']], failure['message'], detail=failure['detail'])
             self._judged_names()
         syntax = []             # files that cannot be parsed: only they are unverified
         for issue in self.index.issues:
@@ -1637,7 +1651,7 @@ class Observations:
         from .sources import parse
         return parse(declaration.source)
 
-    def _rule_red(self, rule, what, *, place=None, old=False, files=()):
+    def _rule_red(self, rule, what, *, place=None, old=False, files=(), detail=()):
         """A red of rule `rule`: an intent rule's own check, or the code at one of its homes (`place`). One line per
         rule (D30: its member is the rule): the rule's own reds first, then the code's, its step from
         `signals.rule_steps` over every red the engine gave it (a row the rule contradicts is the row's red, not the
@@ -1660,13 +1674,16 @@ class Observations:
         entry = self.findings[key]
         entry.setdefault('old', old)
         entry.setdefault('said', []).append(said)
+        entry.setdefault('witnesses', []).extend(detail)
         entry.setdefault('at', []).extend([place] if place and place not in entry['at'] else [])
         # where the code disagrees, else every home (a scenario rule: the places its reds name)
         homes = entry['at'] or sites or [rule.id + ' binding']
         entry['whats'].sort(key=lambda text: not text.startswith(('self: ', 'row ', 'conflict ', 'gap in ')))
-        steps = [step.rstrip('; ') for step in signals.rule_steps(rule.id, homes, where, entry['said'])]
+        changed = self.touched if self.baseline_kind == 'task' and sites and not any(
+            site.partition(':')[0] in self.touched for site in sites) else ()
+        steps = [step.rstrip('; ') for step in signals.rule_steps(rule.id, homes, where, entry['said'], changed_files=changed)]
         entry['step'] = steps[0] if steps else ''
-        entry['detail'] = [*steps, f'{rule.id} source: ' + (source_text(source, self.cfg, self.state.engine.archive)
+        entry['detail'] = [*steps, *dict.fromkeys(entry['witnesses']), f'{rule.id} source: ' + (source_text(source, self.cfg, self.state.engine.archive)
                                                               if source is not None else rule.source)]
         return key
 
@@ -1703,7 +1720,11 @@ class Observations:
         if identifier in model.rules:
             key = None
             for message in result['red']:
-                key = self._rule_red(model.rules[identifier], str(message), place=self._site(target) if target else None)
+                failure = result.get('contract_failure', {})
+                if failure.get('message', '').startswith(str(message).removeprefix(identifier + ' ')):
+                    message = failure['message']
+                key = self._rule_red(model.rules[identifier], str(message), place=self._site(target) if target else None,
+                                     detail=result.get('call_details', ()))
             return key
         kind = ITEM_KINDS.get(result.get('kind'), 'rule')
         step = FLOW_STEP.format(id=identifier) if kind == 'flow' else \
@@ -2219,7 +2240,8 @@ def pytest_runtest_protocol(item, nextitem):
                 with state.timed('hooks'):
                     scopes.close()
                     state.events.extend(capture.events)
-                    state.anchor_issues.extend(capture.issues)
+                    state.anchor_issues.extend(issue for issue in capture.issues if issue not in capture.anchor_issues)
+                    state.anchor_source_issues.update(capture.anchor_issues)
 
 
 @pytest.hookimpl(tryfirst=True)

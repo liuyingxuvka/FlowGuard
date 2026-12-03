@@ -973,16 +973,25 @@ class Capture:
                 # kept for `show NAME`: the capture does not grow with the number of calls.
                 self._read = frozenset(node.reference for model in models for node in model.nodes)
         self.events, self.issues = [], []
+        self.anchor_issues = set()
         self._frames, self._counts, self._sites = {}, Counter(), {}
         paths = {}      # one resolve per file: several anchors share one
+        from .anchors import runtime_starts
         for anchor in index.entries:
             if anchor.kind not in {'event','sensor'}: continue
             if anchor.file not in paths:
-                paths[anchor.file] = (self.root/anchor.file).resolve()
-            path = paths[anchor.file]
-            if anchor.source_digest and _source_digest(path) != anchor.source_digest:
-                self.issues.append(f'{anchor.name}: anchor source changed; rebuild the map'); continue
-            self._sites.setdefault((str(path),anchor.qual),[]).append(anchor)
+                path = (self.root / anchor.file).resolve()
+                paths[anchor.file] = path, _source_digest(path)
+            path, digest = paths[anchor.file]
+            if anchor.source_digest and digest != anchor.source_digest:
+                self._anchor_issue(anchor, 'anchor source changed; rebuild the map')
+                continue
+            starts, error = runtime_starts(path, digest)
+            if error:
+                self._anchor_issue(anchor, 'its runtime source position could not be read: ' + error)
+                continue
+            start = starts.get((anchor.qual, anchor.target_line))
+            self._sites.setdefault((str(path), anchor.qual), []).append((anchor, start))
         self._by_file = {}
         for site in self._sites:
             self._by_file.setdefault(site[0], set()).add(site)
@@ -1023,7 +1032,7 @@ class Capture:
             if anchor.source_digest and anchor.file not in digests:
                 digests[anchor.file] = _source_digest(self.root/anchor.file)
             if anchor.source_digest and digests[anchor.file]!=anchor.source_digest:
-                self.issues.append(f'{anchor.name}: source changed during anchor observation')
+                self._anchor_issue(anchor, 'source changed during anchor observation')
         self._frames.clear()
 
     def on_trace(self, frame, event, arg):
@@ -1088,10 +1097,14 @@ class Capture:
             candidates=self._sites.get((frame.f_code.co_filename,qual),())
             if not candidates: return None
             if frame.f_code.co_flags & (inspect.CO_COROUTINE|inspect.CO_GENERATOR|inspect.CO_ASYNC_GENERATOR):
-                self.issues.append(f'{qual}: async/generator anchor is not observed by this synchronous scope');return None
-            selected=[a for a in candidates if a.line<=frame.f_code.co_firstlineno<=a.target_line]
+                for anchor, _ in candidates:
+                    self._anchor_issue(anchor, 'async/generator anchor is not observed by this synchronous scope')
+                return None
+            selected = [anchor for anchor, start in candidates if start == frame.f_code.co_firstlineno]
             if len(selected)!=1:
-                self.issues.append(f'{qual}: runtime source position does not identify one anchor');return None
+                for anchor, _ in candidates:
+                    self._anchor_issue(anchor, 'runtime source position does not identify one anchor')
+                return None
             anchor=selected[0]
             if installed_replacement(frame.f_code):
                 try:
@@ -1099,7 +1112,8 @@ class Capture:
                 except (AttributeError, ValueError, TypeError):
                     verified = False
                 if not verified:
-                    self.issues.append(f'{qual}: installed code body is unverified');return None
+                    self._anchor_issue(anchor, 'installed code body is unverified')
+                    return None
             self._counts[anchor.name]+=1;occurrence=self._counts[anchor.name]
             # Keep the existing occurrence identity even for a call outside a
             # test-entry model. Only its unused value/state/event work is pruned.
@@ -1138,3 +1152,9 @@ class Capture:
             self._append(anchor,'raise' if failed else 'return',args,occurrence,result=arg,error=error if failed else None,
                          states=self._states(frame,anchor),before=before,parents=parents,caller=caller)
         return self._trace
+
+    def _anchor_issue(self, anchor, reason):
+        line = f'{anchor.name} ({anchor.file}:{anchor.line}): {reason}'
+        if line not in self.anchor_issues:
+            self.anchor_issues.add(line)
+            self.issues.append(line)

@@ -192,23 +192,25 @@ def test_a_named_test_that_fails_in_the_ordinary_run_makes_its_rows_red(tmp_path
     assert Counter((root / 'runs.log').read_text(encoding='utf-8').split())['tests/test_fees.py::test_fee'] == 1
 
 
-def test_a_repeated_input_is_the_named_tests_own_call_for_its_rule_rows(tmp_path):
-    # An earlier test made the same call first: the one reading keeps both tests, and the rule rows of a
-    # calibrated anchor attribute the call to the named test, not to the test that recorded it first.
+def test_a_repeated_input_keeps_both_test_ids_for_its_rule_rows():
+    # Both tests made the same call, so the rule can attribute the shared reading to either test.
     from types import SimpleNamespace
     from flowguard.intent.plugin import Observations
     from flowguard.intent.runtime import Reading
-    reading = Reading('LATE_FEE', 'shop.fees:late_fee', test='tests/test_a_many.py::test_many',
-                      tests={'tests/test_a_many.py::test_many', 'tests/test_fees.py::test_fee'})
+    earlier_test = 'tests/test_a_many.py::test_many'
+    calibrated_test = 'tests/test_fees.py::test_fee'
+    reading = Reading('LATE_FEE', 'shop.fees:late_fee', test=earlier_test, tests={earlier_test, calibrated_test})
     reading.actual = ({'days': 5, 'member': False}, 9)
-    anchor = SimpleNamespace(calibrated_by='tests/test_fees.py::test_fee', fields=())
+    anchor = SimpleNamespace(calibrated_by=calibrated_test, fields=())
     point = dict(target='shop.fees:late_fee', anchor=anchor)
     observations = SimpleNamespace(records=[(0, point, None, [], None)], runtime=SimpleNamespace(readings=[reading]),
-                                   state=SimpleNamespace(config=SimpleNamespace(rootpath=tmp_path)),
-                                   cfg=SimpleNamespace(root=tmp_path), _rule_rows=Observations._rule_rows)
-    observations._named_test = lambda nodeid, selector: Observations._named_test(observations, nodeid, selector)
+                                   _rule_rows=Observations._rule_rows)
     calls, reasons = Observations.rule_calls(observations, None, SimpleNamespace(anchor=anchor, target='shop.fees:late_fee'))
-    assert calls == [({'days': 5, 'member': False}, 9, 'tests/test_fees.py::test_fee')] and reasons == []
+    assert calls == [
+        ({'days': 5, 'member': False}, 9, earlier_test),
+        ({'days': 5, 'member': False}, 9, calibrated_test),
+    ]
+    assert reasons == []
 
 
 def test_a_named_test_call_that_ended_with_a_base_exception_is_not_compared(tmp_path):

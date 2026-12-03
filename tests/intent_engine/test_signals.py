@@ -814,7 +814,8 @@ def test_a_changed_line_shows_the_smallest_changed_input_and_how_many_differ():
                                 [({'days': 9}, False, True), ({'days': 5}, False, True), ({'days': 7}, 'x', {'raises': 'ValueError: no'})], 12)
     assert (line.kind, line.name, line.function, line.text, line.step, line.places) == (
         'changed', 'changed:policy:standing', 'policy:standing',
-        'STANDING (shop/policy.py:3): (days=5) was False, now True; 3/12 inputs differ', 'if you meant it, say so', ('shop/policy.py:3',))
+        'STANDING (shop/policy.py:3): (days=5) was False, now True; 3/12 inputs differ; 1 of them returned before and raises now',
+        'if you meant it, say so', ('shop/policy.py:3',))
     # the detail holds the other inputs: the one the line shows is not printed twice (5.0.1 listed every input there)
     assert line.detail == ('(days=9) was False, now True', "(days=7) was 'x', now raises ValueError: no")
     assert signals.changed_line('late', 'm:late', 'm.py', 0, [({}, 1, 2)], 1, why='its code changed').detail == \
@@ -885,9 +886,11 @@ def test_the_keys_of_a_changed_result_are_named_by_their_path_and_compared_by_th
     assert said({'a b': 'x -> y'}, {'a b': 'x'}) == "now changes [\"a b\"] from 'x -\\u003e y' to 'x'; 1/1 inputs differ"
     # any other pair keeps its whole values: a scalar, a raised exception, lists of other lengths or of other values,
     # and two dicts that differ only where they are spelled alike (vitest's undefined and null are both None)
-    for old, new in ((1, 2), ({'a': 1}, {'raises': 'ValueError: no'}), ([{'a': 1}], [{'a': 1}, {'a': 2}]), ([1, 2], [1, 3]),
+    for old, new in ((1, 2), ([{'a': 1}], [{'a': 1}, {'a': 2}]), ([1, 2], [1, 3]),
                      ({'a': None}, {'a': None}), ({'a': 1}, [{'a': 1}])):
         assert said(old, new) == f'was {signals.value_text(old)}, now {signals.value_text(new)}; 1/1 inputs differ', (old, new)
+    assert said({'a': 1}, {'raises': 'ValueError: no'}) == (
+        'was {"a": 1}, now raises ValueError: no; 1/1 inputs differ; 1 of them returned before and raises now')
 
 
 def test_a_pytest_run_whose_changed_function_takes_a_list_prints_and_keeps_its_changed_line(tmp_path):

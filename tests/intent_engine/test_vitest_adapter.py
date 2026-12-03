@@ -1831,7 +1831,9 @@ def test_a_changed_object_result_names_its_keys_and_each_input_is_printed_once(v
         '"inclusive", "reportVersion": 1, "version": 5}'], shown
     # two of the three people's inputs differ (an open entry date threw and now answers): two people are printed
     active = [index for index, line in enumerate(shown) if line.startswith('changed: isEmploymentActive (src/active.ts:2): ')]
-    assert len(active) == 1 and '; 2/3 inputs differ -> ' in shown[active[0]], shown
+    assert len(active) == 1
+    assert shown[active[0]].endswith(
+        '; 2/3 inputs differ; 2 of them raised before and return now -> if you meant it, say so'), shown
     told = shown[active[0]:next(index for index in range(active[0] + 1, len(shown)) if not shown[index].startswith('    '))]
     assert sum(line.count('Synthetic Person Name') for line in told) == 2, told
     assert [line.count(' was raises TypeError: ') for line in told][:2] == [1, 1], told

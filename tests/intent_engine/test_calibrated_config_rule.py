@@ -181,6 +181,9 @@ def test_real_call_of_a_config_reader_is_checked_against_its_rule(tmp_path):
     text = display_text(changed)
     assert changed.returncode == 1, text
     assert ('red: rule LIMIT: days=4: rule False, code True at policy.py:accept '
-            '-> change the code so policy.py:accept follows rule LIMIT') in text.splitlines(), text
-    assert '    LIMIT source: At most three days.' in last(root).splitlines(), text
+            '-> policy.py:accept is unchanged since the task start; this change edits limit.json and '
+            'tests/test_policy.py') in text.splitlines(), text
+    shown = last(root).splitlines()
+    assert '    at the call of tests/test_policy.py::test_accept (days=4)' in shown, shown
+    assert '    LIMIT source: At most three days.' in shown, shown
     assert 'no verified current reading' not in text, text

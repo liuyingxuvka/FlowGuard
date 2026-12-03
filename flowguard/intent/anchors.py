@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import enum
+from functools import lru_cache
 import importlib
 import inspect
 import io
@@ -123,6 +124,7 @@ class Anchor:
 class Index:
     entries: tuple[Anchor, ...]
     issues: tuple[Issue, ...] = ()
+    root_origins: tuple[tuple[str, str], ...] = ()
 
     @property
     def by_name(self):
@@ -576,6 +578,17 @@ def _definitions(tree):
     return found
 
 
+@lru_cache(maxsize=256)
+def runtime_starts(path, digest):
+    """The code start for each definition, cached by the source bytes the capture checked."""
+    try:
+        tree = ast.parse(read_source(path), filename=str(path))
+    except (OSError, SyntaxError, ValueError) as error:
+        return {}, f'{type(error).__name__}: {error}'
+    return {(qual, node.lineno): node.decorator_list[0].lineno if node.decorator_list else node.lineno
+            for qual, (node, _) in _definitions(tree).items() if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}, ''
+
+
 def _class_nodes(node):
     stack = list(node.body)
     while stack:
@@ -843,7 +856,13 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
                     receiver = args.pop(0).arg
                 actual = {a.arg: annotation(a.annotation) for a in args}
                 if raw is not None and (len(names) != len(actual) or set(names) != set(actual)):
-                    local.append(issue('red', 'signature', f'anchor parameters {_inline(names)} != source {_inline(list(actual))}', line, name))
+                    pos = node.args.posonlyargs + node.args.args
+                    defaults = (pos[len(pos) - len(node.args.defaults):] +
+                                [arg for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults) if default is not None])
+                    added = [arg.arg for arg in defaults if arg.arg in actual and arg.arg not in names]
+                    hint = (f"; source adds {', '.join(added)} (with defaults); an anchor lists inputs it holds fixed after ';'"
+                            if added else '')
+                    local.append(issue('red', 'signature', f'anchor parameters {_inline(names)} != source {_inline(list(actual))}{hint}', line, name))
                 if node.args.vararg or node.args.kwarg:
                     local.append(issue('grey', 'variadic', 'variadic parameters require a calibrated test', line, name))
                 return_type = annotation(node.returns) if node.returns is not None else _return_type(node, actual)
@@ -1246,7 +1265,9 @@ def collect(graph):
     if table:      # one value gate over the assignment facts of the files that assign a declared field
         problems.extend(value_gate(table, [graph._folded(row) for row in graph.assignments_to(table)
                                            if row['field'] in table]))
-    return _index(entries, problems)
+    index = _index(entries, problems)
+    index.root_origins = tuple((item['path'], item['how']) for item in graph.roots())
+    return index
 
 
 _ENUM_BASES = {'Enum', 'StrEnum', 'IntEnum', 'Flag', 'IntFlag'}

@@ -2075,12 +2075,20 @@ def _rule_finding(model, rid, values, *, old=False):
     rule = model.rules[rid]
     where = _declared_at(model, rid)
     sites = [_site(rule, home.target) for home in rule.homes if not hasattr(home, 'scenario')]
-    whats, said, at, places = [], [], [], []
+    whats, said, at, places, witnesses = [], [], [], [], []
     files = [model.file_of[rid]] if rid in model.file_of else []
     for value in values:
         place = _site(rule, value['target']) if value.get('target') else None
         files.extend(value['files'] if old else ())
-        for message in (value['anchor_before'] if old else value['red']) or ['reported red']:
+        messages = list(value['anchor_before'] if old else value['red'])
+        if not old:
+            witnesses.extend(value.get('call_details', ()))
+            if (failure := value.get('contract_failure')) is not None:
+                messages = [message for message in messages
+                            if not failure['message'].startswith(str(message).removeprefix(rid + ' '))]
+                messages.append(failure['message'])
+                witnesses.extend(failure['detail'])
+        for message in messages or ['reported red']:
             what = said_text = str(message)
             counted = re.match(r'(?:\S+: )?(\d+ of \d+ (?:cells|rows) disagree); smallest (.+? -> rule .+?)(?: \((row L\d+)\))?$', what)
             if counted and place:       # the engine's count of one home: its smallest input first, as the code's red reads
@@ -2094,7 +2102,8 @@ def _rule_finding(model, rid, values, *, old=False):
     steps = [step.rstrip('; ') for step in rule_steps(rid, at or sites or [rid + ' binding'], where, said)]
     source = parse(rule.source)
     return finding('rule', f'rule:{rid}', f'rule {rid}', whats, steps[0] if steps else '', places=tuple(dict.fromkeys(places)),
-                   files=files, detail=[*steps, f'{rid} source: {source_text(source, model.cfg)}'], fresh=not old)
+                   files=files, detail=[*steps, *dict.fromkeys(witnesses), f'{rid} source: {source_text(source, model.cfg)}'],
+                   fresh=not old)
 
 
 def _cache_findings(cfg, model, data):
@@ -2138,7 +2147,7 @@ def _cache_findings(cfg, model, data):
         results = values(rid)
         if not results:
             own.lines.append(not_compared(rid, ['no results yet']))
-        reds = [value for value in results if value.get('red') or value.get('verdict') == 'red']
+        reds = [value for value in results if value.get('red') or value.get('verdict') == 'red' or value.get('contract_failure')]
         if reds and rid in model.rules:
             own.issues.append(_rule_finding(model, rid, reds))
         elif rid in model.rules and (olds := [value for value in results if value.get('anchor_before')]):

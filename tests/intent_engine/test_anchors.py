@@ -45,7 +45,7 @@ def test_single_map_fact_path_and_warm_comment_identity(tmp_path):
     root, direct = source(tmp_path, GOOD)
     with closing(build(root, tmp_path / 'map.sqlite', workers=1)) as graph:
         indexed = A.collect(graph)
-        assert indexed == direct
+        assert indexed == replace(direct, root_origins=(('', 'repository root'),))
         assert indexed.status == 'ok'
         anchor, = indexed.named('eligibility')
         assert anchor.kind == 'sensor' and anchor.parameters[0].source_type == 'int'

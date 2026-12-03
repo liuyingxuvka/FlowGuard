@@ -487,7 +487,7 @@ def _validate(model):
             if row.retired is None:
                 try:
                     if rule.eval(row.inputs) is None:
-                        refuse(rule, 'row is outside the predicate domain', row.line)
+                        refuse(rule, 'row is outside the predicate domain (the predicate returned None, which means no opinion)', row.line)
                 except Exception as error:
                     refuse(rule, f'predicate raises {type(error).__name__}: {error}', row.line)
     for relation in ('overrides', 'supersedes', 'uses'):

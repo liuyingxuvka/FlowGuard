@@ -111,6 +111,11 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 
+["flowguard/intent/anchors.py:runtime_starts:(OSError, SyntaxError, ValueError)"]
+count = 1
+reason = "If an anchor's source cannot be reopened or parsed for its code position, the capture keeps the original error and no position. It reports the anchor once and records no event for that unreadable source."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/anchors.py:source_facts:(ValueError, SyntaxError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
@@ -632,6 +637,11 @@ rule = "旧账"
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+
+["flowguard/intent/plugin.py:Session.rule_contracts:PredicateError"]
+count = 1
+reason = "A predicate that raises while its checked results are summarized gives a red contract and its original exception and traceback to that rule's report. Other rules keep their own receipts and the session retains a failing exit."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/plugin.py:_display:(OSError, ValueError)"]
 count = 1

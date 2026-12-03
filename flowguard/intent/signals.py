@@ -1114,7 +1114,14 @@ def changed_line(name, target, file, line, changes, compared, *, cause=None, why
         detail.append(f'cause: {cause}')
     if why:
         detail.append(f'no flowguard comment: compared because {why}')
-    return Line('changed', f'changed:{target}', target, f'{name} ({place}): {said(first)}; {len(rows)}/{compared} inputs differ',
+    def raised(value):
+        return type(value) is dict and value.keys() == {'raises'}
+    before = sum(raised(row['before']) and not raised(row['after']) for row in rows)
+    after = sum(not raised(row['before']) and raised(row['after']) for row in rows)
+    transitions = (f'; {before} of them raised before and return{"s" if before == 1 else ""} now' if before else '') + (
+        f'; {after} of them returned before and raise{"s" if after == 1 else ""} now' if after else '')
+    return Line('changed', f'changed:{target}', target,
+                f'{name} ({place}): {said(first)}; {len(rows)}/{compared} inputs differ{transitions}',
                 CHANGED_STEP, (place,), tuple(_one_line(text) for text in detail))
 
 
@@ -1527,7 +1534,12 @@ STORE_ROUTES = ('typed words with python -m flowguard req add - --id R<n>, or hi
                 'python -m flowguard req add REPLY --id R<n> --offer FILE --picked "TEXT"')
 
 
-def rule_steps(rule_id, homes, where, messages=()):
+def rule_call_detail(test, inputs, calibrated_by):
+    return (f'at the call of {test} ({C.show_cell(inputs)})'
+            + ('; not the calibrated_by test' if calibrated_by and test != calibrated_by else ''))
+
+
+def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
     """The next step of a violated rule by what its red `messages` say, in the same words in pytest, `check` and
     the vitest report (no messages: the code disagrees). The code disagrees with the rule (`-> rule X, code Y`):
     correct the code at `homes`, the places where it disagrees (`change the code so a.py:f follows rule R`, `so
@@ -1537,7 +1549,7 @@ def rule_steps(rule_id, homes, where, messages=()):
     by either route of the FlowGuard rules block (his typed words, or his pick among options the agent offered), then
     the rule changes. Any other red without a step of its own: correct the rule's source, binding or rows. When the
     need changed, the owner's new decision is stored first, by either route (STORE_ROUTES), then the rule changes."""
-    kinds, conflicts = set(), []
+    kinds, conflicts, shadowed = set(), [], []
     # A row the rule itself contradicts (`self:`), or the rule that decides over it (`row X L6 ... the decision of`),
     # also fails against the code that agrees with what decides (`(row L6)`): that is the row's red, not the code's.
     said = '\n'.join(map(str, messages))
@@ -1550,6 +1562,10 @@ def rule_steps(rule_id, homes, where, messages=()):
             continue
         if pair:
             conflicts.append(f'rules {pair[1]} and {pair[2]} conflict; only the owner can choose which holds; ')
+        elif match := re.search(r'; ([\w.]+) was imported from [^\n]+, outside the project; the map names ', text):
+            shadowed.append(f'{match[1]} is shadowed on the import path; ')
+        elif 'predicate raised ' in text:
+            kinds.add('predicate')
         elif text.startswith(('self: ', 'row ')):
             kinds.add('rows')
         elif text.startswith('gap in '):
@@ -1558,9 +1574,15 @@ def rule_steps(rule_id, homes, where, messages=()):
             kinds.add('code')
         elif ' -> ' not in text:
             kinds.add('other')
-    steps = list(dict.fromkeys(conflicts))
+    steps = list(dict.fromkeys([*conflicts, *shadowed]))
+    home_files = {home.partition(':')[0] for home in homes if ':' in home}
+    code = f'change the code so {_listed(homes)} {"follows" if len(set(homes)) == 1 else "follow"} rule {rule_id}; '
+    if changed_files and home_files and all(':' in home for home in homes) and not home_files.intersection(changed_files):
+        code = (f'{_listed(homes)} {"is" if len(set(homes)) == 1 else "are"} unchanged since the task start; '
+                f'this change edits {_listed(sorted(changed_files))}; ')
     steps += [step for kind, step in (
-        ('code', f'change the code so {_listed(homes)} {"follows" if len(set(homes)) == 1 else "follow"} rule {rule_id}; '),
+        ('predicate', "the rule's author decides its value there; "),
+        ('code', code),
         ('rows', f'correct regression rows or rule {where} so the rule and its regression rows agree; '),
         ('gap', f'add rules or regression rows at {where} so undecided cells have a rule result; '),
         ('other', f'inspect rule {where} and correct its source, binding or regression rows; ')) if kind in kinds]
