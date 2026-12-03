@@ -35,7 +35,7 @@ from .roots import syspath_entries
 from .paths import project_files
 from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
 
-FORMAT = "flowguard-map-3"
+FORMAT = "flowguard-map-4"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS root(path TEXT PRIMARY KEY, how TEXT, rank INT);
@@ -89,13 +89,14 @@ def save_facts(con, path: str, facts: dict) -> None:
     """A file's stored facts: the whole record in `file.data`, and each kind once more in `part`.
 
     A query that needs one or two kinds of every file (languages, anchors, writes) reads those parts
-    instead of unpacking every file's whole record. Four derived parts index the record: `facts.imports`
+    instead of unpacking every file's whole record. Derived parts index the record: `facts.imports`
     is the `imports` of the `facts` kind, `assignments.fields` the fields its assignments write,
     `assignments.writes` the assignment rows `MapHandle.writes` reads (every row of a Python record, the
-    member assignments with a field of a JS/TS one) and `syntax_calls.unresolved` [node, file, text, hidden] of
+    member assignments with a field of a JS/TS one) and `syntax_calls.unresolved` [node, file, text, hidden, line] of
     each JS/TS syntax call the linker left unresolved, a JSX element aside (what `MapHandle.call_index` resolves
     by name), `hidden` saying whether a parameter or a local name hides the call's first name at the call itself (a
-    `for (const x of ...)` variable only in its loop). A derived part with nothing in it is not stored; a reader
+    `for (const x of ...)` variable only in its loop). `syntax_calls.this` and `assignments.member_dispatch`
+    hold the sparse receiver contexts and binding changes needed to resolve member calls. A derived part with nothing in it is not stored; a reader
     reads its absence as empty."""
     con.execute("UPDATE file SET data=? WHERE path=?", (pack(facts), path))
     con.execute("DELETE FROM part WHERE path=?", (path,))
@@ -111,11 +112,20 @@ def save_facts(con, path: str, facts: dict) -> None:
         if written:
             rows.append(("assignments.writes", path, pack(written)))
     if language in ECMA:
-        unresolved = [[call["node"], call["file"], call["text"], (first := call["text"].partition(".")[0].strip())
-                       in call["parameters"] or first in call["shadows"]] for call in facts.get("syntax_calls", ())
-                      if not (call.get("resolved") or call.get("kind") == "jsx-element")]
+        unresolved = [[call["node"], call["file"], call["text"], call.get("member_hidden", False), call["line"]]
+                      for call in facts.get("syntax_calls", ()) if not (call.get("resolved") or call.get("kind") == "jsx-element")]
         if unresolved:
             rows.append(("syntax_calls.unresolved", path, pack(unresolved)))
+        lexical_this = [[call["node"], call["line"], call["text"], *call["this_holder"]]
+                        for call in facts.get("syntax_calls", ()) if call.get("this_holder")]
+        if lexical_this:
+            rows.append(("syntax_calls.this", path, pack(lexical_this)))
+        declarations = [row['target'] for row in facts.get('assignments', ()) if row['form'] == 'declarator' and ':' not in row['node']]
+        rebound = [row['target'] for row in facts.get('assignments', ())
+                   if row.get('binding_mutation') and not row.get('local_binding_mutation')]
+        changed = [row['member_mutation'] for row in facts.get('assignments', ()) if row.get('member_mutation')]
+        if declarations or rebound or changed:
+            rows.append(("assignments.member_dispatch", path, pack(dict(declarations=declarations, rebound=rebound, changed=changed))))
     con.executemany("INSERT INTO part VALUES(?,?,?)", rows)
 
 

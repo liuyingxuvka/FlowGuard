@@ -372,8 +372,9 @@ def extract(root, rel, data, module, is_test):
         """The names a function's own body binds besides its parameters, which hide an outer or imported name of
         the same spelling there: its `const`, `let` and `var` names (destructured ones too, a `for (var x of ...)`
         variable as well) and assigned names; nested functions and classes left out. A `for (const x of ...)` or `let`
-        variable and a `catch (x)` parameter hide it only in their statement (`statement_names`)."""
-        names, stack = set(), list(node.named_children)
+        variable and a `catch (x)` parameter hide it only in their statement (`statement_names`). Return declarations
+        and bare assignments separately so an assignment to an outer name is not mistaken for a local declaration."""
+        names, mutations, stack = set(), set(), list(node.named_children)
         while stack:
             child = stack.pop()
             if child.type in FUNCTIONS or child.type in CLASSES:
@@ -385,9 +386,9 @@ def extract(root, rel, data, module, is_test):
             if child.type in ('assignment_expression','augmented_assignment_expression','update_expression'):
                 target=field(child,'left') or field(child,'argument')
                 if target and target.type=='identifier':
-                    names.add(text(target,source))
+                    mutations.add(text(target,source))
             stack.extend(child.named_children)
-        return names
+        return names, mutations
 
     def statement_names(node, child):
         """The names a statement binds for its child `child` alone (Z-3): a `for (const x of xs)` or `for (let k in
@@ -1088,16 +1089,26 @@ def extract(root, rel, data, module, is_test):
         value = unwrap(value)
         if value is not None and value.type == 'object':
             members = {}
+            keys, blocked = set(), set()
+            open_members = False
             for item in value.named_children:
+                key = field(item, 'key') or field(item, 'name')
+                if (key is not None and key.type == 'computed_property_name') or item.type == 'spread_element':
+                    open_members = True
+                name = (text(item, source) if item.type == 'shorthand_property_identifier' else
+                        text(key, source) if key is not None and key.type == 'property_identifier' else string(key))
+                if name:
+                    if name in keys:
+                        blocked.add(name)
+                    keys.add(name)
                 if item.type == 'shorthand_property_identifier':
-                    members[text(item, source)] = text(item, source)
-                elif item.type == 'pair' and field(item, 'key').type == 'property_identifier' \
-                        and (named := unwrap(field(item, 'value'))) is not None:
+                    members[name] = name
+                elif item.type == 'pair' and name and (named := unwrap(field(item, 'value'))) is not None:
                     if named.type == 'identifier':
-                        members[text(field(item, 'key'), source)] = text(named, source)
+                        members[name] = text(named, source)
                     elif named.type in FUNCTIONS:
-                        members[text(field(item, 'key'), source)] = name_of(named)
-            return {'members': members} if members else None
+                        members[name] = name_of(named)
+            return dict(members=members, blocked_members=sorted(blocked), open_members=open_members)
         if value is not None and value.type == 'new_expression' and field(value, 'constructor') is not None \
                 and field(value, 'constructor').type == 'identifier':
             return {'instance_of': text(field(value, 'constructor'), source)}
@@ -1354,7 +1365,7 @@ def extract(root, rel, data, module, is_test):
             table[key], written[key] = label
         return table, written
 
-    def visit(node, scope='', cls='', parameters=(), shadows=frozenset()):
+    def visit(node, scope='', cls='', parameters=(), shadows=frozenset(), local_shadows=frozenset(), this_holder=None):
         if node.id in signatures:
             return
         if node.type in ('import_statement', 'export_statement'):
@@ -1381,7 +1392,10 @@ def extract(root, rel, data, module, is_test):
                 arg_names.append(text(arg, source))
             # A destructured parameter (`run({ logger })`) hides an outer name as a plain parameter does (K5-0).
             destructured = set().union(*(bound_names(arg) for arg in params.named_children)) - set(arg_names) if params else set()
-            own_shadows = scoped_names(node) | destructured | ((set(parameters) | set(shadows)) - local_functions(node) - {name})
+            own_names, mutations = scoped_names(node)
+            functions = local_functions(node)
+            own_shadows = own_names | mutations | destructured | ((set(parameters) | set(shadows)) - functions - {name})
+            own_locals = local_shadows | own_names | destructured | set(arg_names) | functions
             body = field(node, 'body')
             header = source[node.start_byte:(body.start_byte if body else node.end_byte)].decode('utf-8')
             # the return type the function declares (`: Project[]`), as written on one line: a `same` copy names it
@@ -1395,6 +1409,20 @@ def extract(root, rel, data, module, is_test):
                        size=node.descendant_count, raw=dict(name=name, scope=scope, declared_qual=declared_qual, parameters=arg_names,
                        shadows=sorted(own_shadows), declaration_kind=node.type, **holder_of(node), **returns),
                        column=position(node, source)['column'], end_column=position(node, source)['end_column'])
+            raw = row['raw']
+            if raw['holder']:
+                modifiers = node.parent.children if node.parent.type == 'public_field_definition' else node.children
+                raw['static_member'] = any(child.type == 'static' for child in modifiers)
+                raw['accessor'] = any(child.type in ('get', 'set') for child in node.children)
+            if is_class and not scope:
+                heritage = next((child for child in node.named_children if child.type == 'class_heritage'), None)
+                base = heritage.named_children[0] if heritage is not None and heritage.named_children else None
+                if base is not None and base.type == 'extends_clause':
+                    base = field(base, 'value')
+                if base is not None and base.type == 'identifier':
+                    raw['extends'] = text(base, source)
+            if node.type != 'arrow_function' or raw.get('holder_kind') == 'class':
+                this_holder = (raw['holder'], raw['static_member']) if raw['holder'] and scope in ('', raw['holder']) else None
             if node.id in overloads:
                 row['raw']['overload_of'] = overloads[node.id]
             if not scope and name.startswith('<anonymous') and (registered := registration(node)) is not None:
@@ -1410,7 +1438,8 @@ def extract(root, rel, data, module, is_test):
                 out['bound'].append(name)
             for child in node.named_children:
                 if child is not field(node, 'name'):
-                    visit(child, qual, qual if is_class else cls, tuple(arg_names), frozenset(own_shadows))
+                    visit(child, qual, qual if is_class else cls, tuple(arg_names), frozenset(own_shadows),
+                          own_locals, this_holder)
             return
         owner = module + (':' + scope if scope else '')
         if node.type == 'variable_declarator':
@@ -1506,7 +1535,11 @@ def extract(root, rel, data, module, is_test):
             if callee and callee.type == 'member_expression':
                 obj, prop = field(callee,'object'), field(callee,'property')
                 if obj and prop and obj.type == 'identifier' and prop.type == 'property_identifier':
-                    call['namespace_candidate'] = [text(obj,source),text(prop,source)]
+                    receiver = text(obj, source)
+                    call['namespace_candidate'] = [receiver, text(prop, source)]
+                    call['member_hidden'] = receiver in local_shadows
+                elif obj and prop and obj.type == 'this' and prop.type == 'property_identifier' and this_holder:
+                    call['this_holder'] = this_holder
             out['syntax_calls'].append(call)
         if node.type in ('assignment_expression', 'augmented_assignment_expression', 'update_expression', 'variable_declarator', 'pair', 'public_field_definition'):
             target = field(node, 'left') or field(node, 'argument') or field(node, 'name') or field(node, 'key')
@@ -1522,17 +1555,26 @@ def extract(root, rel, data, module, is_test):
                 form = ('member' if target.type in ('member_expression', 'subscript_expression') else
                         'pair' if node.type == 'pair' else 'class-field' if node.type == 'public_field_definition' else
                         'declarator' if node.type == 'variable_declarator' else 'identifier')
-                out['assignments'].append(dict(node=owner, file=rel, target=text(target, source), field=key or '',
+                assignment = dict(node=owner, file=rel, target=text(target, source), field=key or '',
                     value=val, literal=known, operation='write', form=form,
-                    binding_mutation=node.type in ('assignment_expression','augmented_assignment_expression','update_expression') and target.type=='identifier', **position(node, source)))
+                    binding_mutation=node.type in ('assignment_expression','augmented_assignment_expression','update_expression') and target.type=='identifier', **position(node, source))
+                if assignment['binding_mutation'] and assignment['target'] in local_shadows:
+                    assignment['local_binding_mutation'] = True
+                if form == 'member' and (receiver := field(target, 'object')) is not None:
+                    if receiver.type == 'this' and this_holder:
+                        assignment['member_mutation'] = [this_holder[0], key or '']
+                    elif receiver.type == 'identifier' and text(receiver, source) not in local_shadows:
+                        assignment['member_mutation'] = [text(receiver, source), key or '']
+                out['assignments'].append(assignment)
                 if key:
                     out['keys'].append(('field', key, node.start_point.row + 1, scope))
         if node.type in ('jsx_self_closing_element','jsx_opening_element'):
             name = text(field(node,'name'),source)
             if name and name[0].isupper():
+                reason = '' if name.isidentifier() and name not in shadows and name not in parameters else \
+                    'JSX component has no direct lexical binding'
                 out['syntax_calls'].append(dict(node=owner,file=rel,text=name,candidate=name,scope=scope,
-                    parameters=list(parameters),resolved=None,kind='jsx-element',
-                    reason='JSX element names a component; factory/runtime dispatch is not executed',
+                    parameters=list(parameters),resolved=None,kind='jsx-element',reason=reason,
                     **position(node,source)))
         if node.type in ('member_expression', 'subscript_expression'):
             parent = node.parent
@@ -1550,9 +1592,11 @@ def extract(root, rel, data, module, is_test):
         if language != 'javascript' and node.type in OVERLOAD_CONTAINERS:
             record_overloads(children)
         for child in children:
-            visit(child, scope, cls, parameters, shadows | statement_names(node, child))
+            blocked = statement_names(node, child)
+            visit(child, scope, cls, parameters, shadows | blocked, local_shadows | blocked, this_holder)
 
-    visit(tree.root_node,shadows=frozenset(scoped_names(tree.root_node)))
+    names, mutations = scoped_names(tree.root_node)
+    visit(tree.root_node, shadows=frozenset(names | mutations))
     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']
     if b'flowguard:' in data:
         from flowguard.intent.anchors import foreign_owners

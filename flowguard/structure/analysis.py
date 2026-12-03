@@ -29,6 +29,13 @@ COMMON = {"get", "items", "keys", "values", "append", "extend", "pop", "update",
           "send", "put", "clear", "insert", "find", "match", "search", "sub", "group", "exists", "mkdir",
           "resolve", "load", "loads", "dump", "dumps", "execute", "fetchone", "fetchall", "main", "__init__"}
 
+ECMA_COMMON = {"get", "set", "has", "add", "delete", "clear", "keys", "values", "entries", "hasOwnProperty", "toString", "valueOf",
+               "map", "filter", "find", "findIndex", "findLast", "findLastIndex", "forEach", "reduce", "reduceRight",
+               "some", "every", "includes", "indexOf", "lastIndexOf", "at", "push", "pop", "shift", "unshift",
+               "slice", "splice", "concat", "sort", "reverse", "flat", "flatMap", "join", "split", "trim",
+               "trimStart", "trimEnd", "replace", "replaceAll", "startsWith", "endsWith", "match", "matchAll",
+               "toLowerCase", "toUpperCase", "charAt", "substring", "then", "catch", "finally", "resolve", "reject"}
+
 
 def dotted(node) -> str | None:
     if isinstance(node, ast.Name):

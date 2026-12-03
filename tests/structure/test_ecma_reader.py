@@ -89,7 +89,7 @@ function run(){return pick(1);}
 '''})) as graph:
         calls=graph.calls()
         jsx=next(row for row in calls if row.get('kind')=='jsx-element')
-        assert jsx['text']=='Card' and jsx['resolved'] is None and jsx['reason']
+        assert jsx['text']=='Card' and jsx['resolved'] == 'tsx/a.tsx:Card' and not jsx['reason']
         overloaded=next(row for row in calls if row['text']=='pick')
         assert overloaded['resolved'] == 'tsx/a.tsx:pick'
         pick, = [row for row in graph.functions().values() if row['qual'].split('@')[0] == 'pick']

@@ -123,7 +123,7 @@ def test_calls_resolve_imported_quoted_typed_aliases_and_tuple_injection(tmp_pat
         assert 'app.work:unknown' not in calls.get('app.domain:Draft.send_packet', ()), calls
         assert expected.isdisjoint(calls.get('elsewhere.domain:Draft.send_packet', ())), calls
     code, shown = _flowguard(root, 'show', 'app.domain:Draft.send_packet', '--full')
-    assert code == 0 and '1 more call matches by name only' in shown and '(by name)' in shown and 'unknown' in shown, shown
+    assert code == 0 and '1 more call matches by name only' in shown and 'matched by name only' in shown and 'unknown' in shown, shown
 
 
 def test_an_attribute_inferred_outside_init_is_resolved_only_if_all_assignments_agree(tmp_path):

@@ -2347,7 +2347,7 @@ def test_show_of_an_exact_function_or_object_method_name_prints_its_node_view_be
     # what --full adds
     full = _shown_lines(tmp_path, 'convertPercentToHours', '--full')
     label = full.index('word matches: the 5 lines below only share a word with convertPercentToHours')
-    assert full[:label] == lines[:5] and len(full) == label + 6, full
+    assert full[:label] == [*lines[:4], lines[4] + ' calls at :13'] and len(full) == label + 6, full
     test = 'tsx/frontend/tests/unit/UtilizationTable.summary-hours.test.tsx'
     assert {line.partition(' ')[0] for line in full[label + 1:]} == {
         f'typescript/{conversion}:convertHoursToPercent', f'typescript/{conversion}:convertCapacityValue',

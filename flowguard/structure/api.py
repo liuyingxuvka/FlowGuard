@@ -1298,7 +1298,7 @@ class MapHandle:
             return holders[caller]
         # The JS/TS syntax calls the linker left unresolved, JSX elements aside (`store.save_facts`).
         for _, _, facts in self._kinds('syntax_calls.unresolved'):
-            for caller, file, text, _ in facts.get('syntax_calls.unresolved', ()):
+            for caller, file, text, _, _ in facts.get('syntax_calls.unresolved', ()):
                 parts = text.split('.')
                 name = parts[-1]
                 if not name.isidentifier() or len(parts) >= 3 and name in prisma:
@@ -1329,6 +1329,51 @@ class MapHandle:
                 for node, file, line, spelling in self.con.execute(
                     'SELECT DISTINCT node,file,line,spelling FROM unres WHERE last=? ORDER BY file,line,node', (method,))]
 
+    def name_only_calls(self, ident):
+        """Display-only call candidates and their namesake count; a candidate contributes no graph edge."""
+        from .analysis import ECMA_COMMON
+        from .readers.ecma import PRISMA_READS, PRISMA_WRITES
+        from .readers.registry import ECMA
+        row = self.con.execute('SELECT file,qual,raw FROM node WHERE id=?', (ident,)).fetchone()
+        if not row:
+            return [], 0
+        file, qual, raw = row
+        language = language_of(file)
+        if language == 'python':
+            return self.python_name_calls(ident), 0
+        if language not in ECMA:
+            return [], 0
+        name = store.unpack(raw).get('member') or qual.rpartition('.')[2]
+        if name in ECMA_COMMON:
+            return [], 0
+        resolved = {(caller, path, text, line) for caller, _, path, line, text, _ in self._imported_member_calls()}
+        package = self.package(file)
+        tests = {path for (path,) in self.con.execute('SELECT path FROM file WHERE is_test=1')}
+        candidates = []
+        for path, error, facts in self._kinds('syntax_calls.unresolved'):
+            if error or self.package(path) != package:
+                continue
+            for caller, _, text, _, line in facts.get('syntax_calls.unresolved', ()):
+                prefix, dot, member = text.rpartition('.')
+                if dot and member.strip() == name and not ('.' in prefix and name in (PRISMA_READS | PRISMA_WRITES)) \
+                        and (caller, path, text, line) not in resolved:
+                    candidates.append(dict(node=caller, file=path, line=line, text=text))
+        if not candidates:
+            return [], 0
+        namesakes = sum((store.unpack(other_raw).get('member') or other_qual.rpartition('.')[2]) == name
+                       for path, other_qual, other_raw in self.con.execute(
+                           "SELECT file,qual,raw FROM node WHERE kind IN ('function','method')")
+                       if path and language_of(path) in ECMA and self.package(path) == package)
+        return sorted(candidates, key=lambda row: (row['file'] in tests, row['file'], row['line'], row['node'])), namesakes
+
+    def call_sites(self, ident):
+        """Resolved calls to one node, with the original call's line and lexical `this` marker."""
+        sites = [(src, file, line, False) for src, file, line in self.con.execute(
+            "SELECT src,file,line FROM edge WHERE dst=? AND kind='calls' AND prov!='guessed'", (ident,))]
+        sites.extend((src, file, line, through_this) for src, dst, file, line, _, through_this in self._imported_member_calls()
+                     if dst == ident)
+        return sites
+
     def resolved_calls(self):
         """({caller: {callee}}, {callee: {caller}}) of the calls the map resolved: through an import or a lexical
         binding (JS/TS) or the store's links (Python), and those a tracer observed; and a JS/TS member call on an
@@ -1341,63 +1386,113 @@ class MapHandle:
             down, up = {}, {}
             pairs = self.con.execute("SELECT DISTINCT src, dst FROM edge WHERE kind = 'calls' AND prov != 'guessed' "
                                      "AND dst NOT LIKE 'unknown-%' AND src != dst").fetchall()
-            for src, dst in pairs + self._imported_member_calls():
+            member_pairs = [(src, dst) for src, dst, _, _, _, _ in self._imported_member_calls()]
+            for src, dst in pairs + member_pairs:
                 down.setdefault(src, set()).add(dst)
                 up.setdefault(dst, set()).add(src)
             self._derived['resolved_calls'] = down, up
         return self._derived['resolved_calls']
 
     def _imported_member_calls(self):
-        """[(caller, callee)] of the JS/TS calls `x.m(...)` the linker left unresolved whose `x` is a named import
-        (`import { x } from './x.js'`, `import { x as y }` for `y.m()`) that the import resolves to a mapped module,
-        where that module defines `m` as a member of its module-level object or class of the imported name: a method of
-        the object literal or class (`export const auditService = { async createAuditEvent() {} }`, `logger.info` with
-        `export const logger = { info() {} }`), a module-level function the object literal lists (`{ create }`,
-        `{ remove: removeEntry }`) or holds (`getAll: (params) => ...`), a method of the module's class C of
-        `const x = new C()`. That is resolution through
-        the import, not a name guess. A receiver that a parameter or a local name hides at the call (the part's
-        `hidden`: a `for (const x of ...)` variable or a `catch (x)` parameter only inside its statement), a
-        namespace (`* as x`, which the linker resolves) or default import, a file with syntax errors and a member the
-        module does not define (`apiClient.get` on an axios instance) give nothing."""
+        """JS/TS sites with one proved receiver/member: a same-file holder, named import or lexical `this`."""
+        if 'member_calls' in self._derived:
+            return self._derived['member_calls']
+        from collections import Counter
         from .readers.registry import ECMA
-        modules, members, functions = {}, {}, {}
+        modules, members, functions, classes, class_counts = {}, {}, {}, {}, Counter()
         for ident, kind, file, qual, raw in self.con.execute(
-                "SELECT id, kind, file, qual, raw FROM node WHERE kind IN ('module', 'function', 'method')"):
+                "SELECT id,kind,file,qual,raw FROM node WHERE kind IN ('module','function','method','class')"):
             if not file or language_of(file) not in ECMA:
                 continue
+            data = store.unpack(raw)
             if kind == 'module':
                 modules[ident] = file
-                continue
-            data = store.unpack(raw)
-            holder = data['holder']
-            if holder and data['scope'] in ('', holder):        # a module-level object literal's or class's member
-                members.setdefault((file, holder), {}).setdefault(data['member'], []).append(ident)
+            elif kind == 'class' and not data.get('scope'):
+                key = (file, data['name'])
+                classes[key] = data.get('extends')
+                class_counts[key] += 1
+            elif (holder := data.get('holder')) and data['scope'] in ('', holder):
+                key = (file, holder, data['static_member'])
+                members.setdefault(key, {}).setdefault(data['member'], []).append(None if data['accessor'] else ident)
             elif kind == 'function' and not data['scope']:
-                functions[(file, qual)] = ident
-        held = {}                   # (file, object): {member: [callee]} of the members an object lists or a class gives
-        for path, _, facts in self._kinds('module_objects'):
-            for row in facts.get('module_objects', ()):
-                listed = held.setdefault((path, row['name']), {})
-                for key, name in row.get('members', {}).items():
-                    if (path, name) in functions:
-                        listed.setdefault(key, []).append(functions[(path, name)])
-                for key, found in members.get((path, row.get('instance_of')), {}).items():
-                    listed.setdefault(key, []).extend(found)
-        found = []
-        for path, error, facts in self._kinds('dependencies', 'syntax_calls.unresolved'):
-            calls = facts.get('syntax_calls.unresolved')
-            if error or not calls:
+                functions.setdefault((file, data['declared_qual']), []).append(ident)
+
+        parts = self._kinds('dependencies', 'module_objects', 'assignments.member_dispatch',
+                            'syntax_calls.unresolved', 'syntax_calls.this')
+        imports, rebound, mutations, declarations, held, blocked = {}, {}, {}, {}, {}, {}
+        for path, error, facts in parts:
+            if error:
                 continue
-            imported = {row['alias']: (modules.get(row['resolved']), row['name']) for row in facts.get('dependencies', ())
-                        if row['kind'] == 'import' and row['alias'] and row['resolved'] and row['name'] not in ('', '*', 'default')}
-            for caller, _, text, hidden in calls:
-                receiver, dot, method = (part.strip() for part in text.partition('.'))
-                if not dot or receiver not in imported or not method.isidentifier() or hidden:
+            imports[path] = {row['alias']: (modules[row['resolved']], row['name']) for row in facts.get('dependencies', ())
+                             if row['kind'] == 'import' and row['alias'] and row['resolved'] in modules
+                             and row['name'] not in ('', '*', 'default')}
+            assignments = facts.get('assignments.member_dispatch', {})
+            rebound[path] = set(assignments.get('rebound', ()))
+            declarations[path] = Counter(assignments.get('declarations', ()))
+            for holder, member in assignments.get('changed', ()):
+                where = imports[path].get(holder, (path, holder))
+                mutations.setdefault(where, set()).add(member)
+            for row in facts.get('module_objects', ()):
+                key = (path, row['name'])
+                excluded = set(row.get('blocked_members', ()))
+                if row.get('open_members'):
+                    excluded.add('')
+                blocked.setdefault(key, set()).update(excluded)
+                listed = held.setdefault(key, {})
+                for member, name in row.get('members', {}).items():
+                    if name in rebound[path]:
+                        continue
+                    targets = functions.get((path, name), ())
+                    if name in imports[path]:
+                        targets = (row.get('imported_members', {}).get(member),)
+                    listed.setdefault(member, []).extend(targets)
+                if (base := row.get('instance_of')) and base not in rebound[path]:
+                    for member, targets in members.get((path, base, False), {}).items():
+                        listed.setdefault(member, []).extend(targets)
+
+        overridden = {}
+        for (path, subclass), base in classes.items():
+            if not base:
+                continue
+            seen = {(path, subclass)}
+            where = imports.get(path, {}).get(base, (path, base))
+            while where in classes and where not in seen:
+                for static in (False, True):
+                    overridden.setdefault((*where, static), set()).update(members.get((path, subclass, static), ()))
+                seen.add(where)
+                parent = classes[where]
+                where = imports.get(where[0], {}).get(parent, (where[0], parent))
+
+        found = []
+        for path, error, facts in parts:
+            if error:
+                continue
+            lexical = {(caller, line, text): (holder, static)
+                       for caller, line, text, holder, static in facts.get('syntax_calls.this', ())}
+            for caller, _, text, hidden, line in facts.get('syntax_calls.unresolved', ()):
+                receiver, dot, member = (part.strip() for part in text.partition('.'))
+                if not dot or not member.isidentifier() or hidden or receiver in rebound[path]:
                     continue
-                key = imported[receiver]
-                targets = set(members.get(key, {}).get(method, ())) | set(held.get(key, {}).get(method, ()))
-                if len(targets) == 1 and caller not in targets:
-                    found.append((caller, *targets))
+                through_this = receiver == 'this'
+                if through_this:
+                    if (context := lexical.get((caller, line, text))) is None:
+                        continue
+                    key, static = (path, context[0]), context[1]
+                else:
+                    if receiver in imports[path] and declarations[path][receiver]:
+                        continue
+                    key = imports[path].get(receiver, (path, receiver))
+                    static = key in classes
+                target_file, holder = key
+                if holder in rebound.get(target_file, ()) or class_counts[key] + declarations.get(target_file, {}).get(holder, 0) > 1:
+                    continue
+                unsafe = blocked.get(key, set()) | mutations.get(key, set())
+                if '' in unsafe or member in unsafe or through_this and member in overridden.get((*key, static), ()):
+                    continue
+                targets = set(members.get((*key, static), {}).get(member, ())) | set(held.get(key, {}).get(member, ()))
+                if len(targets) == 1 and None not in targets and caller not in targets:
+                    found.append((caller, next(iter(targets)), path, line, text, through_this))
+        self._derived['member_calls'] = found
         return found
 
     def call_tree(self, node, depth=3, *, up=0):

@@ -29,7 +29,7 @@ def test_one_map_keeps_seven_languages_and_same_names_separate(tmp_path):
         assert {row['resolved'] for row in calls if row['file']!='same.py' and row['text'] in ('same','Same')}==ids-{'same:same'}
         assert any(row['dst']=='same:same' and row['prov']=='resolved' for row in graph.edges('same:run'))
         component=next(row for row in calls if row.get('kind')=='jsx-element')
-        assert component['text']=='Card' and component['resolved'] is None and component['reason']
+        assert component['text']=='Card' and component['resolved'] == 'tsx/view.tsx:Card' and not component['reason']
         for language in ('javascript','typescript','c','cpp','csharp'):
             writes=graph.assignments(language=language)
             assert any(row['field']=='active' and row['literal'] for row in writes)

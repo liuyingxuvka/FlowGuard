@@ -1234,31 +1234,85 @@ def _node_lines(graph, node, header, *, full, again, writes=None, callers=None):
     if node['kind'] in ('function', 'method'):
         up = graph.resolved_calls()[1] if callers is None else callers
         found = [caller for caller in up.get(ident, ()) if caller != ident and not caller.startswith(ident + '.')]
-        places = {row[0]: row[1:] for row in graph.con.execute(
-            f"SELECT id, qual, file, line FROM node WHERE id IN ({','.join('?' * len(found))})", found)} if found else {}
-        tests = {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')} if found else set()
-        found.sort(key=lambda caller: (caller in places and places[caller][1] in tests, caller))
-        spelled = [f'{places[caller][0]} ({places[caller][1]}:{places[caller][2]})' if caller in places else caller
-                   for caller in found]
-        name_calls = graph.python_name_calls(ident) if node['language'] == 'python' else []
-        name_count = len(name_calls)
-        only = [f'{row["file"]}:{row["line"]} {row["node"].partition(":")[2]} ({row["text"]})' for row in name_calls]
-        if not found and name_count:
-            label = '1 call matches' if name_count == 1 else f'{name_count} calls match'
-            full_hint = ' (show --full lists them)' if name_count > 1 and not full else ''
-            lines.append(label + ' by name only (receiver not resolved): ' + only[0] + full_hint)
-        elif not found:
-            lines.append('called by no function through a call the map resolved (a call matched by its name alone is not counted)')
-        else:
-            extra = ''
-            if name_count:
-                label = '1 more call matches' if name_count == 1 else f'{name_count} more calls match'
-                extra = f'; {label} by name only' + (' (show --full lists them)' if not full else '')
-            lines.append(f'called by {_counted(len(found), "function")} through '
-                         f'{"a resolved call" if len(found) == 1 else "resolved calls"}: {named(spelled)}'
-                         + (f' ({rest})' if not full and len(found) > NODE_NAMES else '') + extra)
-        if full and name_calls:
-            lines.extend(f'  {call} (by name)' for call in only if found or call != only[0])
+        placed = {row[0]: row[1:] for row in graph.con.execute(
+            f"SELECT id,qual,file,line,kind FROM node WHERE id IN ({','.join('?' * len(found))})", found)} if found else {}
+        tests = {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test=1')}
+        sites = {}
+        for caller, _, line, through_this in graph.call_sites(ident):
+            sites.setdefault(caller, []).append((line, through_this))
+
+        def at(caller):
+            numbers = [str(line) for line, _ in sorted(sites.get(caller, ())) if line]
+            return ' calls at ' + ', '.join(':' + line for line in numbers) if full and numbers else ''
+
+        def place(caller):
+            where = placed.get(caller)
+            if where is None:
+                return caller
+            qual, path, start, _ = where
+            shown = f'{qual} ({path}:{start})' + at(caller)
+            return shown + (' (through this)' if any(proof for _, proof in sites.get(caller, ())) else '')
+
+        modules = sorted((caller for caller in found if caller in placed and placed[caller][3] == 'module'),
+                         key=lambda caller: (placed[caller][1] in tests, placed[caller][1]))
+        functions = sorted(set(found) - set(modules), key=lambda caller: (caller in placed and placed[caller][1] in tests, caller))
+        test_counts = {}
+        for caller in functions:
+            if caller in placed and (path := placed[caller][1]) in tests:
+                test_counts[path] = test_counts.get(path, 0) + 1
+        in_tests = sum(test_counts.values())
+
+        candidates, namesakes = graph.name_only_calls(ident)
+        candidate_names = [f'{row["file"]}:{row["line"]} {row["node"].partition(":")[2] or "module code"} ({row["text"]})'
+                           for row in candidates]
+        name_context = 'receiver not resolved'
+        if namesakes > 1:
+            member = details.get('member') or node['qual'].rpartition('.')[2]
+            name_context += f'; {namesakes} functions of this package are named {member}'
+        name_hint = f' ({rest})' if len(candidates) > NODE_NAMES and not full else ''
+        if functions:
+            count = _counted(len(functions), 'function')
+            if in_tests:
+                label = f'called by {count} ({len(functions) - in_tests} in production, {in_tests} in tests): '
+            else:
+                label = f'called by {count} through ' + ('a resolved call: ' if len(functions) == 1 else 'resolved calls: ')
+            examples = [place(caller) for caller in functions] if full else [
+                place(caller) for caller in functions if caller not in placed or placed[caller][1] not in tests]
+            summary = label.rstrip() if not examples else label + named(examples)
+            if in_tests and not full:
+                summary = summary.rstrip(':') + (': ' if not examples else '; ') + 'tests: ' \
+                    + named([f'{path} ({total})' for path, total in sorted(test_counts.items())])
+            if not full and (len(examples) > NODE_NAMES or in_tests):
+                summary += f' ({rest})'
+            if candidates:
+                count = '1 more call matches' if len(candidates) == 1 else f'{len(candidates)} more calls match'
+                summary += f'; {count} by name only' + (f' ({rest})' if not full else '')
+            lines.append(summary)
+        elif not modules:
+            summary = 'called by no function through a call the map resolved'
+            if candidates:
+                count = '1 call matches' if len(candidates) == 1 else f'{len(candidates)} calls match'
+                summary += f'; {count} by name only ({name_context}): {named(candidate_names)}{name_hint}'
+            else:
+                summary += ' (a call matched by its name alone is not counted)'
+            lines.append(summary)
+        for caller in modules if full else modules[:NODE_NAMES]:
+            path = placed[caller][1]
+            numbers = sorted(line for line, _ in sites.get(caller, ()) if line)
+            where = f', lines {numbers[0]}-{numbers[-1]}' if len(set(numbers)) > 1 else f', line {numbers[0]}' if numbers else ''
+            lines.append(f'module code of {path} ({_counted(len(sites.get(caller, ())), "call")}{where})' + at(caller))
+        if not full and len(modules) > NODE_NAMES:
+            lines.append(f'and {len(modules) - NODE_NAMES} more modules ({rest})')
+        if candidates and (modules and not functions or full and functions):
+            lines.append(f'matched by name only ({name_context}): {named(candidate_names)}{name_hint}')
+        rendered = []
+        for caller in sorted({edge['src'] for edge in graph.edges(ident, direction='in', kind='renders')}):
+            view = graph.node(caller)
+            if view:
+                rendered.append(f'{view["qual"] or "module code"} ({view["file"]}:{view["line"]})')
+        if rendered:
+            lines.append(f'rendered by {_counted(len(rendered), "component")}: {named(rendered)}'
+                         + (f' ({rest})' if not full and len(rendered) > NODE_NAMES else ''))
     if node['kind'] == 'method' and node['cls']:
         # A property is read, not called (PEMEL23-5b: `show PaneHandle.highlighted` said only `called by no function`):
         # the functions that read a method as an attribute of its class, as `MapHandle.field_reads` types a read.
