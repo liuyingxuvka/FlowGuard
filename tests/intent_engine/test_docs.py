@@ -718,7 +718,8 @@ def test_a_change_names_the_contracts_of_the_modules_its_edited_functions_connec
     code, out = _flowguard(tmp_path, 'show', 'app/a.ts')
     assert code == 0 and out.splitlines() == [
         'show app/a.ts', notice, 'module app/a.ts: 1 file, 2 functions',
-        'described by no text: put <!-- flowguard: about app/a.ts --> above the Markdown text that is its contract',
+        'no registered contract (no about marker names app/a.ts)',
+        'put <!-- flowguard: about app/a.ts --> above the Markdown text that is its contract',
         'called by app/b.ts (1 call; described by docs/billing.md:3)'], out
 
 
@@ -905,7 +906,7 @@ def test_show_says_a_text_describes_a_name_only_through_a_marker_check_accepts_o
     fields = 'described by docs/schema.md:3 (generate fields Assignment)'
     assert described(central) == [functions]
     code, out = _flowguard(tmp_path, 'show', central)
-    assert code == 0 and 'described by no text' not in out, out
+    assert code == 0 and 'no registered contract' not in out, out
     assert described('centralEmployeeService.findAll') == [functions]
     assert described(f'{central}:centralEmployeeService.remove') == [functions]
     assert described('MAX_FTE_SHARE') == [constants] and described('backend/src/utils/limits.ts') == [constants]
@@ -1043,8 +1044,8 @@ def test_a_module_connects_only_through_the_calls_the_map_resolved(tmp_path):
         'module backend/src/utils/: 1 file, 1 function', 'called by backend/src/services/capacity.service.ts (1 call)']
     assert show('frontend/src/components/AbsenceSyncDialog.tsx') == [
         'show frontend/src/components/AbsenceSyncDialog.tsx', 'module frontend/src/components/AbsenceSyncDialog.tsx: 1 file, 1 function',
-        'described by no text: put <!-- flowguard: about frontend/src/components/AbsenceSyncDialog.tsx --> above the '
-        'Markdown text that is its contract']
+        'no registered contract (no about marker names frontend/src/components/AbsenceSyncDialog.tsx)',
+        'put <!-- flowguard: about frontend/src/components/AbsenceSyncDialog.tsx --> above the Markdown text that is its contract']
     # Neither a guessed call nor an edit of a caller changes what the described utility does.
     def named():
         code, text = _static(tmp_path)

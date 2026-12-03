@@ -392,8 +392,9 @@ class Change:
             paths = self.baseline_paths()
             if paths:
                 facts = [data for path, _, data in self.graph.write_records() if path not in paths]
-                facts += [record for path in sorted(paths)       # the kinds `writes(facts=)` reads
-                          if (record := self.old_record(path, ('language', 'writes', 'assignments', 'field_types')))]
+                facts += [dict(record, file=path) for path in sorted(paths)
+                          if (record := self.old_record(path, ('language', 'writes', 'assignments', 'field_types',
+                                                               'collection_fields', 'exports', 'dependencies')))]
                 self._baseline_writes[key] = self.graph.writes(target, by_name=by_name, facts=facts,
                                                                definitions=self.baseline_definitions())
             else:
@@ -601,6 +602,15 @@ def _writer_names(graph, owner):
     return list(dict.fromkeys(_spelled(graph, owner.module, writer) for writer in owner.writers))
 
 
+INPLACE_AGREEMENTS = 'writers and together agreements hold changes in place since FlowGuard 6.0.0'
+
+
+def _write_action(row, field):
+    if row['kind'] == 'inplace':
+        return f'changes {field} in place ({row["method"]})'
+    return f'writes {field}'
+
+
 def _writer_issue(change, owner, outside, where):
     """The `writer:` finding of one writers agreement: one member per function that writes the field outside it.
     The agreement is the current one, judged on the baseline code too (`Change.baseline_writes`, D2): a function is
@@ -625,15 +635,19 @@ def _writer_issue(change, owner, outside, where):
         f'already wrote {owner.name} outside this agreement at task start; this change added the agreement'
     names = _writer_names(change.graph, owner)
     step = 'call ' + ' or '.join(names) + ' instead'
-    what = f'writes {owner.name} outside ' + ', '.join(names)
-    parts = tuple((function, place(rows[0]), what + (MATCHED_BY_NAME if any(_name_only(row) for row in rows) else ''), step)
+    parts = tuple((function, place(rows[0]),
+                   _write_action(next((row for row in rows if row['kind'] == 'inplace'), rows[0]), owner.name)
+                   + ' outside ' + ', '.join(names)
+                   + (MATCHED_BY_NAME if any(_name_only(row) for row in rows) else ''), step)
                   for function, rows in sorted(now.items()))
     uncertain = tuple(_plain(row) for row in outside if _name_only(row))
+    upgrade = (INPLACE_AGREEMENTS,) if any(row['kind'] == 'inplace' and row_function(row) not in fresh
+                                          for row in outside) else ()
     return Issue(f'writer:{owner.name}', LINES_ONLY, f'writer {owner.name}',
                  f'{owner.name} is written outside its writers agreement ({where}): ' + '  '.join(place(rows[0]) for _, rows in sorted(now.items())),
                  step, frozenset(now), frozenset(row['file'] for row in outside),
                  family='writer', subject=f'writers {owner.name}', parts=parts, fresh=frozenset(fresh), broken=broken,
-                 detail=(f'agreement: {where}', *uncertain,
+                 detail=(f'agreement: {where}', *uncertain, *upgrade,
                          'if the owner agrees that a function may write it, add it to that writers agreement'))
 
 
@@ -1264,7 +1278,8 @@ def owner_pairs(change, index):
                 then = pairs.triggers(owner, pairs.writes(owner.name, old=True))
                 then_partners = [(row, guard.current(row)) for row in pairs.partners(owner, target, pairs.writes(written, old=True), value)]
                 for function, row in members.items():
-                    old = [item for item in then if guard.current(item) == function]
+                    old = [item for item in then if guard.current(item) == function and
+                           (item['kind'] == 'inplace') == (row['kind'] == 'inplace')]
                     if not old or all(_held(item, function, pairs.tree_of(function), then_partners)[0] for item in old):
                         fresh.add(function)
                         continue
@@ -1280,12 +1295,14 @@ def owner_pairs(change, index):
             detail += pairs.partner_details(owner, pair, target, written, value, members)
             if any(calls.values()):
                 detail.append('JS/TS calls resolved by name')
+            if any(row['kind'] == 'inplace' and function not in fresh for function, row in members.items()):
+                detail.append(INPLACE_AGREEMENTS)
             found.issues.append(Issue(
                 f'pair:{owner.name}>{pair}', 2, f'pair {owner.name}',
                 f'missing paired write: {where(missing)} writes {owner.name}; {OPERATION} does not write {pair}',
                 step, frozenset(row_function(row) for row in missing), frozenset(row['file'] for row in missing),
                 family='pair', subject=f'together {owner.name}',
-                parts=tuple((function, _pair_place(row), f'writes {owner.name} without {pair}{scope}{_name_only(row)}',
+                parts=tuple((function, _pair_place(row), f'{_write_action(row, owner.name)} without {pair}{scope}{_name_only(row)}',
                              _pair_step(row, partner))
                             for function, row in members.items()),
                 fresh=frozenset(fresh), detail=tuple(detail)))
@@ -1958,7 +1975,12 @@ def field_impact(change, index):
             return name, f'{file}:{line}' if file else callee, \
                 [f'{qual} calls {name} at {site}' for site in sites] or [f'{qual} calls {name}']
         if added:
-            said.append(f'{qual} now writes {", ".join(added)}')
+            in_place = [key for key in added if now[function][key]['kind'] == 'inplace']
+            rebound = [key for key in added if key not in in_place]
+            if in_place:
+                said.append(f'{qual} now changes {", ".join(in_place)} in place')
+            if rebound:
+                said.append(f'{qual} now writes {", ".join(rebound)}')
         for callee, keys in moved:
             name, at, calling_at = called(callee)
             route = routes[function, callee]
@@ -2979,16 +3001,14 @@ def show_lines(cfg, graph, index, name):
     agreements = index.named(name)
     for owner in agreements:
         if owner.kind == 'owner' and owner.writers:
-            rows, fixtures, outside = _writers_rows(graph, owner)
+            rows, _, outside = _writers_rows(graph, owner)
             where = _agreement_place(graph, owner, "writers")
             lines.append(_writers_head(graph, owner))
             lines.extend('outside writers: ' + _plain(row) for row in outside if not _name_only(row))
             name_outside.update(_write_site(row) for row in outside if _name_only(row))
-            fixtures = [row for row in fixtures if not _allowed(row, owner.writers)]
-            lines.extend('test fixture (not held): ' + _plain(row) for row in fixtures)
             unclear = [row for row in rows if row.get('unclear')]
             lines.extend('unclear: ' + _plain(row) + f' {row.get("reason", "")}' for row in unclear)
-            listed.update(_write_site(row) for row in [*outside, *fixtures, *unclear])
+            listed.update(_write_site(row) for row in [*outside, *unclear])
             if outside:
                 lines.append(f'fix: call {" or ".join(_writer_names(graph, owner))} instead; adding a '
                              f"function to the writers agreement ({where}) loosens it, which is the owner's decision")
@@ -3016,7 +3036,8 @@ def show_lines(cfg, graph, index, name):
 def _plain(row, *, match=True):
     """One write as `show_lines` lists it: `file:line function (kind, value ...)`."""
     value = f', value {row["value"]!r}' if 'value' in row else ''
-    return f'{row["file"]}:{row["line"]} {row["function"]} ({row["kind"]}{value})' + (_name_only(row) if match else '')
+    action = f'{row["method"]}, in place' if row['kind'] == 'inplace' else row['kind']
+    return f'{row["file"]}:{row["line"]} {row["function"]} ({action}{value})' + (_name_only(row) if match else '')
 
 
 def _together_misses(cfg, graph, owner):
@@ -3141,8 +3162,9 @@ def _name_matches(graph, agreements, name):
     """The field's name matches, split according to whether any agreement of that field holds them."""
     classes = {_agreed_class(graph, owner) for owner in agreements if owner.kind == 'owner' and (owner.writers or owner.pairs)}
     held, unheld = [], []
+    tests = {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
     for row in _field_writes(graph, name):
-        if _name_only(row) or row.get('form') == 'key':
+        if (_name_only(row) or row.get('form') == 'key') and not _test_write(graph, row, tests):
             if classes:
                 accepted = any(holds_field(row, graph=graph, cls=cls) for cls in classes)
             else:
@@ -3184,10 +3206,8 @@ def agreement_writes(cfg, graph, index, name):
     listed = {_write_site(row) for row in unheld}
     for owner in agreements:
         if owner.kind == 'owner' and owner.writers:
-            rows, fixtures, outside = _writers_rows(graph, owner)
-            listed.update(_write_site(row) for row in
-                          [*outside, *(row for row in fixtures if not _allowed(row, owner.writers)),
-                           *(row for row in rows if row.get('unclear'))])
+            rows, _, outside = _writers_rows(graph, owner)
+            listed.update(_write_site(row) for row in [*outside, *(row for row in rows if row.get('unclear'))])
         if owner.kind == 'owner' and owner.pairs:
             listed.update(_write_site(row) for _, missing in _together_misses(cfg, graph, owner) for row in missing)
     return listed
@@ -4138,10 +4158,61 @@ def zod_bounds(graph, field=None, *, schema=None, paths=None):
 def python_read_line(row, name, when=''):
     """The `reads` line of one Python read of the field `name` (a `MapHandle.field_reads` row): `reads Pane._hovered
     app/pane.py:11 Pane.highlighted (attribute)`, a whole-object read by its call (`(asdict)`), `when` after it."""
-    return f'reads {name} {row["file"]}:{row["line"]} {row["function"]} ({row["method"]}){when}'
+    whole = ' (whole record)' if row['field'] == '*' else ''
+    return f'reads {name} {row["file"]}:{row["line"]} {row["function"]} ({row["method"]}){whole}{when}'
 
 
-def field_lines(graph, name, written, marks=None):
+def _prisma_field_context(graph, target, *, full):
+    """Defaults left alone by a visible create and declared database cascades into a field."""
+    model, _, name = target.rpartition('.')
+    models = graph._models()
+    column, schema = models.field(model, name)
+    if column is None:
+        return []
+    lines = []
+    default = re.search(r'@default\((?:[^()]|\([^()]*\))*\)', column.get('attributes', ''))
+    if default:
+        calls = {}
+        for row in graph.writes(model):
+            if row['how'] == 'prisma' and row.get('model') == model and creates(row):
+                key = row['file'], row['call_line'], row['function'], row['kind']
+                calls.setdefault(key, []).append(row)
+        places = [f'{file}:{line} {function} ({"upsert create" if kind == "upsert:create" else kind})'
+                  for (file, line, function, kind), rows in calls.items()
+                  if all(row['field'] != name and not row['unclear'] for row in rows)]
+        if places:
+            visible = places if full else places[:3]
+            more = f'; {len(places) - len(visible)} more (--full lists them)' if len(visible) < len(places) else ''
+            lines.append(f'creates of {model} that leave {name} to its default ({default[0]}): ' + ', '.join(visible) + more)
+    for relation in schema['fields']:
+        spec = relation.get('relation') or {}
+        if name not in spec.get('fields', ()) or not re.search(r'\bonUpdate\s*:\s*Cascade\b', relation.get('attributes', '')):
+            continue
+        for key, reference in zip(spec['fields'], spec.get('references', ())):
+            if key != name:
+                continue
+            parent = relation['type'] + '.' + reference
+            writers = list(dict.fromkeys(f'{row["function"]} ({row["file"]}:{row["line"]})'
+                                        for row in graph.writes(parent)
+                                        if not row['unclear'] and row['how'] == 'prisma'))
+            shown = writers if full else writers[:3]
+            more = f', {len(writers) - len(shown)} more (--full lists them)' if len(shown) < len(writers) else ''
+            lines.append(f'updated by the database (onUpdate: Cascade from {parent}, {schema["file"]}:{relation["line"]})'
+                         + (f' when written by: {", ".join(shown)}{more}' if shown else ''))
+    return lines
+
+
+def whole_record_line(graph, name, former):
+    """Current whole-record readers of a class that previously declared this field."""
+    model, _, field = name.rpartition('.')
+    previous = {(row['owner'], row['model']) for row in former if row['field'] == '*'}
+    current = {(row['owner'], row['model']) for row in graph.field_reads(name) if row['field'] == '*'}
+    readers = list(dict.fromkeys(f'{row["function"]} ({row["method"]})' for row in graph.field_reads()
+                                 if row['field'] == '*' and (row['owner'], row['model']) in previous - current))
+    return f'whole-record copies of {model} (it no longer declares {field}): ' + ', '.join(readers) if readers else ''
+
+
+def field_lines(graph, name, written, marks=None, *, full=False):
     """`show Model.field` (4.6): the functions that read its model (`MapHandle.queries`; model-level, as the facts
     keep only a read's filter keys; for `table.column` each Prisma model `mapped_fields` resolves it to) or, in SQL,
     its table (`MapHandle.sql_reads`), the Python reads of a class's field (`MapHandle.field_reads`, one line per
@@ -4150,10 +4221,16 @@ def field_lines(graph, name, written, marks=None):
     with what `marks(files)`, {file: words}, says of it (`cli._test_marks`: a test the project's test scope leaves
     out, or one in a folder its scripts run as a suite that reaches real databases and services)."""
     model = name.partition('.')[0]
-    models = list(dict.fromkeys(owner for owner, _ in mapped_fields(graph, name).values())) or [model]
+    targets = sorted({f'{owner}.{field}' for owner, field in mapped_fields(graph, name).values()}) or [name]
     tables = {row.get('table') or model for row in written} or {model}
-    lines = [f'reads {owner} {row["file"]}:{row["line"]} {row["function"]} ({row["method"]})'
-             for owner in models for row in graph.queries(owner)]
+    lines = []
+    for target in targets:
+        lines.extend(_prisma_field_context(graph, target, full=full))
+        for row in graph.query_fields(target):
+            unresolved = (' (fields not resolved' + (': ' + row['reason'] if row['reason'] else '') + ')'
+                          if row['reason'] is not None else '')
+            lines.append(f'reads {row["target"]}{unresolved} {row["file"]}:{row["line"]} '
+                         f'{row["function"]} ({row["method"]}{row["via_path"]})')
     lines.extend(f'reads {model} {row["file"]}:{row["line"]} {row["function"]} ({row["method"]})'
                  for table in sorted(tables) for row in graph.sql_reads(table))
     lines.extend(dict.fromkeys(python_read_line(row, name) for row in graph.field_reads(name)))
@@ -4163,6 +4240,13 @@ def field_lines(graph, name, written, marks=None):
             lines.append(f'caller of {function.partition(":")[2] or function}: {caller.partition(":")[2] or caller}'
                          + (f' ({node["file"]}:{node["line"]})' if node.get('file') else ''))
     tests = graph._tests_for(sorted({row['file'] for row in written}), set())
-    said = marks(tests) if marks is not None and tests else {}
-    lines.extend(f'test {file} reaches a writer of {name}' + (f' ({said[file]})' if file in said else '') for file in tests)
+    visible = {file: distance for file, distance in tests.items() if full or distance <= 1}
+    said = marks(visible) if marks is not None and visible else {}
+    for file, distance in visible.items():
+        how = 'directly' if distance <= 1 else 'through ' + _counted(distance - 1, 'import')
+        lines.append(f"test {file} imports a writer's module ({how})" + (f' ({said[file]})' if file in said else ''))
+    if len(visible) < len(tests):
+        hidden = len(tests) - len(visible)
+        lines.append(f'{hidden} more {"tests import" if hidden != 1 else "test imports"} it through other modules '
+                     '(--full lists them)')
     return lines

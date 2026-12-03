@@ -1098,8 +1098,7 @@ def test_show_of_a_name_or_path_begins_with_the_known_entries_and_rules_that_con
     lines = shown('backend/src/utils/capacity-conversion.ts')
     assert lines[:6] == ['show backend/src/utils/capacity-conversion.ts', NOTICE, ASKED, FIX,
                          'module backend/src/utils/capacity-conversion.ts: 1 file, 1 function',
-                         'described by no text: put <!-- flowguard: about backend/src/utils/capacity-conversion.ts --> '
-                         'above the Markdown text that is its contract'], lines
+                         'no registered contract (no about marker names backend/src/utils/capacity-conversion.ts)'], lines
     # A folder with a trailing slash or a leading ./, as a shell completes it, is that folder.
     folder = [NOTICE, ASKED, FIX, LEAVE, RULE, CITED, SAME, 'module backend/src/utils/: 2 files, 2 functions']
     for query in ('backend/src/utils', 'backend/src/utils/', './backend/src/utils/', './backend/src/utils'):

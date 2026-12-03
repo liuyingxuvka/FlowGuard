@@ -120,7 +120,7 @@ def preview_amount(value: float) -> int:
     return round(value)
 ```
 
-Fields have their own comments. `together` says which fields one write must hold, and `writers` names the only functions that may write a field:
+Fields have their own comments. `together` says which fields one write must hold, and `writers` names the only functions that may write a field. Writes include reassignment and changes in place, such as appending to a list or changing or deleting a dictionary entry:
 
 ```python
 # flowguard: together Booking.employee_id Booking.unit_id on=update

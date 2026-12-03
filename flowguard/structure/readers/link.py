@@ -4,6 +4,33 @@ import posixpath
 from .context import typescript_paths
 
 
+def resolve_module(root, files, spelling, importer, kind):
+    """Read a local module spelling using the source path and configured TypeScript aliases."""
+    bases = []
+    if spelling.startswith('.') or kind == 'include':
+        bases.append(posixpath.normpath(posixpath.join(posixpath.dirname(importer), spelling)))
+        if kind == 'include':
+            bases.append(posixpath.normpath(spelling))
+    else:
+        aliases, reason = typescript_paths(root, importer)
+        for pattern, base, target in aliases:
+            before, star, after = pattern.partition('*')
+            if spelling == pattern or star and spelling.startswith(before) and spelling.endswith(after):
+                middle = spelling[len(before):len(spelling)-len(after) if after else None] if star else ''
+                bases.append(posixpath.normpath(posixpath.join(base, target.replace('*', middle))))
+    hits = set()
+    for base in bases:
+        if base.startswith('../') or base == '..':
+            continue
+        options = [base, *(base + ext for ext in ('.ts','.tsx','.js','.jsx','.mts','.cts','.mjs','.cjs')),
+                   *(posixpath.join(base,'index'+ext) for ext in ('.ts','.tsx','.js','.jsx'))]
+        if base.endswith(('.js','.jsx')):
+            stem = base.rsplit('.',1)[0]
+            options += [stem+'.ts', stem+'.tsx']
+        hits.update(path for path in options if path in files)
+    return next(iter(hits)) if len(hits) == 1 else None
+
+
 def link(con, lk, file, data):
     from ..store import _tid
     from ..query import tokens
@@ -14,30 +41,8 @@ def link(con, lk, file, data):
     declarations = [(ident, qual, kind, unpack(raw)) for ident, qual, kind, raw in rows]
     edges = []
 
-    def resolve_module(spelling, importer, kind):
-        bases = []
-        if spelling.startswith('.') or kind == 'include':
-            bases.append(posixpath.normpath(posixpath.join(posixpath.dirname(importer), spelling)))
-            if kind == 'include':
-                bases.append(posixpath.normpath(spelling))
-        else:
-            aliases, reason = typescript_paths(lk.root, importer)
-            for pattern, base, target in aliases:
-                before, star, after = pattern.partition('*')
-                if spelling == pattern or star and spelling.startswith(before) and spelling.endswith(after):
-                    middle = spelling[len(before):len(spelling)-len(after) if after else None] if star else ''
-                    bases.append(posixpath.normpath(posixpath.join(base, target.replace('*', middle))))
-        hits = set()
-        for base in bases:
-            if base.startswith('../') or base == '..':
-                continue
-            options = [base, *(base + ext for ext in ('.ts','.tsx','.js','.jsx','.mts','.cts','.mjs','.cjs')),
-                       *(posixpath.join(base,'index'+ext) for ext in ('.ts','.tsx','.js','.jsx'))]
-            if base.endswith(('.js','.jsx')):
-                stem = base.rsplit('.',1)[0]
-                options += [stem+'.ts', stem+'.tsx']
-            hits.update(path for path in options if path in files)
-        return next(iter(hits)) if len(hits) == 1 else None
+    def resolve(spelling, importer, kind):
+        return resolve_module(lk.root, files, spelling, importer, kind)
 
     def exported(path, name, seen=frozenset()):
         if (path,name) in seen:
@@ -45,7 +50,7 @@ def link(con, lk, file, data):
         facts = lk.data(path)
         value = facts.get('exports', {}).get(name)
         if isinstance(value, dict):
-            target = resolve_module(value['module'],path,'reexport')
+            target = resolve(value['module'],path,'reexport')
             return exported(target,value['name'],seen | {(path,name)}) if target else None
         if isinstance(value, str):
             target = lk.primary[path]+':'+value
@@ -63,12 +68,12 @@ def link(con, lk, file, data):
                 return target
             for binding in facts.get('bindings',[]):
                 if binding.get('alias') == value:
-                    source = resolve_module(binding['module'],path,'import')
+                    source = resolve(binding['module'],path,'import')
                     return exported(source,binding['name'],seen | {(path,name)}) if source else None
         matches = []
         for item in facts.get('dependencies',[]):
             if item['kind'] == 'reexport' and item.get('name') == '*':
-                source = resolve_module(item['module'],path,'reexport')
+                source = resolve(item['module'],path,'reexport')
                 if source and (result := exported(source,name,seen | {(path,name)})):
                     matches.append(result)
         return matches[0] if len(set(matches)) == 1 else None
@@ -81,9 +86,13 @@ def link(con, lk, file, data):
             item['source_reason'] = item.get('reason', '')
         item['reason'] = item['source_reason']
         item['resolved'] = None
-        target = resolve_module(item['module'],file,item['kind']) if item['module'] and not item.get('reason') else None
+        item.pop('resolved_name', None)
+        target = resolve(item['module'],file,item['kind']) if item['module'] and not item.get('reason') else None
         if target:
             item['resolved'] = lk.primary[target]
+            if item['kind'] in ('import', 'reexport') and item.get('name') not in ('', '*'):
+                if (definition := exported(target, item['name'])) is not None:
+                    item['resolved_name'] = definition
             dst, prov = lk.primary[target], 'resolved'
             if item.get('alias') and item['kind'] == 'import':
                 imports[item['alias']] = (target,item.get('name',''))

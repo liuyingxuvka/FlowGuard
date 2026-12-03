@@ -229,9 +229,10 @@ def test_a_tests_own_write_is_a_fixture_and_not_held_to_a_writers_agreement(tmp_
         issue, = owners.owner_writes(owners.Change(load_config(tmp_path), graph, None), index).issues
         assert [part[1] for part in issue.parts] == ['src/other.ts:close'] and issue.files == {'src/other.ts'}
         shown = owners.show_lines(load_config(tmp_path), graph, index, 'Account.status')
-    assert [line for line in shown if line.startswith(('outside writers', 'test fixture'))] == [
-        'outside writers: src/other.ts:2 close (update)',
-        'test fixture (not held): tests/integration/account.test.ts:2 ensureFixtures (update)']
+    assert [line for line in shown if line.startswith('outside writers')] == ['outside writers: src/other.ts:2 close (update)']
+    from tests.intent_engine.test_static_check import _flowguard
+    code, view = _flowguard(tmp_path, 'show', 'Account.status', '--full')
+    assert code == 0 and 'test fixture (not held): tests/integration/account.test.ts:2 ensureFixtures (update)' in view
 
 
 def test_typescript_bare_function_and_ambiguous_holders_do_not_borrow_an_object_method(tmp_path):

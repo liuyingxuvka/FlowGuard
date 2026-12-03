@@ -873,10 +873,10 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 
-["flowguard/structure/extract.py:syntax_records.annotation_class:SyntaxError"]
+["flowguard/structure/extract.py:syntax_records.annotation_expression:SyntaxError"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "字符串注解不符合 Python 表达式语法时，地图没有从它证明接收者类型或容器类型的依据。源文件的解析和其他事实照常保留。"
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/structure/features.py:fold:(ValueError, ZeroDivisionError)"]
 count = 1

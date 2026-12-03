@@ -1,12 +1,23 @@
 """Resolve one Python receiver description for reads, writes and calls."""
 
 
+CONTAINER_METHODS = {
+    'list': frozenset('append extend insert remove pop clear sort reverse'.split()),
+    'dict': frozenset('update setdefault pop popitem clear'.split()),
+    'set': frozenset('add remove discard pop clear update difference_update intersection_update symmetric_difference_update'.split()),
+    'deque': frozenset('append appendleft extend extendleft pop popleft clear insert remove reverse rotate'.split()),
+}
+PYTHON_MUTATORS = frozenset().union(*CONTAINER_METHODS.values())
+
+
 class ReceiverTypes:
     def __init__(self, records, canonical, is_class):
         self._canonical = canonical
         self._class = is_class
         self._names = {}
         self._fields = {}
+        self._containers = {}
+        self._declared = set()
         for data in records:
             for row in data.get('field_types', ()):
                 field = row['field']
@@ -16,6 +27,12 @@ class ReceiverTypes:
                     key = self._name(f'{module}:{owner}') + '.' + member
                 else:
                     key = self._name(field.removesuffix('()')) + '()'
+                if row.get('declared') or row.get('constructs'):
+                    self._declared.add(key)
+                    proof = self._containers.setdefault(key, (set(), set()))
+                    proof[int(not row.get('declared'))].add(row.get('container'))
+                if not row['type'] and (row.get('declared') or row.get('class_default')):
+                    continue
                 sources = self._fields.setdefault(key, (set(), set()))
                 value = self._name(row['type']) if row['type'] else None
                 if value and value.endswith('()') and self._class(value.removesuffix('()')):
@@ -37,6 +54,16 @@ class ReceiverTypes:
         if len(known) == 1 and (declared or None not in inferred):
             return next(iter(known))
         return None
+
+    def declares(self, kind, field):
+        return self._name(kind) + '.' + field in self._declared
+
+    def mutates(self, kind, field, method):
+        if method in ('item assign', 'item delete'):
+            return True
+        declared, constructed = self._containers.get(kind + '.' + field, (set(), set()))
+        proof = declared or constructed
+        return len(proof) == 1 and method in CONTAINER_METHODS.get(next(iter(proof)), ())
 
     def resolve(self, kind, path=()):
         """Class ID, None when unproved, False when the declaration or assignments conflict."""

@@ -122,7 +122,10 @@ describe nothing).
   `removed`, red at its line with its 4.3 rewrite.
 - `assignments` (Python): a computed right side keeps `expr`; `MapHandle.assignments()`/`writes()` fold it with the
   decision sites' constant folding (enum members, module and imported constants, each branch of `?:`) into `values`.
-  `row['k'] = v` has `form='key'` and the field `receiver.k`; a class-body default is `module:Class.name`.
+  `row['k'] = v` has `form='key'` and the field `receiver.k`. A class-body default is `module:Class.name`.
+  Indexed changes through an attribute and built-in collection method calls can become `kind='inplace'` writes.
+  `method` names the method or says `item assign` or `item delete`. The map resolves a Python receiver's class
+  and its container proof before holding a method call. TS/JS records the equivalent class field changes.
 - `field_types` (Python): `name: Type` in a class body, with the annotated class id (an enum is a declared value
   set) and `optional`. TS/TSX `literals` in a union carry the `declaration` (type alias) name; Python `X = Literal[...]` too.
 
@@ -133,7 +136,12 @@ describe nothing).
   of that name and keeps no `values` when a spelling does not resolve.
 - `queries` (TS/JS): Prisma reads (`count`, `findMany`, `findFirst`, `findUnique`, `aggregate`, `groupBy`, ...) with
   `keys` (fields their `where` filters on, through AND/OR/NOT, arrays, spreads and one local const), `loads`
-  (relations `include`/`select` load) and `counts` (relations `_count` counts, `*` for all).
+  (fields and relation paths `include` or `select` load) and `counts` (relations `_count` counts, `*` for all).
+  A read whose argument is unreadable still has a query row, with `unresolved` explaining its shape, and empty
+  `keys`, `loads` and `counts`. Each `selected` path has a readable explicit selection. `unresolved_fields`
+  gives the reason a selection or include could not be resolved at a model or relation path. Delegated writes with
+  a selection have both read and write facts. The reader resolves local literals in the call's file and reports the
+  origin of imported values. It does not evaluate function calls or expand imported constants.
 - `value_sets` (TS/JS, module level): `[...] as const` (`const-array`), `{K: 'v'} as const` (`const-object`, with
   `members`), `new Set([...])` (`set`), closed string unions (`union`) and aliases `(typeof X)[number]`,
   `(typeof X)[keyof typeof X]` or a plain type name (`alias`, with `of`); `exported` says whether it is exported.

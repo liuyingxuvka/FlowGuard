@@ -1140,9 +1140,15 @@ def _write_line(row, mark=''):
     if class_default(row):
         return (f'declares {row["model"]}.{row["field"]} {where} {row["function"]} '
                 f'(default{" " + repr(row["value"]) if "value" in row else ""})' + (f' ({mark})' if mark else ''))
+    name = f'{row["model"] or row["table"]}.{row["field"] or row["db_column"]}'
+    marked = f' ({mark})' if mark else ''
+    if row['kind'] == 'inplace':
+        action = f'changes entries of {name}' if row['method'].startswith('item ') else 'changes in place:'
+        return f'{action} {where} {row["function"]} ({row["method"]}){marked}'
     unclear = f'; unclear: {row["reason"]}' if row['unclear'] else ''
-    return (f'writes {row["model"] or row["table"]}.{row["field"] or row["db_column"]} {where} {row["function"]} '
-            f'({row["kind"]}{unclear})' + (f' ({mark})' if mark else ''))
+    values = row.get('values') or ()
+    value = ' = ' + json.dumps(values[0], ensure_ascii=False) if row['how'] == 'prisma' and len(values) == 1 else ''
+    return f'writes {name} {where} {row["function"]} ({row["kind"]}{unclear}){value}{marked}'
 
 
 def _write_lines(cfg, rows, *, fixtures=False, other=None):
@@ -1159,6 +1165,28 @@ def _write_lines(cfg, rows, *, fixtures=False, other=None):
     return [_write_line(row, '; '.join(filter(None, ['test fixture' if fixtures and is_test_file(row['file']) else '',
                                                      other(row) if other is not None else '', marks.get(row['file'], '')])))
             for row in rows]
+
+
+def _field_write_rows(graph, name, written):
+    """The declaration, production and fixture rows of a field in display order."""
+    from .health import class_default
+    from .owners import _test_write
+    tests = {file for file, in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
+    production = [row for row in written if not _test_write(graph, row, tests)]
+    fixtures = [row for row in graph.writes(name, by_name=True) if _test_write(graph, row, tests)]
+    return sorted(production, key=lambda row: (not class_default(row), row['unclear'])), fixtures
+
+
+def _field_fixtures(cfg, rows, *, full, agreed=False):
+    """Fixture writes follow the field's reads, with a count when the compact view omits their places."""
+    if len(rows) > 3 and not full:
+        return [f'{len(rows)} test fixture writes (not held), {rows[0]["file"]} among them: --full lists them']
+    if not agreed:
+        return _write_lines(cfg, rows, fixtures=True)
+    from .owners import _plain
+    marks = _test_marks(cfg, sorted({row['file'] for row in rows}))
+    return ['test fixture (not held): ' + _plain(row, match=False)
+            + (f' ({marks[row["file"]]})' if row['file'] in marks else '') for row in rows]
 
 
 def _unknown_model(graph, query):
@@ -1724,18 +1752,21 @@ def show(cfg, query=None, *, full=False, last=False):
                                    if line['kind'] == 'not compared' and line['function'] in members and line['detail'])
                     if reasons:
                         display('copies not compared in the last run: ' + '; '.join(dict.fromkeys(reasons)))
-            from .owners import agreement_writes, declaration_lines, other_class, python_read_line, show_lines
+            from .owners import agreement_writes, declaration_lines, field_lines, other_class, show_lines
             if owned := show_lines(cfg, graph, index, query):     # writes outside its writers, look-alikes
                 display('\n'.join(owned))
             if FIELD_QUERY.fullmatch(query):        # what the map read about the field and who writes it, as the facts
                 agreed = agreement_writes(cfg, graph, index, query)      # branch says; a write listed above once only
                 # another class of the field's class name, which the agreements do not hold (PEMELPM-318), says so; the
                 # Python reads of the field follow its writes, as in the view of a field no agreement names (PEMELPM-310)
+                written = graph.writes(query)
+                production, fixtures = _field_write_rows(graph, query, written)
+                from .owners import _write_site
+                unlisted = [row for row in production if _write_site(row) not in agreed]
                 facts = [*filter(None, [_unknown_model(graph, query)]), *declaration_lines(graph, query),
-                         *_write_lines(cfg, [row for row in graph.writes(query)
-                                             if (row['file'], row['line'], row['function'], row['kind']) not in agreed],
-                                       other=lambda row: other_class(graph, index, query, row)),
-                         *dict.fromkeys(python_read_line(row, query) for row in graph.field_reads(query))]
+                         *_write_lines(cfg, unlisted, other=lambda row: other_class(graph, index, query, row)),
+                         *field_lines(graph, query, production, lambda files: _test_marks(cfg, files), full=full),
+                         *_field_fixtures(cfg, fixtures, full=full, agreed=True)]
                 facts = [line for line in dict.fromkeys(facts) if line not in owned]
                 if facts:
                     display('\n'.join(facts if full else _limit(
@@ -1819,8 +1850,11 @@ def show(cfg, query=None, *, full=False, last=False):
             written = graph.writes(name)
             # In the map's order (file, then line as a number), unclear ones last: each write ranks a little below the
             # one before it, all within (1998, 2000].
-            ranked.extend((2000 - bool(row['unclear']) - order / len(written), line)
-                          for order, (row, line) in enumerate(zip(written, _write_lines(cfg, written, fixtures=True))))
+            production, fixtures = _field_write_rows(graph, name, written)
+            ranked.extend((2000 - order / max(len(production), 1), line)
+                          for order, line in enumerate(_write_lines(cfg, production)))
+            ranked.extend((1600 - order / max(len(fixtures), 1), line)
+                          for order, line in enumerate(_field_fixtures(cfg, fixtures, full=full)))
             unknown = '' if fields else _unknown_model(graph, name)
             from . import health, owners as checks       # several files write it and nobody owns it: say so first
             name_writes = checks.name_write_lines(graph, (), name)
@@ -1829,18 +1863,22 @@ def show(cfg, query=None, *, full=False, last=False):
             for issue in health.writers(change, index, written, listed=True).issues:
                 ranked.append((2001, _structure_line(cfg, issue)))
             ranked.extend((2001, line) for line in health.co_written(change, name, index))
-            ranked.extend((1998 - order, line) for order, line in enumerate(
-                checks.field_lines(graph, name, written, lambda files: _test_marks(cfg, files))))
+            reads_lines = checks.field_lines(graph, name, production, lambda files: _test_marks(cfg, files), full=full)
+            ranked.extend((1998 - order / max(len(reads_lines), 1), line) for order, line in enumerate(reads_lines))
             if not written:     # no code writes it now (PEMEL23-6c): what the task-start code wrote and read of it that
                 then = checks.Change(cfg, graph, checks.baseline(cfg))      # no function does now
                 if then.baseline:
                     # a read compares by its function and kind, never its line: one only moved, or a field nothing
                     # writes (a @property, an attribute only read) on an unchanged tree, is listed once, as it reads now
                     reads = {(row['node'], row['method']) for row in graph.field_reads(name)}
+                    former = then.baseline_field_reads(name)
+                    copies = checks.whole_record_line(graph, name, former)
+                    if copies:
+                        ranked.append((1997, copies))
                     old = [*(line + AT_START for line in _write_lines(cfg, then.baseline_writes(name))),
                            *dict.fromkeys(checks.python_read_line(row, name, AT_START)
-                                          for row in then.baseline_field_reads(name)
-                                          if (row['node'], row['method']) not in reads)]
+                                          for row in former if row['field'] != '*'
+                                          and (row['node'], row['method']) not in reads)]
                     ranked.extend((1500 - order / len(old), line) for order, line in enumerate(old))
         if any(row['name'] == name for row in graph.labels_read(graph.label_rows())):  # the family the block reports
             from . import health, owners as checks
@@ -1889,6 +1927,16 @@ def show(cfg, query=None, *, full=False, last=False):
                 views += _node_lines(graph, graph.node(ident), ident, full=full, again=ident, writes=writes, callers=callers)
         else:
             ranked.extend((score, f'{ident} {owners[ident]["file"]}:{owners[ident]["line"]}') for score, ident in exact)
+        if len(exact) > 1:
+            definitions = graph.definition_imports(ident for _, ident in exact)
+            tests = {file for file, in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
+            for _, ident in exact:
+                imported = definitions[ident] - {owners[ident]['file']}
+                production = _counted(len(imported - tests), 'production file')
+                test = sorted(imported & tests)
+                examples = f' ({", ".join(test if full else test[:3])})' if test else ''
+                count = f'{production}, {_counted(len(test), "test file")}{examples}'
+                views.append(f'{owners[ident]["file"]}:{owners[ident]["qual"]}: imported by {count}')
         if not site:
             for ident, aliases in graph.import_aliases(name).items():
                 item = graph.node(ident)
@@ -3214,12 +3262,19 @@ def _test_marks(cfg, files):
     from .vitest import static_test_runs
     from ..structure.readers.registry import ECMA, language_for
     in_scope, packages, marks = None, None, {}
+    workflows = None
     for file in files:
         said = []
         if file.endswith('.py'):
             in_scope = in_scope or test_scope(cfg)
             if not in_scope(file):
-                said.append("left out of the test scope: pytest's testpaths, python_files and norecursedirs do not take it")
+                said.append("outside pytest's default discovery (testpaths, python_files, norecursedirs); "
+                            "a command that names the file still runs it")
+                if workflows is None:
+                    workflows = {cfg.rel(path): path.read_text(encoding='utf-8-sig', errors='replace')
+                                 for path in sorted((cfg.root / '.github/workflows').glob('*.yml')) if path.is_file()}
+                named = re.compile(r'(?<![\w./-])(?:\./)?' + re.escape(file) + r'(?![\w./-])')
+                said.extend(f'named by {path}' for path, contents in workflows.items() if named.search(contents))
         elif language_for(file) in ECMA:
             packages = packages if packages is not None else sorted(
                 (package for package in npm_packages(cfg.root)), key=lambda package: -len(package.parent.parts))
@@ -3788,7 +3843,8 @@ def main(argv=None):
     def add_parser(name):
         return commands.add_parser(name, **({'help': COMMANDS[name]} if name in COMMANDS else {}))
     show_parser = add_parser('show')
-    show_parser.add_argument('query', nargs='?')
+    show_parser.add_argument('query', nargs='?', help='A name or source path, such as src/schema.prisma:Model.field '
+                             'to query a field at a file')
     show_parser.add_argument('--draft', action=_RemovedOption, what='show --draft', replacement='python -m flowguard show NAME')
     show_parser.add_argument('--gaps', action=_RemovedOption, what='show --gaps', replacement='python -m flowguard show NAME')
     show_parser.add_argument('--full', action='store_true', help='Include decision sites and full candidate metadata')

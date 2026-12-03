@@ -247,6 +247,8 @@ def _handled(child, parent, rows, queries, back):
         if row['kind'] in ('update', 'updateMany') and any(key == row['field'] for key, _ in row.get('selector') or ()):
             return True
     for row in queries:
+        if row.get('projection_only'):
+            continue
         if row.get('model') == child['child'] and set(row['keys']) & keys:
             return True
         if row.get('model') == parent and ('*' in row['counts'] or set(row['counts']) & back or set(row['loads']) & back):

@@ -35,7 +35,7 @@ from .roots import syspath_entries
 from .paths import project_files
 from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
 
-FORMAT = "flowguard-map-4"
+FORMAT = "flowguard-map-5"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS root(path TEXT PRIMARY KEY, how TEXT, rank INT);
@@ -1025,7 +1025,7 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
                                   "binding_unknowns", "syntax_recoveries", "anchors", "anchor_issues",
                                   "writes", "literals", "schema", "field_types", "queries", "value_sets",
                                   "typed_fields", "typed_writes", "field_reads", "numbers", "compared_names", "const_tables",
-                                  "table_lookups", "option_lists", "type_names", "module_objects") if k in facts}
+                                  "table_lookups", "option_lists", "type_names", "module_objects", "collection_fields") if k in facts}
     con.execute("INSERT OR REPLACE INTO file VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (f, sha, module, json.dumps(names), int(is_test), facts["parse_error"], facts["loc"], build_no,
                  json.dumps(facts["syspath"]), None, facts.get('source_lines',0)))

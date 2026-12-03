@@ -114,7 +114,7 @@ def preview_amount(value: float) -> int:
     return round(value)
 ```
 
-字段有各自的注释。`together` 说明一次写入必须包含哪些字段，`writers` 列出唯一可以写某个字段的函数：
+字段有各自的注释。`together` 说明一次写入必须包含哪些字段，`writers` 列出唯一可以写某个字段的函数。写入包括重新赋值和原地修改，例如往列表里加元素、修改或删除字典条目：
 
 ```python
 # flowguard: together Booking.employee_id Booking.unit_id on=update

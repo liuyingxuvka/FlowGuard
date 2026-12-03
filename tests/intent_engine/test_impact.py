@@ -136,12 +136,12 @@ def test_show_of_a_field_lists_its_models_readers_the_callers_of_its_writers_and
     assert code == 0, text
     assert 'writes Account.status app/service.py:5 close (assign)' in lines, text
     assert 'caller of close: handle (app/api.py:4)' in lines, text
-    assert 'test tests/test_service.py reaches a writer of Account.status' in lines, text
+    assert "test tests/test_service.py imports a writer's module (directly)" in lines, text
     code, text = _flowguard(tmp_path, 'show', 'Entry.value', '--full')
     lines = text.splitlines()
     assert code == 0, text
-    assert 'reads Entry app/read.ts:1 listEntries (findMany)' in lines and 'reads Entry app/read.ts:2 countEntries (count)' in lines, text
-    assert 'reads Entry tests/entry.test.ts:1 fixture (findMany)' in lines, text       # every read of the model
+    assert 'reads Entry (fields not resolved) app/read.ts:1 listEntries (findMany)' in lines and not any('countEntries (count)' in line for line in lines), text
+    assert 'reads Entry (fields not resolved) tests/entry.test.ts:1 fixture (findMany)' in lines, text
 
 
 def test_show_of_a_name_starts_with_what_the_map_read_about_it(tmp_path):
@@ -1047,7 +1047,7 @@ export async function renumberSapNumber(prisma: any, id: string, oldNumber: numb
 }
 """,
     })
-    writes = [f'writes Employee.sapReference backend/prisma/seed.ts:{3 + 2 * number} (call line {2 + 2 * number}) main (upsert:create)'
+    writes = [f'writes Employee.sapReference backend/prisma/seed.ts:{3 + 2 * number} (call line {2 + 2 * number}) main (upsert:create) = {1001 + number}'
               for number in range(5)]
     facts = ['declared Employee.sapReference: Int @map("sap_reference") (backend/prisma/schema.prisma:8)', *writes,
              'writes Employee.sapReference backend/src/services/sap-number-renumber.service.ts:3 renumberSapNumber (update)']
@@ -1169,8 +1169,8 @@ export async function softDelete(prisma: any, id: string) {
     # the writers' own writes are listed; softDelete's, named above as outside the writers, is not listed again
     assert [line for line in lines if line.startswith(('declared ', 'writes '))] == [
         'declared Project.lifecycleStatusId: String @map("lifecycle_status_id") (backend/prisma/schema.prisma:14)',
-        'writes Project.lifecycleStatusId backend/src/services/project.service.ts:3 create (create)',
-        'writes Project.lifecycleStatusId backend/src/services/project.service.ts:4 update (update)'], text
+        'writes Project.lifecycleStatusId backend/src/services/project.service.ts:3 create (create) = "L1"',
+        'writes Project.lifecycleStatusId backend/src/services/project.service.ts:4 update (update) = "L2"'], text
     assert len(lines) == len(set(lines)), text
 
 
@@ -1462,10 +1462,10 @@ export async function renumberSapNumber(prisma: any, id: string, oldNumber: numb
         'fix: also write ProjectMember.* in the same operation as each write marked missing; an '
         'except=path:function(reason) on the together agreement (backend/src/services/project-member.service.ts:2) '
         "loosens it, which is the owner's decision and the next run shows as loosened"], text
-    # the marked writes are not listed again; the held write and the test's fixture are ordinary writes
-    assert [line for line in lines if line.startswith('writes ')] == [
+    # The marked writes appear once. The test fixture follows the production write.
+    assert [line for line in lines if line.startswith(('writes ', 'test fixture (not held):'))] == [
         'writes Project.leaderId backend/src/services/project-member.service.ts:6 assignProjectManager (update)',
-        'writes Project.leaderId backend/tests/integration/project.routes.test.ts:2 ensureFixtures (create)'], text
+        'test fixture (not held): backend/tests/integration/project.routes.test.ts:2 ensureFixtures (create)'], text
     # the block's pair findings name the same writes
     code, text = _flowguard(tmp_path, 'check', '--static', '--all')
     assert code == 0 and [line.partition(' was ')[0] for line in text.splitlines() if ' together ' in line] == [
@@ -2108,7 +2108,7 @@ export async function updateAsManager(prisma: any, id: string, input: any) {
         'writes Employee.organizationalUnitId backend/src/services/import.service.ts:4 ImportService.commitEmployees (create)',
         'writes Employee.organizationalUnitId backend/src/services/org-unit.service.ts:2 removeWithReassignment (updateMany)',
         'writes Employee.? backend/src/services/employee.service.ts:9 patch (update; unclear: input is a parameter)',
-        'reads Employee backend/src/services/report.service.ts:2 listUnitEmployees (findMany)'], text
+        'reads Employee (fields not resolved) backend/src/services/report.service.ts:2 listUnitEmployees (findMany)'], text
 
 
 def test_the_anchor_view_of_an_agreement_names_its_place_its_writers_as_written_and_each_write_once(tmp_path):
@@ -2394,8 +2394,11 @@ def test_show_of_an_exact_function_or_object_method_name_prints_its_node_view_be
                          'Employee.organizationalUnitId (python -m flowguard show MODEL.FIELD lists the writes and reads of one)'], node
     # a generic name that names more functions than the views hold lists them, and its word matches wait too
     lines = _shown_lines(tmp_path, 'update')
-    assert lines[2:] == [f'typescript/backend/src/services/{name}.service.ts:update backend/src/services/{name}.service.ts:{line}'
-                         for name, line in (('absence', 1), ('allocation', 1), ('central-employee', 2), ('employee', 2))] + [
+    definitions = [('backend/src/services/absence.service.ts', 1), ('backend/src/services/allocation.service.ts', 1),
+                   ('backend/src/services/central-employee.service.ts', 2), ('backend/src/services/employee.service.ts', 2)]
+    assert lines[2:] == [
+        *(f'{path}:update: imported by 0 production files, 0 test files' for path, _ in definitions),
+        *(f'typescript/{path}:update {path}:{line}' for path, line in definitions),
         '... 3 more lines, 2 of them only share a word with update: python -m flowguard show update --full lists them all'], lines
 
 
@@ -2644,11 +2647,11 @@ def test_show_of_a_field_marks_the_tests_its_project_runs_against_real_databases
     code, text = _flowguard(tmp_path / 'ts', 'show', 'Assignment.fteShare', '--full')
     assert code == 0, text
     assert [line for line in text.splitlines() if line.startswith('test ')] == [
-        'test backend/tests/integration/assignment.routes.test.ts reaches a writer of Assignment.fteShare (a suite that '
+        "test backend/tests/integration/assignment.routes.test.ts imports a writer's module (directly) (a suite that "
         'reaches real databases and services: backend/package.json script "test:integration" runs tests/integration)',
-        'test backend/tests/support/seed-assignments.ts reaches a writer of Assignment.fteShare (left out of the test scope: '
+        "test backend/tests/support/seed-assignments.ts imports a writer's module (directly) (left out of the test scope: "
         'test.include and test.exclude of backend/vitest.config.mjs do not take it)',
-        'test backend/tests/unit/assignment.service.test.ts reaches a writer of Assignment.fteShare'], text
+        "test backend/tests/unit/assignment.service.test.ts imports a writer's module (directly)"], text
     _commit(tmp_path / 'py', {
         'pyproject.toml': '[tool.pytest.ini_options]\npythonpath = ["."]\ntestpaths = ["tests"]\n',
         'app/__init__.py': '',
@@ -2659,9 +2662,9 @@ def test_show_of_a_field_marks_the_tests_its_project_runs_against_real_databases
     })
     code, text = _flowguard(tmp_path / 'py', 'show', 'Account.status', '--full')
     assert code == 0 and [line for line in text.splitlines() if line.startswith('test ')] == [
-        "test legacy/test_close_legacy.py reaches a writer of Account.status (left out of the test scope: pytest's testpaths, "
-        'python_files and norecursedirs do not take it)',
-        'test tests/test_service.py reaches a writer of Account.status'], text
+        "test legacy/test_close_legacy.py imports a writer's module (directly) (outside pytest's default discovery "
+        '(testpaths, python_files, norecursedirs); a command that names the file still runs it)',
+        "test tests/test_service.py imports a writer's module (directly)"], text
 
 
 def test_show_of_a_field_marks_each_write_in_a_test_its_project_leaves_out_or_runs_against_real_databases(tmp_path):
@@ -2680,10 +2683,10 @@ def test_show_of_a_field_marks_each_write_in_a_test_its_project_leaves_out_or_ru
     assert code == 0, text
     assert [line for line in text.splitlines() if line.startswith('writes ')] == [
         'writes Assignment.fteShare backend/src/services/assignment.service.ts:4 assignBatch (create)',
-        'writes Assignment.fteShare backend/tests/integration/dashboard.routes.test.ts:4 ensureFixtures (create) (test fixture; '
+        'writes Assignment.fteShare backend/tests/integration/dashboard.routes.test.ts:4 ensureFixtures (create) = 0.5 (test fixture; '
         'a suite that reaches real databases and services: backend/package.json script "test:integration" runs '
         'tests/integration)',
-        'writes Assignment.fteShare backend/tests/unit/fixtures.test.ts:4 unitFixtures (create) (test fixture)'], text
+        'writes Assignment.fteShare backend/tests/unit/fixtures.test.ts:4 unitFixtures (create) = 0.5 (test fixture)'], text
 
 
 def test_show_of_a_bare_field_name_names_the_prisma_models_that_declare_it(tmp_path):
@@ -3074,7 +3077,7 @@ def test_a_python_field_s_impact_line_counts_the_functions_that_read_it_and_says
                      'reads Settings.appearance app/settings.py:23 direct (attribute)',
                      'reads Settings.appearance app/settings.py:27 chained (attribute)',
                      'reads Settings.appearance app/settings.py:32 aliased (attribute)',
-                     'reads Settings.appearance app/settings.py:36 serialized (asdict)'], lines
+                     'reads Settings.appearance app/settings.py:36 serialized (asdict) (whole record)'], lines
     assert 'reads SettingsDialog.appearance app/settings.py:44 dialog_appearance (attribute)' in \
         _shown_lines(tmp_path, 'SettingsDialog.appearance', '--full')
     # a database model's readers keep their wording: test_a_changed_function_whose_written_fields_changed_gets_...

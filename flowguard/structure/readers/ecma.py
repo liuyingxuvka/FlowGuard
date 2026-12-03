@@ -93,7 +93,14 @@ OPTION_KEYS = ('value', 'key', 'id', 'code')            # the key of a `[{ value
 OPTION_LABELS = ('label', 'title', 'text', 'name')      # the text it shows
 PRISMA_READS = {'count', 'findFirst', 'findFirstOrThrow', 'findMany', 'findUnique', 'findUniqueOrThrow', 'aggregate',
                 'groupBy'}
-QUERY_ARGS = {'where', 'select', 'include', 'orderBy', 'take', 'skip', 'distinct', 'cursor', 'by', '_count'}
+QUERY_ARGS = {'where', 'select', 'include', 'orderBy', 'take', 'skip', 'distinct', 'cursor', 'by', 'having', 'omit',
+              'relationLoadStrategy', '_count', '_sum', '_min', '_max', '_avg'}
+COLLECTION_MUTATORS = {
+    'array': frozenset('push pop shift unshift splice sort reverse fill copyWithin'.split()),
+    'map': frozenset('set delete clear'.split()),
+    'set': frozenset('add delete clear'.split()),
+}
+COLLECTION_MUTATION_NAMES = frozenset().union(*COLLECTION_MUTATORS.values())
 LOGIC = {'AND', 'OR', 'NOT'}
 ORDER = {'<', '<=', '>', '>='}
 
@@ -113,8 +120,9 @@ def own_kinds(node):
     return out
 
 
-def unwrap(node):
-    while node is not None and node.type in WRAPPERS and node.named_children:
+def unwrap(node, *, await_result=True):
+    while (node is not None and node.type in WRAPPERS and node.named_children
+           and (await_result or node.type != 'await_expression')):
         node = node.named_children[0]
     return node
 
@@ -762,7 +770,7 @@ def extract(root, rel, data, module, is_test):
         return '' if not context or logged_or_raised(node) else context
 
     # ---- Prisma client writes and raw SQL ------------------------------------------------------
-    def local_value(identifier):
+    def local_value(identifier, *, const_only=False):
         """The object literal a block-scoped `const name = {...}` holds, with the `name.f = ...` writes
         in that block; a parameter, a reassigned name or several declarations stay unknown."""
         name = text(identifier, source)
@@ -787,7 +795,8 @@ def extract(root, rel, data, module, is_test):
                             elif left is not None and left.type == 'member_expression' and text(field(left, 'object'), source) == name:
                                 members.append(left)
                     value = field(declared[0], 'value')
-                    if len(declared) != 1 or value is None or rebound:
+                    if (len(declared) != 1 or value is None or rebound
+                            or const_only and declared[0].parent.children[0].type != 'const'):
                         return None, [], f'{name} is not one local object literal'
                     return unwrap(value), members, ''
             item = item.parent
@@ -1116,6 +1125,7 @@ def extract(root, rel, data, module, is_test):
             return
         if method not in PRISMA_WRITES or receiver is None or receiver.type != 'member_expression':
             return
+        prisma_query(node, method, receiver, args, base, projection_only=True)
         accessor = field(receiver, 'property')
         first = args.named_children[0] if args.named_children else None
         if accessor is None or accessor.type != 'property_identifier' or first is None:
@@ -1224,17 +1234,51 @@ def extract(root, rel, data, module, is_test):
 
     def object_of(value):
         """The object literal an argument is, also through one local `const x = {...}`."""
-        value = unwrap(value)
-        if value is not None and value.type == 'identifier':
-            found, _, _ = local_value(value)
-            value = unwrap(found) if found is not None else value
+        value = unwrap(value, await_result=False)
+        if value is not None and value.type in ('identifier', 'shorthand_property_identifier'):
+            found, _, _ = local_value(value, const_only=True)
+            value = unwrap(found, await_result=False) if found is not None else value
         return value if value is not None and value.type == 'object' else None
 
     def object_pairs(value):
         found = object_of(value)
-        return {} if found is None else {text(field(x, 'key'), source) if field(x, 'key').type == 'property_identifier'
-                                         else string(field(x, 'key')): field(x, 'value')
-                                         for x in found.named_children if x.type == 'pair'}
+        pairs = {}
+        for item in found.named_children if found is not None else ():
+            if item.type == 'shorthand_property_identifier':
+                pairs[text(item, source)] = item
+            elif item.type == 'pair':
+                key = field(item, 'key')
+                name = text(key, source) if key is not None and key.type == 'property_identifier' else string(key)
+                if name is not None:
+                    pairs[name] = field(item, 'value')
+        return pairs
+
+    def spread_reason(value, label):
+        found = object_of(value)
+        if found is not None and (spread := next((item for item in found.named_children
+                                               if item.type == 'spread_element'), None)) is not None:
+            return f'{label} is spread from {text(value_of(spread), source)[:40]}'
+        return None
+
+    def unreadable_object(value, label):
+        """Why a query argument or its projection does not spell its object's fields here."""
+        value = unwrap(value, await_result=False)
+        spelling = ' '.join(text(value, source).split())[:40]
+        if value.type in ('identifier', 'shorthand_property_identifier'):
+            _, _, reason = local_value(value, const_only=True)
+            if reason == f'{spelling} is a parameter':
+                return f'{label} is a parameter' if label != 'the argument' else reason
+            if reason:
+                imported = next((row['module'] for row in out['dependencies']
+                                 if row['kind'] == 'import' and row.get('alias') == spelling), None)
+                if imported:
+                    detail = f'{spelling}, imported from {imported}'
+                    return f'{label} is {detail}' if label != 'the argument' else f'{spelling} is imported from {imported}'
+                return reason if label == 'the argument' else f'{label} is {spelling}, which {reason.removeprefix(spelling + " ")}'
+            reason = f'{spelling} is not one local object literal'
+            return reason if label == 'the argument' else f'{label} is {spelling}, which is not one local object literal'
+        result = 'the result of ' if label != 'the argument' and value.type == 'call_expression' else ''
+        return f'{label} is {result}{spelling}'
 
     def filter_keys(value, depth=0):
         """Field names a Prisma `where` filters on, through AND/OR/NOT, arrays, spreads and one local const."""
@@ -1259,28 +1303,74 @@ def extract(root, rel, data, module, is_test):
                     keys.add(name)
         return keys
 
-    def prisma_query(node, method, receiver, args, base):
-        """A Prisma read (`count`, `findMany`, ...): the fields its `where` filters on, the relations its
-        `include`/`select` load and the relations its `_count` counts."""
+    def prisma_query(node, method, receiver, args, base, *, projection_only=False):
+        """A delegated read and the fields/relations its locally visible projection names."""
         accessor = field(receiver, 'property')
         if accessor is None or accessor.type != 'property_identifier':
             return
-        first = args.named_children[0] if args.named_children else None
-        pairs = object_pairs(first) if first is not None else {}
-        if first is not None and not set(pairs) & QUERY_ARGS or first is None and method not in ('count', 'findMany', 'findFirst'):
+        first = next((item for item in args.named_children if item.type not in COMMENTS), None)
+        value = unwrap(first, await_result=False)
+        pairs = object_pairs(value)
+        reason = None
+        if projection_only:
+            if not {'select', 'include'} & pairs.keys():
+                return
+        elif value is None:
+            if method not in ('count', 'findMany', 'findFirst'):
+                return
+        elif object_of(value) is not None:
+            if not pairs.keys() & QUERY_ARGS:
+                reason = spread_reason(value, 'the argument')
+                if reason is None:
+                    if not any(item.type == 'shorthand_property_identifier'
+                               for item in object_of(value).named_children):
+                        return
+                    reason = unreadable_object(value, 'the argument')
+        elif value.type in ('identifier', 'call_expression', 'member_expression', 'await_expression',
+                           'ternary_expression', 'subscript_expression'):
+            reason = unreadable_object(value, 'the argument')
+        else:
             return
-        loads, counts = set(), set()
-        for part in ('include', 'select'):
-            for key, value in object_pairs(pairs.get(part)).items():
-                if key != '_count':
-                    loads.add(key)
+
+        loads, counts, selected, uncertain = set(), set(), set(), {}
+
+        def project(pairs, path, seen):
+            for part in ('select', 'include'):
+                if (pick := pairs.get(part)) is None:
                     continue
-                selected = object_pairs(value).get('select')
-                counts |= set(object_pairs(selected)) if selected is not None else {'*'}
-        counts |= set(object_pairs(object_pairs(pairs.get('_count')).get('select'))) if '_count' in pairs else set()
+                found = object_of(pick)
+                if found is None:
+                    uncertain[path] = unreadable_object(pick, part)
+                    continue
+                if found in seen:
+                    uncertain[path] = f'{part} repeats a local object literal'
+                    continue
+                if part == 'select':
+                    selected.add(path)
+                if spread := spread_reason(pick, part):
+                    uncertain[path] = spread
+                for field_name, entry in object_pairs(pick).items():
+                    if unwrap(entry).type in ('false', 'null'):
+                        continue
+                    if field_name == '_count':
+                        if not path:
+                            exact = object_pairs(entry).get('select')
+                            counts.update(object_pairs(exact) if exact is not None else ('*',))
+                        continue
+                    name = path + '.' + field_name if path else field_name
+                    loads.add(name)
+                    project(object_pairs(entry), name, seen | {found})
+
+        if not reason:
+            project(pairs, '', set())
+            if '_count' in pairs:
+                counts.update(object_pairs(object_pairs(pairs['_count']).get('select')))
         out['queries'].append(dict(base, via='prisma', accessor=text(accessor, source), method=method,
                                    receiver=text(field(receiver, 'object'), source), keys=sorted(filter_keys(pairs.get('where'))),
-                                   loads=sorted(loads), counts=sorted(counts), **position(node, source)))
+                                   loads=sorted(loads), counts=sorted(counts), selected=sorted(selected),
+                                   **({'projection_only': True} if projection_only else {}),
+                                   **({'unresolved': reason} if reason else {}),
+                                   **({'unresolved_fields': uncertain} if uncertain else {}), **position(node, source)))
 
     # ---- declared value sets, annotated fields and the values typed objects give them -----------
     def strings(items):
@@ -1473,6 +1563,112 @@ def extract(root, rel, data, module, is_test):
             table[key], written[key] = label
         return table, written
 
+    class_fields = {}
+
+    def collection_kind(type_node, value):
+        """A mutable JavaScript built-in spelled by a field's type or by its initializer."""
+        hint = type_node.named_children[0] if type_node is not None and type_node.named_children else None
+        if hint is not None:
+            if hint.type == 'array_type':
+                return 'array'
+            if hint.type == 'object_type':
+                return 'record'
+            if hint.type == 'generic_type':
+                hint = field(hint, 'name')
+            return {'Array': 'array', 'Map': 'map', 'Set': 'set', 'Record': 'record'}.get(text(hint, source))
+        value = unwrap(value)
+        if value is not None:
+            if value.type == 'array':
+                return 'array'
+            if value.type == 'object':
+                return 'record'
+            if value.type == 'new_expression':
+                return {'Map': 'map', 'Set': 'set'}.get(text(field(value, 'constructor'), source))
+        return None
+
+    def class_collections(node):
+        kinds = {}
+        body = field(node, 'body')
+        for member in body.named_children if body is not None else ():
+            if member.type in ('public_field_definition', 'field_definition'):
+                key = field(member, 'name') or field(member, 'property')
+                kinds[text(key, source)] = collection_kind(field(member, 'type'), field(member, 'value'))
+            if member.type == 'method_definition' and text(field(member, 'name'), source) == 'constructor' \
+                    and (constructor := field(member, 'body')) is not None:
+                for assign in own_nodes(constructor):
+                    left = field(assign, 'left') if assign.type == 'assignment_expression' else None
+                    if left is not None and left.type == 'member_expression' and text(field(left, 'object'), source) == 'this':
+                        key = text(field(left, 'property'), source)
+                        kinds.setdefault(key, collection_kind(None, field(assign, 'right')))
+        return kinds
+
+    def mutation_field(node, cls):
+        """A direct object field (a method receiver or an indexed container) and its owning class."""
+        node = unwrap(node)
+        if node is None or node.type != 'member_expression':
+            return None
+        receiver, key = field(node, 'object'), field(node, 'property')
+        if receiver is None or key is None or key.type != 'property_identifier':
+            return None
+        spelling, name = text(receiver, source), text(key, source)
+        parent = node.parent
+        owner = ''
+        child = node
+        while parent is not None:
+            if receiver.type == 'identifier' and spelling in statement_names(parent, child):
+                break
+            if parent.type in FUNCTIONS:
+                if receiver.type == 'this' and parent.type != 'arrow_function':
+                    if parent.type == 'method_definition' and parent.parent.type == 'class_body':
+                        owner = cls
+                    break
+                if receiver.type == 'identifier':
+                    names, mutations = scoped_names(parent)
+                    if spelling in mutations:
+                        break
+                    params = field(parent, 'parameters') or field(parent, 'parameter')
+                    if params is not None and spelling in bound_names(params):
+                        owner = next((type_name(field(arg, 'type')) for arg in params.named_children
+                                      if text(field(arg, 'pattern') or field(arg, 'name'), source) == spelling), '')
+                        break
+                    if spelling in names or spelling in local_functions(parent):
+                        break
+            child, parent = parent, parent.parent
+        return receiver, name, owner
+
+    def collection_write(node, owner, scope, cls):
+        method = None
+        target = None
+        if node.type == 'call_expression':
+            callee = field(node, 'function')
+            if callee is not None and callee.type == 'member_expression':
+                method = text(field(callee, 'property'), source)
+                if method in COLLECTION_MUTATION_NAMES:
+                    target = field(callee, 'object')
+        elif node.type in ('assignment_expression', 'augmented_assignment_expression', 'update_expression'):
+            indexed = field(node, 'left') or field(node, 'argument')
+            if indexed is not None and indexed.type == 'subscript_expression':
+                target, method = field(indexed, 'object'), 'item assign'
+        elif node.type == 'unary_expression' and operator(node) == 'delete':
+            indexed = field(node, 'argument')
+            if indexed is not None and indexed.type == 'subscript_expression':
+                target, method = field(indexed, 'object'), 'item delete'
+        found = mutation_field(target, cls)
+        if found is None:
+            return False
+        receiver, name, class_name = found
+        local_class = class_name in class_fields
+        if local_class and method not in ('item assign', 'item delete') and \
+                method not in COLLECTION_MUTATORS.get(class_fields[class_name].get(name), ()):
+            return False
+        out['assignments'].append(dict(node=owner, file=rel, function=named_scope(scope), field=name,
+                                       target=text(target, source), receiver=text(receiver, source),
+                                       model=class_name if local_class else None, literal=False, value=None,
+                                       operation='inplace', method=method, form='member',
+                                       **({'declared_type': class_name} if class_name and not local_class else {}),
+                                       **position(node, source)))
+        return method == 'item assign'
+
     def visit(node, scope='', cls='', parameters=(), shadows=frozenset(), local_shadows=frozenset(), this_holder=None):
         if node.id in signatures:
             return
@@ -1489,6 +1685,8 @@ def extract(root, rel, data, module, is_test):
                 qual += '@' + str(node.start_point.row + 1)
             used.add(qual)
             is_class = node.type in CLASSES
+            if is_class:
+                class_fields.setdefault(qual, class_collections(node))
             params = field(node, 'parameters')
             arg_names = []
             if params:
@@ -1651,7 +1849,8 @@ def extract(root, rel, data, module, is_test):
                 elif obj and prop and obj.type == 'this' and prop.type == 'property_identifier' and this_holder:
                     call['this_holder'] = this_holder
             out['syntax_calls'].append(call)
-        if node.type in ('assignment_expression', 'augmented_assignment_expression', 'update_expression', 'variable_declarator', 'pair', 'public_field_definition'):
+        item_write = collection_write(node, owner, scope, cls)
+        if not item_write and node.type in ('assignment_expression', 'augmented_assignment_expression', 'update_expression', 'variable_declarator', 'pair', 'public_field_definition'):
             target = field(node, 'left') or field(node, 'argument') or field(node, 'name') or field(node, 'key')
             value = field(node, 'right') or field(node, 'value')
             if target:
@@ -1705,10 +1904,16 @@ def extract(root, rel, data, module, is_test):
             blocked = statement_names(node, child)
             visit(child, scope, cls, parameters, shadows | blocked, local_shadows | blocked, this_holder)
 
+    for node in tree.root_node.named_children:
+        declaration = field(node, 'declaration') if node.type == 'export_statement' else node
+        if declaration is not None and declaration.type in CLASSES and field(declaration, 'name') is not None:
+            class_fields[name_of(declaration)] = class_collections(declaration)
     module_raisers = raising_helpers()
     names, mutations = scoped_names(tree.root_node)
     visit(tree.root_node, shadows=frozenset(names | mutations))
     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']
+    if class_fields:
+        out['collection_fields'] = class_fields
     if b'flowguard:' in data:
         from flowguard.intent.anchors import foreign_owners
         out.update(foreign_owners(source.decode('utf-8'), module, rel, is_test=is_test, functions=out['nodes']))

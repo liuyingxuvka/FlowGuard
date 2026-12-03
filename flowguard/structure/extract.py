@@ -635,13 +635,18 @@ def syntax_records(tree, module, rel):
         found = annotation_class(annotation)
         return None if found in UNTYPED else found
 
-    def annotation_class(annotation):
-        """The class an annotation spells, `Any` and `object` too (`typed_class` leaves them out)."""
+    def annotation_expression(annotation):
+        """Read the expression a quoted type annotation contains, when it spells Python syntax."""
         if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
             try:
-                annotation = ast.parse(annotation.value, mode='eval').body
+                return ast.parse(annotation.value, mode='eval').body
             except SyntaxError:
                 return None
+        return annotation
+
+    def annotation_class(annotation):
+        """The class an annotation spells, `Any` and `object` too (`typed_class` leaves them out)."""
+        annotation = annotation_expression(annotation)
         if isinstance(annotation, ast.Subscript) and ast.unparse(annotation.value).split('.')[-1] == 'Optional':
             return typed_class(annotation.slice)
         if isinstance(annotation, ast.Name):
@@ -658,6 +663,13 @@ def syntax_records(tree, module, rel):
                 return typed_class(annotation.left)
         return None
 
+    containers = {
+        'list': 'list', 'dict': 'dict', 'set': 'set', 'collections.deque': 'deque',
+        'collections.OrderedDict': 'dict', 'collections.defaultdict': 'dict', 'collections.Counter': 'dict',
+        'typing.List': 'list', 'typing.Dict': 'dict', 'typing.Set': 'set', 'typing.Deque': 'deque',
+        'typing.OrderedDict': 'dict', 'typing.DefaultDict': 'dict', 'typing.Counter': 'dict',
+    }
+
     class Reader(ast.NodeVisitor):
         qual = ""
         cls = ""
@@ -672,8 +684,64 @@ def syntax_records(tree, module, rel):
         # them is typed by (`receiver`): an annotated parameter or variable, a local alias of a typed expression; None
         # for a name bound to anything else, which hides an outer scope's typed name. A class body binds none of them.
         reading = {}
+        standalone = None         # an expression statement's outer call, whose result is unused
+        mutation_receivers = {}    # receiver nodes of standalone calls; resolved with their field type on the map
         called = set()            # the ids of the attribute nodes a call calls (`self.save()`): a call, not a read
         raiser_shadows = frozenset()
+
+        def container(self, expression, *, annotation=False):
+            if annotation:
+                expression = annotation_expression(expression)
+                if expression is None:
+                    return None
+                if isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.BitOr):
+                    if isinstance(expression.left, ast.Constant) and expression.left.value is None:
+                        return self.container(expression.right, annotation=True)
+                    if isinstance(expression.right, ast.Constant) and expression.right.value is None:
+                        return self.container(expression.left, annotation=True)
+                if isinstance(expression, ast.Subscript):
+                    if self.resolve(expression.value) == 'typing.Optional':
+                        return self.container(expression.slice, annotation=True)
+                    expression = expression.value
+            elif isinstance(expression, (ast.List, ast.ListComp)):
+                return 'list'
+            elif isinstance(expression, (ast.Dict, ast.DictComp)):
+                return 'dict'
+            elif isinstance(expression, (ast.Set, ast.SetComp)):
+                return 'set'
+            elif isinstance(expression, ast.Call):
+                expression = expression.func
+            else:
+                return None
+            name = self.resolve(expression)
+            if name in classes or name in functions or (name in self.reading and name not in self.bindings):
+                return None
+            return containers.get(name.removeprefix('builtins.'))
+
+        def mutation(self, node, expression, method):
+            """The field a mutation works on, even if a local alias spells its receiver."""
+            hint = self.receiver(expression)
+            if hint is not None and hint[1] and not hint[1][-1].endswith('()'):
+                kind, path = hint
+                field = path[-1]
+                receiver = kind, path[:-1]
+                spelling = ast.unparse(expression.value) if isinstance(expression, ast.Attribute) else kind.partition(':')[2]
+            elif isinstance(expression, ast.Attribute):
+                field, receiver, spelling = expression.attr, None, ast.unparse(expression.value)
+            else:
+                return
+            self.add('assignments', node, field=module + ':' + spelling + '.' + field, value=None, literal=False,
+                     operation='inplace', method=method, unresolved=receiver is None,
+                     **({'receiver_type': receiver} if receiver else {}))
+
+        def item_mutation(self, node, target, method):
+            if not isinstance(target, ast.Subscript) or not (
+                    isinstance(target.value, ast.Attribute) or isinstance(target.value, ast.Name)
+                    and (hint := self.receiver(target.value)) and hint[1] and not hint[1][-1].endswith('()')):
+                return False
+            self.mutation(node, target.value, method)
+            self.mutation_receivers[id(target.value)] = method
+            return True
 
         def source_reference(self, expression):
             """The module or class an import or a local name binds to, where the source spells one."""
@@ -929,9 +997,23 @@ def syntax_records(tree, module, rel):
         def read_attribute(self, node):
             self.add('symbol_reads', node, text=ast.unparse(node), resolved=self.resolve(node), read=True)
             if (typed := self.receiver(node.value)) is not None:
-                self.read_field(node, typed, node.attr, **({'call': True} if id(node) in self.called else {}))
+                facts = {'call': True} if id(node) in self.called else {}
+                if method := self.mutation_receivers.get(id(node)):
+                    facts['mutation'] = method
+                self.read_field(node, typed, node.attr, **facts)
+
+        def visit_Expr(self, node):
+            previous, self.standalone = self.standalone, node.value
+            self.generic_visit(node)
+            self.standalone = previous
 
         def visit_Call(self, node):
+            from .receivers import PYTHON_MUTATORS
+            if isinstance(node.func, ast.Attribute) and node.func.attr in PYTHON_MUTATORS:
+                expression, method = node.func.value, node.func.attr
+                self.mutation(node, expression, method)
+                if self.standalone is node:
+                    self.mutation_receivers[id(expression)] = method
             resolved = self.resolve(node.func)
             dotted = fgs.dotted(node.func)
             if isinstance(node.func, ast.Attribute):
@@ -1024,6 +1106,8 @@ def syntax_records(tree, module, rel):
                     self.add('handlers',node,kind='exit_method',type=target.id+' may return true',name=None,end_line=node.end_lineno,
                              raises=False,reraise=False,non_raising=True,body=ast.unparse(value))
             for target, value in pairs:
+                if self.item_mutation(node, target, 'item delete' if operation == 'delattr' else 'item assign'):
+                    continue
                 literal = isinstance(value, ast.Constant) and isinstance(value.value, (str, int, float, bool, type(None)))
                 # A computed right side keeps its text; the map folds enum members and named constants at query time.
                 computed = {'expr': ast.unparse(value)[:300]} if not literal and isinstance(
@@ -1051,7 +1135,14 @@ def syntax_records(tree, module, rel):
                         and receiver.id in ('self', 'cls') and operation == 'assign'):
                     assigned = self.receiver(value) if value is not None else None
                     self.add('field_types', node, field=module + ':' + self.cls + '.' + attr,
-                             type=assigned[0] if assigned and not assigned[1] else None, inferred=True)
+                             type=assigned[0] if assigned and not assigned[1] else None, inferred=True,
+                             **({'constructs': True} if self.qual == self.cls + '.__init__' else {}),
+                             **({'container': container} if self.qual == self.cls + '.__init__'
+                                and (container := self.container(value)) else {}))
+                if isinstance(target, ast.Name) and self.in_class_body():
+                    container = self.container(value)
+                    self.add('field_types', node, field=module + ':' + field, type=None, class_default=True, constructs=True,
+                             **({'container': container} if container else {}))
                 self.add("assignments", node, field=owner + ":" + field,
                          value=value.value if literal else None, literal=literal, unresolved=unresolved, **computed, **form,
                          **({'receiver_type': receiver_hint} if receiver_hint else {}),
@@ -1146,24 +1237,31 @@ def syntax_records(tree, module, rel):
             target = node.target
             if isinstance(target, ast.Attribute):
                 self.read_attribute(target)
-            self.generic_visit(node)
             if isinstance(target, (ast.Attribute, ast.Subscript)):
                 self.written(node, [(target, None)], operation='augassign')
+            self.generic_visit(node)
 
         def visit_Delete(self, node):
-            self.generic_visit(node)
             self.written(node, [pair for target in node.targets for pair in unpacked(target, None)
                                 if isinstance(pair[0], (ast.Attribute, ast.Subscript))], operation='delattr')
+            self.generic_visit(node)
 
         def visit_AnnAssign(self, node):
-            if isinstance(node.target, ast.Name) and self.cls and self.qual == self.cls and (kind := typed_class(node.annotation)):
-                # `status: RunStatus` in a class body: the field's declared type (an enum's members are its values)
-                optional = 'None' in ast.unparse(node.annotation) or 'Optional' in ast.unparse(node.annotation)
-                self.add('field_types', node, field=module + ':' + self.cls + '.' + node.target.id, type=kind,
-                         **({'optional': True} if optional else {}))
-            if (isinstance(node.target, ast.Attribute) and self.cls and isinstance(node.target.value, ast.Name)
-                    and node.target.value.id in ('self', 'cls') and (kind := typed_class(node.annotation))):
-                self.add('field_types', node, field=module + ':' + self.cls + '.' + node.target.attr, type=kind)
+            target = node.target
+            if isinstance(target, ast.Name) and self.in_class_body():
+                field = self.cls + '.' + target.id
+            elif (isinstance(target, ast.Attribute) and self.cls and isinstance(target.value, ast.Name)
+                  and target.value.id in ('self', 'cls')):
+                field = self.cls + '.' + target.attr
+            else:
+                field = None
+            if field:
+                kind = typed_class(node.annotation)
+                container = self.container(node.annotation, annotation=True)
+                hint = ast.unparse(node.annotation)
+                self.add('field_types', node, field=module + ':' + field, type=kind, declared=True,
+                         **({'container': container} if container else {}),
+                         **({'optional': True} if 'None' in hint or 'Optional' in hint else {}))
             if isinstance(node.target, ast.Name) and (kind := typed_class(node.annotation)):
                 self.typed[node.target.id] = kind
             self.assignment(node, [node.target], node.value)

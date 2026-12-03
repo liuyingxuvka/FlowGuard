@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import re
 
+from pathlib import PurePosixPath
+
 from flowguard.map.common import document_text, git_files, is_test_file
 
 MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
@@ -413,7 +415,8 @@ def module_lines(graph, site):
             contracts.setdefault(argument, []).append((f'{name}:{line}', f'generate {kind} {argument}'))
     functions = graph.functions()
     mine = [node for node, item in functions.items() if item['file'] in files]       # a callback's calls count too
-    named = sum('<' not in functions[node]['qual'] for node in mine)
+    test_files = {file for file, in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
+    named = sum('<' not in functions[node]['qual'] and functions[node]['file'] not in test_files for node in mine)
     down, up = graph.resolved_calls()
     outward, inward = {}, {}
     for node in mine:
@@ -430,10 +433,20 @@ def module_lines(graph, site):
                              for path in sorted(files) for place, marked in contracts.get(path, [])))
     tests = sum(count for path, count in graph.con.execute("SELECT file,count(*) FROM node WHERE kind='test' GROUP BY file")
                 if path in files)
+    tests += sum('<' not in functions[node]['qual'] and functions[node]['file'] in test_files for node in mine)
     head = [f'module {site}: {len(files)} file{"s" * (len(files) != 1)}, {named} function{"s" * (named != 1)}'
             + (f', {tests} test function{"s" * (tests != 1)}' if tests else '')]
-    rest = [] if own or site == './' else [       # no marker names the root
-        f'described by no text: put <!-- flowguard: about {site} --> above the Markdown text that is its contract']
+    rest = []
+    if not own and site != './' and not files <= test_files:
+        rest.append(f'no registered contract (no about marker names {site})')
+        folder = PurePosixPath(site) if site.endswith('/') else PurePosixPath(site).parent
+        nearby = {parent: level for level, parent in enumerate((folder, *folder.parents))}
+        marked = {name for name, *_ in [*found, *generating]}
+        texts = sorted((name for name in git_files(graph.root) if name.endswith('.md') and name not in marked
+                        and PurePosixPath(name).parent in nearby),
+                       key=lambda name: (nearby[PurePosixPath(name).parent], name))
+        rest.extend(f'unmarked text nearby: {name}' for name in texts[:3])
+        rest.append(f'put <!-- flowguard: about {site} --> above the Markdown text that is its contract')
     rest += [f'calls {path} ({count} call{"s" * (count != 1)}{described(path)})' for path, count in sorted(outward.items())]
     rest += [f'called by {path} ({count} call{"s" * (count != 1)}{described(path)})' for path, count in sorted(inward.items())]
     return head, own, rest + unread

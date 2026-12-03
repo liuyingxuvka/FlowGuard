@@ -409,6 +409,53 @@ class MapHandle:
 
         return ReceiverTypes(records, canonical, is_class)
 
+    def _ecma_mutation_class(self, record, row, records_by_file):
+        """The class a mutation's imported receiver annotation names, using the same module spelling
+        as the call linker and the exports of the supplied records (including the task-start tree)."""
+        from .readers.ecma import COLLECTION_MUTATORS
+        from .readers.link import resolve_module
+        from .readers.registry import module_name
+
+        def from_binding(file, binding, member, seen):
+            target = resolve_module(self.root, records_by_file, binding['module'], file, binding['kind'])
+            return exported(target, member, seen) if target else None
+
+        def exported(file, member, seen):
+            if (file, member) in seen:
+                return None
+            seen = seen | {(file, member)}
+            target = records_by_file[file]
+            value = target.get('exports', {}).get(member)
+            if isinstance(value, dict):
+                return from_binding(file, dict(value, kind='reexport'), value['name'], seen)
+            if isinstance(value, str):
+                kinds = target.get('collection_fields', {})
+                if value in kinds:
+                    return file, value, kinds[value]
+                for import_ in target.get('dependencies', ()):
+                    if import_['kind'] == 'import' and import_.get('alias') == value:
+                        return from_binding(file, import_, import_['name'], seen)
+                return None
+            matches = [match for export in target.get('dependencies', ())
+                       if export['kind'] == 'reexport' and export.get('name') == '*'
+                       and (match := from_binding(file, export, member, seen)) is not None]
+            return matches[0] if matches and all(match == matches[0] for match in matches) else None
+
+        head, dot, member = row['declared_type'].partition('.')
+        for binding in record.get('dependencies', ()):
+            if binding['kind'] != 'import' or binding.get('alias') != head:
+                continue
+            name = binding.get('name')
+            if not name or dot != ('.' if name == '*' else ''):
+                continue
+            if (found := from_binding(row['file'], binding, member if dot else name, set())) is None:
+                continue
+            file, cls, kinds = found
+            method = row['method']
+            if method in ('item assign', 'item delete') or method in COLLECTION_MUTATORS.get(kinds.get(row['field']), ()):
+                return module_name(file), cls
+        return None
+
     def _python_write_receiver(self, row, types):
         owner, _, written = row['field'].partition(':')
         spelling, dot, field = written.rpartition('.')
@@ -444,7 +491,7 @@ class MapHandle:
         rows = []
         if facts is None:
             listed = self._kinds('language', 'writes')
-            if by_name or any(data.get('language', 'python') == 'python' for _, _, data in listed):
+            if by_name or any(data.get('language', 'python') in ('python', *ECMA) for _, _, data in listed):
                 listed = self.write_records()      # only these rows read assignments
             records = [data for _, _, data in listed]
             if 'receivers' not in self._derived:
@@ -453,6 +500,8 @@ class MapHandle:
         else:
             records = list(facts)
             receivers = self._receiver_types(records)
+        ecma_files = {record['file']: record for record in records
+                      if record.get('language') in ECMA and record.get('file')}
         for facts in records:
             kind = facts.get('language', 'python')
             if language is not None and kind != language:
@@ -462,7 +511,22 @@ class MapHandle:
             rows += [dict(row, language=kind) for row in bind_sql([w for w in writes if w.get('via') == 'sql'], models)]
             for row in facts.get('assignments', []):
                 row = self._folded(row, env_of) if kind == 'python' and fold else row
-                if kind in ECMA and row.get('form') == 'member' and by_name and row.get('field'):
+                if kind in ECMA and row.get('operation') == 'inplace':
+                    model = row.get('model')
+                    owner = row['node'].partition(':')[0]
+                    if row.get('declared_type'):
+                        resolved = self._ecma_mutation_class(facts, row, ecma_files)
+                        if resolved is None:
+                            continue
+                        owner, model = resolved
+                    if model or by_name:
+                        rows.append(dict(node=row['node'], function=row['function'], file=row['file'], line=row['line'],
+                                         column=row.get('column'), call_line=row['line'], how='attribute' if model else 'name',
+                                         method=row['method'], kind='inplace', model=model, field=row['field'], table=None,
+                                         db_column=None, nested=False, unclear=False, schema=None, receiver=row['receiver'],
+                                         reason='' if model else 'collection change matched by field name only', language=kind,
+                                         **({'owner': owner} if model else {})))
+                elif kind in ECMA and row.get('form') == 'member' and by_name and row.get('field'):
                     rows.append(dict(node=row['node'], function=row['node'].partition(':')[2] or '<module>', file=row['file'],
                                      line=row['line'], column=row.get('column'), call_line=row['line'], how='name',
                                      method='assign', kind='assign', model=None, field=row['field'], table=None, db_column=None,
@@ -474,10 +538,13 @@ class MapHandle:
                         continue
                     owner, cls, attr, unresolved = receiver
                     operation = row.get('operation', 'assign')
+                    method = row.get('method', 'delattr' if operation == 'delattr' else 'assign')
+                    if operation == 'inplace' and not unresolved and not receivers.mutates(owner + ':' + cls, attr, method):
+                        continue
                     rows.append(dict(node=row['node'], function=row['node'].partition(':')[2] or '<module>', file=row['file'],
                                      line=row['line'], column=None, call_line=row['line'],
                                      how='name' if unresolved else 'attribute',
-                                     method='delattr' if operation == 'delattr' else 'assign', kind=operation,
+                                     method=method, kind=operation,
                                      model=None if unresolved else cls, field=attr, table=None, db_column=None,
                                      nested=False, unclear=False, schema=None, receiver=cls,
                                      reason='attribute assignment matched by field name only' if unresolved else '',
@@ -498,8 +565,10 @@ class MapHandle:
         """(path, parse error, record) of every mapped file in path order, its record as `writes(facts=)` reads it: its
         `language`, its `writes` and, as `assignments`, the assignment rows `writes` reads (the `assignments.writes`
         part: none of a JS/TS file but its member assignments with a field)."""
-        return [(path, error, {('assignments' if kind == 'assignments.writes' else kind): value for kind, value in data.items()})
-                for path, error, data in self._kinds('language', 'writes', 'assignments.writes', 'field_types')]
+        return [(path, error, dict({('assignments' if kind == 'assignments.writes' else kind): value
+                                    for kind, value in data.items()}, file=path))
+                for path, error, data in self._kinds('language', 'writes', 'assignments.writes', 'field_types',
+                                                     'collection_fields', 'exports', 'dependencies')]
 
     def writes_to(self, rows, target):
         """The rows of `writes()` that write `target`, in their order: what `writes(target)` gives when `rows` is
@@ -1146,6 +1215,40 @@ class MapHandle:
                     rows.append(dict(row, model=bound, language=facts.get('language')))
         return Rows(rows)
 
+    def query_fields(self, target):
+        """Prisma reads of a field and reads of its model whose fields are unresolved."""
+        wanted, _, member = target.rpartition('.')
+        models = self._models()
+        if wanted not in models.by_name:
+            return Rows()
+        found = []
+        for row in self.queries():
+            model = row.get('model')
+            if not model:
+                continue
+            paths = {'': model}
+            loads = set(row['loads'])
+            for path in row['loads']:
+                parent, _, name = path.rpartition('.')
+                field, _ = models.field(paths.get(parent), name)
+                if models.is_relation(field):
+                    paths[path] = field['type']
+            for path, model in paths.items():
+                if model != wanted:
+                    continue
+                via = f' via {row["model"]}.{path}' if path else ''
+                reason = row.get('unresolved') or row.get('unresolved_fields', {}).get(path)
+                if row['method'] in ('count', 'aggregate', 'groupBy'):
+                    if reason:
+                        found.append(dict(row, target=wanted, reason=reason, via_path=via))
+                    continue
+                exact = '.'.join(part for part in (path, member) if part) in loads
+                if exact:
+                    found.append(dict(row, target=target, reason=None, via_path=via))
+                elif reason or path not in row.get('selected', ()):
+                    found.append(dict(row, target=wanted, reason=reason or '', via_path=via))
+        return Rows(found)
+
     def sql_reads(self, table=None):
         """The tables each function reads in the SQL of its string literals (a FROM or a JOIN), as rows {node, file,
         line, function, method, table}, the table in lower case as the SQL reader keeps it (`analysis.sql_names`);
@@ -1183,25 +1286,29 @@ class MapHandle:
         instead of the map's. Never execution evidence."""
         if facts is None:
             if 'field_reads' not in self._derived:
-                self._derived['field_reads'] = self._field_reads([data for _, _, data in self._kinds('field_reads', 'field_types')])
-            rows = self._derived['field_reads']
+                records = [data for _, _, data in self._kinds('field_reads', 'field_types')]
+                types = self._receiver_types(records)
+                self._derived['field_reads'] = self._field_reads(records, types), types
+            rows, types = self._derived['field_reads']
         else:
-            rows = self._field_reads(list(facts))
+            records = list(facts)
+            types = self._receiver_types(records)
+            rows = self._field_reads(records, types)
         if target is None:
             return Rows(rows)
         model, _, field = str(target).rpartition('.')
         return Rows(row for row in rows if row['model'] == model
-                    and (row['field'] == field or row['field'] == '*' and field not in row.get('except', ())))
+                    and (row['field'] == field or row['field'] == '*' and field not in row.get('except', ())
+                         and types.declares(row['owner'] + ':' + model, field)))
 
-    def _field_reads(self, records):
+    def _field_reads(self, records, types):
         """`field_reads` rows of these file records, each resolved to the class and field it reads."""
-        types = self._receiver_types(records)
         found = []
         for data in records:
             for row in data.get('field_reads', ()):
                 *through, field = row['path']
                 kind = types.resolve(row['type'], through)
-                if not kind:
+                if not kind or row.get('mutation') and types.mutates(kind, field, row['mutation']):
                     continue
                 module, _, cls = kind.partition(':')
                 found.append(dict(node=row['node'], function=row['node'].partition(':')[2] or '<module>', file=row['file'],
@@ -1946,6 +2053,25 @@ class MapHandle:
                 result.append(dict(node=target,line=row['line'],field=row['field'],text=homes.site_text(row['field'],row['op'],row['const']),sigs=sigs,value=row['value'],identity=row['identity']))
         return result
 
+    def definition_imports(self, identifiers):
+        """Files that import each definition, following a Python class's re-export to its owner."""
+        found = {ident: set() for ident in identifiers}
+        imports = store.parts(self.con, ('lines_all',))['lines_all']
+        for file, bindings in imports.items():
+            for binding in bindings:
+                if ':' not in binding:
+                    continue
+                target = self.defining_class(binding) or self.canonical(binding)
+                if target in found:
+                    found[target].add(file)
+        for file, _, data in self._kinds('dependencies'):
+            for item in data.get('dependencies', ()):
+                if item['kind'] not in ('import', 'reexport') or not item.get('resolved_name'):
+                    continue
+                if item['resolved_name'] in found:
+                    found[item['resolved_name']].add(file)
+        return found
+
     def import_aliases(self, words):
         """{map id: ['module:name (file)']}: the names an import binds that share a word with `words`."""
         wanted = tokens(words)
@@ -2110,7 +2236,7 @@ class MapHandle:
                 "constants": constants, "constant_readers": readers, "removed_readers": removed_readers,
                 "callers": sorted(level1), "callers2": sorted(level2), "guessed_callers": sorted(guessed - level1),
                 "data_files": data_files, "unknown": unknown, "dirty": sorted(dirty),
-                "tests": self._tests_for(files, dirty)}
+                "tests": sorted(self._tests_for(files, dirty))}
 
     def _removed_readers(self, ident: str) -> list[str]:
         con = self.con
@@ -2123,33 +2249,34 @@ class MapHandle:
             out |= {s for (s,) in con.execute("SELECT src FROM edge WHERE dst = ?", (miss,))}
         return sorted(out - {ident})
 
-    def _tests_for(self, files: list[str], dirty: set) -> list[str]:
-        """Test files whose static import closure reaches a changed file or a dirty node's module."""
+    def _tests_for(self, files: list[str], dirty: set) -> dict[str, int]:
+        """Test files whose static imports reach the starting files, with the shortest import distance."""
+        from collections import deque
         con = self.con
-        modules = {m for (m,) in con.execute(f"SELECT id FROM node WHERE kind IN ('module','alias') AND file IN "
-                                             f"({','.join('?' * len(files))})", files)} if files else set()
-        modules |= {d.partition(":")[0] for d in dirty}
-        seen, frontier = set(modules), set(modules)
+        modules = con.execute("SELECT id, file FROM node WHERE kind IN ('module','alias')").fetchall()
+        file_set = set(files)
+        dirty_modules = {item.partition(':')[0] for item in dirty}
+        distances = {name: 0 for name, file in modules if file in file_set or name in dirty_modules}
+        incoming = {}
+        for src, dst, kind in con.execute("SELECT src, dst, kind FROM edge WHERE kind LIKE 'imports%' OR kind = 'alias'"):
+            incoming.setdefault(dst, []).append((src, kind != 'alias'))
+        frontier = deque(distances)
         while frontier:
-            nxt = set()
-            for m in frontier:
-                for (src,) in con.execute("SELECT src FROM edge WHERE dst = ? AND kind LIKE 'imports%'", (m,)):
-                    if src not in seen:
-                        seen.add(src)
-                        nxt.add(src)
-                for (src,) in con.execute("SELECT src FROM edge WHERE dst = ? AND kind = 'alias'", (m,)):
-                    if src not in seen:
-                        seen.add(src)
-                        nxt.add(src)
-            frontier = nxt
-        tests = set()
-        for m in seen:
-            row = con.execute("SELECT f.path FROM node n JOIN file f ON f.path = n.file WHERE n.id = ? AND f.is_test = 1",
-                              (m,)).fetchone()
-            if row:
-                tests.add(row[0])
-        tests |= {f for f in files if con.execute("SELECT 1 FROM file WHERE path = ? AND is_test = 1", (f,)).fetchone()}
-        return sorted(tests)
+            module = frontier.popleft()
+            for src, counts in incoming.get(module, ()):
+                distance = distances[module] + counts
+                if distance < distances.get(src, float('inf')):
+                    distances[src] = distance
+                    if counts:
+                        frontier.append(src)
+                    else:
+                        frontier.appendleft(src)
+        tests = {file for file, in con.execute('SELECT path FROM file WHERE is_test = 1')}
+        found = dict.fromkeys(tests & file_set, 0)
+        for module, file in modules:
+            if file in tests and module in distances:
+                found[file] = min(found.get(file, distances[module]), distances[module])
+        return dict(sorted(found.items(), key=lambda item: (item[1], item[0])))
 
     def _git_changed(self, since: str) -> list[str]:
         """The paths the working tree changes against git `since` (Git's diff, untracked files too) that this map reads
