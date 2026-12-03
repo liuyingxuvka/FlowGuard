@@ -1,0 +1,280 @@
+"""A ledger tracks explicit entries and never learns new legacy keys from the task baseline."""
+from contextlib import closing
+from pathlib import Path
+import shutil
+
+from flowguard.intent import ledger
+from flowguard.intent.config import load_config
+from flowguard.structure import build
+from tests._pure_helpers import git, write
+from tests.intent_engine import _cli_fixture as cli
+
+
+AUTHORITY = 'A recorded handler explains the result delivered to its caller.'
+REASON = 'The caller receives the recorded outcome and stored content remains unchanged.'
+ORIGINAL = """\
+def drop(path):
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+def choose(path):
+    try:
+        path.unlink()
+    except (OSError, RuntimeError):
+        return "missing"
+
+def dispatch(command):
+    try:
+        return command()
+    except Exception:
+        return "rejected"
+"""
+
+
+def fixture(root, *, initialized=True):
+    write(root, 'policy.py', ORIGINAL)
+    write(root, 'AGENTS.md', AUTHORITY + '\n')
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'add', '.')
+    git(root, 'commit', '-qm', 'handler baseline')
+    cfg = load_config(root)
+    if initialized:
+        with closing(build(root, workers=1)) as graph:
+            ledger.init(cfg, graph)
+    return cfg
+
+
+def save_named(cfg, file, name, caught):
+    target = ledger.path(cfg)
+    key = f'{file}:{name}:{caught}'
+    entries, _, _, _ = ledger.parse(target.read_text())
+    others = [entry for entry in entries.values() if entry.key != key]
+    chunks = [*ledger._entry_lines(key, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))]
+    for entry in others:
+        chunks.extend(ledger._entry_lines(entry.key, entry.count, entry.reason,
+                                          ledger.LEGACY_RULE if entry.legacy else dict(zip(('file', 'text'), entry.rule))))
+    target.write_text('\n'.join(chunks) + '\n')
+
+
+def commit(root, message):
+    git(root, 'add', '.')
+    git(root, 'commit', '-qm', message)
+    return git(root, 'rev-parse', 'HEAD').decode().strip()
+
+
+def evaluate(cfg, baseline=None):
+    with closing(build(cfg.root, workers=1)) as graph:
+        return ledger.evaluate(cfg, graph, baseline=baseline)
+
+
+def test_move_and_caught_type_change_require_the_new_key_and_preserve_the_written_reason(tmp_path):
+    cfg = fixture(tmp_path)
+    save_named(cfg, 'policy.py', 'drop', 'OSError')
+    save_named(cfg, 'policy.py', 'choose', '(OSError, RuntimeError)')
+    start = commit(tmp_path, 'register the named catches')
+    write(tmp_path, 'policy.py', ORIGINAL.replace('def drop(', 'def cleanup(')
+          .replace('(OSError, RuntimeError)', '(OSError, ValueError, RuntimeError)'))
+    result = evaluate(cfg, start)
+    assert len(result.red) == 2, result.red
+    moved, caught = result.red
+    for finding in (moved, caught):
+        assert REASON in '\n'.join(finding.fix)
+        assert AUTHORITY in '\n'.join(finding.fix)
+    assert 'same caught type, count and handler body' in moved.text
+    assert 'policy.py:drop:OSError' in moved.text and 'policy.py:cleanup:OSError' in moved.text
+    assert 'caught types of policy.py:choose changed from (OSError, RuntimeError) to (OSError, ValueError, RuntimeError)' in caught.text
+    write(tmp_path, 'policy.py', ORIGINAL.replace('def drop(', 'def cleanup(').replace('        pass', '        return None'))
+    distinct = evaluate(cfg, start)
+    assert len(distinct.red) == 2 and not any('moved:' in item.text for item in distinct.red), distinct.red
+
+
+def test_legacy_rename_is_one_red_and_committing_cannot_authorize_the_new_key(tmp_path, capsys):
+    cfg = fixture(tmp_path)
+    original = commit(tmp_path, 'first ledger')
+    write(tmp_path, 'policy.py', ORIGINAL.replace('def dispatch(', 'def run_command('))
+    moved = evaluate(cfg, original)
+    assert len(moved.red) == 1, moved.red
+    assert 'legacy entry "policy.py:dispatch:Exception" matches policy.py:run_command:Exception' in moved.red[0].text
+    assert 'R106' in moved.red[0].text
+    assert cli.main(['check', '--static', '--base', original], cwd=tmp_path) == 1
+    line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith('red: ledger:')]
+    assert 'policy.py:dispatch:Exception' in line and 'policy.py:run_command:Exception' in line and 'R106' in line
+    path = ledger.path(cfg)
+    path.write_text(path.read_text().replace('policy.py:dispatch:', 'policy.py:run_command:'))
+    refused = evaluate(cfg, original)
+    assert len(refused.red) == 1
+    assert f'the first commit of .flowguard/ledger.toml ({original[:12]}) records 0' in refused.red[0].text
+    changed = commit(tmp_path, 'rename a key without authorization')
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    before = evaluate(cfg, changed)
+    assert not before.red and len(before.before) == 1
+    assert before.before[0].text == refused.red[0].text
+    assert cli.main(['check', '--static', '--all'], cwd=tmp_path) == 0
+    expected = 'before: ledger was already inconsistent at task start: Only ledger init may record legacy entries:'
+    assert expected in capsys.readouterr().out
+
+
+def test_legacy_init_record_is_only_a_precommit_reference(tmp_path):
+    cfg = fixture(tmp_path)
+    assert not evaluate(cfg).red
+    path = ledger.path(cfg)
+    path.write_text(path.read_text().replace('policy.py:dispatch:', 'policy.py:run_command:'))
+    write(tmp_path, 'policy.py', ORIGINAL.replace('def dispatch(', 'def run_command('))
+    result = evaluate(cfg)
+    assert 'ledger-init.json records 0' in result.red[0].text
+    shutil.rmtree(cfg.cache)
+    result = evaluate(cfg)
+    assert not result.red
+    assert any('.flowguard/ledger.toml has no commit and .flowguard/cache/ledger-init.json is missing' in item
+               for item in result.grey)
+
+
+def test_changed_registered_handler_body_is_only_impact(tmp_path):
+    cfg = fixture(tmp_path)
+    save_named(cfg, 'policy.py', 'drop', 'OSError')
+    start = commit(tmp_path, 'sign the registered entry')
+    write(tmp_path, 'policy.py', ORIGINAL.replace('except OSError:', 'except OSError as error:'))
+    assert not evaluate(cfg, start).impacts
+    write(tmp_path, 'policy.py', ORIGINAL.replace('        pass', '        return None'))
+    changed = evaluate(cfg, start)
+    assert not changed.red and len(changed.impacts) == 1
+    assert 'policy.py:drop:OSError handler body changed since task start; its reason was written for the earlier body' in changed.impacts[0].text
+
+
+def test_definitely_raising_same_file_helpers_are_not_fallbacks(tmp_path):
+    cfg = fixture(tmp_path, initialized=False)
+    write(tmp_path, 'policy.py', """\
+def fail(message):
+    raise ValueError(message)
+
+def handle(work):
+    try:
+        work()
+    except OSError:
+        fail("bad state")
+
+def handle_shadowed(work, fail):
+    try:
+        work()
+    except OSError:
+        fail("bad state")
+""")
+    write(tmp_path, 'handlers.ts', """\
+function failWithError(id: string): never { throw new Error(id); }
+function canReturn(id: string): never { if (id) throw new Error(id); return null as never; }
+export function first(id: string, work: () => void) {
+  try { work(); } catch (error) { failWithError(id); }
+}
+export function second(id: string, work: () => void) {
+  try { work(); } catch (error) { return failWithError(id); }
+}
+export async function third(id: string, work: () => void) {
+  try { work(); } catch (error) { return await failWithError(id); }
+}
+export function fourth(id: string, work: () => void) {
+  try { work(); } catch (error) { return canReturn(id); }
+}
+export function fifth(work: () => void) {
+  try { work(); } catch (error) { return null; }
+}
+export function shadowed(work: () => void, failWithError: (id: string) => unknown) {
+  try { work(); } catch (error) { return failWithError("test"); }
+}
+export function Panel() {
+  const update = useCallback(async () => { try { updateRecord(); } catch(error) { return null; } }, []);
+  return update;
+}
+""")
+    with closing(build(tmp_path, workers=1)) as graph:
+        found, unread = ledger.fallbacks(cfg, graph)
+    assert not unread
+    assert set(found) == {'handlers.ts:fourth:any', 'handlers.ts:fifth:any', 'handlers.ts:Panel:any',
+                          'handlers.ts:shadowed:any', 'policy.py:handle_shadowed:OSError'}
+    assert found['handlers.ts:Panel:any'][0].callback == ('update', 'useCallback')
+    keys = ['policy.py:handle:OSError', *[f'handlers.ts:{name}:any' for name in ('first', 'second', 'third')]]
+    entries = [key for key in found] + keys
+    write(tmp_path, ledger.LEDGER, '\n'.join(line for key in entries
+          for line in ledger._entry_lines(key, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))))
+    result = evaluate(cfg)
+    assert len(result.red) == len(keys)
+    assert all('always raises through' in finding.text for finding in result.red)
+    write(tmp_path, ledger.LEDGER, '\n'.join(line for key in found
+          for line in ledger._entry_lines(key, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))))
+    assert not evaluate(cfg).red
+
+
+def test_callback_diagnostics_keep_the_enclosing_function_key(tmp_path):
+    cfg = fixture(tmp_path, initialized=False)
+    write(tmp_path, 'panel.ts', """\
+export function Panel() {
+  const update = useCallback(async () => { try { updateRecord(); } catch (error) { return null; } }, []);
+  return update;
+}
+""")
+    right, wrong = 'panel.ts:Panel:any', 'panel.ts:update:any'
+    where = 'in the callback useCallback receives for const update; handlers in a callback count for the enclosing named function Panel'
+    write(tmp_path, ledger.LEDGER, ledger.HEADER)
+    result = evaluate(cfg)
+    new = next(finding for finding in result.red if 'panel.ts' in finding.text)
+    assert 'New unregistered fallback:' in new.text and where in new.text
+    write(tmp_path, ledger.LEDGER, '\n'.join(ledger._entry_lines(wrong, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))))
+    result = evaluate(cfg)
+    disappeared, = [finding for finding in result.red if finding.text.startswith('Code disappeared:')]
+    assert where in disappeared.text and wrong in disappeared.text
+    write(tmp_path, ledger.LEDGER, '\n'.join(ledger._entry_lines(right, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))))
+    result = evaluate(cfg)
+    assert all('panel.ts' not in finding.text for finding in result.red)
+
+
+def test_shallow_history_cannot_turn_boundary_keys_into_legacy(tmp_path):
+    source, shallow = tmp_path / 'history', tmp_path / 'shallow'
+    fixture(source)
+    commit(source, 'first ledger')
+    write(source, 'notes.txt', 'Later commit\n')
+    commit(source, 'advance branch')
+    git(tmp_path, 'clone', '--quiet', '--depth=1', source.as_uri(), str(shallow))
+    result = evaluate(load_config(shallow))
+    assert not result.red
+    assert any('the history is shallow; the first commit of .flowguard/ledger.toml is not known here (fetch-depth 0)' in item
+               for item in result.grey)
+
+
+def test_separate_first_additions_vouch_for_the_larger_count(tmp_path):
+    cfg = fixture(tmp_path, initialized=False)
+    initial = git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+    with closing(build(tmp_path, workers=1)) as graph:
+        ledger.init(cfg, graph)
+    left = commit(tmp_path, 'initialize on main')
+    git(tmp_path, 'switch', '-qc', 'second', initial)
+    write(tmp_path, 'extra.py', 'def notify(work):\n    try: work()\n    except OSError: pass\n')
+    with closing(build(tmp_path, workers=1)) as graph:
+        ledger.init(cfg, graph)
+    right = commit(tmp_path, 'initialize independently')
+    git(tmp_path, 'merge', '-q', '--no-ff', '-s', 'ours', 'main', '-m', 'combine independent histories')
+    result = evaluate(cfg)
+    assert not result.red and not result.grey
+    note, = result.notes
+    assert 'was first added twice' in note and left[:12] in note and right[:12] in note
+    assert 'legacy entries are compared with both' in note
+
+
+def test_reinitializing_a_deleted_ledger_cannot_expand_first_committed_legacy(tmp_path):
+    cfg = fixture(tmp_path)
+    original = commit(tmp_path, 'first ledger')
+    ledger.path(cfg).unlink()
+    commit(tmp_path, 'drop ledger')
+    write(tmp_path, 'policy.py', ORIGINAL + """
+def another(operation):
+    try:
+        operation()
+    except Exception:
+        return None
+""")
+    with closing(build(tmp_path, workers=1)) as graph:
+        ledger.init(cfg, graph)
+    result = evaluate(cfg)
+    red, = result.red
+    assert 'policy.py:another:Exception' in red.text
+    assert f'the first commit of .flowguard/ledger.toml ({original[:12]}) records 0' in red.text

@@ -155,7 +155,7 @@ def test_code_removed_while_its_entry_stays_is_red(shop):
     assert evaluate(shop, head(shop)).red == []
     write(shop, 'src/shop/stock.py', LEGACY_CODE)
     assert texts(evaluate(shop, head(shop))) == [
-        'Code disappeared: ledger entry "src/shop/stock.py:lookup:KeyError" records 1 handlers, but none remain in the code']
+        'Code disappeared: ledger entry "src/shop/stock.py:lookup:KeyError" records 1 handler, but none remain in the code']
 
 
 def test_a_rule_sentence_missing_from_its_file_is_red(shop):
@@ -189,7 +189,7 @@ def test_counts_must_be_equal_in_both_directions(shop):
     result = evaluate(shop, head(shop))
     assert texts(result)[0] == 'More fallbacks: src/shop/stock.py:12,18 except KeyError now has 2 handlers; the ledger records 1'
     assert 'count = 2' in result.red[0].fix and ledger._quote(REASON) in ' '.join(result.red[0].fix)
-    assert texts(result)[1] == 'Code disappeared: ledger entry "src/shop/stock.py:lookup_again:KeyError" records 1 handlers, but none remain in the code'
+    assert texts(result)[1] == 'Code disappeared: ledger entry "src/shop/stock.py:lookup_again:KeyError" records 1 handler, but none remain in the code'
     write(shop, ledger.LEDGER, (shop / ledger.LEDGER).read_text(encoding='utf-8').replace(
         'count = 1\nreason = ' + ledger._quote(REASON), 'count = 3\nreason = ' + ledger._quote(REASON), 1))
     assert 'Fewer fallbacks: "src/shop/stock.py:lookup:KeyError" records 3 handlers, but only 2 remain (src/shop/stock.py:12,18)' in texts(evaluate(shop, head(shop)))
@@ -241,7 +241,7 @@ def test_a_section_5_0_removed_is_one_red_input_line_naming_its_replacement_and_
     assert capsys.readouterr().err == ''
     checked = cli(shop, 'ledger', 'check')
     assert checked.returncode == 1 and checked.stdout.splitlines() == [
-        'FlowGuard fallback ledger: 1 entries (1 legacy), 1 code handlers; 1 red, 0 unverified', 'red: .flowguard/' + line], checked.stdout
+        'FlowGuard fallback ledger: 1 entry (1 legacy), 1 code handler; 1 red, 0 unverified', 'red: .flowguard/' + line], checked.stdout
     static = cli(shop, 'check', '--static')
     assert static.returncode == 1 and 'red: ' + line in static.stdout.splitlines(), static.stdout + static.stderr
     assert 'deprecated: ' not in static.stdout + static.stderr
@@ -269,7 +269,7 @@ def test_the_sentinel_counts_the_ledger_reds_it_lists_and_leaves_a_removed_secti
     lines = output.splitlines()
     start = next(index for index, said in enumerate(lines) if said.startswith('FlowGuard fallback ledger: '))
     listed = [said for said in lines[start + 1:start + 3] if said.startswith('red: ')]
-    assert lines[start] == ('FlowGuard fallback ledger: 1 entries (1 legacy), 2 code handlers; 1 red, 0 unverified -> run '
+    assert lines[start] == ('FlowGuard fallback ledger: 1 entry (1 legacy), 2 code handlers; 1 red, 0 unverified -> run '
                             'python -m flowguard ledger check for all differences and entries to copy'), output
     assert len(listed) == 1 and listed[0].startswith('red: New unregistered fallback: '), output
     assert 'red: ' + line in failed.stdout.splitlines(), output       # the section's own line, in the block
@@ -408,7 +408,7 @@ def test_ledger_init_also_covers_refused_forms_and_round_trips_its_toml(tmp_path
 
 
 def test_a_legacy_entry_can_shrink_but_never_grow(shop):
-    (shop / '.flowguard/cache' / ledger.INIT_RECORD).unlink()  # Only the baseline commit vouches now.
+    (shop / '.flowguard/cache' / ledger.INIT_RECORD).unlink()  # Only the first ledger commit vouches for legacy entries.
     baseline = head(shop)
     assert evaluate(shop, baseline).red == []
     original = (shop / ledger.LEDGER).read_text(encoding='utf-8')
@@ -418,7 +418,7 @@ def test_a_legacy_entry_can_shrink_but_never_grow(shop):
     assert texts(evaluate(shop, baseline))[0].startswith('Form cannot be registered: src/shop/stock.py:5,9 except Exception')
     write(shop, ledger.LEDGER, original.replace('count = 1', 'count = 2'))
     assert texts(evaluate(shop, baseline))[0].startswith(
-        'Only ledger init may record legacy entries: "src/shop/stock.py:old_reader:Exception" claims 2 legacy handlers, but ledger init and the baseline record only 1')
+        'Only ledger init may record legacy entries: "src/shop/stock.py:old_reader:Exception" claims 2 legacy handlers; the first commit of .flowguard/ledger.toml (' + baseline[:12] + ') records 1')
     # A new function cannot borrow the legacy marker either.
     write(shop, 'src/shop/stock.py', LEGACY_CODE + SWALLOW)
     write(shop, ledger.LEDGER, original + entry('src/shop/stock.py:swallow:Exception', reason=ledger.LEGACY_REASON,
@@ -428,7 +428,7 @@ def test_a_legacy_entry_can_shrink_but_never_grow(shop):
     write(shop, 'src/shop/stock.py', 'def old_reader(values, key):\n    return values.get(key)\n')
     write(shop, ledger.LEDGER, original)
     assert texts(evaluate(shop, baseline)) == [
-        'Code disappeared: ledger entry "src/shop/stock.py:old_reader:Exception" records 1 handlers, but none remain in the code']
+        'Code disappeared: ledger entry "src/shop/stock.py:old_reader:Exception" records 1 handler, but none remain in the code']
     write(shop, ledger.LEDGER, ledger.HEADER)
     assert evaluate(shop, baseline).red == []
 
@@ -479,7 +479,7 @@ def test_without_a_baseline_or_init_record_legacy_entries_stay_unverified(tmp_pa
     init(tmp_path)
     (tmp_path / '.flowguard/cache' / ledger.INIT_RECORD).unlink()
     result = evaluate(tmp_path)
-    assert result.red == [] and result.grey == ['1 legacy entries are unverified: the baseline contains neither a ledger nor a ledger init record']
+    assert result.red == [] and result.grey == ['1 legacy entry is unverified: .flowguard/ledger.toml has no commit and .flowguard/cache/ledger-init.json is missing']
 
 
 def test_deleting_the_ledger_is_red_while_the_baseline_commit_still_has_it(shop):
@@ -493,13 +493,14 @@ def test_deleting_the_ledger_is_red_while_the_baseline_commit_still_has_it(shop)
     assert evaluate(shop, head(shop)).red == []           # Once the deletion is the baseline, nothing is checked.
 
 
-def test_a_baseline_commit_missing_from_the_clone_leaves_legacy_unverified_not_crashed(shop):
+def test_missing_task_baseline_does_not_invalidate_the_first_committed_ledger(shop):
     missing = 'f' * 40
-    assert evaluate(shop, missing).red == []              # The init record still vouches for the legacy entry.
+    assert evaluate(shop, missing).red == []              # The first committed ledger vouches for the legacy entry.
     (shop / '.flowguard/cache' / ledger.INIT_RECORD).unlink()
     result = evaluate(shop, missing)
-    assert result.red == [] and len(result.grey) == 1
-    assert result.grey[0].startswith('1 legacy entries are unverified: the baseline contains neither a ledger nor a ledger init record; Cannot read baseline commit ffffffffffff: ')
+    assert result.red == [] and result.grey == []
+    note, = result.notes
+    assert note.startswith('Cannot read baseline commit ffffffffffff: ')
 
 
 OWN_LIST = '''
@@ -577,7 +578,7 @@ def test_other_languages_supply_rows_through_the_same_fields(tmp_path):
     found, unread = ledger.fallbacks(load_config(tmp_path), Rows())
     assert found == {'src/employee.service.ts:syncEmployee:any': [ledger.Fallback(
         'src/employee.service.ts:syncEmployee:any', 'src/employee.service.ts', 'syncEmployee', 'any', 2180, 'catch',
-        'typescript', '', 'log')]} and unread == {}
+        'typescript', '', 'log', node='typescript/src/employee.service.ts:<anonymous@2178>')]} and unread == {}
 
 
 def test_a_typescript_catch_that_ends_quietly_is_red_and_one_that_hands_the_error_on_is_not(tmp_path):
@@ -667,7 +668,7 @@ def test_ledger_check_and_check_list_the_differences_without_running_tests(shop)
     assert absent.returncode == 0 and 'no .flowguard/ledger.toml' in absent.stdout
     clean = cli(shop, 'ledger', 'check')
     assert clean.returncode == 0, clean.stdout + clean.stderr
-    assert clean.stdout.splitlines() == ['FlowGuard fallback ledger: 1 entries (1 legacy), 1 code handlers; 0 red, 0 unverified']
+    assert clean.stdout.splitlines() == ['FlowGuard fallback ledger: 1 entry (1 legacy), 1 code handler; 0 red, 0 unverified']
     append(shop, SWALLOW)
     red = cli(shop, 'ledger', 'check')
     assert red.returncode == 1 and 'red: Form cannot be registered: src/shop/stock.py:' in red.stdout, red.stdout + red.stderr
@@ -801,9 +802,9 @@ def test_check_all_lists_unreviewed_legacy_fallbacks_of_production_code_by_how_t
     path.write_text(text.replace(legacy, entry('src/shop/stock.py:quiet:ValueError').strip()), encoding='utf-8')
     expected = [
         '6 legacy production handlers do not propagate errors (.flowguard/ledger.toml, rule = "旧账", unreviewed; grouped by handler body):',
-        '   returns or substitutes another value: 3 handlers:src/shop/stock.py:4 old_reader, web/roles.ts:2 allowedRoles, web/roles.ts:17 scopes',
-        '   only logs: 1 handlers:web/roles.ts:8 notify',
-        '   empty body: 2 handlers:src/shop/stock.py:18 nothing, web/roles.ts:5 syncAll',
+        '   returns or substitutes another value: 3 handlers: src/shop/stock.py:4 old_reader, web/roles.ts:2 allowedRoles, web/roles.ts:17 scopes',
+        '   only logs: 1 handler: web/roles.ts:8 notify',
+        '   empty body: 2 handlers: src/shop/stock.py:18 nothing, web/roles.ts:5 syncAll',
         '   Next: review each handler. If callers need the error, let it raise or propagate; otherwise make reason explain what it does, why it may remain, and point rule to a written rule']
     with closing(build(root, workers=1)) as graph:
         assert ledger.open_legacy(cfg, graph) == expected
@@ -815,7 +816,7 @@ def test_check_all_lists_unreviewed_legacy_fallbacks_of_production_code_by_how_t
     assert [(line.kind, line.text, line.step) for line in _legacy_lines(expected)] == [
         ('before', f'ledger legacy: {text}', 'leave it unless your task is about it') for text in (
             'returns or substitutes another value: 3 handlers: src/shop/stock.py:4 old_reader, web/roles.ts:2 allowedRoles, web/roles.ts:17 scopes',
-            'only logs: 1 handlers: web/roles.ts:8 notify', 'empty body: 2 handlers: src/shop/stock.py:18 nothing, web/roles.ts:5 syncAll')]
+            'only logs: 1 handler: web/roles.ts:8 notify', 'empty body: 2 handlers: src/shop/stock.py:18 nothing, web/roles.ts:5 syncAll')]
 
 
 def test_a_catch_that_only_leaves_is_empty_and_one_that_logs_and_leaves_only_logs(tmp_path):
@@ -947,7 +948,7 @@ export async function list(req: any, res: any) { try { res.json(await all()); } 
         ledger.init(cfg, graph)
     with closing(build(root, workers=1)) as graph:
         listed = ledger.open_legacy(cfg, graph)
-    assert listed[1] == ('   returns or substitutes another value: 10 handlers:web/data.ts:15 GET, web/data.ts:7 fetchConfig, web/data.ts:12 hold, web/data.ts:14 hono, web/data.ts:10 kind, web/data.ts:16 koa, web/data.ts:3 loadRows, web/data.ts:11 page, web/data.ts:13 stale, web/data.ts:9 user'), listed
+    assert listed[1] == ('   returns or substitutes another value: 10 handlers: web/data.ts:15 GET, web/data.ts:7 fetchConfig, web/data.ts:12 hold, web/data.ts:14 hono, web/data.ts:10 kind, web/data.ts:16 koa, web/data.ts:3 loadRows, web/data.ts:11 page, web/data.ts:13 stale, web/data.ts:9 user'), listed
 
 
 def test_a_comment_before_the_returned_or_thrown_value_or_the_handed_error_is_not_that_value(tmp_path):

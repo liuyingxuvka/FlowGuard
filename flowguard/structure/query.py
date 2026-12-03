@@ -44,7 +44,7 @@ def numeric_atoms(node):
     return sorted(result)
 
 
-def handler_outcome(statements, in_loop=False):
+def handler_outcome(statements, in_loop=False, *, raises_call=None):
     """Whether a handler can finish normally or leave without raising.
 
     This shared syntax check replaces each repository's copy. It is conservative
@@ -54,8 +54,9 @@ def handler_outcome(statements, in_loop=False):
     for node in statements:
         if not falls:
             break
-        branch = lambda body, loop=in_loop: handler_outcome(body, loop)
-        if isinstance(node, ast.Raise):
+        branch = lambda body, loop=in_loop: handler_outcome(body, loop, raises_call=raises_call)
+        if isinstance(node, ast.Raise) or (raises_call is not None and isinstance(node, (ast.Expr, ast.Return))
+                                          and raises_call(node.value)):
             falls = False
         elif isinstance(node, ast.Return):
             falls, leaves = False, True
@@ -65,7 +66,7 @@ def handler_outcome(statements, in_loop=False):
             first, second = branch(node.body), branch(node.orelse)
             falls, leaves = first[0] or second[0], leaves or first[1] or second[1]
         elif isinstance(node, (ast.With, ast.AsyncWith)):
-            falls, extra = branch(node.body)
+            falls, extra = handler_outcome(node.body, in_loop)     # the context can suppress a called helper's error
             leaves |= extra
         elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
             leaves |= branch(node.body, True)[1] or branch(node.orelse)[1]

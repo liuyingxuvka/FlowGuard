@@ -52,6 +52,19 @@ def own_nodes(stmts: list) -> list:
     return out
 
 
+def _raiser_shadows(body):
+    """Bindings that can hide or replace a module helper; include pattern names and exception aliases."""
+    out = module_bindings(ast.Module(body=body, type_ignores=[]), 'global :=')
+    for node in own_nodes(body):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            out.add(node.id)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            out.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            out.add(node.rest)
+    return out
+
+
 def fingerprint(node, name: str) -> str:
     """AST hash without the node's own name, its docstring and positions (a recursive call to its
     own name reads as `<self>`, so a rename keeps the fingerprint)."""
@@ -598,6 +611,13 @@ def syntax_records(tree, module, rel):
     aliases = {}
     classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
     functions = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    definite = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and not node.decorator_list and handler_outcome(node.body) == (False, False)
+                and not any(isinstance(item, (ast.With, ast.AsyncWith, ast.Yield, ast.YieldFrom))
+                            for item in own_nodes(node.body))]
+    conflicting = _raiser_shadows([node for node in tree.body if node not in definite]) if definite else set()
+    helpers = {node.name: isinstance(node, ast.AsyncFunctionDef) for node in definite
+               if node.name not in conflicting and sum(other.name == node.name for other in definite) == 1}
     # The imports that type an annotation: the module's own, and those of a top-level `if TYPE_CHECKING:` block, which
     # bind a name only for the annotations (PEMELPM-317: `project: "LaterProject"` typed no write and no read), in
     # their order, a later import of a name replacing an earlier one.
@@ -653,6 +673,7 @@ def syntax_records(tree, module, rel):
         # for a name bound to anything else, which hides an outer scope's typed name. A class body binds none of them.
         reading = {}
         called = set()            # the ids of the attribute nodes a call calls (`self.save()`): a call, not a read
+        raiser_shadows = frozenset()
 
         def source_reference(self, expression):
             """The module or class an import or a local name binds to, where the source spells one."""
@@ -834,7 +855,7 @@ def syntax_records(tree, module, rel):
                 expressions.append(node.returns)
             for expression in expressions:
                 self.visit(expression)
-            old = self.qual, self.typed, self.bindings, self.reading
+            old = self.qual, self.typed, self.bindings, self.reading, self.raiser_shadows
             method = self.in_class_body()
             self.qual = old[0] + ('.' if old[0] else '') + node.name
             if kind := typed_class(node.returns):
@@ -845,6 +866,8 @@ def syntax_records(tree, module, rel):
             # The enclosing function's or module's reading names, those the parameters hide aside (a class body binds
             # none), and each parameter its annotation types.
             hidden = {arg.arg for arg in arguments}
+            if helpers:
+                self.raiser_shadows = self.raiser_shadows | hidden | _raiser_shadows(node.body)
             self.reading = {**self.reading, **dict.fromkeys(hidden)}
             self.reading.update((name, (kind, ())) for name, kind in self.typed.items())
             if method and arguments and arguments[0].arg in ('self', 'cls'):
@@ -854,7 +877,7 @@ def syntax_records(tree, module, rel):
                          raises=False,reraise=False,non_raising=True,body=ast.unparse(node))
             for child in node.body:
                 self.visit(child)
-            self.qual, self.typed, self.bindings, self.reading = old
+            self.qual, self.typed, self.bindings, self.reading, self.raiser_shadows = old
 
         visit_AsyncFunctionDef = visit_FunctionDef
 
@@ -871,10 +894,26 @@ def syntax_records(tree, module, rel):
         def visit_ExceptHandler(self, node):
             body = own_nodes(node.body)
             raises = any(isinstance(n, ast.Raise) for n in body)
+            through = set()
+
+            def raises_call(value):
+                awaited = isinstance(value, ast.Await)
+                call = value.value if awaited else value
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
+                    name = call.func.id
+                    if name in helpers and name not in self.raiser_shadows and name != node.name \
+                            and (awaited or not helpers[name]):
+                        through.add(name)
+                        return True
+                return False
+
+            proof = raises_call if helpers and not self.in_class_body() else None
+            non_raising = handler_outcome(node.body, raises_call=proof) != (False, False)
             self.add("handlers", node, kind='except', type=ast.unparse(node.type) if node.type else "", name=node.name,
                      end_line=node.end_lineno, raises=raises,
                      reraise=any(isinstance(n, ast.Raise) and n.exc is None for n in body),
-                     non_raising=handler_outcome(node.body) != (False, False), ends=_ending(node.body, body, raises),
+                     non_raising=non_raising, ends=_ending(node.body, body, raises or bool(through)),
+                     **({'raises_through': sorted(through)} if through and not non_raising else {}),
                      body="\n".join(ast.unparse(n) for n in node.body))
             self.generic_visit(node)
 

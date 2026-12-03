@@ -491,6 +491,11 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 
+["flowguard/intent/ledger.py:_legacy_reference:Unverifiable"]
+count = 1
+reason = "A shallow boundary cannot attest the first ledger, so the caller sees an unverified legacy reference and no current key is accepted as evidence."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/ledger.py:parse:tomllib.TOMLDecodeError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"

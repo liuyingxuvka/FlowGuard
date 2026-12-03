@@ -77,7 +77,8 @@ BROAD = {'Exception', 'BaseException', 'builtins.Exception', 'builtins.BaseExcep
 OWNER_ALLOWED = {'flowguard/intent/plugin.py:finish_verified:Exception': 'R106'}
 CJK = re.compile(r'[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]')
 HEADER = f"""# FlowGuard fallback ledger: each entry records a function's handler that can end without raising; keys are "file:function:caught type".
-# count is this function's number of handlers of this kind; reason states what they do and why they may remain (at least {MIN_WORDS} words);
+# count is this function's number of handlers of this kind; reason states when they run, what the caller receives,
+# what happens to stored data, and why they may remain (at least {MIN_WORDS} words);
 # rule points to a written rule: {{ file = "file", text = "an exact sentence that must occur in that file" }}; every test session checks that the sentence remains.
 # New handlers, changed counts, missing code or a missing rule sentence fail pytest. Entries with rule = "{LEGACY_RULE}" are recorded by ledger init and can only decrease;
 # after a review such an entry may add {REVIEWED} = "why it may stay" (at least {MIN_WORDS} words) and is then counted as reviewed.
@@ -101,6 +102,9 @@ class Fallback:
     language: str
     refused: str        # why this form can never be listed; empty when it may be listed with a reason
     ends: str           # how its body ends (readers.common.ENDINGS)
+    body: str = ''
+    node: str = ''
+    callback: tuple[str, str] = ()
 
 
 # How the other forms end: `contextlib.suppress`, a warning filter and an `__exit__` that returns true drop the
@@ -115,6 +119,8 @@ OPEN_ENDS = {'substitute': 'returns or substitutes another value', 'log': 'only 
 class Finding:
     text: str
     fix: tuple[str, ...] = ()
+    file: str = ''
+    step: str = ''
 
 
 @dataclass
@@ -123,9 +129,13 @@ class Result:
     entries: int = 0
     legacy: int = 0
     reviewed: int = 0   # the legacy entries whose `reviewed` says why their handler may stay
+    legacy_tests: int = 0
     fallbacks: int = 0
     red: list[Finding] = field(default_factory=list)
+    before: list[Finding] = field(default_factory=list)
+    impacts: list[Finding] = field(default_factory=list)
     grey: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
     sections: list[str] = field(default_factory=list)   # the REMOVED_SECTIONS the ledger still has, each one red line
 
 
@@ -184,26 +194,43 @@ FIXES = {'except': 'catch specific error types, or re-raise on every path',
          'exit_method': 'make __exit__ return None or False'}
 
 
-def fallbacks(cfg, graph):
-    """({key: [Fallback, ...]}, {file: why it was not checked}) for the ledger's scope."""
+def _handler_key(row):
+    language = language_for(row['file'])
+    caught = row['type'] or ('BARE' if language == 'python' else row['kind'])
+    function = row['function'] if language in ECMA else row['node'].partition(':')[2] or '<module>'
+    return f"{row['file']}:{function}:{caught}", function, caught, language
+
+
+def _fallback_rows(rows):
+    found = {}
+    for row in sorted(rows, key=lambda row: (row['file'], row['line'])):
+        key, function, caught, language = _handler_key(row)
+        refused = _python_refusal(row['kind'], caught) if language == 'python' else ''
+        ends = row['ends'] if row['kind'] in ('except', 'catch') else FORM_ENDS[row['kind']]
+        found.setdefault(key, []).append(Fallback(key, row['file'], function, caught, row['line'], row['kind'],
+                                                   language, refused, ends, row.get('body_key', row.get('body', '')),
+                                                   row['node'], tuple(row.get('callback', ()))))
+    return found
+
+
+def _handler_facts(cfg, graph):
     covered = _scope(cfg)
     graph.reset_query_coverage()
-    rows = [row for row in graph.handlers() if covered(row['file']) and row['non_raising']]
+    handlers = [row for row in graph.handlers() if covered(row['file'])]
+    rows = [row for row in handlers if row['non_raising']]
+    raisers = {key: (tuple(row['raises_through']), tuple(row.get('callback', ())))
+               for row in handlers if row.get('raises_through')
+               for key in (_handler_key(row)[0],)}
     rows += [dict(row, kind='warning_filter', type=row['resolved']) for row in graph.python_calls()
              if row['resolved'] in WARNING_FILTERS and language_for(row['file']) == 'python' and covered(row['file'])]
     unread = {file: issue['reason'] for issue in graph.query_coverage()['issues']
               for file in issue['files'] if covered(file)}
-    found = {}
-    for row in sorted(rows, key=lambda row: (row['file'], row['line'])):
-        language = language_for(row['file'])
-        caught = row['type'] or ('BARE' if language == 'python' else row['kind'])
-        # A JS/TS row names its enclosing named function, so an anonymous callback's line never enters the key.
-        function = row['function'] if language in ECMA else row['node'].partition(':')[2] or '<module>'
-        key = f"{row['file']}:{function}:{caught}"
-        refused = _python_refusal(row['kind'], caught) if language == 'python' else ''
-        ends = row['ends'] if row['kind'] in ('except', 'catch') else FORM_ENDS[row['kind']]
-        found.setdefault(key, []).append(Fallback(key, row['file'], function, caught, row['line'], row['kind'],
-                                                   language, refused, ends))
+    return _fallback_rows(rows), unread, raisers
+
+
+def fallbacks(cfg, graph):
+    """({key: [Fallback, ...]}, {file: why it was not checked}) for the ledger's scope."""
+    found, unread, _ = _handler_facts(cfg, graph)
     return found, unread
 
 
@@ -230,11 +257,12 @@ def open_legacy(cfg, graph):
             groups.setdefault(min(ends, key=order.index), []).append(items)
     if not groups:
         return []
+    from .owners import _counted
     total = sum(len(group) for group in groups.values())
-    lines = [f"""{total} legacy production handlers do not propagate errors ({LEDGER}, rule = "{LEGACY_RULE}", unreviewed; grouped by handler body):"""]
+    lines = [f"""{_counted(total, "legacy production handler")} {"does" if total == 1 else "do"} not propagate errors ({LEDGER}, rule = "{LEGACY_RULE}", unreviewed; grouped by handler body):"""]
     for ends in order:
         if ends in groups:
-            lines.append(f"""   {OPEN_ENDS[ends]}: {len(groups[ends])} handlers:"""
+            lines.append(f"""   {OPEN_ENDS[ends]}: {_counted(len(groups[ends]), "handler")}: """
                          + ', '.join(f'{_where(items)} {items[0].function}' for items in groups[ends]))
     lines.append('   Next: review each handler. If callers need the error, let it raise or propagate; otherwise make reason explain what it does, why it may remain, and point rule to a written rule')
     return lines
@@ -389,28 +417,130 @@ def removed(baseline) -> Result:
         (f"""restore it with git checkout {baseline[:12]} -- {LEDGER}, then correct the code or entries identified by red lines; if the ledger is intentionally retired, commit its removal and start a new task with python -m flowguard new-task""",))])
 
 
-def _legacy_reference(cfg, baseline, notes):
-    """{key: count} of legacy entries that `ledger init` recorded or the baseline ledger holds; None when neither is available."""
-    reference, available = {}, False
+def _legacy_reference(cfg, notes):
+    """The first committed ledger or, before its first commit, the init receipt."""
+    from flowguard.map.records import Unverifiable, first_committed_versions
+    try:
+        originals = first_committed_versions(cfg.root, LEDGER)
+    except Unverifiable:
+        return None, f'the history is shallow; the first commit of {LEDGER} is not known here (fetch-depth 0)'
+    if originals:
+        reference = {}
+        for _, raw in originals:
+            entries, _, _, _ = parse(raw.decode('utf-8-sig'))
+            for key, entry in entries.items():
+                if entry.legacy:
+                    reference[key] = max(reference.get(key, 0), entry.count)
+        commits = ', '.join(commit[:12] for commit, _ in originals)
+        if len(originals) > 1:
+            count = 'twice' if len(originals) == 2 else f'{len(originals)} times'
+            notes.append(f'{LEDGER} was first added {count} ({commits}); legacy entries are compared with '
+                         + ('both' if len(originals) == 2 else 'all'))
+            return reference, f'the first commits of {LEDGER} ({commits}) record'
+        return reference, f'the first commit of {LEDGER} ({commits}) records'
     record = cfg.cache / INIT_RECORD
+    relative = f'.flowguard/cache/{INIT_RECORD}'
     if record.is_file():
         try:
             saved = json.loads(record.read_text(encoding='utf-8'))
         except json.JSONDecodeError as error:
-            raise MapError(f'{record}: the ledger init record cannot be read: {error}; delete it to rely on the baseline commit') from error
-        reference.update(saved['legacy'])
-        available = True
-    if baseline:
-        raw, why = _baseline_ledger(cfg, baseline)
-        if why:
-            notes.append(f"""Cannot read baseline commit {baseline[:12]}: {why}""")
-        entries, _, malformed, _ = parse(raw.decode('utf-8-sig')) if raw is not None else ({}, [], None, [])
-        if malformed is not None:           # A baseline ledger that does not parse vouches for nothing.
-            for key, entry in entries.items():
-                if entry.legacy:
-                    reference[key] = max(reference.get(key, 0), entry.count)
-            available = True
-    return reference if available else None
+            raise MapError(f'{relative}: the ledger init record cannot be read: {error}') from error
+        return saved['legacy'], f'{relative} records'
+    return None, f'{LEDGER} has no commit and {relative} is missing'
+
+
+def _old_fallbacks(change, files):
+    return _fallback_rows(row for file in change.baseline_paths() & files
+                          for row in change.old_part(file, 'handlers') or () if row['non_raising'])
+
+
+def _template(entry, key, *, legacy_review=False):
+    if entry.legacy:
+        reason = entry.reviewed if legacy_review and entry.reviewed else PLACEHOLDER_REASON
+        return tuple(_entry_lines(key, entry.count, reason))
+    return tuple(_entry_lines(key, entry.count, entry.reason, dict(zip(('file', 'text'), entry.rule))))
+
+
+def _callback(function, callback):
+    if not callback:
+        return ''
+    name, callee = callback
+    return (f' (in the callback {callee} receives for const {name}; handlers in a callback count '
+            f'for the enclosing named function {function})')
+
+
+def _missing_callback(key, old, found, callback):
+    """Keep the original callback's location, or explain a key registered under a callback variable."""
+    file, function, caught = key.split(':', 2)
+    if callback:
+        return _callback(function, callback)
+    if key in old:
+        return _callback(function, old[key][0].callback)
+    if language_for(file) not in ECMA:
+        return ''
+    matches = {(item.function, item.callback) for group in found.values() for item in group
+               if item.file == file and item.caught == caught and item.callback and item.callback[0] == function}
+    return _callback(*next(iter(matches))) if len(matches) == 1 else ''
+
+
+def _bodies(items):
+    return sorted(item.body for item in items)
+
+
+def _paired_changes(change, entries, old, found, result):
+    if change is None:
+        return set()
+    missing = {key: entries[key] for key in (old.keys() & entries.keys()) - found.keys()}
+    added = [key for key in found.keys() - entries.keys() - old.keys() if found[key][0].file in change.files]
+    options = {}
+    for key, entry in missing.items():
+        first = old[key][0]
+        if len(old[key]) != entry.count:
+            continue
+        matching = []
+        for candidate in added:
+            items = found[candidate]
+            target = items[0]
+            if len(items) != entry.count or target.kind != first.kind:
+                continue
+            if (first.file, first.function) == (target.file, target.function) and target.caught != first.caught:
+                if not target.refused:
+                    matching.append((candidate, 'types'))
+            elif first.caught == target.caught and all(_bodies(items)) and _bodies(items) == _bodies(old[key]):
+                if target.refused:
+                    if not entry.legacy or change.moves().get(first.node) != (target.node, True):
+                        continue
+                matching.append((candidate, 'move'))
+        if len(matching) > 1:
+            peer = change.moves().get(first.node)
+            continuous = [match for match in matching if peer == (found[match[0]][0].node, True)]
+            if len(continuous) == 1:
+                matching = continuous
+        options[key] = matching
+    paired = set()
+    ordered = sorted((key, *choices[0]) for key, choices in options.items() if len(choices) == 1)
+    for key, candidate, kind in sorted(ordered, key=lambda row: row[2] == 'types'):
+        if sum(any(other[0] == candidate for other in choices) for choices in options.values()) != 1:
+            continue
+        entry, item = entries[key], found[candidate][0]
+        first = old[key][0]
+        where = f'{first.file}:{first.function}'
+        if kind == 'types':
+            text = f'caught types of {where} changed from {first.caught} to {item.caught}'
+            step = 'rename the key and check its reason again'
+        elif item.refused:
+            text = (f'legacy entry {_quote(key)} matches {candidate} (same count and handler body); '
+                    'a broad handler is accepted only under the key ledger init recorded (R106)')
+            step = f'keep it in {first.function}, catch named types and list them with their reason and rule, or let the error propagate'
+        else:
+            text = (f'moved: entry {_quote(key)} matches {candidate} (same caught type, count and handler body); '
+                    'the ledger reads an entry only under its key')
+            step = ('rename the key and supply its reason and rule' if entry.legacy
+                    else 'rename the key and confirm its reason still applies; its rule can stay')
+        template_key = f'{item.file}:{item.function}:<named types>' if item.refused else candidate
+        result.red.append(Finding(text, _template(entry, template_key, legacy_review=bool(item.refused)), item.file, step))
+        paired.update((key, candidate))
+    return paired
 
 
 def evaluate(cfg, graph, *, baseline=None) -> Result:
@@ -423,26 +553,38 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
                     reviewed=sum(bool(entry.reviewed) for entry in entries.values()), red=red, sections=sections)
     if malformed is None:
         return result                       # An unreadable ledger is compared with nothing until it is corrected.
-    found, unread = fallbacks(cfg, graph)
+    from .owners import Change, _counted
+    from flowguard.map.common import is_test_file
+    found, unread, raisers = _handler_facts(cfg, graph)
     result.fallbacks = sum(len(items) for items in found.values())
     covered, texts = _scope(cfg), {}
     legacy = [entry for entry in entries.values() if entry.legacy]
-    notes = []
-    reference = _legacy_reference(cfg, baseline, notes) if legacy else {}
-    # What ledger init recorded, read for a listed entry of a form that cannot be listed only (its step names the
-    # legacy route when init recorded the handler).
-    recorded = cache(lambda: (reference if legacy else _legacy_reference(cfg, baseline, [])) or {})
+    result.legacy_tests = sum(is_test_file(entry.key.partition(':')[0]) for entry in legacy)
+    recorded = cache(lambda: _legacy_reference(cfg, result.notes))
+    reference, provenance = recorded() if legacy else ({}, '')
     if reference is None:
-        result.grey.append(f"""{len(legacy)} legacy entries are unverified: the baseline contains neither a ledger nor a ledger init record"""
-                           + ''.join('; ' + note for note in notes))
-    for key in sorted((set(found) | set(entries)) - malformed):
+        result.grey.append(f'{_counted(len(legacy), "legacy entry", "legacy entries")} '
+                           f'{"is" if len(legacy) == 1 else "are"} unverified: {provenance}')
+    before_bytes, missing_baseline = _baseline_ledger(cfg, baseline)
+    if missing_baseline:
+        result.notes.append(f'Cannot read baseline commit {baseline[:12]}: {missing_baseline}')
+    change = Change(cfg, graph, baseline) if baseline and not missing_baseline else None
+    files = {key.partition(':')[0] for key in entries.keys() | found.keys()}
+    old = _old_fallbacks(change, files) if change is not None and entries else {}
+    old_entries = parse(before_bytes.decode('utf-8-sig'))[0] if legacy and before_bytes is not None else {}
+    paired = _paired_changes(change, entries, old, found, result)
+    for key in sorted((set(found) | set(entries)) - malformed - paired):
         items, entry = found.get(key, []), entries.get(key)
         file = key.partition(':')[0]
         listed = entry.count if entry else 0
         if entry and entry.legacy and reference is not None and entry.count > reference.get(key, 0):
-            result.red.append(Finding(
-                f"""Only ledger init may record legacy entries: {_quote(key)} claims {entry.count} legacy handlers, but ledger init and the baseline record only {reference.get(key, 0)}""",
-                ('legacy entries cannot increase: supply the real reason and rule' + ('' if not items or not items[0].refused else '; this form cannot be registered; fix the code'),)))
+            previous = old_entries.get(key)
+            destination = result.before if previous and previous.legacy and previous.count >= listed else result.red
+            destination.append(Finding(
+                f'Only ledger init may record legacy entries: {_quote(key)} claims {_counted(listed, "legacy handler")}; '
+                f'{provenance} {reference.get(key, 0)}',
+                ('legacy entries cannot increase: supply the real reason and rule'
+                 + ('' if not items or not items[0].refused else '; this form cannot be registered; fix the code'),), file))
             continue
         if not items:
             if file in unread:
@@ -451,8 +593,13 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
                 result.red.append(Finding(f"""File for fallback ledger entry {_quote(key)} is outside the ledger scan scope""",
                                           ('remove this entry or correct [tool.flowguard.ledger] paths/exclude',)))
             else:
-                result.red.append(Finding(f"""Code disappeared: ledger entry {_quote(key)} records {listed} handlers, but none remain in the code""",
-                                          ('remove this entry from .flowguard/ledger.toml',)))
+                names, callback = raisers.get(key, ((), ())) if listed == 1 else ((), ())
+                why = (f'{key}: its handler always raises through ' + ', '.join(names) if names else
+                       f'ledger entry {_quote(key)} records {_counted(listed, "handler")}, but none remain in the code')
+                where = _missing_callback(key, old, found, callback)
+                result.red.append(Finding(f'Code disappeared: {why}{where}',
+                                          ('remove this entry from .flowguard/ledger.toml',), file,
+                                          'remove the entry' if names else ''))
             continue
         first = items[0]
         allowed = '' if entry and not entry.legacy and key in OWNER_ALLOWED and first.kind == 'except' else None
@@ -465,7 +612,7 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
             elif entry and not entry.legacy:
                 red += '; a ledger entry cannot clear this failure'
             fix = [FIXES[first.kind] + ('; then remove this ledger entry' if entry else '')]
-            if entry and not entry.legacy and len(items) <= recorded().get(key, 0):
+            if entry and not entry.legacy and len(items) <= (recorded()[0] or {}).get(key, 0):
                 fix.append(f'or, since ledger init recorded it, keep rule = "{LEGACY_RULE}" and state the review in {REVIEWED} = "why it may stay"')
             result.red.append(Finding(red, tuple(fix)))
             continue
@@ -474,6 +621,9 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
             if problem:
                 result.red.append(Finding(f"""Fallback ledger entry {_quote(key)}: {problem}""",
                                           ('quote an exact written rule that occurs in that file',)))
+        if entry and key in old and len(items) == len(old[key]) == listed and _bodies(items) != _bodies(old[key]):
+            result.impacts.append(Finding(f'{key} handler body changed since task start; its reason was written for the earlier body',
+                                          file=file))
         if len(items) > listed:
             if not entry:
                 text = f"""New unregistered fallback: {_where(items)} {_what(first)} can end without raising"""
@@ -486,9 +636,10 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
                                  rule=None if not entry or entry.legacy else dict(file=entry.rule[0], text=entry.rule[1]),
                                  reason=PLACEHOLDER_REASON if not entry or entry.legacy else entry.reason),
                    'otherwise change the code to let the error propagate']
-            result.red.append(Finding(text, tuple(fix)))
+            callback = next((item.callback for item in items if item.callback), ())
+            result.red.append(Finding(text + _callback(first.function, callback), tuple(fix), file))
         elif len(items) < listed:
-            result.red.append(Finding(f"""Fewer fallbacks: {_quote(key)} records {listed} handlers, but only {len(items)} remain ({_where(items)})""",
+            result.red.append(Finding(f"""Fewer fallbacks: {_quote(key)} records {_counted(listed, "handler")}, but only {len(items)} {"remains" if len(items) == 1 else "remain"} ({_where(items)})""",
                                       (f"""change this entry to count = {len(items)}""",)))
     for file, reason in sorted(unread.items()):
         if not any(key.partition(':')[0] == file for key in entries):
@@ -499,10 +650,11 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
 def lines(result) -> list[str]:
     """The red findings in full, each followed by its next step, which can be copied as written; then each section 5.0
     removed (`section_removed`)."""
-    out = []
-    for finding in result.red:
-        out.append('red: ' + finding.text)
-        out.extend('    ' + line for line in finding.fix)
+    out = [*result.notes]
+    for level, findings in (('red', result.red), ('before', result.before), ('impact', result.impacts)):
+        for finding in findings:
+            out.append(f'{level}: {finding.text}' + (f' -> {finding.step}' if finding.step else ''))
+            out.extend('    ' + line for line in finding.fix)
     for name in result.sections:
         subject, what, step = section_removed(name)
         out.append(f'red: {subject}: {what} -> {step}')
@@ -511,8 +663,22 @@ def lines(result) -> list[str]:
 
 def summary(result) -> str:
     """The ledger's count line; `N of them reviewed` once a legacy entry says it was reviewed (`reviewed`)."""
+    from .owners import _counted
     reviewed = f', {result.reviewed} of them reviewed' if result.reviewed else ''
-    return (f"""FlowGuard fallback ledger: {result.entries} entries ({result.legacy} legacy{reviewed}), {result.fallbacks} code handlers; {len(result.red) + len(result.sections)} red, {len(result.grey)} unverified""")
+    split = f': {result.legacy - result.legacy_tests} in production, {result.legacy_tests} in tests' if result.legacy_tests else ''
+    before = f', {len(result.before)} before' if result.before else ''
+    impact = f', {len(result.impacts)} impact' if result.impacts else ''
+    return (f"FlowGuard fallback ledger: {_counted(result.entries, 'entry', 'entries')} ({result.legacy} legacy{split}{reviewed}), "
+            f"{_counted(result.fallbacks, 'code handler')}; {len(result.red) + len(result.sections)} red{before}{impact}, "
+            f"{len(result.grey)} unverified")
+
+
+def extra_lines(result):
+    """Non-red ledger findings shared by standalone checks and pytest."""
+    from .signals import Line, ascii_text, not_compared
+    return [*(Line('impact', f'ledger:{item.text}', '', f'ledger: {ascii_text(item.text)}', '', (item.file,))
+              for item in result.impacts),
+            *(not_compared('ledger', [ascii_text(note)], places=(LEDGER,)) for note in result.grey)]
 
 
 def own_list_tests(cfg, graph):
@@ -548,6 +714,7 @@ def init(cfg, graph):
     (cfg.cache / INIT_RECORD).write_text(json.dumps(dict(legacy={key: len(items) for key, items in found.items()}),
                                                     ensure_ascii=False, sort_keys=True), encoding='utf-8')
     refused = sum(1 for items in found.values() if items[0].refused)
-    report = [f"""FlowGuard fallback ledger created: {LEDGER}, {len(found)} legacy entries, {sum(map(len, found.values()))} handlers ({refused} forms cannot be newly registered). New handlers, changed counts and missing code will fail pytest; commit this file."""]
+    from .owners import _counted
+    report = [f"""FlowGuard fallback ledger created: {LEDGER}, {_counted(len(found), "legacy entry", "legacy entries")}, {_counted(sum(map(len, found.values())), "handler")} ({_counted(refused, "form")} cannot be newly registered). New handlers, changed counts and missing code will fail pytest; commit this file."""]
     report += [f"""Unverified: {file}: {reason}""" for file, reason in sorted(unread.items())]
     return report

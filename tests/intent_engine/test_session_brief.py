@@ -580,9 +580,7 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
 
 
 def test_ledger_check_names_a_recorded_task_start_this_repository_lacks(tmp_path):
-    """Old ledger entries are vouched for by `ledger init`'s record or the task start's ledger. A clone without the
-    record (a teammate ran `ledger init`) and without the start commit says which commit it lacks and the next step,
-    as the title of pytest, `check` and `check --static` does, instead of only "the baseline has no ledger"."""
+    """The missing task baseline prevents old/new comparison. The first ledger commit still verifies legacy keys."""
     from flowguard.intent import ledger
     root, cfg = _plain(tmp_path)
     (root / 'parse.py').write_text(_HANDLER)
@@ -596,15 +594,14 @@ def test_ledger_check_names_a_recorded_task_start_this_repository_lacks(tmp_path
     title = f'FlowGuard(recorded task baseline {gone[:7]} is not in this repository: old/new comparison is off; first run python -m flowguard new-task)'
     code, text = _run(root, 'ledger', 'check')
     assert code == 0 and text.splitlines() == [
-        title, 'FlowGuard fallback ledger: 1 entries (1 legacy), 1 code handlers; 0 red, 1 unverified',
-        'not checked: 1 legacy entries are unverified: the baseline contains neither a ledger nor a ledger init record'], text
+        title, 'FlowGuard fallback ledger: 1 entry (1 legacy), 1 code handler; 0 red, 0 unverified'], text
     (root / ledger.LEDGER).unlink()                 # whether the start had a ledger is not known either
     code, text = _run(root, 'ledger', 'check')
     assert code == 0 and text.splitlines()[0] == title and 'no .flowguard/ledger.toml' in text, text
     git(root, 'checkout', '--quiet', '--', ledger.LEDGER)
-    assert _run(root, 'new-task')[0] == 0           # the task starts at HEAD, whose ledger vouches for the old entry
+    assert _run(root, 'new-task')[0] == 0           # the task starts at the available HEAD
     code, text = _run(root, 'ledger', 'check')
-    assert code == 0 and text.splitlines() == ['FlowGuard fallback ledger: 1 entries (1 legacy), 1 code handlers; 0 red, 0 unverified'], text
+    assert code == 0 and text.splitlines() == ['FlowGuard fallback ledger: 1 entry (1 legacy), 1 code handler; 0 red, 0 unverified'], text
 
 
 def test_new_task_says_to_compare_the_dropped_commits_with_the_command_the_project_runs(tmp_path, capsys):

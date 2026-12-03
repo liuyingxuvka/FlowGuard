@@ -271,10 +271,10 @@ def _ancestor(root, earlier, later):
     return status.returncode == 0
 
 
-def _first_addition(root, relative, common):
-    """The first committed blob and its commit, or None when no Git commit holds the original."""
+def _first_additions(root, relative, common):
+    """The independent first additions of a path on branches merged into this checkout."""
     if common is None:
-        return None
+        return ()
     root = Path(root).resolve()
     group = _ARCHIVE if relative.startswith(_ARCHIVE + "/") else relative
 
@@ -290,13 +290,22 @@ def _first_addition(root, relative, common):
             blob = git_blob(root, commit, relative)
             if blob is None:
                 raise MapError(f"git log names {commit} as the commit that added {relative}, but it holds no such file")
-            for earlier, old in originals.items():
-                if old != blob and not _ancestor(root, commit, earlier):
-                    raise MapError(f"two originals of {relative}: {earlier}, {commit}")
             originals[commit] = blob
-        return next(iter(originals.items()), None)
+        return tuple(originals.items())
 
     return _cached_history((root, relative, 'first addition'), read)
+
+
+def _first_addition(root, relative, common):
+    """An immutable original must have one set of bytes."""
+    versions = _first_additions(root, relative, common)
+    if not versions:
+        return None
+    first, raw = versions[0]
+    for other, candidate in versions[1:]:
+        if candidate != raw:
+            raise MapError(f"two originals of {relative}: {first}, {other}")
+    return first, raw
 
 
 def _first_blob(root: Path, relative: str, common):
@@ -361,6 +370,11 @@ def receipt_digests(root, common):
 
 def first_committed_bytes(root, relative):
     return _first_blob(Path(root).resolve(), Path(relative).as_posix(), _common_directory(root))
+
+
+def first_committed_versions(root, relative):
+    """First additions for a ledger that can be initialized independently on merged branches."""
+    return _first_additions(Path(root).resolve(), Path(relative).as_posix(), _common_directory(root))
 
 
 def protected_paths(root, relative_dir) -> set[str]:

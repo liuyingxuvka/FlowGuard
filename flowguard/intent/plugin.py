@@ -1454,13 +1454,17 @@ class Observations:
         fallbacks = self.state.ledger()
         if self.state.ledger_judged and not fallbacks.grey:
             self.ran.add('ledger')          # every entry and handler compared with the map
-        from .ledger import LEDGER, section_removed
-        for finding in fallbacks.red:
-            places = (LEDGER, *re.findall(r'(?<![\w./-])[\w./-]+\.[A-Za-z]\w*:\d+', finding.text))   # the code it names
-            key = self._found('ledger', f'ledger:{finding.text}', 'ledger', signals.ascii_text(finding.text), signals.LEDGER_STEP,
-                              places=places, files=(LEDGER,), detail=list(finding.fix))      # the entry to copy, as it is
-            if self.state.sentinel_ledger:
-                self.carried.add(key)       # the sentinel test already failed on it
+        from .ledger import LEDGER, extra_lines, section_removed
+        for old, findings in ((False, fallbacks.red), (True, fallbacks.before)):
+            for finding in findings:
+                places = (LEDGER, *re.findall(r'(?<![\w./-])[\w./-]+\.[A-Za-z]\w*:\d+', finding.text))
+                key = self._found('ledger', f'ledger:{finding.text}', 'ledger', signals.ascii_text(finding.text),
+                                  finding.step or signals.LEDGER_STEP, places=places,
+                                  files=(LEDGER, finding.file) if finding.file else (LEDGER,), detail=list(finding.fix))
+                self.findings[key]['old'] = old
+                if self.state.sentinel_ledger and not old:
+                    self.carried.add(key)
+        self.changes.extend(extra_lines(fallbacks))
         for name in fallbacks.sections:     # a section 5.0 removed: one red input line, its contents unread
             subject, what, step = section_removed(name)
             self._found('input', f'ledger-section:{name}', subject, what, step, places=(LEDGER,), files=(LEDGER,))

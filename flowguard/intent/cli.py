@@ -2003,9 +2003,10 @@ def _ledger_findings(result):
     `known fixed?`)."""
     from .ledger import LEDGER, section_removed
     from .signals import LEDGER_STEP, ascii_text, finding
-    issues = [finding('ledger', f'ledger:{red.text}', 'ledger', [ascii_text(red.text)], LEDGER_STEP,
-                      places=(LEDGER, *re.findall(r'(?<![\w./-])[\w./-]+\.[A-Za-z]\w*:\d+', red.text)), files=(LEDGER,),
-                      detail=list(red.fix)) for red in result.red]
+    issues = [finding('ledger', f'ledger:{issue.text}', 'ledger', [ascii_text(issue.text)], issue.step or LEDGER_STEP,
+                      places=(LEDGER, *re.findall(r'(?<![\w./-])[\w./-]+\.[A-Za-z]\w*:\d+', issue.text)),
+                      files=(LEDGER, issue.file) if issue.file else (LEDGER,), detail=list(issue.fix), fresh=fresh)
+              for fresh, findings in ((True, result.red), (False, result.before)) for issue in findings]
     for name in result.sections:
         subject, what, step = section_removed(name)
         issues.append(finding('input', f'ledger-section:{name}', subject, [what], step, places=(LEDGER,), files=(LEDGER,)))
@@ -2020,7 +2021,7 @@ def _legacy_lines(listed):
     if not listed:
         return []
     heading, *groups, step = (ascii_text(line).strip() for line in listed)
-    return [Line('before', 'ledger:legacy:' + group.partition(':')[0], '', 'ledger legacy: ' + group.replace(' handlers:', ' handlers: ', 1),
+    return [Line('before', 'ledger:legacy:' + group.partition(':')[0], '', 'ledger legacy: ' + group,
                  BEFORE_STEP, (LEDGER,), (heading, step)) for group in groups]
 
 
@@ -2417,7 +2418,8 @@ def static_check(cfg, *, everything=False, base=None):
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
         legacy = _legacy_lines(fallbacks.open_legacy(cfg, graph)) if everything else []
-        lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds], [*unparsed, *legacy], ran=ran)],
+        lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds],
+                                                           [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
@@ -2577,8 +2579,11 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     if not model.declared_items() and not everything and not retry_incomplete:
         # No intent item runs, so the ledger the plugin would report is compared here without pytest.
         from .owners import baseline as owner_baseline
-        issues, ran = _ledger_findings(_ledger_result(cfg, owner_baseline(cfg, base)))
+        from .ledger import extra_lines
+        result = _ledger_result(cfg, owner_baseline(cfg, base))
+        issues, ran = _ledger_findings(result)
         own.issues += issues
+        own.lines += extra_lines(result)
         own.ran |= ran
         own.history(historical)
         return 0

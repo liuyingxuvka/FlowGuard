@@ -332,3 +332,9 @@ def test_the_mirror_calls_the_reply_file_his_answer_not_his_original_words():
     reply = next(sentence for sentence in re.split('[。；]', chinese) if sentence.startswith('回答文件'))
     assert reply == '回答文件存他传到你这里的回答' and '原话' not in reply, reply
     assert '回答文件存的就是界面为他的点选返回的内容，不是他的话' in chinese
+
+
+def test_ledger_reference_distinguishes_recorded_reasons_from_test_evidence():
+    reference = (ROOT / '.agents/skills/flowguard/reference.md').read_text(encoding='utf-8')
+    assert 'To verify handler behavior, exercise it with a test.' in reference
+    assert 'Ordinary if defaults and Promise.allSettled rejected branches are outside that scope.' in reference

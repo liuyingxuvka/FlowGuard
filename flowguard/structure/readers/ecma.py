@@ -462,13 +462,15 @@ def extract(root, rel, data, module, is_test):
             item = item.parent
         return names
 
-    def hands_on(expression, error, callbacks):
+    def hands_on(expression, error, callbacks, helpers):
         """`next(err)`, `reject(err)`, `callback(err)`, a configured name, or `Promise.reject(...)`."""
         call = unwrap(expression)
         if call is None or call.type != 'call_expression':
             return ''
         callee, args = field(call, 'function'), field(call, 'arguments')
         name = text(callee, source)
+        if callee is not None and callee.type == 'identifier' and name in helpers:
+            return name
         first = value_of(args) if args is not None else None
         if name == 'Promise.reject':
             return 'Promise.reject'
@@ -477,7 +479,7 @@ def extract(root, rel, data, module, is_test):
             return name
         return ''
 
-    def outcome(statements, error, callbacks, handed, in_loop=False):
+    def outcome(statements, error, callbacks, handed, in_loop=False, *, helpers=()):
         """(can finish normally, can leave without raising): the TS form of query.handler_outcome."""
         falls, leaves = True, False
         for item in statements:
@@ -485,19 +487,19 @@ def extract(root, rel, data, module, is_test):
                 break
             if item.type in COMMENTS or not item.is_named:
                 continue
-            branch = lambda body, loop=in_loop: outcome(body, error, callbacks, handed, loop)
+            branch = lambda body, loop=in_loop: outcome(body, error, callbacks, handed, loop, helpers=helpers)
             kind = item.type
             if kind == 'throw_statement':
                 handed.add('throw')
                 falls = False
             elif kind == 'return_statement':
                 value = value_of(item)
-                how = hands_on(value, error, callbacks) if value is not None else ''
+                how = hands_on(value, error, callbacks, helpers) if value is not None else ''
                 falls, leaves = False, leaves or not how
                 if how:
                     handed.add(how)
             elif kind == 'expression_statement':
-                how = hands_on(value_of(item), error, callbacks) if value_of(item) is not None else ''
+                how = hands_on(value_of(item), error, callbacks, helpers) if value_of(item) is not None else ''
                 if how:
                     handed.add(how)
                     falls = False
@@ -590,13 +592,65 @@ def extract(root, rel, data, module, is_test):
             return 'substitute'
         return 'other'
 
-    def catch(node, owner, scope):
+    def raising_helpers():
+        """Only bodies which throw in this module; a never annotation alone proves nothing."""
+        declarations = {}
+        program = tree.root_node
+        top = (field(node, 'declaration') if node.type == 'export_statement' else node for node in program.named_children)
+        for node in top:
+            if node is not None and node.type == 'function_declaration':
+                declarations.setdefault(name_of(node), []).append(node)
+        rebound = scoped_names(program)
+        proven = set()
+        for name, nodes in declarations.items():
+            if len(nodes) != 1 or name in rebound:
+                continue
+            node = nodes[0]
+            body = field(node, 'body')
+            if body is None or any(child.type == 'async' for child in node.children):
+                continue
+            handed = set()
+            if outcome(body.named_children, '', (), handed) == (False, False) and handed == {'throw'}:
+                proven.add(name)
+        return proven
+
+    def callback_target(node):
+        """The nearest callback held by a call assigned to a const, if any."""
+        item = node.parent
+        while item is not None:
+            if item.type in FUNCTIONS:
+                arg = item
+                while arg.parent is not None and arg.parent.type in WRAPPERS:
+                    arg = arg.parent
+                args = arg.parent
+                call = args.parent if args is not None and args.type == 'arguments' else None
+                if call is not None and call.type == 'call_expression':
+                    value = call
+                    while value.parent is not None and value.parent.type in WRAPPERS:
+                        value = value.parent
+                    variable = value.parent
+                    declaration = variable.parent if variable is not None and variable.type == 'variable_declarator' else None
+                    if (declaration is not None and declaration.type == 'lexical_declaration'
+                            and text(field(declaration, 'kind'), source) == 'const'):
+                        return [text(field(variable, 'name'), source), text(field(call, 'function'), source)]
+            item = item.parent
+        return []
+
+    def catch(node, owner, scope, shadows):
         parameter, body = field(node, 'parameter'), field(node, 'body')
         error = text(parameter, source) if parameter is not None and parameter.type == 'identifier' else ''
         caught = 'any'            # A JS/TS catch takes every thrown value; the parameter name is not a type.
         annotation = field(node, 'type')
         handed, parameters = set(), enclosing_parameters(node)
-        falls, leaves = outcome(body.named_children if body else [], error, parameters, handed)
+        hidden = set(shadows) | parameters | bound_names(parameter)
+        if module_raisers:
+            holder = node.parent
+            while holder is not None:
+                if holder.type in FUNCTIONS:
+                    hidden |= local_functions(holder)
+                holder = holder.parent
+        helpers = module_raisers - hidden
+        falls, leaves = outcome(body.named_children if body else [], error, parameters, handed, helpers=helpers)
         throws = [item for item in own_nodes(body)] if body is not None else []
         function = named_scope(scope)
         out['handlers'].append(dict(node=owner, file=rel, kind='catch', type=caught, name=error or None,
@@ -606,9 +660,12 @@ def extract(root, rel, data, module, is_test):
                                         and text(unwrap(value_of(item)), source) == error for item in throws),
             non_raising=falls or leaves, propagates=sorted(handed) if not (falls or leaves) else [],
             hands_on=sorted(handed), function=function, key=f'{rel}:{function}:{caught}',
+            **({'raises_through': sorted(handed & helpers)} if not (falls or leaves) and handed & helpers else {}),
+            **({'callback': callback} if (callback := callback_target(node)) else {}),
             ends=ending(body, handed | ({'throw'} if any(item.type == 'throw_statement' for item in throws) else set()),
                         parameters),
-            body=text(body, source), **position(node, source)))
+            body=text(body, source), **({'body_key': fingerprint(body, source)} if body is not None else {}),
+            **position(node, source)))
 
     # ---- string literals that decide or name a value -----------------------------------------
     def logged_or_raised(node):
@@ -1483,7 +1540,7 @@ def extract(root, rel, data, module, is_test):
             out['typed_writes'].append(dict(node=owner, function=named_scope(scope), container=cls.rpartition('.')[2],
                                             field=text(field(left, 'property'), source), file=rel, **values, **position(node, source)))
         if node.type == 'catch_clause':
-            catch(node, owner, scope)
+            catch(node, owner, scope, shadows)
         if node.type == 'binary_expression' and operator(node) in EQUALITY | ORDER:
             for side in ('left', 'right'):
                 compared_name(field(node, side), owner, scope)
@@ -1601,6 +1658,7 @@ def extract(root, rel, data, module, is_test):
             blocked = statement_names(node, child)
             visit(child, scope, cls, parameters, shadows | blocked, local_shadows | blocked, this_holder)
 
+    module_raisers = raising_helpers()
     names, mutations = scoped_names(tree.root_node)
     visit(tree.root_node, shadows=frozenset(names | mutations))
     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']

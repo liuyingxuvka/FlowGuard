@@ -70,7 +70,7 @@ BEFORE_STEP = 'leave it unless your task is about it'
 # A structural resemblance breaks nothing. A before line of these families whose text names its places reads on after a
 # colon (`rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: ...`).
 BROKEN = {'same': 'disagreed at task start', 'copies': 'differed from its same-named copies at task start',
-          'rule': 'was broken at task start'}
+          'rule': 'was broken at task start', 'ledger': 'was already inconsistent at task start'}
 IMPACT_STEP = 'fix it, or say why in your report'
 # The family whose members are copies of one another. Its finding's own step says how they resemble and who decides
 # (`health.copies_step`, R101): its impact line states it in place of IMPACT_STEP, and its before line, whose step is
@@ -368,8 +368,10 @@ def render_block(lines, *, title, everything=False, files=()):
     if everything:
         return '\n'.join(out + [_said(line, names, cap=False) for line in lines])
     by = {kind: [line for line in lines if line.kind == kind] for kind in KINDS}
-    # A failed map is the only result of all its checks. Keep the original error and where it happened together.
-    out += [_said(line, names, cap=line.name != 'session:map checks') for line in by['red']]
+    # Keep a failed map's original error, and both keys and the rule in a ledger migration.
+    full_ledger = ('ledger:moved:', 'ledger:legacy entry ', 'ledger:caught types of ')
+    out += [_said(line, names, cap=line.name != 'session:map checks' and not line.name.startswith(full_ledger))
+            for line in by['red']]
     # known lines first (each is an owner's entry, whose step may be to ask the owner), then before lines; printed in
     # the order of the kinds, the count line after the shown lines of its own kind
     known = by['known'][:OLD]
