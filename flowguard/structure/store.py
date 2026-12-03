@@ -30,11 +30,12 @@ from flowguard.map.inventory import list_files
 from . import analysis as fgs
 from . import decide, roots as rootmod
 from .extract import extract, syntax_tree
+from .receivers import ReceiverTypes
 from .roots import syspath_entries
 from .paths import project_files
 from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
 
-FORMAT = "flowguard-map-2"
+FORMAT = "flowguard-map-3"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS root(path TEXT PRIMARY KEY, how TEXT, rank INT);
@@ -62,7 +63,7 @@ CREATE INDEX IF NOT EXISTS key_file ON key(file);
 CREATE TABLE IF NOT EXISTS tok(tid INTEGER PRIMARY KEY, tok TEXT UNIQUE, kind TEXT);
 CREATE TABLE IF NOT EXISTS post(tid INT, nid INT, PRIMARY KEY(tid, nid)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS post_nid ON post(nid);
-CREATE TABLE IF NOT EXISTS unres(node TEXT, last TEXT, file TEXT);
+CREATE TABLE IF NOT EXISTS unres(node TEXT, last TEXT, file TEXT, line INT, spelling TEXT);
 CREATE INDEX IF NOT EXISTS unres_last ON unres(last);
 CREATE INDEX IF NOT EXISTS unres_file ON unres(file);
 CREATE TABLE IF NOT EXISTS gone(id TEXT, fp TEXT, kind TEXT, shape BLOB, file TEXT, sig TEXT, build INT, readers TEXT);
@@ -392,6 +393,36 @@ class Linker:
         self._envp: dict = {}
         self._suffix = None
         self.injected = None
+        self._receivers = None
+        self._classes = None
+
+    def _receiver_name(self, ident):
+        module, _, qual = ident.partition(':')
+        return self.canon(module, qual)
+
+    def typed_calls(self, data):
+        """The Python method IDs proved by typed receivers in this file, indexed by call spelling."""
+        hints = [row for row in data.get('syntax_calls', ()) if row.get('receiver')]
+        if not hints:
+            return {}
+        if self._receivers is None:
+            self._classes = {name for (name,) in self.con.execute("SELECT id FROM node WHERE kind='class'")}
+            records = parts(self.con, ('field_types',))['field_types'].values()
+            self._receivers = ReceiverTypes(({'field_types': fields} for fields in records),
+                                            self._receiver_name, self._classes.__contains__)
+        resolved = {}
+        for row in hints:
+            owner = self._receivers.resolve(*row['receiver'])
+            if owner is False:
+                resolved[id(row)] = False
+            if not owner:
+                continue
+            module, _, qual = owner.partition(':')
+            path = self.mod_to_path.get(module) or self.every.get(module)
+            target = qual + '.' + row['member']
+            if target in self.index.get(path, {}):
+                resolved[id(row)] = f'{self.primary[path]}:{target}'
+        return resolved
 
     def data(self, path: str) -> dict:
         if path not in self._data:
@@ -1041,6 +1072,45 @@ def _tid(con, cache: dict, tok: str) -> int:
     return cache[tok]
 
 
+def _link_python_calls(lk, facts, file, data, functions):
+    """Resolve each actual call site with its receiver facts before the existing lexical resolver."""
+    module = lk.primary[file]
+    typed = lk.typed_calls(data)
+    syntax = {}
+    for row in data.get('syntax_calls', ()):
+        symbol = row['node'].partition(':')[2]
+        if symbol in functions and row['call_spelling']:
+            syntax.setdefault(symbol, {}).setdefault(row['call_spelling'], []).append(row)
+    edges, unres, targets = [], [], {}
+    for symbol, fn in functions.items():
+        src = f'{module}:{symbol}'
+        sites = syntax.get(symbol, {})
+        for call in sorted(set(fn.get('calls', ())) | set(sites)):
+            occurrences = sites.get(call, ())
+            need_lexical = not occurrences or any(id(row) not in typed for row in occurrences)
+            target = _resolve_call(lk, facts, call, symbol, file) if need_lexical else None
+            path, _, name = (target or '').partition('#')
+            lexical = f'{lk.primary.get(path, path)}:{name}' if path else None
+            linked = set()
+            for row in occurrences or (None,):
+                bound = typed.get(id(row), lexical)
+                line = row['line'] if row is not None else fn['line']
+                if bound:
+                    linked.add(bound)
+                    if bound != src:
+                        edges.append((src, bound, 'calls', 'resolved', file, line))
+                elif '.' in call and row is not None:
+                    last = call.rsplit('.', 1)[1]
+                    if len(last) >= GUESS_MIN and last not in fgs.COMMON:
+                        unres.append((src, last, file, row['line'], row['text']))
+                        matches = lk.short.get(last, set())
+                        if len(matches) == 1 and (guessed := next(iter(matches))) != src:
+                            edges.append((src, guessed, 'calls', 'guessed', file, row['line']))
+            if len(linked) == 1:
+                targets[symbol, call] = next(iter(linked))
+    return list(dict.fromkeys(edges)), unres, targets
+
+
 def _link_file(con, lk: Linker, facts, f: str) -> None:
     data = lk.data(f)
     module = lk.primary[f]
@@ -1144,25 +1214,8 @@ def _link_file(con, lk: Linker, facts, f: str) -> None:
     env = decide.module_env(own, imports, lk.own_env, lk.canon)
     bases = {q: decide.class_bases(sig) for q, sig in con.execute(
         "SELECT qual, sig FROM node WHERE file=? AND kind='class'", (f,))}
-    resolved = {}
-    for sym, fn in ff.get("functions", {}).items():
-        src = f"{module}:{sym}"
-        for call in fn.get("calls", []):
-            target = _resolve_call(lk, facts, call, sym, f)
-            if target:
-                path, _, tsym = target.partition("#")
-                dst = f"{lk.primary.get(path, path)}:{tsym}"
-                resolved[(sym, call)] = dst
-                if dst != src:
-                    edges.append((src, dst, "calls", "resolved", f, fn.get("line", 0)))
-            elif "." in call:
-                last = call.rsplit(".", 1)[1]
-                if len(last) >= GUESS_MIN and last not in fgs.COMMON:
-                    unres.append((src, last, f))
-                    cands = lk.short.get(last, set())
-                    if len(cands) == 1 and (dst := next(iter(cands))) != src:
-                        resolved[(sym, call)] = dst
-                        edges.append((src, dst, "calls", "guessed", f, fn.get("line", 0)))
+    calls, unres, resolved = _link_python_calls(lk, facts, f, data, ff.get('functions', {}))
+    edges.extend(calls)
     for nid, qual, cls, rawb in con.execute(
             "SELECT nid, qual, cls, raw FROM node WHERE file=? AND kind IN ('function','method')", (f,)).fetchall():
         raw = unpack(rawb)
@@ -1221,7 +1274,7 @@ def _link_file(con, lk: Linker, facts, f: str) -> None:
     con.executemany("INSERT INTO site VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", sites)
     con.executemany("INSERT INTO key VALUES(?,?,?,?,?)", keys)
     con.executemany("INSERT OR IGNORE INTO post VALUES(?,?)", posts)
-    con.executemany("INSERT INTO unres VALUES(?,?,?)", unres)
+    con.executemany("INSERT INTO unres VALUES(?,?,?,?,?)", unres)
 
 
 def _record_delta(con, snapshot: dict, readers: dict, build_no: int, redo, *, clock) -> None:

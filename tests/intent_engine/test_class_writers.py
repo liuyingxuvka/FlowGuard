@@ -258,7 +258,7 @@ def test_type_checking_imports_and_any_type_writes_and_reads_as_the_class_they_n
     impact = [line for line in shown.splitlines() if line.startswith('impact: ')]
     assert not [line for line in impact if 'Any.' in line or 'object.' in line], impact
     assert [line for line in impact if line.startswith('impact: checking_typed ')] == [
-        'impact: checking_typed now writes Project.dirty; 5 other writers, 1 reader (untyped reads not counted) -> check '
+        'impact: checking_typed now writes Project.dirty; 5 other writers, 2 readers (untyped reads and writes not counted) -> check '
         'them for this change only (python -m flowguard show Project.dirty)'], impact
     code, text = _flowguard(root, 'show', 'Any.dirty')
     assert code == 0 and 'writes Any.dirty' not in text, text
@@ -272,4 +272,6 @@ def test_the_view_of_an_agreement_keeps_the_reads_of_its_field(tmp_path):
     code, text = _flowguard(root, 'show', 'Project.dirty')
     assert code == 0 and [line for line in text.splitlines() if line.startswith('reads ')] == [
         'reads Project.dirty app/readers.py:10 read_checking (attribute)',
-        'reads Project.dirty app/readers.py:14 read_runtime (attribute)'], text
+        'reads Project.dirty app/readers.py:14 read_runtime (attribute)',
+        'reads Project.dirty tests/test_domain.py:7 test_rename (attribute)',
+        'reads Project.dirty tests/test_domain.py:9 test_rename (attribute)'], text

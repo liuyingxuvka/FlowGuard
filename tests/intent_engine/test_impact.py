@@ -3114,11 +3114,12 @@ def test_reads_through_self_count_and_a_property_view_lists_who_reads_it(tmp_pat
         'writes Pane._hovered app/pane.py:10 Pane.enter (assign)',
         'reads Pane._hovered app/pane.py:14 Pane.highlighted (attribute)',
         'reads Pane._hovered app/pane.py:22 Pane.describe (attribute)'], lines
-    # A property: the functions that read it as an attribute (the test's `p = Pane()` is untyped); one read by none
-    # says so. A method called through self is called, not read.
+    # A property is read by the annotated production caller and the test's statically identified constructor.
+    # A method called through self is called, not read.
     for query in ('Pane.highlighted', 'app/pane.py:Pane.highlighted'):
         lines = _shown_lines(tmp_path, query)
-        assert 'read as an attribute by 1 function (untyped reads not counted): badge (app/badge.py:5)' in lines, lines
+        assert ('read as an attribute by 2 functions (untyped reads not counted): badge (app/badge.py:5), '
+                'test_one (tests/test_pane.py:7)') in lines, lines
     assert ('read as an attribute by no function through self, cls, an annotated name or a declared field (untyped reads '
             'not counted)') in _shown_lines(tmp_path, 'Pane.label'), lines
     assert not [line for line in _shown_lines(tmp_path, 'Pane.enter') if line.startswith('read as an attribute')]

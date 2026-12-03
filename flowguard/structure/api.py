@@ -21,6 +21,7 @@ from pathlib import Path
 from flowguard.map.common import CACHE_TIMEOUT, MapError, cache_dir, git_blob, git_common_directory, git_path_object, git_run, glob_match, is_test_file, sha256_bytes
 from . import homes, store
 from .extract import extract
+from .receivers import ReceiverTypes
 from .store import shape_list
 from .query import Rows, may_share, tokens
 
@@ -399,6 +400,27 @@ class MapHandle:
         facts at a baseline commit: every other file keeps the map's. Built as the map builds its own."""
         return Definitions(self, replaced)
 
+    def _receiver_types(self, records):
+        def canonical(ident):
+            return self.defining_class(ident) or self.canonical(ident)
+
+        def is_class(ident):
+            return self.defining_class(ident) is not None
+
+        return ReceiverTypes(records, canonical, is_class)
+
+    def _python_write_receiver(self, row, types):
+        owner, _, written = row['field'].partition(':')
+        spelling, dot, field = written.rpartition('.')
+        if not dot or '[' in field:
+            return None
+        if hint := row.get('receiver_type'):
+            if resolved := types.resolve(*hint):
+                owner, _, spelling = resolved.partition(':')
+                return owner, spelling, field, False
+            return owner, spelling, field, True
+        return owner, spelling, field, bool(row.get('unresolved'))
+
     def writes(self, target=None, *, language=None, by_name=False, facts=None, fold=True, definitions=None):
         """Who writes what, statically: Prisma client writes bound to schema models (connect and nested
         writes follow @relation), SQL write statements (TS/JS raw SQL, .sql files and Python string literals,
@@ -424,8 +446,14 @@ class MapHandle:
             listed = self._kinds('language', 'writes')
             if by_name or any(data.get('language', 'python') == 'python' for _, _, data in listed):
                 listed = self.write_records()      # only these rows read assignments
-            facts = [data for _, _, data in listed]
-        for facts in list(facts):
+            records = [data for _, _, data in listed]
+            if 'receivers' not in self._derived:
+                self._derived['receivers'] = self._receiver_types(records)
+            receivers = self._derived['receivers']
+        else:
+            records = list(facts)
+            receivers = self._receiver_types(records)
+        for facts in records:
             kind = facts.get('language', 'python')
             if language is not None and kind != language:
                 continue
@@ -441,19 +469,19 @@ class MapHandle:
                                      nested=False, unclear=False, schema=None, receiver=row['target'].rpartition('.')[0],
                                      reason='property assignment matched by field name only', language=kind))
                 elif kind == 'python':
-                    owner, _, written = row['field'].partition(':')
-                    cls, dot, attr = written.rpartition('.')
-                    if not dot or '[' in written or (row.get('unresolved') and not by_name):
+                    receiver = self._python_write_receiver(row, receivers)
+                    if receiver is None or receiver[-1] and not by_name:
                         continue
+                    owner, cls, attr, unresolved = receiver
                     operation = row.get('operation', 'assign')
                     rows.append(dict(node=row['node'], function=row['node'].partition(':')[2] or '<module>', file=row['file'],
                                      line=row['line'], column=None, call_line=row['line'],
-                                     how='name' if row.get('unresolved') else 'attribute',
+                                     how='name' if unresolved else 'attribute',
                                      method='delattr' if operation == 'delattr' else 'assign', kind=operation,
-                                     model=None if row.get('unresolved') else cls, field=attr, table=None, db_column=None,
+                                     model=None if unresolved else cls, field=attr, table=None, db_column=None,
                                      nested=False, unclear=False, schema=None, receiver=cls,
-                                     reason='attribute assignment matched by field name only' if row.get('unresolved') else '',
-                                     language=kind, **({} if row.get('unresolved') else {'owner': owner}),
+                                     reason='attribute assignment matched by field name only' if unresolved else '',
+                                     language=kind, **({} if unresolved else {'owner': owner}),
                                      **({'form': row['form']} if 'form' in row else {}),
                                      **({'value': row['value']} if row.get('literal') else {}),
                                      **({key: row[key] for key in ('value', 'values') if key in row} if row.get('values') else {})))
@@ -471,7 +499,7 @@ class MapHandle:
         `language`, its `writes` and, as `assignments`, the assignment rows `writes` reads (the `assignments.writes`
         part: none of a JS/TS file but its member assignments with a field)."""
         return [(path, error, {('assignments' if kind == 'assignments.writes' else kind): value for kind, value in data.items()})
-                for path, error, data in self._kinds('language', 'writes', 'assignments.writes')]
+                for path, error, data in self._kinds('language', 'writes', 'assignments.writes', 'field_types')]
 
     def writes_to(self, rows, target):
         """The rows of `writes()` that write `target`, in their order: what `writes(target)` gives when `rows` is
@@ -1147,8 +1175,8 @@ class MapHandle:
         read every field of x's class, `replace(x, f=...)` every field but those it sets (and writes none of x), and
         `getattr(x, 'f')` reads f. A method the class holds called through it (`self.save()`) is a call, not a read; any
         other call through an attribute reads it to call it (method 'call': a callback a field holds); a read through a
-        name nothing types (`p = Pane(); p.title`) or through an attribute of an undeclared type is not one of these
-        rows. Rows {node, function, file, line, model, field, method, owner, language}: `model` the class as `writes`
+        name nothing types, or through an attribute of an undeclared type, is not one of these rows. A local alias
+        with a mapped constructor or a declared return has the corresponding receiver type. Rows {node, function, file, line, model, field, method, owner, language}: `model` the class as `writes`
         names it (its qual), `owner` its module, `method` 'attribute', 'call' or the reading call (`asdict`, `vars`,
         `replace`, `getattr`), `field` '*' for every field, with `except` the fields it leaves. `target`
         (`Class.field`) keeps the rows that read that field, a '*' row that does not leave it too. `facts` reads these file facts (`field_reads` and `field_types` kinds, such as a baseline's)
@@ -1167,27 +1195,13 @@ class MapHandle:
 
     def _field_reads(self, records):
         """`field_reads` rows of these file records, each resolved to the class and field it reads."""
-        declared = {row['field']: row['type'] for data in records for row in data.get('field_types', ())}
-        classes = {key.rpartition('.')[0] for key in declared}
-        spelled = {}
-
-        def own(kind):
-            """The class id `module:Class` as the map names it: a module spelled by another importable name of its file
-            (`canonical`) is the map's; a class the map does not hold stays as spelled."""
-            if kind not in spelled:
-                spelled[kind] = kind if kind in classes else self.canonical(kind) or kind
-            return spelled[kind]
+        types = self._receiver_types(records)
         found = []
         for data in records:
             for row in data.get('field_reads', ()):
-                kind = own(row['type'])
                 *through, field = row['path']
-                for attribute in through:       # each attribute before the last is a field of a declared class type
-                    kind = declared.get(kind + '.' + attribute)
-                    if kind is None:
-                        break
-                    kind = own(kind)
-                if kind is None:
+                kind = types.resolve(row['type'], through)
+                if not kind:
                     continue
                 module, _, cls = kind.partition(':')
                 found.append(dict(node=row['node'], function=row['node'].partition(':')[2] or '<module>', file=row['file'],
@@ -1305,6 +1319,15 @@ class MapHandle:
                 up.setdefault(dst, {})[src] = how
         self._derived['calls'] = down, up
         return down, up
+
+    def python_name_calls(self, ident):
+        """Sources of unresolved dotted calls sharing a method name, whether or not a guessed edge exists."""
+        method = ident.rpartition('.')[2]
+        if not method or ':' in method:
+            return []
+        return [dict(node=node, file=file, line=line, text=spelling)
+                for node, file, line, spelling in self.con.execute(
+                    'SELECT DISTINCT node,file,line,spelling FROM unres WHERE last=? ORDER BY file,line,node', (method,))]
 
     def resolved_calls(self):
         """({caller: {callee}}, {callee: {caller}}) of the calls the map resolved: through an import or a lexical

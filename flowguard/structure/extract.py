@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from flowguard.map.common import read_source
-from flowguard.map.discovery_syntax import _FileVisitor
+from flowguard.map.discovery_syntax import _FileVisitor, _name as _call_spelling
 from flowguard.map.inventory import parse_python, syntax_tree
 from . import analysis as fgs
 from .roots import syspath_entries
@@ -597,6 +597,7 @@ def syntax_records(tree, module, rel):
     package = module if rel.endswith('__init__.py') else module.rpartition('.')[0]
     aliases = {}
     classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
+    functions = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     # The imports that type an annotation: the module's own, and those of a top-level `if TYPE_CHECKING:` block, which
     # bind a name only for the annotations (PEMELPM-317: `project: "LaterProject"` typed no write and no read), in
     # their order, a later import of a name replacing an earlier one.
@@ -653,18 +654,67 @@ def syntax_records(tree, module, rel):
         reading = {}
         called = set()            # the ids of the attribute nodes a call calls (`self.save()`): a call, not a read
 
+        def source_reference(self, expression):
+            """The module or class an import or a local name binds to, where the source spells one."""
+            if isinstance(expression, ast.Name) and self.reading.get(expression.id) is None:
+                if expression.id in self.reading and expression.id not in self.bindings:
+                    return None
+            if not isinstance(expression, (ast.Name, ast.Attribute)):
+                return None
+            name = self.resolve(expression)
+            prefix, dot, symbol = name.rpartition('.')
+            if dot:
+                return prefix + ':' + symbol
+            return module + ':' + name if name in functions or name in classes else None
+
         def receiver(self, expression):
-            """(class, attribute path) of the value `expression` gives, typed as a write's receiver is typed: `self` or
-            `cls` inside a class, a name `reading` holds, and an attribute of either (`controller.settings` is
-            Controller with path ['settings'], which `MapHandle.field_reads` follows through Controller's declared field
-            types); None for any other expression."""
+            """The receiver's declared class and attribute path, with an annotated call marked by ()."""
             if isinstance(expression, ast.Name):
                 if expression.id in self.reading:
                     return self.reading[expression.id]
                 return (module + ':' + self.cls, ()) if expression.id in ('self', 'cls') and self.cls else None
             if isinstance(expression, ast.Attribute) and (base := self.receiver(expression.value)) is not None:
                 return base[0], (*base[1], expression.attr)
+            if isinstance(expression, ast.Call):
+                function = expression.func
+                if self.resolve(function) in ('copy.copy', 'copy.deepcopy') and expression.args:
+                    return self.receiver(expression.args[0])
+                if isinstance(function, ast.Attribute) and (base := self.receiver(function.value)) is not None:
+                    return base[0], (*base[1], function.attr + '()')
+                if reference := self.source_reference(function):
+                    return reference + '()', ()
             return None
+
+        def narrowed(self, condition):
+            """An actual isinstance guard about one name proves its class only along the positive path."""
+            if not isinstance(condition, ast.Call) or not isinstance(condition.func, ast.Name):
+                return
+            if (condition.func.id != 'isinstance' or self.resolve(condition.func) != 'isinstance'
+                    or 'isinstance' in self.reading or 'isinstance' in functions or len(condition.args) != 2):
+                return
+            value, hint = condition.args
+            if isinstance(value, ast.Name) and (kind := typed_class(hint)):
+                self.reading[value.id] = (kind, ())
+
+        def visit_If(self, node):
+            # A conjunction evaluates left to right and only enters the body when each guard holds.
+            previous = self.reading.copy()
+            bindings = self.bindings.copy()
+            condition = node.test
+            tests = condition.values if isinstance(condition, ast.BoolOp) and isinstance(condition.op, ast.And) else [condition]
+            for test in tests:
+                self.visit(test)
+                self.narrowed(test)
+            for child in node.body:
+                self.visit(child)
+            positive, positive_bindings = self.reading, self.bindings
+            self.reading, self.bindings = previous.copy(), bindings.copy()
+            for child in node.orelse:
+                self.visit(child)
+            self.reading = {name: kind if positive.get(name) == kind else None
+                            for name, kind in {**positive, **self.reading}.items()}
+            self.bindings = {name: value for name, value in self.bindings.items()
+                             if value == positive_bindings.get(name)}
 
         def read_field(self, node, typed, field, **facts):
             """One `field_reads` row: `field` of the value `typed` (`receiver`) gives, read at `node`."""
@@ -785,15 +835,20 @@ def syntax_records(tree, module, rel):
             for expression in expressions:
                 self.visit(expression)
             old = self.qual, self.typed, self.bindings, self.reading
+            method = self.in_class_body()
             self.qual = old[0] + ('.' if old[0] else '') + node.name
+            if kind := typed_class(node.returns):
+                self.add('field_types', node, field=module + ':' + self.qual + '()', type=kind)
             args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
             self.typed = {arg.arg: kind for arg in args if (kind := typed_class(arg.annotation))}
             self.bindings = {name:value for name,value in self.bindings.items() if name not in {arg.arg for arg in args}}
             # The enclosing function's or module's reading names, those the parameters hide aside (a class body binds
             # none), and each parameter its annotation types.
             hidden = {arg.arg for arg in arguments}
-            self.reading = {name: value for name, value in self.reading.items() if name not in hidden}
+            self.reading = {**self.reading, **dict.fromkeys(hidden)}
             self.reading.update((name, (kind, ())) for name, kind in self.typed.items())
+            if method and arguments and arguments[0].arg in ('self', 'cls'):
+                self.reading[arguments[0].arg] = (module + ':' + self.cls, ())
             if node.name in ('__exit__','__aexit__') and exit_may_suppress(node):
                 self.add('handlers',node,kind='exit_method',type='may return true',name=None,end_line=node.end_lineno,
                          raises=False,reraise=False,non_raising=True,body=ast.unparse(node))
@@ -851,8 +906,14 @@ def syntax_records(tree, module, rel):
             elif resolved == 'getattr' and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) \
                     and isinstance(node.args[1].value, str) and (typed := self.receiver(node.args[0])) is not None:
                 self.read_field(node, typed, node.args[1].value, method='getattr')
-            self.add("syntax_calls", node, text=dotted or ast.unparse(node.func),resolved=resolved,
-                     positional_arg_count=len(node.args), keyword_count=len(node.keywords),
+            receiver = self.receiver(node.func.value) if isinstance(node.func, ast.Attribute) else None
+            if isinstance(node.func, ast.Attribute) and receiver is None:
+                reference = self.source_reference(node.func.value)
+                if reference and reference != self.resolve(node.func.value):
+                    receiver = (reference, ())
+            target = {'receiver': receiver, 'member': node.func.attr} if receiver else {}
+            self.add("syntax_calls", node, text=dotted or ast.unparse(node.func), resolved=resolved, **target,
+                     call_spelling=_call_spelling(node.func), positional_arg_count=len(node.args), keyword_count=len(node.keywords),
                      boolop_or_nonfinal=id(node) in self.or_nonfinal)
             if resolved == 'contextlib.suppress':
                 self.add('handlers',node,kind='suppress',type='suppress('+', '.join(ast.unparse(arg) for arg in node.args)+')',
@@ -938,21 +999,23 @@ def syntax_records(tree, module, rel):
                     receiver, attr = target.value, target.attr
                 else:
                     receiver, attr = None, ''
-                if isinstance(receiver, ast.Name) and receiver.id in ("self", "cls") and self.cls:
-                    field = self.cls + "." + attr
-                elif isinstance(receiver, ast.Name):
-                    kind = self.typed.get(receiver.id)
-                    if kind:
-                        owner, _, cls = kind.partition(':')
-                        field = cls + '.' + attr
-                    else:
-                        field, unresolved = receiver.id + '.' + attr, True
-                elif receiver is not None and key is not None:
-                    field, unresolved = ast.unparse(receiver) + '.' + key, True
+                receiver_hint = self.receiver(receiver) if receiver is not None and key is None else None
+                if receiver_hint is not None and not receiver_hint[1]:
+                    owner, _, cls = receiver_hint[0].partition(':')
+                    field = cls + '.' + attr
+                    unresolved = receiver_hint[0].endswith('()')
+                elif receiver is not None:
+                    field, unresolved = ast.unparse(receiver) + '.' + attr, True
                 elif isinstance(target, ast.Name) and self.cls and self.qual == self.cls:
                     field = self.cls + '.' + target.id     # a class-body default belongs to its class
+                if (receiver_hint == (module + ':' + self.cls, ()) and isinstance(receiver, ast.Name)
+                        and receiver.id in ('self', 'cls') and operation == 'assign'):
+                    assigned = self.receiver(value) if value is not None else None
+                    self.add('field_types', node, field=module + ':' + self.cls + '.' + attr,
+                             type=assigned[0] if assigned and not assigned[1] else None, inferred=True)
                 self.add("assignments", node, field=owner + ":" + field,
                          value=value.value if literal else None, literal=literal, unresolved=unresolved, **computed, **form,
+                         **({'receiver_type': receiver_hint} if receiver_hint else {}),
                          **({'operation': operation} if operation != 'assign' else {}))
 
         def literal(self, node):
@@ -1059,6 +1122,9 @@ def syntax_records(tree, module, rel):
                 optional = 'None' in ast.unparse(node.annotation) or 'Optional' in ast.unparse(node.annotation)
                 self.add('field_types', node, field=module + ':' + self.cls + '.' + node.target.id, type=kind,
                          **({'optional': True} if optional else {}))
+            if (isinstance(node.target, ast.Attribute) and self.cls and isinstance(node.target.value, ast.Name)
+                    and node.target.value.id in ('self', 'cls') and (kind := typed_class(node.annotation))):
+                self.add('field_types', node, field=module + ':' + self.cls + '.' + node.target.attr, type=kind)
             if isinstance(node.target, ast.Name) and (kind := typed_class(node.annotation)):
                 self.typed[node.target.id] = kind
             self.assignment(node, [node.target], node.value)

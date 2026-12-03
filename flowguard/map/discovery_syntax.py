@@ -192,8 +192,9 @@ class _FileVisitor(ast.NodeVisitor):
                 fn['ctor_calls'].append([name, arguments])
         if fn is not None and name:
             fn['calls'].add(name)
-            fn['calls'].update(_name(arg) for arg in [*node.args, *(kw.value for kw in node.keywords)]
-                               if isinstance(arg, (ast.Name, ast.Attribute)))
+            if name not in ('isinstance', 'issubclass'):
+                fn['calls'].update(_name(arg) for arg in [*node.args, *(kw.value for kw in node.keywords)]
+                                   if isinstance(arg, (ast.Name, ast.Attribute)))
             root_name = name.split('.', 1)[0]
             imports = {**self.imports, **fn['local_imports']} if root_name not in fn['locals'] else {}
             ctor = self.instances.get(f'{self._symbol()}|{root_name}', '') or self.instances.get(f'|{root_name}', '')
@@ -228,26 +229,34 @@ class _FileVisitor(ast.NodeVisitor):
 
     def visit_Assign(self, node: ast.Assign) -> None:
         fn = self._fn()
-        if fn is not None:
-            fn["locals"].update(t.id for t in node.targets if isinstance(t, ast.Name))
+        pairs = []
         for target in node.targets:
+            if (isinstance(target, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List))
+                    and len(target.elts) == len(node.value.elts)
+                    and not any(isinstance(item, ast.Starred) for item in target.elts)):
+                pairs.extend(zip(target.elts, node.value.elts))
+            else:
+                pairs.append((target, node.value))
+        if fn is not None:
+            fn["locals"].update(target.id for target, _ in pairs if isinstance(target, ast.Name))
+        for target, value in pairs:
             self._write_target(target)
-            ctor = _name(node.value.func) if isinstance(node.value, ast.Call) else ""
+            ctor = _name(value.func) if isinstance(value, ast.Call) else ""
             if isinstance(target, ast.Name) and ctor and ctor.rsplit(".", 1)[-1][:1].isupper():
                 self.instances[f"{self._symbol() if self.scope else ''}|{target.id}"] = ctor
             if (fn is not None and fn["class"] and self._symbol() == f"{fn['class']}.__init__"
                     and isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
                     and target.value.id == "self"):
-                value = node.value
+                assigned_value = value
                 if (isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or) and len(value.values) == 2
                         and isinstance(value.values[0], ast.Name)):
                     value = value.values[1]
                 assigned = _name(value.func) if isinstance(value, ast.Call) else ""
                 key = f"{fn['class']}|self.{target.attr}"
-                if isinstance(node.value, ast.Name) and node.value.id in fn.get("params", ()):
+                if isinstance(assigned_value, ast.Name) and assigned_value.id in fn.get("params", ()):
                     # Constructor injection: the class comes from an annotation or from the call sites.
-                    self.injected[key] = node.value.id
-                    assigned = fn["annotations"].get(node.value.id, "")
+                    self.injected[key] = assigned_value.id
+                    assigned = fn["annotations"].get(assigned_value.id, "")
                 previous = self.instances.get(key, assigned)
                 self.instances[key] = assigned if assigned and previous == assigned else "<unresolved>"
         self.generic_visit(node)

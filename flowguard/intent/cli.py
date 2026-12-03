@@ -1240,12 +1240,25 @@ def _node_lines(graph, node, header, *, full, again, writes=None, callers=None):
         found.sort(key=lambda caller: (caller in places and places[caller][1] in tests, caller))
         spelled = [f'{places[caller][0]} ({places[caller][1]}:{places[caller][2]})' if caller in places else caller
                    for caller in found]
-        if not found:
+        name_calls = graph.python_name_calls(ident) if node['language'] == 'python' else []
+        name_count = len(name_calls)
+        only = [f'{row["file"]}:{row["line"]} {row["node"].partition(":")[2]} ({row["text"]})' for row in name_calls]
+        if not found and name_count:
+            label = '1 call matches' if name_count == 1 else f'{name_count} calls match'
+            full_hint = ' (show --full lists them)' if name_count > 1 and not full else ''
+            lines.append(label + ' by name only (receiver not resolved): ' + only[0] + full_hint)
+        elif not found:
             lines.append('called by no function through a call the map resolved (a call matched by its name alone is not counted)')
         else:
+            extra = ''
+            if name_count:
+                label = '1 more call matches' if name_count == 1 else f'{name_count} more calls match'
+                extra = f'; {label} by name only' + (' (show --full lists them)' if not full else '')
             lines.append(f'called by {_counted(len(found), "function")} through '
                          f'{"a resolved call" if len(found) == 1 else "resolved calls"}: {named(spelled)}'
-                         + (f' ({rest})' if not full and len(found) > NODE_NAMES else ''))
+                         + (f' ({rest})' if not full and len(found) > NODE_NAMES else '') + extra)
+        if full and name_calls:
+            lines.extend(f'  {call} (by name)' for call in only if found or call != only[0])
     if node['kind'] == 'method' and node['cls']:
         # A property is read, not called (PEMEL23-5b: `show PaneHandle.highlighted` said only `called by no function`):
         # the functions that read a method as an attribute of its class, as `MapHandle.field_reads` types a read.
@@ -1709,6 +1722,8 @@ def show(cfg, query=None, *, full=False, last=False):
                           for order, (row, line) in enumerate(zip(written, _write_lines(cfg, written, fixtures=True))))
             unknown = '' if fields else _unknown_model(graph, name)
             from . import health, owners as checks       # several files write it and nobody owns it: say so first
+            name_writes = checks.name_write_lines(graph, (), name)
+            ranked.extend((1999 - order / max(len(name_writes), 1), line) for order, line in enumerate(name_writes))
             change = checks.Change(cfg, graph, None)
             for issue in health.writers(change, index, written, listed=True).issues:
                 ranked.append((2001, _structure_line(cfg, issue)))

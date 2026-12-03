@@ -293,7 +293,7 @@ class Change:
             if paths:
                 facts = [data for path, _, data in self.graph.write_records() if path not in paths]
                 facts += [record for path in sorted(paths)       # the kinds `writes(facts=)` reads
-                          if (record := self.old_record(path, ('language', 'writes', 'assignments')))]
+                          if (record := self.old_record(path, ('language', 'writes', 'assignments', 'field_types')))]
                 self._baseline_writes[key] = self.graph.writes(target, by_name=by_name, facts=facts,
                                                                definitions=self.baseline_definitions())
             else:
@@ -1604,6 +1604,7 @@ def field_impact(change, index):
         return nodes[ident]
 
     open_writers, readers_of = None, {}
+    unnamed_fields = None
     for function, (added, removed) in changes.items():
         if function in absorbed:
             continue
@@ -1630,7 +1631,11 @@ def field_impact(change, index):
             if shown not in readers_of:
                 readers_of[shown] = sorted({row_function(read) for read in graph.field_reads(shown)})
             readers, read = readers_of[shown], shown
-            counted = f', {_counted(len(readers), "reader")} (untyped reads not counted)'
+            if unnamed_fields is None:
+                unnamed_fields = {item['field'] for item in graph.writes(by_name=True)
+                                  if item['language'] == 'python' and item['how'] == 'name'}
+            trust = 'untyped reads and writes not counted' if row['field'] in unnamed_fields else 'untyped reads not counted'
+            counted = f', {_counted(len(readers), "reader")} ({trust})'
         else:
             table = row.get('table') or model         # SQL that reads the table (FROM, JOIN) reads the model too
             if (model, table) not in readers_of:
@@ -1933,14 +1938,19 @@ class _Paths:
         lines of the map's call edges from `sources`, `function` and its callbacks, or anywhere in it for a call
         `_imported_member_calls` resolved, which has no edge), or None: a call only on some paths, none spelled with the
         callee's name (an import alias), or a function `parsed` does not find."""
-        from flowguard.structure.query import call_on_every_path
+        from flowguard.structure.query import calls, on_every_path
         from flowguard.structure.readers import ecma
         target, found = self.graph.node(callee), self.parsed(function)
         if target is None or found is None:
             return None
         (node, language, parsed), name = found, target['qual'].rpartition('.')[2]
         if language == 'python':
-            return 0 if call_on_every_path(parsed, name, self.suppresses(node)) else None
+            lines = self.lines(callee, sources)
+            if lines is None:
+                return None
+            reached = on_every_path(parsed, lambda item: calls(item, name) and item.lineno in lines,
+                                    self.suppresses(node))
+            return 0 if reached else None
         return ecma.call_on_every_path(*parsed, (node['line'], node['end_line']), name, self.lines(callee, sources))
 
     def lines(self, callee, sources):
@@ -1964,7 +1974,8 @@ class _Paths:
             return False
         (node, language, parsed), name = found, target['qual'].rpartition('.')[2]
         if language == 'python':
-            return anywhere(parsed, lambda item: calls(item, name))
+            lines = self.lines(callee, sources)
+            return lines is not None and anywhere(parsed, lambda item: calls(item, name) and item.lineno in lines)
         return ecma.calls_in(*parsed, (node['line'], node['end_line']), name, self.lines(callee, sources))
 
     def found_write(self, function, rows):
@@ -2617,13 +2628,15 @@ def show_lines(cfg, graph, index, name):
     look-alikes; and for a writers or together agreement the fix the red line leaves out (4.7: a red line names no
     way to silence it)."""
     lines, listed = [], set()
+    name_outside = set()
     agreements = index.named(name)
     for owner in agreements:
         if owner.kind == 'owner' and owner.writers:
             rows, fixtures, outside = _writers_rows(graph, owner)
             where = _agreement_place(graph, owner, "writers")
             lines.append(_writers_head(graph, owner))
-            lines.extend('outside writers: ' + _plain(row) for row in outside)
+            lines.extend('outside writers: ' + _plain(row) for row in outside if not _name_only(row))
+            name_outside.update(_write_site(row) for row in outside if _name_only(row))
             fixtures = [row for row in fixtures if not _allowed(row, owner.writers)]
             lines.extend('test fixture (not held): ' + _plain(row) for row in fixtures)
             unclear = [row for row in rows if row.get('unclear')]
@@ -2649,11 +2662,7 @@ def show_lines(cfg, graph, index, name):
             lines.append(f'same {owner.name} ref {owner.file}:{owner.target_line}; {len(similar)} unregistered look-alikes '
                          '(not run here; check --all compares them)')
             lines.extend(f'look-alike {row["file"]}:{row["line"]} {row["qual"]}' for row in similar)
-    held, unheld = _name_matches(graph, agreements, name)
-    lines.extend(f'writes {name} ' + _plain(row) for row in held if _name_only(row) and _write_site(row) not in listed)
-    if unheld:
-        lines.append('matched by field name only (not held)')
-        lines.extend('  ' + _plain(row, match=False) for row in unheld)
+    lines.extend(name_write_lines(graph, agreements, name, listed=listed, outside=name_outside))
     return lines
 
 
@@ -2762,15 +2771,36 @@ def _field_writes(graph, name):
     return fields[name]
 
 
+def name_write_lines(graph, agreements, name, *, listed=(), outside=()):
+    held, unheld = _name_matches(graph, agreements, name)
+    matched = [row for row in held if _name_only(row) and (_write_site(row) not in listed or _write_site(row) in outside)]
+    lines = []
+    if matched:
+        writers = any(owner.kind == 'owner' and owner.writers for owner in agreements)
+        caption = ' (a writers agreement holds them)' if writers else ''
+        lines.append('writes matched by field name only' + caption)
+        for row in matched:
+            prefix = 'outside writers: ' if _write_site(row) in outside else '  '
+            lines.append(prefix + _plain(row))
+    if unheld:
+        lines.append('matched by field name only (not held)')
+        lines.extend('  ' + _plain(row, match=False) for row in unheld)
+    if matched or unheld:
+        lines.append('untyped writes not counted')
+    return lines
+
+
 def _name_matches(graph, agreements, name):
     """The field's name matches, split according to whether any agreement of that field holds them."""
     classes = {_agreed_class(graph, owner) for owner in agreements if owner.kind == 'owner' and (owner.writers or owner.pairs)}
     held, unheld = [], []
-    if classes:
-        for row in _field_writes(graph, name):
-            if _name_only(row) or row.get('form') == 'key':
-                rows = held if any(holds_field(row, graph=graph, cls=cls) for cls in classes) else unheld
-                rows.append(row)
+    for row in _field_writes(graph, name):
+        if _name_only(row) or row.get('form') == 'key':
+            if classes:
+                accepted = any(holds_field(row, graph=graph, cls=cls) for cls in classes)
+            else:
+                accepted = row.get('language') == 'python' and row.get('form') != 'key' and row.get('kind') != 'inplace'
+            (held if accepted else unheld).append(row)
     return held, unheld
 
 
