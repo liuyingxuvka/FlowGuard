@@ -104,7 +104,9 @@ Record an agreement when the owner confirmed it, a future agent might accidental
 
 ## Delegated work
 
-Words another AI wrote retain that attribution even when delivered as a user message. Use `req add` for the owner's actual words. The coordinator can pass the R number or exact quote and label any added instructions as coordinator instructions. A delegated agent can take a question for the owner to the coordinator and use `known add --act ask` for a decision about the code in the same change. Agents editing code can use separate worktrees, run `new-task` there and quote the final FlowGuard block verbatim. The coordinator can check the merged commit again.
+An AI-authored handoff retains its source when the owner forwards it. If the message contains both the owner's decision and an AI draft, archive only the words the owner wrote. The coordinator can pass the R number or exact quote and label any added instructions as coordinator instructions. A delegated agent can take a question for the owner to the coordinator and use `known add --act ask` for a decision about the code in the same change. Agents editing code can use separate worktrees, run `new-task` there and quote the final FlowGuard block verbatim. The coordinator can check the merged commit again.
+
+When the owner identifies a forwarded draft that was incorrectly archived, record the correction with `python -m flowguard req retire R1 --not-owner`. The archive keeps the original bytes with a retirement receipt. If the owner replaces a genuine earlier instruction, archive the new words with `python -m flowguard req add - --id R2 --supersedes R1`.
 
 ## Owner rules and open items
 
