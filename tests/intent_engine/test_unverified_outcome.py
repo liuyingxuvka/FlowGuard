@@ -499,9 +499,21 @@ def test_an_unanchored_changed_function_whose_replay_is_refused_is_listed_unveri
     root = _project(tmp_path / 'p', files)
     _change(root, 'policy.py', '    return days <= 3', '    open("audit.log", "a").close()\n    return days <= 3')
     result, text = _pytest(root, '-q')
-    # Not an anchor or a rule: nothing is lost and nothing is red, but the grey is never quiet.
-    assert result.returncode == 0 and 'observation lost' not in text and not re.search(r'^red: ', text, re.M), text
-    assert block(result)[1:] == ['not compared: limit (policy.py:1) (uses attribute close) -> not a failure'], text
+    # The ordinary test calls the function. Its side effect prevents sealed replay without losing the observation.
+    assert result.returncode == 0 and '2 passed' in text and 'observation lost' not in text, text
+    assert not re.search(r'^red: ', text, re.M), text
+    assert block(result)[1:] == [
+        'not compared: 1 function ran in project tests (uses attribute close) -> sealed comparison unavailable',
+    ], text
+    saved, text = _cli(root, 'show', '--last', '--full')
+    assert saved.returncode == 0, text
+    lines = text.splitlines()
+    start = lines.index('not compared: limit (policy.py:1) -> not a failure')
+    assert lines[start + 1:start + 4] == [
+        '    uses attribute close',
+        '    at policy.py:1',
+        '    ran in 1 test: tests/test_policy.py::test_limit; FlowGuard did not read its assertions',
+    ], text
     assert not (root / 'audit.log').exists()
 
 

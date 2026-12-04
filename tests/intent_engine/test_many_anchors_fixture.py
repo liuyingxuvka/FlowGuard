@@ -1,8 +1,8 @@
 """A project with 30 anchors, ten rules, copy groups and database reads, in full ordinary pytest runs.
 
 The project is `tests/fixtures/many_anchors` (see its README). Without the plugin its 34 tests pass;
-with the plugin and no change the run passes quietly; a change against the owner's words, and a copy
-that drifts from its owner, are red with their source and the places involved. Only behaviour is
+with the plugin and no change the run reports its existing unverified rules. A change against the
+owner's words or a copy that drifts from its owner is red with its source and the places involved. Only behaviour is
 asserted here; the run times are measured outside the suite.
 """
 from pathlib import Path
@@ -95,11 +95,16 @@ def test_without_a_change_the_run_passes_quietly(shop):
     # 75 items, as before the sealed comparison (62 passed, 13 unverified): the anchors that read a literal
     # constant from shop.settings run sealed with that constant read from its source, never imported.
     assert '62 passed, 13 unverified' in result.stdout, text
-    # Nothing red, changed or before: the timed first line and the one line of what could not be compared.
+    # No new findings. The full run names the existing unverified declarations and their saved details.
     title, *rest = block(text)
     assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\): 0 red, 22 not compared; \d+\.\d s', title), title
-    assert rest == ['not compared: 22 items (assumed: confirm against actual owner words, or not exhaustively checked) '
-                    '-> not a failure'], rest
+    assert rest == ['not compared: ADULT_RULE[rules] (rules.py:70), BOOKING_RULE[rules] (rules.py:19), '
+                    'FREE_SHIPPING_RULE[rules] (rules.py:35), +19 more (show --last) (unverified agreements or checks) '
+                    '-> run their tests or check these items'], rest
+    shown = last(shop)
+    assert 'not compared: DEPOSIT_REVIEW' not in shown
+    assert 'assumed -> confirm against actual owner words' in shown
+    assert 'not exhaustively checked (grid 10 of 10)' in shown
     with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         greys = {item: json.loads(payload)['grey'] for item, payload in connection.execute('SELECT item, payload FROM result')
                  if json.loads(payload)['verdict'] == 'grey'}

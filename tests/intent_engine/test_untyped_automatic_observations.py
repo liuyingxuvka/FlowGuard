@@ -65,5 +65,10 @@ def test_untyped_opaque_context_runs_its_protocol_once_and_is_not_compared(tmp_p
     readings=[item for item in report['items'] if 'use_context' in item.get('name','')+' '.join(item.get('reasons',()))]
     assert readings==[dict(changed=0,changes=[],complete=False,name='uncovered',reasons=['use_context (policy.py:1): argument ctx: Context is not JSON data'],
                            status='grey',total=0)],text+'\n'+json.dumps(report)
-    assert not [line for line in last(tmp_path).splitlines() if line.startswith('red: ')],last(tmp_path)
-    assert 'not compared: use_context (policy.py:1) (argument ctx: Context is not JSON data) -> not a failure' in text.splitlines(),text
+    shown = last(tmp_path).splitlines()
+    assert not [line for line in shown if line.startswith('red: ')], shown
+    detail = shown.index('not compared: use_context (policy.py:1) -> not a failure')
+    assert shown[detail + 1:detail + 4] == [
+        '    argument ctx: Context is not JSON data', '    at policy.py:1', '    ran in 1 test'], shown
+    assert ('not compared: 1 function ran in project tests (argument ctx: Context is not JSON data) '
+            '-> sealed comparison unavailable') in text.splitlines(), text

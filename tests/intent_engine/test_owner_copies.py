@@ -389,7 +389,6 @@ def test_copies_a_test_reached_only_with_dates_say_nothing_until_this_change_edi
             assert iso_week_number(datetime.date(2026, 1, 1)) == 1 and granularity_for_span(3) == 'DAY'
     """})
     chart, toolbar = root / 'planning/chart.py', root / 'planning/toolbar.py'
-    reason = 'argument day:'
     def said():
         result = _pytest(root)
         assert result.returncode == 0 and '1 passed' in result.stdout, _text(result)
@@ -398,12 +397,16 @@ def test_copies_a_test_reached_only_with_dates_say_nothing_until_this_change_edi
     chart.write_text(textwrap.dedent(WEEK_CHART).lstrip().replace('days <= 14', 'days <= 15'), encoding='utf-8')
     assert said() == []                                   # an edit beside a copy
     code, text = _check(root, '--all')
-    assert code == 0 and 'not compared: ISO_WEEK_NUMBER -> not a failure' in _block(text), text     # --all lists it
+    assert code == 0 and _block(text)[1:] == [
+        'not compared: same ISO_WEEK_NUMBER (chart.py:5) (unverified agreements or checks) '
+        '-> run the agreement tests or review these copies'], text
     chart.write_text(textwrap.dedent(WEEK_CHART).lstrip(), encoding='utf-8')
     toolbar.write_text(textwrap.dedent(WEEK_TOOLBAR).lstrip().replace('// 7 + 1', '// 7 + 2 - 1'), encoding='utf-8')
     line, = said()                                       # an edit of a copy
     assert 'ISO_WEEK_NUMBER (chart.py:5)' in line and 'unverified agreements or checks' in line, line
-    assert reason in _cli_fixture.last(root)
+    shown = _cli_fixture.last(root)
+    assert 'argument day: date is not JSON data' in shown, shown
+    assert 'no recorded JSON inputs' in shown and 'ran in project tests' not in shown, shown
 
 
 # ---- round 22 F1: a same-name red names every copy's answer and chooses none -------------------------------

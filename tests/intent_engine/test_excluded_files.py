@@ -524,6 +524,8 @@ CAUSE = {'tool': 'baseline pyproject.toml: tool.flowguard is a string (not a tab
          'int': 'baseline pyproject.toml: tool.flowguard.authority_docs is an integer (not an array of strings)',
          'str': 'baseline pyproject.toml: tool.flowguard.authority_docs is a string (not an array of strings)',
          'toml': 'baseline pyproject.toml does not parse: Invalid statement (at line 5, column 1)'}
+DOC_CHECK = ('not compared: DOC[rules] (add.py:4) (unverified agreements or checks) '
+             '-> run their tests or check these items')
 
 
 @pytest.mark.parametrize('kind', list(AUTHORITY))
@@ -557,19 +559,16 @@ def test_a_baseline_authority_docs_that_cannot_be_read_leaves_a_document_source_
     shown = text.splitlines()
     assert result.returncode == 0 and 'Traceback' not in text and '2 passed, 1 unverified' in text, text
     assert not [line for line in shown if line.startswith(('red: ', 'before: '))], text
-    said = [line for line in shown if line.startswith('not compared: ')]
-    if kind in ('tool', 'toml'):        # the map's line of the files this change takes out of it says the same
-        assert len(said) == 1 and said[0].startswith('not compared: 3 items: DOC[rules], source rule.exact-add and the '
-                                                      'files this change takes out of the map (baseline pyproject.toml'), text
-        assert said[0].endswith('...model only: bind the actual code home) -> not a failure'), text    # reasons cut
-    else:
-        assert said == ['not compared: 2 items: DOC[rules] and source rule.exact-add '
-                        f'({_head(CAUSE[kind])}, or model only: bind the actual code home) -> not a failure'], text
+    source = ('2 items: source rule.exact-add and the files this change takes out of the map'
+              if kind in ('tool', 'toml') else 'source rule.exact-add')
+    assert [line for line in shown if line.startswith('not compared: ')] == [
+        DOC_CHECK, f'not compared: {source} ({_head(CAUSE[kind])}) -> not a failure'], text
     last = _flowguard(root, 'show', '--last').stdout.splitlines()
     for item in ('source rule.exact-add', 'DOC[rules]'):
         detail = last[last.index(f'not compared: {item} -> not a failure') + 1]
         assert detail.startswith(f'    {CAUSE[kind]}; whether this change broke it is not known: '), last
     assert last[last.index('not compared: source rule.exact-add -> not a failure') + 1].endswith(now), last
+    assert '    model only -> bind the actual code home' in last, last
     static = _flowguard(root, 'check', '--static')
     shown = display_text(static).splitlines()
     assert static.returncode == 0 and static.stderr == '' and 'Traceback' not in static.stdout, static.stdout + static.stderr
@@ -604,7 +603,6 @@ def test_a_document_without_the_words_at_the_baseline_is_before_whatever_its_aut
     (root / 'pyproject.toml').write_bytes(PROJECT + b'\n[tool.flowguard]\nauthority_docs = ["AGENTS.md"]\n')
     assert _flowguard(root, 'new-task').returncode == 0
     mapped = kind in ('tool', 'toml')         # [tool.flowguard] itself cannot be read: exclude's reader cannot either
-    model = 'DOC[rules] (model only: bind the actual code home)'
     entry = ('before: source rule.exact-add at rules.toml:rule.exact-add was broken at task start '
              '-> quote the document exactly')
     intent = 'before: source DOC at add.py:4 was broken at task start -> there at task start; yours to change if your task is about it'
@@ -616,17 +614,16 @@ def test_a_document_without_the_words_at_the_baseline_is_before_whatever_its_aut
 
     result = _pytest(root)
     assert '2 passed, 1 unverified' in result.stdout, result.stdout
-    assert lines(result, 'red: ', 'before: ', 'not compared: ') == [
-        'not compared: 2 items: DOC[rules] and the files this change takes out of the map (model only: bind the actual '
-        f'code home, or {_head(CAUSE[kind])}) -> not a failure' if mapped else f'not compared: {model} -> not a failure']
-    assert lines(_flowguard(root, 'check', '--static'), 'red: ', 'before: ', 'not compared: ') == (
-        [f'not compared: the files this change takes out of the map ({_head(CAUSE[kind])}) -> not a failure']
-        if mapped else [])
+    mapping = [f'not compared: the files this change takes out of the map ({_head(CAUSE[kind])}) -> not a failure'] if mapped else []
+    assert lines(result, 'red: ', 'before: ', 'not compared: ') == [DOC_CHECK, *mapping]
+    last = _flowguard(root, 'show', '--last').stdout.splitlines()
+    assert '    model only -> bind the actual code home' in last, last
+    assert lines(_flowguard(root, 'check', '--static'), 'red: ', 'before: ', 'not compared: ') == mapping
     excluded = ['not compared: the files this change takes out of the map -> not a failure'] if mapped else []
     assert lines(_flowguard(root, 'check', '--static', '--all'), 'red: ', 'before: ', 'not compared: ') == [
         entry, *excluded]
     assert lines(_flowguard(root, 'check', '--all'), 'red: ', 'before: ', 'not compared: ') == [
-        intent, entry, 'not compared: DOC[rules] -> not a failure', *excluded]
+        intent, entry, DOC_CHECK, *excluded]
 
 
 @pytest.mark.parametrize('document, problem', [

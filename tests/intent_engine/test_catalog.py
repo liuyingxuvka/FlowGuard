@@ -1841,7 +1841,7 @@ def test_copies_that_agree_again_make_their_known_entry_known_fixed_in_pytest_an
     them agreeing, so the entry may be fixed: `known fixed?`, never `known`. check --static compares no copies: the
     change touches one of the entry's sites, `known`, naming that site, how many the entry has and its question."""
     from tests.intent_engine.test_unverified_outcome import _cli, _project, _pytest
-    from tests.intent_engine._cli_fixture import block
+    from tests.intent_engine._cli_fixture import block, last
     root = _project(tmp_path / 'p', FEES)
     path = root / 'fees.py'
     path.write_text(path.read_text(encoding='utf-8').replace('(days - 3) * 3', '(days - 3) * 2'), encoding='utf-8')
@@ -1849,9 +1849,14 @@ def test_copies_that_agree_again_make_their_known_entry_known_fixed_in_pytest_an
              'settles it, say so in your report')
     for run, (result, _), expected in (
             ('pytest', _pytest(root, '-q'), [fixed]),
-            ('check', _cli(root, 'check'), [fixed, 'not compared: FEE (returns, or numeric classes are not readable here: '
-                                                   'compared on 9 representative values) -> not a failure'])):
+            ('check', _cli(root, 'check'), [fixed, 'not compared: same FEE (fees.py:2) (unverified agreements or checks) '
+                                                   '-> run the agreement tests or review these copies'])):
         assert result.returncode == 0 and block(result)[1:] == expected, (run, result.stdout + result.stderr)
+    shown = last(root).splitlines()
+    unverified = shown.index('not compared: same FEE -> run the agreement tests or review these copies')
+    reason = ('    numeric classes are not readable here: compared on 9 representative values (boundaries, halves, '
+              'negatives, non-finite); agreement on them is not a proof')
+    assert shown[unverified + 2:unverified + 5] == [reason, '    at fees.py:2', '    at fees.py:9'], shown
     result, _ = _cli(root, 'check', '--static')
     assert result.returncode == 0 and block(result)[1:] == [
         'known: known.fee-copies at fees.py:preview_fee (1 of 2 places): Which daily late fee is right, 2 or 3? -> an open '

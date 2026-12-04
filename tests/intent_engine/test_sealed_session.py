@@ -609,7 +609,8 @@ def test_same_name_copies_whose_baseline_does_not_parse_are_not_compared_in_pyte
     from tests.intent_engine._cli_fixture import main
     (tmp_path / 'tests/test_case.py').write_text('def test_nothing():\n    assert True\n')
     assert main(['--root', str(tmp_path), 'check'], cwd=tmp_path) == 0
-    assert _unparsed(tmp_path, 'not compared: STANDING -> not a failure').startswith(
+    named = 'not compared: same STANDING -> run the agreement tests or review these copies'
+    assert _unparsed(tmp_path, named).startswith(
         'baseline comparison unavailable (other.py:2 preview: other.py does not parse at the baseline: '), last(tmp_path)
 
 
