@@ -320,7 +320,7 @@ def _test_coverage(count, test_ids, *, full):
 
 def _run_lines(run, full=False, *, locations=None, has_full=False):
     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
-    ran it and when (`FlowGuard 6.0.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
+    ran it and when (`FlowGuard 6.1.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
     no version), a later start of the slot that did not report, pytest's own outcome, the run's first line, then every
     one of its lines (no budget, no cut, full paths) with its detail indented under it; how many members an
     `act = "ignore"` entry of known.toml covered, when any did; and the unchanged points an explicit comparison

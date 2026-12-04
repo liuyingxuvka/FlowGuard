@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v6.1.0 - 2026-12-04 - Name verification gaps and simplify setup
+
+**Minor release.** Reports distinguish verification gaps from ordinary test execution. Existing saved inputs and command entry points remain supported.
 
 - `init` keeps an existing CI fragment and previews changes to its check commands. When a Vitest package separates its integration suite, setup can recommend a scoped unit script that runs the static check.
 - An inline `typeof import(...)` type that the TypeScript reader cannot parse stays unverified and includes a type-alias workaround.
