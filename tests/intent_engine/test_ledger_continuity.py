@@ -144,6 +144,52 @@ def test_changed_registered_handler_body_is_only_impact(tmp_path):
     assert 'policy.py:drop:OSError handler body changed since task start; its reason was written for the earlier body' in changed.impacts[0].text
 
 
+def test_inline_typescript_import_type_suggests_an_alias_but_leaves_the_ledger_unverified(tmp_path, capsys):
+    probe = 'tests/probe.test.ts'
+    inline = """\
+export async function read(original: <T>() => Promise<T>) {
+  return await original<typeof import('./module')>();
+}
+"""
+    alias = "type Module = typeof import('./module');\n" + inline.replace("typeof import('./module')", 'Module')
+    write(tmp_path, ledger.LEDGER, '')
+    write(tmp_path, 'tests/module.ts', 'export const value = 42;\n')
+    write(tmp_path, probe, inline)
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    commit(tmp_path, 'TypeScript grammar sample')
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    capsys.readouterr()
+
+    prefix = f'not checked: {probe} is unverified: source parse failed: grammar contains '
+    assert cli.main(['ledger', 'check'], cwd=tmp_path) == 0
+    summary, issue = capsys.readouterr().out.splitlines()
+    assert summary.endswith('0 red, 1 unverified')
+    assert issue.startswith(prefix + 'ERROR at 2:50 (">()"); tree-sitter-typescript ')
+    hint = 'Try declaring `type Module = typeof import("...")` and calling with `<Module>()`.'
+    assert issue.endswith(f'facts are partial syntax only. {hint}')
+
+    write(tmp_path, probe, alias)
+    assert cli.main(['ledger', 'check'], cwd=tmp_path) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        'FlowGuard fallback ledger: 0 entries (0 legacy), 0 code handlers; 0 red, 0 unverified']
+
+    write(tmp_path, probe, alias + 'function fallback(work: () => number) { try { return work(); } catch { return 0; } }\n')
+    assert cli.main(['ledger', 'check'], cwd=tmp_path) == 1
+    checked = capsys.readouterr().out
+    assert '1 code handler; 1 red, 0 unverified' in checked
+    assert f'{probe}:fallback:any' in checked
+
+    unrelated = ((inline.replace("'./module'", 'path'), 'ERROR at 2:44 (">()")'),
+                 ('const invalid = ;\n// ' + inline.splitlines()[1] + '\n', 'ERROR at 1:15 ("=")'))
+    for broken, diagnostic in unrelated:
+        write(tmp_path, probe, broken)
+        assert cli.main(['ledger', 'check'], cwd=tmp_path) == 0
+        summary, issue = capsys.readouterr().out.splitlines()
+        assert summary.endswith('0 red, 1 unverified')
+        assert issue.startswith(prefix + diagnostic + '; tree-sitter-typescript ')
+        assert issue.endswith('; facts are partial syntax only')
+
+
 def test_definitely_raising_same_file_helpers_are_not_fallbacks(tmp_path):
     cfg = fixture(tmp_path, initialized=False)
     write(tmp_path, 'policy.py', """\

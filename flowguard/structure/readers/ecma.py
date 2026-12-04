@@ -328,6 +328,34 @@ def named_scope(scope):
     return '.'.join(part for part in parts if part) or '<module>'
 
 
+def _inline_import_type_error(error):
+    """The TypeScript grammar reads `f<typeof import('...')>()` as a comparison followed by an error."""
+    if error.type != 'ERROR':
+        return False
+    tail = [child for child in error.children if child.type not in COMMENTS]
+    if [child.type for child in tail] != ['>', 'formal_parameters'] or tail[1].has_error \
+            or any(child.type not in COMMENTS for child in tail[1].named_children):
+        return False
+    head = error.prev_named_sibling
+    if head is not None and head.type == 'variable_declarator':
+        head = head.child_by_field_name('value')
+    if head is None or head.type != 'binary_expression' or head.has_error or operator(head) != '<':
+        return False
+    callee = head.child_by_field_name('left')
+    if callee is not None and callee.type == 'await_expression':
+        callee = value_of(callee)
+    query = head.child_by_field_name('right')
+    if (callee is None or callee.type not in ('identifier', 'member_expression')
+            or query is None or query.type != 'unary_expression' or operator(query) != 'typeof'):
+        return False
+    call = query.child_by_field_name('argument')
+    if call is None or call.type != 'call_expression':
+        return False
+    imported, arguments = call.child_by_field_name('function'), call.child_by_field_name('arguments')
+    return (imported is not None and imported.type == 'import' and arguments is not None
+            and [child.type for child in arguments.named_children if child.type not in COMMENTS] == ['string'])
+
+
 def extract(root, rel, data, module, is_test):
     from .registry import language_for
     from .context import propagate_names
@@ -352,6 +380,8 @@ def extract(root, rel, data, module, is_test):
         parser = out['parser']
         out['parse_error'] = (f'grammar contains {diagnostic}; {parser["grammar"]} {parser["grammar_version"]}; '
                               'facts are partial syntax only')
+        if language in ('typescript', 'tsx') and _inline_import_type_error(broken):
+            out['parse_error'] += '. Try declaring `type Module = typeof import("...")` and calling with `<Module>()`.'
     out['exports'], out['bindings'] = {}, []
     used, signatures, overloads = set(), set(), {}
 
