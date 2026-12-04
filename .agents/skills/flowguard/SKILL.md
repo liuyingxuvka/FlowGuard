@@ -22,3 +22,7 @@ An AI-authored handoff keeps its authorship when the owner forwards it. In a mix
 Whether anything about a project may leave it is its owner's decision; where it may, report what FlowGuard gets wrong or could do as an issue, without the project's code, names or data. FlowGuard never updates itself (reference: Feedback and new releases).
 
 Do not model the development task. No source change stays quiet unless a constraint fails. The [local reference](reference.md) covers examples, when to record a decision and delegated work.
+
+## Developer
+
+Code-Cat leads FlowGuard and develops it with AI agents. Work and collaboration inquiries are welcome. [GitHub](https://github.com/liuyingxuvka)
