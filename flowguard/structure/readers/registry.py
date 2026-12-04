@@ -44,14 +44,10 @@ def extract(root, rel, data, module, is_test):
 
 def available():
     """Installed delivery, without importing any foreign parser or grammar."""
-    from importlib.metadata import version, PackageNotFoundError
-    from .common import GRAMMARS
+    from .common import GRAMMARS, optional_version
     result = {'python': dict(installed=True, grammar='stdlib ast', native_home=True, suffixes=['.py'], queries=query_support('python'))}
     for language, (_, package, _) in GRAMMARS.items():
-        try:
-            installed = version(package)
-        except PackageNotFoundError:
-            installed = None
+        installed = optional_version(package)
         reader = 'ecma' if language in ('javascript','typescript','tsx') else 'cfamily' if language in ('c','cpp') else 'csharp'
         result[language] = dict(queries=query_support(language), installed=installed is not None and Path(__file__).with_name(reader+'.py').is_file(),
             grammar=package, grammar_version=installed, native_home=False,

@@ -898,10 +898,10 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 
-["flowguard/structure/readers/context.py:context_digest:PackageNotFoundError"]
+["flowguard/structure/readers/common.py:optional_version:PackageNotFoundError"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "Absent optional distribution metadata gives the delivery report its unavailable state and the parser context fingerprint its explicit not installed marker. Other metadata errors propagate unchanged, and reader execution still uses the required metadata and reports an unavailable reader for included source."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "Unsupported readers and observations remain explicit." }
 
 ["flowguard/structure/readers/context.py:propagate_names:FileNotFoundError"]
 count = 1
@@ -924,11 +924,6 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 
 ["flowguard/structure/readers/ecma.py:literal:(ValueError, SyntaxError)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-
-["flowguard/structure/readers/registry.py:available:PackageNotFoundError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"

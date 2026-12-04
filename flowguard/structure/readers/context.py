@@ -1,10 +1,9 @@
 """Project parser inputs: content identities, not compiler execution or a new config format."""
 from functools import lru_cache
 from pathlib import Path
-from importlib.metadata import version, PackageNotFoundError
 import json
 from flowguard.map.common import content_digest
-from .common import GRAMMARS
+from .common import GRAMMARS, optional_version
 
 
 def config_files(files):
@@ -37,12 +36,7 @@ def _configured(root, mtime, size):
 
 def context_digest(root, files):
     packages = {'tree-sitter', *(item[1] for item in GRAMMARS.values())}
-    versions = {}
-    for name in packages:
-        try:
-            versions[name] = version(name)
-        except PackageNotFoundError:
-            versions[name] = 'not installed'
+    versions = {name: optional_version(name, missing='not installed') for name in packages}
     inputs = {path: content_digest(root / path) for path in config_files(files)}
     names = propagate_names(root) if any(Path(p).suffix.lower() in ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx')
                                          for p in files) else ()

@@ -1,8 +1,11 @@
 """Optional grammar absence is explicit and never invents parsed source facts."""
-from importlib.metadata import PackageNotFoundError
+import hashlib
+from importlib.metadata import Distribution, PackageNotFoundError
+import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -54,3 +57,46 @@ def test_foreign_dispatch_does_not_relabel_an_internal_import_bug(monkeypatch, t
     with pytest.raises(type(error)) as caught:
         extract(tmp_path, 'a.ts', b'export const value=1;', 'typescript/a.ts', False)
     assert caught.value is error
+
+
+def test_optional_metadata_distinguishes_absence_from_an_incomplete_record(monkeypatch, tmp_path):
+    from flowguard.structure.readers.context import context_digest
+    from flowguard.structure.readers.registry import available
+
+    installed = {
+        'tree-sitter': '0.25.2',
+        'tree-sitter-javascript': '0.25.0',
+        'tree-sitter-typescript': '0.23.2',
+        'tree-sitter-cpp': None,
+        'tree-sitter-c-sharp': '0.23.1',
+    }
+
+    def distribution(cls, name):
+        if name == 'tree-sitter-c':
+            raise PackageNotFoundError(name)
+        return SimpleNamespace(version=installed[name])
+
+    monkeypatch.setattr(Distribution, 'from_name', classmethod(distribution))
+    report = available()
+    assert report['javascript']['installed'] and report['javascript']['grammar_version'] == '0.25.0'
+    assert report['c']['installed'] is False and report['c']['grammar_version'] is None
+    assert report['cpp']['installed'] is False and report['cpp']['grammar_version'] is None
+    inputs = [{**installed, 'tree-sitter-c': 'not installed'}, {}, []]
+    assert context_digest(tmp_path, []) == hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def test_optional_metadata_propagates_distribution_read_failure(monkeypatch, tmp_path):
+    from flowguard.structure.readers.context import context_digest
+    from flowguard.structure.readers.registry import available
+
+    failure = OSError('distribution metadata is unreadable')
+
+    def unreadable(cls, name):
+        raise failure
+
+    monkeypatch.setattr(Distribution, 'from_name', classmethod(unreadable))
+    with pytest.raises(OSError) as availability:
+        available()
+    with pytest.raises(OSError) as fingerprint:
+        context_digest(tmp_path, [])
+    assert availability.value is fingerprint.value is failure

@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 import hashlib
 import importlib
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
 # How a handler's body ends (the `ends` of a handler fact): it raises or hands the error on on some path, returns
 # or assigns a substitute value, only logs, is empty (a bare return, continue or break says nothing either), or does
@@ -22,6 +22,14 @@ GRAMMARS = {
     'cpp': ('tree_sitter_cpp', 'tree-sitter-cpp', 'language'),
     'csharp': ('tree_sitter_c_sharp', 'tree-sitter-c-sharp', 'language'),
 }
+
+
+def optional_version(package, *, missing=None):
+    """Use the caller's absence marker for an optional distribution."""
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return missing
 
 
 @lru_cache(maxsize=None)
