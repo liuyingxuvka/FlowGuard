@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 
 from flowguard.map.common import begin_write
 from . import features as ff
@@ -114,46 +114,147 @@ def _pick_rows(rows: list, line: int, text: str = "") -> list:
     return here
 
 
+def _parsed_site(row):
+    line, field, op, const, encoded = row
+    return line, field, op, const, set(json.loads(encoded or '[]'))
+
+
+def _distinct_groups(groups):
+    merged = {}                                          # one group per distinct signature set
+    for group in groups:
+        merged.setdefault(frozenset(group['sigs']), group)
+    return list(merged.values())
+
+
+def _home_groups(ident, rows, extra, raw):
+    groups = [dict(node=ident, line=line, field=field, text=site_text(field, op, const), sigs=sigs)
+              for line, field, op, const, sigs in rows if sigs]
+    covered = {tok for group in groups for tok in group['sigs']}
+    groups.extend(dict(node=ident, line=0, text=tok, sigs={tok}) for tok in extra if tok not in covered)
+    groups.extend(dict(node=ident, line=line, field='', text=kind + ' ' + repr(text), sigs={'sg:r:' + text})
+                  for line, kind, text in unpack(raw).get('results', [])
+                  if text.strip().casefold() not in ('', 'pass', 'error', 'ok'))
+    return _distinct_groups(groups)
+
+
+def _site_rows(con, ident):
+    return con.execute('SELECT line, field, op, const, sigs FROM site WHERE node = ? ORDER BY line', (ident,))
+
+
 def site_groups(con, fid: str, sites=None) -> tuple[list[dict], str]:
     """The decision-site signature groups of a home: one per realized site (`sites`: [(node, line, text)],
     sites of the home or of functions it calls), or, without them, one per decision site of the home plus
     its environment variables and config keys. Returns (groups, mode)."""
-    groups, mode = [], "realized sites" if sites is not None else "the home's sites"
+    if sites is None:
+        rows = [_parsed_site(row) for row in _site_rows(con, fid)]
+        extra = [tok for (tok,) in con.execute(
+            "SELECT t.tok FROM post p JOIN tok t ON t.tid = p.tid JOIN node n ON n.nid = p.nid "
+            "WHERE n.id = ? AND (t.kind = 'env' OR t.tok LIKE 'sg:cfg:%') ORDER BY t.tok", (fid,))]
+        row = con.execute('SELECT raw FROM node WHERE id=?', (fid,)).fetchone()
+        return _home_groups(fid, rows, extra, row[0] if row else None), "the home's sites"
+    groups = []
     by_node: dict = {}
     for node, line, text in (sites or ()):
         if node not in by_node:
-            by_node[node] = con.execute("SELECT line, field, op, const, sigs FROM site WHERE node = ? ORDER BY line",
-                                        (node,)).fetchall()
-        for r in _pick_rows(by_node[node], line, text):
-            sigs = set(json.loads(r[4] or "[]"))
+            by_node[node] = _site_rows(con, node).fetchall()
+        for row in _pick_rows(by_node[node], line, text):
+            at, field, op, const, sigs = _parsed_site(row)
             if sigs:
-                groups.append({"node": node, "line": r[0], "field": r[1], "text": site_text(r[1], r[2], r[3]), "sigs": sigs})
-    if not groups and sites is None:
-        mode = "the home's sites"
-        for r in con.execute("SELECT line, field, op, const, sigs FROM site WHERE node = ? ORDER BY line", (fid,)):
-            sigs = set(json.loads(r[4] or "[]"))
-            if sigs:
-                groups.append({"node": fid, "line": r[0], "field": r[1], "text": site_text(r[1], r[2], r[3]), "sigs": sigs})
-        covered_env = {t for g in groups for t in g["sigs"]}
-        for (tok,) in con.execute("SELECT t.tok FROM post p JOIN tok t ON t.tid = p.tid JOIN node n ON n.nid = p.nid "
-                                  "WHERE n.id = ? AND (t.kind = 'env' OR t.tok LIKE 'sg:cfg:%') ORDER BY t.tok", (fid,)):
-            if tok not in covered_env:
-                groups.append({"node": fid, "line": 0, "text": tok, "sigs": {tok}})
-        row = con.execute('SELECT raw FROM node WHERE id=?',(fid,)).fetchone()
-        for line,kind,text in unpack(row[0]).get('results',[]) if row else []:
-            if text.strip().casefold() not in ('','pass','error','ok'):
-                groups.append(dict(node=fid,line=line,field='',text=kind+' '+repr(text),sigs={'sg:r:'+text}))
-    merged: dict = {}
-    for g in groups:                                   # one group per distinct signature set
-        merged.setdefault(frozenset(g["sigs"]), g)
-    return list(merged.values()), mode
+                groups.append(dict(node=node, line=at, field=field, text=site_text(field, op, const), sigs=sigs))
+    return _distinct_groups(groups), 'realized sites'
 
 
 OPS = {"Lt": "<", "Gt": ">", "LtE": "<=", "GtE": ">=", "Eq": "==", "NotEq": "!=", "In": "in", "NotIn": "not in",
        "truth": "", "has": "has", "lacks": "lacks"}
 
 
-def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=None, *, review=False, scorer=None) -> list[dict]:
+class _ReviewIndex:
+    def __init__(self, con):
+        self._common = None
+        self.nodes = {}
+        self.homes = []
+        self.raw = {}
+        self.sites = defaultdict(list)
+        self.extra = defaultdict(list)
+        self.groups = {}
+        self.df = Counter()
+        self.postings = defaultdict(list)
+        self.signatures = defaultdict(set)
+        self.up, self.down = defaultdict(set), defaultdict(set)
+        self.env = {}
+        for nid, ident, file, line, qual, raw in con.execute(
+                f'SELECT n.nid,n.id,n.file,n.line,n.qual,n.raw FROM node n JOIN file f ON f.path=n.file '
+                f'WHERE n.kind IN {FUNCS} AND f.is_test=0 ORDER BY n.id'):
+            self.nodes[nid] = (ident, file, line, 0)
+            self.homes.append((ident, file, line, qual))
+            self.raw[ident] = raw
+        for ident, *row in con.execute(
+                f'SELECT s.node,s.line,s.field,s.op,s.const,s.sigs FROM site s JOIN node n ON n.id=s.node '
+                f'JOIN file f ON f.path=n.file WHERE n.kind IN {FUNCS} AND f.is_test=0 ORDER BY s.node,s.line,s.rowid'):
+            self.sites[ident].append(_parsed_site(row))
+        for tok, nid, extra in con.execute(
+                "SELECT t.tok,p.nid,t.kind='env' OR t.tok LIKE 'sg:cfg:%' FROM tok t JOIN post p ON p.tid=t.tid "
+                "WHERE t.kind IN ('sg','env') ORDER BY t.tok,p.nid"):
+            self.df[tok] += 1                             # frequency includes every posting, even tests
+            if nid in self.nodes:
+                self.signatures[nid].add(tok)
+                if sig_kind(tok) in STRONG_SIG or sig_kind(tok) in ('n', 'r'):
+                    self.postings[tok].append(nid)
+                if extra:
+                    self.extra[self.nodes[nid][0]].append(tok)
+        for src, dst in con.execute("SELECT src,dst FROM edge WHERE kind='calls'"):
+            self.up[dst].add(src)
+            self.down[src].add(dst)
+        for ident, value, line in con.execute("SELECT node,value,line FROM key WHERE kind='env' ORDER BY line"):
+            self.env.setdefault((ident, value), (line,))
+
+    def common(self, scorer):
+        if self._common is None:
+            self._common = scorer.common()
+        return self._common
+
+    def site_groups(self, ident):
+        if ident not in self.groups:
+            self.groups[ident] = _home_groups(ident, self.sites[ident], self.extra[ident], self.raw[ident])
+        return self.groups[ident], "the home's sites"
+
+
+def _coverage(matched, total):
+    return matched >= REVIEW_SITES and 5 * matched >= 4 * total
+
+
+def _review_hits(con, groups, df, strong, index):
+    order = {tok: i for i, tok in enumerate(dict.fromkeys(t for group in groups for t in group['sigs']))}
+    definite = {tok for tok in order if df.get(tok, 0) > 0 and strong(tok)}
+    if index is None:
+        postings = {tok: [nid for (nid,) in con.execute(
+            'SELECT p.nid FROM post p JOIN tok t ON t.tid=p.tid WHERE t.tok=?', (tok,))] for tok in definite}
+    else:
+        postings = index.postings
+    possible = defaultdict(set)
+    for gi, group in enumerate(groups):
+        for tok in group['sigs'] & definite:
+            for nid in postings.get(tok, ()):
+                possible[nid].add(gi)
+    matches = []
+    for nid, counted in possible.items():
+        if not _coverage(len(counted), len(groups)):
+            continue
+        if index is None:
+            signatures = {tok for (tok,) in con.execute(
+                'SELECT t.tok FROM post p JOIN tok t ON t.tid=p.tid WHERE p.nid=?', (nid,))}
+        else:
+            signatures = index.signatures[nid]
+        shared = signatures & order.keys()
+        matched = {gi: overlap for gi, group in enumerate(groups) if (overlap := group['sigs'] & shared)}
+        # Strong signatures suffice for recall. Full overlaps keep scores, reason text and the
+        # original posting order (first shared signature in group order, then posting's node id).
+        matches.append((min(order[tok] for tok in shared), nid, matched))
+    return {nid: matched for _, nid, matched in sorted(matches)}
+
+
+def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=None, *, review=False, scorer=None,
+               _index=None) -> list[dict]:
     """Other homes by decision-site matching: every function holding a site with one of the home's (or the
     rule's realized) site signatures, with a coverage score weighted by kind x idf.
     A function that does much else is still a candidate. Listed only when it shares one site of a
@@ -161,19 +262,18 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
     version, a value on a field of the same name, or a large rare number). Each result names the
     matched sites. `review` uses only strong matches and requires at least five and 80% in both directions."""
     sc = scorer or Scorer(con)
-    home = sc.row(fid)
-    if home is None:
+    if _index is None and sc.row(fid) is None:
         raise KeyError(f"no node {fid} on the map")
     if groups is None:
-        groups, mode = site_groups(con, fid, sites)
+        groups, mode = _index.site_groups(fid) if _index is not None else site_groups(con, fid, sites)
     else:
         groups = [group for group in groups if group["sigs"]]
         mode = 'old sites'
     if not groups or review and len(groups) < REVIEW_SITES:
         return []
-    common = sc.common()
+    common = sc.common() if _index is None else _index.common(sc)
     toks = sorted({t for g in groups for t in g["sigs"]})
-    df = sc.df(toks)
+    df = sc.df(toks) if _index is None else _index.df
     n = sc.n
 
     def weight(t):
@@ -194,37 +294,45 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
         return kind in STRONG_SIG
     skip = set(exclude) | {fid} | {g["node"] for g in groups}
     hits: dict[int, dict[int, set]] = {}               # candidate -> {group: the group's signatures it shares}
-    for gi, g in enumerate(groups):
-        for t in g["sigs"]:
-            if df.get(t, 0) <= 0:
-                continue
-            for (nid,) in con.execute("SELECT p.nid FROM post p JOIN tok t ON t.tid = p.tid WHERE t.tok = ?", (t,)):
-                hits.setdefault(nid, {}).setdefault(gi, set()).add(t)
+    if review:
+        hits = _review_hits(con, groups, df, strong, _index)
+    else:
+        for gi, g in enumerate(groups):
+            for t in g["sigs"]:
+                if df.get(t, 0) <= 0:
+                    continue
+                for (nid,) in con.execute("SELECT p.nid FROM post p JOIN tok t ON t.tid = p.tid WHERE t.tok = ?", (t,)):
+                    hits.setdefault(nid, {}).setdefault(gi, set()).add(t)
 
     def order(t):
         return (SHOWN_FIRST.index(sig_kind(t)) if sig_kind(t) in SHOWN_FIRST else 99, t)
     best_of = [max(weight(t) for t in g["sigs"]) for g in groups]
-    up = {s for (s,) in con.execute("SELECT src FROM edge WHERE dst = ? AND kind = 'calls'", (fid,))}
-    down = {d for (d,) in con.execute("SELECT dst FROM edge WHERE src = ? AND kind = 'calls'", (fid,))}
+    if _index is None:
+        up = {s for (s,) in con.execute("SELECT src FROM edge WHERE dst = ? AND kind = 'calls'", (fid,))}
+        down = {d for (d,) in con.execute("SELECT dst FROM edge WHERE src = ? AND kind = 'calls'", (fid,))}
+    else:
+        up, down = _index.up[fid], _index.down[fid]
     out = []
     for nid, matched in hits.items():
-        row = con.execute(f"SELECT n.id,n.file,n.line,f.is_test FROM node n JOIN file f ON f.path=n.file "
-                          f"WHERE n.nid=? AND n.kind IN {FUNCS}", (nid,)).fetchone()
+        row = (_index.nodes[nid] if _index is not None else con.execute(
+            f"SELECT n.id,n.file,n.line,f.is_test FROM node n JOIN file f ON f.path=n.file "
+            f"WHERE n.nid=? AND n.kind IN {FUNCS}", (nid,)).fetchone())
         if row is None or row[0] in skip or review and row[3]:
             continue
         cid = row[0]
-        crow = con.execute("SELECT line, field, op, const, sigs FROM site WHERE node = ? ORDER BY line", (cid,)).fetchall()
-        rsigs = [set(json.loads(r[4] or "[]")) for r in crow]
+        crow = [_parsed_site(site) for site in _site_rows(con, cid)] if _index is None else _index.sites[cid]
+        rsigs = [r[4] for r in crow]
         # Only a strong decision-site match names the same decision; weaker shared kinds (a field name,
         # a predicate, half of the sites) were 3.0's weak candidates and were removed for their noise.
         if review:
             proofs = {gi: ts for gi, ts in matched.items() if group_strong(groups[gi]["sigs"], ts, rsigs, strong)}
-            if len(proofs) < REVIEW_SITES or 5 * len(proofs) < 4 * len(groups):
+            if not _coverage(len(proofs), len(groups)):
                 continue
-            remote = [group['sigs'] for group in site_groups(con, cid)[0]]
+            remote_groups = site_groups(con, cid)[0] if _index is None else _index.site_groups(cid)[0]
+            remote = [group['sigs'] for group in remote_groups]
             home_sigs = [group['sigs'] for group in groups]
             reverse = sum(any(group_strong(sigs, sigs & other, [other], strong) for other in home_sigs) for sigs in remote)
-            if reverse < REVIEW_SITES or 5 * reverse < 4 * len(remote):
+            if not _coverage(reverse, len(remote)):
                 continue
             matched = proofs
         elif not any(group_strong(groups[gi]['sigs'], ts, rsigs, strong) for gi, ts in matched.items()):
@@ -235,10 +343,11 @@ def site_homes(con, fid: str, sites=None, words: str = "", exclude=(), groups=No
         for gi, ts in sorted(matched.items(), key=lambda kv: (min(order(t) for t in kv[1]), kv[0])):
             said = sorted(ts, key=order)
             t = said[0]
-            at = next((r for r in crow if set(said) & set(json.loads(r[4] or "[]"))), None)
+            at = next((r for r in crow if not r[4].isdisjoint(ts)), None)
             if at is None and t.startswith("env:"):
-                key = con.execute("SELECT line FROM key WHERE node = ? AND kind = 'env' AND value = ? ORDER BY line",
-                                  (cid, t[4:])).fetchone()
+                key = (_index.env.get((cid, t[4:])) if _index is not None else con.execute(
+                    "SELECT line FROM key WHERE node = ? AND kind = 'env' AND value = ? ORDER BY line",
+                    (cid, t[4:])).fetchone())
                 where = f"L{key[0]} " if key else ""
             else:
                 where = f"L{at[0]} {site_text(at[1], at[2], at[3])}"[:60] + " " if at else ""
@@ -262,12 +371,12 @@ def review_homes(con, ident=None):
             for candidate in site_homes(con, ident, review=True, scorer=sc):
                 yield (ident, *source), candidate
         return
-    rows = con.execute(f'SELECT n.id,n.file,n.line,n.qual FROM node n JOIN file f ON f.path=n.file '
-                       f'JOIN site s ON s.node=n.id WHERE n.kind IN {FUNCS} AND f.is_test=0 '
-                       'GROUP BY n.id HAVING COUNT(*)>=? ORDER BY n.id', (REVIEW_SITES,))
+    index = _ReviewIndex(con)
     seen = set()
-    for home in rows:
-        for candidate in site_homes(con, home[0], review=True, scorer=sc):
+    for home in index.homes:
+        if len(index.sites[home[0]]) < REVIEW_SITES:
+            continue
+        for candidate in site_homes(con, home[0], review=True, scorer=sc, _index=index):
             pair = frozenset((home[0], candidate['id']))
             if pair not in seen:
                 seen.add(pair)
