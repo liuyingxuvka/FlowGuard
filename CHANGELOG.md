@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `init` keeps an existing CI fragment and previews changes to its check commands. When a Vitest package separates its integration suite, setup can recommend a scoped unit script that runs the static check.
+- An inline `typeof import(...)` type that the TypeScript reader cannot parse stays unverified and includes a type-alias workaround.
+- The skill explains how to preserve authorship when forwarding a draft and how to retire a mistaken attribution.
+- Rule history verification reads Git objects in batches. Model views and saved-run formatting each have a separate implementation module.
+
 ## v6.0.0 - 2026-12-04 - Correct field feedback and preserve verification receipts
 
 **Major release.** Saved JavaScript and TypeScript ledger keys for object property function values and class fields now use names such as `reader.load` and `Reader.load`. A 5.1 key for an affected member is red until it is moved to the key in the printed template. An arrow previously used `<module>` in an object and the class name in a class. A named function expression used its own name, prefixed by the class name when applicable. Keep the existing reason and source, and keep an existing legacy entry legacy. The ledger can also report `Code disappeared` on entries that never had a fallback because every path through the same-file helper throws. A handler that returns `null` keeps its entry. An entry for `catch (error) { failWith503(id); }` is removed when `failWith503` always throws. See the [upgrade guide](docs/upgrade-6.0.md) for examples and cache changes.

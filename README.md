@@ -90,6 +90,8 @@ python -m pytest
 
 `init` connects the project's tests, writes the FlowGuard rules block into `AGENTS.md` or `CLAUDE.md`, and adds a CI fragment whose step runs the whole pytest suite with the plugin. To keep an existing `python -m pytest` step, add `python -m flowguard check --static` instead. For a Vitest or Jest project it also writes a static check test and names the npm script that runs it. `init` writes a static-only CI fragment in a project whose tests npm runs and pytest has none of its own; it compares against the commit where the branch left `main`.
 
+`init` preserves an existing `.flowguard/ci.yml`. Run `python -m flowguard show AGENTS.md` to preview how its check commands differ from a fresh setup.
+
 Each task then starts with `python -m flowguard new-task`, which records the starting commit and prints a short brief: the owner's rules, open questions and anything left red. After that the agent works as usual and reads the block at the end of each test run:
 
 - `red`: this change broke a recorded decision, and only red fails the run. Fix the code.

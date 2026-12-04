@@ -90,6 +90,8 @@ python -m pytest
 
 `init` 接好项目的测试，把 FlowGuard 规则块写进 `AGENTS.md` 或 `CLAUDE.md`，再加一段 CI 配置，其中的步骤带着插件跑完整的 pytest。想保留原有的 `python -m pytest` 步骤，就改为加上 `python -m flowguard check --static`。Vitest 或 Jest 项目还会多写一个静态检查测试，并说明由哪个 npm 脚本运行它。测试由 npm 运行、自己没有 pytest 测试的项目，`init` 写的是只做静态检查的 CI 片段，与分支离开 `main` 时的那个提交比较。
 
+`init` 保留已有的 `.flowguard/ci.yml`。运行 `python -m flowguard show AGENTS.md` 可以预览现有检查命令与全新配置的差异。
+
 之后每个任务都从 `python -m flowguard new-task` 开始：它记下起始提交，并打印一份简短的简报，包括主人的规则、待定的问题和还没解决的 red。接下来 AI 照常工作，每次测试运行结束时读一下结尾块：
 
 - `red`：这次改动破坏了已记录的决定，只有 red 会让运行失败。去修代码。
