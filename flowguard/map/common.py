@@ -143,8 +143,12 @@ def git_blobs(root, revision: str, relatives) -> dict[str, bytes | None]:
     (a folder another path lies in, `..` or a magic name Git rewrites), an object that is no blob, and every path of
     a commit, listing or batch Git cannot read are left out, for git_blob to read alone when its caller reads it:
     None for a folder or a submodule, which is no file there, else Git's message."""
+    return git_blob_batches(root, {revision: relatives}, verify_allowed=(0, 1)).get(revision, {})
+
+
+def _git_listed_blobs(root, revision, relatives, verify_allowed):
     wanted = {relative: Path(relative).as_posix() for relative in dict.fromkeys(relatives)}
-    if not wanted or git_run(root, "rev-parse", "-q", "--verify", revision + "^{commit}", allowed=(0, 1)).returncode:
+    if not wanted or git_run(root, "rev-parse", "-q", "--verify", revision + "^{commit}", allowed=verify_allowed).returncode:
         return {}
     names = list(dict.fromkeys(wanted.values()))
     folders = {name[:index] for name in names for index, char in enumerate(name) if char == "/"}
@@ -164,7 +168,20 @@ def git_blobs(root, revision: str, relatives) -> dict[str, bytes | None]:
                 if entry in asked and entry not in objects:     # git_path_object: the first entry of that name
                     objects[entry] = os.fsdecode(description.split()[2])
             batch, length = [], 0
-    blobs, unique = {}, list(dict.fromkeys(objects.values()))
+    eligible = set(listed)
+    return {relative: objects.get(name) for relative, name in wanted.items() if name in eligible}
+
+
+def git_blob_batches(root, requests, *, verify_allowed=(0, 1, 128)):
+    """The safe read-ahead subset of git_blob reads, keyed first by revision and then path.
+
+    Resolve each revision's paths as in git_blobs, then read the distinct objects together. A path left out of
+    the batch is still read by git_blob at the time its caller needs it, with Git's ordinary errors.
+    """
+    listed = {revision: _git_listed_blobs(root, revision, paths, verify_allowed)
+              for revision, paths in requests.items()}
+    unique = dict.fromkeys(found for objects in listed.values() for found in objects.values() if found is not None)
+    blobs = {}
     if unique:
         output = git_run(root, "cat-file", "--batch", input=("\n".join(unique) + "\n").encode(), allowed=(0, 1, 128))
         if output.returncode:
@@ -178,9 +195,9 @@ def git_blobs(root, revision: str, relatives) -> dict[str, bytes | None]:
                 if header[1] == b"blob":
                     blobs[found] = output[position:position + size]
                 position += size + 1
-    read = {name: blobs[objects[name]] if name in objects else None for name in listed
-            if name not in objects or objects[name] in blobs}
-    return {relative: read[name] for relative, name in wanted.items() if name in read}
+    return {revision: {relative: blobs.get(found) for relative, found in objects.items()
+                       if found is None or found in blobs}
+            for revision, objects in listed.items()}
 
 
 def git_renames(root, revision: str) -> dict[str, str]:

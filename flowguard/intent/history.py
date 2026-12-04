@@ -6,7 +6,7 @@ import inspect
 import json
 from pathlib import Path
 
-from flowguard.map.common import MapError, content_digest, git_blob, git_run, normalize_newlines
+from flowguard.map.common import MapError, content_digest, git_blob, git_blob_batches, git_run, normalize_newlines
 from .cache import scan
 
 
@@ -62,31 +62,57 @@ def self_confirmed(cfg, rule, engine):
         memo = engine._history_facts = {}
     current = scan(cfg)['rules'].get(rule.id, {})
     relative = current.get('file', cfg.rel(rule.file))
-    def facts(revision):
-        key = ('rows', revision, relative)
-        if key not in memo:
-            raw = git_blob(cfg.root, revision, relative)
-            memo[key] = scan(cfg, {relative: raw.decode('utf-8-sig')})['rules'] if raw is not None else {}
-        return memo[key].get(rule.id, {}).get('row_records', [])
     if ('commits', relative) not in memo:
         memo[('commits', relative)] = git_run(cfg.root, 'log', '--format=%H', '--', relative).stdout.decode().splitlines()
+    commits = memo[('commits', relative)]
+    blobs, prefetched = {}, set()
+
+    def read_ahead(requests):
+        fresh = {revision: list(dict.fromkeys(path for path in paths if (revision, path) not in prefetched))
+                 for revision, paths in requests.items()}
+        prefetched.update((revision, path) for revision, paths in fresh.items() for path in paths)
+        for revision, paths in git_blob_batches(cfg.root, fresh).items():
+            blobs.update(((revision, path), raw) for path, raw in paths.items())
+
+    def blob(revision, path):
+        key = (revision, path)
+        return blobs[key] if key in blobs else git_blob(cfg.root, revision, path)
+
+    def facts(index):
+        revision = commits[index]
+        key = ('rows', revision, relative)
+        if key not in memo:
+            # Bound read-ahead: most new or changed rows stop at the most recent revision.
+            if (revision, relative) not in prefetched:
+                width = 8 if index else 1
+                read_ahead({other: [relative] for other in commits[index:index + width]
+                            if ('rows', other, relative) not in memo})
+            raw = blob(revision, relative)
+            blobs.pop((revision, relative), None)
+            prefetched.discard((revision, relative))
+            memo[key] = scan(cfg, {relative: raw.decode('utf-8-sig')})['rules'] if raw is not None else {}
+        return memo[key].get(rule.id, {}).get('row_records', [])
+
     def identity(row):
         return (tuple(sorted(row['fields'].items())), row.get('expect'))
+
     def origin(row):
         introduced = 'WORKTREE'
-        for revision in memo[('commits', relative)]:
-            if identity(row) not in {identity(old) for old in facts(revision) if not old['retired']}:
+        for index, revision in enumerate(commits):
+            if identity(row) not in {identity(old) for old in facts(index) if not old['retired']}:
                 break
             introduced = revision
         return introduced
+
     from flowguard.structure.extract import extract
     from .sites import unwrap
     def home_fp(revision, relative, qual, module):
         key = ('home', revision, relative, qual)
         if key not in memo:
-            raw = (cfg.root / relative).read_bytes() if revision == 'WORKTREE' else git_blob(cfg.root, revision, relative)
+            raw = (cfg.root / relative).read_bytes() if revision == 'WORKTREE' else blob(revision, relative)
             memo[key] = next((node['fp'] for node in extract(cfg.root, relative, raw, module, False)['nodes'] if node['qual'] == qual), None) if raw is not None else None
         return memo[key]
+
     changed_rows, changed_homes = [], set()
     for row in current.get('row_records', []):
         if row['retired']:
@@ -94,16 +120,24 @@ def self_confirmed(cfg, rule, engine):
         revision = origin(row)
         before = 'HEAD' if revision == 'WORKTREE' else revision + '^'
         parent = git_run(cfg.root, 'rev-parse', '--verify', before, allowed=(0, 128))
+        homes = []
         for home in rule.homes:
             fn = engine.home_sites(home.target)[0]
             code = getattr(unwrap(fn), '__code__', None) if fn is not None else None
             if code is None or not Path(code.co_filename).resolve().is_relative_to(cfg.root):
                 continue
             source, qual = cfg.rel(code.co_filename), code.co_qualname.replace('.<locals>.', '.')
-            old = home_fp(before, source, qual, home.target.partition(':')[0]) if parent.returncode == 0 else None
-            if home_fp(revision, source, qual, home.target.partition(':')[0]) != old:
+            homes.append((home.target, source, qual, home.target.partition(':')[0]))
+        revisions = [before] if parent.returncode == 0 else []
+        if revision != 'WORKTREE':
+            revisions.append(revision)
+        read_ahead({rev: [source for _, source, qual, _ in homes if ('home', rev, source, qual) not in memo]
+                    for rev in revisions})
+        for target, source, qual, module in homes:
+            old = home_fp(before, source, qual, module) if parent.returncode == 0 else None
+            if home_fp(revision, source, qual, module) != old:
                 changed_rows.append(row['line'])
-                changed_homes.add(home.target)
+                changed_homes.add(target)
     pending = bool(changed_rows and changed_homes)
     return dict(pending=pending, reason='rows and homes changed together' if pending else '',
                 changed_rows=sorted(set(changed_rows)), changed_homes=sorted(changed_homes))
