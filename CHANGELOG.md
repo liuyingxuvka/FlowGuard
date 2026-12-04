@@ -1,5 +1,63 @@
 # Changelog
 
+## v6.0.0 - 2026-12-04 - Correct field feedback and preserve verification receipts
+
+**Major release.** Saved JavaScript and TypeScript ledger keys for object property function values and class fields now use names such as `reader.load` and `Reader.load`. A 5.1 key for an affected member is red until it is moved to the key in the printed template. An arrow previously used `<module>` in an object and the class name in a class. A named function expression used its own name, prefixed by the class name when applicable. Keep the existing reason and source, and keep an existing legacy entry legacy. The ledger can also report `Code disappeared` on entries that never had a fallback because every path through the same-file helper throws. A handler that returns `null` keeps its entry. An entry for `catch (error) { failWith503(id); }` is removed when `failWith503` always throws. See the [upgrade guide](docs/upgrade-6.0.md) for examples and cache changes.
+
+### New capabilities
+
+- Standalone static checks and partial pytest runs retain separate receipts beside the full pytest or `check` result. `show --last` includes the mode, selected scope and interrupted-run status. Old test IDs retire when their file is completely collected again without them.
+- `show --last` reports measured run phases, comparison size and the slowest recorded observation sites. Pytest reuses verified hook compilation and sealed module scopes, and unchanged map facts no longer force whole-file relinking.
+- Recorded Python inputs and results include exact tuples and pathlib paths. Sealed replay can follow eligible helpers imported from other project modules. Vitest can compare eligible object functions, Date arguments and thrown results. Copy checks also try zero when their sample shape allows it.
+- `show` leads with exact locations, owners and agreements. It distinguishes proved callers, JSX renderers, value references and unresolved sites matched by name. A call matched by name alone does not contribute a proved call edge.
+- A ledger diagnostic pairs a moved handler with its earlier site when the move is proved. A renamed broad handler gets a red line naming both keys. A committed legacy entry written by `ledger init` keeps its status at the original key. A manually added legacy entry still gets a `before` finding after committing and running `new-task`, with `Only ledger init may record legacy entries`. Use a specific exception type with a recorded reason or restore the approved key.
+- A module-level literal can carry `same`: `# flowguard: same MAX_RETRIES` before `MAX_RETRIES = 3` binds. The same comment before `MAX_RETRIES = read_setting()` is still red. A new function with the same body as an existing function can be reported with both locations.
+- Document sources can reach a file outside the project root within the same Git working tree. A path outside the working tree is rejected. A recognized tool pragma can follow a marker, as in `# flowguard: same CITATION  # noqa: E501`. Text inside quotations is preserved, and other trailing comments still receive a syntax diagnostic.
+- `show AGENTS.md` previews the initialization changes. The brief identifies the changed rules and working-tree baseline, and `init` respects a manual CI integration when the pytest plugin is already registered.
+- Request IDs reserve other linked worktrees and recorded branches. Listings and briefs can locate owner words that a teammate stored in another local checkout. The request store remains for the owner's own words.
+
+### Existing behavior corrected
+
+The public feedback came from a Python desktop application, a TypeScript full-stack application and [issue #14](https://github.com/liuyingxuvka/FlowGuard/issues/14).
+
+An earlier 5.0.1 release also exhibited these defects:
+
+- A first import in a thread or an asyncio task could replace ordinary pytest results with an internal teardown error. Ordinary tests in the intent directory could go uncollected. A corrupt map cache or a map lookup that exceeded the SQLite binding limit could stop pytest during collection.
+- Local dictionary keys and unrelated object properties could be reported as field writes. Augmented assignment and deletion of typed fields could be absent from writers or together checks. TypeScript overloads could appear as several competing declarations.
+- A narrow pytest run could hide the last complete report. Vitest observer aliases, sampling at twenty inputs, global setup and failure-stack handling could change the behavior that the recorder needed to preserve. A null result on one side of a comparison could be read as missing. Overlapping preparations could also delete live plans. Isolated Date concatenation could disagree with native evaluation.
+- Object property arrow functions could be attributed to module scope. Their member name now follows the same exact binding as their other source sites. `same` above `label: (value) => String(value)` in a named holder binds. The same placement inside an anonymous `export default { … }` is still refused. Ledger initialization also recorded some same-file helpers that throw on all paths as fallbacks. An unrelated edit could relink every file with a self-assigning constructor.
+- The original-request archive could confuse a staged intent-to-add path with a staged addition. `show` could crash on a decision record without a signature, and a marker between a decorator and `def` could go unobserved. The archive distinguishes those Git states, `show` skips unsigned records, and runtime observation recognizes the marker.
+
+Additional corrections in this release:
+
+- Incremental map lookups respect SQLite's per-connection binding limit. A storage failure produces one map diagnostic. Its details preserve the SQLite reason, the failed phase, available space and the checks affected.
+- The brief includes rule reds from a partial pytest run. FlowGuard 5.1.0 could omit those rule reds after the run reported them.
+- Automatically observed calls that cannot be compared release their objects at the end of the test. The report retains the reason it could not compare the call, and named rules still receive the evidence they use.
+- A report can name the saved rules and original quotes, explain why an edited function could not be compared and show which tests reached it. Related field and copy findings name their distinct locations without obscuring any red.
+- Known entries whose fixes were verified are `resolved` when removed. Removing an `act = "ask"` entry is still `loosened`. Existing issues remain discoverable through the brief, exact `show` views and `check --all`.
+
+### Changed reports and command behavior
+
+- Normal pytest tests in the intent directory now run unless excluded by the project's ordinary test selection. `show --last` identifies the package or pytest run behind each saved result.
+- `req add --id` refuses an explicit ID already reserved by another linked worktree or a recorded branch. The diagnostic names where the existing request was found.
+- Rule details now say `(quote found in R1)` where they previously said `(holds)`. A `before` line describes what existed at task start. Field impacts group writers by field and keep each writer's location in the details.
+- Corrected observations can produce new `changed`, `red` or `not compared` lines. For example, copy checks can report a genuine difference at zero, and Vitest can show a changed Date result or a changed exception type. Identical exceptions from both copies on a generated input clear the exception notice for that input. Vitest explicitly says when a function was left unwrapped. Its observer covers module-level functions and functions held by a module-level `const` object literal.
+- A typed `box.total += amount` or `del box.total` is a write, and a new write outside its writers agreement is red. A typed `self.count += 1` can satisfy a together agreement. `amount = box.total + 1` is a read. In-place operations such as `self.items.append(value)` can count as a typed agreement write. An untyped `x.items.append(value)` and unrelated `c.project.update(name)` do not.
+
+### After upgrading
+
+Upgrade between tasks. Run `python -m flowguard new-task` and follow each ledger template. The first 6.0 run rebuilds the map and records the task start at HEAD. The old map's task start, recorded readings and saved runs are left behind. A new `task.sqlite` owns those records so later map rebuilds preserve them. Rerun `init` when generated files need refreshing, including npm's static check file.
+
+Watch for newly run ordinary tests and newly compared inputs. Existing in-place writes may become `before`. The brief says what the last complete and partial runs found. A block adds `recorded by this run` when the run records its own task start. Later runs use the recorded baseline in the usual header.
+
+### Known limits
+
+- Method shorthand keeps its short name. Identical short method names in one file share a ledger key.
+- A Prisma call behind a factory or an injected client can give a model-level read at the adapter. A field-level projection needs resolvable local evidence.
+- A filtered Vitest run replaces its package receipt. Prepared plans have 24-hour leases, and the earlier overlapping run can display the later run's wait notice.
+- A recorded exception stack gains one frame. A test's `process.env.TZ` changes do not reach the isolated Vitest process, which uses the report process's time zone.
+- Python function values used as call arguments are shown as calls. Other value references use `refers` edges.
+
 ## v5.1.0 - 2026-11-24 - Field feedback on 5.0.1: the owner's pick among offered options
 
 A minor release: backward-compatible features and corrections within the 5.0 contract, answering what the agents maintaining Planning Tool (a TypeScript full-stack app) and PEMEL Studio (a Python desktop app) reported on 5.0.1 (R105). Every 5.0.1 saved input keeps its bytes and meaning, and old material needs no migration. `req add` now refuses owner bytes that are no UTF-8 text, or UTF-16 text with its byte order mark, a correction within the contract: only new storage is refused, because no quote can be compared with such bytes. A record 5.0.1 stored so keeps its bytes and is read as before: a source that reads none of its undecodable bytes, such as `owner R1` without a quote, still holds, and each source quoting it names the route to store his original message again. The owner-word archive gains a record kind, `choice`, with its own files and sidecar fields, and sources gain a form, `R<n> picked "words"`; FlowGuard 5.0.x reads a choice's sidecar as invalid (`invalid request sidecar fields`, with its restore advice), so a project requires 5.1 before it stores one. A request stored by 5.0.1 (`R74 "words"` and its sidecar) loads, lists, shows and holds as before; `R104 picked "..."` on such a plain request is refused with its step.
