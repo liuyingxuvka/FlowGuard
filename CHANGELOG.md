@@ -30,6 +30,9 @@ An earlier 5.0.1 release also exhibited these defects:
 
 Additional corrections in this release:
 
+- Intent checks index source nodes once and share identical dependency and diagnostic data in the task cache. Existing task receipts remain readable.
+- Full-repository decision-site review loads sites in batches and looks up only strong candidates. It preserves the same groups and output.
+- In `show --last`, pytest rule evaluation and dependency recording count toward `verification`. The stage names and order stay the same.
 - Incremental map lookups respect SQLite's per-connection binding limit. A storage failure produces one map diagnostic. Its details preserve the SQLite reason, the failed phase, available space and the checks affected.
 - The brief includes rule reds from a partial pytest run. FlowGuard 5.1.0 could omit those rule reds after the run reported them.
 - Automatically observed calls that cannot be compared release their objects at the end of the test. The report retains the reason it could not compare the call, and named rules still receive the evidence they use.
