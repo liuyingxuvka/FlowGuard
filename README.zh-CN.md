@@ -42,9 +42,12 @@ red: same LATE_FEE: on days=5: the reference fees.py:late_fee returns 4, fees.py
 not compared: preview_fee (fees.py:7), safe_parse_days (fees.py:11) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
 
-5 秒钟在本地亲自跑一遍上面的对照（在临时目录运行，绝不碰你的项目）：
+十几秒在本地亲眼跑一遍上面的对照（在临时目录运行，绝不碰你的项目）：
 
 ```bash
+git clone --depth 1 https://github.com/liuyingxuvka/FlowGuard.git
+cd FlowGuard
+python -m pip install -e .
 python examples/fee-drift-demo/run_demo.py
 ```
 
@@ -54,18 +57,21 @@ python examples/fee-drift-demo/run_demo.py
 FlowGuard 6.1 (since 99f025e): 0 red; 0.2 s
 ```
 
-## 为什么要用它
+## 为什么是 FlowGuard（它和现有工具有何不同）
 
-编程 AI 每次开启新会话都不记得以前的任务。就算普通单测全绿，也经常悄悄引入四类退步：
+编程 AI 每次开启新会话都是一张白纸。就算普通单测全绿，也经常悄悄引入四类退步：**副本漂移**（改了服务端规则却漏了预览副本）、**绕过写入约束**（漏写配对字段或走未授权路径）、**静默吞错**（顺手加 `except Exception: return 0`）以及**推翻历史拍板**（好心改回几周前已否决的行为）。
 
-- **副本漂移**：改了服务端规则，忘了同步预览界面或另一份副本。
-- **绕过写入约束**：写了一个字段漏掉配对字段，或从未授权入口改写。
-- **静默吞错**：顺手加 `except Exception: return 0` 把真实报错藏起来。
-- **推翻历史拍板**：没看过几周前的聊天，好心把代码“修”回旧行为。
+现有 AI 编程工具在长期维护场景下正好留下一块空白：
 
-为什么放心接入：
+| 常见工具 | 擅长什么 | FlowGuard 的独特之处 |
+| --- | --- | --- |
+| 规则与记忆（`CLAUDE.md`、`.cursorrules`、Memory MCP） | 约束风格、传递会话背景 | 靠求 AI 自己记住——换会话或上下文变长后仍会遗忘或转述走样。**FlowGuard 在普通测试里确定性拦截，并逐字节存档主人原话。** |
+| 静态检查（`Ruff`、`ESLint`、`Semgrep`） | 发现通用语法坏味道 | 不懂本仓特有业务约束，且接老项目容易报出一片旧账。**FlowGuard 拿真实测试输入重放标记副本、守住字段写入边界，旧账标为 `before`，只卡新增退步。** |
+| Spec 与多 Agent 编排框架 | 从 0 到 1 搭新功能 | 流程重，进入长期维护后文档很快与代码分家。**FlowGuard 零生产代码侵入、零编排负担，只静静嵌在现有 `pytest` / `Vitest` 里。** |
 
-- **只在测试期生效**：绝不进构建和生产代码；随时可用 `python -m pytest -p no:flowguard.intent.plugin` 对比原生 pytest。
+为什么现在就能放心试：
+
+- **只在测试期生效且随时可撤**：绝不进构建和生产代码；随时可用 `python -m pytest -p no:flowguard.intent.plugin` 对比原生 pytest，不想用删掉 `.flowguard/` 即可恢复原状。
 - **不误改配置**：`init` 保留已有的 `.flowguard/ci.yml`，运行 `python -m flowguard show AGENTS.md` 可先只读预览改动。
 - **轻快低噪**：热缓存定向单测仅增加约 2 秒，`task.sqlite` 不到 1 MB，自动把真盲区与已跑过项目单测的异步/UI 函数分开显示。
 

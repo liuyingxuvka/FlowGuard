@@ -42,9 +42,12 @@ red: same LATE_FEE: on days=5: the reference fees.py:late_fee returns 4, fees.py
 not compared: preview_fee (fees.py:7), safe_parse_days (fees.py:11) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
 
-Try this exact comparison locally in 5 seconds (runs inside a temporary directory and never touches your project):
+Try this exact comparison locally in seconds (runs inside a temporary directory and never touches your project):
 
 ```bash
+git clone --depth 1 https://github.com/liuyingxuvka/FlowGuard.git
+cd FlowGuard
+python -m pip install -e .
 python examples/fee-drift-demo/run_demo.py
 ```
 
@@ -54,18 +57,21 @@ When all recorded decisions hold, FlowGuard stays quiet in one line:
 FlowGuard 6.1 (since 99f025e): 0 red; 0.2 s
 ```
 
-## Why use it
+## Why FlowGuard (and how it differs)
 
-AI agents start every session with no memory of past tasks. Even when ordinary tests stay green, they routinely cause four kinds of silent regressions:
+AI agents start every session blank. Even when ordinary tests stay green, they routinely introduce four silent regressions: **drifted copies** (editing the server rule while missing the preview copy), **broken write invariants** (skipping a partner field or writing from an unapproved path), **silent fallbacks** (slipping in `except Exception: return 0`), and **undone owner decisions** (reverting a call settled weeks ago).
 
-- **Drifted copies**: updating a rule on the server while missing the preview or second copy.
-- **Broken write invariants**: writing one field without its partner, or from an unapproved function.
-- **Silent fallbacks**: adding `except Exception: return 0` to make a failure disappear.
-- **Undone owner decisions**: "fixing" code back to an old behavior decided against weeks ago.
+Most AI-coding tools leave a real gap in long-lived repos:
 
-Safe by design:
+| Tool category | What it does well | Where FlowGuard is different |
+| --- | --- | --- |
+| Prompts & Memory (`CLAUDE.md`, `.cursorrules`, Memory MCP) | Guides style and session context | Asks the AI to remember — new sessions still forget or paraphrase rules until they drift. **FlowGuard enforces recorded decisions deterministically inside your tests and archives owner words byte-for-byte.** |
+| Linters (`Ruff`, `ESLint`, `Semgrep`) | Catches generic syntax smells | Doesn't know repo-specific rules and floods legacy repos with old warnings. **FlowGuard replays marked copies on real test inputs, guards field writes, and marks existing debt `before` so only new violations fail.** |
+| Spec & multi-agent frameworks | Scaffolds greenfield features | Adds heavy workflow that drifts from code during maintenance. **FlowGuard adds zero production code or orchestration — just one quiet check inside existing `pytest` / `Vitest` runs.** |
 
-- **Test-only**: never loads in builds or production; compare against native pytest anytime with `python -m pytest -p no:flowguard.intent.plugin`.
+Safe to try right now:
+
+- **Test-only and reversible**: never loads in builds or production; compare against native pytest anytime with `python -m pytest -p no:flowguard.intent.plugin`, or delete `.flowguard/` to remove it cleanly.
 - **Non-destructive setup**: `init` preserves existing `.flowguard/ci.yml`, and `python -m flowguard show AGENTS.md` previews changes read-only.
 - **Fast and low-noise**: ~2 s warm overhead on focused runs, `< 1 MB` `task.sqlite`, and automatic separation of real verification gaps from ordinary async/UI functions already run by project tests.
 
