@@ -100,6 +100,8 @@ python -m pytest
 
 `python -m flowguard show "what it decides"` 按名字解释任何函数、字段、文件或约定；`python -m flowguard show --last` 完整打印上一次运行。
 
+想对比不加载 FlowGuard 时的项目测试结果，可以运行 `python -m pytest -p no:flowguard.intent.plugin`。插件名与 `init` 写入的注册名相同。FlowGuard 的检查结果仍由通常带插件的运行验证。
+
 ## 记录决定
 
 两份必须一致的副本，各写一行 `same` 注释；两者不一致时，`ref` 标出哪一份是对的。Python 用 `#`，TS/JS 用 `//`：

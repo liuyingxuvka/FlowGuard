@@ -62,12 +62,19 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(0, run("--check").returncode)
 
 
+def _assert_current_skill_commands(text):
+    commands = set(re.findall(r'\bpython\s+-m\s+flowguard\s+([A-Za-z][A-Za-z0-9_-]*)\b', text))
+    removed = commands & (cli.EARLIER_COMMANDS.keys() | cli.REMOVED_COMMANDS.keys())
+    assert not removed, f'removed FlowGuard commands: {", ".join(sorted(removed))}'
+    unknown = commands - cli.COMMANDS.keys()
+    assert not unknown, f'unknown FlowGuard commands: {", ".join(sorted(unknown))}'
+
+
 def test_skill_limits_modeling_and_points_to_one_local_guide():
     text = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
     for condition in ('ordinary tests', 'same-name', 'independent', 'context'):
         assert condition in text.lower()
     assert 'Do not model the development task' in text
-    assert not re.search(r'python -m flowguard (?:status|where|draft|decide|release)\b', text)
     assert 'show "what it decides"' in text
     assert 'not success' in text and 'No source change stays quiet unless a constraint fails.' in text
     guide = SKILL / 'reference.md'
@@ -104,6 +111,44 @@ def test_show_reference_guidance_distinguishes_python_and_ecma_argument_edges():
     assert 'JavaScript and TypeScript function arguments and literal members also produce `refers`' in guide
     assert 'stay outside call counts, call trees and impact selection' in guide
     assert '`show NAME --full` lists all of them' in guide
+
+
+@pytest.mark.parametrize('command', ['read --find x', 'change x', 'map', 'watch x', 'Unknown_Command'])
+def test_the_skill_command_check_rejects_removed_and_unknown_commands(command):
+    with pytest.raises(AssertionError, match=command.split()[0]):
+        _assert_current_skill_commands(f'Use `python -m flowguard {command}`.')
+
+
+@pytest.mark.parametrize('path', ['SKILL.md', 'reference.md', 'agents/openai.yaml'])
+def test_the_skill_names_only_current_cli_commands(path):
+    _assert_current_skill_commands((SKILL / path).read_text(encoding='utf-8'))
+
+
+def test_practical_guides_name_the_native_pytest_and_decision_routes():
+    guide = ROOT / 'docs/intent-guide.md'
+    reference = SKILL / 'reference.md'
+    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', guide, reference):
+        assert '`python -m pytest -p no:flowguard.intent.plugin`' in path.read_text(encoding='utf-8'), path
+    guidance = guide.read_text(encoding='utf-8')
+    ref = reference.read_text(encoding='utf-8')
+    assert '## When to record a decision' in guidance and '## When to record a decision' in ref
+    assert 'byte-frozen' in guidance and '`known add - --act ask`' in guidance
+    assert 'pytest tests/test_*.py tests/intent' in guidance and '`calibrated_by`' in guidance
+    assert '## Delegated work' in guidance and '## Delegated work' in ref
+    assert 'worktree' in ref and '`python -m flowguard ledger check`' in ref
+    assert 'scripts/install_skill.py --target PATH_TO_SKILLS --check' in ref and 'FlowGuard never updates itself' in ref
+
+
+def test_the_documented_pytest_plugin_name_runs_the_native_suite(tmp_path):
+    (tmp_path / 'pyproject.toml').write_text('[tool.pytest.ini_options]\naddopts = "-p flowguard.intent.plugin"\n',
+                                           encoding='utf-8')
+    (tmp_path / 'test_value.py').write_text('def test_pass_a(): pass\ndef test_pass_b(): pass\n'
+                                          'def test_fail(): assert False\n', encoding='utf-8')
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(ROOT), os.environ.get('PYTHONPATH', ''))))
+    result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:flowguard.intent.plugin'],
+                            cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 1 and '1 failed, 2 passed' in result.stdout, result.stdout + result.stderr
+    assert not re.search(r'^FlowGuard ', result.stdout, re.M), result.stdout
 
 
 def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):

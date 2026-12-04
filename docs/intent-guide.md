@@ -24,6 +24,24 @@ A Prisma read whose argument, select or include is not readable in the call's ow
 
 Field views list direct test imports before indirect imports. An import records a dependency. Look at the test's own body to tell what it checks.
 
+## Running and splitting pytest
+
+For a comparison with the native result, run `python -m pytest -p no:flowguard.intent.plugin`. `init` registers the plugin under that name. Keep the normal plugin-enabled run for checking FlowGuard agreements. The pytest summary above the FlowGuard block gives the test outcomes. The block counts findings from FlowGuard.
+
+In a run with the plugin, ordinary tests run first, followed by intent rules, flows and the sentinel. `--collect-only` lists collected items without promising their execution order. To run a shard, use a command such as `pytest tests/test_*.py tests/intent` where the shell expands the file glob, or pass the concrete file names. Include the `tests/intent` declarations and every exact ordinary test ID named by their `calibrated_by` bindings in the same collection, including parameter IDs. Include the sentinel file when the shard is also meant to check the sentinel. When the evidence lives in several files, list those files in the same command.
+
+## When to record a decision
+
+Record an agreement when the owner has confirmed it, a future agent might undo it without realizing, and the record can point to the owner or an independent check. Remove a duplicate if one implementation can serve both places. A suspected move, a possible copy and an unresolved dynamic dispatch are leads to investigate. A small local change with good tests can use those tests alone. UI gestures, transactions, persistence, external I/O and the behavior of installed packages belong in the project's tests.
+
+When a quote leaves its starting point or unit open, `known add - --act ask` records the question with a reason, a question for the owner and a relevant site. Write the rule once the owner settles what the quote leaves open. For a byte-frozen Python file, a rule in `tests/intent/` can bind its function as a home while leaving the file's bytes intact.
+
+## Delegated work
+
+Words written by another AI remain its words even when delivered as a user message. The coordinator archives the owner's actual words and can pass the stored R number or exact quote to delegated agents. Any added directions carry a coordinator instructions label. Delegated agents leave those directions out of `req add`.
+
+A delegated agent can take a question for the owner to the coordinator. For a code decision, record the question with `known add --act ask` in that change. Each agent editing code can use its own worktree, start with `new-task` there and quote its final FlowGuard block in its report. The coordinator can verify the tests again on the merged commit.
+
 ## Where rule fields come from
 
 `show rules` and `show rule.<id>` identify the catalog's wording and the checked citation separately. A verified citation can say `(quote found in R1)`, `(quote found in the option R2 picked: the agent's option, the owner's pick)`, or `(sentence found in SPEC.md)`. Each citing intent test has a file, line, and last recorded pytest result. When there is no citation the view says `cited by no intent test: nothing checks this rule against code`. A declaration's view and the catalog entry show up to three literal row inputs per declaration. `--full` lists them all. For a plain `req add` reply shorter than 40 bytes, the receipt identifies `--offer` as the way to keep the options with the reply.
@@ -39,8 +57,6 @@ A rule runs only Python functions: one bound to a TS/JS function is red (`... is
 ### Working in parallel
 
 Linked Git worktrees share first-write receipts. `req add` checks those receipts and local and remote-tracking branches before it reserves an ID. Retired IDs stay reserved. Automatic IDs retain their date and digest and use a longer digest if a shorter one is occupied. `req list` and the task brief identify requests present in another checkout. When a citation names one of them, bring the original record into the current checkout through Git with its existing ID.
-
-Delegated instructions from another AI are that AI's words even when the host delivers them as a user message. The coordinator stores only the owner's actual words, gives delegates the request ID or exact quotation, and labels its own instructions as coordinator notes. Delegates report questions for the owner to the coordinator. For a question about the code they also record it in that change with `known add --act ask`. Each delegate who edits code starts `new-task` in a separate worktree and reports the test run's final FlowGuard block verbatim. The coordinator reruns the tests on the integrated commit.
 
 ## Fallback ledger
 

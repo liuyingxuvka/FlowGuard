@@ -100,6 +100,8 @@ Each task then starts with `python -m flowguard new-task`, which records the sta
 
 `python -m flowguard show "what it decides"` explains any function, field, file or agreement by name. `python -m flowguard show --last` prints the last runs in full, newest first. A standalone static check leaves the previous test results visible.
 
+To compare the project's test results with FlowGuard disabled, run `python -m pytest -p no:flowguard.intent.plugin`. The plugin name matches the registration written by `init`. Use the usual plugin-enabled run to verify FlowGuard's findings.
+
 ## Recording decisions
 
 `.flowguard/cache/map.sqlite` contains source and Git facts. Removing it frees disk space while

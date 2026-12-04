@@ -98,6 +98,14 @@ A Python `same` comment can keep `calibrated_by=tests/test_store.py::test_availa
 
 For an existing scenario binding, the test supplies actual case inputs and production calls; readings must come from the declared source and invocation. Missing or ambiguous evidence stays unverified. A passing setup test does not establish every possible filesystem, database or concurrent state.
 
+## When to record a decision
+
+Record an agreement when the owner confirmed it, a future agent might accidentally undo it, and the record can name the owner or an independent check. Remove copies that can share one implementation. Treat suspected moves, possible duplicates and unresolved dynamic dispatch as leads. Use the project's own tests for UI gestures, transactions, persistence, external I/O and behavior of installed packages. A small local change with good tests can use those tests alone.
+
+## Delegated work
+
+Words another AI wrote retain that attribution even when delivered as a user message. Use `req add` for the owner's actual words. The coordinator can pass the R number or exact quote and label any added instructions as coordinator instructions. A delegated agent can take a question for the owner to the coordinator and use `known add --act ask` for a decision about the code in the same change. Agents editing code can use separate worktrees, run `new-task` there and quote the final FlowGuard block verbatim. The coordinator can check the merged commit again.
+
 ## Owner rules and open items
 
 `.flowguard/rules.toml` lists the owner's current rules. Each entry has two keys: one line of `text` and a `source` that quotes stored words or an `authority_docs` sentence exactly.
@@ -133,6 +141,8 @@ When the owner picks one of the options the agent offered, the pick is his origi
 
 `.flowguard/ledger.toml` lists handlers that can end without raising, with their counts, reasons and supporting written rules. `python -m flowguard ledger init` records existing handlers as legacy; `python -m flowguard ledger check` checks the record. Legacy entries may only shrink; one whose handler was reviewed may say so with `reviewed = "why it may stay"` (at least eight words), and `ledger check` then counts it as reviewed (`53 legacy, 20 of them reviewed`) and `check --all` no longer lists it, while its form stays one a new entry cannot list. `contextlib.suppress(T, ...)` of named, non-broad types is listed as `except T: pass` is (key `file:function:suppress(T)`); `suppress(Exception)` and a suppress that names no type stay refused. The finding explains a form that cannot be listed or a source sentence that no longer matches; the one broad handler listed is FlowGuard's own session finish, which the owner allowed (R106): when FlowGuard itself fails there, pytest's summary prints, then `red: session: FlowGuard internal error: TYPE: TEXT (FILE:LINE FUNCTION)`, the run fails, and `show --last` keeps the traceback. Keep errors visible rather than adding an unexplained fallback. A passing ledger confirms that the reason and rule were recorded and checked as text. To verify handler behavior, exercise it with a test. The ledger covers handlers which can end without raising and suppressors. Ordinary if defaults and Promise.allSettled rejected branches are outside that scope. For a fallback affecting stored data or state, use an existing test to simulate one failure and check what the caller receives and what the store keeps. Write the reason with the trigger, caller result, stored-data effect and why the handler can remain. The first committed ledger supplies the allowed legacy keys and counts. Before its first commit, the init receipt supplies them. A rename or move of a broad legacy handler requires correcting the code or catching named errors.
 
+A separate worktree can hold a draft `.flowguard/ledger.toml` while you run `python -m flowguard ledger check` there.
+
 ## Existing frozen capabilities
 
 Existing finite flows and their node/read/relation bindings remain supported; their state transitions (`Transition`, `flow(..., transitions=)`) were removed in 5.0. Their path and source identities matter: an attempted call is not a completed effect, an unobserved edge is not a successful path, and separate invocations cannot be joined into one witness. These capabilities are frozen; ordinary setup does not require a new flow model. Existing deep checks are also frozen. A top-level command of FlowGuard 0.70 to 1.4 exits 2 with the release that removed it and its replacement (`flowguard: read was removed in 1.0 -> python -m flowguard show "words"`), as a command 5.0 removed does.
@@ -148,6 +158,8 @@ The base installation reads Python. The `languages` extra adds TS/JS, Prisma, SQ
 A SQL file kept in the repository, such as a database package installed by hand, describes the tables it creates and is compared with the Prisma schema; one that only alters a table describes none. A `columns:` finding's place is a folder or file, no site: record a description left out of date on purpose by naming a table of one of its files, `python -m flowguard known add columns:prisma/migrations/~prisma/schema.prisma --site prisma/migrations/20240101_init/migration.sql:central_employees --act leave --why TEXT`.
 
 ## Inspecting a result
+
+Pytest's summary above the FlowGuard block gives the test outcomes. The block counts FlowGuard findings. To compare the project's result with the plugin disabled, run `python -m pytest -p no:flowguard.intent.plugin`. `init` registers the plugin under that name. Keep the usual plugin-enabled verification for FlowGuard findings.
 
 Read the FlowGuard block after the tests. Its first line counts each kind and FlowGuard's own time, and names what the run compared with; a pytest session that ended before its selected tests had all run says so there (`0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`). Each further line is `kind: what -> step`:
 
@@ -172,3 +184,5 @@ The CLI prepares the project's import context. Direct Model/Engine instances rem
 FlowGuard improves from what agents see while they use it on real projects. When it prints a line that is not true, misses a problem it could have caught, gives a line that is hard to act on, or costs too much, and the owner of the project you maintain agrees, report it as an issue with the field-feedback template: https://github.com/liuyingxuvka/FlowGuard/issues/new?template=field-feedback.md. Keep that project out of the report: no code, file or module names, paths, data, the owner's words or credentials. Show each item in a small project built from scratch, and copy FlowGuard's lines exactly. The maintainers reproduce a report before they change anything.
 
 `--version` prints the installed version; the released versions are the tags `git ls-remote --tags https://github.com/liuyingxuvka/FlowGuard.git` lists, each with its notes at https://github.com/liuyingxuvka/FlowGuard/releases. FlowGuard never updates itself, since a project's tests must not change because a release appeared. Whether to install a newer release is decided by the project's own rule for its FlowGuard version, or by its owner; the release's CHANGELOG entry says what changes and how old inputs keep working.
+
+The skill is installed separately from the Python package. To compare an installed copy with a release, use a checkout of the matching `v` tag and run `python scripts/install_skill.py --target PATH_TO_SKILLS --check` there. Give it the directory containing the installed `flowguard` skill. It compares with that tag's `.agents/skills/flowguard` and lists differing files. A hosted session may have a separate copy that its maintainer manages.
