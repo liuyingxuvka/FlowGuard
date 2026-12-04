@@ -63,6 +63,34 @@ def test_one_analysis_decodes_map_facts_once_for_all_test_files(tmp_path, monkey
         assert len(decoded) == 2 * file_count
 
 
+def test_one_node_pass_keeps_the_first_fingerprint_at_a_file_and_name(tmp_path, monkeypatch):
+    (tmp_path / 'owner.py').write_text('def value(): return 3\n')
+    (tmp_path / 'tests').mkdir()
+    for name in ('a', 'b'):
+        (tmp_path / f'tests/test_{name}.py').write_text(f'from owner import value\ndef test_{name}(): assert value()==3\n')
+    cfg = load_config(tmp_path)
+    with closing(build(tmp_path)) as graph:
+        nodes = graph.nodes()
+        original = next(row for row in nodes if row['file'] == 'owner.py' and row['qual'] == 'value')
+        # A second node at the same file and qualified name need not be a call target.
+        first = dict(original, id='first:value', kind='const', fp='first fingerprint')
+        scans = []
+
+        class MeasuredNodes(list):
+            def __iter__(self):
+                scans.append(len(self))
+                return super().__iter__()
+
+        measured = MeasuredNodes([first, *nodes])
+        monkeypatch.setattr(graph, 'nodes', lambda: measured)
+        records = deps.test_dependencies(cfg, graph)
+        assert len(records) == 2
+        for record in records.values():
+            assert record['node:first:value'] == 'first fingerprint'
+            assert 'node:' + original['id'] not in record
+        assert scans == [len(measured)]
+
+
 def test_shared_index_keeps_live_data_and_source_identity_checks(tmp_path):
     (tmp_path / 'tests').mkdir()
     owner = tmp_path / 'owner.py'

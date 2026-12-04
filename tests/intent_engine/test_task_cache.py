@@ -26,6 +26,48 @@ def set_format(path, version):
         con.execute("UPDATE meta SET v=? WHERE k='format'", (version,))
 
 
+def test_intent_dependency_receipts_share_payloads_without_sharing_mutable_values(tmp_path):
+    cfg = load_config(tmp_path)
+    dependencies = {f'node:module:f{index}': str(index) * 29 for index in range(500)}
+    reasons = [f'unverified call from external module {index:04}' for index in range(2000)]
+    records = {name: dict(dependencies=dependencies.copy(), reasons=reasons.copy(), own_nodes=[f'module:{name}'],
+                          contracts={f'child:{name}': {'witness': name}}) for name in ('FIRST', 'SECOND', 'THIRD')}
+    records['THIRD']['reasons'].append('another unverified site')
+    records['DISTINCT'] = dict(dependencies={'baseline:other': 'compared'}, reasons=reasons.copy())
+    with cache.task_writer(cfg) as con:
+        cache.save_dependencies(con, records)
+    loaded = cache.read(cfg)['deps']
+    assert loaded == records
+    loaded['FIRST']['dependencies'].clear()
+    loaded['FIRST']['reasons'].clear()
+    assert loaded['SECOND'] == records['SECOND'] and loaded['DISTINCT'] == records['DISTINCT']
+    [(raw,)] = rows(cfg.cache / 'task.sqlite', "SELECT v FROM meta WHERE k='intent_dependencies'")
+    assert raw.count('node:module:f499') == 1
+    # The first reason occurs in the two different ordered lists, regardless of how many rules use them.
+    assert raw.count('unverified call from external module 0000') == 2
+
+
+def test_legacy_dependency_records_survive_a_narrow_save(tmp_path):
+    cfg = load_config(tmp_path)
+    shared = dict(dependencies={'node:module:item': 'unchanged'}, reasons=['external source \u96c6'])
+    legacy = {key: dict(shared, own_nodes=[key]) for key in ('groups', 'UNCHANGED', 'LATEST')}
+    attempt = {'sentinel': 'ok', 'stamp': 19}
+    with cache.task_writer(cfg) as con:
+        cache.put_meta(con, 'intent_dependencies', json.dumps(legacy))
+        cache.put_meta(con, 'intent_attempt', json.dumps(attempt))
+    assert cache.read(cfg)['deps'] == legacy
+
+    replacement = {'dependencies': {'file:policy.txt': 'old', 'authority:R1': 'recorded', 'baseline:abc': 'compared'},
+                   'reasons': []}
+    with cache.task_writer(cfg) as con:
+        cache.save_dependencies(con, {'LATEST': replacement})
+    saved = cache.read(cfg)
+    assert saved['deps'] == dict(legacy, LATEST=replacement)
+    assert saved['attempt'] == attempt
+    [(raw,)] = rows(cfg.cache / 'task.sqlite', "SELECT v FROM meta WHERE k='intent_dependencies'")
+    assert raw.count('node:module:item') == 1
+
+
 def test_history_is_updated_in_place_when_only_lines_move(tmp_path, capsys):
     db = repository(tmp_path)
     write(tmp_path, 'filters.py', ''.join(

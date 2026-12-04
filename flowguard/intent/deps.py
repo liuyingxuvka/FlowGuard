@@ -443,8 +443,13 @@ def _dependency_index(graph):
     """Read the unchanged Map once per dependency analysis, never across calls."""
     from flowguard.structure.store import unpack
     facts = {path: (module, unpack(data), sha) for path, module, data, sha in graph.con.execute('SELECT path,module,data,sha FROM file')}
-    nodes = graph.nodes()
-    by_id = {node['id']: node for node in nodes}
+    by_id, targets_by_file, first_by_name = {}, {}, {}
+    for node in graph.nodes():
+        identifier, file = node['id'], node['file']
+        by_id[identifier] = node
+        first_by_name.setdefault((file, node['qual']), node)
+        if node['kind'] in {'function', 'method', 'test'}:
+            targets_by_file.setdefault(file, []).append(identifier)
     imports, unknown = {}, {}
     for edge in graph.imports():
         target = by_id.get(edge['dst'])
@@ -487,7 +492,7 @@ def _dependency_index(graph):
         name = declaration.get('name', '')
         if module in modules and name and name != '*' and not known_export(module, name):
             unknown.setdefault(declaration['file'], []).append('unresolved import ' + module + ':' + name)
-    return facts, nodes, imports, unknown, modules, declarations
+    return facts, targets_by_file, first_by_name, imports, unknown, modules, declarations
 
 
 def _file_dependencies(cfg, graph, seeds, now, *, index=None):
@@ -496,7 +501,7 @@ def _file_dependencies(cfg, graph, seeds, now, *, index=None):
     A whole imported file is one unit: unused dynamic siblings also stay opaque.
     No project/external initializer is imported to discover an origin.
     """
-    facts, nodes, imports, unknown, modules, declarations = _dependency_index(graph) if index is None else index
+    facts, targets_by_file, first_by_name, imports, unknown, modules, declarations = _dependency_index(graph) if index is None else index
     source_scope = frozenset(modules)
     seeds = {cfg.rel(cfg.root / seed) for seed in seeds}
     pending = list(seeds) + ['pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini']
@@ -542,13 +547,11 @@ def _file_dependencies(cfg, graph, seeds, now, *, index=None):
         reasons.extend(unknown.get(relative, ()))
         if raw.get('parse_error') or raw.get('unknown_dynamic_imports') or raw.get('star') or raw.get('getattr') or raw.get('syspath'):
             reasons.append('dynamic source boundary in ' + relative)
-        targets = [node['id'] for node in nodes if node['file'] == relative and node['kind'] in {'function', 'method', 'test'}]
         try:
-            for file, definitions in function_fingerprints(graph, targets).items():
+            for file, definitions in function_fingerprints(graph, targets_by_file.get(relative, ())).items():
                 pending.append(file)
                 for qual in definitions:
-                    target = next((node for node in nodes if node['file'] == file and node['qual'] == qual), None)
-                    if target:
+                    if target := first_by_name.get((file, qual)):
                         result['node:' + target['id']] = target['fp']
         except ValueError as error:
             reasons.append(str(error))

@@ -579,7 +579,7 @@ def read(cfg: Config):
         metadata = dict(con.execute('SELECT k,v FROM meta WHERE k IN (?,?,?,?)', names))
         for key, name in [('attempt', 'intent_attempt'), ('collection', 'intent_collection'), ('deps', 'intent_dependencies'), ('test_collection', 'ordinary_collection')]:
             if name in metadata:
-                output[key] = json.loads(metadata[name])
+                output[key] = _dependency_records(metadata[name]) if key == 'deps' else json.loads(metadata[name])
         output['test_deps'] = {file: dict(group=group, unknown=bool(unknown))
                                for file, group, unknown in con.execute('SELECT * FROM test_dependency')}
         for nodeid, rid, verdict, payload, stamp in con.execute('SELECT item,rule,verdict,payload,stamp FROM result'):
@@ -821,12 +821,38 @@ def read_last(cfg, scope=REPO):
     return next((run for run in read_runs(cfg) if run['scope'] == scope), None)
 
 
+def _dependency_records(encoded):
+    """Read flat receipts or the compact array of shared values and per-rule records."""
+    stored = json.loads(encoded)
+    if isinstance(stored, dict):
+        return stored
+    groups, records = stored
+    for record in records.values():
+        for field in ('dependencies', 'reasons'):
+            if field in record:
+                value = groups[record[field]]
+                # Fingerprints and reasons are strings. Each rule still has its own mutable containers.
+                record[field] = value.copy()
+    return records
+
+
 def save_dependencies(con, records):
     _write_transaction(con)
     row = con.execute("SELECT v FROM meta WHERE k='intent_dependencies'").fetchone()
-    existing = json.loads(row[0]) if row else {}
+    existing = _dependency_records(row[0]) if row else {}
     existing.update(records)
-    put_meta(con, 'intent_dependencies', json.dumps(existing, sort_keys=True))
+    groups, indices, encoded = [], {}, {}
+    for identifier, record in sorted(existing.items()):
+        entry = encoded[identifier] = record.copy()
+        for field in ('dependencies', 'reasons'):
+            if field in record:
+                value = record[field]
+                key = json.dumps(value, sort_keys=True, separators=(',', ':'))
+                if key not in indices:
+                    indices[key] = len(groups)
+                    groups.append(value)
+                entry[field] = indices[key]
+    put_meta(con, 'intent_dependencies', json.dumps([groups, encoded], sort_keys=True, separators=(',', ':')))
 
 
 def standard_dependencies(record):
