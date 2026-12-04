@@ -49,13 +49,14 @@ def fixture(root, *, initialized=True):
 def save_named(cfg, file, name, caught):
     target = ledger.path(cfg)
     key = f'{file}:{name}:{caught}'
-    entries, _, _, _ = ledger.parse(target.read_text())
+    entries, red, _, _ = ledger.parse(target.read_text(encoding='utf-8'))
+    assert not red, red
     others = [entry for entry in entries.values() if entry.key != key]
     chunks = [*ledger._entry_lines(key, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))]
     for entry in others:
         chunks.extend(ledger._entry_lines(entry.key, entry.count, entry.reason,
                                           ledger.LEGACY_RULE if entry.legacy else dict(zip(('file', 'text'), entry.rule))))
-    target.write_text('\n'.join(chunks) + '\n')
+    target.write_text('\n'.join(chunks) + '\n', encoding='utf-8')
 
 
 def commit(root, message):
@@ -102,7 +103,7 @@ def test_legacy_rename_is_one_red_and_committing_cannot_authorize_the_new_key(tm
     line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith('red: ledger:')]
     assert 'policy.py:dispatch:Exception' in line and 'policy.py:run_command:Exception' in line and 'R106' in line
     path = ledger.path(cfg)
-    path.write_text(path.read_text().replace('policy.py:dispatch:', 'policy.py:run_command:'))
+    path.write_text(path.read_text(encoding='utf-8').replace('policy.py:dispatch:', 'policy.py:run_command:'), encoding='utf-8')
     refused = evaluate(cfg, original)
     assert len(refused.red) == 1
     assert f'the first commit of .flowguard/ledger.toml ({original[:12]}) records 0' in refused.red[0].text
@@ -120,7 +121,7 @@ def test_legacy_init_record_is_only_a_precommit_reference(tmp_path):
     cfg = fixture(tmp_path)
     assert not evaluate(cfg).red
     path = ledger.path(cfg)
-    path.write_text(path.read_text().replace('policy.py:dispatch:', 'policy.py:run_command:'))
+    path.write_text(path.read_text(encoding='utf-8').replace('policy.py:dispatch:', 'policy.py:run_command:'), encoding='utf-8')
     write(tmp_path, 'policy.py', ORIGINAL.replace('def dispatch(', 'def run_command('))
     result = evaluate(cfg)
     assert 'ledger-init.json records 0' in result.red[0].text
