@@ -55,7 +55,8 @@ def test_current():
           .replace('Message("old")', 'Message("new")') + '\n\ndef current(value):\n    return str(value)\n')
     run = _pytest(tmp_path)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert '0 red' in run.stdout and '2 not compared' in run.stdout
+    assert '0 red' in run.stdout and '1 not compared' in run.stdout
+    assert '1 function ran in project tests' in run.stdout
     shown = last(tmp_path)
     assert 'was (5, 6), now (7, 6)' in shown
     assert "was 'Example.txt', now 'example.txt'" in shown

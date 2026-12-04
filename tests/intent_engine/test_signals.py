@@ -979,14 +979,16 @@ def _shaped(stdout, stderr):
 
 def _counted(root, block):
     """{(kind, finding name): lines} of the run `show --last` keeps (the newest slot: pytest's, check's and check
-    --static's, or the vitest package's), whose first line is the block's and counts every kind as many times as the
-    run has lines of it (before the budget)."""
+    --static's, or the vitest package's), whose first line counts findings before the budget. The project-tested
+    background has a separate count."""
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
+    from flowguard.intent.signals import not_compared_details
     from collections import Counter
     last = cache.read_runs(load_config(root))[0]
     assert last['title'] == block[0], (last['title'], block)
-    kinds = Counter(line['kind'] for line in last['lines'])
+    kinds = Counter(line['kind'] for line in last['lines']
+                    if line['kind'] != 'not compared' or not_compared_details(line['detail'])[0] != 'project_tests')
     counts = block[0].partition('): ')[2].rpartition('; ')[0]          # `1 red, 2 known; 3.4 s`: before the seconds
     said = {kind: int(number) for number, kind in _re.findall(r'(\d+) (known fixed\?|not compared|[a-z]+)', counts)}
     assert said == {kind: kinds[kind] for kind in [*kinds, 'red'] if kinds[kind] or kind == 'red'}, (said, kinds)
@@ -1174,7 +1176,7 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
     head = _pemel_mod(tmp_path)
     untimed = lambda line: line.rpartition('; ')[0]
     first = f'FlowGuard {VERSION} (since {head}): 0 red'
-    uncalled = 'not compared: 1 changed function ran in no test -> not a failure'
+    uncalled = 'not compared: area (mod.py:5) (changed, ran in 0 tests) -> run their tests or check these edits'
     for mode, options, code, ran, heading in (
         ('internal', (), 3, 2, f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red'),
         ('interrupt', (), 2, 1, first),
@@ -1212,7 +1214,7 @@ def test_the_early_end_and_the_completion_policy_count_the_same_tests(tmp_path):
         f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red, 1 not compared; '
         'run ended early (exit 1): 0 of 4 selected tests ran, the rest not checked'
     ], result.stdout
-    assert 'not compared: 1 changed function ran in no test -> not a failure' in result.stdout.splitlines(), result.stdout
+    assert 'not compared: area (mod.py:5) (changed, ran in 0 tests) -> run their tests or check these edits' in result.stdout.splitlines(), result.stdout
 
 
 def test_a_known_entry_naming_an_old_same_name_disagreement_is_its_known_line_in_pytest(tmp_path):
@@ -1490,3 +1492,77 @@ def test_a_line_whose_step_leaves_its_text_no_room_keeps_its_words_and_a_shorter
     said = _block([signals.Line('impact', 'copies:ACCEPT', 'orders:preview_accept', text, filler, places)])[1]
     assert said == ('impact: copies of ACCEPT: orders.py:preview_accept is a div...ference orders.py:accept -> ' + filler), said
     assert len(said.replace(places[0], '').replace(places[1], '')) == signals.WIDTH, said
+
+
+def test_unchecked_receipt_details_keep_known_test_counts_separate_from_legacy_unknowns():
+    import json
+    from dataclasses import asdict, replace
+
+    line = signals.not_compared('fee (fees.py:2)', ['is async'], function='fees:fee', places=('fees.py:2',), tests=2)
+    receipt = json.loads(json.dumps(asdict(line)))
+    assert set(receipt) == {'kind', 'name', 'function', 'text', 'step', 'places', 'detail'}
+    assert signals.not_compared_details(receipt['detail']) == ('project_tests', 2, ('is async',))
+    assert signals.not_compared_details(['is async']) == ('unknown', None, ('is async',))
+    assert signals.not_compared_details([signals.NO_OBSERVED_CALL]) == ('zero_tests', 0, (signals.NO_OBSERVED_CALL,))
+    assert signals.not_compared_details([signals.MAP_CHECKS_NOT_RUN]) == ('scope', None, (signals.MAP_CHECKS_NOT_RUN,))
+    assert signals.not_compared_details(replace(line, detail=('a reason', 'flowguard:not-compared:tests=bad')).detail) == (
+        'unknown', None, ('a reason',))
+    assert signals.not_compared_details([*line.detail, 'flowguard:not-compared:tests=1']) == (
+        'unknown', None, ('is async',))
+    for tests in (0, 3):
+        review = signals.not_compared('same FEE', ['some inputs unavailable'], needs_review=True, tests=tests)
+        assert signals.not_compared_details(review.detail) == ('needs_review', tests, ('some inputs unavailable',))
+
+
+def test_not_compared_groups_name_real_gaps_and_keep_project_tests_out_of_the_headline():
+    from dataclasses import replace
+
+    scope = signals.not_compared('filtered plan', ['plan unavailable'], places=('checks/plan.mjs',), scope=True)
+    tested = [
+        signals.not_compared(f'background_{index} (helpers.py:{index})', ['is async'],
+                             function=f'helpers:background_{index}', places=(f'helpers.py:{index}',), tests=index)
+        for index in range(1, 6)
+    ]
+    review = signals.not_compared('same FEE', ['no comparable inputs'], places=('policy/fees.py:2',),
+                                  needs_review=True, tests=0)
+    ledger = signals.not_compared('ledger', ['cannot parse source'], places=('engine/guard.py:14',),
+                                  needs_review=True, tests=3)
+    ledger = replace(ledger, step='review exceptional paths in this file')
+    zero = signals.not_compared('orphan_edit (app/billing.py:42)', ['is async'], places=('app/billing.py:42',),
+                                function='billing:orphan_edit', tests=0)
+    old = signals.not_compared('legacy', ['no archived result'])
+    untouched = signals.not_compared('unchanged', [signals.UNTOUCHED_COMPARISON], tests=1)
+    block = _block([*tested, old, zero, untouched, review, scope, ledger])
+    assert block[0].endswith('0 red, 5 not compared; 1.2 s'), block
+    assert block[1:] == [
+        'not compared: filtered plan (plan.mjs) (plan unavailable) -> not a failure',
+        'not compared: same FEE (fees.py:2), ledger (guard.py:14) (unverified agreements or checks) '
+        '-> run their tests or check these items',
+        'not compared: orphan_edit (billing.py:42) (changed, ran in 0 tests) -> run their tests or check these edits',
+        'not compared: legacy (no archived result) -> not a failure',
+        'not compared: 5 functions ran in project tests (is async) -> sealed comparison unavailable',
+    ]
+    alone = _block(tested)
+    assert alone[0].endswith('0 red; 1.2 s') and alone[1:] == block[-1:]
+    every = _block([*tested, ledger, zero], everything=True)
+    assert every[1].endswith('ledger (guard.py:14) (unverified agreements or checks) -> review exceptional paths in this file')
+    assert every[2] == block[3]
+    assert len(every) == 8
+    assert every[3].endswith('(ran in 1 test, is async) -> sealed comparison unavailable')
+    assert every[-1].endswith('(ran in 5 tests, is async) -> sealed comparison unavailable')
+
+
+def test_terminal_zero_test_budget_keeps_names_and_unique_locations():
+    lines = []
+    for index in range(5):
+        place = f'module{index}/actions.py:{index + 1}'
+        lines.append(signals.not_compared(f'fn{index} ({place})', [signals.NO_OBSERVED_CALL],
+                                          places=(place,), function=f'module{index}/actions:fn{index}'))
+    shown = _block(lines)
+    assert shown[1:] == [
+        'not compared: fn0 (module0/actions.py:1), fn1 (module1/actions.py:2), fn2 (module2/actions.py:3), '
+        '+2 more (show --last) (changed, ran in 0 tests) -> run their tests or check these edits',
+    ]
+    full = _block(lines, everything=True)
+    assert 'fn4 (module4/actions.py:5)' in full[-1]
+    assert len(full) == 6 and '+2 more' not in '\n'.join(full)

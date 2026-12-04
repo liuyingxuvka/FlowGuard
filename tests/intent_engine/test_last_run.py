@@ -485,3 +485,69 @@ def test_a_run_that_selects_no_intent_item_keeps_the_count_and_says_whose_result
         '    WINDOW: app.orders.accept: 1 of 6 cells disagree; smallest days=4 -> rule False, code True',
         '    WINDOW: app.orders.accept: 1 of 1 rows disagree; smallest days=4 -> rule False, code True (row L12)'], shown
     assert shown[2].endswith(': 0 red; ' + shown[2].rpartition('; ')[2]), shown
+
+
+def _save_not_compared_receipt(cfg, lines, **run):
+    payload = dict(scope=cache.REPO, version='6.0.0', stamp=1.0, run='pytest', baseline='a' * 40,
+                   baseline_kind='task', title='FlowGuard 6.0: 0 red', seconds=0.1, pytest=None,
+                   lines=[asdict(line) for line in lines], ignored=0, compared=[])
+    payload.update(run)
+    with cache.task_writer(cfg) as con:
+        cache.save_last(con, payload)
+    return json.loads(json.dumps(payload))
+
+
+def test_last_run_puts_real_blind_spots_first_and_shows_observed_test_counts(tmp_path, capsys):
+    cfg = load_config(tmp_path)
+    functions = [Line('not compared', f'not compared:jobs:f{index}', f'jobs:f{index}', f'f{index} (src/jobs.py:{index})',
+                      'not a failure', (f'src/jobs.py:{index}',),
+                      ('is async; its calls are not recorded', 'flowguard:not-compared:tests=2'))
+                 for index in range(1, 6)]
+    scope = Line('not compared', 'not compared:scope', '', 'src/loaded.py', 'check the import path',
+                 ('src/loaded.py',), ('loaded by path', 'flowguard:not-compared:scope'))
+    hard = Line('not compared', 'not compared:calc:fee', 'calc:fee', 'FEE (src/calc.py:7)', 'test both copies',
+                ('src/calc.py:7',), ('no verified shared inputs', 'flowguard:not-compared:review',
+                                     'flowguard:not-compared:tests=1'))
+    zero = Line('not compared', 'not compared:auth:orphan_edit', 'auth:orphan_edit', 'orphan_edit (src/auth.py:18)',
+                'run its tests or check this edit', ('src/auth.py:18',), ('flowguard:not-compared:tests=0',))
+    other = Line('changed', 'changed:a', 'm:a', 'A returned a new value', '', ('a.py:1',), ('the input stayed the same',))
+    test_ids = [f'tests/test_jobs.py::test_{name}' for name in ('first', 'second')]
+    saved = _save_not_compared_receipt(cfg, [functions[0], zero, other, *functions[1:], hard, scope],
+                                       function_tests={line.function: test_ids for line in functions} |
+                                                      {'calc:fee': ['tests/test_calc.py::test_fee']})
+
+    assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
+    default = capsys.readouterr().out
+    headings = [line.partition(' -> ')[0] for line in default.splitlines() if not line.startswith(' ')]
+    assert headings[2:7] == ['not compared: src/loaded.py', 'not compared: FEE (src/calc.py:7)',
+                             'not compared: orphan_edit (src/auth.py:18)', 'not compared: f1 (src/jobs.py:1)',
+                             'changed: A returned a new value'], default
+    assert default.count('    ran in 2 tests\n') == 5
+    assert '    ran in 1 test\n' in default and '    ran in 0 tests\n' in default
+    assert all(test_id not in default for test_id in test_ids)
+    assert 'flowguard:not-compared:' not in default
+    assert 'is async; its inputs and results were not recorded for sealed replay' in default
+    assert 'its calls are not recorded' not in default
+
+    assert cli.main(['--root', str(tmp_path), 'show', '--last', '--full']) == 0
+    full = capsys.readouterr().out
+    assert f'ran in 2 tests: {", ".join(test_ids)}; FlowGuard did not read their assertions' in full
+    assert 'ran in 1 test: tests/test_calc.py::test_fee; FlowGuard did not read its assertions' in full
+    assert 'ran in 0 tests' in full and '+1' not in full
+    assert cache.read_last(cfg) == saved
+
+
+def test_last_run_reads_legacy_evidence_without_treating_missing_test_lists_as_zero(tmp_path, capsys):
+    cfg = load_config(tmp_path)
+    legacy = [Line('not compared', f'not compared:old:{name}', f'old:{name}', f'{name} (old.py:{line})',
+                   'not a failure', (f'old.py:{line}',), (reason,))
+              for name, line, reason in [('unknown', 1, 'is async'), ('known', 2, 'uses external data'),
+                                         ('uncalled', 3, 'ran in no test of this run'), ('invalid', 4, 'is async')]]
+    saved = _save_not_compared_receipt(cfg, legacy, function_tests={'old:unknown': [], 'old:known': ['tests/test_old.py::test_known'],
+                                                                  'old:invalid': 'tests/test_old.py::test_invalid'})
+    assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
+    shown = capsys.readouterr().out
+    assert shown.index('not compared: uncalled') < shown.index('not compared: unknown') < shown.index('not compared: known')
+    assert shown.count('ran in 0 tests') == 1 and shown.count('ran in 1 test') == 1
+    assert 'ran in no test of this run' in shown and '::test_invalid' not in shown
+    assert cache.read_last(cfg) == saved

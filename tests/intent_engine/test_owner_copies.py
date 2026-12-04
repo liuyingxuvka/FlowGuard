@@ -288,10 +288,10 @@ def test_fixed_6_copies_with_different_return_forms_are_compared_through_their_p
     # Native pytest still passes. The tuple projection is available, while the dataclass leaves the agreement unverified.
     assert result.returncode == 0 and '1 passed' in result.stdout, text
     line, = _cli_fixture.block(result)[1:]
-    assert line == ('not compared: 2 items: preview (policy.py:16) and ELIGIBLE (its result is a dataclass, '
-                    'or policy.py:16 preview uses unavailable binding Answer) -> not a failure'), text
-    last = _cli_fixture.last(tmp_path)
-    assert 'its result is a dataclass (Answer), not JSON data' in last, last
+    assert 'ELIGIBLE (policy.py:16)' in line and 'unverified agreements or checks' in line, text
+    shown = _cli_fixture.last(tmp_path)
+    assert 'its result is a dataclass (Answer), not JSON data' in shown, shown
+    assert 'policy.py:16 preview uses unavailable binding Answer' in shown, shown
 
 
 # ---- T5 (R99): copies no test reached say nothing unless this change edits or marks one -------------------
@@ -335,7 +335,8 @@ def test_copies_no_test_reached_say_nothing_until_this_change_edits_or_marks_one
             assert granularity_for_span(3) == 'DAY'
     """})
     chart = root / 'planning/chart.py'
-    line = 'not compared: ISO_WEEKS_IN_YEAR (no recorded JSON inputs)'
+    line = ('not compared: ISO_WEEKS_IN_YEAR (chart.py:9) (unverified agreements or checks) '
+            '-> run their tests or check these items')
     def said():
         result = _pytest(root)
         assert result.returncode == 0 and '1 passed' in result.stdout, _text(result)
@@ -344,11 +345,11 @@ def test_copies_no_test_reached_say_nothing_until_this_change_edits_or_marks_one
     chart.write_text(textwrap.dedent(WEEKS_CHART).lstrip().replace('days <= 14', 'days <= 15'), encoding='utf-8')
     assert said() == []                                   # an edit beside a copy is no edit of it
     chart.write_text(textwrap.dedent(WEEKS_CHART).lstrip().replace('year, 12, 28', 'year, 12, 27 + 1'), encoding='utf-8')
-    assert said() == [f'{line}; 1 changed function ran in no test -> not a failure']
+    assert said() == [line]
     chart.write_text(textwrap.dedent(WEEKS_CHART).lstrip(), encoding='utf-8')
     (root / 'planning/weeks.py').write_text(WEEKS_OF.replace('def weeks_of', '# flowguard: same ISO_WEEKS_IN_YEAR\ndef weeks_of'),
                                             encoding='utf-8')
-    assert said() == [f'{line} -> not a failure']           # a new mark on a function the change leaves as it was
+    assert said() == [line]                                # a new mark on a function the change leaves as it was
 
 
 WEEK_CHART = """
@@ -401,7 +402,8 @@ def test_copies_a_test_reached_only_with_dates_say_nothing_until_this_change_edi
     chart.write_text(textwrap.dedent(WEEK_CHART).lstrip(), encoding='utf-8')
     toolbar.write_text(textwrap.dedent(WEEK_TOOLBAR).lstrip().replace('// 7 + 1', '// 7 + 2 - 1'), encoding='utf-8')
     line, = said()                                       # an edit of a copy
-    assert 'ISO_WEEK_NUMBER' in line and reason in line, line
+    assert 'ISO_WEEK_NUMBER (chart.py:5)' in line and 'unverified agreements or checks' in line, line
+    assert reason in _cli_fixture.last(root)
 
 
 # ---- round 22 F1: a same-name red names every copy's answer and chooses none -------------------------------

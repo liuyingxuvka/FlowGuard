@@ -114,7 +114,7 @@ def unchecked(root):
     for line in last(root).splitlines():
         if line.startswith('not compared: '):
             current = found.setdefault(line.removeprefix('not compared: ').rsplit(' -> ', 1)[0], [])
-        elif line.startswith(('    finding ', '    at ')):
+        elif line.startswith(('    finding ', '    at ')) or re.fullmatch(r'    ran in \d+ tests?', line):
             continue
         elif line.startswith('    ') and current is not None:
             current.append(line.strip())

@@ -267,17 +267,55 @@ def _timing_lines(timing):
     return lines
 
 
-def _finding_line(line, *, locations=None):
+def _finding_line(line, *, locations=None, detail=None):
     """The same complete finding and details in both saved-run views."""
-    from .signals import family_of
+    from .signals import family_of, not_compared_details
+    if detail is None:
+        detail = not_compared_details(line['detail'])[2] if line['kind'] == 'not compared' else line['detail']
     result = [f'{line["kind"]}: {line["text"]}' + (f' -> {line["step"]}' if line['step'] else '')]
-    result.extend('    ' + detail for detail in line['detail'])
+    result.extend('    ' + reason for reason in detail)
     if locations is not None:
         places = line['places'] or [locations.get(line['function'])]
         result.extend(f'    at {place}' for place in dict.fromkeys(places) if place)
     if family_of(line['name']) not in ('', 'input'):
         result.append(f'    finding {line["name"]}')
     return result
+
+
+_BLIND_SPOT_ORDER = {'scope': 0, 'needs_review': 1, 'zero_tests': 2}
+
+
+def _saved_findings(run):
+    """Place actual gaps first, keeping the receipt's order within each group and for the remaining lines."""
+    from .signals import not_compared_details
+    evidence = run.get('function_tests')
+    evidence = evidence if isinstance(evidence, dict) else {}
+    findings = []
+    for line in run['lines']:
+        group, count, detail, test_ids = '', None, line['detail'], ()
+        if line['kind'] == 'not compared':
+            group, count, detail = not_compared_details(detail)
+            saved = evidence.get(line['function']) if line['function'] else None
+            if isinstance(saved, (list, tuple)) and all(isinstance(test, str) and test for test in saved):
+                test_ids = tuple(dict.fromkeys(saved))
+            if count is None and test_ids:
+                count = len(test_ids)       # 6.0 saved calls but did not store their count on each line
+            if count:
+                # Native tests can observe a call whose inputs and outputs FlowGuard could not capture.
+                detail = tuple(reason.replace('its calls are not recorded',
+                                              'its inputs and results were not recorded for sealed replay')
+                               if reason.endswith('its calls are not recorded') else reason for reason in detail)
+        findings.append((_BLIND_SPOT_ORDER.get(group, len(_BLIND_SPOT_ORDER)), line, detail, count, test_ids))
+    return sorted(findings, key=lambda finding: finding[0])
+
+
+def _test_coverage(count, test_ids, *, full):
+    """The actual call count, with each recorded test ID when requested."""
+    text = f'    ran in {count} test{"s" if count != 1 else ""}'
+    if full and count and test_ids:
+        assertions = 'their' if len(test_ids) > 1 else 'its'
+        text += f': {", ".join(test_ids)}; FlowGuard did not read {assertions} assertions'
+    return text
 
 
 def _run_lines(run, full=False, *, locations=None, has_full=False):
@@ -305,16 +343,12 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
         lines.append(_pytest_line(run['pytest']))
     lines.append(run['title'])
     reasons = {}
-    for line in run['lines']:
-        lines.extend(_finding_line(line, locations=locations if locations is not None else {}))
-        if line['kind'] == 'not compared' and line['function']:
-            tests = run.get('function_tests', {}).get(line['function'], ())
-            if full and tests:
-                others = f' (+{len(tests) - 1})' if len(tests) > 1 else ''
-                noun = 'tests' if len(tests) > 1 else 'test'
-                assertions = 'their' if len(tests) > 1 else 'its'
-                lines.append(f'    ran in {len(tests)} {noun}: {tests[0]}{others}; FlowGuard did not read {assertions} assertions')
-            for reason in line['detail']:
+    for _, line, detail, count, test_ids in _saved_findings(run):
+        lines.extend(_finding_line(line, locations=locations if locations is not None else {}, detail=detail))
+        if count is not None:
+            lines.append(_test_coverage(count, test_ids, full=full))
+        if line['kind'] == 'not compared':
+            for reason in detail:
                 group = reasons.setdefault(reason, set())
                 group.update(line['places'])
     if len(reasons) > 1 or any(len(group) > 1 for group in reasons.values()):

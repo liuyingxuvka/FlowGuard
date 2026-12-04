@@ -2536,6 +2536,23 @@ def _pytest(root, *options):
     return result.returncode, _text(result)
 
 
+def test_check_names_the_unverified_same_copies_not_seen_by_a_test_batch(tmp_path):
+    _commit(tmp_path, {
+        'first.py': '# flowguard: same FEE\nasync def fee(days: int) -> int:\n    return days + 1\n',
+        'second.py': '# flowguard: same FEE\nasync def fee(days: int) -> int:\n    return days + 2\n',
+    })
+    status, text = _flowguard(tmp_path, 'check')
+    assert status == 0 and _block(text) == [
+        'not compared: same FEE (first.py:2) (unverified agreements or checks) -> run the agreement tests or review these copies',
+    ], text
+    status, text = _flowguard(tmp_path, 'show', '--last')
+    assert status == 0 and 'async/variadic execution is not proved pure' in text, text
+    assert all(f'at {file}.py:2' in text for file in ('first', 'second')), text
+    status, text = _flowguard(tmp_path, 'show', 'FEE')
+    assert status == 0 and 'copies not compared in the last run:' in text, text
+    assert 'async/variadic execution is not proved pure' in text and 'flowguard:not-compared:' not in text, text
+
+
 def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path):
     _commit(tmp_path, WRITERS)
     code, text = _pytest(tmp_path)
@@ -2548,7 +2565,7 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
     # their own (the impact line of a function whose written fields change names them); --all lists each writer.
     code, text = _pytest(tmp_path)
     assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'not compared: 1 changed function ran in no test -> not a failure',
+        'not compared: hold (hold.py:4) (its calls were not observable in this run) -> not a failure',
     ], text
     code, text = _static(tmp_path)
     assert code == 0 and _block(text) == [], text

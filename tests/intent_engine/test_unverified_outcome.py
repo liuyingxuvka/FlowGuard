@@ -106,6 +106,24 @@ def test_the_session_names_an_unverified_item_and_its_reason_with_an_ascii_colon
     assert said and all(entry.isascii() for entry in shown[start:start + 2]), shown
 
 
+def test_check_names_only_in_scope_unverified_cached_rules(tmp_path):
+    root = _project(tmp_path / 'p', ASSUMED)
+    checked, text = _cli(root, 'check', '--all')
+    assert checked.returncode == 0 and 'LIMIT_RULE[rules] (limit.py:2)' in text, text
+    assert 'unverified agreements or checks' in text, text
+    shown = last(root)
+    assert 'not compared: LIMIT_RULE[rules]' in shown and 'at tests/intent/limit.py:2' in shown, shown
+    assert 'confirm against actual owner words' in shown and 'flowguard:not-compared:' not in shown, shown
+
+    checked, text = _cli(root, 'check')
+    assert checked.returncode == 0 and 'unverified agreements or checks' not in text, text
+
+    _change(root, 'policy.py', 'days <= 3', 'days < 4')
+    checked, text = _cli(root, 'check')
+    assert checked.returncode == 0 and 'LIMIT_RULE[rules] (limit.py:2)' in text, text
+    assert 'unverified agreements or checks' in text, text
+
+
 STANDING = {
     'policy.py': '''
         # flowguard: same STANDING
@@ -493,6 +511,7 @@ def test_check_all_fails_a_grey_flow_quoting_the_owner(tmp_path):
     assert checked.returncode == 1, text
     assert any(line.startswith('red: rule STORE_THEN_SHIP: cites original words from the owner (R1), but is now grey (unverified): ')
                for line in text.splitlines()), text
+    assert 'STORE_THEN_SHIP[flow] (flows.py:2)' in text and 'unverified agreements or checks' in text, text
     assert not [line for line in last(root).splitlines() if '[unverified]' in line], last(root)
     brief, text = _cli(root)
     # The brief (design 4.7) lists the rules of rules.toml, not an unfinished intent item: check --all lists that.

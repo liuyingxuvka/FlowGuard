@@ -273,7 +273,8 @@ def test_a_function_reading_a_changed_constant_of_another_module_through_its_imp
     ('from limits import LIMIT', 'LIMIT + 1',
      'changed: over (use.py:6): (x=20) was False, now True; 1/1 inputs differ -> if you meant it, say so'),
     # the sealed run reads no module attribute in a constant: it says so instead of nothing
-    ('import limits', 'limits.LIMIT + 1', 'not compared: over (use.py:6) (uses unavailable binding CAP) -> not a failure')])
+    ('import limits', 'limits.LIMIT + 1', 'not compared: 1 function ran in project tests (uses unavailable binding CAP) '
+                                       '-> sealed comparison unavailable')])
 def test_constants_derived_on_either_side_of_an_import_change_with_the_imported_one(tmp_path, binding, cap, said):
     """LIMIT = BASE * 2 changes with BASE in limits.py, and use.py's own CAP = LIMIT + 1 with LIMIT: the function of
     use.py reading CAP changed; the one reading nothing of them did not."""

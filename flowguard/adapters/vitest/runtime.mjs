@@ -1,5 +1,5 @@
 // One worker bootstrap, loaded before user setup files. Real calls are never replayed here.
-import { afterAll, expect } from 'vitest';
+import * as runner from 'vitest';
 
 const proc = globalThis.process;
 const builtin = typeof proc.getBuiltinModule === 'function' ? proc.getBuiltinModule.bind(proc) : null;
@@ -13,13 +13,27 @@ const finite = Number.isFinite;
 const apply = Reflect.apply, read = Reflect.get, own = Object.hasOwn;
 const source = Function.prototype.toString;
 const Wrapper = Proxy;
-const testState = expect.getState;
+const testState = runner.expect.getState;
 const dir = proc.env.FLOWGUARD_VITEST_OBS, pid = proc.pid;
 const KEY = '__flowguard_vitest_runtime__';
 const S = globalThis[KEY] ?? (globalThis[KEY] = { seen: new Map(), out: null, seconds: 0 });
 S.originals ??= new WeakMap();      // each recorder's function, whose source its toString gives
 S.hookSeconds ??= 0;
 S.observationSeconds ??= new Map();
+if (builtin && typeof runner.aroundEach === 'function') {
+  const { AsyncLocalStorage } = builtin('async_hooks');
+  S.testContext ??= new AsyncLocalStorage();
+  S.pointTests ??= new Map();
+  runner.aroundEach(async (run, { task }) => {
+    S.testsRan = true;
+    const location = create(null);
+    location.file = task.file.filepath;
+    location.name = task.fullTestName ?? task.name;
+    const active = { id: task.id, location, open: true };
+    try { await S.testContext.run(active, run); }
+    finally { active.open = false; }
+  }, Infinity);
+}
 const primitive = (value) => value === null || typeof value === 'boolean' || typeof value === 'string'
   || (typeof value === 'number' && finite(value) && !(value === 0 && 1 / value === -Infinity));
 const types = builtin?.('util').types;
@@ -75,8 +89,38 @@ function write(record) {
   writeData(S.out, stringify(assign(create(null), record)) + '\n', { encoding: 'utf8', flag: 'a' });
 }
 
-if (builtin) afterAll(() => {
-  write({ record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] });
+function testSite(id) {
+  if (!S.pointTests) return null;
+  const tests = S.pointTests.get(id) ?? new Map();
+  S.pointTests.set(id, tests);
+  return tests;
+}
+
+function recordTest(tests) {
+  const current = S.testContext.getStore();
+  if (current?.open) tests.set(current.id, current.location);
+}
+
+S.trackTest = testSite;
+S.observeTest = (id) => {
+  const tests = testSite(id);
+  if (tests) recordTest(tests);
+};
+
+if (builtin) runner.afterAll(() => {
+  const result = { record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] };
+  if (S.testsRan) {
+    const coverage = create(null);
+    for (const [site, tests] of S.pointTests) {
+      const byId = create(null);
+      for (const [id, location] of tests) byId[id] = location;
+      coverage[site] = byId;
+      tests.clear();
+    }
+    result.function_tests = coverage;
+    S.testsRan = false;
+  }
+  write(result);
   S.seconds = 0;
   S.hookSeconds = 0;
   S.observationSeconds.clear();
@@ -91,10 +135,12 @@ export function wrap(point, fn) {
   const hooking = now();
   if (typeof fn !== 'function') throw new Error(`flowguard: ${point.rel}:${point.line} ${point.fn} is not a function`);
   const seen = S.seen.get(point.id) ?? new Set();
+  const tests = point.testCoverage ? testSite(point.id) : null;
   const site = `${point.rel}:${point.fn}`;
   S.seen.set(point.id, seen);
   let unsupported = false;
   const called = (target, self, args) => {
+    if (tests) recordTest(tests);
     if (seen.size >= 20) return apply(fn, self, args);
     const start = now();
     const encoded = setPrototypeOf([], null);

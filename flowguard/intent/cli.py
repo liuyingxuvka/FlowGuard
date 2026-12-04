@@ -1424,11 +1424,13 @@ def show(cfg, query=None, *, full=False, last=False):
                 run = next((entry for entry in cache.read_runs(cfg)
                             if entry['stamp'] is not None and entry['run'] in ('pytest', 'check')), None)
                 if run:
-                    reasons = [reason for line in run['lines']
-                               if line['kind'] == 'not compared' and line['text'] == query
-                               for reason in line['detail']]
-                    reasons.extend(f'{line["text"]} {line["detail"][0]}' for line in run['lines']
-                                   if line['kind'] == 'not compared' and line['function'] in members and line['detail'])
+                    from .signals import not_compared_details
+                    unchecked = [(line, not_compared_details(line['detail'])[2]) for line in run['lines']
+                                 if line['kind'] == 'not compared']
+                    reasons = [reason for line, detail in unchecked if line['text'] in (query, f'same {query}')
+                               for reason in detail]
+                    reasons.extend(f'{line["text"]} {detail[0]}' for line, detail in unchecked
+                                   if line['function'] in members and detail)
                     if reasons:
                         display('copies not compared in the last run: ' + '; '.join(dict.fromkeys(reasons)))
             from .owners import agreement_writes, declaration_lines, field_lines, other_class, show_lines
@@ -1713,6 +1715,7 @@ class _Own:
         self.issues, self.lines, self.code, self.seconds, self.output, self.tail = [], [], 0, 0.0, None, []
         self.ran = set()        # what check's own checks judged in full (`signals.deliver`'s `ran`)
         self.touched = set()    # the members of its own findings this change touches (`signals.deliver`)
+        self.cached_intent = None   # valid cache data, read alongside the checked change's scope
 
     def red(self, family, name, subject, what, step, *, places=(), files=(), detail=()):
         from .signals import finding
@@ -1760,7 +1763,7 @@ def _index_findings(index, *, old):
             unparsed.setdefault(issue.file, []).append('cannot be parsed: ' + ascii_text(issue.message))
     return ([*copies, *(finding('input', name, f'comment {entry["place"]}', entry['whats'], entry['step'],
                                 places=(entry['place'],), files=(entry['file'],)) for name, entry in reds.items())],
-            [not_compared(file, reasons, places=(file,)) for file, reasons in unparsed.items()])
+            [not_compared(file, reasons, places=(file,), scope=True) for file, reasons in unparsed.items()])
 
 
 def _ledger_findings(result):
@@ -1848,13 +1851,14 @@ def _rule_finding(model, rid, values, *, old=False):
                    fresh=not old)
 
 
-def _cache_findings(cfg, model, data):
+def _cache_findings(cfg, model, data, *, everything=False, touched_files=(), touched_functions=()):
     """check's own findings from the intent results it ran or reused (`cache.read`), in the words of a pytest
     session, as (issues, lines): intent load errors, an unfinished verification or collection and a removed rule
     or row (red, D3, D4); each red intent rule (`_rule_finding`) or other declaration, and a rule whose only problem is
     its anchor's copies that took their different parameters at the task start (before); a cited source that
     already failed at the baseline (before); a failed test of pytest's scope (red); and each grey intent item, or a
     rule without results, not compared."""
+    from dataclasses import replace
     from .deps import test_scope
     from .health import LINES_ONLY, Issue
     from .plugin import FLOW_STEP
@@ -1868,6 +1872,20 @@ def _cache_findings(cfg, model, data):
     def values(rid):
         items = data['results'].get(rid, {}).get('items', {})
         return [dict(value, item=item) for item, value in sorted(items.items(), key=lambda pair: order.get(pair[0], len(order)))]
+    def unverified(rid, label, reasons, *, probe=False):
+        # Deep mutation probes are separate from verification of the declaration itself.
+        if probe or rid not in model.rules and rid not in model.flows:
+            return not_compared(label, reasons)
+        if rid in model.rules:
+            anchors = [home.anchor for home in model.rules[rid].homes if home.anchor is not None]
+        else:
+            by_name = model.anchor_index.by_name
+            anchors = [anchor for node in model.flows[rid].nodes for anchor in by_name.get(node.reference, ())]
+        if not (everything or model.file_of[rid] in touched_files or any(anchor.target in touched_functions for anchor in anchors)):
+            return not_compared(label, reasons)
+        places = tuple(dict.fromkeys([_declared_at(model, rid), *(f'{anchor.file}:{anchor.target_line}' for anchor in anchors)]))
+        return replace(not_compared(label, reasons, places=places, needs_review=True),
+                       step='restore observability and rerun its tests')
     for value in values(None):              # an intent file that does not load: its `load` item
         for message in value.get('red') or ['reported red']:
             found = re.match(r'(.+?):(\d+): (.*)', str(message), re.S)
@@ -1888,7 +1906,7 @@ def _cache_findings(cfg, model, data):
             continue
         results = values(rid)
         if not results:
-            own.lines.append(not_compared(rid, ['no results yet']))
+            own.lines.append(unverified(rid, rid, ['no results yet']))
         reds = [value for value in results if value.get('red') or value.get('verdict') == 'red' or value.get('contract_failure')]
         if reds and rid in model.rules:
             own.issues.append(_rule_finding(model, rid, reds))
@@ -1913,8 +1931,9 @@ def _cache_findings(cfg, model, data):
                                         files=frozenset({where.partition(':')[0]}), family='source', subject=subject,
                                         parts=(('', where, reasons[0], BEFORE_STEP),), detail=reasons))
             if value.get('verdict') == 'grey':
-                own.lines.append(not_compared(value['item'].partition('::')[2], [str(reason) for reason in value.get('grey', ())]
-                                              or ['unverified']))
+                own.lines.append(unverified(rid, value['item'].partition('::')[2],
+                                            [str(reason) for reason in value.get('grey', ())] or ['unverified'],
+                                            probe=value.get('kind') == 'live'))
     in_scope = test_scope(cfg)
     for test, value in data.get('tests', {}).items():
         file = test.partition('::')[0]
@@ -1957,6 +1976,7 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old):
     `ran` names the groups whose every pair was compared on every input made for it and agreed (`same:NAME`), whose
     known entry is then `known fixed?`, as in pytest."""
     import math
+    from dataclasses import replace
     from ..map.common import git_renames, read_source
     from .differences import _compare_pairs
     from .plugin import _parse_baseline, compare_copies
@@ -1995,6 +2015,7 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old):
                         key=lambda anchor: not anchor.owner)
         if len(copies) < 2:
             continue
+        places = tuple(f'{anchor.file}:{anchor.target_line}' for anchor in copies)
         result = _compare_pairs(cfg.root, [(copies[0], other) for other in copies[1:]], witnesses=True)
         files = {anchor.file for anchor in copies}
         new = bool(files & touched) or baseline is None
@@ -2014,7 +2035,8 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old):
             if found.issue is None and not grey:
                 grey = ['its copies differ on their current code, not in the closed environment']
             if grey:
-                lines.append(not_compared(name, grey))
+                lines.append(replace(not_compared(name, grey, places=places, needs_review=True), text=f'same {name}',
+                                     step='run the agreement tests or review these copies'))
         # what kept a pair from being compared; a pair shown to differ was compared
         differing = {reason for item in result['items'] if item['changes'] for reason in item['reasons']}
         reasons = [reason.removeprefix(name + ': ') for reason in result['reasons'] if reason not in differing]
@@ -2033,7 +2055,8 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old):
                                       function='signature', places=tuple(f'{anchor.file}:{anchor.qual}' for anchor in copies),
                                       files=files))
         elif reasons:
-            lines.append(not_compared(name, reasons))
+            lines.append(replace(not_compared(name, reasons, places=places, needs_review=True), text=f'same {name}',
+                                 step='run the agreement tests or review these copies'))
         if (not result['changes'] and result['selected'] == len(copies) - 1 and result['total']
                 and result['checked'] == result['total'] and not result['unknown']):
             # every pair compared on every input made for it, and they agree (as a pytest session's sealed
@@ -2087,6 +2110,14 @@ def check(cfg, *, everything=False, deep=False, base=None):
                             static=reports.static.get((cfg.root, base, everything)))
     deliveries = list(reports.deliveries)
     touched = set(found.touched_files).union(*(part['touched_files'] for part in deliveries))
+    if own.cached_intent is not None:
+        model, data = own.cached_intent
+        members = set(found.touched_functions).union(*(part['touched_functions'] for part in deliveries))
+        issues, lines = _cache_findings(cfg, model, data, everything=everything, touched_files=touched,
+                                        touched_functions=members)
+        own.issues += issues + (_owner_rules_unverified(cfg, data) if everything else [])
+        own.lines += lines
+        own.ran |= _judged_names(model, data)
     from .owners import baseline as owner_baseline
     issues, lines = _index_findings(index, old=found.old_parameters)
     own.issues += issues
@@ -2117,10 +2148,13 @@ def check(cfg, *, everything=False, deep=False, base=None):
     # also where the pytest batch resolved it to its commit.
     heading = signals.title(lines, baseline=baseline if base is None else base, kind=kind, ahead=ahead, option='--base',
                             seconds=seconds)
+    function_tests = {}
+    for part in reports:
+        for target, tests in part.get('function_tests', {}).items():
+            function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds,
-                                          function_tests={target: tests for part in reports
-                                                          for target, tests in part.get('function_tests', {}).items()}))
+                                          function_tests={target: sorted(tests) for target, tests in function_tests.items()}))
     status = int(any(line.kind == 'red' for line in lines))
     _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files), status)
     return status
@@ -2162,7 +2196,7 @@ def _saved_untouched_refusals(cfg, graph, index, baseline, touched):
             if line['kind'] != 'not compared' or (target, line['text']) not in anchors or target in kept:
                 continue
             if signals.UNTOUCHED_COMPARISON in line['detail']:
-                reasons = '; '.join(line['detail'])
+                reasons = '; '.join(signals.not_compared_details(line['detail'])[2])
                 text = f'{line["text"]} ({reasons}; saved by {run["run"]} at {_when(run["stamp"])})'
                 kept[target] = signals.Line(**dict(line, text=text, detail=()))
     return list(kept.values())
@@ -2341,8 +2375,8 @@ def _run_check_pytest(command: list, root: Path, output: Path, stream: bool):
 
 def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=None):
     """The pytest part of `check`: select the affected rules and tests, run them in one pytest batch (its findings
-    reach `reports`, `plugin.collect_signals`) and add check's own findings to `own` (`_Own`): the intent results it
-    ran or reused (`_cache_findings`), the history of the intent rules, the ledger when no intent item runs, and an
+    reach `reports`, `plugin.collect_signals`) and record the intent results it ran or reused for the final block.
+    Add the history of the intent rules, the ledger when no intent item runs, and an
     unfinished batch; `own.code` is the batch's pytest exit code."""
     import ast
     from . import history
@@ -2454,10 +2488,7 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
         group['items'] = {item: value for item, value in group['items'].items() if item in declared}
     data['summary']['errors'].extend(error for error in model.errors if error not in data['summary']['errors'])
     data['history'] = historical
-    issues, lines = _cache_findings(cfg, model, data)
-    own.issues += issues + (_owner_rules_unverified(cfg, data) if stream_all else [])
-    own.lines += lines
-    own.ran |= _judged_names(model, data)
+    own.cached_intent = model, data
     return process_code
 
 

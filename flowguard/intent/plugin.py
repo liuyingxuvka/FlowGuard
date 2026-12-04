@@ -5,7 +5,8 @@ with `-p`; the plugin is no test module, so pytest skips rewriting it instead of
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
+from dis import opmap
 from functools import cache, partial
 import gc
 from contextlib import closing, ExitStack, contextmanager
@@ -701,6 +702,15 @@ def _literal_numbers(node):
     return None if any(numbers is None for numbers in found) else [number for numbers in found for number in numbers]
 
 
+def _ordinary_replay_refusal(reason):
+    """A sealing or JSON boundary, rather than a missing baseline or a changed source/signature."""
+    if reason.startswith(('uses ', 'holds ')):
+        return 'has no baseline version' not in reason and 'does not parse' not in reason
+    return reason.startswith(('is async;', 'non-literal default', 'decorator, async or type parameters')) or any(
+        detail in reason for detail in ('not JSON data', 'exact JSON types are compared', 'cyclic JSON value',
+                                         'non-finite JSON number', 'JSON object keys must be strings'))
+
+
 class Observations:
     """Connect loaded source points to the one runtime during ordinary tests."""
     def __init__(self, state):
@@ -795,8 +805,11 @@ class Observations:
         self.structure = None
         self.old_copies = set()     # the same names whose copies this change leaves as they were (`_compare`)
         self.fresh_copies = set()
+        self.unverified_copies = set()
         self.checked_copies = set()
         self.function_tests = {}
+        self.observed_hooks, self.entry_coverage_gaps = set(), set()
+        self.entry_observer = None
         self.old_parameters = None  # the same names whose copies took their different parameters at the task start
                                     # (`_parameters_then`)
         self.event_record = self.capture = None
@@ -1023,6 +1036,14 @@ class Observations:
                 if self.event_record is not None:
                     self.event_record.add_code(fn.__code__, point['name'])
                 continue
+            if point['changed']:
+                code = sites.installed_origin(fn) or fn.__code__
+                path = code.co_filename
+                if path not in self.rels:
+                    self.rels[path] = self.cfg.rel(path)
+                point['native_source'] = code.co_qualname == point['qual'] and self.rels[path] == point['file']
+                if not point['native_source']:
+                    self.entry_coverage_gaps.add(point['target'])
             try:
                 anchor = point['anchor']
                 original = self.scopes.enter_context(self.runtime.hook(fn, name=point['name'],
@@ -1035,11 +1056,29 @@ class Observations:
                     self.hooked_methods.add(point['target'])
             except (ValueError, TypeError, sites.NotMutable) as error:
                 line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
-                self._unchecked_point(point, line, [str(error)])
+                reason = str(error)
+                self._unchecked_point(point, line, [reason])
                 self.unhooked.add(point['target'])      # its not compared line says why (`_compare` adds none)
+                if reason == 'is async; its calls are not recorded' and self._ordinary_point(point) and point['native_source']:
+                    # Code entry observes an awaited coroutine without replacing it, reading its result or replaying it.
+                    if self.entry_observer is None:
+                        observer = self.runtime.record(entry_only=True, events=deque(maxlen=0), callback=self._awaited_entry)
+                        self.scopes.enter_context(observer)
+                        self.entry_observer = observer
+                    self.entry_observer.add_code(fn.__code__, point['target'])
+            else:
+                if point.get('native_source'):
+                    self.observed_hooks.add(point['target'])
 
     def _recorded(self, point, reading):
         self.records.append((reading.index, point, None, [], None))
+
+    def _awaited_entry(self, frame, event, arg):
+        # Closing or throwing into an unstarted coroutine can emit a call event before its body starts.
+        code = frame.f_code
+        if frame.f_lasti >= 0 and code.co_code[frame.f_lasti] == opmap['RESUME']:
+            target = self.entry_observer.codes[id(code)][1]
+            self.function_tests.setdefault(target, set()).add(self.runtime.test)
 
     def _touched_copy(self, point):
         """Whether this change edits a same-name copy (`changed`: its sealed run differs) or writes its mark: its file is
@@ -1180,6 +1219,8 @@ class Observations:
                                    took=name in self._parameters_then())
             if fresh or found.ran:
                 self.checked_copies.add(name)
+            if fresh and found.grey:
+                self.unverified_copies.add(name)
             self.grey.extend(found.grey)
             if found.issue is not None:
                 self.copies.append(found.issue)
@@ -1192,15 +1233,22 @@ class Observations:
         from .imports import loaded_outside, observe_imports
         self.runtime.test = item.nodeid
         self.event_codes, self.event_record = {}, None
-        with ExitStack() as self.scopes:
-            self.bound = {}
-            with observe_imports(self.cfg.root, self._module):
-                for name in self.modules:
-                    # a module a test loaded by path under the map's name is not the module FlowGuard imported
-                    # (`imports.loaded_outside`): its functions are never hooked, so no reading of it is compared
-                    if (module := sys.modules.get(name)) is not None and not loaded_outside(module):
-                        self._module(module)
-                yield
+        self.entry_observer = None
+        try:
+            with ExitStack() as self.scopes:
+                self.bound = {}
+                with observe_imports(self.cfg.root, self._module):
+                    for name in self.modules:
+                        # a module a test loaded by path under the map's name is not the module FlowGuard imported
+                        # (`imports.loaded_outside`): its functions are never hooked, so no reading of it is compared
+                        if (module := sys.modules.get(name)) is not None and not loaded_outside(module):
+                            self._module(module)
+                    yield
+        finally:
+            if self.entry_observer is not None:
+                if self.entry_observer.issues:
+                    self.entry_coverage_gaps.update(target for _, target in self.entry_observer.codes.values())
+                self.entry_observer = None
 
     @staticmethod
     def _rule_rows(point, reading):
@@ -1369,7 +1417,7 @@ class Observations:
             for name, (path, loader) in sorted(loaded_outside().items()):
                 file = self.cfg.rel(path)
                 if imported_hash(path) is None and any(point['changed'] for point in self.by_file.get(file, ())):
-                    self._unchecked(file, [f'loaded by path as {name} ({loader}), not through import'], places=(file,))
+                    self._unchecked(file, [f'loaded by path as {name} ({loader}), not through import'], places=(file,), scope=True)
                     outside.add(file)
             # Only a call due for a comparison is `not compared`: a function that changed itself, or one of two or
             # more same-name copies this change edits or marks (`_compare`). A lone unchanged `same` function has nothing
@@ -1377,19 +1425,24 @@ class Observations:
             copies = Counter(point['name'] for point in self.points.values() if point['anchor'] and point['kind'] == 'sensor')
             for index, point, _, _, _ in self.records:
                 reading = self.runtime.readings[index]
-                self.function_tests.setdefault(point['target'], set()).update(reading.tests)
+                if reading.target == point['target'] or not self._ordinary_point(point):
+                    self.function_tests.setdefault(point['target'], set()).update(reading.tests & self.state.ordinary_selected)
                 if reading.sample is None and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
                     self._unchecked_point(point, line, reading.reasons or ['no comparable JSON result'])
             already_reported = {function for _, function in self.unchecked if function}
             for target, point in self.points.items():
-                if (point['changed'] and point['kind'] == 'sensor' and target not in self.function_tests
-                        and target not in already_reported and point['file'] not in outside):
+                if (point['changed'] and point['kind'] == 'sensor' and not self.function_tests.get(target)
+                        and target not in already_reported and point['file'] not in outside
+                        and not (point['anchor'] and point['name'] in self.unverified_copies)):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
-                    self._unchecked_point(point, line, [signals.NO_OBSERVED_CALL])
+                    reached = target in self.observed_hooks and target not in self.entry_coverage_gaps
+                    reason = signals.NO_OBSERVED_CALL if reached else 'its calls were not observable in this run'
+                    self._unchecked_point(point, line, [reason])
             for item, result in self.state.results.items():
                 if result.get('verdict') == 'grey':
-                    self._unchecked(item.partition('::')[2], [str(reason) for reason in result.get('grey', ())] or ['unverified'])
+                    self._unchecked_declaration(item.partition('::')[2], result.get('rule'),
+                                                [str(reason) for reason in result.get('grey', ())] or ['unverified'])
                 # an intent item's red is already a failed test; a declaration that does not load is the model's error below
                 if result.get('red') and result.get('kind') != 'load':
                     self.carried.add(self._item_red(result))
@@ -1421,7 +1474,7 @@ class Observations:
                 syntax.append(f'{issue.file}' + (f':{issue.line}' if issue.line else '')
                               + ': cannot be parsed, only this file is unverified: ' + issue.message)
                 self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
-                                places=(issue.file,))
+                                places=(issue.file,), scope=True)
         found = None
         catalog = sources.catalog_files(self.cfg)
         from ..map.common import MapError
@@ -1514,7 +1567,11 @@ class Observations:
                     (label, function), entry = matches[0]
                     self._unchecked(label, [why], function=function, places=entry['places'])
                     continue
-            self._unchecked(subject or why, [why])
+            if subject in self.unverified_copies:
+                copies = self.index.named(subject, 'sensor')
+                self._unchecked(subject, [why], places=tuple(self._place(copy.target) for copy in copies), needs_review=True)
+            else:
+                self._unchecked_declaration(subject or why, subject, [why])
         report = dict(baseline=self.missing or self.runtime.baseline, baseline_kind=self.baseline_kind,
                       baseline_ahead=self.baseline_ahead,
                       source_changed=self.changed or bool(self.mapped),
@@ -1579,7 +1636,14 @@ class Observations:
             reasons = entry['reasons']
             if point and not point['changed'] and point['name'] not in self.fresh_copies:
                 reasons = [*reasons, signals.UNTOUCHED_COMPARISON]
-            unchecked.append(signals.not_compared(subject, reasons, function=function, places=entry['places']))
+            review = entry['needs_review'] or bool(point and point['anchor'] and point['name'] in self.unverified_copies)
+            tests = self.function_tests.get(function)
+            count = None
+            if (tests and point and self._ordinary_point(point) and point['native_source'] and function not in self.entry_coverage_gaps
+                    and not self.runtime.full(point['fn']) and all(_ordinary_replay_refusal(reason) for reason in reasons)):
+                count = len(tests)
+            unchecked.append(signals.not_compared(subject, reasons, function=function, places=entry['places'],
+                                                  needs_review=review, scope=entry['scope'], tests=count))
         return signals.delivery(issues, [*self.changes, *unchecked], touched_functions=touched, touched_files=self.touched,
                                 ran=self.ran)
 
@@ -1630,10 +1694,29 @@ class Observations:
             entry['step'] = step
         return name, function
 
-    def _unchecked(self, subject, reasons, *, function='', places=()):
+    def _unchecked(self, subject, reasons, *, function='', places=(), needs_review=False, scope=False):
         """Add why `subject` (a function when `function`, its id) was not compared."""
-        entry = self.unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[]))
+        entry = self.unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[], needs_review=False, scope=False))
         entry['reasons'].extend(reason for reason in reasons if reason not in entry['reasons'])
+        entry['needs_review'] |= needs_review
+        entry['scope'] |= scope
+
+    def _unchecked_declaration(self, label, identifier, reasons):
+        model = self.state.model
+        rule, flow = model.rules.get(identifier), model.flows.get(identifier)
+        if rule is None and flow is None:
+            self._unchecked(label, reasons)
+            return
+        where = self._declared_at(identifier)
+        needs_review = not self.state.selection or model.file_of[identifier] in self.touched
+        if not needs_review:
+            anchors = (node.reference for node in flow.nodes) if flow is not None else rule.anchors
+            names = set(anchors)
+            needs_review = any(anchor.name in names and anchor.file in self.touched for anchor in self.index.entries)
+        self._unchecked(label, reasons, places=(where,) if where else (), needs_review=needs_review)
+
+    def _ordinary_point(self, point):
+        return point['changed'] and point['anchor'] is None and point['target'] not in self.rules
 
     def _unchecked_point(self, point, line, reasons):
         place = f'{point["file"]}:{line}'
@@ -2655,6 +2738,8 @@ def _verify(session, exitstatus):
         return  # Unselected intent is not part of this ordinary-test probe.
     model = state.get_model()
     with state.timed('verification'):
+        from . import cache
+        from ..structure.store import MapCacheError
         declared = set(model.declared_items())
         ended, unrun = exitstatus, len(_unrun(state))     # as pytest ended the session; before the completion policy runs
         no_test = (f'no test ran (pytest exit {int(ended)})'
@@ -2668,8 +2753,15 @@ def _verify(session, exitstatus):
         _completion_policy(session, state, declared)
         if not state.no_test:
             state.rule_contracts()
+        observed = state.observations
+        error = observed.baseline_error if observed is not None else None
+        cache_refused = isinstance(error, MapCacheError) and error.path.name == 'task.sqlite'
+        if not cache_refused:
+            missing = _missing(state, declared)
+            early = not no_test and bool(ended_early(session, state, ended, unrun))
+            state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
         flowguard_red = False
-        if state.observations is not None and state.observations.report() and not no_test:
+        if observed is not None and observed.report() and not no_test:
             flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
         state.session_red[:0] = state.session_errors
@@ -2678,16 +2770,10 @@ def _verify(session, exitstatus):
         if flowguard_red:
             state.pytest_outcome['flowguard_red'] = True
         early = ended_early(session, state, ended, unrun) if not no_test else ''
-        from . import cache
-        from ..structure.store import MapCacheError
-        observed = state.observations
         if observed is not None:
             observed.note = no_test or early
-            error = observed.baseline_error
-            if isinstance(error, MapCacheError) and error.path.name == 'task.sqlite':
+            if cache_refused:
                 return                          # This is the cache that already refused the session.
-        missing = _missing(state, declared)
-        state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
         attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
                        deferred=len(state.deferred), missing=missing, sentinel=state.sentinel, exit=int(exitstatus),
                        errors=state.session_errors, stamp=state.started, deep=model.deep,

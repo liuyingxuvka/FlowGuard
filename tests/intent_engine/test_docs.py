@@ -183,7 +183,8 @@ def test_markers_stacked_above_one_text_all_describe_it(tmp_path):
     _write(tmp_path, {'src/app/build_model_source.py': producer})
     line = ('impact: generated.md:3 describes src/app/build_model_source.py:support_documents, which this change edits '
             '-> reread that text and correct it if it no longer holds')
-    unchecked = 'not compared: 1 changed function ran in no test -> not a failure'
+    unchecked = ('not compared: support_documents (build_model_source.py:4) '
+                 '(its calls were not observable in this run) -> not a failure')
     assert _both(tmp_path) == ((0, [line, unchecked]), (0, [line]))
     _write(tmp_path, {'docs/generated.md': GENERATED_DOC.replace('regenerate it with', 'rebuild it with')})
     assert _both(tmp_path) == ((0, [unchecked]), (0, []))

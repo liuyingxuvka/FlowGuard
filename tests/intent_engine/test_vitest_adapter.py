@@ -355,10 +355,11 @@ def test_the_report_title_says_how_far_head_lies_after_the_task_start_as_pytest_
     version = re.escape(signals.version())
     assert code == 0 and re.fullmatch(rf'FlowGuard {version} \(since {start[:7]}, 2 commits before HEAD\): 0 red, 1 not compared; '
                                       r'[0-9]+\.[0-9] s', block[0]), text
-    # the block names the function, not its agreement (5.1)
-    assert block[1:] == ['not compared: limit (limits.ts:2) (not reached by any test) -> not a failure'], text
+    assert block[1:] == [
+        'not compared: LIMIT (limits.ts:2) (unverified agreements or checks) -> run their tests or check these items'], text
     shown = _cli_fixture.last(tmp_path).splitlines()      # show --last reads this run
     assert shown[0].startswith(f'FlowGuard {__version__} last run: vitest at ') and shown[1] == block[0], shown
+    assert any('not reached by any test' in line for line in shown), shown
     assert _flowguard(tmp_path, 'new-task')[0] == 0
     head = _git(tmp_path, 'rev-parse', 'HEAD').strip()
     (tmp_path / 'src/limits.ts').write_text(limit.format(6), encoding='utf-8')
@@ -375,7 +376,7 @@ def test_the_report_names_a_file_by_an_end_no_other_file_of_the_repository_has(t
     (tmp_path / 'src/limits.ts').write_text(limit.format(4), encoding='utf-8')
     code, text = _report(tmp_path, _prepare(tmp_path)['plan'])
     assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'not compared: limit (src/limits.ts:2) (not reached by any test) -> not a failure'], text
+        'not compared: LIMIT (src/limits.ts:2) (unverified agreements or checks) -> run their tests or check these items'], text
 
 
 # Planning Tool's ISO weeks (T5, R99): two non-exported copies in frontend components and one in the backend package.
@@ -447,10 +448,12 @@ def test_an_unchanged_copy_no_test_reached_says_nothing_and_a_changed_or_newly_m
     assert said() == []                                   # an edit beside a copy is no edit of it
     (tmp_path / chart).write_text(PT_CHART, encoding='utf-8')
     (tmp_path / controls).write_text(PT_CONTROLS.replace('year, 11, 28', 'year, 11, 27 + 1'), encoding='utf-8')
-    assert said() == [f'not compared: getIsoWeeksInYear (PlanningTimeControls.tsx:{line}) (not reached by any test) -> not a failure']
+    assert said() == [f'not compared: ISO_WEEKS_IN_YEAR (PlanningTimeControls.tsx:{line}) '
+                      '(unverified agreements or checks) -> run their tests or check these items']
     (tmp_path / controls).write_text(PT_CONTROLS, encoding='utf-8')
     (tmp_path / 'frontend/src/utils/weeks.ts').write_text('// flowguard: same ISO_WEEKS_IN_YEAR\n' + PT_WEEKS, encoding='utf-8')
-    assert said() == ['not compared: isoWeeksOf (weeks.ts:2) (not reached by any test) -> not a failure']
+    assert said() == ['not compared: ISO_WEEKS_IN_YEAR (weeks.ts:2) '
+                      '(unverified agreements or checks) -> run their tests or check these items']
 
 
 PT_LOCALE_CONTROLS = PT_WEEK_NUMBER + """
@@ -492,8 +495,10 @@ def test_an_unchanged_copy_no_test_reached_says_nothing_even_when_its_source_can
                                      "weekLabel(week: number): string {\n  return 'W' + week;\n}\n", encoding='utf-8')
     assert said() == []                                   # edits beside the copy: its comment, a new function
     (tmp_path / controls).write_text(PT_LOCALE_CONTROLS.replace('24 + firstWeekDay', '23 + firstWeekDay + 1'), encoding='utf-8')
-    assert said() == [f'not compared: getIsoWeeksInYear (PlanningTimeControls.tsx:{line}) '
-                      '(uses imported or mutable binding firstWeekDay) -> not a failure']
+    assert said() == [f'not compared: ISO_WEEKS_IN_YEAR (PlanningTimeControls.tsx:{line}) '
+                      '(unverified agreements or checks) -> run their tests or check these items']
+    _, lines = _judged(tmp_path, [], tmp_path / 'frontend')
+    assert _reasons(lines)[f'ISO_WEEKS_IN_YEAR ({controls}:{line})'] == ('uses imported or mutable binding firstWeekDay',)
 
 
 
@@ -513,8 +518,8 @@ def test_an_unreached_copy_is_this_changes_when_it_edits_the_binding_its_reason_
     _commit(tmp_path, {'frontend/package.json': '{"name": "frontend", "private": true, "type": "module"}\n', chart: PT_CHART,
                        controls: PT_LOCALE_CONTROLS, other: imported, locale: PT_LOCALE})
     line = PT_LOCALE_CONTROLS.splitlines().index('function getIsoWeeksInYear(year: number): number {') + 1
-    said_line = (f'not compared: getIsoWeeksInYear (PlanningTimeControls.tsx:{line}) '
-                 '(uses imported or mutable binding firstWeekDay) -> not a failure')
+    said_line = (f'not compared: ISO_WEEKS_IN_YEAR (PlanningTimeControls.tsx:{line}) '
+                 '(unverified agreements or checks) -> run their tests or check these items')
     other_line = said_line.replace(f'PlanningTimeControls.tsx:{line}', f'WeekPicker.tsx:{imported.splitlines().index("function getIsoWeeksInYear(year: number): number {") + 1}')
     def said(path, text):
         (tmp_path / path).write_text(text, encoding='utf-8')
@@ -526,8 +531,8 @@ def test_an_unreached_copy_is_this_changes_when_it_edits_the_binding_its_reason_
     assert said(controls, PT_LOCALE_CONTROLS.replace('let firstWeekDay = 4;', 'let firstWeekDay = 5;')) == [said_line]
     setter = PT_LOCALE_CONTROLS.splitlines().index('export function setFirstWeekDay(day: number): void {') + 1
     assert said(controls, PT_LOCALE_CONTROLS.replace('  firstWeekDay = day;', '  firstWeekDay = day % 7;')) == [
-        said_line.replace('getIsoWeeksInYear', '2 functions: getIsoWeeksInYear').replace(
-            ') (uses', f') and setFirstWeekDay (PlanningTimeControls.tsx:{setter}) (uses')]   # the setter changed too
+        said_line, f'not compared: setFirstWeekDay (PlanningTimeControls.tsx:{setter}) '
+        '(uses imported or mutable binding firstWeekDay) -> not a failure']   # an ordinary edit is separate
     # The binding a copy imports from a project file is that file's.
     assert said(locale, PT_LOCALE.replace('= 4;', '= 4; // Thursday')) == []
     assert said(locale, PT_LOCALE.replace('= 4;', '= 5;')) == [other_line]
@@ -1972,7 +1977,8 @@ def test_vitest_same_name_copies_ignore_equal_errors_on_synthetic_inputs(vitest_
         });
     """})
     code, text = _vitest(root, vitest_home)
-    assert code == 0 and 'not compared: RATE (all copies raised the same exception)' in text, text
+    assert code == 0 and 'not compared: RATE' in text and '(unverified agreements or checks)' in text, text
+    assert 'all copies raised the same exception' in _cli_fixture.last(root)
 
 
 def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
@@ -2737,7 +2743,8 @@ def test_a_filtered_vitest_run_says_on_a_line_of_its_own_that_the_map_checks_did
     """Planning Tool (V1-27, PTWF-3e): `vitest run tests/more.test.ts` after an edit of four functions printed
     `not compared: 4 items (only JSON data arguments and results are recorded, uses imported or mutable binding counter,
     or 1 other reason)`, the other reason being that the map checks did not report, which only show --last listed.
-    That line is the block's own, before the three functions summed up as before; a full run has none."""
+    The map line is the block's own, before the three functions the project tests exercised. A full run still
+    lists the exercised functions and has no separate map warning."""
     root = vitest_home / 'more-filtered'
     more = ("import { tax } from './rates';\nlet counter = 0;\nexport function withTax(x: number): number { return x * tax; }\n"
             "export function next(): number { counter += 1; return counter; }\n"
@@ -2759,16 +2766,107 @@ def test_a_filtered_vitest_run_says_on_a_line_of_its_own_that_the_map_checks_did
     (root / 'src/more.ts').write_text(more.replace('x * tax', 'x * tax + 0').replace('counter += 1', 'counter += 1 + 0')
                                       .replace('[[x, x]]', '[[x, x + 0]]').replace('() => x', '() => x + 0'),
                                       encoding='utf-8', newline='\n')
-    functions = ('not compared: 3 functions: asMap (more.ts:5), fnResult (more.ts:6) and next (more.ts:4) (only JSON data '
-                 'arguments and results are recorded, or uses imported or mutable binding counter) -> not a failure')
+    functions = ('not compared: 3 functions ran in project tests (only JSON data arguments and results are recorded, '
+                 'or uses imported or mutable binding counter) -> sealed comparison unavailable')
     code, text = _vitest(root, vitest_home, 'tests/more.test.ts')
     shown = _block(text)
-    assert code == 0 and shown[0].endswith(': 0 red, 4 not compared; ' + shown[0].rpartition('; ')[2]) and shown[1:] == [
+    assert code == 0 and ': 0 red, 1 not compared; ' in shown[0] and shown[1:] == [
         'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure',
         functions], text
     code, text = _vitest(root, vitest_home)
     shown = _block(text)
-    assert code == 0 and ': 0 red, 3 not compared; ' in shown[0] and shown[1:] == [functions], text
+    assert code == 0 and ': 0 red; ' in shown[0] and shown[1:] == [functions], text
+
+
+def test_vitest_counts_test_identities_for_changed_async_functions_and_names_unreached_edits(vitest_home):
+    root = vitest_home / 'test-identity'
+    source = '''
+        export const held = new Error('original rejection');
+        export async function active(value: number) {
+            await Promise.resolve();
+            if (value < 0) throw held;
+            return value + 1;
+        }
+        export async function nested(value: number) { return value + 1; }
+        export function sampled(value: number) { return value + 1; }
+        export function orphan_edit(value: number) { return value + 1; }
+        export function unchanged(value: number) { return value - 1; }
+        // flowguard: same FEE
+        export async function copyFee(value: number) { return value + 1; }
+    '''
+    _commit(root, {
+        'package.json': '{"name":"test-identity","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/amount.ts': source,
+        'src/unloaded.ts': 'export function uninstrumented(value: number) { return value + 1; }\n',
+        'src/preview.ts': '// flowguard: same FEE\nexport async function preview(value: number) { return value + 1; }\n',
+        'tests/together.test.ts': '''
+            import { it, expect } from 'vitest';
+            import { types } from 'node:util';
+            import { active, held, nested, sampled } from '../src/amount';
+            it.concurrent('duplicate name', async ({ expect }) => {
+                expect(types.isAsyncFunction(active)).toBe(true);
+                expect(Object.getPrototypeOf(active)).toBe(Object.getPrototypeOf(async () => {}));
+                for (let index = 0; index < 21; index++) expect(sampled(index)).toBe(index + 1);
+                expect(await active(1)).toBe(2);
+                expect(await active(1)).toBe(2);
+                await expect(active(-1)).rejects.toBe(held);
+                expect(await nested(1)).toBe(2);
+            });
+            it.concurrent('duplicate name', async ({ expect }) => {
+                expect(sampled(1)).toBe(2);
+                expect(await active(1)).toBe(2);
+            });
+        ''',
+        'tests/other.test.ts': '''
+            import { it, expect } from 'vitest';
+            import { active, sampled } from '../src/amount';
+            it('duplicate name', async () => {
+                expect(sampled(1)).toBe(2);
+                expect(await active(1)).toBe(2);
+            });
+        ''',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {
+        'src/amount.ts': source.replace('value + 1', '1 + value'),
+        'src/unloaded.ts': 'export function uninstrumented(value: number) { return 1 + value; }\n',
+    })
+    data = root / 'results.json'
+    code, text = _vitest(root, vitest_home, 'tests/', '--reporter=default', '--reporter=json', f'--outputFile.json={data}')
+    assert code == 0, text
+    assert json.loads(data.read_text(encoding='utf-8'))['numPassedTests'] == 3
+    block = '\n'.join(_block(text))
+    assert 'map checks did not report to this vitest run' in block, block
+    assert re.search(r'orphan_edit \(amount.ts:\d+\).*ran in 0 tests', block), block
+    assert 'ran in project tests' in block and re.search(r'not compared: .*FEE', block), block
+    assert 'unchanged' not in block and 'uninstrumented' not in block, block
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+    cfg = load_config(root)
+    run = cache.read_last(cfg, cache.vitest_scope(cfg, root))
+    observed = {function.rpartition(':')[2]: tests for function, tests in run['function_tests'].items()}
+    assert len(set(observed['active'])) == len(set(observed['sampled'])) == 3, observed
+    assert len(observed['nested']) == 1, observed
+    saved = _cli_fixture.last(root)
+    assert saved.index('not compared: FEE') < saved.index('not compared: active'), saved
+    assert saved.index('not compared: orphan_edit') < saved.index('not compared: active'), saved
+    assert re.search(r'not compared: active [^\n]*\n(?:    [^\n]*\n)*?    ran in 3 tests\n', saved), saved
+
+
+def test_vitest_test_evidence_stays_in_the_selected_package(tmp_path):
+    from flowguard.intent.config import load_config
+    from flowguard.intent.vitest import delivered, judge
+    files = ('web/app.ts', 'other/app.ts')
+    _commit(tmp_path, {file: 'export function edit(value: number) { return value + 1; }\n' for file in files})
+    _write(tmp_path, {file: 'export function edit(value: number) { return 1 + value; }\n' for file in files})
+    plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
+    points = {point['rel']: point['id'] for entry in plan['files'].values() for point in entry['points']}
+    result = judge(load_config(tmp_path), plan, [], tmp_path / 'web',
+                   function_tests={ident: [] for ident in points.values()})
+    assert result['function_tests'] == {points['web/app.ts']: []}
+    lines, _, _ = delivered(result)
+    assert [line.places for line in lines if signals.not_compared_details(line.detail)[0] == 'zero_tests'] == [('web/app.ts:1',)]
 
 
 def test_a_known_site_is_touched_by_an_edit_of_its_text_and_not_by_an_edit_beside_it_as_in_pytest(vitest_home):
@@ -3214,9 +3312,8 @@ def test_a_run_lists_only_its_own_packages_unreached_points_one_per_place(vitest
                                  encoding='utf-8')
     code, text = _vitest(root / 'web', vitest_home)
     assert code == 0, text
-    # two places, two items, each by its function's name (5.1: `B_LIMIT (b.ts:2) and B_LIMIT (c.ts:2)`)
-    assert _block(text)[1:] == ['not compared: 2 functions: under (b.ts:2) and below (c.ts:2) (not reached by any test) '
-                                '-> not a failure'], text
+    assert _block(text)[1:] == ['not compared: B_LIMIT (b.ts:2), B_LIMIT (c.ts:2) (unverified agreements or checks) '
+                                '-> run their tests or check these items'], text
     assert _cli_fixture.unchecked(root) == {'B_LIMIT (web/src/b.ts:2)': ['not reached by any test'],
                                             'B_LIMIT (web/src/c.ts:2)': ['not reached by any test']}, text
     assert 'API_LIMIT' not in text and 'api/src' not in text, text      # no web test can reach the api package
@@ -3303,7 +3400,8 @@ def test_sealed_comparison_does_not_run_writes_or_database_clients_and_the_real_
     assert _cli_fixture.unchecked(root) == {
         'AUDITED_FEE (src/effects/audited.ts:4)': ['uses imported or mutable binding appendFileSync'],
         'ACTIVE_COUNT (src/effects/audited.ts:12)': ['uses nonliteral constant prisma']}, _cli_fixture.last(root)
-    assert any(line.startswith('not compared: 2 functions: ') for line in _block(text)), text
+    assert any(line.startswith('not compared: ') and all(name in line for name in ('AUDITED_FEE', 'ACTIVE_COUNT')) and
+               '(unverified agreements or checks)' in line for line in _block(text)), text
 
 
 def test_the_adapter_spells_windows_and_vite_ids_as_one_file(tmp_path):
@@ -3563,7 +3661,7 @@ def _said(lines, name):
 
 def _reasons(lines):
     """{what: reasons} of the not compared lines."""
-    return {line.text: line.detail for line in lines if line.kind == 'not compared'}
+    return {line.text: signals.not_compared_details(line.detail)[2] for line in lines if line.kind == 'not compared'}
 
 
 def test_a_returned_call_whose_sealed_versions_both_raise_is_not_compared(tmp_path):

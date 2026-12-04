@@ -206,6 +206,33 @@ def declarations(data, rel):
     return _declarations(*parse(data, language_for(rel)))
 
 
+def _test_entry(data, function):
+    """An async block's first executable position, after its directives."""
+    node = function['node']
+    body = node.child_by_field_name('body')
+    # A local globalThis or escaped identifier could shadow the inserted lookup.
+    if body is None or body.type != 'statement_block' or body.has_error or b'globalThis' in data or b'\\u' in data:
+        return None
+    parameters = node.child_by_field_name('parameters')
+    if parameters is not None:
+        # A throwing default or destructuring could prevent a real invocation from reaching the body.
+        for item in parameters.named_children:
+            if item.type == 'comment':
+                continue
+            pattern = item.child_by_field_name('pattern') or item.child_by_field_name('name') or item
+            if pattern.type != 'identifier' or item.child_by_field_name('value') is not None:
+                return None
+    at = body.start_byte + 1
+    for statement in body.named_children:
+        if statement.type == 'comment':
+            continue
+        if statement.type != 'expression_statement' or [item.type for item in statement.named_children
+                                                          if item.type != 'comment'] != ['string']:
+            break
+        at = statement.end_byte
+    return _coordinates(data)(at)
+
+
 _VITE_EXTENSIONS = ('.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json')     # Vite's default resolve.extensions
 
 
@@ -960,7 +987,7 @@ def plan(cfg, commit, changed, key):
             line = node['line'] if node is not None else (graph.node(ident) or {}).get('line', 0)
             name = name if anchored else display
             if unavailable:
-                unplanned.append(dict(id=ident, name=name, rel=rel, line=line, reason=unavailable))
+                unplanned.append(dict(id=ident, name=name, rel=rel, line=line, reason=unavailable, anchored=anchored))
                 continue
             closed, skip = sealed_source(sources[rel], rel, display,
                                          lambda path: (cfg.root / path).read_bytes() if (cfg.root / path).is_file() else None, tables)
@@ -984,9 +1011,13 @@ def plan(cfg, commit, changed, key):
             recordable = not (found['is_async'] or found['generator']) and skip != BINDING + display
             if member and skip:
                 recordable = recordable and anchored and skip not in ('reads this', 'reads super') and not skip.startswith(BINDING)
+            code_changed = why == 'its code changed' or ident in touched
+            test_entry = (_test_entry(sources[rel], found)
+                          if code_changed and found['is_async'] and not (found['generator'] or member or anchored) else None)
             points.append(dict(id=ident, name=name, anchored=anchored, why=why, owner=ident in owners, rel=rel, file=(cfg.root / rel).as_posix(), fn=display,
                                line=found['line'], target_line=line, form=found['form'], params=found['params'],
                                returns=found['returns'], skip=skip, recordable=recordable, insert=found['insert'],
+                               code_changed=code_changed, test_entry=test_entry, test_coverage=code_changed and recordable,
                                const_at=found.get('const_at'), holder=found.get('holder'), key=found.get('key'),
                                call=MEMBER_CALL if member else display,
                                binding_edited=_binding_edited(cfg, graph, rel, skip, old_sources, modules),
@@ -1461,6 +1492,21 @@ def _observations(directory):
     return records
 
 
+def _observed_tests(cfg, records):
+    """The selected Vitest task IDs for each probe reported by a worker that ran a test."""
+    from collections import Counter
+    observed = {}
+    for record in records:
+        for point, tests in record.get('function_tests', {}).items():
+            observed.setdefault(point, {}).update(tests)
+    result = {}
+    for point, tests in observed.items():
+        labels = {task: f'{cfg.rel(Path(location["file"]))}::{location["name"]}' for task, location in tests.items()}
+        copies = Counter(labels.values())
+        result[point] = sorted(f'{label} [{task}]' if copies[label] > 1 else label for task, label in labels.items())
+    return result
+
+
 def _counterexample(point, records):
     """The order in which the rows of a same-name comparison are read for the input to print: the one closest
     to an input a test actually used (the same booleans, strings and dates first, then the smallest numeric
@@ -1648,7 +1694,7 @@ def _rule_shown(item):
     return _shown(item) if item is None or type(item) in (bool, datetime) else show_value(item)
 
 
-def judge(cfg, data, records, package=None, named=frozenset()):
+def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None):
     """What this run found, as the 4.3 block reads it (`delivered`): `delivery` holds same-name copies as family
     'same' (one member per input: red where this change broke a pair that agreed at the baseline, before where the
     copies already differed on that input, `signals.copy_partition`), the changed line of each changed function whose
@@ -1671,6 +1717,9 @@ def judge(cfg, data, records, package=None, named=frozenset()):
     from .loader import load
     from .sources import cited, parse, source_state, source_text
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
+    function_tests = function_tests or {}
+    function_tests = {ident: tests for ident, tests in function_tests.items()
+                      if ident in points and _inside(cfg, points[ident]['rel'], package)}
     started = time.perf_counter()
     rows, reasons_by_point, real_reasons, cuts, jobs = closed_rows(data, records)
     sealed_seconds = time.perf_counter() - started
@@ -1679,13 +1728,15 @@ def judge(cfg, data, records, package=None, named=frozenset()):
         calls.setdefault(record['id'], []).append(record)
     issues, lines, unchecked = [], [], {}
     edited = set(data['touched'])           # the declarations this change adds, edits or removes
-    def skipped(subject, reasons, *, function='', places=()):
-        entry = unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[]))
+    def skipped(subject, reasons, *, function='', places=(), needs_review=False):
+        entry = unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[], needs_review=False))
         entry['reasons'].extend(reason for reason in reasons if reason not in entry['reasons'])
+        entry['needs_review'] |= needs_review
     for item in data['unplanned']:
         if _inside(cfg, item['rel'], package):
             where = f'{item["rel"]}:{item["line"]}'
-            skipped(f'{item["name"]} ({where})', [item['reason']], function=item['id'], places=(where,))
+            skipped(f'{item["name"]} ({where})', [item['reason']], function=item['id'], places=(where,),
+                    needs_review=item.get('anchored', False))
     for ident, point in points.items():
         where = f'{point["rel"]}:{point["target_line"]}'
         subject = f'{point["name"]} ({where})'
@@ -1742,7 +1793,9 @@ def judge(cfg, data, records, package=None, named=frozenset()):
     # baseline: an old disagreement on one input cannot hide a pair newly broken on another (design 4.5).
     for name, left in cuts.items():
         if cut := signals.copy_cut(name, LIMIT, left):
-            skipped(name, [cut.removeprefix(name + ': ')])
+            places = tuple(f'{point["rel"]}:{point["target_line"]}' for point in points.values()
+                           if point['name'] == name and point['anchored'])
+            skipped(name, [cut.removeprefix(name + ': ')], places=places, needs_review=True)
     handled, agreed, compared_new = set(), set(), set()
     comparisons = []
     missing = lambda answer: isinstance(answer, dict) and '$missing' in answer
@@ -1778,7 +1831,7 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                 continue
             if all(threw(answer) for _, answer in answers) and all(_same(answer, answers[0][1]) for _, answer in answers):
                 if row['call_key'] in recorded_keys:
-                    skipped(point['name'], ['all copies raised the same exception'])
+                    skipped(point['name'], ['all copies raised the same exception'], places=tuple(places.values()), needs_review=True)
                     continue
             if len(answers) == len(group):
                 compared_inputs.append(inputs)
@@ -1804,7 +1857,8 @@ def judge(cfg, data, records, package=None, named=frozenset()):
             issues.append(signals.copies_issue(point['name'], fresh, old, places=list(places.values()),
                                                files={points[target]['rel'] for target in group}))
         if unknown:
-            skipped(point['name'], [f'the baseline of a copy could not run; now on {where}: {text}' for where, text, _, _ in unknown])
+            skipped(point['name'], [f'the baseline of a copy could not run; now on {where}: {text}' for where, text, _, _ in unknown],
+                    places=tuple(places.values()), needs_review=True)
         if not compared_inputs:
             continue
         new = all(points[target]['old_skip'] == ABSENT for target in group)
@@ -1830,10 +1884,12 @@ def judge(cfg, data, records, package=None, named=frozenset()):
         what, step = signals.load_step(error['msg'])
         issues.append(signals.finding('input', f'load:{place}', f'load {place}', [what], step,
                                       places=(place,), files=(error['file'],)))
+    rule_targets = set()
     for rule in model.rules.values():
         homes = [home for home in rule.homes if getattr(home, 'anchor', None) is not None and home.anchor.target in points]
         if not homes:
             continue
+        rule_targets.update(home.anchor.target for home in homes)
         declared = f'{model.file_of[rule.id]}:{rule.line}'
         sites = [f'{points[home.anchor.target]["rel"]}:{points[home.anchor.target]["fn"]}' for home in homes]
         whats, at = [], []
@@ -1858,8 +1914,12 @@ def judge(cfg, data, records, package=None, named=frozenset()):
             usable = [(inputs, actual) for inputs, actual in observed
                       if all(name in inputs and C.kind_of(kind).accepts(inputs[name]) for name, kind in rule.fields.items())]
             if not usable:
-                if calls.get(ident):
-                    skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) observation lacks the inputs this rule reads ({", ".join(rule.fields)})'])
+                if calls.get(ident) or function_tests.get(ident):
+                    skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) observation lacks the inputs this rule reads ({", ".join(rule.fields)})'],
+                            places=(declared, site), needs_review=True)
+                elif point.get('code_changed') and _inside(cfg, point['rel'], package):
+                    skipped(f'rule {rule.id}', [f'no comparable observation of {point["name"]} ({site})'],
+                            places=(declared, site), needs_review=True)
                 continue
             for inputs, actual in usable:
                 cell = {name: inputs[name] for name in rule.fields}
@@ -1884,11 +1944,27 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                                           places=tuple(dict.fromkeys((declared, *at, *sites))), files=(model.file_of[rule.id],),
                                           detail=[*steps, f'{rule.id} source: {source_text(source, cfg, engine.archive)}']))
     issues += [_issue(fields) for fields in data['inputs']]
+    for ident, tests in function_tests.items():
+        point = points[ident]
+        if not tests and point.get('code_changed') and not (point['anchored'] or ident in rule_targets):
+            where = f'{point["rel"]}:{point["target_line"]}'
+            skipped(f'{point["name"]} ({where})', [signals.NO_OBSERVED_CALL], function=ident, places=(where,))
     for (_, function), entry in unchecked.items():
         if function in compared_new:
             entry['reasons'] = [reason for reason in entry['reasons'] if reason != 'baseline: ' + ABSENT]
-    lines += [signals.not_compared(subject, entry['reasons'], function=function, places=entry['places'])
-              for (subject, function), entry in unchecked.items() if entry['reasons']]
+    for (subject, function), entry in unchecked.items():
+        if entry['reasons']:
+            point = points.get(function, {})
+            hard = entry['needs_review'] or function in rule_targets or point.get('anchored', False)
+            tests = function_tests.get(function)
+            # A different baseline signature or a failed comparison still needs its own reason. Actual project
+            # tests suffice for this background line only when the function could not be sealed or encoded.
+            nonpure = point.get('skip') or any(
+                reason.startswith(('uses ', 'holds ', 'reads ', 'only JSON data ', 'negative zero '))
+                for reason in entry['reasons'])
+            count = len(tests) if tests is not None and (not tests or nonpure) and not hard else None
+            lines.append(signals.not_compared(subject, entry['reasons'], function=function, places=entry['places'],
+                                              needs_review=hard, tests=count))
     # What the change touches: the files it changed (read now: an intent file's or a document's change does not
     # change the plan), the TS/JS declarations whose code it added, changed or removed (not a change of what a function
     # reads alone, which changes its sealed text), and the members of same-name copies one of whose files it changed
@@ -1906,7 +1982,7 @@ def judge(cfg, data, records, package=None, named=frozenset()):
                 baseline_ahead=start[2] if start[:2] == (data['baseline'], 'task') else None,
                 delivery=signals.delivery(issues, lines, touched_functions=touched, touched_files=touched_files,
                                           ran={f'same:{name}' for name in agreed}),
-                known=[_known(fields) for fields in data['known']], agreed=agreed, comparisons=comparisons,
+                known=[_known(fields) for fields in data['known']], agreed=agreed, comparisons=comparisons, function_tests=function_tests,
                 jobs=jobs, sealed_seconds=sealed_seconds,
                 changed=len(changed), changed_files=len({point['rel'] for point in changed}))
 
@@ -2019,14 +2095,15 @@ def _report_once(root, plan_path, observations, package):
                       jobs=0, sealed_seconds=0.0, changed=0, changed_files=0, delivery=signals.delivery(
             lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
     else:
-        result = judge(cfg, data, [record for record in records if 'id' in record], package, named)
+        result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
+                       function_tests=_observed_tests(cfg, records))
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if static is None and _wired(cfg, package):
         # D19: the static test is wired but did not report here (a filtered run, or one written by an init before 4.3);
         # the block prints this item on a line of its own (`signals.render_block`)
         rel = cfg.rel((Path(package) if package else cfg.root) / STATIC_TEST)
-        own.append(signals.not_compared(rel, [signals.MAP_CHECKS_NOT_RUN], places=(rel,)))
+        own.append(signals.not_compared(rel, [signals.MAP_CHECKS_NOT_RUN], places=(rel,), scope=True))
     # a known entry whose finding the map checks give as this change's red speaks in that red's detail alone
     reds = {line.name for line in static['lines'] if line.kind == 'red'} if static else set()
     lines = merged(own, static['lines'] if static else [], said,
@@ -2055,7 +2132,8 @@ def _report_once(root, plan_path, observations, package):
     cache.keep_last(cfg, signals.last_run(lines, ignored,
                                           scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
                                           baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
-                                          seconds=seconds, compared=result['comparisons'], timing=timing),
+                                          seconds=seconds, compared=result['comparisons'], timing=timing,
+                                          function_tests=result.get('function_tests')),
                     release=Path(plan_path))
     return dict(text=text, status=int(bool(red)), red=mine)
 

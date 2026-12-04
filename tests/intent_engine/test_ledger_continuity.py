@@ -190,6 +190,36 @@ export async function read(original: <T>() => Promise<T>) {
         assert issue.endswith('; facts are partial syntax only')
 
 
+def test_static_receipt_names_each_unverified_ledger_source(tmp_path, capsys):
+    from flowguard.intent import cache, signals
+
+    first, second = 'first/source.py', 'second/source.py'
+    write(tmp_path, ledger.LEDGER, '')
+    for file in (first, second):
+        write(tmp_path, file, 'def broken(:\n')
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    commit(tmp_path, 'two independently unreadable ledger sources')
+
+    assert cli.main(['check', '--static', '--all'], cwd=tmp_path) == 0
+    output = capsys.readouterr().out
+    expected = [file for file in (first, second) if f'ledger {file} (unverified agreements or checks)' in output]
+    assert expected == [first, second], output
+    receipt, = cache.read_runs(load_config(tmp_path))
+    saved = [line for line in receipt['lines'] if signals.not_compared_details(line['detail'])[0] == 'needs_review']
+    assert [line['places'][0] for line in saved] == [first, second], saved
+    assert all('source parse failed' in ' '.join(line['detail']) for line in saved), saved
+
+    assert cli.main(['show', '--last'], cwd=tmp_path) == 0
+    last = capsys.readouterr().out
+    assert all(f'ledger {file}' in last for file in (first, second)), last
+    assert 'review exceptional paths in this file' in last and 'flowguard:not-compared:' not in last, last
+
+    write(tmp_path, first, 'def restored():\n    return 1\n')
+    assert cli.main(['check', '--static', '--all'], cwd=tmp_path) == 0
+    output = capsys.readouterr().out
+    assert f'ledger {first}' not in output and f'ledger {second}' in output, output
+
+
 def test_definitely_raising_same_file_helpers_are_not_fallbacks(tmp_path):
     cfg = fixture(tmp_path, initialized=False)
     write(tmp_path, 'policy.py', """\

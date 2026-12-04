@@ -137,6 +137,12 @@ class Result:
     grey: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     sections: list[str] = field(default_factory=list)   # the REMOVED_SECTIONS the ledger still has, each one red line
+    unchecked_files: dict[str, str] = field(default_factory=dict)
+
+    def unverified_source(self, file, subject, reason):
+        note = f'{subject} is unverified: {reason}'
+        self.grey.append(note)
+        self.unchecked_files[note] = file
 
 
 def section_removed(name):
@@ -687,7 +693,7 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
             continue
         if not items:
             if file in unread:
-                result.grey.append(f"""{key} is unverified: {unread[file]}""")
+                result.unverified_source(file, key, unread[file])
                 absent_from_partial.add(file)
             elif not covered(file):
                 result.red.append(Finding(f"""File for fallback ledger entry {_quote(key)} is outside the ledger scan scope""",
@@ -740,14 +746,14 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
             result.red.append(Finding(text + _callback(first.function, callback), tuple(fix), file))
         elif len(items) < listed:
             if file in unread:
-                result.grey.append(f'{key} is unverified: {unread[file]}')
+                result.unverified_source(file, key, unread[file])
             else:
                 result.red.append(Finding(f"""Fewer fallbacks: {_quote(key)} records {_counted(listed, "handler")}, but only {len(items)} {"remains" if len(items) == 1 else "remain"} ({_where(items)})""",
                                           (f"""change this entry to count = {len(items)}""",)))
     observed_files = {items[0].file for items in found.values()}
     for file, reason in sorted(unread.items()):
         if file not in absent_from_partial or file in observed_files:
-            result.grey.append(f"""{file} is unverified: {reason}""")
+            result.unverified_source(file, file, reason)
     return result
 
 
@@ -779,10 +785,16 @@ def summary(result) -> str:
 
 def extra_lines(result):
     """Non-red ledger findings shared by standalone checks and pytest."""
+    from dataclasses import replace
     from .signals import Line, ascii_text, not_compared
+    unchecked = {}
+    for note in result.grey:
+        unchecked.setdefault(result.unchecked_files.get(note, ''), []).append(ascii_text(note))
     return [*(Line('impact', f'ledger:{item.text}', '', f'ledger: {ascii_text(item.text)}', '', (item.file,))
               for item in result.impacts),
-            *(not_compared('ledger', [ascii_text(note)], places=(LEDGER,)) for note in result.grey)]
+            *(replace(not_compared(f'ledger {file}', reasons, places=(file, LEDGER), needs_review=True),
+                      step='review exceptional paths in this file') if file else not_compared('ledger', reasons, places=(LEDGER,))
+              for file, reasons in unchecked.items())]
 
 
 def own_list_tests(cfg, graph):

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 from decimal import Decimal, InvalidOperation
 
@@ -389,6 +389,35 @@ def baseline_label(baseline, kind, ahead=None, option='--flowguard-base'):
 
 UNTOUCHED_COMPARISON = 'not touched by this change'
 NO_OBSERVED_CALL = 'ran in no test of this run'
+NOT_COMPARED_REVIEW = 'flowguard:not-compared:review'
+NOT_COMPARED_SCOPE = 'flowguard:not-compared:scope'
+NOT_COMPARED_TESTS = 'flowguard:not-compared:tests='
+
+
+def not_compared_details(detail):
+    """Read (group, observed test count, reasons) from an existing line's detail, including older receipts."""
+    reasons, counts = [], set()
+    for item in detail:
+        if item.startswith(NOT_COMPARED_TESTS):
+            value = item.removeprefix(NOT_COMPARED_TESTS)
+            if value.isascii() and value.isdecimal() and len(value) <= 10:
+                counts.add(int(value))
+        elif item not in (NOT_COMPARED_REVIEW, NOT_COMPARED_SCOPE):
+            reasons.append(item)
+    tests = next(iter(counts)) if len(counts) == 1 else None
+    if NO_OBSERVED_CALL in reasons:
+        tests = 0
+    if NOT_COMPARED_SCOPE in detail or MAP_CHECKS_NOT_RUN in reasons:
+        group = 'scope'
+    elif NOT_COMPARED_REVIEW in detail:
+        group = 'needs_review'
+    elif tests == 0:
+        group = 'zero_tests'
+    elif tests is not None:
+        group = 'project_tests'
+    else:
+        group = 'unknown'
+    return group, tests, tuple(reasons)
 
 
 def _untouched(line):
@@ -397,13 +426,15 @@ def _untouched(line):
 
 def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note=''):
     """The first line of a run: `FlowGuard 4.3 (since 99f025e): 1 red, 2 known; 3.4 s`. Every kind is counted before
-    the budget, red always, the others when there are any; `seconds` is FlowGuard's own work in the run. `note` says
-    what the run did not cover before the time, for a pytest session that ended before its selected tests had all run
+    the budget, red always, the others when there are any. Ordinary functions observed in project tests have their own
+    background summary outside the headline's not compared count. `seconds` is FlowGuard's own work in the run.
+    `note` says what the run did not cover before the time, for a pytest session that ended before its selected tests had all run
     (`plugin.ended_early`: `0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`),
     or, for a vitest run, how long its preparation waited for another FlowGuard run's write to the cache
     (`common.waited_note`: `0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it);
     8.5 s`); '' for a run that finished without either."""
-    counts = Counter(line.kind for line in lines if not _untouched(line))
+    counts = Counter(line.kind for line in lines if not _untouched(line)
+                     and (line.kind != 'not compared' or not_compared_details(line.detail)[0] != 'project_tests'))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
     return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option)}): {", ".join(told)}'
             + (f'; {_one_line(note)}' if note else '') + f'; {seconds:.1f} s')
@@ -411,10 +442,9 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
 
 def render_block(lines, *, title, everything=False, files=()):
     """The block a run prints: `title`, then the lines in KINDS order. red, loosened, resolved and known fixed? are listed in
-    full; of the others at most eleven: changed 3, before and known 2 (known lines first) and one line counting the rest, impact 2, not
-    compared the item whose map checks did not report to a vitest run (MAP_CHECKS_NOT_RUN) on a line of its own and one
-    line summing every other such line up, and one `+N more` for the changed and impact lines left out. One
-    line keeps at most WIDTH (200) characters besides its paths as far as its words allow (`_cap`: the middle of its
+    full. The block shows up to 3 changed lines, 2 impact lines, and 2 before and known lines combined (known lines
+    first). It names each unchecked scope on its own, summarizes each comparison group, and counts any omitted changed,
+    impact, before and known lines. One line keeps at most WIDTH (200) characters besides its paths as far as its words allow (`_cap`: the middle of its
     text gives way, never its subject, places or step; a line of copies that take different parameters gives way by
     whole return types, then parameter lists, `_cap_parameters`; an impact line of writes moved to a helper, or
     written by one the path queries did not see write them every time, by its other callers and counts, then by
@@ -427,7 +457,9 @@ def render_block(lines, *, title, everything=False, files=()):
     names = _short_paths((path for line in lines for path in map(_path_of, line.places) if path), files)
     out = [title]
     if everything:
-        return '\n'.join(out + [_said(line, names, cap=False) for line in lines])
+        out += [_said(line, names, cap=False) for line in lines if line.kind != 'not compared']
+        out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
+        return '\n'.join(out)
     by = {kind: [line for line in lines if line.kind == kind] for kind in KINDS}
     # Keep a failed map's original error, and both keys and the rule in a ledger migration.
     full_ledger = ('ledger:moved:', 'ledger:legacy entry ', 'ledger:caught types of ')
@@ -450,27 +482,65 @@ def render_block(lines, *, title, everything=False, files=()):
     out += [_said(line, names, cap=not line.name.startswith('docs:neighbour:'))
             for line in by['impact'][:SHOWN['impact']]]
     out += [_said(line, names) for line in by['loosened']]
-    # whether the map checks ran decides what `0 red` covers: their item is never one of the summed reasons
-    alone, summed, uncalled = [], [], []
-    for line in by['not compared']:
-        if NO_OBSERVED_CALL in line.detail:
-            uncalled.append(line)
-        else:
-            (alone if MAP_CHECKS_NOT_RUN in line.detail else summed).append(line)
-    out += [_summary([line], names) for line in alone]
-    if uncalled:
-        count = len(uncalled)
-        clause = f'{count} changed function{"s" if count != 1 else ""} ran in no test'
-        if summed:
-            head = _summary(summed, names).removesuffix(f' -> {NOT_COMPARED_STEP}')
-            out.append(f'{head}; {clause} -> {NOT_COMPARED_STEP}')
-        else:
-            out.append(f'not compared: {clause} -> {NOT_COMPARED_STEP}')
-    elif summed:
-        out.append(_summary(summed, names))
+    out += _not_compared_block(by['not compared'], names)
     if more := sum(max(0, len(by[kind]) - shown) for kind, shown in SHOWN.items()):
         out.append(f'+{more} more: {MORE}')
     return '\n'.join(out)
+
+
+def _not_compared_block(lines, names, *, everything=False):
+    groups = defaultdict(list)
+    for line in lines:
+        groups[not_compared_details(line.detail)[0]].append(line)
+    scopes = (replace(line, text=_not_compared_subject(line)) for line in groups['scope'])
+    out = [_said(line, names, cap=False) if everything else _summary([line], names) for line in scopes]
+    for group, label, step in (
+        ('needs_review', 'unverified agreements or checks', 'run their tests or check these items'),
+        ('zero_tests', 'changed, ran in 0 tests', 'run their tests or check these edits'),
+    ):
+        listed = groups[group]
+        if everything:
+            out.extend(_not_compared_named([line], names, label, step, cap=False, use_function=group == 'zero_tests')
+                       for line in listed)
+        elif listed:
+            out.append(_not_compared_named(listed, names, label, step, use_function=group == 'zero_tests'))
+    unknown = groups['unknown']
+    if everything:
+        out.extend(_said(line, names, cap=False) for line in unknown)
+        for line in groups['project_tests']:
+            _, count, reasons = not_compared_details(line.detail)
+            said = _reason_summary(_ranked_reasons([reasons]))
+            tests = f'{count} test' + ('s' if count != 1 else '')
+            out.append(_not_compared_named([line], names, f'ran in {tests}, {said}', 'sealed comparison unavailable', cap=False))
+    else:
+        if unknown:
+            out.append(_summary(unknown, names))
+        if tested := groups['project_tests']:
+            said = _reason_summary(_ranked_reasons(not_compared_details(line.detail)[2] for line in tested))
+            noun = 'function' if len(tested) == 1 else 'functions'
+            head = f'not compared: {len(tested)} {noun} ran in project tests'
+            step = 'sealed comparison unavailable'
+            out.append(f'{head} ({_middle(said, WIDTH - len(head) - len(step) - 7)}) -> {step}')
+    return out
+
+
+def _not_compared_named(lines, names, label, step, *, cap=True, use_function=False):
+    """Keep the first named subjects and their locations even when the remaining entries need the saved view."""
+    steps = {line.step if line.step and line.step != NOT_COMPARED_STEP else step for line in lines}
+    if len(steps) == 1:
+        step = _one_line(next(iter(steps)))
+    subjects = [_shorten(_not_compared_subject(line, use_function=use_function), line.places, names)
+                for line in (lines[:PLACES] if cap else lines)]
+    if cap and len(lines) > PLACES:
+        subjects.append(f'+{len(lines) - PLACES} more (show --last)')
+    return f'not compared: {", ".join(subjects)} ({label}) -> {step}'
+
+
+def _not_compared_subject(line, *, use_function=False):
+    subject = _unarrowed(_function_named(line) if use_function else line.text)
+    if line.places and not any(place and place in subject for place in line.places):
+        subject += f' ({line.places[0]})'
+    return subject
 
 
 REASONS_KEPT = 40           # characters the reasons of the not compared line keep at least before its items are counted
@@ -483,12 +553,9 @@ def _summary(lines, names):
     places (`_width`), and an item is never cut: the reasons give way in their middle, down to REASONS_KEPT characters,
     and when the named items leave less room than that they are counted (`3 items`). A single item keeps its name and
     place: its reasons give way first, then its own text before its place, in its middle (`_fit`)."""
-    reasons = Counter()
-    for line in lines:
-        for reason in dict.fromkeys(_reason(reason) for reason in line.detail or ('no reason recorded',)):
-            reasons[reason] += 1
-    ranked = [reason for reason, _ in sorted(reasons.items(), key=lambda item: -item[1])]
-    effects = [reason for line in lines for reason in line.detail if 'whose initialization writes' in reason]
+    details = [not_compared_details(line.detail)[2] for line in lines]
+    ranked = _ranked_reasons(details)
+    effects = [reason for reasons in details for reason in reasons if 'whose initialization writes' in reason]
     effects = list(dict.fromkeys(effects))
     if effects:
         said = effects[0] + (f' and {len(effects) - 1} more (show --last)' if len(effects) > 1 else '')
@@ -496,17 +563,27 @@ def _summary(lines, names):
     noun = 'function' if all(line.function for line in lines) else 'item'
     python = all(line.places and _path_of(line.places[0]).endswith('.py') for line in lines)
     if noun == 'function' and python and 1 < len(lines) <= PLACES and len(ranked) > 1:
-        items = [f'{line.function.rpartition(":")[2]}: {_reason(line.detail[0])}' for line in lines if line.detail]
+        items = [f'{line.function.rpartition(":")[2]}: {_reason(reasons[0])}'
+                 for line, reasons in zip(lines, details) if reasons]
         named = f'not compared: {len(lines)} functions (' + '; '.join(items) + f') -> {NOT_COMPARED_STEP}'
         if len(named) <= WIDTH:
             return named
+    return _summary_subjects(lines, names, _reason_summary(ranked))
+
+
+def _ranked_reasons(details):
+    reasons = Counter()
+    for entry in details:
+        reasons.update(dict.fromkeys(_reason(reason) for reason in entry or ('no reason recorded',)).keys())
+    return [reason for reason, _ in reasons.most_common()]
+
+
+def _reason_summary(ranked):
     if len(ranked) == 1:
-        said = ranked[0]
-    elif len(ranked) == 2:
-        said = f'{ranked[0]}, or {ranked[1]}'
-    else:
-        said = f'{ranked[0]}, {ranked[1]}, or {len(ranked) - 2} other reason{"s" * (len(ranked) > 3)}'
-    return _summary_subjects(lines, names, said)
+        return ranked[0]
+    if len(ranked) == 2:
+        return f'{ranked[0]}, or {ranked[1]}'
+    return f'{ranked[0]}, {ranked[1]}, or {len(ranked) - 2} other reason{"s" * (len(ranked) > 3)}'
 
 
 def _summary_subjects(lines, names, said):
@@ -999,11 +1076,17 @@ def finding(family, name, subject, whats, step, *, function='', places=(), files
                  detail=tuple(whats[1:]) + tuple(detail))
 
 
-def not_compared(subject, reasons, *, function='', places=()):
-    """A `not compared` line: what was not compared (its function, or '' for another item) and why (its detail),
-    which the block sums up in one line."""
+def not_compared(subject, reasons, *, function='', places=(), needs_review=False, scope=False, tests=None):
+    """A `not compared` line with reason text and optional scope, review and observed-test facts in its detail."""
+    detail = list(dict.fromkeys(reasons)) or ['no reason recorded']
+    if needs_review:
+        detail.append(NOT_COMPARED_REVIEW)
+    if scope:
+        detail.append(NOT_COMPARED_SCOPE)
+    if tests is not None:
+        detail.append(f'{NOT_COMPARED_TESTS}{tests}')
     return Line('not compared', 'not compared:' + (function or subject), function, subject, NOT_COMPARED_STEP,
-                tuple(places), tuple(dict.fromkeys(reasons)) or ('no reason recorded',))
+                tuple(places), tuple(detail))
 
 
 def delivery(issues=(), lines=(), *, touched_functions=(), touched_files=(), ran=()):
