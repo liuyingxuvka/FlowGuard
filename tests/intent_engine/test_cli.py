@@ -282,10 +282,15 @@ def test_init_writes_a_ci_fragment_that_runs_the_checks_the_project_can_run(tmp_
     assert fragment.endswith(STATIC_RUN), fragment
     assert 'not called main' in fragment, fragment          # the comment says what to change
     assert cli.init(load_config(web)) == 0 and (web / '.flowguard/ci.yml').read_text() == fragment
-    # Python tests of the project's own beside package.json: pytest runs them, the Python fragment stays.
-    (web / 'tests').mkdir(exist_ok=True)
-    (web / 'tests/test_limit.py').write_text('def test_limit():\n    assert True\n')
-    assert cli.init(load_config(web)) == 0 and (web / '.flowguard/ci.yml').read_text() == PYTHON_CI
+    # A new mixed project gets the pytest fragment. Adding Python tests after initialization keeps the existing scope.
+    mixed = tmp_path / 'mixed'
+    (mixed / 'tests').mkdir(parents=True)
+    (mixed / 'package.json').write_bytes((web / 'package.json').read_bytes())
+    for project_root in (web, mixed):
+        (project_root / 'tests/test_limit.py').write_text('def test_limit():\n    assert True\n')
+        assert cli.init(load_config(project_root)) == 0
+    assert (web / '.flowguard/ci.yml').read_text() == fragment
+    assert (mixed / '.flowguard/ci.yml').read_text() == PYTHON_CI
 
 
 # The sentinel FlowGuard 5.0.1 init wrote, and that file after `ruff format` (0.16.9) or `black` (26.5.1): both add two

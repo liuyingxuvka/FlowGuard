@@ -3237,6 +3237,8 @@ def _runner_calls(command, runner):
 def _filtered_scripts(cfg, package, runner, name, launch, vm, vm_scripts=frozenset(), *, write=Path.write_text):
     """What init did to the test suite scripts (`test`, `test:unit`, `unit`, ...) so one of them runs `name`;
     the script that runs it (None when init can tell of none); and the watch scripts or other suites that run it.
+    When package scripts identify a separate Vitest suite, a call with no file filter, or a filter covering its paths,
+    can discover that suite too. Keep those commands as written and name a scoped script when one runs the check.
     init reads a call only when every option it has is one it knows to leave the files alone (`_SAFE`:
     reporters, workers, timeouts, coverage; `_runner_calls` `clear`); a call with any other option (its own
     root or config, a project, test names, ignore patterns, an option init does not know) may run any files, so
@@ -3258,24 +3260,40 @@ def _filtered_scripts(cfg, package, runner, name, launch, vm, vm_scripts=frozens
     runner the way that script's call does (its prefix); the other lines start it with `launch`."""
     text = package.read_text(encoding='utf-8-sig')
     scripts = json.loads(text).get('scripts') or {}
-    named, runners, excluded, others, tried, unread = False, [], [], [], [], []
+    entries = []
     for index, (script, command) in enumerate(scripts.items()):
         calls = [call for call in _runner_calls(command, runner) if not vm or script in vm_scripts or _VM in call.prefix] \
             if isinstance(command, str) and _TEST_SCRIPT.fullmatch(script) else []
-        if not calls:
-            continue
+        if calls:
+            entries.append((index, script, command, calls))
+    separate = {script: calls for _, script, _, calls in entries if _other_suite(script, calls)}
+    separate_paths = {
+        path for script, calls in separate.items() for call in calls for path in call.paths
+        if path and (_other_suite(script, ()) or any(_other_suite_part(part) for part in path.lower().split('/')))
+    }
+
+    named, runners, excluded, others, tried, unread = False, [], [], [], [], []
+    lines = []
+    for index, script, command, calls in entries:
         words = re.split(r'[:_-]', script.lower())
         clear = [call for call in calls if call.clear]
         names = any(name in call.paths for call in clear)
         named = named or names
         runs = names or any(not call.paths or '' in call.paths for call in clear)
-        if _other_suite(script, calls):
+        if script in separate:
             (excluded if runs else others).append(script)
             continue
         if 'watch' in words or 'debug' in words or any(call.watches or _DEBUGGER.search(call.text) for call in calls):
             if runs:
                 excluded.append(script)
             continue
+        if runner == 'vitest' and separate and clear:
+            paths = [path for call in clear for path in (call.paths or [''])]
+            if any(not path or any(path == other or path.startswith(other + '/') or other.startswith(path + '/')
+                                   for other in separate_paths) for path in paths):
+                lines.append(f'{cfg.rel(package)} script "{script}" may discover separate suites; '
+                             'use a scoped test script.')
+                continue
         rank = (script != 'test', not _UNIT_SCRIPT.fullmatch(script.lower()),
                 not any(word.startswith('unit') for word in words), len(script), index)
         if runs:
@@ -3290,7 +3308,6 @@ def _filtered_scripts(cfg, package, runner, name, launch, vm, vm_scripts=frozens
             prefix = next(call.prefix for call in calls if not call.clear)
             unread.append((rank, script, command, options, any(call.paths for call in calls), prefix))
     call = _alone(launch, name)
-    lines, wired = [], None
     for rank, script, command, segment, end in [] if named else sorted(tried):
         where = f'{cfg.rel(package)} script "{script}"'
         new = command.replace(segment, segment[:end] + ' ' + name + segment[end:], 1)
@@ -3301,7 +3318,6 @@ def _filtered_scripts(cfg, package, runner, name, launch, vm, vm_scripts=frozens
         write(package, spelled.sub(lambda match: match.group(1) + json.dumps(new), text), encoding='utf-8')
         lines.append(f'{where} runs {runner} on named paths only; init added {name}: {new}')
         runners.append((rank, script))
-        wired = script
         break
     for _, script, command, options, has_paths, prefix in [] if named else sorted(unread):
         if has_paths or not runners or script == 'test':           # npm test's own script is always worth the line
@@ -3334,13 +3350,17 @@ def _package_runner(package):
         else 'vitest'
 
 
+def _other_suite_part(part):
+    return part.startswith('integration') or part in _OTHER_SUITES
+
+
 def _other_suite(script, calls):
     """Is this test script an integration, end-to-end, database, smoke, acceptance, performance, load or benchmark
     suite (real databases and services): a part of its name (split on : _ -) or a folder of a path one of its
     `calls` runs (split on /) is one of `_OTHER_SUITES` or starts with `integration`?"""
     words = re.split(r'[:_-]', script.lower())
     folders = [folder for call in calls for path in call.paths for folder in path.lower().split('/')]
-    return any(part.startswith('integration') or part in _OTHER_SUITES for part in words + folders)
+    return any(_other_suite_part(part) for part in words + folders)
 
 
 def _test_marks(cfg, files):
@@ -3449,6 +3469,8 @@ def _npm_check(cfg, package, *, write=Path.write_text):
         where = cfg.rel(package.parent / config) if config else ''
         if taken:
             static = f'Generated {cfg.rel(target)} ({runner}): {script} runs python -m flowguard check --static and fails on red.'
+            if runner == 'vitest' and package.parent != cfg.root:
+                static += f' Run it from {cfg.rel(package.parent)}/.'
         elif taken is None:
             static = (f'Generated {cfg.rel(target)} ({runner}): init cannot read test.include in {where}, so it cannot confirm '
                       f'that {script} runs python -m flowguard check --static: test.include must take {target.name}.')
@@ -3859,6 +3881,20 @@ def _sentinel_tree(path, text):
         raise ValueError(f'{path}: an existing test needs merging with the intent sentinel; it does not parse: {error}') from error
 
 
+def _ci_command_diff(fragment, generated, name):
+    """Show the check and baseline commands that fresh initialization would choose."""
+    from difflib import unified_diff
+
+    def commands(text):
+        return [line for line in text.splitlines()
+                if not line.lstrip().startswith('#')
+                and ('git merge-base ' in line or 'flowguard check' in line)]
+
+    current = commands(fragment.read_text(encoding='utf-8-sig', errors='replace'))
+    return list(unified_diff(current, commands(generated), fromfile=name, tofile=f'{name} (fresh installation)',
+                             lineterm=''))
+
+
 def init(cfg, *, preview=False):
     planned = []
 
@@ -3877,7 +3913,8 @@ def init(cfg, *, preview=False):
     pyproject = cfg.root / 'pyproject.toml'
     text = pyproject.read_text(encoding='utf-8') if pyproject.is_file() else ''
     fragment = cfg.root / '.flowguard/ci.yml'
-    write_fragment = fragment.is_file() or not _plugin_loaded(cfg)
+    held_fragment = fragment.is_file()
+    write_fragment = not held_fragment and not _plugin_loaded(cfg)
     if '[tool.flowguard]' not in text:
         text = text.rstrip() + '\n\n[tool.flowguard]\n'
     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
@@ -3898,6 +3935,18 @@ def init(cfg, *, preview=False):
         if not preview:
             fragment.parent.mkdir(parents=True, exist_ok=True)
         write(fragment, CI_STATIC if static_only(cfg) else CI_PYTEST, encoding='utf-8')
+    elif held_fragment:
+        name = cfg.rel(fragment)
+        print(f'Kept existing {name}.')
+        static = static_only(cfg)
+        delta = _ci_command_diff(fragment, CI_STATIC if static else CI_PYTEST, name)
+        if delta and preview:
+            print(f'Edit {name} to adopt the commands shown for a fresh installation.')
+            print('\n'.join(delta))
+        elif delta:
+            proposal = 'a static check against the default branch merge base' if static else 'the full pytest suite with deep checks'
+            print(f'A fresh CI fragment would run {proposal}. '
+                  f'Use python -m flowguard show AGENTS.md to review the command changes before editing {name}.')
     else:
         print('CI fragment not written: pytest already loads the plugin')
     agents = cfg.root / 'AGENTS.md'

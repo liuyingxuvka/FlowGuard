@@ -147,3 +147,48 @@ def test_npm_preview_lists_the_paths_used_by_actual_initialization(tmp_path):
     assert (tmp_path / 'web/flowguard.static.test.mjs').is_file()
     assert (tmp_path / 'web/flowguard.vitest.mjs').is_file()
     assert 'flowguard.static.test.mjs' in (tmp_path / 'web/package.json').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('auxiliary_python', [False, True], ids=['vitest', 'mixed'])
+def test_init_preserves_the_existing_ci_command_and_previews_runner_changes(tmp_path, auxiliary_python):
+    _commit(tmp_path, {
+        'AGENTS.md': '<!-- flowguard:start -->\n7. Archive requests.\n<!-- flowguard:end -->\n',
+        'web/package.json': '{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"*"}}\n',
+        'web/tests/unit/ready.test.js': '// Inert unit test.\n',
+    })
+    if auxiliary_python:
+        _write(tmp_path, {'tests/test_export.py': 'def test_export(): assert True\n'})
+    path = tmp_path / '.flowguard/ci.yml'
+    path.parent.mkdir()
+    scoped = (
+        '- run: |\r\n'
+        '    base=$(git merge-base HEAD origin/trunk)\r\n'
+        '    python -m flowguard check --static --base "$base"\r\n'
+        '  shell: bash\r\n'
+    ).encode()
+    path.write_bytes(scoped)
+    before = _snapshot(tmp_path)
+    status, preview = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert status == 0 and _snapshot(tmp_path) == before, preview
+    assert '  .flowguard/ci.yml' not in preview.splitlines(), preview
+    assert 'Kept existing .flowguard/ci.yml' in preview, preview
+    assert '-    base=$(git merge-base HEAD origin/trunk)' in preview, preview
+    expected = '+- run: python -m flowguard check --all --deep' if auxiliary_python else \
+        '+    base=$(git merge-base HEAD "origin/${GITHUB_BASE_REF:-main}")'
+    assert expected in preview, preview
+
+    status, output = _flowguard(tmp_path, 'init')
+    assert status == 0 and path.read_bytes() == scoped, output
+    assert 'Kept existing .flowguard/ci.yml.' in output.splitlines(), output
+    assert 'Initialized intent sentinel, pytest plugin and seven project rules.' in output.splitlines(), output
+    proposal = 'the full pytest suite with deep checks' if auxiliary_python else \
+        'a static check against the default branch merge base'
+    assert f'A fresh CI fragment would run {proposal}.' in output, output
+    assert 'Use python -m flowguard show AGENTS.md to review the command changes before editing .flowguard/ci.yml.' in output
+
+    # A maintainer can explicitly choose their own runner or scope by editing the fragment.
+    pytest_choice = b'- run: python -m flowguard check --all --deep\r\n# Reviewed by the maintainer.\r\n'
+    path.write_bytes(pytest_choice)
+    status, output = _flowguard(tmp_path, 'init')
+    assert status == 0 and path.read_bytes() == pytest_choice, output
+    assert ('A fresh CI fragment would run' in output) is not auxiliary_python, output

@@ -746,9 +746,9 @@ def test_init_wires_one_unit_suite_script_and_never_an_integration_suite(tmp_pat
         (tmp_path / 'api/package.json').write_text(start, encoding='utf-8')
         code, text = _flowguard(tmp_path, 'init')
         assert code == 0 and 'init added' not in text and (tmp_path / 'api/package.json').read_text(encoding='utf-8') == start, text
-        assert 'Generated api/flowguard.static.test.mjs (vitest): npm test runs python -m flowguard check --static' in text, text
-        # npm test runs every file, so the integration and end-to-end suites left alone are not worth a line
-        assert 'run vitest on integration, end-to-end or other suites' not in text, text
+        assert _says(text, 'api', None) is None, text
+        assert 'api/package.json script "test" may discover separate suites' in text, text
+        assert 'npm test runs python -m flowguard check --static' not in text, text
 
 
 TEST_FILE = "import { it } from 'vitest';\nit('a', () => {});\n"
@@ -4753,3 +4753,30 @@ def test_a_vitest_run_whose_preparation_waited_for_the_cache_says_so_in_its_firs
     assert code == 0 and found and 5 <= int(found[1]) <= 10, text
     code, text = _vitest(root, vitest_home)
     assert code == 0 and 'waited' not in _block(text)[0], text
+
+
+def test_init_recommends_a_scoped_vitest_script_when_discovery_can_reach_another_suite(tmp_path):
+    static = 'flowguard.static.test.mjs'
+    scripts = {
+        'test': 'vitest run',
+        'test:unit': f'vitest run tests/unit {static}',
+        'test:integration': 'vitest run tests/integration',
+    }
+    starts = _script_packages(tmp_path, {
+        'scoped': (scripts, ['tests/unit', 'tests/integration']),
+        'unscoped': ({**scripts, 'test:unit': 'vitest run ./'}, ['tests/unit', 'tests/integration']),
+        'default': ({'test': 'vitest run'}, ['tests/unit']),
+    })
+    _write(tmp_path, {'AGENTS.md': 'Run `npm run test:unit` in `scoped/`.\n'
+                                  'Do not run `npm test` in `scoped/` or its integration tests.\n'})
+    code, text = _flowguard(tmp_path, 'init')
+    assert code == 0, text
+    assert _says(text, 'scoped', 'npm run test:unit') == 'npm run test:unit', text
+    assert 'Run it from scoped/.' in text, text
+    assert _says(text, 'unscoped', None) is None, text
+    assert 'unscoped/package.json script "test" may discover separate suites' in text, text
+    assert 'unscoped/package.json script "test:unit" may discover separate suites' in text, text
+    assert _says(text, 'default', 'npm test') == 'npm test', text
+    for folder, contents in starts.items():
+        assert (tmp_path / folder / 'package.json').read_text(encoding='utf-8') == contents
+    assert 'Do not run `npm test`' in (tmp_path / 'AGENTS.md').read_text(encoding='utf-8')
