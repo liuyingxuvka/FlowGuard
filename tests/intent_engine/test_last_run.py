@@ -26,7 +26,7 @@ def test_the_last_run_round_trips_through_the_cache_meta_and_is_none_before_any_
     with cache.task_writer(cfg) as con:
         cache.put_meta(con, 'task_baseline', json.dumps({'commit': '0' * 40}))
     assert cache.read_last(cfg) is None                     # a cache without the key
-    payload = dict(scope='repo', version='5.1.0', stamp=1.5, run='check --static', baseline='abc', baseline_kind='task',
+    payload = dict(scope='repo', version='6.0.0', stamp=1.5, run='check --static', baseline='abc', baseline_kind='task',
                    title='FlowGuard 4.2 (since abc)', seconds=0.25, pytest=None,
                    lines=[asdict(Line('red', 'pair:A>B', 'm:f', 'together A: caf\u00e9.py:f writes A', 'also write B',
                                       ('caf\u00e9.py:f',), ('detail',)))], ignored=2, compared=[])
@@ -48,7 +48,7 @@ def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_an
                   ('JS/TS calls resolved by name',)),
              *(Line('not compared', f'not compared:{name}', '', name, 'not a failure', (), ('uses attribute close',)) for name in 'NM')]
     with cache.task_writer(cfg) as con:
-        cache.save_last(con, dict(scope='repo', version='5.1.0', stamp=1.0, run='pytest', baseline='a' * 40, baseline_kind='task',
+        cache.save_last(con, dict(scope='repo', version='6.0.0', stamp=1.0, run='pytest', baseline='a' * 40, baseline_kind='task',
                                   seconds=0.5, pytest=dict(exit=1, failed=2, errors=1, stopped=''),
                                   title='FlowGuard 4.2 (since aaaaaaa): 1 red, 2 not compared; 0.5 s',
                                   lines=[asdict(line) for line in lines], ignored=2,
@@ -56,7 +56,7 @@ def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_an
     assert cli.main(['--root', root, 'show', '--last']) == 0
     # No budget and no shortening: every line, its paths in full, its detail indented under it.
     assert capsys.readouterr().out.splitlines() == [
-        f'FlowGuard 5.1.0 last run: pytest at {time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(1.0))}',
+        f'FlowGuard 6.0.0 last run: pytest at {time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(1.0))}',
         'pytest: exit 1, 2 failed, 1 error',         # pytest's own outcome: the first line counts agreements
         'FlowGuard 4.2 (since aaaaaaa): 1 red, 2 not compared; 0.5 s',
         'red: together A: src/deep/a.py:f writes A without B -> also write B in f', '    JS/TS calls resolved by name',
@@ -243,8 +243,8 @@ plugin._save_readings = _slow
 
 def _slot(scope, stamp, lines=(), *, run='vitest', baseline='a' * 40, started=None):
     """A last run as `signals.last_run` keeps it, of slot `scope`, its lines given as Line fields."""
-    payload = dict(scope=scope, version='5.1.0', stamp=stamp, run=run, baseline=baseline, baseline_kind='task', seconds=0.5,
-                   title=f'FlowGuard 5.1 (since aaaaaaa): {sum(line[0] == "red" for line in lines)} red; 0.5 s', pytest=None,
+    payload = dict(scope=scope, version='6.0.0', stamp=stamp, run=run, baseline=baseline, baseline_kind='task', seconds=0.5,
+                   title=f'FlowGuard 6.0 (since aaaaaaa): {sum(line[0] == "red" for line in lines)} red; 0.5 s', pytest=None,
                    lines=[asdict(Line(*line)) for line in lines], ignored=0, compared=[])
     return dict(payload, started=started) if started else payload
 
@@ -276,10 +276,10 @@ def test_each_vitest_package_keeps_its_own_last_run_and_another_packages_pass_ne
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
     at = lambda stamp: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stamp))
     assert capsys.readouterr().out.splitlines() == [
-        f'FlowGuard 5.1.0 last run: vitest api/ at {at(20.0)}', 'FlowGuard 5.1 (since aaaaaaa): 0 red; 0.5 s',
-        f'FlowGuard 5.1.0 last run: vitest web/ at {at(10.0)}', 'FlowGuard 5.1 (since aaaaaaa): 1 red; 0.5 s',
+        f'FlowGuard 6.0.0 last run: vitest api/ at {at(20.0)}', 'FlowGuard 6.0 (since aaaaaaa): 0 red; 0.5 s',
+        f'FlowGuard 6.0.0 last run: vitest web/ at {at(10.0)}', 'FlowGuard 6.0 (since aaaaaaa): 1 red; 0.5 s',
         'red: ' + RED[3] + ' -> ' + RED[4], *('    at ' + place for place in RED[5]), '    finding same:WEB_LIMIT',
-        f'FlowGuard 5.1.0 last run: check --static at {at(5.0)}', 'FlowGuard 5.1 (since aaaaaaa): 0 red; 0.5 s']
+        f'FlowGuard 6.0.0 last run: check --static at {at(5.0)}', 'FlowGuard 6.0 (since aaaaaaa): 0 red; 0.5 s']
     assert cli.screen(cfg) == 0
     assert capsys.readouterr().out.splitlines()[-1] == '1 red in the last run of web/: python -m flowguard show --last'
     # a red in the repo slot too: both runs are named, newest first
@@ -310,9 +310,9 @@ def test_a_vitest_run_that_never_reported_says_so_above_its_packages_earlier_lin
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
     at = lambda stamp: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stamp))
     assert capsys.readouterr().out.splitlines() == [
-        f'FlowGuard 5.1.0 last run: vitest web/ at {at(10.0)}',
+        f'FlowGuard 6.0.0 last run: vitest web/ at {at(10.0)}',
         f'a vitest run of web/ started at {at(15.0)} did not report; the lines below are from the run at {at(10.0)}',
-        'FlowGuard 5.1 (since aaaaaaa): 1 red; 0.5 s', 'red: ' + RED[3] + ' -> ' + RED[4],
+        'FlowGuard 6.0 (since aaaaaaa): 1 red; 0.5 s', 'red: ' + RED[3] + ' -> ' + RED[4],
         *('    at ' + place for place in RED[5]), '    finding same:WEB_LIMIT',
         f'FlowGuard {__version__}: a vitest run of api/ started at {at(12.0)} did not report; no earlier run of api/ is recorded']
     assert cli.screen(cfg) == 0      # the package's last reported reds still stand

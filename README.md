@@ -27,7 +27,7 @@ FlowGuard makes the project remember instead of the agent. It rests on three ste
 A test run in which every recorded decision still holds ends with:
 
 ```text
-FlowGuard 5.1 (since 99f025e): 0 red; 0.2 s
+FlowGuard 6.0 (since 99f025e): 0 red; 0.2 s
 ```
 
 ## How it works
@@ -58,7 +58,7 @@ Suppose the owner once said that an order may be accepted for up to three days. 
 Weeks later another agent, working on the preview, lets it accept four days. Nothing in the project's own tests checks this boundary, but the run now ends with:
 
 ```text
-FlowGuard 5.1 (since 6765008): 2 red; 0.4 s
+FlowGuard 6.0 (since 6765008): 2 red; 0.4 s
 red: rule WINDOW: days=4: rule False, code True at orders.py:preview_accept (1 of 6 cells disagree) (+1 more) -> change the code so orders.py:preview_accept follows rule WINDOW
 red: same ACCEPT: on days=4: the reference orders.py:accept returns False, orders.py:preview_accept returns True -> make orders.py:preview_accept agree with the reference
 ```

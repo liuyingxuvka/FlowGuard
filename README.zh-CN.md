@@ -27,7 +27,7 @@ FlowGuard 让项目来记住，而不是靠 AI 记住。它分三步：
 每个已记录的决定都还成立时，测试运行的结尾是：
 
 ```text
-FlowGuard 5.1 (since 99f025e): 0 red; 0.2 s
+FlowGuard 6.0 (since 99f025e): 0 red; 0.2 s
 ```
 
 ## 它如何工作
@@ -58,7 +58,7 @@ FlowGuard 有四个部分，各回答一个问题。
 几周后，另一个 AI 在改预览界面时，让它接受了四天。项目自己的测试里没有哪条检查这个边界，但运行结尾变成了：
 
 ```text
-FlowGuard 5.1 (since 6765008): 2 red; 0.4 s
+FlowGuard 6.0 (since 6765008): 2 red; 0.4 s
 red: rule WINDOW: days=4: rule False, code True at orders.py:preview_accept (1 of 6 cells disagree) (+1 more) -> change the code so orders.py:preview_accept follows rule WINDOW
 red: same ACCEPT: on days=4: the reference orders.py:accept returns False, orders.py:preview_accept returns True -> make orders.py:preview_accept agree with the reference
 ```
