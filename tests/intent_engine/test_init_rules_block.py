@@ -98,6 +98,9 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
     # or tell the owner, and the agent chooses when to raise an open question.
     assert rules[3].endswith('after `->` each line says what is known and who decides. You choose when to raise an '
                              'open question with the owner.'), rules[3]
+    assert 'run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file' in rules[4]
+    assert 'changed function that `ran in 0 tests`' in rules[4]
+    assert 'Treat `ran in project tests` as background' in rules[4]
     assert not any(word in rule for rule in rules for word in ('ask owner', 'Tell the owner', 'tell the owner', 'Never ')), rules
     # R105: the owner's pick among options the agent offered is stored too, the options as the agent's words.
     assert rules[6] == ("7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own "

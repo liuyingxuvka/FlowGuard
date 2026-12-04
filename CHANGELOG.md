@@ -6,6 +6,7 @@
 - An inline `typeof import(...)` type that the TypeScript reader cannot parse stays unverified and includes a type-alias workaround.
 - The skill explains how to preserve authorship when forwarding a draft and how to retire a mistaken attribution.
 - Rule history verification reads Git objects in batches. Model views and saved-run formatting each have a separate implementation module.
+- Run reports name unverified agreements, unchecked ledger files, and edited functions missed by the selected tests. Ordinary functions exercised by project tests appear separately when sealed replay was unavailable.
 
 ## v6.0.0 - 2026-12-04 - Correct field feedback and preserve verification receipts
 

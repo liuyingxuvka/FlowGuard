@@ -9,7 +9,7 @@ Ordinary edits do not need an intent model or a separate task record.
 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.
 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision.
 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. You choose when to raise an open question with the owner.
-5. `changed` means a function returns something else for the input shown: if you meant it, say so in your report; if not, fix it. `impact` and `not compared` are not failures.
+5. `changed` means a function returned a different result for the input shown. Fix it or explain the intended change. `impact` and `not compared` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and changed function that `ran in 0 tests`. Treat `ran in project tests` as background about skipped sealed replay and report any actual failures.
 6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = "ask"` (`known add` writes one).
 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text; when he picks one of options you offered, store his reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as his. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.
 <!-- flowguard:end -->
