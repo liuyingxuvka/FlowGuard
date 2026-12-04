@@ -25,4 +25,4 @@ Do not model the development task. No source change stays quiet unless a constra
 
 ## Developer
 
-Code-Cat leads FlowGuard and develops it with AI agents. Work and collaboration inquiries are welcome. [GitHub](https://github.com/liuyingxuvka)
+Code-Cat leads FlowGuard and develops it with AI agents. Work and collaboration inquiries are welcome. [GitHub](https://github.com/liuyingxuvka) · [LinkedIn](https://www.linkedin.com/in/yingxu-dr-liu-9b89872a4/)
