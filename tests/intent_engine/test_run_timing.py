@@ -114,6 +114,69 @@ def test_pytest_attributes_an_old_format_rebuild_to_map_time(tmp_path):
     assert seconds >= 0.3, shown
 
 
+def test_pytest_assigns_intent_evaluation_and_result_storage_to_verification(tmp_path):
+    root = _commit(tmp_path, {
+        'tests/test_flowguard_intent.py': '''
+            from flowguard.intent.plugin import sentinel
+
+            def test_flowguard_intent(request):
+                sentinel(request.config)
+        ''',
+        'tests/intent/limit.py': '''
+            from flowguard.intent import row, rule
+
+            @rule('LIMIT', decides='limit', fields={'days': int}, source='assumed: the known boundary')
+            def LIMIT(days):
+                return days <= 3
+
+            LIMIT.rows(row(days=4, expect=False, why='fourth-day regression'))
+        ''',
+        'conftest.py': '''
+            from contextlib import contextmanager
+            from types import SimpleNamespace
+            import time
+
+            from flowguard.intent import cache, deps, plugin
+
+            clock = SimpleNamespace(now=0.0, time=time.time)
+            clock.perf_counter = lambda: clock.now
+            plugin.time = clock
+
+            def charge(function, seconds):
+                def call(*args, **kwargs):
+                    result = function(*args, **kwargs)
+                    clock.now += seconds
+                    return result
+                return call
+
+            plugin._finish_collection = charge(plugin._finish_collection, 10.0)
+            plugin.IntentItem.evaluate_verified = charge(plugin.IntentItem.evaluate_verified, 100.0)
+            plugin.Observations.report = charge(plugin.Observations.report, 200.0)
+            deps.record = charge(deps.record, 300.0)
+            cache.save_dependencies = charge(cache.save_dependencies, 400.0)
+
+            task_writer = cache.task_writer
+
+            @contextmanager
+            def open_task_cache(cfg):
+                with task_writer(cfg) as con:
+                    if plugin._CURRENT.finishing is not None:
+                        clock.now += 500.0
+                    yield con
+
+            cache.task_writer = open_task_cache
+        ''',
+    })
+    outcome = run(root, 'tests/test_flowguard_intent.py', 'tests/intent')
+    assert outcome.returncode == 0, outcome.stdout + outcome.stderr
+    shown, _, _ = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(outcome)), PYTEST_PHASES)
+    last, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'pytest']
+    phases = {phase['name']: phase['seconds'] for phase in last['timing']['phases']}
+    assert phases['verification'] == pytest.approx(1500.0), shown
+    assert phases['setup'] == pytest.approx(10.0, abs=1.0), shown
+    assert phases['report'] == pytest.approx(0.0, abs=1e-8), shown
+
+
 def test_vitest_measures_preparation_recording_sealed_work_and_static_checks(vitest_home):
     root = commit_vitest(vitest_home / 'timed', {
         'package.json': '{"name":"timed","type":"module","scripts":{"test":"vitest run"},'

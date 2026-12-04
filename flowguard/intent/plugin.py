@@ -1994,7 +1994,8 @@ class IntentItem(pytest.Item):
         self.kind, self.rule_id, self.target = kind, rule_id, target
 
     def runtest(self):
-        with self.config._flowguard_intent.verification():
+        state = self.config._flowguard_intent
+        with state.timed('verification'), state.verification():
             return self.run_verified()
 
     def run_verified(self):
@@ -2244,8 +2245,8 @@ def pytest_runtest_protocol(item, nextitem):
         from .calibration import session as source_session
         try:
             state.get_model()
-            with state.timed(), state.verification(), source_session(state.runtime, state.source_items, nextitem=item,
-                                                                     events=state.events):
+            with state.timed('verification'), state.verification(), \
+                    source_session(state.runtime, state.source_items, nextitem=item, events=state.events):
                 item._prepared_result = item.evaluate_verified()
         except Exception as error:
             item._evaluation_error = error, error.__traceback__
@@ -2653,85 +2654,88 @@ def _verify(session, exitstatus):
         _completion_policy(session, state, declared)
         return  # Unselected intent is not part of this ordinary-test probe.
     model = state.get_model()
-    declared = set(model.declared_items())
-    ended, unrun = exitstatus, len(_unrun(state))     # as pytest ended the session; before the completion policy runs
-    no_test = (f'no test ran (pytest exit {int(ended)})'
-               if ended in (pytest.ExitCode.USAGE_ERROR, pytest.ExitCode.NO_TESTS_COLLECTED) else '')
-    state.no_test = bool(no_test or state.mode)
-    if state.complete_collection is not None:
-        unfinished = state.complete_collection - state.completed
-        if unfinished:
-            state.session_errors.append('complete collection did not finish: ' + ', '.join(sorted(unfinished)[:3]))
-            session.exitstatus = pytest.ExitCode.TESTS_FAILED
     with state.timed('verification'):
+        declared = set(model.declared_items())
+        ended, unrun = exitstatus, len(_unrun(state))     # as pytest ended the session; before the completion policy runs
+        no_test = (f'no test ran (pytest exit {int(ended)})'
+                   if ended in (pytest.ExitCode.USAGE_ERROR, pytest.ExitCode.NO_TESTS_COLLECTED) else '')
+        state.no_test = bool(no_test or state.mode)
+        if state.complete_collection is not None:
+            unfinished = state.complete_collection - state.completed
+            if unfinished:
+                state.session_errors.append('complete collection did not finish: ' + ', '.join(sorted(unfinished)[:3]))
+                session.exitstatus = pytest.ExitCode.TESTS_FAILED
         _completion_policy(session, state, declared)
         if not state.no_test:
             state.rule_contracts()
-    flowguard_red = False
-    if state.observations is not None and state.observations.report() and not no_test:
-        flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
-    state.session_red[:0] = state.session_errors
-    exitstatus = session.exitstatus
-    state.pytest_outcome = session_outcome(session, state)
-    if flowguard_red:
-        state.pytest_outcome['flowguard_red'] = True
-    early = ended_early(session, state, ended, unrun) if not no_test else ''
-    from . import cache
-    from ..structure.store import MapCacheError
-    observed = state.observations
-    if observed is not None:
-        observed.note = no_test or early
-        error = observed.baseline_error
-        if isinstance(error, MapCacheError) and error.path.name == 'task.sqlite':
-            return                          # This is the cache that already refused the session.
-    missing = _missing(state, declared)
-    state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
-    attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
-                   deferred=len(state.deferred), missing=missing, sentinel=state.sentinel, exit=int(exitstatus),
-                   errors=state.session_errors, stamp=state.started, deep=model.deep,
-                   unverified=sorted(item for item, result in state.results.items() if result.get('verdict') == 'grey'))
-    if state.complete_collection is not None:
-        attempt['complete_collection'] = dict(collected_nodeids=sorted(state.complete_collection),
-                                               completed_nodeids=sorted(state.completed))
-    map_error = observed is not None and observed.map_error is not None
-    needs_map = declared or (observed is not None and observed.records)
-    mapping = state.get_map() if needs_map and not map_error else state.map
-    available_cache = any((state.cfg.cache / name).is_file() for name in ('map.sqlite', 'task.sqlite'))
-    if not (available_cache or state.events or map_error or mapping is not None):
-        return
-    complete = not state.no_test and mapping is not None and not missing and state.sentinel == 'ok' and not state.session_errors
-    records = {}
-    if complete:
-        from .deps import Now, record
-        fresh = {result['rule'] for result in state.results.values() if result['rule'] is not None}
-        now, found = Now(state.cfg, mapping), {}    # one session's digests for every result
-        now.archive = state.engine.archive
-        for rid in fresh:
-            declaration = model.rules.get(rid) or model.states.get(rid) or model.flows.get(rid)
-            if _refused(model, declaration):
-                continue
-            records[rid] = record(state.cfg, model, declaration,
-                                  [r for r in state.results.values() if r['rule'] == rid], mapping, now, found)
-    if mapping is not None and observed is not None and observed.structure is not None:
-        with mapping.con:
-            cache.save_structure(mapping.con, observed.structure)
+        flowguard_red = False
+        if state.observations is not None and state.observations.report() and not no_test:
+            flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        state.session_red[:0] = state.session_errors
+        exitstatus = session.exitstatus
+        state.pytest_outcome = session_outcome(session, state)
+        if flowguard_red:
+            state.pytest_outcome['flowguard_red'] = True
+        early = ended_early(session, state, ended, unrun) if not no_test else ''
+        from . import cache
+        from ..structure.store import MapCacheError
+        observed = state.observations
+        if observed is not None:
+            observed.note = no_test or early
+            error = observed.baseline_error
+            if isinstance(error, MapCacheError) and error.path.name == 'task.sqlite':
+                return                          # This is the cache that already refused the session.
+        missing = _missing(state, declared)
+        state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
+        attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
+                       deferred=len(state.deferred), missing=missing, sentinel=state.sentinel, exit=int(exitstatus),
+                       errors=state.session_errors, stamp=state.started, deep=model.deep,
+                       unverified=sorted(item for item, result in state.results.items() if result.get('verdict') == 'grey'))
+        if state.complete_collection is not None:
+            attempt['complete_collection'] = dict(collected_nodeids=sorted(state.complete_collection),
+                                                   completed_nodeids=sorted(state.completed))
+        map_error = observed is not None and observed.map_error is not None
+        needs_map = declared or (observed is not None and observed.records)
+        mapping = state.get_map() if needs_map and not map_error else state.map
+        available_cache = any((state.cfg.cache / name).is_file() for name in ('map.sqlite', 'task.sqlite'))
+        if not (available_cache or state.events or map_error or mapping is not None):
+            return
+        complete = not state.no_test and mapping is not None and not missing and state.sentinel == 'ok' and not state.session_errors
+        records = {}
+        if complete:
+            from .deps import Now, record
+            fresh = {result['rule'] for result in state.results.values() if result['rule'] is not None}
+            now, found = Now(state.cfg, mapping), {}    # one session's digests for every result
+            now.archive = state.engine.archive
+            for rid in fresh:
+                declaration = model.rules.get(rid) or model.states.get(rid) or model.flows.get(rid)
+                if _refused(model, declaration):
+                    continue
+                records[rid] = record(state.cfg, model, declaration,
+                                      [r for r in state.results.values() if r['rule'] == rid], mapping, now, found)
+        if mapping is not None and observed is not None and observed.structure is not None:
+            with mapping.con:
+                cache.save_structure(mapping.con, observed.structure)
     try:
-        with cache.task_writer(state.cfg) as con:
-            _meta(con, 'intent_attempt', attempt)
-            if not state.no_test and observed is not None and observed.payload is not None:
-                _meta(con, 'runtime_observations', observed.payload)
-            if complete:
-                _meta(con, 'intent_collection', attempt)
-                # A complete collection's results are all the current intent results there are.
-                con.executemany('DELETE FROM result WHERE item=?', [(item,) for (item,) in con.execute('SELECT item FROM result').fetchall()
-                                                                    if item not in declared])
-                for item, result in state.results.items():
-                    con.execute('INSERT OR REPLACE INTO result VALUES(?,?,?,?,?)',
-                                (item, result['rule'], result['verdict'], _json(result), state.started))
-                cache.save_dependencies(con, records)
-            _save_readings(con, state)
-            _save_ordinary_collection(con, session, state)
+        with ExitStack() as transaction:
+            with state.timed('verification'):
+                con = transaction.enter_context(cache.task_writer(state.cfg))
+                _meta(con, 'intent_attempt', attempt)
+                if not state.no_test and observed is not None and observed.payload is not None:
+                    _meta(con, 'runtime_observations', observed.payload)
+                if complete:
+                    _meta(con, 'intent_collection', attempt)
+                    # A complete collection's results are all the current intent results there are.
+                    con.executemany('DELETE FROM result WHERE item=?', [(item,) for (item,) in con.execute('SELECT item FROM result').fetchall()
+                                                                        if item not in declared])
+                    for item, result in state.results.items():
+                        con.execute('INSERT OR REPLACE INTO result VALUES(?,?,?,?,?)',
+                                    (item, result['rule'], result['verdict'], _json(result), state.started))
+                    cache.save_dependencies(con, records)
+                _save_readings(con, state)
+                _save_ordinary_collection(con, session, state)
+            # Finish timing verification before saving the last run in this transaction.
             _save_last(con, state)
     except MapCacheError as error:
         if not (map_error and error.__cause__ is not None and str(error.__cause__) in observed.map_error):
