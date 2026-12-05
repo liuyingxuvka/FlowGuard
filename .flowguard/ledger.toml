@@ -428,6 +428,7 @@ reviewed = "If the original function cannot be instrumented, say why with the ac
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An existing external debugger retains its trace hook. The flow capture reports the unavailable observation, installs no competing trace, and records no invented events. The project's call runs normally."
 
 ["flowguard/intent/flow.py:Capture._append:Exception"]
 count = 1
@@ -450,6 +451,7 @@ rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the ca
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A relation with no registered rule cannot supply lower contract evidence. Its concrete unverified reason remains in the flow result while the independent declared contracts are collected."
 
 ["flowguard/intent/flow.py:_source_digest:FileNotFoundError"]
 count = 1
@@ -461,26 +463,31 @@ reviewed = "A source deleted before or during its digest read cannot establish a
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A finite invariant error is recorded as red with its original type and text. The check still explores the declared graph so the failing invariant cannot discard independent structural results."
 
 ["flowguard/intent/flow.py:finite_check:Unverified"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An undeclared relation or unknown state needed by a finite invariant supplies no proof. The result retains its specific reason and reports the reachable graph separately."
 
 ["flowguard/intent/flow.py:relation_observations:Unverified"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A missing, ambiguous or stale source reading cannot be exported as a verified actual value. The projection preserves the original reason at its case. Reading an outcome does not run its expected rule."
 
 ["flowguard/intent/flow.py:runtime_check:Exception"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An actual relation predicate exception is reported as red with its original type and message. A failing relation does not replace other observations or turn the check into a successful verification."
 
 ["flowguard/intent/flow.py:runtime_check:Unverified"]
 count = 3
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The observer reports unavailable source identity, lower evidence and relation readings at their actual case. It keeps independent usable events and never counts a missing reading as a verified comparison."
 
 ["flowguard/intent/flow.py:runtime_check:WitnessUnavailable"]
 count = 1
@@ -491,6 +498,7 @@ rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the ca
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A lower result outside its declared input domain is a red mismatch instead of a missing observation. The report keeps the actual case and the field or parameter mismatch reason."
 
 ["flowguard/intent/history.py:_probe:Exception"]
 count = 1
@@ -727,6 +735,7 @@ reviewed = "Pre-evaluation stores the exception and its original traceback so th
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A pinned baseline that cannot be read is unavailable for historical comparisons. Runtime retains the original Git or parameter error and does not invent old bytes or change current project behavior."
 
 ["flowguard/intent/runtime.py:Runtime._constants:(ValueError, TypeError, SyntaxError, ArithmeticError)"]
 count = 1
@@ -743,21 +752,25 @@ reviewed = "A failed observer installation records the exception type and text, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An optional callback failure reports its type and text and disables that callback. The recorder still retains the actual event sequence, and interrupts propagate and restore the trace owner."
 
 ["flowguard/intent/runtime.py:_bounded:owners._Timeout"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The bounded scope records the watchdog time limit as the explicit reason a call is refused. It produces no normal outcome when execution exceeded its deadline."
 
 ["flowguard/intent/runtime.py:_cells:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An empty closure cell has no value and contributes no callable or binding during runtime discovery. The observer retains the values of the other actual cells without running the function."
 
 ["flowguard/intent/runtime.py:_value:Exception"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A raised project call is compared as its original exception object and message under the existing outcome contract. Guard and counter state are restored, and nonordinary interruption still reaches the caller."
 
 ["flowguard/intent/sources.py:findings:UnreadableConfig"]
 count = 1
