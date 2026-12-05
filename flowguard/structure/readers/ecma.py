@@ -4,6 +4,7 @@ import ast
 import json
 import math
 import re
+import sys
 from .common import blank, parse, text, position, fingerprint, walk
 from ..analysis import kinds_shape
 
@@ -20,7 +21,6 @@ OVERLOAD_CONTAINERS = {'program', 'statement_block', 'class_body', 'switch_case'
 
 _ESCAPE = re.compile(r'\\(.)', re.DOTALL)
 _SHARED_ESCAPES = frozenset("0bfnrtvxu") | {'\\', '"', "'", '\n'}
-_MAX_SAFE_INTEGER = 2 ** 53 - 1
 
 
 def scalar_literal(value):
@@ -38,8 +38,10 @@ def scalar_literal(value):
         return False, None
     if string and isinstance(parsed, str) and not any(0xD800 <= ord(char) <= 0xDFFF for char in parsed):
         return True, parsed
-    if (type(parsed) is int and abs(parsed) <= _MAX_SAFE_INTEGER) or (
-            type(parsed) is float and math.isfinite(parsed)):
+    # ECMAScript Number can represent some integers exactly beyond 2**53 - 1.
+    if type(parsed) is int and abs(parsed) <= sys.float_info.max and parsed == float(parsed):
+        return True, parsed
+    if type(parsed) is float and math.isfinite(parsed):
         return True, parsed
     return False, None
 

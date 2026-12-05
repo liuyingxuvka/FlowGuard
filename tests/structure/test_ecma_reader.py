@@ -234,16 +234,20 @@ const SURROGATE_PAIR = "\uD83D\uDE00";
 const UNSAFE_INTEGER = 9007199254740993;
 const BIGINT = 123n;
 const SAFE_INTEGER = 9_007_199_254_740_991;
+const EXACT_BOUNDARY = 9007199254740992;
+const EXACT_NEIGHBOR = 9007199254740994;
 '''
+    source += f'const OVERFLOW = {2 ** 1024};\n'
     with closing(project(tmp_path, {'settings.js': source})) as graph:
         rows = {row['target']: (row['literal'], row['value']) for row in graph.assignments(include_unknown=True)
                 if row['form'] == 'declarator'}
         for name in ('IDENTITY_ESCAPE', 'OTHER_ESCAPE', 'UNICODE_CODE_POINT', 'SURROGATE_PAIR',
-                     'UNSAFE_INTEGER', 'BIGINT'):
+                     'UNSAFE_INTEGER', 'BIGINT', 'OVERFLOW'):
             assert rows[name] == (False, None)
             assert not graph._ts_constant('settings.js', name)[0]
         for name, value in {'HEX_ESCAPE': 'AB', 'LITERAL_SLASH': r'\a',
-                            'SAFE_INTEGER': 9007199254740991}.items():
+                            'SAFE_INTEGER': 9007199254740991, 'EXACT_BOUNDARY': 9007199254740992,
+                            'EXACT_NEIGHBOR': 9007199254740994}.items():
             assert rows[name] == (True, value)
             assert graph._ts_constant('settings.js', name) == (True, value)
 
