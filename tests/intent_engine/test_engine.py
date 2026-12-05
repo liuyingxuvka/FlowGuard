@@ -1,4 +1,5 @@
 """Independent controls for forgotten boundaries and false evidence, not implementation mirrors."""
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import textwrap
 import uuid
@@ -6,7 +7,7 @@ import uuid
 import pytest
 
 from flowguard.intent.config import load_config
-from flowguard.intent.engine import Engine
+from flowguard.intent.engine import Engine, _bump
 from flowguard.intent.loader import load
 from tests.intent_engine._source_fixture import annotate, native, scenario, source_engine, source_sessions
 
@@ -183,6 +184,16 @@ def test_predicate_borrowing_project_constant_is_not_independent(tmp_path):
     result = engine.run_rules(model.rules['LIMIT'])
     assert result['verdict'] == 'grey'
     assert any('borrows' in line for line in result['grey'])
+
+
+def test_perturbation_keeps_date_and_duration_bounds_representable():
+    for lower, upper in ((date.min, date.max),
+                         (datetime.min.replace(tzinfo=timezone.utc), datetime.max.replace(tzinfo=timezone.utc)),
+                         (timedelta.min, timedelta.max)):
+        assert lower < _bump(lower, -1) < upper
+        assert lower < _bump(upper) < upper
+    origin = timedelta(days=1)
+    assert _bump(origin, -1) < origin < _bump(origin)
 
 
 def test_binding_never_entered_is_a_failure(tmp_path):

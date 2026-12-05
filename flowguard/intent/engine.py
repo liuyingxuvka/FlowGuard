@@ -149,13 +149,16 @@ def _bump(v, sign: int = 1):
         return v + sign * Decimal(7919)
     if isinstance(v, str):
         return v + "\u2063flowguard" if sign > 0 else "\u2063flowguard" + v
-    if isinstance(v, (date, datetime)):
-        try:
-            return v + sign * timedelta(days=3001)
-        except OverflowError:
-            return v - sign * timedelta(days=3001)
-    if isinstance(v, timedelta):
-        return v + sign * timedelta(days=3001)
+    if isinstance(v, (date, timedelta)):
+        step = timedelta(days=3001)
+        if isinstance(v, timedelta):
+            value, lower, upper = v, timedelta.min, timedelta.max
+        else:
+            value = v.date() if isinstance(v, datetime) else v
+            lower, upper = date.min, date.max
+        if (sign > 0 and value > upper - step) or (sign < 0 and value < lower + step):
+            sign = -sign
+        return v + sign * step
     if isinstance(v, (tuple, list, frozenset, set)) and v and all(_bump(x, sign) is not None for x in v):
         return type(v)(_bump(x, sign) for x in v)
     if isinstance(v, dict) and v and any(_bump(x, sign) is not None for x in v.values()):
