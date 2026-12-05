@@ -33,6 +33,33 @@ def test_old_literal_constant_is_sealed_without_swapping_current_globals(tmp_pat
     assert 'not the whole previous project' in result['scope']
 
 
+def test_unexpected_historical_proof_error_reaches_the_caller(tmp_path, monkeypatch):
+    original = AssertionError('historical verification infrastructure failed')
+
+    def fail(*args):
+        raise original
+
+    monkeypatch.setattr(history, '_historical_home', fail)
+    with pytest.raises(AssertionError) as error:
+        saved_case(tmp_path, 'def accept(x): return x <= 4\n', 'def accept(x): return x <= 3\n')
+    assert error.value is original
+
+
+def test_invalid_old_source_remains_an_unknown_proof_with_its_parser_diagnostic(tmp_path):
+    root, cfg, module = fixture(tmp_path)
+    file = root / (module + '.py')
+    old = annotate('def accept(x): return x <= 4\n', 'accept', 'LIMIT', {'x': 'int'})
+    file.write_text(old.replace('<= 4', '<= 4 +'))
+    git(root, 'init', '-q')
+    git(root, 'add', '.')
+    git(root, 'commit', '-qm', 'historical source with a syntax error')
+    file.write_text(annotate('def accept(x): return x <= 3\n', 'accept', 'LIMIT', {'x': 'int'}))
+    rule = load(cfg).rules['LIMIT']
+    result = history.proven(cfg, rule, rule.live_rows[0], 'HEAD')
+    assert result['status'] == 'unknown'
+    assert result['homes'][0]['reason'].startswith('SyntaxError: invalid syntax'), result
+
+
 def test_old_dynamic_global_is_unknown(tmp_path):
     result=saved_case(tmp_path,'LIMIT=int("4")\ndef accept(x):return x<=LIMIT\n',
                       'LIMIT=3\ndef accept(x):return x<=LIMIT\n')

@@ -34,8 +34,9 @@ def differences(src: Path, dst: Path) -> list[str]:
         for name in node.common_files:
             try:
                 different = (Path(node.left) / name).read_bytes() != (Path(node.right) / name).read_bytes()
-            except OSError:
-                different = True
+            except OSError as error:
+                out.append(f"cannot compare: {rel / name}: {error}")
+                continue
             if different:
                 out.append(f"differs: {rel / name}")
         out += [f"differs: {rel / n}" for n in node.common_funny]

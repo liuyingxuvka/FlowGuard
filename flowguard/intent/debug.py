@@ -65,19 +65,18 @@ def show_observation(cfg, name, index, last_events=(), *, model=None):
     """History stays history; changed or unidentified source never becomes current evidence."""
     events = _events(last_events)
     found = index.named(name)
-    fresh, stale = [], []
+    fresh, stale = [], {}
     for event in events:
         try:
             _reading_source(event, index, Read('view'))
         except Unverified as error:
-            stale.append(str(error))
+            stale[id(event)] = str(error)
         else:
             fresh.append(event)
     if found:
         lines = []
         relevant = [event for event in fresh if event.anchor == name]
-        fresh_ids = {id(event) for event in fresh}
-        outdated = [event for event in events if event.anchor == name and id(event) not in fresh_ids]
+        outdated = [event for event in events if event.anchor == name and id(event) in stale]
         for anchor in found:
             own = [event for event in relevant if event.site == anchor.target]
             if not own:                 # nothing observed there: no empty `{}` and `0 distinct observed outputs` lines
@@ -90,7 +89,7 @@ def show_observation(cfg, name, index, last_events=(), *, model=None):
             lines.append(f'{anchor.file}:{anchor.target_line} {anchor.kind}; {roles or "no inputs"}; {dict(counts)}' + ('; stale source' if changed else ''))
             lines.append(f'results: {dict(outcomes.most_common(5))}; {len(outcomes)} distinct observed outputs')
         if outdated:
-            lines.append(f'stale: {len(outdated)} historical events do not identify current source')
+            lines.append(f'stale: {len(outdated)} historical events do not identify current source: {stale[id(outdated[0])]}')
         if lines:
             lines.insert(0, f'{name}: historical observations (not a new verification)')
         rules = [rule.id for rule in getattr(model, 'rules', {}).values() if name in rule.anchors]
@@ -124,7 +123,8 @@ def show_observation(cfg, name, index, last_events=(), *, model=None):
     lines.extend(f'{a} -> {b}: {edge_counts[a, b]}' + ('; unobserved' if not edge_counts[a, b] else '') for a, b in flow.edges)
     lines.extend('red: ' + reason for reason in checked['red'])
     lines.extend('grey: ' + reason for reason in checked['grey'])
-    if stale:
-        lines.append(f'stale: {len(stale)} historical events excluded')
-    status = 'grey' if stale and checked['verdict'] != 'red' else checked['verdict']
-    return _result(status, lines, check=checked, node_counts=dict(node_counts), edge_counts=dict(edge_counts), stale=len(stale))
+    stale_count = len(events) - len(fresh)
+    if stale_count:
+        lines.append(f'stale: {stale_count} historical events excluded: {next(iter(stale.values()))}')
+    status = 'grey' if stale_count and checked['verdict'] != 'red' else checked['verdict']
+    return _result(status, lines, check=checked, node_counts=dict(node_counts), edge_counts=dict(edge_counts), stale=stale_count)

@@ -1,4 +1,5 @@
 """Finite partitions, uncapped products and exact linear region representatives."""
+import ast
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 from enum import Enum
@@ -226,3 +227,30 @@ def test_open_strings_do_not_gain_completeness_from_a_small_grid():
     space = C.build_space({'quote': str}, {'quote': ['alpha', 'beta']}, reasons=['unmapped len(quote) boundary'])
     assert not space.complete
     assert 'unmapped len(quote) boundary' in space.reasons
+
+
+
+def test_unexpected_constant_reader_error_reaches_the_caller(monkeypatch):
+    node = ast.parse('1 + 2', mode='eval').body
+    original = AssertionError('constant compiler infrastructure failed')
+
+    def fail(*args):
+        raise original
+
+    monkeypatch.setattr(C, 'compile', fail, raising=False)
+    with pytest.raises(AssertionError) as error:
+        C.const_value(node, {}, set())
+    assert error.value is original
+
+
+def test_nonconstant_or_unreadable_bound_still_refuses_instead_of_inventing_a_value():
+    assert C.const_value(ast.parse('missing', mode='eval').body, {}, set()) is None
+    assert C.const_value(ast.parse('1 / 0', mode='eval').body, {}, set()) is None
+    assert C.const_value(ast.parse('int("2")', mode='eval').body, {}, set()) == ('ok', 2)
+
+
+def test_large_exact_decimal_keeps_its_quantum_without_a_precision_error():
+    value = 10 ** 100 + 1
+    representative = L.from_num(Fraction(value), C.kind_of(D), Fraction(1, 100))
+    assert representative == D(str(value))
+    assert representative.as_tuple().exponent == -2

@@ -21,6 +21,29 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / '.agents/skills/flowguard'
 
 
+def test_skill_check_keeps_the_read_error_separate_from_a_content_difference(tmp_path, monkeypatch, capsys):
+    from scripts import install_skill
+
+    source = tmp_path / 'source'
+    destination = tmp_path / 'skills' / 'flowguard'
+    source.mkdir()
+    destination.mkdir(parents=True)
+    for folder in (source, destination):
+        (folder / 'SKILL.md').write_text('same bytes', encoding='utf-8')
+    original = Path.read_bytes
+
+    def read(path):
+        if path == destination / 'SKILL.md':
+            raise PermissionError('skill read denied')
+        return original(path)
+
+    monkeypatch.setattr(install_skill, 'SOURCE', source)
+    monkeypatch.setattr(Path, 'read_bytes', read)
+    monkeypatch.setattr(sys, 'argv', ['install_skill.py', '--target', str(destination.parent), '--check'])
+    assert install_skill.main() == 1
+    assert capsys.readouterr().out == 'cannot compare: SKILL.md: skill read denied\n'
+
+
 class InstallerTests(unittest.TestCase):
     def test_installer_expands_literal_environment_variable_and_rejects_unset(self) -> None:
             with tempfile.TemporaryDirectory() as directory:

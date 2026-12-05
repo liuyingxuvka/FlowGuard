@@ -82,10 +82,17 @@ def from_num(x: Fraction, kind, step: Fraction | None = None):
 def _decimal(x: Fraction, step) -> Decimal:
     with localcontext() as ctx:
         ctx.prec = 40
-        d = Decimal(x.numerator) / Decimal(x.denominator)
+        numerator, denominator = Decimal(x.numerator), Decimal(x.denominator)
+        d = numerator / denominator
         if step:
-            exp = Decimal(step.numerator) / Decimal(step.denominator)
-            q = d.quantize(exp.normalize() if exp.normalize().as_tuple().exponent < 0 else Decimal(1))
+            exp = (Decimal(step.numerator) / Decimal(step.denominator)).normalize()
+            quantum = exp if exp.as_tuple().exponent < 0 else Decimal(1)
+            digits = d.adjusted() - quantum.as_tuple().exponent + 1
+            if digits > ctx.prec:
+                # Quantization needs room for the entire coefficient, including its fractional places.
+                ctx.prec = digits
+                d = numerator / denominator
+            q = d.quantize(quantum)
             if Fraction(q) == x:
                 return q
         return d.normalize() if d == d.to_integral_value() else d

@@ -247,8 +247,8 @@ def const_value(node, env: dict, local: set):
             return None
     try:
         return ("ok", eval(compile(ast.Expression(node), "<flowguard constant>", "eval"), env))
-    except Exception:   # a name that is not a constant here: no bound to read  # fg2: handler-listed
-        return None
+    except (NameError, AttributeError, LookupError, TypeError, ValueError, ArithmeticError, SyntaxError):
+        return None  # The expression has no readable constant for this domain.
 
 
 def pairs_of(test) -> list:

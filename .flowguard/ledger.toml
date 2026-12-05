@@ -10,6 +10,7 @@
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A keyboard interrupt terminates the current command with a clear stderr message and shell status 130. It never turns an interrupted check into a success."
 
 ["flowguard/adapters/vitest/runtime.mjs:wrap.called:any"]
 count = 1
@@ -146,51 +147,58 @@ reviewed = "A malformed intent file records its filename, syntax line, and origi
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unresolved site provides no evidence of code instrumentation. Continue looking at the other targets. The later source and recorded-test checks still require the actual callable."
 
 ["flowguard/intent/calibration.py:_observation:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unsupported return type leaves the actual value unverified with a grey type diagnostic. A supported return type with a mismatching actual value is still red."
 
 ["flowguard/intent/calibration.py:_observe_current:(OSError, ValueError, SyntaxError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Recheck current source before showing a stored preparation refusal. If source changed or cannot be read, use the original source error and retain an unverified outcome."
 
 ["flowguard/intent/calibration.py:_passed_arguments:TypeError"]
 count = 1
 reason = "When the scenario test's call expression does not bind to the anchor function's parameters, the sealed point says it is not compared with the binding error's own text; the contract stays unverified and nothing is evaluated from a guessed argument."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/calibration.py:_scenario:Exception"]
+["flowguard/intent/calibration.py:_scenario:(OSError, ValueError, TypeError, SyntaxError, AttributeError, sites.NotMutable)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "Expected source, signature and recorded-site failures leave the scenario unverified with the underlying reason preserved. The failure is never treated as the business result. Unexpected verification failures reach the caller."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/calibration.py:_sensor:(OSError, ValueError, TypeError, SyntaxError, AttributeError, sites.NotMutable)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Named source, signature or observation failures leave the calibration grey with their original error text. Missing or invalid native test evidence never produces an observed result."
 
 ["flowguard/intent/calibration.py:_value_in_context:TypeError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A member that cannot be checked in its source enum value map is refused explicitly. This preserves the actual native enum type and prevents a lookalike value from being accepted."
 
 ["flowguard/intent/calibration.py:_values:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An opaque annotation at the preliminary check is left for verification against its real recorded parameter. An undeclared field, explicit context replacement or a known type mismatch is rejected immediately."
 
-["flowguard/intent/cells.py:const_value:Exception"]
+["flowguard/intent/cells.py:const_value:(NameError, AttributeError, LookupError, TypeError, ValueError, ArithmeticError, SyntaxError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "An unresolved name, unavailable lookup or unsupported numeric operation provides no constant for witness generation. Keep that domain bound unknown and let unexpected compiler or runtime failures reach the caller."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/cells.py:points:(ValueError, OverflowError)"]
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A finite date or datetime boundary may have no representable neighbour or far point on one side. Keep the actual boundary and all representable points without inventing an out-of-range value."
 
 ["flowguard/intent/cli.py:_early_plugin:tomllib.TOMLDecodeError"]
 count = 1
@@ -220,6 +228,7 @@ reviewed = "At the command boundary a failed operation prints the original error
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A stale or unidentified historical event is excluded from current evidence. The view describes how many were excluded and gives the original source identity diagnostic for a representative event."
 
 ["flowguard/intent/deps.py:_environment:OSError"]
 count = 1
@@ -503,15 +512,16 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 reviewed = "A lower result outside its declared input domain is a red mismatch instead of a missing observation. The report keeps the actual case and the field or parameter mismatch reason."
 
-["flowguard/intent/history.py:_probe:Exception"]
+["flowguard/intent/history.py:_probe:(MapError, OSError, ValueError, SyntaxError, TypeError, ImportError, AttributeError, NotMutable)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "A Git, source, import or callable validation failure makes the previous observation unknown with its original type and text. It cannot prove the current literal regression. Unexpected proof failures reach the caller."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/history.py:proven:MapError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "If Git cannot verify the historical baseline, report its original error as an unknown proof. Never use a cached proof or another commit to fill the missing baseline."
 
 ["flowguard/intent/imports.py:_Source.get_code:OSError"]
 count = 1
@@ -545,6 +555,7 @@ reviewed = "A malformed ledger gives one red with the original TOML error and no
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A candidate outside its numeric or calendar type's representable range contributes no point. The checks keep valid typed representatives and do not invent a value outside the domain."
 
 ["flowguard/intent/loader.py:_bind_scenarios:ValueError"]
 count = 1
@@ -1008,6 +1019,7 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unreadable skill file prevents confirmation of the installed copy. Report its path and original read error separately from a byte mismatch so the check fails for the actual reason."
 
 ["tests/intent_engine/_calibration_helper.py:decision:finally exits"]
 count = 1

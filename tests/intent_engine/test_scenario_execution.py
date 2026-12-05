@@ -255,6 +255,21 @@ def test_scenario_runtime_failure_is_not_a_business_refusal(tmp_path, monkeypatc
     assert actual.reasons == ('scenario verification failed: ValueError: real projection infrastructure failure',), actual.reasons
 
 
+def test_unexpected_scenario_backend_error_reaches_the_caller(tmp_path, monkeypatch):
+    flow = importlib.import_module('flowguard.intent.flow')
+    binding = scenario(tmp_path)
+    bind_scenario(tmp_path, binding)
+    original = AssertionError('scenario projection infrastructure failed')
+
+    def fail(*args, **kwargs):
+        raise original
+
+    monkeypatch.setattr(flow, 'relation_observations', fail)
+    with pytest.raises(AssertionError) as error:
+        calibration._observe_scenario_current(tmp_path, binding, {'x': 2})
+    assert error.value is original
+
+
 def test_scenario_checks_requested_logical_inputs_for_joint_witnesses(tmp_path):
     binding = scenario(tmp_path)
     bind_scenario(tmp_path, binding)

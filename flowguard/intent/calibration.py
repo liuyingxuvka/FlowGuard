@@ -415,7 +415,7 @@ def _scenario(root, binding, values):
         from .tracer import recorded_entry
         recorded_entry(sites.unwrap(sites.resolve_loaded(site)).__code__)
         return dict(status='ok', outcome=observed['actual'], inputs=observed['inputs'], sources=observed['sources'])
-    except Exception as error:
+    except (OSError, ValueError, TypeError, SyntaxError, AttributeError, sites.NotMutable) as error:
         return _unavailable(str(error) if isinstance(error, _Unavailable)
                             else 'scenario verification failed: ' + type(error).__name__ + ': ' + str(error))
 

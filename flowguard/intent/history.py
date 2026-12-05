@@ -254,6 +254,7 @@ def _probe(root, rule, row, *, runtime=None):
     from .loader import load
     from .engine import Engine,WitnessUnavailable
     from .calibration import _prepare,_prepare_scenario
+    from .sites import NotMutable
     from .cells import same,Raised
     from contextlib import nullcontext
     model=load(root=root)
@@ -281,7 +282,8 @@ def _probe(root, rule, row, *, runtime=None):
                     if isinstance(got,Raised) and (isinstance(got.error,WitnessUnavailable) or not same(row.expect,got) and isinstance(got.error,(ImportError,OSError))):
                         answer.update(status='unknown',reason='source observation unavailable: '+str(got.error))
                     else:answer.update(status='regression' if same(row.expect,got) else 'proven',actual=repr(got))
-            except Exception as error:answer.update(status='unknown',reason=type(error).__name__+': '+str(error))
+            except (MapError, OSError, ValueError, SyntaxError, TypeError, ImportError, AttributeError, NotMutable) as error:
+                answer.update(status='unknown', reason=f'{type(error).__name__}: {error}')
         answers.append(answer)
     statuses={answer['status'] for answer in answers}
     return dict(status='unknown' if 'unknown' in statuses else 'proven' if 'proven' in statuses

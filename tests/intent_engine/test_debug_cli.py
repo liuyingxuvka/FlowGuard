@@ -60,6 +60,8 @@ def test_show_anchor_never_executes_intent_and_marks_changed_history(tmp_path, c
     assert cli.main(['--root', str(tmp_path), 'show', 'PUBLISH']) == 0
     text = capsys.readouterr().out
     assert 'historical observations' in text and 'stale:' in text
+    stale, = [line for line in text.splitlines() if line.startswith('stale:')]
+    assert 'PUBLISH: reading source identity changed' in stale
 
 
 def test_show_model_never_hides_a_model_load_error(tmp_path, capsys):
