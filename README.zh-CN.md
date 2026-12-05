@@ -26,17 +26,17 @@ def safe_parse_days(raw: str) -> int:
         return 0
 ```
 
-项目单测只断言了 `assert late_fee(5) > 0`，从未调过 `preview_fee`。原生 `pytest` 直接绿灯通过；同一条命令带上 FlowGuard 6.1，0.6 秒内当场揪出两个暗坑并点名零测试改动函数：
+项目单测只断言了 `assert late_fee(5) > 0`，从未调过 `preview_fee`。原生 `pytest` 直接绿灯通过；同一条命令带上 FlowGuard 6.2，0.6 秒内当场揪出两个暗坑并点名零测试改动函数：
 
 ```console
 # 不带 FlowGuard -> exit 0
 $ python -m pytest -q -p no:flowguard.intent.plugin test_fees.py
 1 passed in 0.01s
 
-# 带上 FlowGuard 6.1 -> exit 1
+# 带上 FlowGuard 6.2 -> exit 1
 $ python -m pytest -q test_fees.py
 1 passed in 0.62s
-FlowGuard 6.1 (since ff5e954): 2 red, 2 not compared; 0.6 s
+FlowGuard 6.2 (since ff5e954): 2 red, 2 not compared; 0.6 s
 red: ledger: Form cannot be registered: fees.py:14 except Exception (fees.py:safe_parse_days:Exception): catching Ex...es unrelated programming errors together -> python -m flowguard ledger check prints what to change
 red: same LATE_FEE: on days=5: the reference fees.py:late_fee returns 4, fees.py:preview_fee returns 6 -> make fees.py:preview_fee agree with the reference
 not compared: preview_fee (fees.py:7), safe_parse_days (fees.py:11) (changed, ran in 0 tests) -> run their tests or check these edits
@@ -54,7 +54,7 @@ python examples/fee-drift-demo/run_demo.py
 在本次运行没有发现问题、项目也没有历史存量隐患时，FlowGuard 只打印一行。
 
 ```text
-FlowGuard 6.1 (since 99f025e): 0 red; 0.2 s
+FlowGuard 6.2 (since 99f025e): 0 red; 0.2 s
 ```
 
 ## 为什么是 FlowGuard（它和现有工具有何不同）
@@ -80,7 +80,7 @@ FlowGuard 6.1 (since 99f025e): 0 red; 0.2 s
 从本仓库安装（PyPI 同名包与本工具无关；需要 Python 3.11+；含 TS/JS、Prisma、SQL 请加 `[languages]`）：
 
 ```bash
-python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.1.0"
+python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
 cd your-project
 python -m flowguard init
 python -m flowguard new-task
@@ -145,7 +145,7 @@ def preview_amount(value: float) -> int:
 
 - `red`：你的改动破坏了已记录决定（只有 `red` 会让运行失败）——修代码。
 - `before` / `known`：任务前就存在的问题，行尾说明已知事实和谁来拍板。
-- `before: standing backlog`（6.2 开发版）：汇总仍存在的历史结构隐患和未审查的生产异常兜底，不阻断当前任务。接入时和任务简报会亮出代表性位置。无关旧代码由主人安排专项清理。
+- `before: standing backlog`：汇总仍存在的历史结构隐患和未审查的生产异常兜底，不阻断当前任务。接入时和任务简报会亮出代表性位置。无关旧代码由主人安排专项清理。
 - `changed` / `impact`：返回值变化或相关写入者/文档提醒，顺眼确认即可。
 - `not compared`：直接点名真正的验证盲区（未验证约定、未核查账本文件、以及 `ran in 0 tests` 改动函数）交由 AI 自行核对，已由项目单测跑过的非纯函数另行归入背景（`ran in project tests`）。
 

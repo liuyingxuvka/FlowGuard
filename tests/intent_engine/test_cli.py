@@ -535,11 +535,13 @@ def test_init_does_not_confuse_multiline_toml_text_with_the_pytest_configuration
     quoted = 'sample = """\n[tool.pytest.ini_options]\naddopts = "-q"\n"""\n'
     prefix = path.read_text() + '\n[tool.sample]\n' + quoted + '\n[tool.pytest.ini_options]\n' + quoted
     path.write_text(prefix + setting + 'testpaths = ["tests"]\n')
+    original = path.read_bytes()
+    newline = b'\r\n' if b'\r\n' in original else b'\n'
+    quoted_bytes = quoted.encode('utf-8').replace(b'\n', newline)
     assert cli.init(cfg) == 0
     first = path.read_bytes()
-    written = first.decode()
-    assert written.count(quoted) == 2
-    ini = tomllib.loads(written)['tool']['pytest']['ini_options']
+    assert first.count(quoted_bytes) == original.count(quoted_bytes) == 2
+    ini = tomllib.loads(first.decode())['tool']['pytest']['ini_options']
     assert ini['addopts'] == expected
     assert ini['testpaths'] == ['tests']
     assert cli.init(cfg) == 0
