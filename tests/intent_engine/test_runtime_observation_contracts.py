@@ -271,6 +271,31 @@ def test_nested_recorders_keep_the_outer_owner_live_and_do_not_mix_cases(tmp_pat
     assert all(event.case == 'inner' for event in inner.events)
 
 
+def test_observation_leaves_a_monitoring_id_that_another_owner_claimed(monkeypatch):
+    from types import SimpleNamespace
+
+    from flowguard.intent import runtime
+
+    def claimed_elsewhere(tool, name):
+        raise ValueError(f'monitoring ID {tool} was claimed by another tool')
+
+    cleanup = []
+    monitoring = SimpleNamespace(
+        get_tool=lambda tool: None, use_tool_id=claimed_elsewhere,
+        set_events=lambda tool, events: cleanup.append(('events', tool, events)),
+        register_callback=lambda tool, event, callback: None, free_tool_id=cleanup.append,
+        events=SimpleNamespace(PY_START=1, PY_RESUME=2, PY_THROW=4, PY_RETURN=8, PY_YIELD=16, PY_UNWIND=32),
+    )
+    monkeypatch.setattr(runtime, 'sys', SimpleNamespace(gettrace=lambda: None, monitoring=monitoring))
+    hub = runtime._ObserverHub()
+    record = runtime._Record(None, (), None, None, False, (), True, events=[])
+    hub.add(record)
+
+    assert cleanup == []
+    assert hub.records == [] and hub.tool is None and not record.active
+    assert record.issues == ['event observation unavailable: ValueError: monitoring ID 4 was claimed by another tool']
+
+
 def test_recording_a_call_creates_only_its_one_ordinary_anchor_event_pair(tmp_path):
     source = '# flowguard: same VALUE\ndef value(x: int) -> bool: return x <= 3\n'
     index, module = program(tmp_path, source)

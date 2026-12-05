@@ -704,6 +704,7 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A failed observer installation records the exception type and text, rolls back the incomplete record, and leaves ordinary tests running. The monitor-ID race regression verifies that cleanup never frees an ID this observer failed to claim."
 
 ["flowguard/intent/runtime.py:_Record.emit:Exception"]
 count = 1

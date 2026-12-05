@@ -1313,10 +1313,11 @@ class _ObserverHub:
             if hasattr(sys, 'monitoring'):
                 mon = sys.monitoring
                 if self.tool is None:
-                    self.tool = next((n for n in (4, 3) if mon.get_tool(n) is None), None)
-                    if self.tool is None:
+                    tool = next((n for n in (4, 3) if mon.get_tool(n) is None), None)
+                    if tool is None:
                         raise RuntimeError('sys.monitoring IDs 3 and 4 are busy')
-                    mon.use_tool_id(self.tool, 'flowguard-runtime')
+                    mon.use_tool_id(tool, 'flowguard-runtime')
+                    self.tool = tool
                     for event, callback in ((mon.events.PY_START, self._start), (mon.events.PY_RESUME, self._start),
                                             (mon.events.PY_THROW, self._throw), (mon.events.PY_RETURN, self._return),
                                             (mon.events.PY_YIELD, self._return), (mon.events.PY_UNWIND, self._unwind)):
