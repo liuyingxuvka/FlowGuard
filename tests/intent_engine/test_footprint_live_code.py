@@ -50,7 +50,11 @@ def intercepted_sequence(nested=False, fail=False):
         alive_during = sum(ref() is not None for ref in refs)
     gc.collect()
     assert public(footprint) == before
-    assert len(outcomes) == 8 and all(v == outcomes[0] for v in outcomes)
+    assert len(outcomes) == 8
+    if fail:
+        assert outcomes == ['raise: native callback failure'] * 8
+    else:
+        assert all(value is True for value in outcomes)
     return {'public': before, 'outcomes': outcomes, 'alive_during': alive_during,
             'alive_after': sum(ref() is not None for ref in refs)}
 

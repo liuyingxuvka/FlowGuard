@@ -6,6 +6,8 @@
 
 - `init`, `ledger init`, and `new-task` show representative existing risks. The report distinguishes an existing source preview from an exception handler already recorded in the ledger.
 - Full checks summarize long legacy fallback groups in the terminal. `show --last` keeps the listed positions for deliberate review.
+- FlowGuard reviewed its own 149 unreviewed production fallback entries and resolved its historical declaration collision. The ledger records the evidence for intentional fallback paths that remain.
+- Internal failures keep their original diagnostics during rule evaluation, source mapping, copy discovery, initial setup and ledger validation. A restored legacy fallback above its task-baseline count fails again. Import and tracing checks preserve the behavior of ordinary project code.
 
 ## v6.1.0 - 2026-12-04 - Name verification gaps and simplify setup
 

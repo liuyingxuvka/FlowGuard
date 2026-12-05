@@ -20,28 +20,43 @@ CASE_IDS = ['unicode', 'crlf', 'existing', 'zero', 'bom', 'combining', 'empty']
 @pytest.mark.parametrize('exists,payload', CASES, ids=CASE_IDS)
 def test_record_anchor_case(exists: bool, payload: str):
     with archive_folder(exists, request_api=False) as (root, path):
+        raw = payload.encode('utf-8')
         assert path.exists() is exists
         try:
-            records.write_once(root, 'original.md', payload.encode('utf-8'))
-        except MapError:
+            records.write_once(root, 'original.md', raw)
+        except MapError as error:
+            assert exists and 'immutable file already exists' in str(error), error
+            assert path.read_bytes() == b'first record'
             return
+        assert not exists, 'an existing original file must be refused'
         actual = records.read_original_bytes(root, 'original.md')
-        assert type(actual) is bytes
+        assert type(actual) is bytes and actual == raw
 
 
 # flowguard: event REQUEST_CASE(exists: bool, payload: str) calibrated_by=tests/test_request_byte_anchors.py::test_request_anchor_case[unicode]
 @pytest.mark.parametrize('exists,payload', CASES, ids=CASE_IDS)
 def test_request_anchor_case(exists: bool, payload: str):
     with archive_folder(exists, request_api=True) as (root, path):
+        raw = payload.encode('utf-8')
         assert path.exists() is exists
         try:
-            requests.store_request(root, payload.encode('utf-8'), identifier='Rfixture')
-        except MapError:
+            requests.store_request(root, raw, identifier='Rfixture')
+        except MapError as error:
+            if not raw:
+                assert str(error).startswith('request_empty:'), error
+            else:
+                assert exists and str(error).startswith('request_exists: Rfixture '), error
+            if exists:
+                assert path.read_bytes() == b'first record'
+            else:
+                assert not path.exists()
+            assert not path.with_suffix('.json').exists()
             return
+        assert raw and not exists, 'an empty request or an existing original must be refused'
         metadata = requests._metadata(path.with_suffix('.json'), 'Rfixture')
         assert type(metadata) is dict
         actual = requests.read_request_bytes(root, 'Rfixture')
-        assert type(actual) is bytes
+        assert type(actual) is bytes and actual == raw
 
 
 @pytest.mark.parametrize('raw', [b'0', b'', b'line one\r\nline two\n', '\ufeff原话'.encode(), 'e\u0301'.encode()])

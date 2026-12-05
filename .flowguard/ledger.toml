@@ -1041,6 +1041,7 @@ reviewed = "An unreadable skill file prevents confirmation of the installed copy
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "This deliberate fixture overrides a pending return in finally. The interception test asserts the actual final value under rebound arguments, preserves the real alias, and restores the original code and value."
 
 ["tests/intent_engine/_source_fixture.py:ordinary_run:sites.NotMutable"]
 count = 1
@@ -1051,36 +1052,43 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Keep each native fixture assertion or file-read failure as independent rejection evidence while checking the actual captured runtime verdict. Original and moved readers require no exceptions. Every intentional corruption requires both a red model and native rejection."
 
 ["tests/intent_engine/test_footprint_live_code.py:intercepted_sequence.once:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The deliberate callback failure must retain its exact message, restore the original interceptor code, and appear once per call. The normal control must return True each time. A wrapper that swallows the refusal now fails this test."
 
 ["tests/intent_engine/test_nested_sentinel_verification.py:test_a_different_thread_cannot_borrow_the_active_parent_session.worker:pytest.UsageError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The worker transfers the specific refusal text back to the main test. A successful nested configuration, an unrelated error, a hung thread, or a moved active-session identity cannot satisfy the main assertions."
 
 ["tests/structure/_legacy_features.py:focus_of:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The frozen regression baseline accepts mixed textual and numeric tokens. A symbolic equality retains its matching source words and contributes no numeric boundary. The mixed control keeps the selected textual token and true numeric boundary without accepting an unrelated token."
 
 ["tests/structure/_similarity_reference.py:covered:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "This frozen regression baseline cannot give a symbolic token a numeric covering edge. The mixed SQLite-site control retains the actual numeric covering edge and omits the symbolic boundary. Product similarity continues to use its current implementation."
 
 ["tests/test_request_byte_anchors.py:test_record_anchor_case:MapError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The test accepts only the expected duplicate-file refusal, checks that the original bytes survived, and requires exact bytes on first writes including an empty original file. A MapError for a new file or the wrong refusal fails with its text."
 
 ["tests/test_request_byte_anchors.py:test_request_anchor_case:MapError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The test checks the explicit empty-input or duplicate-request refusal and verifies the body and sidecar state. A nonempty first request must store exact bytes. The unexpected-failure controls fail on the original MapError text instead of passing early."
 
 ["flowguard/intent/flow_paths.py:_Projection.file_source:(OSError, SyntaxError)"]
 count = 1
