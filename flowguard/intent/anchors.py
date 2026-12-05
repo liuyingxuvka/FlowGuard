@@ -451,6 +451,13 @@ def _type_node(text):
     return node
 
 
+def _annotated_arguments(node):
+    if (isinstance(node, ast.Subscript) and ast.unparse(node.value).split('.')[-1] == 'Annotated'
+            and isinstance(node.slice, ast.Tuple) and len(node.slice.elts) >= 2):
+        return node.slice.elts
+    return ()
+
+
 def _kind(text):
     """Types are syntax, never eval of a project's annotations."""
     node = _type_node(text)
@@ -461,7 +468,10 @@ def _kind(text):
     if isinstance(node, ast.Subscript):
         name = ast.unparse(node.value).removeprefix('typing.')
         if name == 'Annotated':
-            return _kind(ast.unparse(node.slice.elts[0]))
+            arguments = _annotated_arguments(node)
+            if not arguments:
+                raise ValueError('Annotated requires a type and metadata')
+            return _kind(ast.unparse(arguments[0]))
         if name == 'Optional':
             result = _kind(ast.unparse(node.slice))
             result.optional = True
@@ -551,8 +561,8 @@ def _base_type(text):
         node = _type_node(text)
     except SyntaxError:
         return text
-    if isinstance(node, ast.Subscript) and ast.unparse(node.value).split('.')[-1] == 'Annotated':
-        return ast.unparse(node.slice.elts[0])
+    if arguments := _annotated_arguments(node):
+        return ast.unparse(arguments[0])
     return ast.unparse(node).removeprefix('typing.')
 
 
@@ -565,14 +575,11 @@ def _type_id(text):
 
 
 def _unit(text):
-    try:
-        node = _type_node(text)
-        if isinstance(node, ast.Subscript) and ast.unparse(node.value).split('.')[-1] == 'Annotated':
-            values = node.slice.elts
-            if len(values) == 2 and isinstance(values[1], ast.Constant) and isinstance(values[1].value, str):
-                return values[1].value
-    except (SyntaxError, AttributeError):
+    if text == '?':
         return ''
+    arguments = _annotated_arguments(_type_node(text))
+    if len(arguments) == 2 and isinstance(arguments[1], ast.Constant) and isinstance(arguments[1].value, str):
+        return arguments[1].value
     return ''
 
 
@@ -864,15 +871,10 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
             cls, _, field_name = name.rpartition('.')
             target = definitions.get(cls)
             values = []
-            try:
-                parts = _parts(raw, '|')
-            except tokenize.TokenError as error:
-                parts = []
-                local.append(issue('red', 'syntax', str(error), line, name))
-            for part in parts:
-                try:
-                    value = ast.literal_eval(part)
-                except (ValueError, SyntaxError):
+            # _split_fields already tokenized this line and reported any unbalanced syntax.
+            for part in _parts(raw, '|'):
+                value = literal_value(part, _NO_LITERAL)
+                if value is _NO_LITERAL:
                     value = part if part.isidentifier() else None
                 if value is None and part != 'None':
                     local.append(issue('red', 'states-values', f'unsupported state literal: {part}', line, name))
@@ -948,7 +950,12 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
                 args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
                 if cls and args and args[0].arg in ('self', 'cls'):
                     receiver = args.pop(0).arg
-                actual = {a.arg: annotation(a.annotation) for a in args}
+                try:
+                    actual = {a.arg: annotation(a.annotation) for a in args}
+                    return_type = annotation(node.returns) if node.returns is not None else _return_type(node, actual)
+                except SyntaxError as error:
+                    problems.append(issue('red', 'syntax', f'cannot read source annotation: {error.msg}', line, name))
+                    continue
                 if raw is not None and (len(names) != len(actual) or set(names) != set(actual)):
                     pos = node.args.posonlyargs + node.args.args
                     defaults = (pos[len(pos) - len(node.args.defaults):] +
@@ -959,7 +966,6 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
                     local.append(issue('red', 'signature', f'anchor parameters {_inline(names)} != source {_inline(list(actual))}{hint}', line, name))
                 if node.args.vararg or node.args.kwarg:
                     local.append(issue('grey', 'variadic', 'variadic parameters require a calibrated test', line, name))
-                return_type = annotation(node.returns) if node.returns is not None else _return_type(node, actual)
             meanings = {canonical.get(key, key): value for key, value in declared} if raw is not None else {key: None for key in actual}
             params = []
             if aliases and calibrated_by:
@@ -969,14 +975,15 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
                 role = 'context' if parameter in context or len(sides) < 2 and _parameter_role(source_type, enum_names) == 'context' else 'input'
                 if source_type == '?' and raw is not None and role == 'input':
                     local.append(issue('grey', 'type-missing', f'parameter {parameter} has no source type', line, name))
+                unit = _unit(source_type) if kind == 'sensor' else ''
                 if kind == 'sensor':
                     if meaning == '?':
                         local.append(issue('grey', 'unit-missing', f'parameter {parameter} needs its unit confirmed', line, name))
-                    if meaning is not None and _unit(source_type) and _unit(source_type) != meaning:
-                        local.append(issue('red', 'unit', f'parameter {parameter} unit {_inline(meaning)} != source {_inline(_unit(source_type))}', line, name))
+                    if meaning is not None and unit and unit != meaning:
+                        local.append(issue('red', 'unit', f'parameter {parameter} unit {_inline(meaning)} != source {_inline(unit)}', line, name))
                 elif meaning is not None and meaning != '?' and _type_id(meaning) != _type_id(source_type) and source_type != '?':
                     local.append(issue('red', 'type', f'parameter {parameter} type {_inline(meaning)} != source {_inline(source_type)}', line, name))
-                params.append(Parameter(aliases.get(parameter, parameter), (meaning if meaning is not None else _unit(source_type)) if kind == 'sensor' else '',
+                params.append(Parameter(aliases.get(parameter, parameter), (meaning if meaning is not None else unit) if kind == 'sensor' else '',
                                         source_type, role, len(sides) < 2, parameter if parameter in aliases else ''))
             taken = set(actual) | {p.name for p in params} | ({receiver} if receiver else set())
             for field_name, _ in fields:
@@ -1528,9 +1535,8 @@ def _literal_globals(tree):
             for target in targets:
                 if isinstance(target, ast.Name):
                     result.pop(target.id, None)
-            try:
-                value = ast.literal_eval(statement.value)
-            except (ValueError, SyntaxError):
+            value = literal_value(statement.value, _NO_LITERAL)
+            if value is _NO_LITERAL:
                 call = statement.value
                 if _immutable_form(call):
                     value, why = _fold(call, lambda name: (previous[name], '') if name in previous else (None, 'unfolded name ' + name))
@@ -1717,7 +1723,7 @@ def _observe_verified(root, anchor, values):
         fn = importlib.import_module(anchor.module)
         for name in anchor.qual.split('.'):
             fn = getattr(fn, name)
-    except Exception as error:
+    except (ValueError, SyntaxError, OSError, ImportError, AttributeError, TypeError) as error:
         return Observation('red', reasons=(f'loading source anchor: {type(error).__name__}: {error}',), anchor=anchor.target)
     code = getattr(fn, '__code__', None)
     if code is None or Path(code.co_filename).resolve() != path or fn.__qualname__.replace('.<locals>', '') != anchor.qual:
@@ -1939,9 +1945,7 @@ def _import_reasons(cfg, anchor, tree, function):
         if node.decorator_list:
             unknown(f'function decorators are not proved pure: {node.name}')
         for value in [*node.args.defaults, *[x for x in node.args.kw_defaults if x is not None]]:
-            try:
-                ast.literal_eval(value)
-            except (ValueError, SyntaxError):
+            if literal_value(value, _NO_LITERAL) is _NO_LITERAL:
                 unknown(f'function default initialization is not a literal: {node.name}')
         if not postponed and not all(annotation_safe(x, type_names)
                                      for x in [node.returns, *[a.annotation for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)]]):
@@ -1992,8 +1996,8 @@ def _import_reasons(cfg, anchor, tree, function):
                         package = module if module and _find(module) and _find(module).submodule_search_locations is not None else module.rpartition('.')[0]
                         try:
                             name = importlib.util.resolve_name('.' * statement.level + name, package)
-                        except ImportError:
-                            unknown('relative module initialization is unresolved')
+                        except ImportError as error:
+                            unknown(f'relative module initialization is unresolved: {error}')
                             continue
                     names = {a.name for a in statement.names}
                     if '*' in names:
@@ -2009,11 +2013,8 @@ def _import_reasons(cfg, anchor, tree, function):
                                 f'at {path}:{statement.lineno}', depth)
                     else:
                         unknown('module initialization writes an attribute or item')
-                if statement.value is not None:
-                    try:
-                        ast.literal_eval(statement.value)
-                    except (ValueError, SyntaxError):
-                        unknown('module initialization computes a nonliteral value')
+                if statement.value is not None and literal_value(statement.value, _NO_LITERAL) is _NO_LITERAL:
+                    unknown('module initialization computes a nonliteral value')
                 if isinstance(statement, ast.AnnAssign) and not postponed and not annotation_safe(statement.annotation, type_names):
                     unknown('module field annotation initialization is not proved pure')
             elif isinstance(statement, ast.If) and ast.dump(statement.test) == ast.dump(ast.parse('__name__ == "__main__"', mode='eval').body):

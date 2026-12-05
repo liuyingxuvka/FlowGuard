@@ -114,7 +114,7 @@ def unrelated(x: int) -> bool: return x > 0
     assert all(a.status == 'red' for a in index.entries)
 
 
-@pytest.mark.parametrize('states', ['a | a', '[1] | b', 'a | ('])
+@pytest.mark.parametrize('states', ['a | a', '[1] | b', 'a | (', '{[]: 1}'])
 def test_malformed_states_are_findings_not_reader_crashes(tmp_path, states):
     _, index = source(tmp_path, '# flowguard: states Order.status = ' + states + '\nclass Order:\n    status: str\n')
     assert index.status == 'red'
@@ -446,3 +446,58 @@ def test_import_verification_failure_is_not_a_function_refusal(tmp_path, monkeyp
         result = A.observe(root, anchor, {'age': 18, 'active': True})
     assert result.status == 'red' and 'imported before source verification' in result.reasons[0]
     assert not isinstance(result.value, Raised)
+
+
+@pytest.mark.parametrize('old', ['age: int', '-> bool:'])
+def test_invalid_forward_annotation_reports_its_anchor_instead_of_crashing(tmp_path, old):
+    replacement = 'age: "list["' if old == 'age: int' else '-> "list[":'
+    _, index = source(tmp_path, GOOD.replace(old, replacement))
+    assert index.status == 'red'
+    assert any(issue.code == 'syntax' and 'source annotation' in issue.message and 'never closed' in issue.message
+               and issue.name == 'eligibility' for issue in index.issues), index.issues
+
+
+def test_annotated_without_metadata_is_a_type_mismatch_instead_of_crashing(tmp_path):
+    _, index = source(tmp_path, GOOD.replace('allowed: bool', 'allowed: Annotated[bool]'))
+    assert index.status == 'red'
+    assert any(issue.code == 'return' and 'Annotated[bool]' in issue.message for issue in index.issues), index.issues
+
+
+@pytest.mark.parametrize('initializer, reason', [
+    ('VALUE = {[]: 1}\n', 'module initialization computes a nonliteral value'),
+    ('def other(x={[]: 1}): return False\n', 'function default initialization is not a literal: other'),
+    ('class Holder:\n    VALUE = {[]: 1}\n', 'module initialization computes a nonliteral value'),
+])
+def test_unhashable_literal_initializer_is_refused_before_import(tmp_path, initializer, reason):
+    root, index = source(tmp_path, initializer + GOOD)
+    anchor, = index.entries
+    with session(root):
+        result = A.observe(root, anchor, {'age': 18, 'active': True})
+    assert result.status == 'grey' and reason in result.reasons, result
+    assert anchor.module not in sys.modules
+
+
+def test_unexpected_anchor_loader_error_reaches_the_caller(tmp_path, monkeypatch):
+    from flowguard.intent import imports
+    root, index = source(tmp_path, GOOD)
+    anchor, = index.entries
+    original = AssertionError('verification infrastructure failed')
+
+    def fail(_):
+        raise original
+
+    monkeypatch.setattr(imports, 'prepare', fail)
+    with session(root), pytest.raises(AssertionError) as error:
+        A.observe(root, anchor, {'age': 18, 'active': True})
+    assert error.value is original
+
+
+def test_unresolved_relative_import_retains_the_original_cause(tmp_path):
+    root, index = source(tmp_path, 'from .missing import VALUE\n' + GOOD)
+    anchor, = index.entries
+    with session(root):
+        result = A.observe(root, anchor, {'age': 18, 'active': True})
+    assert result.status == 'grey'
+    unresolved = next(reason for reason in result.reasons if reason.startswith('relative module initialization is unresolved'))
+    assert 'package' in unresolved and '.missing' in unresolved, result.reasons
+    assert anchor.module not in sys.modules

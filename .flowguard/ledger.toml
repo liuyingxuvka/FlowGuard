@@ -20,116 +20,106 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Each branch is checked against the exact runtime shape. A different branch may match. When no branch matches and one is unsupported, the union raises an explicit error and records no result."
 
 ["flowguard/intent/anchors.py:_base_type:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
-
-["flowguard/intent/anchors.py:_import_reasons.definition_safe:(ValueError, SyntaxError)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-
-["flowguard/intent/anchors.py:_import_reasons.statements:(ValueError, SyntaxError)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reviewed = "An unparseable type spelling stays opaque, including the missing-type marker. It is returned only as spelling for identity checks and never becomes a supported domain or a verified observation."
 
 ["flowguard/intent/anchors.py:_import_reasons.statements:ImportError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
-
-["flowguard/intent/anchors.py:_literal_globals:(ValueError, SyntaxError)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reviewed = "An unresolved relative import refuses the initialization proof without importing the module. The explanation identifies the relative import and retains Python's original import error."
 
 ["flowguard/intent/anchors.py:_literal_globals:(ValueError, TypeError, SyntaxError, ArithmeticError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Only built-in inert Decimal, date, datetime and timedelta constructors are tried with literal arguments. A rejected constructor value leaves the name unavailable and never restores a prior binding."
 
 ["flowguard/intent/anchors.py:_observe_verified:(ValueError, SyntaxError, OSError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A missing, changed or invalid anchor source yields a red observation with the original error message. Its function is neither called nor treated as checked."
 
 ["flowguard/intent/anchors.py:_observe_verified:(ValueError, SyntaxError, OSError, ImportError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Import verification failed before application loading. Report a red source-verification observation with its exception type and text, without treating it as an outcome of the anchored function."
+
+["flowguard/intent/anchors.py:_observe_verified:(ValueError, SyntaxError, OSError, ImportError, AttributeError, TypeError)"]
+count = 1
+reason = "Named verification, module loading and callable-binding failures return a red observation with the original exception type and text. A loading failure cannot be mistaken for an anchored function result. Unexpected failures reach the caller."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/anchors.py:_observe_verified:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
-
-["flowguard/intent/anchors.py:_observe_verified:Exception"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reviewed = "When an input or result shape cannot be classified, report which source type is unknown and withhold verification. A supported type with a mismatching value still gives a red result."
 
 ["flowguard/intent/anchors.py:_observe_verified:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An explicitly projected field or item can be absent from an actual result. Report its original projection diagnostic as grey. No replacement value is compared or recorded as passing."
 
 ["flowguard/intent/anchors.py:_parameter_role:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A source annotation outside the simple-domain reader remains contextual instead of being assigned a guessed input kind. Primitive annotations and explicit inputs keep their own validation."
 
 ["flowguard/intent/anchors.py:_projection_path:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A malformed path cannot designate a result field. Return the parser's no-path signal so the surrounding anchor parser reports invalid syntax and attaches no projection."
 
 ["flowguard/intent/anchors.py:_read_decision:(SyntaxError, ValueError, TypeError, AttributeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A parameter without a supported domain gets a grey range diagnostic containing its name and error. The remaining readable parameters provide independent bounds and do not verify the omitted one."
 
 ["flowguard/intent/anchors.py:_type_id:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
-
-["flowguard/intent/anchors.py:_unit:(SyntaxError, AttributeError)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reviewed = "Types outside the finite-domain reader are compared by their normalized source spelling only. That preserves custom annotation identity and never grants a primitive domain or executes an annotation."
 
 ["flowguard/intent/anchors.py:collect_sources:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Report the parser's syntax error and line for the unreadable file and omit its bindings. Independently readable files are still indexed. The broken file never becomes a verified source."
 
 ["flowguard/intent/anchors.py:parameter_kind:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Only a verified enum value or an exact primitive on the unannotated inference route can resolve an unknown input kind. Explicit context is preserved and unresolved input reports the parameter error."
 
 ["flowguard/intent/anchors.py:runtime_starts:(OSError, SyntaxError, ValueError)"]
 count = 1
 reason = "If an anchor's source cannot be reopened or parsed for its code position, the capture keeps the original error and no position. It reports the anchor once and records no event for that unreadable source."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/anchors.py:source_facts:(ValueError, SyntaxError)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-
 ["flowguard/intent/anchors.py:source_facts:(ValueError, tokenize.TokenError)"]
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Malformed field expressions and parameter lists produce red anchor diagnostics with the cause at the comment line. Rejected declarations cannot provide executable verification evidence."
 
-["flowguard/intent/anchors.py:source_facts:tokenize.TokenError"]
+["flowguard/intent/anchors.py:source_facts:SyntaxError"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "Report invalid quoted source annotations as red at their anchor with the original parser message. A malformed annotation provides no input or result evidence, and other anchors from the same file remain readable."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/anchors.py:source_facts:ValueError"]
 count = 1
