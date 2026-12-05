@@ -524,6 +524,27 @@ def test_init_enables_early_project_plugin_without_losing_pytest_options(tmp_pat
     assert path.read_bytes() == first
 
 
+@pytest.mark.parametrize('setting,expected', [
+    ('addopts = "-q"\n', '-q -p flowguard.intent.plugin'),
+    ('', '-p flowguard.intent.plugin'),
+])
+def test_init_does_not_confuse_multiline_toml_text_with_the_pytest_configuration(tmp_path, setting, expected):
+    root, cfg = project(tmp_path)
+    path = root / 'pyproject.toml'
+    quoted = 'sample = """\n[tool.pytest.ini_options]\naddopts = "-q"\n"""\n'
+    prefix = path.read_text() + '\n[tool.sample]\n' + quoted + '\n[tool.pytest.ini_options]\n' + quoted
+    path.write_text(prefix + setting + 'testpaths = ["tests"]\n')
+    assert cli.init(cfg) == 0
+    first = path.read_bytes()
+    written = first.decode()
+    assert written.count(quoted) == 2
+    ini = tomllib.loads(written)['tool']['pytest']['ini_options']
+    assert ini['addopts'] == expected
+    assert ini['testpaths'] == ['tests']
+    assert cli.init(cfg) == 0
+    assert path.read_bytes() == first
+
+
 def test_init_can_extend_a_final_pytest_table_without_a_trailing_newline(tmp_path):
     root, cfg = project(tmp_path)
     path = root / 'pyproject.toml'

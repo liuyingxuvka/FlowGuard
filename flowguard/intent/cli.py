@@ -2627,34 +2627,44 @@ def _early_plugin(text):
     if any(not isinstance(part, str) for part in parts):
         raise ValueError('pytest addopts must be text or a list of text options')
     plugin = 'flowguard.intent.plugin'
-    value = options.rstrip() + ' -p ' + plugin if isinstance(options, str) else [*options, '-p', plugin]
-    line = 'addopts = ' + json.dumps(value.lstrip() if isinstance(value, str) else value, ensure_ascii=False) + '\n'
-    section = re.search(r'^\[tool\.pytest\.ini_options\][ \t]*(?:#.*)?$', text, re.M)
-    if not section:
-        return text.rstrip() + '\n\n' + header + '\n' + line
-    start = section.end()
-    if start == len(text):
-        text += '\n'
-    start += 1
-    next_section = re.search(r'^\[', text[start:], re.M)
-    end = start + next_section.start() if next_section else len(text)
-    body = text[start:end]
-    setting = re.search(r'^[ \t]*addopts[ \t]*=', body, re.M)
-    if setting:
-        finish = body.find('\n', setting.end())
-        while True:
-            finish = len(body) if finish < 0 else finish + 1
-            try:
-                tomllib.loads(body[setting.start():finish])
-                break
-            except tomllib.TOMLDecodeError:
-                if finish == len(body):
-                    raise ValueError('cannot update pytest addopts without changing other settings')
-                finish = body.find('\n', finish)
-        body = body[:setting.start()] + line + body[finish:]
+    expected = (options.rstrip() + ' -p ' + plugin).lstrip() if isinstance(options, str) else [*options, '-p', plugin]
+    line = 'addopts = ' + json.dumps(expected, ensure_ascii=False) + '\n'
+    if 'addopts' in data:
+        settings = re.finditer(r"^[ \t]*(?:addopts|\"addopts\"|'addopts')[ \t]*=", text, re.M)
+        edits = [(setting.start(), setting.end(), line) for setting in settings]
     else:
-        body = body.rstrip() + '\n' + line + '\n'
-    return text[:start] + body + text[end:]
+        sections = re.finditer(r'^\[tool\.pytest\.ini_options\][ \t]*(?:#.*)?$', text, re.M)
+        edits = [(section.end() + 1, None, line) if section.end() < len(text)
+                 else (len(text), None, '\n' + line) for section in sections]
+        if not edits:
+            edits = [(len(text), None, '\n\n' + header + '\n' + line)]
+    # A line looking like an assignment or table header may be literal multiline text. Only accept an
+    # edit that changes the effective pytest option. Leave every other byte outside the chosen edit alone.
+    for start, key_end, insertion in edits:
+        finish = start
+        if key_end is not None:
+            newline = text.find('\n', key_end)
+            finish = len(text) if newline == -1 else newline + 1
+        while True:
+            complete = key_end is None
+            try:
+                if key_end is not None:
+                    fragment = tomllib.loads(text[start:finish])
+                    complete = True
+                    if fragment != {'addopts': options}:
+                        break
+                candidate = text[:start] + insertion + text[finish:]
+                parsed = tomllib.loads(candidate).get('tool', {}).get('pytest', {}).get('ini_options', {})
+            except tomllib.TOMLDecodeError:
+                if complete or finish == len(text):
+                    break
+                newline = text.find('\n', finish)
+                finish = len(text) if newline == -1 else newline + 1
+                continue
+            if parsed.get('addopts') == expected:
+                return candidate
+            break
+    raise ValueError('cannot update pytest addopts without changing other settings')
 
 
 NPM_HEADER = INIT_MARK + ': FlowGuard\'s map checks inside `npm test`.'
