@@ -113,6 +113,8 @@ FORM_ENDS = {'suppress': 'empty', 'warning_filter': 'empty', 'exit_method': 'emp
 # The legacy entries `--all` lists, the most worrying first: production code that carries on with a substitute
 # value, only logs, or says nothing.
 OPEN_ENDS = {'substitute': 'returns or substitutes another value', 'log': 'only logs', 'empty': 'empty body'}
+LEGACY_STEP = ('review each handler. If callers need the error, let it raise or propagate; otherwise make reason explain '
+               'what it does, why it may remain, and point rule to a written rule')
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,7 @@ class Result:
     notes: list[str] = field(default_factory=list)
     sections: list[str] = field(default_factory=list)   # the REMOVED_SECTIONS the ledger still has, each one red line
     unchecked_files: dict[str, str] = field(default_factory=dict)
+    production_legacy: dict[str, int] = field(default_factory=lambda: dict(total=0, broad=0, substitute=0, log=0, empty=0))
 
     def unverified_source(self, file, subject, reason):
         note = f'{subject} is unverified: {reason}'
@@ -240,37 +243,109 @@ def fallbacks(cfg, graph):
     return found, unread
 
 
-def open_legacy(cfg, graph):
-    """The `--all` lines of legacy entries (rule = "旧账" without `reviewed`) in production code whose handlers do
-    not hand the error on, by how their bodies end (OPEN_ENDS): an entry counts once, by its most worrying
-    handler. A ledger that does not parse lists nothing here; its red lines say why."""
+def _production_files(cfg):
+    from ..map.common import archive_patterns, is_archived
+    from ..structure.store import _is_test
+    archives = archive_patterns(cfg.archives)
+    return cache(lambda file: not _is_test(file) and not is_archived(file, archives))
+
+
+def _unreviewed_keys(cfg, entries):
+    if not entries:
+        return []
+    production, covered = _production_files(cfg), _scope(cfg)
+    keys = []
+    for key, entry in entries.items():
+        file = key.partition(':')[0]
+        if entry.legacy and not entry.reviewed and production(file) and covered(file):
+            keys.append(key)
+    return keys
+
+
+def _legacy_groups(keys, found):
+    groups = {}
+    for key in sorted(keys):
+        items = found.get(key, ())
+        endings = {item.ends for item in items}
+        if worst := next((ends for ends in OPEN_ENDS if ends in endings), None):
+            groups.setdefault(worst, []).append(items)
+    return {ends: groups[ends] for ends in OPEN_ENDS if ends in groups}
+
+
+def _production_legacy(keys, found):
+    groups = _legacy_groups(keys, found)
+    broad = sum(any(item.kind == 'except' and item.refused for item in found.get(key, ())) for key in keys)
+    return dict(total=len(keys), broad=broad, **{ends: len(groups.get(ends, ())) for ends in OPEN_ENDS})
+
+
+def _preview_entries(cfg):
+    """Current inventory for an advisory view, or None when it cannot be read as a ledger."""
     ledger = path(cfg)
     if not ledger.is_file():
-        return []
-    entries, _, malformed, _ = parse(ledger.read_text(encoding='utf-8-sig'))
-    if malformed is None:
-        return []
-    found, _ = fallbacks(cfg, graph)
-    tests = {file for (file,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
-    order = list(OPEN_ENDS)
+        return {}
+    decoded, _ = document_text(LEDGER, ledger.read_bytes())
+    if decoded is None or decoded[2] != 'utf-8':
+        return None
+    entries, _, malformed, _ = parse(decoded[0])
+    return entries if malformed is not None else None
+
+
+def unreviewed_production(cfg, graph=None):
+    """Current ledger inventory, with measured risks from an available map or a registered example for a brief."""
+    entries = _preview_entries(cfg) or {}
+    keys = _unreviewed_keys(cfg, entries)
+    found = fallbacks(cfg, graph)[0] if graph is not None and keys else {}
+    result = _production_legacy(keys, found)
+    if graph is None and keys:
+        key = min(keys, key=lambda key: (key.rpartition(':')[2] not in BROAD | {'BARE'}, key))
+        result['example'] = key.rpartition(':')[0]
+    return result
+
+
+def legacy_heading(groups):
+    from .owners import _counted
+    total = sum(len(group) for group in groups.values())
+    return f"""{_counted(total, "legacy production handler")} {"does" if total == 1 else "do"} not propagate errors ({LEDGER}, rule = "{LEGACY_RULE}", unreviewed; grouped by handler body):"""
+
+
+def legacy_location(items):
+    return f'{_where(items)} {items[0].function}'
+
+
+def open_legacy(cfg, graph, *, structured=False):
+    """Unreviewed production legacy entries with a non-propagating body, once per key, by worst ending."""
+    ledger = path(cfg)
     groups = {}
-    for key, entry in sorted(entries.items()):
-        items = found.get(key, [])
-        if not entry.legacy or entry.reviewed or not items or items[0].file in tests or graph.archived(items[0].file):
-            continue
-        ends = [item.ends for item in items if item.ends in OPEN_ENDS]
-        if ends:
-            groups.setdefault(min(ends, key=order.index), []).append(items)
+    if ledger.is_file():
+        entries, _, malformed, _ = parse(ledger.read_text(encoding='utf-8-sig'))
+        if malformed is not None:
+            found, _ = fallbacks(cfg, graph)
+            groups = _legacy_groups(_unreviewed_keys(cfg, entries), found)
+    if structured:
+        return groups
     if not groups:
         return []
     from .owners import _counted
-    total = sum(len(group) for group in groups.values())
-    lines = [f"""{_counted(total, "legacy production handler")} {"does" if total == 1 else "do"} not propagate errors ({LEDGER}, rule = "{LEGACY_RULE}", unreviewed; grouped by handler body):"""]
-    for ends in order:
-        if ends in groups:
-            lines.append(f"""   {OPEN_ENDS[ends]}: {_counted(len(groups[ends]), "handler")}: """
-                         + ', '.join(f'{_where(items)} {items[0].function}' for items in groups[ends]))
-    lines.append('   Next: review each handler. If callers need the error, let it raise or propagate; otherwise make reason explain what it does, why it may remain, and point rule to a written rule')
+    return [legacy_heading(groups), *(f'   {OPEN_ENDS[ends]}: {_counted(len(items), "handler")}: '
+                                      + ', '.join(map(legacy_location, items)) for ends, items in groups.items()),
+            f'   Next: {LEGACY_STEP}']
+
+
+def fallback_preview(cfg, graph, found=None, *, limit=3, unregistered=False, include_empty=True):
+    """Bounded production examples, ordered by refused form, substitution, then empty body."""
+    entries = _preview_entries(cfg) if unregistered else {}
+    if entries is None:
+        return []
+    if found is None:
+        found, _ = fallbacks(cfg, graph)
+    production = _production_files(cfg)
+    endings = {'substitute': 1, **({'empty': 2} if include_empty else {})}
+    candidates = [(0 if item.refused else endings[item.ends], item) for key, items in found.items() if key not in entries
+                  for item in items if production(item.file) and (item.refused or item.ends in endings)]
+    candidates.sort(key=lambda pair: (pair[0], pair[1].file, pair[1].line, pair[1].key))
+    lines = [f'  {item.file}:{item.line} {item.function} ({item.caught} -> {item.ends})' for _, item in candidates[:limit]]
+    if len(candidates) > limit:
+        lines.append(f'  +{len(candidates) - limit} more')
     return lines
 
 
@@ -641,6 +716,8 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
     result.fallbacks = sum(len(items) for items in found.values())
     covered, texts = _scope(cfg), {}
     legacy = [entry for entry in entries.values() if entry.legacy]
+    if legacy:
+        result.production_legacy = _production_legacy(_unreviewed_keys(cfg, entries), found)
     result.legacy_tests = sum(is_test_file(entry.key.partition(':')[0]) for entry in legacy)
     recorded = cache(lambda: _legacy_reference(cfg, result.notes))
     reference, provenance = recorded() if legacy else ({}, '')
@@ -832,5 +909,7 @@ def init(cfg, graph):
     refused = sum(1 for items in found.values() if items[0].refused)
     from .owners import _counted
     report = [f"""FlowGuard fallback ledger created: {LEDGER}, {_counted(len(found), "legacy entry", "legacy entries")}, {_counted(sum(map(len, found.values())), "handler")} ({_counted(refused, "form")} cannot be newly registered). New handlers, changed counts and missing code will fail pytest; commit this file."""]
+    if preview := fallback_preview(cfg, graph, found, limit=5):
+        report += ['Existing production fallbacks are recorded at this baseline and do not fail current tests:', *preview]
     report += [f"""Unverified: {file}: {reason}""" for file, reason in sorted(unread.items())]
     return report

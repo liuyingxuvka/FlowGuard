@@ -29,6 +29,7 @@ class Config:
     skip_policy: str = 'platform'
     ledger_paths: list[str] = field(default_factory=lambda: ['**'])
     ledger_exclude: list[str] = field(default_factory=list)
+    archives: list[str] | None = None
 
     @property
     def cache(self):
@@ -59,7 +60,8 @@ def load_config(root=None):
     cfg = Config(root, [root / value for value in settings.get('roots', [])],
                  root / settings.get('intent', 'tests/intent'),
                  list(settings.get('exclude', [])), list(settings.get('authority_docs', [])),
-                 settings.get('screen_lines', 40), settings.get('check_lines', 20), settings.get('skip_policy', 'platform'))
+                 settings.get('screen_lines', 40), settings.get('check_lines', 20), settings.get('skip_policy', 'platform'),
+                 archives=settings.get('archives'))
     if not cfg.roots and (root / 'src').is_dir():
         cfg.roots = [root / 'src']
     for value in (cfg.screen_lines, cfg.check_lines):

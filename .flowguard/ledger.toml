@@ -1062,3 +1062,8 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "Reports the precise qualification, source, binding or bounded-call refusal to explicit observation callers without inventing a verified result."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
+["flowguard/intent/cli.py:_baseline_preview:OptionalReaderUnavailable"]
+count = 1
+reason = "An optional reader can be missing after initialization has wired the tests. This advisory preview reports the missing reader and leaves actual checks to judge the source."
+rule = { file = "docs/intent-guide.md", text = "If an optional reader is missing, setup prints why the baseline preview is unavailable." }

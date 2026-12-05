@@ -630,17 +630,59 @@ def save_structure(con, summary):
     put_meta(con, STRUCTURE, json.dumps(summary, ensure_ascii=False))
 
 
+def _structure_summary(cfg):
+    """The last summary and current map build number from the same existing cache."""
+    path = cfg.cache / 'map.sqlite'
+    if not path.is_file():
+        return None, None
+    with _read_only(path) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+            return None, None
+        rows = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build')", (STRUCTURE,)))
+    return json.loads(rows[STRUCTURE]) if STRUCTURE in rows else None, rows.get('build')
+
+
 def structure_summary(cfg):
     """The last saved structure summary, read without building the map; None when no check saved one (a summary
     an older FlowGuard saved, under another key and without the counts of regions, is none)."""
-    path = cfg.cache / 'map.sqlite'
-    if not path.is_file():
+    return _structure_summary(cfg)[0]
+
+
+def structure_baseline(summary):
+    """The pinned commit in a saved standing inventory's context, or None with no recorded commit."""
+    context = summary.get('backlog_context', ())
+    return context[2] if len(context) > 2 else None
+
+
+def structure_context(cfg, *, baseline, build):
+    """The sources of a standing inventory besides mapped facts, and the map generation used to read those facts."""
+    from sys import version as python_version
+    from flowguard import __version__
+    from ..map.common import sha256_bytes
+    from ..structure.readers.context import context_digest
+    from .sources import KNOWN, _bytes_at
+    inputs = [_bytes_at(cfg, None, name) for name in (KNOWN, 'pyproject.toml')]
+    # An empty path list reads the parser versions without walking the project or reading source files.
+    readers = context_digest(cfg.root, ())
+    return [__version__, python_version, baseline, str(build), readers,
+            *(sha256_bytes(raw) if raw is not None else None for raw in inputs)]
+
+
+def structure_inventory(cfg, *, baseline, build=None):
+    """A reusable standing inventory, or None when one must be derived. With no build, call only when the working tree
+    was found unchanged against the pinned baseline. A snapshot of edited code must not survive restoring that code;
+    only use it with a just-checked map generation. Old brief summaries remain readable without an inventory."""
+    data, generation = _structure_summary(cfg)
+    if data is None or generation is None or 'backlog_context' not in data:
         return None
-    with _read_only(path) as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+    if build is None:
+        if not baseline or baseline == ':' or not data.get('backlog_clean'):
             return None
-        row = con.execute('SELECT v FROM meta WHERE k = ?', (STRUCTURE,)).fetchone()
-    return json.loads(row[0]) if row else None
+    elif str(build) != generation:
+        return None
+    if data['backlog_context'] != structure_context(cfg, baseline=baseline, build=generation):
+        return None
+    return data['backlog']
 
 
 LAST = 'last_lines'        # the `repo` slot's key, as 5.0 kept its one last run; other slots add a suffix

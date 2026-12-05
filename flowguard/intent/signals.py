@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
+import json
 import re
 from decimal import Decimal, InvalidOperation
 
@@ -350,6 +351,9 @@ WIDTH = 200                 # characters of one line, its paths not counted
 PLACES = 3                  # places one line names; more are counted
 SHOWN = {'changed': 3, 'impact': 2}        # lines of these kinds shown; the others are counted in `+N more`
 OLD = 2                     # before and known lines shown; the others are one count line
+COMPACT_LINES = 10          # non-red lines within the design 4.7 budget
+STANDING_BACKLOG = 'standing backlog'
+BACKLOG_STEP = 'not blocking; flowguard check --static --all'
 NOT_COMPARED_STEP = 'not a failure'
 # The reason of the one not compared item a vitest run gives when its package's static test did not report to it (a
 # filtered run): the map checks (every agreement, known entry and ledger entry) did not run, so the block prints it on
@@ -424,16 +428,89 @@ def _untouched(line):
     return line.kind == 'not compared' and UNTOUCHED_COMPARISON in line.detail
 
 
+def standing_backlog(structure, legacy=None):
+    """One snapshot of open structure issues (ID and short name, priority order) and unreviewed legacy fallbacks.
+
+    This is transport, not a finding. Reuse the receipt's existing Line shape so static checks, Vitest and
+    show --last keep the same snapshot. Presentation decides which individual findings it duplicates.
+    """
+    structure = list(dict(structure).items())
+    legacy = {key: legacy.get(key, 0) for key in ('total', 'broad', 'substitute', 'empty')} if legacy else {}
+    if structure or legacy.get('total'):
+        return Line('before', STANDING_BACKLOG, text=STANDING_BACKLOG, step=BACKLOG_STEP,
+                    detail=(json.dumps([structure, legacy], separators=(',', ':')),))
+    return None
+
+
+def _remaining_backlog(snapshot, shown):
+    if snapshot is None:
+        return [], {}
+    named = {line.name for line in shown if line.kind == 'before'}
+    named.update(item.removeprefix('finding: ') for line in shown if line.kind == 'known'
+                 for item in line.detail if item.startswith('finding: '))
+    structure, legacy = json.loads(snapshot.detail[0])
+    return [(name, short) for name, short in structure if name not in named], legacy
+
+
+def _backlog_words(structure, legacy, width=None):
+    """Keep the two totals first; fit priority names and risk counts in the space left by the action."""
+    count, total = len(structure), legacy.get('total', 0)
+    problem = f'{count} open structure issue{"s" if count != 1 else ""}' if count else ''
+    fallback = f'{total} unreviewed legacy fallback{"s" if total != 1 else ""}' if total else ''
+    if not (problem or fallback):
+        return ''
+    names = [_unarrowed(' '.join(short.splitlines())) for _, short in structure[:PLACES]]
+    categories = [('broad', 'broad except', 'broad except'), ('substitute', 'substitute return', 'substitute'),
+                  ('empty', 'empty body', 'empty')]
+    available_risks = [(legacy[key], full, compact) for key, full, compact in categories if total and legacy.get(key)]
+    risks = [f'{number} {full}' for number, full, _ in available_risks]
+
+    def words():
+        groups = [part + (f' ({", ".join(examples)})' if examples else '')
+                  for part, examples in ((problem, names), (fallback, risks)) if part]
+        return ', '.join(groups)
+
+    if width is not None:
+        while len(words()) > width and len(names) > 1:
+            names.pop()
+        if len(words()) > width:
+            risks = [f'{number} {compact}' for number, _, compact in available_risks]
+        while len(words()) > width and risks:
+            risks.pop()
+        if names and len(words()) > width:
+            allowed = width - len(words()) + len(names[0])
+            names = [names[0][:allowed - 3] + '...'] if allowed >= 4 else []
+    return words()
+
+
+def _standing_line(snapshot, shown):
+    lead = f'before: {STANDING_BACKLOG}: '
+    end = f' -> {BACKLOG_STEP}'
+    words = _backlog_words(*_remaining_backlog(snapshot, shown), WIDTH - len(lead) - len(end))
+    return lead + words + end if words else ''
+
+
+def saved_backlog(snapshot, shown):
+    """The saved run's remaining backlog and its complete list of structure IDs, after its detailed findings."""
+    structure, legacy = _remaining_backlog(snapshot, shown)
+    words = _backlog_words(structure, legacy)
+    if not words:
+        return []
+    return [f'before: {STANDING_BACKLOG}: {words} -> {BACKLOG_STEP}',
+            *(f'    {name}: {_unarrowed(short)}' for name, short in structure)]
+
+
 def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note=''):
     """The first line of a run: `FlowGuard 4.3 (since 99f025e): 1 red, 2 known; 3.4 s`. Every kind is counted before
     the budget, red always, the others when there are any. Ordinary functions observed in project tests have their own
-    background summary outside the headline's not compared count. `seconds` is FlowGuard's own work in the run.
+    background summary outside the headline's not compared count. The standing backlog is also outside the counts.
+    `seconds` is FlowGuard's own work in the run.
     `note` says what the run did not cover before the time, for a pytest session that ended before its selected tests had all run
     (`plugin.ended_early`: `0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`),
     or, for a vitest run, how long its preparation waited for another FlowGuard run's write to the cache
     (`common.waited_note`: `0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it);
     8.5 s`); '' for a run that finished without either."""
-    counts = Counter(line.kind for line in lines if not _untouched(line)
+    counts = Counter(line.kind for line in lines if line.name != STANDING_BACKLOG and not _untouched(line)
                      and (line.kind != 'not compared' or not_compared_details(line.detail)[0] != 'project_tests'))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
     return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option)}): {", ".join(told)}'
@@ -444,7 +521,9 @@ def render_block(lines, *, title, everything=False, files=()):
     """The block a run prints: `title`, then the lines in KINDS order. red, loosened, resolved and known fixed? are listed in
     full. The block shows up to 3 changed lines, 2 impact lines, and 2 before and known lines combined (known lines
     first). It names each unchecked scope on its own, summarizes each comparison group, and counts any omitted changed,
-    impact, before and known lines. One line keeps at most WIDTH (200) characters besides its paths as far as its words allow (`_cap`: the middle of its
+    impact, before and known lines. The standing backlog shares the old finding budget, and its limit includes the
+    step and all names. Other lines keep at most WIDTH (200) characters besides paths as far as their words allow
+    (`_cap`: the middle of their
     text gives way, never its subject, places or step; a line of copies that take different parameters gives way by
     whole return types, then parameter lists, `_cap_parameters`; an impact line of writes moved to a helper, or
     written by one the path queries did not see write them every time, by its other callers and counts, then by
@@ -453,11 +532,18 @@ def render_block(lines, *, title, everything=False, files=()):
     at most three places; a place's path is its file name (the shortest unique end of the path where another path
     has that name, of the block or of the repository's file list `files`, read once per run).
     `everything` (`--all`): every visible line, uncut. Untouched runtime refusals stay in the run's receipt."""
-    lines = sorted((line for line in lines if not _untouched(line)), key=lambda line: KINDS.index(line.kind))
+    lines = tuple(lines)
+    snapshot = next((line for line in lines if line.name == STANDING_BACKLOG), None)
+    lines = sorted((line for line in lines if line.name != STANDING_BACKLOG and not _untouched(line)),
+                   key=lambda line: KINDS.index(line.kind))
     names = _short_paths((path for line in lines for path in map(_path_of, line.places) if path), files)
     out = [title]
     if everything:
-        out += [_said(line, names, cap=False) for line in lines if line.kind != 'not compared']
+        backlog = _standing_line(snapshot, lines)
+        for kind in KINDS[:-1]:
+            out.extend(_said(line, names, cap=False) for line in lines if line.kind == kind)
+            if kind == 'before' and backlog:
+                out.append(backlog)
         out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
         return '\n'.join(out)
     by = {kind: [line for line in lines if line.kind == kind] for kind in KINDS}
@@ -465,27 +551,69 @@ def render_block(lines, *, title, everything=False, files=()):
     full_ledger = ('ledger:moved:', 'ledger:legacy entry ', 'ledger:caught types of ')
     out += [_said(line, names, cap=line.name != 'session:map checks' and not line.name.startswith(full_ledger))
             for line in by['red']]
-    # known lines first (each is an owner's entry, whose step may be to ask the owner), then before lines; printed in
-    # the order of the kinds, the count line after the shown lines of its own kind
+    compared = _not_compared_block(by['not compared'], names)
+    shown = {kind: min(len(by[kind]), limit) for kind, limit in SHOWN.items()}
+    more = sum(len(by[kind]) - count for kind, count in shown.items())
+    room = COMPACT_LINES
+    if snapshot is not None:
+        map_notice = f' ({MAP_CHECKS_NOT_RUN}) -> {NOT_COMPARED_STEP}'
+        room -= sum(shown.values()) + bool(more) + sum(not line.endswith(map_notice) for line in compared)
+    older = _old_block(by, names, snapshot, room)
+    if room < 1 and any(f'{STANDING_BACKLOG}: ' in line for line in older):
+        # Fold optional details first. Starting a new overflow line costs one slot, but once it exists each
+        # folded detail makes room for the backlog without losing a named gap or scope notice.
+        cost = int(not more)
+        gained = min(1 - room, sum(shown.values()) - cost)
+        if gained > 0:
+            folded = gained + cost
+            impacts = min(shown['impact'], folded)
+            shown['impact'] -= impacts
+            shown['changed'] -= folded - impacts
+            more += folded
+            older = _old_block(by, names, snapshot, room + gained)
+    rest = [_said(line, names) for line in by['known fixed?'] + by['resolved']]
+    rest += [_said(line, names) for line in by['changed'][:shown['changed']]]
+    rest += [_said(line, names, cap=not line.name.startswith('docs:neighbour:'))
+             for line in by['impact'][:shown['impact']]]
+    rest += [_said(line, names) for line in by['loosened']]
+    rest += compared
+    if more:
+        rest.append(f'+{more} more: {MORE}')
+    return '\n'.join(out + older + rest)
+
+
+def _old_block(by, names, snapshot, room):
+    """Select known entries first; display in KINDS order, folding overflow and standing backlog together."""
     known = by['known'][:OLD]
     before = by['before'][:OLD - len(known)]
-    count = []
-    left = (len(by['known']) - len(known), len(by['before']) - len(before))       # (known, before) left out
+    def omitted():
+        return len(by['known']) - len(known), len(by['before']) - len(before)
+
+    left = omitted()
+    backlog = _standing_line(snapshot, known + before)
+    if backlog and len(known) + len(before) >= room:
+        # Comparison groups can already fill the rest of the block. Make space for one overflow line,
+        # preserving known-first priority and leaving any newly hidden issue in the backlog count.
+        details = max(0, room - 1)
+        known = known[:details]
+        before = before[:details - len(known)]
+        left = omitted()
+    count = ''
     if sum(left):
         counted = ', '.join(f'{number} {kind}' for number, kind in zip(left, ('known', 'before')) if number)
-        count = [('known' if left[0] > left[1] else 'before') + f': {sum(left)} more ({counted}) -> {MORE}']
-    out += [_said(line, names) for line in before] + [line for line in count if line.startswith('before')]
-    out += [_said(line, names) for line in known] + [line for line in count if line.startswith('known')]
-    out += [_said(line, names) for line in by['known fixed?']]
-    out += [_said(line, names) for line in by['resolved']]
-    out += [_said(line, names) for line in by['changed'][:SHOWN['changed']]]
-    out += [_said(line, names, cap=not line.name.startswith('docs:neighbour:'))
-            for line in by['impact'][:SHOWN['impact']]]
-    out += [_said(line, names) for line in by['loosened']]
-    out += _not_compared_block(by['not compared'], names)
-    if more := sum(max(0, len(by[kind]) - shown) for kind, shown in SHOWN.items()):
-        out.append(f'+{more} more: {MORE}')
-    return '\n'.join(out)
+        kind = 'known' if left[0] > left[1] else 'before'
+        lead, end = f'{kind}: {sum(left)} more ({counted}', f') -> {MORE}'
+        extra = f'; plus {STANDING_BACKLOG}: '
+        notice = ', not blocking'
+        words = _backlog_words(*_remaining_backlog(snapshot, known + before), WIDTH - len(lead + extra + notice + end))
+        count = lead + (extra + words + notice if words else '') + end
+        backlog = ''
+    out = [_said(line, names) for line in before]
+    out.extend(line for line in (count, backlog) if line.startswith('before: '))
+    out.extend(_said(line, names) for line in known)
+    if count.startswith('known: '):
+        out.append(count)
+    return out
 
 
 def _not_compared_block(lines, names, *, everything=False):

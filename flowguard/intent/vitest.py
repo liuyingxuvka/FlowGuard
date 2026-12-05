@@ -2048,6 +2048,29 @@ def _wired(cfg, package):
     return path.is_file() and path.read_text(encoding='utf-8-sig').startswith(INIT_MARK)
 
 
+def _unreported_backlog(cfg):
+    """Inventory for a selected Vitest run whose static test did not report. It judges no static verdicts."""
+    from contextlib import closing
+    from ..structure import build
+    from . import anchors, cache, ledger, owners, signals
+
+    commit, _, _ = _baseline(cfg)
+    if not commit:
+        return signals.standing_backlog((), ledger.unreviewed_production(cfg))
+    if not _differs(cfg, commit):
+        inventory = cache.structure_inventory(cfg, baseline=commit)
+        if inventory is not None:
+            return signals.standing_backlog(inventory, ledger.unreviewed_production(cfg))
+    with closing(build(cfg.root, roots=cfg.roots)) as graph:
+        inventory = cache.structure_inventory(cfg, baseline=commit, build=graph.stats['build'])
+        if inventory is None:
+            snapshot = owners.static_findings(cfg, graph, anchors.collect(graph), commit)
+            inventory = snapshot.summary['backlog']
+            with graph.con:
+                cache.save_structure(graph.con, snapshot.summary)
+        return signals.standing_backlog(inventory, ledger.unreviewed_production(cfg, graph))
+
+
 def report(root, plan_path, observations, package=None, *, in_test=False):
     """Keep the run's verdict in its observation folder for retries and teardown, or print it in teardown."""
     from .differences import display
@@ -2104,6 +2127,8 @@ def _report_once(root, plan_path, observations, package):
         # the block prints this item on a line of its own (`signals.render_block`)
         rel = cfg.rel((Path(package) if package else cfg.root) / STATIC_TEST)
         own.append(signals.not_compared(rel, [signals.MAP_CHECKS_NOT_RUN], places=(rel,), scope=True))
+    if static is None and (backlog := _unreported_backlog(cfg)) is not None:
+        own.append(backlog)
     # a known entry whose finding the map checks give as this change's red speaks in that red's detail alone
     reds = {line.name for line in static['lines'] if line.kind == 'red'} if static else set()
     lines = merged(own, static['lines'] if static else [], said,

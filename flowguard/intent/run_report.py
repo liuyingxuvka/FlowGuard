@@ -287,11 +287,13 @@ _BLIND_SPOT_ORDER = {'scope': 0, 'needs_review': 1, 'zero_tests': 2}
 
 def _saved_findings(run):
     """Place actual gaps first, keeping the receipt's order within each group and for the remaining lines."""
-    from .signals import not_compared_details
+    from .signals import STANDING_BACKLOG, not_compared_details
     evidence = run.get('function_tests')
     evidence = evidence if isinstance(evidence, dict) else {}
     findings = []
     for line in run['lines']:
+        if line['name'] == STANDING_BACKLOG:
+            continue
         group, count, detail, test_ids = '', None, line['detail'], ()
         if line['kind'] == 'not compared':
             group, count, detail = not_compared_details(detail)
@@ -324,7 +326,8 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     no version), a later start of the slot that did not report, pytest's own outcome, the run's first line, then every
     one of its lines (no budget, no cut, full paths) with its detail indented under it; how many members an
     `act = "ignore"` entry of known.toml covered, when any did; and the unchanged points an explicit comparison
-    compared."""
+    compared. A standing backlog snapshot names items that were left out even with no budget."""
+    from .signals import Line, STANDING_BACKLOG, saved_backlog
     who = f'FlowGuard {run["version"]}' if run.get('version') else 'FlowGuard'
     package = _package(run)
     name = f'{run["run"]} {package}' if package else _slot_label(run)
@@ -351,6 +354,9 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
             for reason in detail:
                 group = reasons.setdefault(reason, set())
                 group.update(line['places'])
+    if snapshot := next((line for line in run['lines'] if line['name'] == STANDING_BACKLOG), None):
+        shown = (Line(**line) for line in run['lines'] if line['kind'] in ('before', 'known') and line is not snapshot)
+        lines.extend(saved_backlog(Line(**snapshot), tuple(shown)))
     if len(reasons) > 1 or any(len(group) > 1 for group in reasons.values()):
         lines.append('not compared by reason:')
         for reason, places in sorted(reasons.items(), key=lambda group: (-len(group[1]), group[0])):

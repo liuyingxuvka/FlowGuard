@@ -880,8 +880,11 @@ def test_a_typescript_data_owner_turns_a_new_prisma_write_outside_its_writers_re
         '// flowguard: writers Employee.organizationalUnitId transferEmployee\nexport function transferEmployee() {}\n', encoding='utf-8')
     (tmp_path / '.gitignore').write_text('.flowguard/cache/\n', encoding='utf-8')
     _commit(tmp_path)
+    standing = ('before: standing backlog: 3 open structure issues '
+                '(declarations OrganizationNavigationLabel, missing columns init-azure-sql.sql) '
+                '-> not blocking; flowguard check --static --all')
     code, text = _check(tmp_path)
-    assert code == 0 and _block(text)[1:] == [], text
+    assert code == 0 and _block(text)[1:] == [standing], text
     (tmp_path / 'backend/src/services/rogue.ts').write_text(
         'export async function moveEmployee(prisma: any, id: string, unit: string) {\n'
         '  await prisma.employee.update({ where: { id }, data: { organizationalUnitId: unit } });\n}\n', encoding='utf-8')
@@ -1185,17 +1188,20 @@ def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path
     ''', 'a/kinds.py': 'from typing import Literal\nKind = Literal["member", "guest"]\n',
          'tests/test_case.py': 'def test_native():\n    assert True\n'})
     code, text = _check(tmp_path)
-    assert _block(text)[1:] == [], text                      # old: only the --all listing lists it
+    standing = ('before: standing backlog: 1 open structure issue (declarations AvailabilityStatus) '
+                '-> not blocking; flowguard check --static --all')
+    assert code == 0 and _block(text)[1:] == [standing], text
     code, text = _check(tmp_path, '--all')
     # b/contracts.py and b/kinds.py keep the folder in the name of the a/ files (D17)
     declaration_step = "these declarations differ in their values; whether they must differ is the owner's decision; " \
         'python -m flowguard known add declarations:{} --act leave --why TEXT records that'
-    assert _block(text)[1:] == [
+    assert code == 0 and _block(text)[1:] == [
         'before: declarations AvailabilityStatus at a/contracts.py:4 was broken at task start -> '
         + declaration_step.format('AvailabilityStatus')], text
     (tmp_path / 'b/kinds.py').write_text('from typing import Literal\nKind = Literal["member", "guest", "staff"]\n', encoding='utf-8')
     code, text = _check(tmp_path)
     assert code == 0 and _block(text)[1:] == [
+        standing,
         "impact: declarations Kind: a/kinds.py:2 declares 'guest' | 'member'; b/kinds.py:2 declares 'guest' | 'member' | 'staff' "
         '-> ' + declaration_step.format('Kind')], text
 
@@ -1434,8 +1440,10 @@ def test_a_third_copy_a_task_adds_names_the_copies_it_differs_from_and_its_detai
     step = _decides('copies:_section', 'they resemble (structural similarity 1.00)',
                     'keeping one implementation or marking each copy same SECTION makes them agree')
     impact = f'impact: copies _section: report_c.py:_section and report_a.py:_section, report_b.py:_section differ -> {step}'
+    standing = ('before: standing backlog: 1 open structure issue (copy _section) '
+                '-> not blocking; flowguard check --static --all')
     code, text = _check(tmp_path, '--static')
-    assert code == 0 and _block(text)[1:] == [impact], text
+    assert code == 0 and _block(text)[1:] == [standing, impact], text
     shown = _cli_fixture.last(tmp_path).splitlines()
     line = shown.index(impact.replace('report_', 'app/report_'))
     assert shown[line + 1:line + 10] == [

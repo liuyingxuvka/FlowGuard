@@ -55,7 +55,7 @@ PROJECT_RULES = '''<!-- flowguard:start -->
 1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.
 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.
 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision.
-4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. You choose when to raise an open question with the owner.
+4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.
 5. `changed` means a function returned a different result for the input shown. Fix it or explain the intended change. `impact` and `not compared` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and changed function that `ran in 0 tests`. Treat `ran in project tests` as background about skipped sealed replay and report any actual failures.
 6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = "ask"` (`known add` writes one).
 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text; when he picks one of options you offered, store his reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as his. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.
@@ -222,6 +222,59 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
     return [*head, *shown, *known, *fixed]
 
 
+def _baseline_preview(cfg, baseline):
+    """Record source evidence for the brief and name a few sites without running application code."""
+    from ..structure.extract import OptionalReaderUnavailable
+    from . import anchors, ledger, owners
+    try:
+        with closing(build(cfg.root, roots=cfg.roots)) as graph:
+            found = owners.static_findings(cfg, graph, anchors.collect(graph), baseline)
+            examples = ledger.fallback_preview(cfg, graph, limit=3, unregistered=True, include_empty=False)
+            if examples:
+                found.summary['unregistered_example'] = examples[0].strip()
+            with graph.con:
+                cache.save_structure(graph.con, found.summary)
+    except OptionalReaderUnavailable as error:
+        return [f'Baseline preview unavailable: {error}']
+    issues = {issue.name: issue for issue in found.issues}
+    structure = []
+    for name, short in found.summary['backlog'][:3]:
+        issue = issues.get(name)
+        places = [location for _, place, _, _ in issue.parts
+                  for location in (place if isinstance(place, tuple) else (place,)) if location] if issue else []
+        structure.append(_brief_line(f'  {short}' + (f' ({", ".join(places[:2])})' if places else '')))
+    if not (structure or examples):
+        return []
+    return ['Existing risks in the baseline preview. Recorded risks do not make current tests red.', *structure,
+            *(['Existing unregistered fallback examples. Run python -m flowguard ledger init to record them.',
+               *map(_brief_line, examples)] if examples else [])]
+
+
+def _task_backlog(cfg, baseline):
+    from . import ledger
+    from .owners import _counted
+    summary = cache.structure_summary(cfg) or {}
+    ledger_enabled = ledger.path(cfg).is_file()
+    has_inventory = 'backlog' in summary
+    refresh = (cache.structure_baseline(summary) != baseline if has_inventory
+               else ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file())
+    if refresh:
+        preview = _baseline_preview(cfg, baseline)
+        summary = cache.structure_summary(cfg) or {}
+        if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
+            return preview
+    inventory = summary.get('backlog', ())
+    legacy = ledger.unreviewed_production(cfg)
+    parts = []
+    if inventory:
+        parts.append(f'{_counted(len(inventory), "historical structure issue")} ({inventory[0][1]})')
+    if legacy['total']:
+        parts.append(f'{_counted(legacy["total"], "unreviewed legacy fallback")} ({legacy["example"]})')
+    elif not ledger_enabled and (example := summary.get('unregistered_example')):
+        parts.append(f'unregistered fallback example {example}')
+    return [_brief_line('Baseline risks: ' + ', '.join(parts), tail=' -> recorded risks do not block tests')] if parts else []
+
+
 def screen(cfg, *, new_task=False):
     """The brief. It keeps the task baseline while HEAD descends from it, and on a detached HEAD moves or records
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
@@ -237,7 +290,7 @@ def screen(cfg, *, new_task=False):
     vacuum = cache._vacuum_map(cfg) if new_task and baseline is not None else ''
     data = cache.read(cfg)
     from .differences import display
-    structure = brief_lines(cfg)        # the last check's counts; the brief builds no map
+    structure = [*(_task_backlog(cfg, baseline) if new_task else ()), *brief_lines(cfg)]
     display('\n'.join(_brief(cfg, data, baseline, note, structure=structure, notices=cache.cache_notices(cfg))))
     if vacuum:
         print(vacuum, file=sys.stderr)
@@ -1286,7 +1339,8 @@ def show(cfg, query=None, *, full=False, last=False):
         if query:
             raise ValueError('show --last takes no NAME: python -m flowguard show --last')
         return show_last(cfg, full)
-    if query in RULES_FILES and (cfg.root / query).is_file() and _rules_block(_readable_rules(cfg.root / query)[0]):
+    if query == 'AGENTS.md' or (query in RULES_FILES and (cfg.root / query).is_file()
+                                and _rules_block(_readable_rules(cfg.root / query)[0])):
         return _show_init_preview(cfg, query)
     from .sources import catalog, catalog_files
     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
@@ -1716,6 +1770,7 @@ class _Own:
         self.ran = set()        # what check's own checks judged in full (`signals.deliver`'s `ran`)
         self.touched = set()    # the members of its own findings this change touches (`signals.deliver`)
         self.cached_intent = None   # valid cache data, read alongside the checked change's scope
+        self.production_legacy = None  # ledger inventory from the direct route when no pytest batch ran
 
     def red(self, family, name, subject, what, step, *, places=(), files=(), detail=()):
         from .signals import finding
@@ -1784,16 +1839,22 @@ def _ledger_findings(result):
     return issues, {'ledger'} if result.present and not result.grey else set()
 
 
-def _legacy_lines(listed):
-    """`--all`: a before line for each kind of handler body of the ledger's unreviewed legacy handlers that do not
-    hand their error on (`ledger.open_legacy`, its heading and next step in each line's detail)."""
-    from .ledger import LEDGER
+def _legacy_lines(groups):
+    """The `--all` legacy groups show a few examples on the terminal and every location in the receipt."""
+    from .ledger import LEDGER, LEGACY_STEP, OPEN_ENDS, legacy_heading, legacy_location
+    from .owners import _counted
     from .signals import Line, ascii_text
-    if not listed:
-        return []
-    heading, *groups, step = (ascii_text(line).strip() for line in listed)
-    return [Line('before', 'ledger:legacy:' + group.partition(':')[0], '', 'ledger legacy: ' + group,
-                 step.removeprefix('Next: '), (LEDGER,), (heading,)) for group in groups]
+    lines = []
+    for ending, items in groups.items():
+        label = OPEN_ENDS[ending]
+        locations = tuple(ascii_text(legacy_location(item)) for item in items)
+        preview = ', '.join(locations[:5])
+        if len(locations) > 5:
+            preview += f' (+{len(locations) - 5} more; show --last lists all)'
+        text = f'ledger legacy: {label}: {_counted(len(items), "handler")}: {preview}'
+        lines.append(Line('before', f'ledger:legacy:{label}', '', text, LEGACY_STEP, (LEDGER,),
+                          (ascii_text(legacy_heading(groups)), *locations)))
+    return lines
 
 
 def _declared_at(model, identifier):
@@ -2106,8 +2167,11 @@ def check(cfg, *, everything=False, deep=False, base=None):
         _check(cfg, everything=everything, deep=deep, base=base, reports=reports, own=own)
     with ExitStack() as maps:       # the map is read only for a removed 4.2 spelling (`_source_index`)
         index = _source_index(cfg.root, lambda: maps.enter_context(closing(build(cfg.root, roots=cfg.roots))))
+    legacy = own.production_legacy
+    if legacy is None:
+        legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
     found = _owner_findings(cfg, everything=everything, base=base,
-                            static=reports.static.get((cfg.root, base, everything)))
+                            static=reports.static.get((cfg.root, base, everything)), production_legacy=legacy)
     deliveries = list(reports.deliveries)
     touched = set(found.touched_files).union(*(part['touched_files'] for part in deliveries))
     if own.cached_intent is not None:
@@ -2228,10 +2292,13 @@ def static_check(cfg, *, everything=False, base=None):
             else fallbacks.absent(cfg, baseline)
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
-        legacy = _legacy_lines(fallbacks.open_legacy(cfg, graph)) if everything else []
+        legacy = _legacy_lines(fallbacks.open_legacy(cfg, graph, structured=True)) if everything else []
         lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds],
                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
+        standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy)
+        if standing is not None:
+            lines.append(standing)
         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
         saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
@@ -2260,24 +2327,34 @@ def static_check(cfg, *, everything=False, base=None):
     return status
 
 
-def _owner_findings(cfg, *, everything=False, base=None, static=None):
+def _owner_findings(cfg, *, everything=False, base=None, static=None, production_legacy=None):
     """Owners, copies and static findings of this change; copy discovery runs only here, in check. `everything`
     (`--all`) adds the before lines of the ledger's open legacy handlers (`_legacy_lines`). Without a baseline
     (outside Git, before the first commit, a recorded start this repository lacks) nothing is new and the old ledger
     is check --all's, but an invalid or unresolvable entry of rules.toml or known.toml is red all the same (D4), as
     in pytest and check --static: these are the only findings then."""
-    from . import anchors, owners, sources
+    from . import anchors, ledger, owners, signals, sources
     if not owners.baseline(cfg, base) and not everything:
-        if not sources.catalog_files(cfg):
-            return owners.Findings()
-        with closing(build(cfg.root, roots=cfg.roots)) as graph:
-            return owners.Findings(issues=sources.input_findings(cfg, lambda: graph))
+        found = owners.Findings()
+        if sources.catalog_files(cfg):
+            with closing(build(cfg.root, roots=cfg.roots)) as graph:
+                found.issues = sources.input_findings(cfg, lambda: graph)
+        if production_legacy is None:
+            production_legacy = ledger.unreviewed_production(cfg)
+        standing = signals.standing_backlog((), production_legacy)
+        if standing is not None:
+            found.lines.append(standing)
+        return found
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         index = anchors.collect(graph)
         found = owners.check_findings(cfg, graph, index, base, everything=everything, static=static)
         if everything:
-            from .ledger import open_legacy
-            found.lines = [*found.lines, *_legacy_lines(open_legacy(cfg, graph))]
+            found.lines.extend(_legacy_lines(ledger.open_legacy(cfg, graph, structured=True)))
+        if production_legacy is None:
+            production_legacy = ledger.unreviewed_production(cfg, graph)
+        standing = signals.standing_backlog(found.summary['backlog'], production_legacy)
+        if standing is not None:
+            found.lines.append(standing)
         with graph.con:
             cache.save_structure(graph.con, found.summary)
         return found
@@ -2392,6 +2469,7 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
         from .owners import baseline as owner_baseline
         from .ledger import extra_lines
         result = _ledger_result(cfg, owner_baseline(cfg, base))
+        own.production_legacy = result.production_legacy
         issues, ran = _ledger_findings(result)
         own.issues += issues
         own.lines += extra_lines(result)
@@ -3547,15 +3625,15 @@ def init(cfg, *, preview=False):
     if '[tool.flowguard]' not in text:
         text = text.rstrip() + '\n\n[tool.flowguard]\n'
     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
-    held = _sentinel_tree(sentinel, sentinel.read_text(encoding='utf-8')) if sentinel.exists() else None
-    if held is not None and held not in {_sentinel_tree(sentinel, known) for known in (SENTINEL, *EARLIER_SENTINELS)}:
+    held_sentinel = _sentinel_tree(sentinel, sentinel.read_text(encoding='utf-8')) if sentinel.exists() else None
+    if held_sentinel is not None and held_sentinel not in {_sentinel_tree(sentinel, known) for known in (SENTINEL, *EARLIER_SENTINELS)}:
         raise ValueError(f'{sentinel}: an existing test needs merging with the intent sentinel')
     if not preview:
         cfg.intent.mkdir(parents=True, exist_ok=True)
         sentinel.parent.mkdir(parents=True, exist_ok=True)
     write(pyproject, _register_plugin(cfg, sentinel.parent / 'conftest.py', text, write=write, remove=remove),
           encoding='utf-8')
-    if held != _sentinel_tree(sentinel, SENTINEL):
+    if held_sentinel != _sentinel_tree(sentinel, SENTINEL):
         write(sentinel, SENTINEL, encoding='utf-8')
     elif preview:
         planned.append(cfg.rel(sentinel) + ' (existing sentinel)')
@@ -3618,6 +3696,9 @@ def init(cfg, *, preview=False):
         note = _npm_check(cfg, package, write=write)
         if not preview:
             print(note)
+    if not preview and held_sentinel is None:
+        for line in _baseline_preview(cfg, cache.session_baseline(cfg)):
+            print(line)
     if preview:
         print('init paths:')
         for path in dict.fromkeys(planned):

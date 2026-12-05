@@ -140,7 +140,10 @@ def _detail(root, line):
 def test_check_static_reports_only_new_values_outside_a_check_and_lists_old_ones_with_all(tmp_path):
     _commit(_planning(tmp_path, 'planning_tool_static'))
     code, text = _static(tmp_path)
-    assert code == 0 and _block(text) == [], text            # nothing changed: the first line alone
+    assert code == 0, text
+    [standing] = _block(text)
+    assert standing.startswith('before: standing backlog: ') and 'open structure issue' in standing, text
+    assert 'not blocking' in standing, text
     code, text = _static(tmp_path, '--all')
     assert code == 0, text
     old = next(line for line in _block(text, everything=True) if line.startswith('before: values '))
@@ -1932,13 +1935,16 @@ def test_a_table_the_code_reads_or_deletes_but_never_fills_is_a_structure_proble
     assert code == 0 and _block(text, everything=True) == [
         f'{before.format(model, function)} -> {all_step.format(model)}'
         for model, function in (('Deputy', 'deputiesOf'), ('Deputy', 'purge'), ('Request', 'purge'))], text
-    assert {'uncreated:Deputy', 'uncreated:Request'} == set(_names(tmp_path)), _names(tmp_path)
+    assert set(_names(tmp_path)) == {'uncreated:Deputy', 'uncreated:Request', 'standing backlog'}, _names(tmp_path)
+    assert not _last(tmp_path, 'before: standing backlog:')   # --all already named both issues
     source = tmp_path / 'src/deputies.ts'
     source.write_text(source.read_text().replace('where: { id } }', 'where: { id }, take: 5 }'))
     code, text = _static(tmp_path)
     # the change touches deputiesOf, which reads Deputy: the problem was there before
     assert code == 0 and _block(text) == [
-        before.format('Deputy', 'deputiesOf') + ' -> there at task start; yours to change if your task is about it'], text
+        before.format('Deputy', 'deputiesOf') + ' -> there at task start; yours to change if your task is about it',
+        'before: standing backlog: 1 open structure issue (row creation Request) -> not blocking; flowguard check --static --all',
+    ], text
 
 
 def test_a_prisma_view_the_code_reads_is_not_a_table_without_rows(tmp_path):
@@ -2288,8 +2294,10 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
                                    '"devDependencies": {"vitest": "2.1.9"}}\n'})
     frontend.write_bytes(saved)
     code, text = _static(root)
-    differ = _block(text)
-    assert code == 0 and len(differ) == 1 and differ[0].startswith('impact: declarations OrganizationNavigationLabel: '), text
+    standing, differ = _block(text)
+    assert code == 0 and differ.startswith('impact: declarations OrganizationNavigationLabel: '), text
+    assert standing == ('before: standing backlog: 2 open structure issues (missing columns init-azure-sql.sql, '
+                        'missing columns migrations) -> not blocking; flowguard check --static --all'), text
     shown = _cli_fixture.last(root).splitlines()
     assert shown[0].startswith(f'FlowGuard {__version__} last run: check --static at ') and shown[1] == _cli_fixture.block(text)[0], shown
     assert 'deprecated leads (5.0):' not in shown and not any('label spellings differ' in line for line in shown), shown
@@ -2300,7 +2308,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     run = _run_generated(root, generated)
     output = _text(run.stdout + run.stderr)
     assert run.returncode == 0 and 'PASS FlowGuard check --static' in output, output
-    assert differ[0] in output.splitlines(), output            # the same block, printed by the npm test
+    assert _block(output.partition('PASS FlowGuard check --static')[0]) == [standing, differ], output
     _write(root, {'backend/src/services/notice.service.ts': '''
         export async function notice(prisma: any) {
           await prisma.auditEvent.create({ data: { severity: 'WARN' } });
@@ -2313,6 +2321,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     # the planning_tool_static files are new in this change as well: their own 'WARN' is red too
     assert run.returncode == 1 and 'FAIL FlowGuard check --static: FlowGuard: 2 red, see the FlowGuard block at the end' in output, output
     assert red in output.splitlines(), output
+    assert _lines(output, 'before: standing backlog:') == [standing], output
     assert not run.stderr, run
     details = [
         "values AuditEvent.severity: backend/src/services/authority/authority-integrity-repair.service.ts:repairOrganizationAuthority writes "
@@ -2344,6 +2353,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     # the run before (the npm test above), never this one as a finished check --static (5.0.1 did: PTW-V2-2, a vitest
     # run killed before its report left these lines as its last run)
     assert [line.kind for line in static_lines(observations)['lines']].count('red') == 2
+    assert [line.name for line in static_lines(observations)['lines']].count('standing backlog') == 1
     kept = cache.read_last(_config(root), cache.STATIC)
     assert kept['run'] == 'check --static' and kept['stamp'] < saved['stamp'], (kept, saved)
     shown = _cli_fixture.last(root).splitlines()
@@ -2669,7 +2679,9 @@ def test_check_static_reports_a_new_typescript_fallback_and_a_write_outside_its_
     assert code == 0, text
     _commit(tmp_path, message='ledger')
     code, text = _static(tmp_path)
-    assert code == 0 and _block(text) == [] and text.splitlines()[1:] == [], text     # the 4.3 spelling: no notice
+    standing = ('before: standing backlog: 3 open structure issues (declarations OrganizationNavigationLabel), '
+                '1 unreviewed legacy fallback (1 substitute return) -> not blocking; flowguard check --static --all')
+    assert code == 0 and _block(text) == [standing] and text.splitlines()[1:] == [standing], text
     _write(tmp_path, {'backend/src/services/rogue.ts': '''
         export async function moveEmployee(prisma: any, id: string, unit: string, next: any) {
           try {
@@ -2690,5 +2702,6 @@ def test_check_static_reports_a_new_typescript_fallback_and_a_write_outside_its_
         'red: ledger: New unregistered fallback: rogue.ts:9 catch any can end without raising -> python -m flowguard ledger check prints what to change',
         'red: writers Employee.organizationalUnitId: rogue.ts:moveEmployee writes Employee.organizationalUnitId outside transferEmployee '
         '-> call transferEmployee instead'], text
+    assert _lines(text, 'before: standing backlog:') == [standing], text
     assert '["backend/src/services/rogue.ts:moveEmployee:any"]' in _detail(tmp_path, 'red: ledger: New unregistered fallback: ')
     assert 'rogue.ts:4' not in _cli_fixture.last(tmp_path), text

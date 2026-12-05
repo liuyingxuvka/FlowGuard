@@ -170,6 +170,109 @@ def test_red_loosened_and_known_fixed_are_listed_in_full_and_the_rest_keep_to_te
     assert _block([]) == [f'FlowGuard {VERSION} (since aaaaaaa): 0 red; 1.2 s']
 
 
+def test_standing_backlog_counts_only_structure_issues_not_shown_in_old_details():
+    given = [('declarations:Seen', 'declarations Seen'), ('labels:Seen', 'label Seen'),
+             ('columns:Hidden', 'missing columns Order')]
+    backlog = signals.standing_backlog(given, {'total': 4, 'broad': 1, 'substitute': 2, 'empty': 1})
+    shown_before = Line('before', 'declarations:Seen', text='an old declaration')
+    shown_known = Line('known', 'known.acknowledged', text='an old catalogued issue', detail=('finding: labels:Seen',))
+    red = Line('red', 'same:LATE_FEE', text='the preview drifted')
+    title, complaint, before, standing, known = _block([red, shown_before, shown_known, backlog])
+    assert title == f'FlowGuard {VERSION} (since aaaaaaa): 1 red, 1 before, 1 known; 1.2 s'
+    assert complaint == 'red: the preview drifted'
+    assert before == 'before: an old declaration'
+    assert known == 'known: an old catalogued issue'
+    assert standing.startswith('before: standing backlog: 1 open structure issue (missing columns Order), '
+                               '4 unreviewed legacy fallbacks (1 broad except')
+    assert standing.endswith(' -> not blocking; flowguard check --static --all')
+    assert len(standing) <= 200
+    assert signals.standing_backlog((), {'total': 0}) is None
+    assert _block([shown_before, shown_known, signals.standing_backlog(given[:2])]) == _block([shown_before, shown_known])
+
+
+def test_standing_backlog_uses_fold_line_and_keeps_hidden_issue_in_the_count():
+    from tests.intent_engine._cli_fixture import block
+
+    fixed = Line('known', 'known.seen', text='shown catalog entry', detail=('finding: labels:Known',))
+    shown = Line('before', 'columns:Seen', text='shown before issue')
+    hidden = Line('before', 'columns:Hidden', text='hidden before issue')
+    backlog = signals.standing_backlog([('labels:Known', 'label Known'), ('columns:Seen', 'missing columns Seen'),
+                                       ('columns:Hidden', 'missing columns Hidden'),
+                                       ('declarations:Long', 'declarations ' + 'X' * 200)],
+                                       {'total': 999, 'empty': 999})
+    saturated = [*(_line('changed', number) for number in range(5)), *(_line('impact', number) for number in range(3)),
+                 _line('not compared', 6)]
+    displayed = block('\n'.join(_block([fixed, shown, hidden, backlog, *saturated])))
+    assert len(displayed) == 11
+    assert displayed[1] == 'before: shown before issue'
+    folded = displayed[2]
+    assert folded.startswith('before: 1 more (1 before; plus standing backlog: 2 open structure issues '
+                             '(missing columns Hidden), 999 unreviewed legacy fallbacks')
+    assert folded.endswith(', not blocking) -> python -m flowguard show --last')
+    assert len(folded) <= 200
+    assert displayed[3] == 'known: shown catalog entry'
+    assert 'hidden before issue' not in '\n'.join(displayed)
+    all_lines = _block([fixed, shown, hidden, backlog], everything=True)
+    assert 'before: hidden before issue' in all_lines
+    assert any(line.startswith('before: standing backlog: 1 open structure issue') for line in all_lines)
+
+
+def test_standing_backlog_folds_an_old_detail_when_exactly_two_details_saturate_the_block():
+    from tests.intent_engine._cli_fixture import block
+
+    fixed = Line('known', 'known.seen', text='shown catalog entry', detail=('finding: labels:Known',))
+    hidden = Line('before', 'columns:Hidden', text='hidden before issue')
+    backlog = signals.standing_backlog([('labels:Known', 'label Known'), ('columns:Hidden', 'missing columns Hidden'),
+                                       ('delete:Old', 'delete Old')])
+    saturated = [*(_line('changed', number) for number in range(4)), *(_line('impact', number) for number in range(2)),
+                 _line('not compared', 6), _line('not compared', 7, detail=(signals.NOT_COMPARED_REVIEW,))]
+    original = block('\n'.join(_block([fixed, hidden, *saturated])))
+    assert len(original) == 11
+    with_backlog = block('\n'.join(_block([fixed, hidden, backlog, *saturated])))
+    assert len(with_backlog) == len(original)
+    assert with_backlog[0] == original[0]
+    assert with_backlog[1] == ('before: 1 more (1 before; plus standing backlog: 2 open structure issues '
+                              '(missing columns Hidden, delete Old), not blocking) -> python -m flowguard show --last')
+    assert with_backlog[2:] == original[2:]
+
+
+def test_standing_backlog_reserves_a_line_when_comparison_groups_fill_the_compact_block():
+    from tests.intent_engine._cli_fixture import block
+
+    changed = [_line('changed', number) for number in range(4)]
+    impacts = [_line('impact', number) for number in range(2)]
+    compared = [_line('not compared', number, detail=(reason,)) for number, reason in enumerate((
+        signals.NOT_COMPARED_REVIEW, signals.NO_OBSERVED_CALL, signals.NOT_COMPARED_TESTS + '1', 'async'))]
+    backlog = signals.standing_backlog([('columns:Old', 'missing columns Order')])
+    original = block('\n'.join(_block([*changed, *impacts, *compared])))
+    assert len(original) == 11 and original[-1] == '+1 more: python -m flowguard show --last'
+
+    displayed = block('\n'.join(_block([*changed, *impacts, *compared, backlog])))
+    assert len(displayed) == 11 and displayed[0] == original[0]
+    assert displayed[1].startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
+    assert displayed[2:6] == original[1:5]
+    assert displayed[6:-1] == original[6:-1]
+    assert displayed[-1] == '+2 more: python -m flowguard show --last'
+
+    before = Line('before', 'columns:Old', text='an old column issue')
+    known = Line('known', 'known.attested', text='an unrelated known issue')
+    second = signals.standing_backlog([('columns:Old', 'missing columns Order'), ('delete:Old', 'delete Report')])
+    displayed = block('\n'.join(_block([*changed, *impacts, *compared, before, known, second])))
+    assert len(displayed) == 11
+    assert displayed[1] == ('before: 2 more (1 known, 1 before; plus standing backlog: 2 open structure issues '
+                            '(missing columns Order, delete Report), not blocking) -> python -m flowguard show --last')
+    assert displayed[2:] == block('\n'.join(_block([*changed, *impacts, *compared, backlog])))[2:]
+
+    scope = signals.not_compared('filtered plan', ['plan unavailable'], places=('checks/plan.mjs',), scope=True)
+    no_overflow = [*changed[:3], *impacts, *compared, scope]
+    original = block('\n'.join(_block(no_overflow)))
+    assert len(original) == 11 and not original[-1].startswith('+')
+    displayed = block('\n'.join(_block([*no_overflow, backlog])))
+    assert len(displayed) == 11
+    assert displayed[5:-1] == original[6:]
+    assert displayed[-1] == '+2 more: python -m flowguard show --last'
+
+
 def test_everything_lists_every_line_uncut_and_one_line_per_item_not_compared():
     lines = [_line('changed', number) for number in range(5)] + [_line('not compared', number, detail=('async',)) for number in range(4)]
     lines.append(_line('red', 9, text='subject 9: src/pkg9/file9.py:f9 ' + 'x' * 300))

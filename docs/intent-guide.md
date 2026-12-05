@@ -1,5 +1,11 @@
 # Intent guide
 
+## Historical backlog
+
+In pytest, Vitest, `check` and `check --static`, `before: standing backlog` counts historical structure issues that the block has yet to name and unreviewed production legacy fallbacks. It does not contribute to the headline counts or the exit status. A clean project has no backlog line. Leave unrelated old files for a cleanup the owner requests. `check --static --all` lists the detailed static findings and reviews the legacy groups. `show --last` keeps the full legacy locations behind the compact terminal groups.
+
+The first `init` previews existing structure and high-risk exception sites. If an optional reader is missing, setup prints why the baseline preview is unavailable. `ledger init` records existing fallback handlers and shows representative production sites. `new-task` includes historical examples and the unreviewed ledger count in its brief. Old findings recorded at the baseline are nonblocking. New violations still fail.
+
 The canonical API guide and executable two-anchor example are in [the skill's local reference](../.agents/skills/flowguard/reference.md). The skill installer copies that reference with SKILL.md, so the first rule does not depend on retrieving a web page or guessing the API.
 
 Inside `tests/intent/`, files pytest would collect also run their ordinary tests with pytest's import mode, assertion rewriting and collection settings, using the same module as their intent declarations. Other intent files contribute only their declarations unless named on the command line.

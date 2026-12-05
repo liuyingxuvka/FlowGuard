@@ -109,6 +109,65 @@ def test_ledger_init_records_existing_handlers_as_legacy_and_they_are_not_report
     assert (result.entries, result.legacy, result.fallbacks) == (1, 1, 1)
 
 
+def test_production_legacy_counts_exclude_tests_archives_and_reviewed_entries(tmp_path):
+    write(tmp_path, 'app.py', LEGACY_CODE + SWALLOW + '''
+def inform(work, notify):
+    try:
+        work()
+    except Exception as error:
+        notify(str(error))
+''')
+    for file in ('tests/test_old.py', 'conftest.py', 'record-store/archive.py'):
+        write(tmp_path, file, LEGACY_CODE)
+    write(tmp_path, 'pyproject.toml', '[tool.flowguard]\narchives = ["record-store"]\n')
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    cfg = load_config(tmp_path)
+    assert ledger.unreviewed_production(cfg)['total'] == 0 and not cfg.cache.exists()
+    with closing(build(tmp_path, workers=1)) as graph:
+        preview = ledger.fallback_preview(cfg, graph, unregistered=True, include_empty=False)
+        assert preview == ['  app.py:5 old_reader (Exception -> substitute)', '  app.py:12 swallow (Exception -> empty)',
+                           '  app.py:18 inform (Exception -> other)'], preview
+        report = ledger.init(cfg, graph)
+        assert report[0].startswith(f'FlowGuard fallback ledger created: {ledger.LEDGER}, 6 legacy entries,')
+        assert report[1] == 'Existing production fallbacks are recorded at this baseline and do not fail current tests:'
+        assert report[2:] == preview
+        assert ledger.fallback_preview(cfg, graph, unregistered=True) == []
+        result = ledger.evaluate(cfg, graph)
+        assert not result.red and not result.grey
+        assert result.production_legacy == dict(total=3, broad=3, substitute=1, log=0, empty=1)
+        assert ledger.unreviewed_production(cfg, graph) == result.production_legacy
+    assert ledger.unreviewed_production(cfg) == dict(total=3, broad=0, substitute=0, log=0, empty=0,
+                                                    example='app.py:inform')
+    file = ledger.path(cfg)
+    text = file.read_text(encoding='utf-8')
+    key = 'app.py:swallow:Exception'
+    original = '\n'.join(ledger._entry_lines(key, 1, reason=ledger.LEGACY_REASON, rule=ledger.LEGACY_RULE))
+    file.write_text(text.replace(original, original + '\nreviewed = "The maintainer reviewed this historical handler and its existing contract."'),
+                    encoding='utf-8')
+    assert ledger.unreviewed_production(cfg)['total'] == 2
+    assert evaluate(tmp_path).production_legacy == dict(total=2, broad=2, substitute=1, log=0, empty=0)
+    write(tmp_path, 'pyproject.toml', '[tool.flowguard]\narchives = []\n')
+    assert ledger.unreviewed_production(load_config(tmp_path))['total'] == 3
+    assert evaluate(tmp_path).production_legacy == dict(total=3, broad=3, substitute=2, log=0, empty=0)
+
+
+def test_legacy_production_previews_bound_terminal_and_keep_all_saved_locations(tmp_path, capsys):
+    from tests.intent_engine._cli_fixture import main
+    write(tmp_path, 'app.py', '\n'.join(LEGACY_CODE.replace('old_reader', f'lookup{index}') for index in range(8)))
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    report = init(tmp_path)
+    assert report[0].startswith(f'FlowGuard fallback ledger created: {ledger.LEDGER}, 8 legacy entries, 8 handlers')
+    assert 'lookup0' in report[2] and 'lookup4' in report[-2] and report[-1] == '  +3 more', report
+
+    assert main(['check', '--static', '--all'], cwd=tmp_path) == 0
+    output = capsys.readouterr().out
+    shown, = [line for line in output.splitlines() if line.startswith('before: ledger legacy:')]
+    assert '8 handlers' in shown and 'lookup4' in shown and 'lookup5' not in shown and '+3 more' in shown, shown
+    saved = last(tmp_path)
+    full = [line for line in saved.splitlines() if re.fullmatch(r'    app.py:\d+ lookup\d+', line)]
+    assert [line.rsplit(' ', 1)[-1] for line in full] == [f'lookup{index}' for index in range(8)], saved
+
+
 def test_a_new_catch_all_handler_is_red_and_no_entry_makes_it_green(shop):
     append(shop, SWALLOW)
     found = texts(evaluate(shop, head(shop)))
@@ -941,12 +1000,13 @@ def test_check_all_lists_unreviewed_legacy_fallbacks_of_production_code_by_how_t
         '   Next: review each handler. If callers need the error, let it raise or propagate; otherwise make reason explain what it does, why it may remain, and point rule to a written rule']
     with closing(build(root, workers=1)) as graph:
         assert ledger.open_legacy(cfg, graph) == expected
+        groups = ledger.open_legacy(cfg, graph, structured=True)
     # check --all and check --static --all print them as before lines, one per kind of handler body; without --all
     # none
     from flowguard.intent.cli import _legacy_lines, _owner_findings
     legacy = lambda found: [line for line in found.lines if line.name.startswith('ledger:legacy:')]
-    assert legacy(_owner_findings(cfg, everything=True)) == _legacy_lines(expected) and not legacy(_owner_findings(cfg))
-    assert [(line.kind, line.text, line.step) for line in _legacy_lines(expected)] == [
+    assert legacy(_owner_findings(cfg, everything=True)) == _legacy_lines(groups) and not legacy(_owner_findings(cfg))
+    assert [(line.kind, line.text, line.step) for line in _legacy_lines(groups)] == [
         ('before', f'ledger legacy: {text}', expected[-1].strip().removeprefix('Next: ')) for text in (
             'returns or substitutes another value: 3 handlers: src/shop/stock.py:4 old_reader, web/roles.ts:2 allowedRoles, web/roles.ts:17 scopes',
             'only logs: 1 handler: web/roles.ts:8 notify', 'empty body: 2 handlers: src/shop/stock.py:18 nothing, web/roles.ts:5 syncAll')]

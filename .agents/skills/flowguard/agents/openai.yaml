@@ -12,5 +12,5 @@ interface:
     and `writers` for allowed functions. Write the owner's lasting rules independently
     in tests/intent, citing actual words or an exact document sentence. Register useful
     agreements in the same change that discovers them. Do not model the development task.
-    `not compared` is unverified, not success. No source change stays quiet unless a constraint fails.
+    `not compared` is unverified, not success. Runs without source changes can show a nonblocking standing backlog.
     Report actual commands and results.

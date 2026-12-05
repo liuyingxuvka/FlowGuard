@@ -2402,9 +2402,11 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     change touches. The catalog's findings (`sources.findings`), what the change loosened, the fields it newly
     writes and the documents that describe code it edits (`docs.findings`) join the same list. `old_parameters` names
     the same-name groups whose copies already took their different parameters at the baseline, which every runner's
-    finding of such copies reads (`signals.parameters_finding`)."""
-    from . import health, sources
+    finding of such copies reads (`signals.parameters_finding`). The standing inventory is drawn from the static
+    findings so an ordinary run and a full review cover the same historical scope without replay."""
+    from . import cache, health, sources
     change = Change(cfg, graph, baseline(cfg, base))
+    context = cache.structure_context(cfg, baseline=change.baseline, build=graph.stats['build'])
     copies = health.copies(change, index)
     found = owner_writes(change, index).extend(owner_pairs(change, index))
     found.extend(sources.findings(cfg, graph, change))
@@ -2417,17 +2419,23 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     from . import docs                  # a document's text that describes code this change edits
     found.extend(docs.findings(change, touched_functions(change), everything=everything))
     found.extend(health.values(change))
+    declarations = declarations_differ(change)
+    inventory_only = ()
     if change.baseline or everything:
-        found.extend(declarations_differ(change))
+        found.extend(declarations)
+    else:
+        inventory_only = declarations.issues
     found.extend(health.deletes(change)).extend(health.columns(change))
     found.extend(health.delete_rules(change))
     found.extend(copies).extend(health.writers(change, index)).extend(health.uncreated(change))
     found.extend(health.labels(change))
+    backlog = health.standing_inventory([*found.issues, *inventory_only], found.known)
     if replay:
         found.extend(discover(cfg, graph, index, change, everything=everything))
         found.extend(changed_alone(cfg, graph, index, change))
     found.issues = sources.remaining_finding_sites(cfg, graph, found.issues)
     found = families_ran(health.assess(found), index)
+    found.summary.update(backlog=backlog, backlog_context=context, backlog_clean=not change.files)
     found.ran.add('pair')
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
     found.old_parameters = old_parameters(change, index)
@@ -3101,7 +3109,10 @@ def check_findings(cfg, graph, index, base=None, *, everything=False, static=Non
     from . import health
     change = Change(cfg, graph, baseline(cfg, base))
     found = discover(cfg, graph, index, change, everything=everything).extend(changed_alone(cfg, graph, index, change))
-    return health.assess(families_ran(Findings().extend(static).extend(found), index))
+    checked = health.assess(families_ran(Findings().extend(static).extend(found), index))
+    for key in ('backlog', 'backlog_context', 'backlog_clean'):
+        checked.summary[key] = static.summary[key]
+    return checked
 
 
 def show_lines(cfg, graph, index, name):

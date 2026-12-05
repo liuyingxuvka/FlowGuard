@@ -96,8 +96,9 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
            "agreement, which is the owner's decision." in rules[2], rules[2]
     # R101: FlowGuard is the agent's tool. The rules say what a line means and who decides; none orders the agent to ask
     # or tell the owner, and the agent chooses when to raise an open question.
-    assert rules[3].endswith('after `->` each line says what is known and who decides. You choose when to raise an '
-                             'open question with the owner.'), rules[3]
+    assert rules[3] == ('4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. '
+                        '`standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. '
+                        'You choose when to raise an open question with the owner.'), rules[3]
     assert 'run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file' in rules[4]
     assert 'changed function that `ran in 0 tests`' in rules[4]
     assert 'Treat `ran in project tests` as background' in rules[4]

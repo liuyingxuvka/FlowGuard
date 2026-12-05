@@ -1049,6 +1049,20 @@ def summary(issues, regions, unwritable):
                 regions=regions, unwritable=unwritable)
 
 
+def standing_inventory(issues, known):
+    """Ordered identities and short labels of open findings with a member already present at the task start.
+
+    Declaration mismatches belong here even though their rank leaves them out of the older brief counts. Ownerless
+    writers and findings only for the run's ordinary lines are outside the standing inventory.
+    """
+    from .signals import ignore_covers
+    standing = {issue.name: issue.short for issue in _order(issues)
+                if (issue.rank not in (LINES_ONLY, 6) or issue.family == 'declarations')
+                and any(member not in issue.fresh for member, *_ in issue.parts)
+                and not ignore_covers(issue, known)}
+    return [[name, short] for name, short in standing.items()]
+
+
 def brief_lines(cfg):
     """The brief's lines from the last check or `python -m flowguard docs` run (`cache.structure_summary`): the open
     structure problems and the generated regions out of date, those that cannot be written counted among them, each

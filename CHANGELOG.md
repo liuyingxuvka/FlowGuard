@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (6.2.0)
+
+**Minor release.** Reports add a compact `standing backlog` line for historical structure issues and unreviewed production legacy fallbacks. Existing findings still follow their previous severity and exit rules. Use `check --static --all` or `check --all` to review the debt deliberately.
+
+- `init`, `ledger init`, and `new-task` show representative existing risks. The report distinguishes an existing source preview from an exception handler already recorded in the ledger.
+- Full checks summarize long legacy fallback groups in the terminal. `show --last` keeps the listed positions for deliberate review.
+
 ## v6.1.0 - 2026-12-04 - Name verification gaps and simplify setup
 
 **Minor release.** Reports distinguish verification gaps from ordinary test execution. Existing saved inputs and command entry points remain supported.

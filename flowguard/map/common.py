@@ -461,6 +461,19 @@ def matches_any(path: str, patterns: list[str]) -> bool:
     return any(glob_match(path, p) for p in patterns)
 
 
+def archive_patterns(configured=None):
+    """Paths kept as historical records rather than live project code."""
+    if configured is None:
+        return ('**/docs/**',)
+    if not isinstance(configured, list) or not all(isinstance(item, str) and item.strip('/') for item in configured):
+        raise ValueError('[tool.flowguard] archives must be a list of path patterns')
+    return tuple(item.strip('/') for item in configured)
+
+
+def is_archived(path, patterns):
+    return any(glob_match(path, pattern) or glob_match(path, pattern + '/**') for pattern in patterns)
+
+
 
 def is_test_file(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]

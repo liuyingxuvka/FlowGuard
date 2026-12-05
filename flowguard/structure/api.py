@@ -18,7 +18,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from flowguard.map.common import CACHE_TIMEOUT, MapError, cache_dir, git_blob, git_common_directory, git_path_object, git_run, glob_match, is_test_file, sha256_bytes
+from flowguard.map.common import CACHE_TIMEOUT, MapError, archive_patterns, cache_dir, git_blob, git_common_directory, git_path_object, git_run, is_archived, is_test_file, sha256_bytes
 from . import homes, store
 from .extract import extract
 from .receivers import ReceiverTypes
@@ -28,7 +28,6 @@ from .query import Rows, may_share, tokens
 NODE_COLS = ("id", "file", "module", "qual", "kind", "cls", "line", "end_line", "sig", "doc", "fp", "size", "effects", "build")
 SIMILAR = 0.85
 PRISMA_CLIENT = re.compile(r'(^|/)(@prisma/client|\.prisma/client|generated/prisma)(/|$)')
-ARCHIVES = ('**/docs/**',)        # files no code runs against: database histories, release snapshots
 
 
 def build(root, store_path=None, *, roots=None, force=False, workers=None) -> "MapHandle":
@@ -1039,14 +1038,11 @@ class MapHandle:
     def archived(self, path):
         """Is this file an archive (a database history or release snapshot kept under a `docs` folder), a
         description no code runs against? `[tool.flowguard] archives`, a list of path patterns (`**` crosses
-        folders, a folder covers what is in it), replaces the default `ARCHIVES`; `archives = []` makes every
+        folders, a folder covers what is in it), replaces the default of `docs` folders; `archives = []` makes every
         file live."""
         if 'archives' not in self._derived:
-            patterns = store.project_config(self.root).get('archives', list(ARCHIVES))
-            if not isinstance(patterns, list) or not all(isinstance(item, str) and item.strip('/') for item in patterns):
-                raise ValueError('[tool.flowguard] archives must be a list of path patterns')
-            self._derived['archives'] = tuple(item.strip('/') for item in patterns)
-        return any(glob_match(path, pattern) or glob_match(path, pattern + '/**') for pattern in self._derived['archives'])
+            self._derived['archives'] = archive_patterns(store.project_config(self.root).get('archives'))
+        return is_archived(path, self._derived['archives'])
 
     def _check_sets(self):
         """{Model.field: (per description {description: (values, file, line)}, the gate's set)} of SQL

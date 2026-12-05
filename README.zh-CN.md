@@ -51,7 +51,7 @@ python -m pip install -e .
 python examples/fee-drift-demo/run_demo.py
 ```
 
-当所有已记录的决定都成立时，FlowGuard 安静退居幕后，只打印一行：
+在本次运行没有发现问题、项目也没有历史存量隐患时，FlowGuard 只打印一行。
 
 ```text
 FlowGuard 6.1 (since 99f025e): 0 red; 0.2 s
@@ -145,6 +145,7 @@ def preview_amount(value: float) -> int:
 
 - `red`：你的改动破坏了已记录决定（只有 `red` 会让运行失败）——修代码。
 - `before` / `known`：任务前就存在的问题，行尾说明已知事实和谁来拍板。
+- `before: standing backlog`（6.2 开发版）：汇总仍存在的历史结构隐患和未审查的生产异常兜底，不阻断当前任务。接入时和任务简报会亮出代表性位置。无关旧代码由主人安排专项清理。
 - `changed` / `impact`：返回值变化或相关写入者/文档提醒，顺眼确认即可。
 - `not compared`：直接点名真正的验证盲区（未验证约定、未核查账本文件、以及 `ran in 0 tests` 改动函数）交由 AI 自行核对，已由项目单测跑过的非纯函数另行归入背景（`ran in project tests`）。
 

@@ -192,3 +192,131 @@ def test_init_preserves_the_existing_ci_command_and_previews_runner_changes(tmp_
     status, output = _flowguard(tmp_path, 'init')
     assert status == 0 and path.read_bytes() == pytest_choice, output
     assert ('A fresh CI fragment would run' in output) is not auxiliary_python, output
+
+
+def test_first_init_names_baseline_risks_and_ledger_init_records_them(tmp_path, capsys, monkeypatch):
+    from flowguard.intent import cli
+    from tests.intent_engine._cli_fixture import block
+
+    fee = """\
+def calc_fee(items, rate):
+    total = 0
+    for amount in items:
+        if amount > LIMIT:
+            total += amount * rate
+        else:
+            total += amount
+    return round(total, 2)
+"""
+    root = _commit(tmp_path, {
+        'AGENTS.md': '# Importer\n',
+        'pyproject.toml': '[tool.pytest.ini_options]\npythonpath = ["."]\n',
+        'billing.py': fee.replace('LIMIT', '10'),
+        'preview.py': fee.replace('LIMIT', '20'),
+        'load.py': '''\
+            def load(text):
+                try:
+                    return int(text)
+                except Exception:
+                    return 0
+        ''',
+        'tests/test_importer.py': '''\
+            from billing import calc_fee
+            from load import load
+            from preview import calc_fee as preview_fee
+
+
+            def test_existing_behavior():
+                assert (calc_fee([15], 2), preview_fee([15], 2)) == (30, 15)
+                assert load("absent") == 0
+        ''',
+    })
+    before = _snapshot(root)
+
+    def unexpected_map(*args, **kwargs):
+        pytest.fail('the preview and a warm task must not build the project map')
+
+    with monkeypatch.context() as preview:
+        preview.setattr(cli, 'build', unexpected_map)
+        assert cli.main(['--root', str(root), 'show', 'AGENTS.md']) == 0
+    shown = capsys.readouterr().out
+    assert 'init paths:' in shown and 'AGENTS.md' in shown, shown
+    assert _snapshot(root) == before
+    assert not (root / '.flowguard/cache/map.sqlite').exists()
+
+    code, output = _flowguard(root, 'init')
+    assert code == 0 and output.startswith('Initialized intent sentinel, pytest plugin'), output
+    assert 'copy calc_fee' in output and 'billing.py:calc_fee' in output and 'preview.py:calc_fee' in output, output
+    assert 'load.py:4 load' in output and 'Exception' in output, output
+    assert 'python -m flowguard ledger init' in output and 'do not make current tests red' in output, output
+    assert (root / '.flowguard/cache/map.sqlite').is_file()
+    assert not (root / '.flowguard/ledger.toml').exists()
+
+    def baseline_risks():
+        code, output = _flowguard(root, 'new-task')
+        assert code == 0, output
+        risks = [line for line in output.splitlines() if line.startswith('Baseline risks: ')]
+        assert len(risks) == 1, output
+        [risk] = risks
+        assert '1 historical structure issue (copy calc_fee)' in risk, risk
+        assert risk.endswith('-> recorded risks do not block tests'), risk
+        return risk
+
+    risk = baseline_risks()
+    assert 'unregistered fallback example' in risk and 'load.py:4 load' in risk and 'Exception' in risk, risk
+    code, output = _flowguard(root, 'ledger', 'init')
+    assert code == 0, output
+    assert output.splitlines()[0].startswith('FlowGuard fallback ledger created: .flowguard/ledger.toml, 1 legacy entry'), output
+    assert 'load.py:4 load' in output and 'Exception' in output, output
+    assert 'do not fail current tests' in output and 'New handlers' in output and 'will fail pytest' in output, output
+    _commit(root, message='Record the adopted baseline')
+
+    risk = baseline_risks()
+    assert '1 unreviewed legacy fallback (load.py:load)' in risk and 'unregistered fallback' not in risk, risk
+    result = _pytest(root, 'tests/test_importer.py')
+    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+    lines = block(result)
+    assert ': 0 red; ' in lines[0], lines
+    assert len(lines) == 2 and lines[1].startswith('before: standing backlog: '), lines
+    assert '1 open structure issue' in lines[1] and '1 unreviewed legacy fallback' in lines[1], lines
+
+    # The same pinned baseline reuses the saved inventory.
+    with monkeypatch.context() as warm:
+        warm.setattr(cli, 'build', unexpected_map)
+        assert cli.main(['--root', str(root), 'new-task']) == 0
+    assert '1 historical structure issue (copy calc_fee)' in capsys.readouterr().out
+
+    # A previously scanned backlog refreshes on a new HEAD even without either integration marker.
+    _write(root, {'preview.py': 'from billing import calc_fee\n'})
+    (root / 'tests/test_flowguard_intent.py').unlink()
+    (root / '.flowguard/ledger.toml').unlink()
+    _commit(root, message='Repair the preview fee and remove the setup markers')
+    code, output = _flowguard(root, 'new-task')
+    assert code == 0 and 'new task from HEAD' in output, output
+    assert 'open structure issue' not in output and 'historical structure issue' not in output, output
+    assert 'unregistered fallback example load.py:4 load' in output, output
+
+    with monkeypatch.context() as warm:
+        warm.setattr(cli, 'build', unexpected_map)
+        assert cli.main(['--root', str(root), 'new-task']) == 0
+    shown = capsys.readouterr().out
+    assert 'unregistered fallback example load.py:4 load' in shown and 'structure issue' not in shown, shown
+
+
+def test_an_unavailable_optional_reader_explains_the_advisory_scan_and_preserves_installation(tmp_path, capsys, monkeypatch):
+    from flowguard.intent import cli
+    from flowguard.structure.extract import OptionalReaderUnavailable
+
+    root = _commit(tmp_path, {'app.py': 'def ready(): return True\n', 'client.ts': 'export const ready = true;\n'})
+
+    def missing_reader(*args, **kwargs):
+        raise OptionalReaderUnavailable('client.ts: typescript reader unavailable: missing optional grammar')
+
+    monkeypatch.setattr(cli, 'build', missing_reader)
+    assert cli.main(['--root', str(root), 'init']) == 0
+    output = capsys.readouterr().out
+    assert output.startswith('Initialized intent sentinel, pytest plugin'), output
+    assert 'Baseline preview unavailable: client.ts: typescript reader unavailable: missing optional grammar' in output, output
+    assert (root / 'tests/test_flowguard_intent.py').is_file()
+    assert (root / 'AGENTS.md').is_file()
+    assert not (root / '.flowguard/cache/map.sqlite').exists()

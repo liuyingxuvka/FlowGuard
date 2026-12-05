@@ -13,7 +13,7 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
-from flowguard.map.common import read_source
+from flowguard.map.common import MapError, read_source
 from flowguard.map.discovery_syntax import _FileVisitor, _name as _call_spelling
 from flowguard.map.inventory import parse_python, syntax_tree
 from . import analysis as fgs
@@ -1571,6 +1571,10 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
     return out
 
 
+class OptionalReaderUnavailable(MapError):
+    """The selected source reader needs an optional dependency."""
+
+
 def extract(root: Path, rel: str, data: bytes, module: str, is_test: bool) -> dict:
     """One file-fact interface; Python remains native and grammars load on demand."""
     from .readers.registry import language_for, extract as foreign
@@ -1578,16 +1582,15 @@ def extract(root: Path, rel: str, data: bytes, module: str, is_test: bool) -> di
     if language != 'python':
         from importlib.metadata import PackageNotFoundError
         from .readers.common import GRAMMARS
-        from flowguard.map.common import MapError
         try:
             return foreign(root, rel, data, module, is_test)
         except (PackageNotFoundError, ModuleNotFoundError) as error:
             missing = getattr(error, 'name', None)
             if missing not in {'tree-sitter', 'tree_sitter', *GRAMMARS[language][:2]}:
                 raise
-            raise MapError(f'{rel}: {language} reader unavailable: missing {missing} -> pip install '
-                           '"flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git", or list it in '
-                           '[tool.flowguard] exclude') from error
+            raise OptionalReaderUnavailable(f'{rel}: {language} reader unavailable: missing {missing} -> pip install '
+                                            '"flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git", '
+                                            'or list it in [tool.flowguard] exclude') from error
     facts = _extract_python(root, rel, data, module, is_test)
     facts['language'] = 'python'
     import sys

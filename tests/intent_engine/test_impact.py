@@ -1677,23 +1677,28 @@ def test_an_old_label_disagreement_is_a_lead_only_when_the_change_edits_a_table_
         header: ("const HEADER_SCALE_LABELS: Record<string, string> = {\n  days: 'Days',\n  weeks: 'Weeks',\n  months: 'Months',\n};\n"
                  'export function TimelineHeader() {\n  return HEADER_SCALE_LABELS;\n}\n'),
     })
-    def labels():
+    def labels(*remaining):
         code, text = _flowguard(tmp_path, 'check', '--static')
         assert code == 0, text
+        standing = [line.partition(' -> ')[0] for line in text.splitlines() if line.startswith('before: standing backlog: ')]
+        issues = f'{len(remaining)} open structure issue{"s" if len(remaining) != 1 else ""}'
+        assert standing == [f'before: standing backlog: {issues} ({", ".join(remaining)})'], text
         code, last = _flowguard(tmp_path, 'show', '--last')
-        return sorted(line.partition(' was ')[0] for line in last.splitlines() if ' labels ' in line)
+        assert code == 0, last
+        return sorted(line.partition(' was ')[0] for line in last.splitlines() if line.startswith('before: labels '))
     code, text = _flowguard(tmp_path, 'check', '--static', '--all')
-    assert sorted(line.partition(' was ')[0] for line in text.splitlines() if ' labels ' in line) == [
+    assert code == 0 and 'standing backlog: ' not in text, text
+    assert sorted(line.partition(' was ')[0] for line in text.splitlines() if line.startswith('before: labels ')) == [
         'before: labels GRANULARITY_OPTIONS at UtilizationToolbar.tsx:GRANULARITY_OPTIONS',
         'before: labels HEADER_SCALE_LABELS at ChartControlCard.tsx:HEADER_SCALE_LABELS'], text
     _write(tmp_path, {card: PT_CHART_CARD.replace('Date.UTC(year, 11, 28)', 'Date.UTC(year, 11, 28, 0)')})
-    assert labels() == []
+    assert labels('labels GRANULARITY_OPTIONS', 'labels HEADER_SCALE_LABELS') == []
     # A comment inside a table's declaration, or its members in another order, edits that table: its family's old
     # finding is a lead, the other's not.
     _write(tmp_path, {card: PT_CHART_CARD.replace("  months: 'Mths',\n", "  months: 'Mths', // the header's scale\n")})
-    assert labels() == [f'before: labels HEADER_SCALE_LABELS at {card}:HEADER_SCALE_LABELS']
+    assert labels('labels GRANULARITY_OPTIONS') == [f'before: labels HEADER_SCALE_LABELS at {card}:HEADER_SCALE_LABELS']
     _write(tmp_path, {card: PT_CHART_CARD.replace("  { value: 'YEAR', label: 'Year' },\n", "  { label: 'Year', value: 'YEAR' },\n")})
-    assert labels() == [f'before: labels GRANULARITY_OPTIONS at {toolbar}:GRANULARITY_OPTIONS']
+    assert labels('labels HEADER_SCALE_LABELS') == [f'before: labels GRANULARITY_OPTIONS at {toolbar}:GRANULARITY_OPTIONS']
 
 PT_SQL_SCHEMA = """datasource db {
   provider = "sqlserver"
@@ -1766,13 +1771,20 @@ def test_an_old_problem_of_a_sql_description_is_a_lead_only_when_the_change_edit
     setup, schema = 'backend/prisma/azure-sql-setup.sql', 'backend/prisma/schema.prisma'
     _commit(tmp_path, {schema: PT_SQL_SCHEMA, setup: PT_SQL_SETUP})
 
-    def leads(*options):
+    def leads(*options, remaining=None):
         code, text = _flowguard(tmp_path, 'check', '--static', *options)
         assert code == 0, text
-        if not options:
-            text = _flowguard(tmp_path, 'show', '--last')[1]
-        return sorted(line.partition(' was ')[0].replace(setup, 'azure-sql-setup.sql')
-                      for line in text.splitlines() if line.startswith('before: '))
+        standing = [line for line in text.splitlines() if line.startswith('before: standing backlog: ')]
+        if remaining is not None:
+            issues = f'{remaining} open structure issue{"s" if remaining != 1 else ""}'
+            assert len(standing) == 1 and standing[0].startswith(f'before: standing backlog: {issues} ('), text
+        if options:
+            assert not standing, text
+        else:
+            code, text = _flowguard(tmp_path, 'show', '--last')
+            assert code == 0, text
+        return sorted(line.partition(' was ')[0].replace(setup, 'azure-sql-setup.sql') for line in text.splitlines()
+                      if line.startswith('before: ') and not line.startswith('before: standing backlog: '))
     every = [f'before: columns azure-sql-setup.sql against {schema} at azure-sql-setup.sql',
              'before: declarations DeputyAssignment.role at azure-sql-setup.sql:11',
              'before: declarations UserRole.role at azure-sql-setup.sql:4']
@@ -1780,11 +1792,11 @@ def test_an_old_problem_of_a_sql_description_is_a_lead_only_when_the_change_edit
     for old, new in (('[fte_share] <= 2.0000', '[fte_share] <= 1.0000'), ('DECIMAL(6,4)', 'DECIMAL(7,4)'),
                      ("CHECK ([id] <> '')", "CHECK ([id] <> '-')")):
         _write(tmp_path, {setup: PT_SQL_SETUP.replace(old, new)})
-        assert leads() == [], new
+        assert leads(remaining=3) == [], new
     # An edit of the user_roles statement, a comment inside it too, touches that table's findings only.
     _write(tmp_path, {setup: PT_SQL_SETUP.replace("[role] NVARCHAR(20) NOT NULL,\n    CONSTRAINT [CK_user_roles",
                                                   "[role] NVARCHAR(20) NOT NULL, -- the app role\n    CONSTRAINT [CK_user_roles")})
-    assert leads() == [every[0], every[2]]
+    assert leads(remaining=1) == [every[0], every[2]]
     # An edit of the Prisma schema touches the findings as before.
     _write(tmp_path, {setup: PT_SQL_SETUP, schema: PT_SQL_SCHEMA.replace('  VIEWER\n', '  VIEWER\n  // read only\n')})
     assert leads() == every

@@ -51,7 +51,7 @@ python -m pip install -e .
 python examples/fee-drift-demo/run_demo.py
 ```
 
-When all recorded decisions hold, FlowGuard stays quiet in one line:
+FlowGuard prints one line when the run has no findings and the project has no standing backlog.
 
 ```text
 FlowGuard 6.1 (since 99f025e): 0 red; 0.2 s
@@ -145,6 +145,7 @@ Start each task with `python -m flowguard new-task`, then read the closing block
 
 - `red`: your change broke a recorded decision (only `red` fails the run) — fix the code.
 - `before` / `known`: pre-existing issues, stating what is known and who decides.
+- `before: standing backlog` (6.2 development): a nonblocking count of remaining historical structure issues and unreviewed production legacy fallbacks. Setup and the task brief show examples. Review unrelated old code when the owner asks for a cleanup.
 - `changed` / `impact`: changed return values or related writers/docs worth a quick check.
 - `not compared`: directly names genuine blind spots (unverified agreements, unchecked ledger files, and `ran in 0 tests` edits) for the agent to check, while listing non-pure functions already exercised by passing project tests separately (`ran in project tests`).
 

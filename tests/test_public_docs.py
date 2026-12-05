@@ -76,7 +76,8 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
         assert condition in text.lower()
     assert 'Do not model the development task' in text
     assert 'show "what it decides"' in text
-    assert 'not success' in text and 'No source change stays quiet unless a constraint fails.' in text
+    backlog = 'Runs without source changes can show a nonblocking standing backlog.'
+    assert 'not success' in text and backlog in text
     guide = SKILL / 'reference.md'
     assert re.search(r'\[[^\]]+\]\(reference.md\)', text) and guide.is_file()
     assert 'def WINDOW(days):' in guide.read_text(encoding='utf-8')
@@ -84,7 +85,7 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
     for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', ROOT / 'docs/intent-guide.md', SKILL / 'SKILL.md'):
         assert 'def WINDOW(days):' not in path.read_text(encoding='utf-8')
     prompt = (SKILL / 'agents/openai.yaml').read_text(encoding='utf-8')
-    assert 'No source change stays quiet unless a' in prompt and 'python -m flowguard show' in prompt
+    assert backlog in prompt and 'python -m flowguard show' in prompt
     assert 'ordinary tests' in prompt and 'Do not model the development task' in prompt
 
 

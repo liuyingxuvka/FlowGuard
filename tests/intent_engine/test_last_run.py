@@ -38,6 +38,27 @@ def test_the_last_run_round_trips_through_the_cache_meta_and_is_none_before_any_
     assert cache.read_last(cfg)['lines'] == []
 
 
+def test_show_last_keeps_the_standing_backlog_as_saved_and_names_each_undisplayed_issue(tmp_path, capsys):
+    from flowguard.intent import signals
+
+    cfg = load_config(tmp_path)
+    displayed = Line('known', 'known.choice', text='known catalog entry', detail=('finding: labels:Seen',))
+    backlog = signals.standing_backlog([('labels:Seen', 'label Seen'), ('columns:Unseen', 'missing columns Order')],
+                                       {'total': 4, 'broad': 1, 'substitute': 1, 'empty': 2})
+    lines = [displayed, backlog]
+    title = signals.title(lines, baseline='a' * 40, kind='task', seconds=0.25)
+    payload = signals.last_run(lines, 0, scope='repo', run='check --static', stamp=1.5, baseline='a' * 40,
+                               kind='task', title=title, seconds=0.25)
+    cache.keep_last(cfg, payload)
+    assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[1] == title and '0 red, 1 known' in title
+    assert shown[2:4] == ['known: known catalog entry', '    finding: labels:Seen']
+    assert shown[4].startswith('before: standing backlog: 1 open structure issue (missing columns Order), '
+                               '4 unreviewed legacy fallbacks (1 broad except, 1 substitute return, 2 empty body)')
+    assert shown[5:] == ['    columns:Unseen: missing columns Order']
+
+
 def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_and_leave_every_other_show_alone(tmp_path, capsys):
     root = str(tmp_path)
     assert cli.main(['--root', root, 'show', '--last']) == 0

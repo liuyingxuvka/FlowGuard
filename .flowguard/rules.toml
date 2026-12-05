@@ -48,3 +48,11 @@ source = 'R106 picked "B. 还是不收这种写法，但允许把审过的旧条
 [rule.named-suppress]
 text = "The ledger lists contextlib.suppress of named, non-broad error types as it lists except T: pass; suppress of Exception or BaseException, or of no named type, stays refused."
 source = 'R106 picked "A. 第二种也收，只要写的是具体的错误类型；"什么错都接住"的写法照样不收。这是放宽，不影响已有的用法。WorldGuard 和 LogicWriting 这两个项目自己规定不许用第二种，它们的规定不变。（推荐）"'
+
+[rule.standing-backlog]
+text = "Each pytest, Vitest, check and static check reports remaining historical structure issues and unreviewed legacy fallbacks in one nonblocking before summary when present. Only new violations fail, and the summary does not authorize edits to unrelated files."
+source = 'R126 "历史遗留隐患依然不能报 `red` 阻断当前工作，只有本次改动新引入的违规才报 `red`（退出码 1，必须修）；但如果仓库里还留有未解决的历史结构隐患或未审查的旧账异常兜底，每一次运行（`pytest`、`Vitest`、`check`、`check --static`）的结尾块都要用 1 行精炼的 `before` 存量汇总告诉我还有多少历史隐患留在那里（全仓真清零时则不显示），同时明确标明不阻断当前任务、不要诱导 AI 擅自去改无关老文件。"'
+
+[rule.onboarding-risk-preview]
+text = "Initial setup, ledger initialization and the task brief name representative existing risks and explain that baselined risks do not make current tests red."
+source = 'R126 "在首次执行 `flowguard init` 和 `flowguard ledger init`（以及 `new-task` 简报）时，直接把项目里已有的代表性高危隐患（比如宽泛 `except Exception`、静默返回替代值、漂移同名函数等）亮出来给用户看到，同时说明已记入基线不会让当前测试变红。"'

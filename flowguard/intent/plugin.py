@@ -1404,7 +1404,7 @@ class Observations:
         compared items and FlowGuard's own seconds). A session where pytest ran no test reports just its source checks.
         True when a line is red."""
         timing = time.perf_counter()
-        from . import signals, sources
+        from . import cache, signals, sources
         from .imports import imported_hash, loaded_outside
         model, items = self.state.model, []
         if not self.state.no_test:
@@ -1475,7 +1475,8 @@ class Observations:
                               + ': cannot be parsed, only this file is unverified: ' + issue.message)
                 self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
                                 places=(issue.file,), scope=True)
-        found = None
+        found, inventory = None, ()
+        collector = _SIGNALS.get()
         catalog = sources.catalog_files(self.cfg)
         from ..map.common import MapError
         if self.map_error is None:      # else the map could not be built when the session began (`_map`)
@@ -1484,7 +1485,6 @@ class Observations:
                     # The map checks need no replay: owner writes and pairs, values, the catalog, structure problems.
                     from . import anchors, owners
                     graph = self.state.get_map()   # the map's index also holds the TS/JS owners (check --static reads it)
-                    collector = _SIGNALS.get()
                     everything = collector.everything if collector is not None else False
                     key = (self.cfg.root, self.requested_base, everything)
                     if collector is not None and key in collector.static:
@@ -1496,11 +1496,20 @@ class Observations:
                         if collector is not None:
                             collector.static[key] = found
                     self.structure = found.summary         # the session brief's count of open structure problems
-                elif catalog:
-                    # Without a change the map checks do not run; an invalid rules.toml or known.toml, or a known entry
-                    # whose site names nothing on the map, is red in every run (D4).
+                else:
                     with self.state.timed('map checks'):
-                        self.issues.extend(sources.input_findings(self.cfg, self.state.get_map))
+                        if collector is None and self.runtime.baseline:
+                            inventory = cache.structure_inventory(self.cfg, baseline=self.runtime.baseline)
+                            if inventory is None:
+                                # A cold inventory is source evidence only. Keep the existing selection of verdicts.
+                                from . import anchors, owners
+                                graph = self.state.get_map()
+                                snapshot = owners.static_findings(self.cfg, graph, anchors.collect(graph),
+                                                                  self.runtime.baseline)
+                                self.structure = snapshot.summary
+                        if catalog:
+                            # Invalid catalog entries are red even when an unchanged run skips the map checks (D4).
+                            self.issues.extend(sources.input_findings(self.cfg, self.state.get_map))
             except MapError as error:
                 self.map_error = str(error)
                 found = None
@@ -1577,17 +1586,22 @@ class Observations:
                       source_changed=self.changed or bool(self.mapped),
                       comparison_requested=self.comparison_requested and not self.state.no_test, items=items,
                       checked_copies=sorted(self.checked_copies),
+                      production_legacy=fallbacks.production_legacy,
                       function_tests={target: sorted(tests) for target, tests in self.function_tests.items()},
                       seconds=self.state.tool_seconds + getattr(self.runtime, 'seconds', 0) + time.perf_counter() - timing)
         delivery = self.delivery()
         self.lines, self.ignored = signals.collect([delivery], found)
+        if collector is None:
+            structure = self.structure['backlog'] if self.structure is not None else inventory or ()
+            standing = signals.standing_backlog(structure, fallbacks.production_legacy)
+            if standing is not None:
+                self.lines.append(standing)
         from dataclasses import fields
         from .flow import Event
         names = [field.name for field in fields(Event)]
         self.payload = observation_payload(dict(stamp=self.state.started, baseline=self.runtime.baseline, items=report,
                                   events=[{name: getattr(event, name) for name in names}
                                           for event in self.state.events if type(event) is Event]))
-        collector = _SIGNALS.get()
         if collector is not None:
             # `check` reads its batch's report and delivery, and renders the block itself.
             collector.append(report)
