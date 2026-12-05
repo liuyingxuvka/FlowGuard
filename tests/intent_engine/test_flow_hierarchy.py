@@ -128,6 +128,17 @@ def verified(tmp_path, **kwargs):
     return model,engine,captured
 
 
+def test_internal_lower_contract_failure_reaches_the_flow_caller(tmp_path, monkeypatch):
+    model, engine, _, _ = project(tmp_path)
+
+    def broken_contract(_rule):
+        raise RuntimeError('lower verifier initialization failed')
+
+    monkeypatch.setattr(engine, 'contract_summary', broken_contract)
+    with pytest.raises(RuntimeError, match='lower verifier initialization failed'):
+        engine.run_flow(model.flows['PARENT'])
+
+
 
 
 

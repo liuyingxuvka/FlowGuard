@@ -426,10 +426,10 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 
-["flowguard/intent/flow.py:_engine_contracts:Exception"]
+["flowguard/intent/flow.py:_engine_contracts:(Unverified, WitnessUnavailable)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "An unverified lower registration or an unavailable witness cannot establish a lower contract. The flow reports its identity and the underlying reason. Unexpected failures reach the verifier's caller."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/flow.py:_engine_contracts:Unverified"]
 count = 1
@@ -457,7 +457,7 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 
 ["flowguard/intent/flow.py:runtime_check:Exception"]
-count = 2
+count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 
@@ -465,6 +465,11 @@ rule = "旧账"
 count = 3
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+
+["flowguard/intent/flow.py:runtime_check:WitnessUnavailable"]
+count = 1
+reason = "Keep a lower result unverified when its actual witness could not be established. The flow keeps the original witness reason, and other failures are handled by the verifier's caller."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/flow.py:runtime_check:_DomainError"]
 count = 1

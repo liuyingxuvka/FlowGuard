@@ -386,7 +386,7 @@ def _child_scopes(child, parent, node, cases, index):
 
 def _engine_contracts(model, engine, contracts, rules):
     """Reuse the existing contract/witness owner, never infer proof from a dict."""
-    from .engine import Engine
+    from .engine import Engine, WitnessUnavailable
     supplied = dict(contracts or {})
     red, grey = [], []
     needed = {getattr(n.model, 'id', n.model): n.model for n in model.nodes if n.model is not None}
@@ -414,6 +414,8 @@ def _engine_contracts(model, engine, contracts, rules):
                 raise Unverified(f'{identifier}: lower model is not a registered Rule or child Flow')
             else:
                 current = _current_rule(engine, identifier)
+            if current is None:
+                raise Unverified(f'{identifier}: lower model has no registered active rule')
             contract = supplied[identifier] = dict(engine.contract_summary(current))
             supplied[current.id] = engine.contract_summary(current)
             if child is not None:
@@ -424,7 +426,7 @@ def _engine_contracts(model, engine, contracts, rules):
                            if key[0] == current.id for reason in value.get('red', ()))
             elif contract['verdict'] != 'ok' or not contract.get('complete'):
                 grey.append(f'lower model {identifier}: real contract is not a complete verified finite contract')
-        except Exception as error:
+        except (Unverified, WitnessUnavailable) as error:
             grey.append(f'{identifier}: real contract unavailable ({type(error).__name__}: {error})')
     return supplied, red, grey
 
@@ -602,6 +604,8 @@ def _event_integrity(case, events):
 
 def runtime_check(model, events, index, *, rules=None, contracts=None, engine=None, _context=None, _scopes=None,
                   _observed_only=False):
+    from .engine import WitnessUnavailable
+
     _context = _context if _context is not None else dict(stack=[], proofs={}, children={})
     rules = rules or (engine.m.rules if engine is not None and hasattr(engine, 'm') else {})
     if _observed_only:
@@ -647,7 +651,7 @@ def runtime_check(model, events, index, *, rules=None, contracts=None, engine=No
                 if mismatch: red.append(f'{case}: {mismatch}')
             except Unverified as error: grey.append(f'{case}: {error}')
             except _DomainError as error: red.append(f'{case}: {error}')
-            except Exception as error: grey.append(f'{case}: lower witness unavailable ({type(error).__name__}: {error})')
+            except WitnessUnavailable as error: grey.append(f'{case}: lower witness unavailable ({type(error).__name__}: {error})')
             if sequence:
                 edge = sequence[-1], node.name
                 if edge not in edges:
