@@ -1075,7 +1075,7 @@ class Capture:
             try:
                 self.on_event(event)
             except Exception as error:
-                self.diagnostic_issues.append('diagnostics unavailable: callback raised ' + type(error).__name__)
+                self.diagnostic_issues.append(f'diagnostics unavailable: callback raised {type(error).__name__}: {error}')
                 self.on_event = None
 
     def _in_model_scope(self, anchor, frame):

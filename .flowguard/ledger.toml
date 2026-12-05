@@ -415,6 +415,7 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A failed optional diagnostics callback records its type and original text and is disabled for this capture. Actual events and model violations still reach the caller. The callback and interrupt regressions verify that an ordinary exception preserves the result and an interrupt propagates."
 
 ["flowguard/intent/flow.py:Capture._callback:(AttributeError, ValueError, TypeError)"]
 count = 1

@@ -236,7 +236,7 @@ def test_a_broken_optional_callback_does_not_replace_real_model_red(tmp_path):
     changed = [event for event in capture.events if event.anchor != 'LOAD']
     changed = [replace(event, sequence=n) for n, event in enumerate(changed, 1)]
     assert runtime_check(pipeline(), changed, index)['red']
-    assert len(capture.diagnostic_issues) == 1 and 'OSError' in capture.diagnostic_issues[0]
+    assert capture.diagnostic_issues == ['diagnostics unavailable: callback raised OSError: optional observer unavailable']
     assert not capture.issues
 
 
