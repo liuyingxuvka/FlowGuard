@@ -368,7 +368,8 @@ def _copy_pointers(graph, index, anchors, homes, results, words, full):
             lines.append(found['reason'])
         from .owners import look_alikes      # static copy candidates, the same ones check runs for an owner
         registered = {a.target for a in index.entries if a.kind == 'sensor'}
-        for candidate in [*found['candidates'], *look_alikes(load_config(graph.root), graph, target, excluded | registered)]:
+        alike = look_alikes(load_config(graph.root), graph, target, excluded | registered, notices=lines)
+        for candidate in [*found['candidates'], *alike]:
             node = graph.node(candidate['id'])
             if node:
                 candidate = dict(candidate, file=node['file'], line=node['line'])

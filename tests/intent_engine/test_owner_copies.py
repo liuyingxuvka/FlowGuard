@@ -775,6 +775,59 @@ def test_copy_discovery_uses_sealed_source_and_a_look_alike_it_cannot_run_leaves
     assert owners.COPY_DISCOVERY in discovered().ran
 
 
+def test_copy_discovery_records_read_errors_and_does_not_claim_completion(tmp_path, monkeypatch):
+    from contextlib import closing
+    from flowguard.intent import owners, signals
+    from flowguard.intent.config import load_config
+    from flowguard.structure import build
+
+    _project(tmp_path, {'a.py': '# flowguard: same LIMIT ref\ndef owner(value: float) -> float:\n    return value * 0.5\n',
+                        'b.py': 'def preview(value: float) -> float:\n    return value * 0.5\n'})
+    cfg = load_config(tmp_path)
+    read, replayed, replay = owners.read_source, [], owners._replay
+
+    def record(row, inputs, names, previous=None):
+        replayed.append(row['id'])
+        return replay(row, inputs, names, previous)
+
+    monkeypatch.setattr(owners, '_replay', record)
+    with closing(build(tmp_path, roots=cfg.roots)) as graph:
+        index = anchors.collect(graph)
+        change = owners.Change(cfg, graph, None)
+        normal = owners.discover(cfg, graph, index, change, everything=True)
+        assert owners.COPY_DISCOVERY in normal.ran and not normal.lines
+        assert replayed == ['a:owner', 'b:preview']
+
+        def inaccessible(path):
+            if path == tmp_path / 'b.py':
+                raise PermissionError('the indexed candidate is now unreadable')
+            return read(path)
+
+        with monkeypatch.context() as failing_candidate:
+            failing_candidate.setattr(owners, 'read_source', inaccessible)
+            found = owners.discover(cfg, graph, index, change, everything=True)
+            assert owners.COPY_DISCOVERY not in found.ran
+            [failed] = found.lines
+            assert failed.kind == 'not compared' and failed.places == ('b.py',)
+            assert failed.detail == ('PermissionError: the indexed candidate is now unreadable',)
+            block = signals.render_block(found.lines, title='result').splitlines()
+            assert 'b.py' in block[1] and 'the indexed candidate is now unreadable' in block[1]
+            shown = owners.show_lines(cfg, graph, index, 'LIMIT')
+            assert 'copies not searched in b.py: PermissionError: the indexed candidate is now unreadable' in shown
+
+        def unavailable(*_):
+            raise OSError('the reference expressions cannot be read')
+
+        monkeypatch.setattr(anchors, 'decision_reading', unavailable)
+        found = owners.discover(cfg, graph, index, change, everything=True)
+        assert owners.COPY_DISCOVERY not in found.ran
+        [failed] = found.lines
+        assert failed.kind == 'not compared' and failed.places == ('a.py:2',)
+        assert failed.detail == ('reference is unavailable: OSError: the reference expressions cannot be read',)
+        block = signals.render_block(found.lines, title='result').splitlines()
+        assert 'LIMIT' in block[1] and 'the reference expressions cannot be read' in block[1]
+
+
 def test_manual_copy_discovery_does_not_execute_module_initialization_or_function_effects(tmp_path, monkeypatch):
     marker = tmp_path / 'executed.txt'
     _project(tmp_path, {'reference.py': f'''

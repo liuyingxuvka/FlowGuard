@@ -140,6 +140,7 @@ rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the ca
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A malformed intent file records its filename, syntax line, and original parser message while the scanner continues through independent files."
 
 ["flowguard/intent/calibration.py:_instrumented:(AttributeError, sites.NotMutable)"]
 count = 1
@@ -195,11 +196,13 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A partial multiline pytest setting often cannot be parsed; the next line is read until complete, and an edit is accepted only if the effective option changes while literal text is preserved."
 
 ["flowguard/intent/cli.py:_owner_rules_unverified:IntentError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The loader owns the invalid source diagnostic and prints its reason; this report omits a second owner rule warning for the same invalid declaration."
 
 ["flowguard/intent/cli.py:_show_signals:(OSError, ValueError)"]
 count = 2
@@ -211,6 +214,7 @@ reviewed = "A verification result and its saved record already exist when termin
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "At the command boundary a failed operation prints the original error text to stderr and exits with status two."
 
 ["flowguard/intent/debug.py:show_observation:Unverified"]
 count = 1
@@ -549,31 +553,37 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unreadable reference produces a named not compared diagnostic with its original cause and the run withholds complete copy discovery."
 
 ["flowguard/intent/owners.py:_functions:(SyntaxError, OSError, UnicodeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A mapped source file that fails a second read is named with the original error, and comparisons cannot claim complete discovery."
 
 ["flowguard/intent/owners.py:_owner_at_baseline:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Invalid historical Python cannot establish a valid owner declaration; discovery compares available candidates conservatively without claiming that the invalid source declared an owner."
 
 ["flowguard/intent/owners.py:changed_alone:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An invalid historical source provides no callable version to establish equivalence between former lookalikes, so the heuristic leaves the candidate unjudged."
 
 ["flowguard/intent/owners.py:changed_alone:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unclassifiable parameter supplies no defensible representative input; the heuristic leaves this candidate out of the changed alone comparison."
 
 ["flowguard/intent/owners.py:watchdog:_Timeout"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A pending interruption arriving after the scoped replay completed is drained before the next caller; an interruption during the replay still propagates."
 
 ["flowguard/intent/cache.py:_vacuum_map:sqlite3.OperationalError"]
 count = 1
@@ -604,11 +614,13 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The refused hook records the original reason at its observation point and excludes the point from duplicate sealed comparisons without replacing an async function."
 
 ["flowguard/intent/plugin.py:Observations._flow_signals:Unverified"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unresolved rule remains in the relation set so the flow reader reports its missing evidence at the proper relation, instead of treating it as checked."
 
 ["flowguard/intent/plugin.py:Observations._map:MapError"]
 count = 1
@@ -619,6 +631,7 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A predicate error becomes a red finding at the observed point with the original message; independent observations still receive their own verdicts."
 
 ["flowguard/intent/plugin.py:Observations.report:MapError"]
 count = 1
@@ -629,11 +642,13 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A ledger that could not be verified yields a red naming the original error type and message, preserving the project test run."
 
 ["flowguard/intent/plugin.py:Session.prepare_declaration:Unverified"]
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Preparation defers unavailable registrations and ambiguous exports to the flow checker, which reports the precise missing evidence during the actual verification."
 
 ["flowguard/intent/plugin.py:Session.rule_contracts:PredicateError"]
 count = 1
@@ -674,6 +689,7 @@ rule = { file = ".flowguard/requests/offers/R106.md", text = "A. 在这一个地
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Pre-evaluation stores the exception and its original traceback so the intent item raises that same failure within pytest and normal failure reporting remains intact."
 
 ["flowguard/intent/probe.py:out:Exception"]
 count = 1

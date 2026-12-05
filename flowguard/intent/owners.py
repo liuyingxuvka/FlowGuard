@@ -2624,11 +2624,11 @@ def _kind_of(value):
 # ---- copy discovery against a registered reference ----------------------------------------------------
 
 def _functions(graph, cfg):
-    """Callable module-level production functions, with their body shape, numeric constants and sizes."""
+    """Callable module-level production functions and unreadable mapped files with their failures."""
     from pathlib import Path
     from flowguard.structure.store import shape_list
     from .runtime import _functions as definitions
-    rows, trees, sources = [], {}, {}
+    rows, trees, sources, unreadable = [], {}, {}, {}
     tool = Path(__file__).resolve().parents[1]          # the running FlowGuard package never replays itself
     for ident, file, module, qual, line, end, blob in graph.con.execute(
             "SELECT n.id, n.file, n.module, n.qual, n.line, n.end_line, n.shape FROM node n JOIN file f ON f.path = n.file "
@@ -2640,8 +2640,9 @@ def _functions(graph, cfg):
             try:
                 sources[file] = read_source(cfg.root / file)
                 trees[file] = dict(definitions(ast.parse(sources[file])))
-            except (SyntaxError, OSError, UnicodeError):
+            except (SyntaxError, OSError, UnicodeError) as error:
                 trees[file] = {}
+                unreadable[file] = f'{type(error).__name__}: {error}'
         node = trees[file].get(qual)
         if node is None:
             continue
@@ -2651,7 +2652,7 @@ def _functions(graph, cfg):
                          shape=set(shape_list(blob) if isinstance(blob, bytes) else blob or ()), node=node,
                          constants=_numbers(node), simple=_simple_parameters(node), source=sources[file],
                          literals=_own_literals(node, trees[(file, '')])))
-    return rows
+    return rows, unreadable
 
 
 _UNREADABLE = object()
@@ -2746,9 +2747,11 @@ def _look_alikes(functions, home, excluded, rare):
     return sorted(chosen, key=lambda match: (-match[0], match[1]['id']))
 
 
-def look_alikes(cfg, graph, target, excluded=()):
+def look_alikes(cfg, graph, target, excluded=(), *, notices=None):
     """`show`'s static copy pointers for a function: look-alikes that were not run, with the reason."""
-    functions = _functions(graph, cfg)
+    functions, unreadable = _functions(graph, cfg)
+    if notices is not None:
+        notices.extend(f'copies not searched in {file}: {reason}' for file, reason in unreadable.items())
     home = next((row for row in functions if row['id'] == target), None)
     if home is None:
         return []
@@ -2765,27 +2768,27 @@ def look_alikes(cfg, graph, target, excluded=()):
 
 def _classes(cfg, anchor, literals=()):
     """The owner's case classes, fixed numeric representatives and the literals of the compared code,
-    one row set for every candidate; (rows, kinds, reason)."""
+    one row set for every candidate, or None with the cause when reading the reference failed."""
     from . import anchors, cells as C, differences as D
     if any(p.role == 'context' and p.source_type not in LOOSE for p in anchor.parameters):
-        return None, {}, 'reference needs test-context arguments; no cases can run independently'
+        return None, ''
     try:
         view = anchors.decision_reading(cfg.root, anchor)
     except (ValueError, SyntaxError, OSError) as error:
-        return None, {}, f'reference is unavailable: {error}'
+        return None, f'reference is unavailable: {type(error).__name__}: {error}'
     kinds = dict(view.kinds)
     for parameter in anchor.parameters:
         if parameter.name not in kinds and (kind := _inferred(literals)) is not None:
             kinds[parameter.name] = kind
     if not kinds or set(kinds) != {p.name for p in anchor.parameters}:
-        return None, {}, 'reference inputs are not simple types'
+        return None, ''
     if set(view.kinds) == set(kinds):
         rows = [dict(region.inputs) for region in D.joint_partition(view, view).regions]
     else:
         rows = [{name: (C.points(kind, [v for v in literals if kind.accepts(v)]) or [C.OTHER])[0] for name, kind in kinds.items()}]
     points = {name: [row[name] for row in rows] for name in kinds}
     extra = {name: [C.coerce(value, kind) for value in literals if kind.accepts(C.coerce(value, kind))] for name, kind in kinds.items()}
-    return D._with_representatives(rows, kinds, points, [], extra), kinds, ''
+    return D._with_representatives(rows, kinds, points, [], extra), ''
 
 
 def _category(same, total, shape):
@@ -2812,11 +2815,12 @@ def discover(cfg, graph, index, change, *, everything=False):
             found.lines.extend(_matching_body_leads(graph, added))
         return found
     started = time.perf_counter()
-    functions = _functions(graph, cfg)
+    functions, unreadable = _functions(graph, cfg)
+    found.lines.extend(_unreadable_copy_sources(unreadable))
     rare = _rare_numbers(graph)
     by_id = {row['id']: row for row in functions}
     registered = {a.target for a in index.entries if a.kind == 'sensor'}
-    candidates_seen, complete = 0, True      # complete: every candidate of every reference compared
+    candidates_seen, complete = 0, not unreadable  # complete: every candidate of every reference compared
     for owner in owners:
         home = by_id.get(owner.target)
         if home is None:
@@ -2833,10 +2837,14 @@ def discover(cfg, graph, index, change, *, everything=False):
         if not shown:
             continue
         # One row set for all: the owner's classes, fixed representatives and every compared function's literals.
-        rows, kinds, reason = _classes(cfg, owner, list(dict.fromkeys(
+        rows, reason = _classes(cfg, owner, list(dict.fromkeys(
             value for row in (home, *shown) for value in row['literals'])))
-        label = f'{owner.name} ({owner.file}:{owner.target_line})'
-        reference = None if reason else _replay(home, rows, names)[0]
+        location = f'{owner.file}:{owner.target_line}'
+        label = f'{owner.name} ({location})'
+        if reason:
+            from .signals import not_compared
+            found.lines.append(not_compared(f'copy reference {label}', [reason], places=(location,)))
+        reference = _replay(home, rows, names)[0] if rows is not None else None
         if reference is None:
             complete = False
             continue
@@ -2990,7 +2998,8 @@ def changed_alone(cfg, graph, index, change):
     touched = set(impact['changed']) | set(impact['added'])
     if not any(ident.partition(':')[0] for ident in impact['changed']):
         return found                      # nothing changed: no function to compare with its look-alikes
-    functions = _functions(graph, cfg)
+    functions, unreadable = _functions(graph, cfg)
+    found.lines.extend(_unreadable_copy_sources(unreadable))
     by_id = {row['id']: row for row in functions}
     anchored = {a.target: a for a in index.entries if a.kind == 'sensor'}
     alone, examined = {}, 0
@@ -3077,6 +3086,11 @@ def changed_alone(cfg, graph, index, change):
     return found
 
 
+def _unreadable_copy_sources(unreadable):
+    from .signals import not_compared
+    return [not_compared(f'copy search source {file}', [reason], places=(file,)) for file, reason in unreadable.items()]
+
+
 def _not_compared_line(row, reason):
     """A `not compared` line of the changed-alone comparison: a function whose old and new results (or a copy's)
     could not be compared on some inputs."""
@@ -3147,7 +3161,8 @@ def show_lines(cfg, graph, index, name):
             lines.append(f'same {owner.name}{" ref" * owner.owner} {owner.file}:{owner.target_line} '
                          f'{owner.qual} = {owner.literal}')
         if owner.kind == 'sensor' and owner.owner:
-            functions = _functions(graph, cfg)
+            functions, unreadable = _functions(graph, cfg)
+            lines.extend(f'copies not searched in {file}: {reason}' for file, reason in unreadable.items())
             home = next((row for row in functions if row['id'] == owner.target), None)
             registered = {a.target for a in index.entries if a.kind == 'sensor'}
             if home is None:
