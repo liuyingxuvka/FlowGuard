@@ -943,12 +943,12 @@ def _source_digest(path):
     """
     try:
         stat = path.stat()
+        key = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        cached = _DIGESTS.get(str(path))
+        if cached is None or cached[0] != key:
+            cached = _DIGESTS[str(path)] = (key, content_digest(path))
     except FileNotFoundError:
         return None
-    key = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-    cached = _DIGESTS.get(str(path))
-    if cached is None or cached[0] != key:
-        cached = _DIGESTS[str(path)] = (key, content_digest(path))
     return cached[1]
 
 
@@ -1113,8 +1113,9 @@ class Capture:
             if installed_replacement(frame.f_code):
                 try:
                     verified = controlled_mutation(resolve_loaded(anchor.target), frame.f_code)
-                except (AttributeError, ValueError, TypeError):
-                    verified = False
+                except (AttributeError, ValueError, TypeError) as error:
+                    self._anchor_issue(anchor, f'installed code body is unverified: {type(error).__name__}: {error}')
+                    return None
                 if not verified:
                     self._anchor_issue(anchor, 'installed code body is unverified')
                     return None

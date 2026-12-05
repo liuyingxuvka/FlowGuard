@@ -425,6 +425,7 @@ reviewed = "A failed optional diagnostics callback records its type and original
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A replacement without a verifiable runtime owner cannot lend events to the original source. The capture names the affected anchor and reports the lookup error with its original text. The project's replacement still runs normally."
 
 ["flowguard/intent/flow.py:_engine_contracts:(Unverified, WitnessUnavailable)"]
 count = 1
@@ -440,6 +441,7 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A source deleted before or during its digest read cannot establish anchor identity. The capture reports the changed source for that anchor and records no events for it. Errors other than an absent file reach the caller."
 
 ["flowguard/intent/flow.py:finite_check:Exception"]
 count = 1
