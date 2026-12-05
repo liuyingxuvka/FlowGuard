@@ -282,6 +282,11 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 
+["flowguard/intent/engine.py:Engine._outcome_space:PredicateError"]
+count = 1
+reason = "When a lower predicate raises, keep its rule and error as an incomplete partition reason. The unavailable outcome proves no parent decision, and the original rule's own check reports the failure. No evidence is stored as verified."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/engine.py:Engine._project_imports:(ImportError, ValueError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
@@ -316,6 +321,11 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+
+["flowguard/intent/engine.py:Engine.contract_summary:PredicateError"]
+count = 1
+reason = "When a predicate raises while deriving a lower contract outside its completed item results, return an incomplete contract containing the actual error. Parent checks receive no valid evidence. With completed items the exception still reaches their reporting owner."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/engine.py:Engine.home_sites:(ImportError, AttributeError)"]
 count = 1

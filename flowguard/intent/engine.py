@@ -67,9 +67,10 @@ class Case:
 
 
 class PredicateError(Exception):
-    def __init__(self, message, *, cell=None):
+    def __init__(self, message, *, cell=None, rule_id=None):
         super().__init__(message)
         self.cell = cell
+        self.rule_id = rule_id
 
 
 class WitnessUnavailable(Exception):
@@ -97,7 +98,8 @@ def eval_rule(r, cell):
     try:
         return r.eval(cell)
     except Exception as e:   # a predicate that fails is the intent's own bug: red, with the cell
-        raise PredicateError(f"{r.id} predicate raised {type(e).__name__}: {e} at {show_cell(cell)}", cell=cell) from e
+        raise PredicateError(f"{r.id} predicate raised {type(e).__name__}: {e} at {show_cell(cell)}",
+                             cell=cell, rule_id=r.id) from e
 
 
 @dataclass
@@ -296,7 +298,13 @@ class Engine:
         verified, seen = [], set()
         for inputs in candidates:
             signature = _ckey(inputs)
-            if signature in seen or not outcome_eq(self.effective(child, inputs), outcome):
+            if signature in seen:
+                continue
+            try:
+                expected = self.effective(child, inputs)
+            except PredicateError as error:
+                raise WitnessUnavailable(f'{child.id} lower decision is unverified: {error}') from error
+            if not outcome_eq(expected, outcome):
                 continue
             seen.add(signature)
             agrees = True
@@ -362,11 +370,16 @@ class Engine:
                     parts.extend(self.run_home(child, home, part) for part in ('rows', 'cells'))
                     if self.m.deep:
                         parts.append(self.run_live(child, home))
-            outcomes = {}
-            for cell in self.rr_space(child.decides)[0]:
-                value = self.effective(child, cell)
-                if value is not None and value is not CONFLICT:
-                    outcomes[(type(value).__name__, repr(value))] = value
+            try:
+                outcomes = {}
+                for cell in self.rr_space(child.decides)[0]:
+                    value = self.effective(child, cell)
+                    if value is not None and value is not CONFLICT:
+                        outcomes[(type(value).__name__, repr(value))] = value
+            except PredicateError as error:
+                if checked:
+                    raise   # The pytest item saves the owner's traceback.
+                return self.failed_contract(child, error, parts=parts)
             reasons = []
             if checked:
                 required = {('rules', None)} | {(part, h.target) for h in child.homes for part in (('rows', 'cells', 'live') if self.m.deep else ('rows', 'cells'))}
@@ -386,7 +399,7 @@ class Engine:
                 footprint=sorted({node for part in parts for node in part.get('footprint', [])}), reasons=reasons, provisional=provisional)
         return self._contracts[child.id]
 
-    def failed_contract(self, rule, error):
+    def failed_contract(self, rule, error, *, parts=()):
         """Record that this rule's actual checked items cannot establish a lower contract."""
         from .cells import OTHER
         wording = str(error).removeprefix(rule.id + ' ')
@@ -395,22 +408,37 @@ class Engine:
                    and type(rule.fields.get(name)) is tuple and value not in rule.fields[name]]
         if outside:
             wording += f' ({"; ".join(outside)}; a predicate returns None where it does not decide)'
-        contract = dict(verdict='red', outcomes=[], complete=False, homes=[home.target for home in rule.homes],
+        verdict = 'red' if error.rule_id in (None, rule.id) or any(part['verdict'] == 'red' for part in parts) else 'grey'
+        contract = dict(verdict=verdict, outcomes=[], complete=False, homes=[home.target for home in rule.homes],
                         footprint=[], reasons=[wording], provisional=False)
         self._contracts[rule.id] = contract
         return contract
 
-    def _outcome_cells(self, key, cells):
-        allowed = {}
+    def _outcome_space(self, key, space):
+        allowed, failures = {}, {}
         for parent in self.m.active(key):
             for identifier in parent.uses:
                 child = self.m.rules.get(identifier)
                 if child is None:
                     continue
                 name = self.child_field(parent, child)
-                outcomes = [self.effective(child, cell) for cell in self.rr_space(child.decides)[0]]
-                allowed.setdefault(name, []).extend(v for v in outcomes if v is not None and v is not CONFLICT)
-        return [cell for cell in cells if all(any(outcome_eq(cell[name], value) for value in values) for name, values in allowed.items())]
+                outcomes = allowed.setdefault(name, [])
+                for cell in self.rr_space(child.decides)[0]:
+                    try:
+                        value = self.effective(child, cell)
+                    except PredicateError as error:
+                        failures.setdefault((parent.id, child.id, error.rule_id),
+                                            f'{parent.id}: {child.id} lower outcomes are unverified: {error}')
+                        continue
+                    if value is not None and value is not CONFLICT:
+                        outcomes.append(value)
+        if failures:
+            if space.complete:
+                space.label = f'grid {len(space.cells)} of {space.total}'
+            space.reasons = [*space.reasons, *failures.values()]
+        space.cells = [cell for cell in space.cells
+                       if all(any(outcome_eq(cell[name], value) for value in values) for name, values in allowed.items())]
+        return space
 
     def run_states(self, declaration):
         from flowguard.structure import build
@@ -480,8 +508,8 @@ class Engine:
                     consts[name] += list(outs.values())
                     notes.append(f"{r.id}: field {name} ranges over the {len(outs)} outcomes of {q.id} (uses)")
             self._building.discard(key)
-            sp = build_space(kinds, consts, planes, links, reasons, hints, seed=key)
-            self._rr_space[key] = (self._outcome_cells(key, sp.cells), sp.label, sp.pts, consts, sp.complete)
+            sp = self._outcome_space(key, build_space(kinds, consts, planes, links, reasons, hints, seed=key))
+            self._rr_space[key] = (sp.cells, sp.label, sp.pts, consts, sp.complete)
             self._rr_info[key] = dict(planes=planes, links=links, hints=hints, reasons=list(reasons),
                                       space_reasons=sp.reasons, notes=notes)
         return self._rr_space[key]
@@ -577,8 +605,8 @@ class Engine:
                                       "is on no field"
                                 if why not in reasons:
                                     reasons.append(why)
-            sp = build_space(kinds, consts, planes, links, reasons, info["hints"], seed="code:" + key)
-            self._code_space[key] = (self._outcome_cells(key, sp.cells), sp.label, sp.pts)
+            sp = self._outcome_space(key, build_space(kinds, consts, planes, links, reasons, info["hints"], seed="code:" + key))
+            self._code_space[key] = (sp.cells, sp.label, sp.pts)
             self._code_reasons[key] = sp.reasons
         return self._code_space[key]
 
@@ -615,7 +643,7 @@ class Engine:
         rules = self.m.key(key)
         act = self.m.active(key)
         out = dict(cells=len(cells), label=label, conflicts=[], overrides=[], gaps=None, superseded=[], self={},
-                   contradicted={}, errors={})
+                   contradicted={}, errors={}, unchecked={})
         vals = {}
         for r in rules:
             try:
@@ -671,15 +699,18 @@ class Engine:
             if r.id in out["errors"]:
                 continue
             for row in r.live_rows:
-                got = eval_rule(r, row.inputs)
-                if not outcome_eq(row.expect, got):
-                    out["self"].setdefault(r.id, []).append(dict(line=row.line, why=row.why, expect=show(row.expect),
-                                                                 got=show(got)))
-                    continue
                 try:
+                    got = eval_rule(r, row.inputs)
+                    if not outcome_eq(row.expect, got):
+                        out["self"].setdefault(r.id, []).append(dict(line=row.line, why=row.why, expect=show(row.expect),
+                                                                     got=show(got)))
+                        continue
                     eff = self.effective(r, row.inputs)
                 except PredicateError as e:
-                    out["errors"][r.id] = str(e)
+                    if e.rule_id == r.id:
+                        out["errors"][r.id] = str(e)
+                        break
+                    out["unchecked"].setdefault(r.id, str(e))
                     continue
                 if eff is not None and eff is not CONFLICT and not outcome_eq(row.expect, eff):
                     by = self.m.superseded_by.get(r.id) or "an overriding rule"
@@ -876,6 +907,10 @@ class Engine:
         red, grey = [], []
         if rule.id in k["errors"]:
             red.append(k["errors"][rule.id])
+        failures = [k['errors'][other.id] for other in self.m.active(rule.decides)
+                    if other.id != rule.id and other.id in k['errors']]
+        failures += [k['unchecked'][rule.id]] if rule.id in k['unchecked'] else []
+        grey.extend(f'shared decision is unverified: {reason}' for reason in dict.fromkeys(failures))
         for s in k["self"].get(rule.id, []):
             red.append(f"self: {rule.id} says {s['got']} on its own row L{s['line']} \"{s['why']}\" "
                        f"(row expects {s['expect']})")
@@ -888,7 +923,7 @@ class Engine:
                 red.append(f"conflict {c['a']} vs {c['b']} at {c['cell']}: {c['va']} vs {c['vb']} "
                            f"({c['n']} of {c['of']} shared cells){tail}")
         g = k["gaps"]
-        if g and rule.total and rule.id in g["total"]:
+        if g and rule.total and rule.id in g["total"] and not failures:
             red.append(f"gap in {rule.decides} (total=True): no rule decides {g['n']} cells, smallest {g['cell']}")
         grey += self.independence(rule)
         grey += getattr(self.m, 'scenario_issues', {}).get(rule.id, [])
@@ -905,7 +940,7 @@ class Engine:
                 if rule.id in (o["winner"], o["loser"])]
         info += [f"{s['new']} supersedes {s['old']}: {s['n']} of {s['of']} cells change, smallest {s['cell']} "
                  f"({s['old_v']} -> {s['new_v']})" for s in k["superseded"] if rule.id in (s["new"], s["old"])]
-        if g and not rule.total:
+        if g and not rule.total and not failures:
             info.append(f"{g['n']} cells of {rule.decides} have no rule (python -m flowguard show {rule.id} lists them)")
         rr = self._rr_info[rule.decides]
         if k["label"] != "complete":
@@ -1154,7 +1189,9 @@ class Engine:
         try:
             cases = self.cases(rule, home, part)
         except PredicateError as e:
-            return dict(kind=part, verdict="red", red=[str(e)], grey=[], info=[])
+            own = e.rule_id in (None, rule.id)
+            return dict(kind=part, verdict='red' if own else 'grey', red=[str(e)] if own else [],
+                        grey=[] if own else [f'shared decision is unverified: {e}'], info=[])
         bad, runs, witness_errors, inadequate = [], [], set(), []
         observation_errors = set()
         parent_calls = 0
@@ -1263,7 +1300,11 @@ class Engine:
                     checked += len(reached)
                     bad.extend((cell, expected, outcome, label, test) for outcome, test in reached if not same(expected, outcome))
         except PredicateError as error:
-            return dict(kind=part, verdict='red', red=[str(error)], grey=[], info=[], n=0, bad=0, entered=True)
+            if error.rule_id in (None, rule.id):
+                return dict(kind=part, verdict='red', red=[str(error)], grey=[], info=[], n=0, bad=0, entered=True)
+            grey.append(f'shared decision is unverified: {error}')
+            if part == 'cells':
+                cases = checked
         if bad:
             first = smallest([b[0] for b in bad], self.rr_space(rule.decides)[2])
             cell, expected, got, label, _ = next(b for b in bad if b[0] is first)

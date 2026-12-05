@@ -293,9 +293,10 @@ class Session:
                 try:
                     result['own_contract'] = self.engine.contract_summary(rule, parts=parts)
                 except PredicateError as error:
-                    result['own_contract'] = self.engine.failed_contract(rule, error)
-                    result['contract_failure'] = dict(message=result['own_contract']['reasons'][0],
-                                                      detail=''.join(format_exception(error)).splitlines())
+                    result['own_contract'] = self.engine.failed_contract(rule, error, parts=parts)
+                    if error.rule_id in (None, identifier):
+                        result['contract_failure'] = dict(message=result['own_contract']['reasons'][0],
+                                                          detail=''.join(format_exception(error)).splitlines())
 
     def get_map(self):
         """The session's map, built once. A pyproject.toml the build reads for import roots that cannot be read (a
