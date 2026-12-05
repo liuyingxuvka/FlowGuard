@@ -1,32 +1,55 @@
 # FlowGuard
 
-<p align="center"><img src="./assets/readme-hero/flowguard-icon.png" alt="FlowGuard icon" width="104" /></p>
+<p align="center">
+  <img src="./assets/readme-hero/flowguard-icon.png" alt="FlowGuard icon" width="96" />
+</p>
+
+<p align="center">
+  <strong>Give your coding AI a safety rail it cannot forget.</strong><br />
+  A free, local AI skill that catches silent regressions even when your normal tests pass.<br />
+  <sub>100% Local · MIT Open Source · Claude Code / Codex / Cursor / Antigravity · Python, TS/JS, Prisma &amp; SQL</sub>
+</p>
+
+<p align="center">
 
 [中文说明](./README.zh-CN.md)
 
-**FlowGuard is an AI skill you can hand to your coding assistant.** A new chat can forget last week's decisions. Even passing tests can miss a change to an old feature or an error silently turned into zero. Share FlowGuard with your AI and let it handle the setup and checks.
+</p>
 
-## Copy this into your coding AI
+Every new AI chat starts blank. Even when ordinary tests stay green, an AI can quietly drift a duplicated rule, slip in `except Exception: return 0` to silence an error, or undo a decision you settled last week.
 
-Share this repository or its [FlowGuard skill folder](./.agents/skills/flowguard) with Claude Code, Codex, Cursor, Antigravity, or your usual coding assistant.
+**You don't need to learn pytest, memorize CLI commands, or write special comments.** Hand FlowGuard to your coding AI and let *it* install, scan, guard, and explain everything in plain language.
+
+## Try it in 30 seconds — paste this to your AI
+
+Works in **Claude Code, Codex, Cursor, Antigravity**, or any AI that can read files and run commands. You can also drop the [skill folder](./.agents/skills/flowguard) straight into your assistant.
 
 ```
-Read .agents/skills/flowguard/SKILL.md in https://github.com/liuyingxuvka/FlowGuard.
-Help me try FlowGuard. Check what I already have and ask before installing anything.
-Then look for errors my project hides, rules that might disagree, and important code
-my tests might miss. Keep my project files as they are for this first check. Show me
-a few real examples in plain language and ask if I want to turn on ongoing checks.
+Read .agents/skills/flowguard/SKILL.md from https://github.com/liuyingxuvka/FlowGuard
+and run a read-only FlowGuard health check on this project. Ask before installing anything,
+keep my project files untouched, and explain the top 2–3 real risks in plain language.
 ```
 
-- The check runs locally. Your project stays on your machine.
-- The first look leaves your project files alone. Any setup you approve is for development and tests.
-- You can stop at the report. If you opt in, your AI can undo the setup it made.
+What happens next:
 
-## See the checkout and export disagree
+1. **Zero-touch local scan** — Your AI checks a temporary copy on your machine. Your original repo is untouched and your code never leaves your computer.
+2. **Plain-language findings** — No tool jargon. Your AI shows 2–3 real spots in *your* codebase that could silently break.
+3. **You stay in control** — Stop at the report if you want. Only when you say yes will your AI enable ongoing checks in your dev/test environment (and it can undo the setup cleanly anytime).
 
-Live checkout calculates the charge on the server. An offline invoicing job runs separately, without access to the checkout service, and writes the fee into a CSV. Both must honor the same rate. An AI changes the offline calculation from 2 to 3 per overdue day and adds a parser that quietly returns 0 when something goes wrong.
+## 4 silent ways AI breaks a working project
 
-`checkout/fees.py`
+| What AI quietly does | Everyday example | How FlowGuard catches it |
+| --- | --- | --- |
+| **Drifts a copy** | Updates the late-fee rate in live checkout, forgets the separate CSV billing job | Replays real test inputs against both copies and fails the moment outputs disagree |
+| **Swallows errors** | Adds `except Exception: return 0` to make an error disappear instead of fixing it | Blocks any new broad or unrecorded error-swallowing fallback automatically |
+| **Bypasses write rules** | Mutates a critical field from a shortcut path or forgets to update its partner field | Enforces which functions may write a field and which fields must change together |
+| **Undoes settled decisions** | Reverts a product rule you explicitly decided last week in a fresh chat | Archives your exact words byte-for-byte and checks recorded rules against real code |
+
+## See a real catch: passing tests vs. FlowGuard
+
+Imagine two separate places that must apply the same late-fee formula: a live checkout service (`checkout/fees.py`) and an offline CSV export job (`batch/fees.py`). During a routine edit, an AI changes the offline rate from `2` to `3` and sneaks in a silent `except Exception: return 0` helper:
+
+**`checkout/fees.py`** (live server):
 
 ```python
 # flowguard: same LATE_FEE ref
@@ -34,20 +57,33 @@ def late_fee(days: int) -> int:
     return max(0, days - 3) * 2
 ```
 
-`batch/fees.py`
+**`batch/fees.py`** (separate offline CSV job, after the AI's edit):
 
 ```python
 # flowguard: same LATE_FEE
 def export_fee(days: int) -> int:
     return max(0, days - 3) * 3
+
+
+def invoice_row(invoice: str, days: int) -> str:
+    return f"{invoice},{export_fee(days)}"
+
+
+def safe_parse_days(raw: str) -> int:
+    try:
+        return int(raw)
+    except Exception:
+        return 0
 ```
+
+Now the same 5-day overdue invoice produces **two different numbers**:
 
 ```console
 Checkout total for a subtotal of 100 at 5 days: 104
 Offline CSV row for the same invoice: INV-42,6
 ```
 
-Both ordinary tests pass. One checks a late charge at checkout and the other checks an export inside the grace period. FlowGuard 6.2 checks that both implementations agree for the late input and exits 1. The demo prints these findings.
+Yet **both ordinary unit tests still pass** (`2 passed`, exit `0`) — one tests checkout on day 5, and the other only tests export inside the grace period (day 3). Running the **exact same test command with FlowGuard 6.2** exits `1` and flags all three problems immediately:
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Ex...es unrelated programming errors together -> python -m flowguard ledger check prints what to change
@@ -55,10 +91,13 @@ red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4
 not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
 
-<details>
-<summary>Run the demo in a development environment</summary>
+> **What you actually hear from your AI (you never have to read the raw log):**
+> *"Hold on — the normal tests passed, but FlowGuard stopped me before finishing: (1) for 5 overdue days, `checkout/fees.py` charges 4 while `batch/fees.py` now charges 6; (2) I added a broad `except Exception: return 0` in `safe_parse_days` that hides real errors and isn't covered by any test. I'll fix both now."*
 
-The demo creates its own temporary project and displays both test runs.
+<details>
+<summary>Want to run this exact demo yourself? (uses a temporary folder, never touches your code)</summary>
+
+The script creates a throwaway Git repo in a temp directory and compares native `pytest` against FlowGuard side by side.
 
 ```bash
 git clone --depth 1 https://github.com/liuyingxuvka/FlowGuard.git
@@ -71,11 +110,11 @@ python examples/fee-drift-demo/run_demo.py
 
 ## How it fits with the tools you already use
 
-| Tool | What it helps with | What FlowGuard adds |
+| Tool category | What it does well | What FlowGuard adds |
 | --- | --- | --- |
-| Prompts and memory (`CLAUDE.md`, `.cursorrules`, Memory MCP) | Remind the AI what you decided. | Keeps your exact words and lets tests enforce the decisions you record. |
-| Linters (Ruff, ESLint, Semgrep) | Find common code problems. | Checks agreements specific to your project, such as charging the same fee in two places. Existing problems are reported without failing today's work. |
-| Specs and multi-agent frameworks | Help plan features or coordinate agents. | Adds checks to your existing pytest or Vitest workflow and shares the same project decisions across AI sessions. |
+| **Prompts & memory** (`CLAUDE.md`, `.cursorrules`, Memory MCP) | Reminds the AI of preferences and context. | Keeps your exact words byte-for-byte and enforces recorded decisions deterministically inside tests. |
+| **Linters** (Ruff, ESLint, Semgrep) | Catches generic syntax and style smells. | Checks project-specific business agreements (like matching fees across modules) and baselines old debt so legacy warnings don't block today's task. |
+| **Specs & multi-agent frameworks** | Helps plan features or orchestrate agents. | Adds zero production code or heavy orchestration — just one quiet guardrail inside the `pytest` or `Vitest` runs you already have. |
 
 ## Reference for your AI and advanced users
 

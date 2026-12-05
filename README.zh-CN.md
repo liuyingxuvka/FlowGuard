@@ -1,31 +1,55 @@
 # FlowGuard
 
-<p align="center"><img src="./assets/readme-hero/flowguard-icon.png" alt="FlowGuard icon" width="104" /></p>
+<p align="center">
+  <img src="./assets/readme-hero/flowguard-icon.png" alt="FlowGuard icon" width="96" />
+</p>
+
+<p align="center">
+  <strong>给你的编程 AI 装一道忘不掉的护栏。</strong><br />
+  一个免费、纯本地运行的 AI 技能：普通测试全绿时，照样帮你拦住被 AI 悄悄改坏的代码。<br />
+  <sub>100% 本地运行 · MIT 开源 · 适配 Claude Code / Codex / Cursor / Antigravity · 支持 Python / TS / JS / Prisma / SQL</sub>
+</p>
+
+<p align="center">
 
 [English](./README.md)
 
-**FlowGuard 是一个可以直接交给编程 AI 的技能。** AI 一开新对话，可能就忘了你上周拍板的事。普通测试就算全绿，也可能漏掉被悄悄改坏的老功能，或漏掉把错误吞掉再返回零的代码。把 FlowGuard 丢给你的 AI，安装和检查交给它。
+</p>
 
-## 直接复制发给你的编程 AI
+每次新开对话，编程 AI 都像失忆一样从零开始。就算项目测试全绿，它也随时可能悄悄改漂一处重复规则、顺手写句 `except Exception: return 0` 把报错吞掉，或者把你上周刚拍板的决定改回去。
 
-把这个仓库或[技能目录](./.agents/skills/flowguard)交给 Claude Code、Codex、Cursor、Antigravity，或你常用的编程 AI。
+**你不需要懂 pytest、不用背任何命令行、也不用自己写特殊注释。** 把 FlowGuard 直接交给你的 AI，安装、体检、守卫、用大白话汇报全由 AI 代劳。
+
+## 30 秒开箱：把这句话发给你的 AI
+
+适用于 **Claude Code、Codex、Cursor、Antigravity**，或任何能读文件、跑命令的编程 AI；也可以直接把[技能目录](./.agents/skills/flowguard)丢给它。
 
 ```
-请先读 https://github.com/liuyingxuvka/FlowGuard 里的 .agents/skills/flowguard/SKILL.md。
-帮我试用 FlowGuard。先看看本机已经装了什么，需要安装就先问我。
-帮我找找项目里有没有被悄悄吞掉的错误、两处说法不一样的规则，或者重要代码没被测试跑到。
-第一次体检请保持项目文件原样。挑几个真实例子，用大白话告诉我，再问我要不要开启后续自动检查。
+请先阅读 https://github.com/liuyingxuvka/FlowGuard 里的 .agents/skills/flowguard/SKILL.md，
+帮我给当前项目做一次只读的 FlowGuard 体检。需要安装先问我，不要改动我的项目文件，
+挑出最值得注意的 2～3 个真实隐患，用大白话告诉我。
 ```
 
-- 体检在本地跑，项目留在你的电脑上。
-- 第一次体检保持项目文件原样。你同意后做的接入只用于开发和测试。
-- 看完报告就可以停。后来接入了，也可以让 AI 撤回它做的改动。
+接下来会发生什么：
 
-## 看看结账和报表怎么对不上
+1. **零入侵本地体检** — AI 会在你电脑的临时副本里扫描，原项目一个字都不会动，代码绝不上传。
+2. **大白话出报告** — 不甩工具黑话，直接指给你项目里最容易悄悄翻车的 2～3 处真实位置。
+3. **你点头才开启** — 看完报告随时可以停；只有你明确同意，AI 才会在开发/测试环境开启自动守卫（不想要时随时可以让 AI 干净撤回）。
 
-在线结账在服务器上计费。离线开票任务独立运行，无法调用结账服务，也要把费用写进 CSV。两边必须遵守同一个费率。一次 AI 修改把离线费率从每天 2 改成了 3，还添加了一个出错就悄悄返回 0 的解析函数。
+## 测试全绿时，AI 最容易悄悄干的 4 件坏事
 
-`checkout/fees.py`
+| AI 悄悄干了什么 | 真实翻车场景 | FlowGuard 怎么拦住它 |
+| --- | --- | --- |
+| **把副本改漂** | 改了在线结账的逾期费率，忘了独立的离线 CSV 账单任务里还有一份 | 把真实测试输入自动重放到两处副本，结果一对不上立刻报错 |
+| **把报错吞掉** | 为了让异常消失，顺手加上 `except Exception: return 0` 掩盖真问题 | 自动拦截所有新增的宽泛或未登记静默吞错代码 |
+| **绕过写入规矩** | 从捷径直接篡改关键字段，或改了一个字段却漏改配对字段 | 强制检查哪些函数允许写该字段、哪些字段必须成对修改 |
+| **推翻旧决定** | 新开一个对话后，好心把你上周明确拍板的产品规则改回去了 | 逐字节存下你的原话，把写进规矩的决定直接放进测试里核验 |
+
+## 真实抓虫对比：普通测试全绿 vs. FlowGuard 拦住
+
+假设你的系统有两处独立运行、必须遵守同一逾期费率的逻辑：在线结账服务（`checkout/fees.py`）和离线导出 CSV 任务（`batch/fees.py`）。一次改动中，AI 把离线费率从每天 `2` 改成了 `3`，还顺手加了一个出错就悄悄返回 `0` 的解析函数：
+
+**`checkout/fees.py`**（在线结账）：
 
 ```python
 # flowguard: same LATE_FEE ref
@@ -33,20 +57,33 @@ def late_fee(days: int) -> int:
     return max(0, days - 3) * 2
 ```
 
-`batch/fees.py`
+**`batch/fees.py`**（独立离线导出任务，被 AI 修改后）：
 
 ```python
 # flowguard: same LATE_FEE
 def export_fee(days: int) -> int:
     return max(0, days - 3) * 3
+
+
+def invoice_row(invoice: str, days: int) -> str:
+    return f"{invoice},{export_fee(days)}"
+
+
+def safe_parse_days(raw: str) -> int:
+    try:
+        return int(raw)
+    except Exception:
+        return 0
 ```
+
+结果同一笔逾期 5 天的账单，两边算出了**两个完全不同的数字**：
 
 ```console
 Checkout total for a subtotal of 100 at 5 days: 104
 Offline CSV row for the same invoice: INV-42,6
 ```
 
-两个普通测试都通过了。一个只测结账时的逾期费，另一个只测报表在宽限期内会不会收费。FlowGuard 6.2 拿同一个逾期天数对照两处计算，发现不一致，退出码是 1。演示会打印下面几行。
+但项目里的**两个普通单测全绿通过**（`2 passed`，退出码 `0`）——一个只测在线结账第 5 天，另一个只测离线导出第 3 天宽限期。用**完全相同的测试命令加上 FlowGuard 6.2**，退出码立刻变 `1`，一次揪出 3 个问题：
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Ex...es unrelated programming errors together -> python -m flowguard ledger check prints what to change
@@ -54,10 +91,13 @@ red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4
 not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
 
-<details>
-<summary>在开发环境里复现演示</summary>
+> **平时你根本不用自己读上面这段日志——你的 AI 会直接用大白话告诉你：**
+> *“等一下，普通测试虽然全绿，但 FlowGuard 帮我拦下了两个隐患：① 同样逾期 5 天，`checkout/fees.py` 算 4，`batch/fees.py` 算成了 6；② `safe_parse_days` 里新加了一句 `except Exception: return 0` 会把真报错吞掉，而且没有任何测试跑到。我现在把这两处一起修好再交给你。”*
 
-演示会在临时目录里创建自己的项目，并显示两种测试结果。
+<details>
+<summary>想在本地亲自复现这个对比？（只建临时目录，不碰你的项目）</summary>
+
+演示脚本会在临时目录里新建一个一次性 Git 仓库，把原生 `pytest` 和 FlowGuard 6.2 的运行结果并排打印出来。
 
 ```bash
 git clone --depth 1 https://github.com/liuyingxuvka/FlowGuard.git
@@ -68,13 +108,13 @@ python examples/fee-drift-demo/run_demo.py
 
 </details>
 
-## 它和你常用的工具怎么配合
+## 它和你已经在用的工具怎么配合
 
-| 工具 | 能帮你做什么 | FlowGuard 多做一步 |
+| 工具类型 | 它擅长做什么 | FlowGuard 补上的那一块 |
 | --- | --- | --- |
-| 提示词与记忆（`CLAUDE.md`、`.cursorrules`、Memory MCP） | 提醒 AI 你之前做过什么决定。 | 保留你的原话，让测试守住已经记下来的决定。 |
-| 静态检查（Ruff、ESLint、Semgrep） | 找常见代码问题。 | 检查你项目里的具体约定，比如两处费用应该算得一样。历史问题会提醒，但不会挡住今天的工作。 |
-| 规格工具和多 Agent 框架 | 帮你规划功能或组织多个 AI。 | 在现有 pytest 或 Vitest 流程里加检查，让不同会话里的 AI 看到同一套项目决定。 |
+| **提示词与记忆**（`CLAUDE.md`、`.cursorrules`、Memory MCP） | 提醒 AI 偏好与上下文。 | 逐字节留住你的原话，把已经定下的规则放进测试里确定性执行，不靠 AI 记性。 |
+| **静态检查**（Ruff、ESLint、Semgrep） | 查通用语法与风格问题。 | 查你项目专属的业务约定（例如两处计费必须一致），并把旧账记进基线，不挡今天的工作。 |
+| **规格工具与多 Agent 框架** | 规划新功能或编排多个 AI。 | 不侵入线上代码、不另起沉重流程，只安静嵌在你原本就会跑的 `pytest` / `Vitest` 里。 |
 
 ## 给 AI 和进阶开发者的参考
 
