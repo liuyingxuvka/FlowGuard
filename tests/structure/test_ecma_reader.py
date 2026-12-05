@@ -289,3 +289,37 @@ def test_a_call_found_on_some_paths_only_is_one_the_text_holds_where_the_path_qu
     assert [calls_in(source, tree, (1, 7), name) for name in ('create', 'helper', 'other', 'missing')] == \
         [True, True, True, False]
     assert [calls_in(source, tree, (1, 7), 'create', lines) for lines in ({3}, {5}, None)] == [True, False, True]
+
+
+def test_unread_typescript_config_keeps_its_diagnostic_on_the_unresolved_alias(tmp_path):
+    with closing(project(tmp_path, {
+        'tsconfig.json': '{\n// TypeScript accepts JSONC here\n"compilerOptions":{"paths":{"@/*":["src/*"]}}\n}',
+        'src/owner.ts': 'export function inc(x:number){ return x+1; }\n',
+        'app.ts': 'import {inc as byAlias} from "@/owner";\nimport {inc as relative} from "./src/owner";\n'
+                  'export const run=(x:number)=>byAlias(relative(x));\n',
+    })) as graph:
+        imported = {row['module']: row for row in graph.imports(declarations=True)}
+        alias = imported['@/owner']
+        assert alias['resolved'] is None
+        assert alias['reason'].startswith('tsconfig.json: cannot read project config as strict JSON: ')
+        assert imported['./src/owner']['resolved'] == 'typescript/src/owner.ts'
+        assert imported['./src/owner']['reason'] == ''
+
+
+def test_bad_typescript_config_shapes_are_unknown_instead_of_crashing_the_map(tmp_path):
+    config = tmp_path / 'tsconfig.json'
+    cases = (
+        ('null', 'project config must be a JSON object'),
+        ('{"compilerOptions":[]}', 'compilerOptions must be a JSON object'),
+        ('{"compilerOptions":{"paths":[]}}', 'compilerOptions.paths must be a JSON object'),
+        ('{"compilerOptions":{"baseUrl":3}}', 'compilerOptions.baseUrl must be a string'),
+    )
+    contents = {
+        'src/owner.ts': 'export function inc(x:number){ return x+1; }\n',
+        'app.ts': 'import {inc} from "@/owner";\nexport const run=(x:number)=>inc(x);\n',
+    }
+    for raw, reason in cases:
+        config.write_text(raw, encoding='utf-8')
+        with closing(project(tmp_path, contents)) as graph:
+            [alias] = graph.imports(declarations=True)
+            assert alias['resolved'] is None and alias['reason'] == f'tsconfig.json: {reason}', alias

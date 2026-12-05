@@ -50,17 +50,27 @@ def typescript_paths(root, importer):
         for name in ('tsconfig.json', 'jsconfig.json'):
             path = folder / name
             if path.is_file():
+                rel = path.relative_to(root).as_posix()
                 try:
                     data = json.loads(path.read_text(encoding='utf-8-sig'))
-                except (ValueError, OSError):
-                    return [], 'project config is not readable strict JSON'
+                except (ValueError, OSError) as error:
+                    return [], f'{rel}: cannot read project config as strict JSON: {error}'
+                if not isinstance(data, dict):
+                    return [], f'{rel}: project config must be a JSON object'
                 if 'extends' in data:
-                    return [], 'extended TypeScript configuration requires project semantic context'
+                    return [], f'{rel}: extended TypeScript configuration requires project semantic context'
                 opts = data.get('compilerOptions', {})
-                base = (folder / opts.get('baseUrl', '.')).resolve()
+                if not isinstance(opts, dict):
+                    return [], f'{rel}: compilerOptions must be a JSON object'
+                base_url, paths = opts.get('baseUrl', '.'), opts.get('paths', {})
+                if not isinstance(base_url, str):
+                    return [], f'{rel}: compilerOptions.baseUrl must be a string'
+                if not isinstance(paths, dict):
+                    return [], f'{rel}: compilerOptions.paths must be a JSON object'
+                base = (folder / base_url).resolve()
                 if not base.is_relative_to(root):
-                    return [], 'configured baseUrl is outside mapped roots'
-                rows = [(key, target) for key, values in opts.get('paths', {}).items()
+                    return [], f'{rel}: configured baseUrl is outside mapped roots'
+                rows = [(key, target) for key, values in paths.items()
                         if isinstance(values, list) for target in values if isinstance(target, str)]
                 return [(key, base.relative_to(root).as_posix(), target) for key, target in rows], ''
         if folder == root:

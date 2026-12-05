@@ -6,7 +6,11 @@ from .context import typescript_paths
 
 def resolve_module(root, files, spelling, importer, kind):
     """Read a local module spelling using the source path and configured TypeScript aliases."""
-    bases = []
+    return _module_resolution(root, files, spelling, importer, kind)[0]
+
+
+def _module_resolution(root, files, spelling, importer, kind):
+    bases, reason = [], ''
     if spelling.startswith('.') or kind == 'include':
         bases.append(posixpath.normpath(posixpath.join(posixpath.dirname(importer), spelling)))
         if kind == 'include':
@@ -28,7 +32,7 @@ def resolve_module(root, files, spelling, importer, kind):
             stem = base.rsplit('.',1)[0]
             options += [stem+'.ts', stem+'.tsx']
         hits.update(path for path in options if path in files)
-    return next(iter(hits)) if len(hits) == 1 else None
+    return (next(iter(hits)) if len(hits) == 1 else None), reason
 
 
 def link(con, lk, file, data):
@@ -91,7 +95,9 @@ def link(con, lk, file, data):
         item['reason'] = item['source_reason']
         item['resolved'] = None
         item.pop('resolved_name', None)
-        target = resolve(item['module'],file,item['kind']) if item['module'] and not item.get('reason') else None
+        target, detail = (None, '')
+        if item['module'] and not item.get('reason'):
+            target, detail = _module_resolution(lk.root, files, item['module'], file, item['kind'])
         if target:
             item['resolved'] = lk.primary[target]
             if item['kind'] in ('import', 'reexport') and item.get('name') not in ('', '*'):
@@ -103,7 +109,7 @@ def link(con, lk, file, data):
         else:
             dst, prov = f'unknown-import:{file}:{item["line"]}:{item.get("column",1)}', 'unknown'
             if not item.get('reason'):
-                item['reason'] = 'literal dependency is external, ambiguous or outside mapped roots'
+                item['reason'] = detail or 'literal dependency is external, ambiguous or outside mapped roots'
         edges.append((module,dst,'imports-'+item['kind'],prov,file,item['line']))
     for holder in data.get('module_objects', ()):
         holder['imported_members'] = {member: exported(*imports[name]) for member, name in holder.get('members', {}).items()

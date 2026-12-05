@@ -896,6 +896,7 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A TypeScript configuration that cannot be read as strict JSON supplies no alias mappings. Its path and original read or decoding error travel with each affected unresolved dependency. Valid aliases and relative imports still resolve through their existing paths."
 
 ["flowguard/structure/readers/csharp.py:_literal:(ValueError, SyntaxError)"]
 count = 1
