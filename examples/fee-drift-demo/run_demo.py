@@ -1,7 +1,7 @@
-"""Run a self-contained 5-second FlowGuard demo in a temporary Git repository.
+"""Run checkout and offline export in a temporary Git repository.
 
-Shows how ordinary pytest passes while FlowGuard catches a drifted copy, a silent
-broad exception fallback, and edited functions that ran in zero tests.
+Ordinary pytest passes while FlowGuard catches their drifted fee agreement
+and reports a silent fallback and its untested helper.
 """
 from __future__ import annotations
 
@@ -12,27 +12,27 @@ import sys
 import tempfile
 
 
-INITIAL_FEES = """\
+CHECKOUT = """\
 # flowguard: same LATE_FEE ref
 def late_fee(days: int) -> int:
     return max(0, days - 3) * 2
 
 
-# flowguard: same LATE_FEE
-def preview_fee(days: int) -> int:
-    return max(0, days - 3) * 2
+def invoice_total(subtotal: int, days: int) -> int:
+    return subtotal + late_fee(days)
 """
 
-DRIFTED_FEES = """\
-# flowguard: same LATE_FEE ref
-def late_fee(days: int) -> int:
+BATCH_EXPORT = """\
+# flowguard: same LATE_FEE
+def export_fee(days: int) -> int:
     return max(0, days - 3) * 2
 
 
-# flowguard: same LATE_FEE
-def preview_fee(days: int) -> int:
-    return max(0, days - 3) * 3
+def invoice_row(invoice: str, days: int) -> str:
+    return f"{invoice},{export_fee(days)}"
+"""
 
+DRIFTED_EXPORT = BATCH_EXPORT.replace("days - 3) * 2", "days - 3) * 3") + """
 
 def safe_parse_days(raw: str) -> int:
     try:
@@ -42,11 +42,16 @@ def safe_parse_days(raw: str) -> int:
 """
 
 TEST_FEES = """\
-from fees import late_fee
+from batch.fees import invoice_row
+from checkout.fees import invoice_total
 
 
-def test_late_fee_positive():
-    assert late_fee(5) > 0
+def test_checkout_adds_the_fee_to_the_subtotal():
+    assert invoice_total(100, days=5) == 104
+
+
+def test_export_respects_the_grace_period():
+    assert invoice_row("INV-42", days=3) == "INV-42,0"
 """
 
 
@@ -59,10 +64,14 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="flowguard-demo-") as folder:
         root = Path(folder)
 
-        def run(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(args, cwd=root, env=env, text=True, capture_output=True, check=check)
+        def run(*args: str, cwd: Path = root, check: bool = True) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=check)
 
-        (root / "fees.py").write_text(INITIAL_FEES, encoding="utf-8")
+        for folder, source in (("checkout", CHECKOUT), ("batch", BATCH_EXPORT)):
+            runtime = root / folder
+            runtime.mkdir()
+            (runtime / "__init__.py").write_text("", encoding="utf-8")
+            (runtime / "fees.py").write_text(source, encoding="utf-8")
         (root / "test_fees.py").write_text(TEST_FEES, encoding="utf-8")
         (root / ".gitignore").write_text(".flowguard/cache/\n__pycache__/\n.pytest_cache/\n", encoding="utf-8")
 
@@ -77,22 +86,33 @@ def main() -> int:
         run("git", "add", ".")
         run("git", "commit", "-qm", "wire flowguard")
         run(py, "-m", "flowguard", "new-task")
+        baseline = run(py, "-m", "pytest", "-q", "test_fees.py", check=False)
 
-        (root / "fees.py").write_text(DRIFTED_FEES, encoding="utf-8")
+        (root / "batch" / "fees.py").write_text(DRIFTED_EXPORT, encoding="utf-8")
+        checkout = run(py, "-c", "from fees import invoice_total; print(invoice_total(100, days=5))",
+                       cwd=root / "checkout")
+        batch = run(py, "-c", 'from fees import invoice_row; print(invoice_row("INV-42", days=5))',
+                    cwd=root / "batch")
 
         native = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", "test_fees.py", check=False)
         guarded = run(py, "-m", "pytest", "-q", "test_fees.py", check=False)
 
-        print("=== 1. Native pytest without FlowGuard (exit", native.returncode, ") ===")
-        print(native.stdout.strip())
-        print()
-        print("=== 2. Same pytest command with FlowGuard (exit", guarded.returncode, ") ===")
-        print(guarded.stdout.strip())
-        expected = ("1 passed", "red: ledger:", "red: same LATE_FEE:", "ran in 0 tests")
-        if (native.returncode == 0 and "1 passed" in native.stdout and guarded.returncode == 1
+        print("Checkout total for a subtotal of 100 at 5 days:", checkout.stdout.strip())
+        print("Offline CSV row for the same invoice:", batch.stdout.strip())
+        for label, result in (("Unchanged baseline with FlowGuard", baseline),
+                              ("Native pytest after the edit", native),
+                              ("Same tests with FlowGuard after the edit", guarded)):
+            print(f"\n=== {label} (exit {result.returncode}) ===")
+            print(result.stdout.strip())
+        expected = ("2 passed", "red: ledger:", "red: same LATE_FEE: on days=5:",
+                    "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6",
+                    "safe_parse_days (batch/fees.py:", "ran in 0 tests")
+        if (checkout.stdout.strip() == "104" and batch.stdout.strip() == "INV-42,6"
+                and baseline.returncode == 0 and "2 passed" in baseline.stdout and "0 red" in baseline.stdout
+                and native.returncode == 0 and "2 passed" in native.stdout and guarded.returncode == 1
                 and all(part in guarded.stdout for part in expected)):
             return 0
-        print(native.stderr + guarded.stderr, end="", file=sys.stderr)
+        print(baseline.stderr + native.stderr + guarded.stderr, end="", file=sys.stderr)
         print("The demo did not reproduce the expected test results and FlowGuard findings.", file=sys.stderr)
         return 1
 

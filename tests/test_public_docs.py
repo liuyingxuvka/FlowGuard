@@ -14,6 +14,7 @@ import unittest
 
 import pytest
 
+from flowguard import __version__
 from flowguard.intent import cache, cli, signals
 from flowguard.intent.config import load_config
 
@@ -175,6 +176,61 @@ def test_the_documented_pytest_plugin_name_runs_the_native_suite(tmp_path):
     assert not re.search(r'^FlowGuard ', result.stdout, re.M), result.stdout
 
 
+def test_both_readmes_show_the_same_install_commands_as_the_skill():
+    paths = (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md')
+    installs = [re.findall(r'^ *python -m pip install "(flowguard(?:\[languages\])? @ git\+[^"]+)"$',
+                           path.read_text(encoding='utf-8'), re.M) for path in paths]
+    assert len(installs[0]) == 2, installs[0]
+    assert installs[0][1] == installs[0][0].replace('flowguard @', 'flowguard[languages] @', 1)
+    assert installs[0] == installs[1] == installs[2]
+
+
+def test_both_readmes_show_actual_output_from_the_fee_demo():
+    demo = ROOT / 'examples/fee-drift-demo/run_demo.py'
+    result = subprocess.run([sys.executable, str(demo)], cwd=ROOT,
+                            env=dict(os.environ, PYTHONPATH=str(ROOT)), capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for name in ('README.md', 'README.zh-CN.md'):
+        text = (ROOT / name).read_text(encoding='utf-8')
+        excerpts = re.findall(r'```console\n(.*?)\n```', text, re.S)
+        assert len(excerpts) == 2, name
+        assert excerpts[0].startswith('Checkout total') and 'INV-42,6' in excerpts[0]
+        assert excerpts[1].startswith('red: ledger:') and 'red: same LATE_FEE:' in excerpts[1]
+        for excerpt in excerpts:
+            assert excerpt in result.stdout, (name, excerpt, result.stdout)
+
+
+def test_skill_first_check_surfaces_existing_risks_without_touching_the_project(tmp_path):
+    import shutil
+
+    original = tmp_path / 'project'
+    original.mkdir()
+    fee = ('def late_fee(items, rate):\n    total = 0\n    for amount in items:\n'
+           '        if amount > 10:\n            total += amount * rate\n'
+           '        else:\n            total += amount\n    return round(total, 2)\n')
+    (original / 'billing.py').write_text(fee, encoding='utf-8')
+    (original / 'preview.py').write_text(fee.replace('> 10', '> 20'), encoding='utf-8')
+    (original / 'load.py').write_text('raise RuntimeError("application must not run")\n\n'
+                                     'def parse(raw):\n    try:\n        return int(raw)\n'
+                                     '    except Exception:\n        return 0\n', encoding='utf-8')
+    (original / 'test_billing.py').write_text('raise RuntimeError("tests must not run")\n', encoding='utf-8')
+    before = {path.name: path.read_bytes() for path in original.iterdir()}
+    copied = shutil.copytree(original, tmp_path / 'copy')
+    skill = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
+    commands = re.findall(r'^ +python -m flowguard --root "PATH_TO_COPY" (.*)$', skill, re.M)
+    assert commands == ['ledger init', 'check --static --all']
+    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    for command in commands:
+        result = subprocess.run([sys.executable, '-m', 'flowguard', '--root', str(copied), *command.split()],
+                                cwd=original, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert 'before: copies late_fee at billing.py:late_fee differed from preview.py:late_fee' in result.stdout
+    assert 'before: ledger legacy:' in result.stdout and 'load.py:6 parse' in result.stdout
+    assert (copied / '.flowguard/ledger.toml').is_file()
+    assert {path.name for path in original.iterdir()} == before.keys()
+    assert {name: (original / name).read_bytes() for name in before} == before
+
+
 def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
     text = (ROOT / 'README.md').read_text(encoding='utf-8')
     shown = re.search(r'```text\n(.*?)\n```', text, re.S)[1]
@@ -265,7 +321,14 @@ def test_documented_commands_use_the_real_current_parser(tmp_path, monkeypatch, 
         for command in commands:
             command = re.sub(r'<file\|->', 'owner.txt', command)
             command = re.sub(r'<[^>]+>', 'R1', command)
-            code = cli.main(['--root', str(tmp_path), *shlex.split(command)])
+            argv = ['--root', str(tmp_path), *shlex.split(command)]
+            if argv[2:] == ['--version']:
+                with pytest.raises(SystemExit) as finished:
+                    cli.main(argv)
+                assert finished.value.code == 0
+                assert capsys.readouterr().out == f'{__version__}\n'
+                continue
+            code = cli.main(argv)
             errors = capsys.readouterr().err
             key = (path.relative_to(ROOT).as_posix(), command.strip())
             if key in REMOVED_IN_5:

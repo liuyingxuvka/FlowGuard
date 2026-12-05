@@ -56,3 +56,7 @@ source = 'R126 "历史遗留隐患依然不能报 `red` 阻断当前工作，只
 [rule.onboarding-risk-preview]
 text = "Initial setup, ledger initialization and the task brief name representative existing risks and explain that baselined risks do not make current tests red."
 source = 'R126 "在首次执行 `flowguard init` 和 `flowguard ledger init`（以及 `new-task` 简报）时，直接把项目里已有的代表性高危隐患（比如宽泛 `except Exception`、静默返回替代值、漂移同名函数等）亮出来给用户看到，同时说明已记入基线不会让当前测试变红。"'
+
+[rule.ai-skill-first]
+text = "Present FlowGuard as a skill anyone can hand to an AI. The AI handles installation, the first check, annotations and test guards, with advanced details available for manual configuration or review."
+source = 'R129 "核心产品定位调整为「小白也能直接丢给 AI 用的技能（AI Skill）」"'
