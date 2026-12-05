@@ -202,6 +202,7 @@ class Engine:
             "site-packages" not in f and not self.is_project(f)
         self._code_space: dict = {}
         self._sites: dict = {}
+        self._site_errors: dict = {}
         self._cases: dict = {}
         self._home_runs: dict = {}
         self._pcells: dict = {}
@@ -526,7 +527,8 @@ class Engine:
                 return self._sites[target]
             try:
                 found = S.sites_of(fn)
-            except (OSError, TypeError, S.NotMutable):   # no readable source: no sites, said by liveness
+            except (OSError, TypeError, S.NotMutable) as error:
+                self._site_errors[target] = f'{target}: decision sites unavailable: {type(error).__name__}: {error}'
                 found = []
             self._sites[target] = (fn, found, None)
         return self._sites[target]
@@ -569,8 +571,9 @@ class Engine:
                             continue  # The home item reports the missing target.
                         try:
                             reading = read_predicate(S.unwrap(fn), kinds)
-                        except (OSError, TypeError, ValueError, SyntaxError):
-                            reasons.append(f'{h.target}: code boundaries unavailable; run check --deep')
+                        except (OSError, TypeError, ValueError, SyntaxError) as error:
+                            reasons.append(f'{h.target}: code boundaries unavailable; run check --deep '
+                                           f'({type(error).__name__}: {error})')
                             continue
                         for name, values in reading.consts.items():
                             consts[name].extend(values)
@@ -1332,11 +1335,6 @@ class Engine:
         names = sorted(pts)
         base = {n: base_value(pts[n]) for n in names}
         bases = [base] + list(self.rr_space(rule.decides)[0]) + [dict(base, **r.inputs) for r in rule.live_rows]
-        try:
-            if eval_rule(rule, base) is None:   # a partial rule: walk through cells where it answers
-                bases += [c for c in self.rr_space(rule.decides)[0] if eval_rule(rule, c) is not None]
-        except PredicateError:
-            pass   # the [rules] item reports the predicate's error
         seen, uniq = set(), []
         for b in bases:
             if _ckey(b) not in seen:
@@ -1376,15 +1374,16 @@ class Engine:
             self._probes[k] = None
             return None
         base_cells, base_lines, _ = self.probe_cells(rule)
-        samples, witness_lines = [], []
+        samples, witness_lines, unmeasured = [], [], []
         for cell in base_cells:
             group = []
             try:
                 for indices in self._witness_variants(rule, cell):
                     group.append(len(samples))
                     samples.append((cell, indices))
-            except WitnessUnavailable:
+            except WitnessUnavailable as error:
                 # Let the ordinary home call preserve the unavailable-witness reason.
+                unmeasured.append(f'{home.target}: lower witness could not be measured: {error}')
                 group.append(len(samples))
                 samples.append((cell, {}))
             witness_lines.append(group)
@@ -1394,14 +1393,15 @@ class Engine:
         for c in cells:
             try:
                 e = self.effective(rule, c)
-            except PredicateError:
+            except PredicateError as error:
+                unmeasured.append(f'{home.target}: decision probe not checked: {error}')
                 e = None
             answers.append(None if e is CONFLICT else e)
         actuals = []
         with self._binding_footprint(home, probe=True) as fp:
             for cell, indices in samples:
                 actuals.append(self.call(home, cell, fn, indices))
-        funcs, roots, unmeasured = [], set(), []
+        funcs, roots = [], set()
         for target in getattr(home, 'targets', (home.target,)):
             obj, own_sites, missing = self.home_sites(target)
             obj = S.unwrap(obj) if obj is not None else None
@@ -1412,6 +1412,9 @@ class Engine:
             if key in roots:
                 continue
             roots.add(key)
+            if target in self._site_errors:
+                unmeasured.append(self._site_errors[target])
+                continue
             funcs.append((target, obj, own_sites, True))
         for f, line, q in sorted(fp.entered):
             if (f, line) in roots or "<" in q :
@@ -1422,16 +1425,18 @@ class Engine:
                 if S.code_key(obj.__code__) != (f, line):
                     continue
                 fs = S.sites_of(obj)
-            except (ImportError, AttributeError, OSError, TypeError, SyntaxError, S.NotMutable):
-                continue   # a callee that cannot be read again is not probed (and never realized)
+            except (ImportError, AttributeError, OSError, TypeError, SyntaxError, S.NotMutable) as error:
+                unmeasured.append(f'{target}: callee decision sites unavailable: {type(error).__name__}: {error}')
+                continue
             if fs:
                 funcs.append((target, obj, fs, False))
         codes = []
         for fi, (target, obj, fs, own) in enumerate(funcs):
             try:
                 codes.append(S.probe_code(obj, fi, fs, home=own))
-            except (S.NotMutable, SyntaxError, OSError, TypeError, NameError):
-                codes.append(None)   # not mutable: its sites stay unread
+            except (S.NotMutable, SyntaxError, OSError, TypeError, NameError) as error:
+                unmeasured.append(f'{target}: cannot compile decision probe: {type(error).__name__}: {error}')
+                codes.append(None)
         P.start()
         try:
             with ExitStack() as stack:
@@ -1461,7 +1466,7 @@ class Engine:
                 uses.append(u)
         self._probes[k] = dict(uses=uses, entered={self.qual(e) for e in fp.entered} | {home.target},
                                mutable={t: c is not None for (t, _, _, _), c in zip(funcs, codes)}, n=len(cells),
-                               answers=answers, unmeasured=unmeasured)
+                               answers=answers, unmeasured=list(dict.fromkeys(unmeasured)))
         return self._probes[k]
 
     def realized(self, rule, home) -> list[SiteUse]:

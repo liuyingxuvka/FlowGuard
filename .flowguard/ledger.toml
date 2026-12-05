@@ -284,11 +284,13 @@ reviewed = "An atom containing a call is ineligible for grouping. Its exact refu
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "During temporary project-global perturbation, compare predicate exceptions by cause type without treating an exception as an answer. The rule item separately owns and reports failures of its real predicate. Only in-memory probe outcomes are stored here."
 
 ["flowguard/intent/engine.py:Engine._at_calls:PredicateError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "When a fields call reaches a predicate error, name the original error, fail the owning rule and leave a peer decision incomplete. Already witnessed mismatches remain findings; no substitute expected result enters the receipt."
 
 ["flowguard/intent/engine.py:Engine._imported_from_project:(OSError, SyntaxError, ValueError)"]
 count = 1
@@ -319,21 +321,25 @@ rule = "旧账"
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Transport an explicit lower-witness or observation refusal to real home checks, keeping its reason and red or grey status rather than inventing a code result. Unexpected backend failures still reach the caller."
 
 ["flowguard/intent/engine.py:Engine.check_key:PredicateError"]
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Preserve the actual predicate failure under its own rule. An affected peer can report unavailable shared evidence while the remaining independent conflicts or verified row values still reach the result."
 
 ["flowguard/intent/engine.py:Engine.code_space:(OSError, TypeError, ValueError, SyntaxError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "When a shallow code reader cannot obtain a boundary, preserve the original error in an incomplete partition reason. The ordinary outcome remains unverified where actual inputs cannot prove the domain. Deep checks can gather independent evidence."
 
 ["flowguard/intent/engine.py:Engine.contract_summary:WitnessUnavailable"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Record why a lower outcome lacks independently verified witnesses and leave that contract incomplete. The observed child failure remains red when its checked item failed; no replacement witness is used."
 
 ["flowguard/intent/engine.py:Engine.contract_summary:PredicateError"]
 count = 1
@@ -344,71 +350,79 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Preserve an import or missing-member error as a real home binding failure, including its type, message and shadowing location. Its home item reports red and never executes a substitute target."
 
 ["flowguard/intent/engine.py:Engine.home_sites:(OSError, TypeError, S.NotMutable)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A callable can still exist when its saved decision sites cannot be read. Preserve the actual reading error for deep liveness and do not compile that unavailable source. The missing sites supply no measurement evidence."
 
 ["flowguard/intent/engine.py:Engine.perturbed.moved:(AttributeError, TypeError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "During independence diagnostics, a name that refuses reflective assignment contributes no successful perturbation. Restore the names that could be changed and derive dependence only from the actual comparison, without writing project files."
 
 ["flowguard/intent/engine.py:Engine.probe:(ImportError, AttributeError, OSError, TypeError, SyntaxError, S.NotMutable)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An already observed project callee may fail resolution or source reading. Preserve its name and actual error as an unmeasured reason. Readable callees remain measured, and the unavailable function gains no liveness credit."
 
 ["flowguard/intent/engine.py:Engine.probe:(S.NotMutable, SyntaxError, OSError, TypeError, NameError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A function whose probe cannot compile remains untouched and its actual failure is kept as an unmeasured reason. Existing mutable sites retain their evidence. Failed instrumentation never counts as a successful probe."
 
 ["flowguard/intent/engine.py:Engine.probe:PredicateError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "If a predicate fails at a probe point, keep its original error as unmeasured evidence. A failed expectation cannot act as a measured decision boundary or stand in for the owning rule verdict."
 
 ["flowguard/intent/engine.py:Engine.probe:WitnessUnavailable"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
-
-["flowguard/intent/engine.py:Engine.probe_cells:PredicateError"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reviewed = "A missing lower witness stays an explicit unmeasured diagnostic with its original reason. Retaining a default-index instrumented attempt does not make the missing portion verified or replace the real lower outcome."
 
 ["flowguard/intent/engine.py:Engine.rr_space:PredicateError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A lower predicate that fails contributes no raw enum hint. The effective lower outcome calculation records its failure as incomplete evidence, and the original rule check retains the error."
 
 ["flowguard/intent/engine.py:Engine.run_home:PredicateError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A case set that cannot obtain a rule result reports the predicate's actual error. The owning rule fails, while a different rule dependent on that result stays unverified and runs no substitute case."
 
 ["flowguard/intent/engine.py:Engine.run_home:WitnessUnavailable"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "When not every lower input can be verified, keep the genuine missing-evidence message, preserve witnessed mismatches, and leave the parent check incomplete without choosing a pretend combination."
 
 ["flowguard/intent/engine.py:Engine.run_live.suite:PredicateError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A row or cell whose predicate failed cannot act as a passing liveness control. Its own item reports the error. Count no mutant as killed from the discarded case."
 
 ["flowguard/intent/engine.py:Engine.run_live.suite:WitnessUnavailable"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A cell without enough verified lower inputs does not provide a mutation control. Its home item owns the evidence gap, and liveness gains credit only from actual passing baseline executions."
 
 ["flowguard/intent/engine.py:Engine.run_live:(S.NotMutable, SyntaxError, OSError, TypeError, NameError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "If the original function cannot be instrumented, say why with the actual error, leave its code untouched, and record no mutation evidence for that attempt."
 
 ["flowguard/intent/flow.py:Capture.__enter__:_TraceUnavailable"]
 count = 1

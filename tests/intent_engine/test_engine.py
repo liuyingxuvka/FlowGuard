@@ -229,6 +229,80 @@ def test_observation_backend_errors_reach_the_caller(tmp_path, monkeypatch, scen
         engine.call(home, {'days': 4}, None)
 
 
+@pytest.mark.parametrize('boundary', ['home', 'callee', 'compile'])
+def test_deep_probe_reports_the_source_it_could_not_measure(tmp_path, monkeypatch, boundary):
+    from flowguard.intent import sites
+
+    code = 'def accept(days): return lower(days)\ndef lower(days): return days <= 3\n'
+    model, engine, module = project(tmp_path, code, SINGLE)
+    rule = model.rules['LIMIT']
+    read = sites.sites_of
+    target = 'lower' if boundary == 'callee' else 'accept'
+
+    def unread_source(fn):
+        if fn.__name__ == target:
+            raise sites.NotMutable(f'cannot read the saved {target} source')
+        return read(fn)
+
+    def unread_probe(*args, **kwargs):
+        raise sites.NotMutable('cannot compile the deep probe')
+
+    if boundary == 'compile':
+        monkeypatch.setattr(sites, 'probe_code', unread_probe)
+        expected = 'cannot compile the deep probe'
+    else:
+        monkeypatch.setattr(sites, 'sites_of', unread_source)
+        expected = f'cannot read the saved {target} source'
+
+    measured = engine.probe(rule, rule.homes[0])
+    assert any(module in reason and expected in reason for reason in measured['unmeasured']), measured
+    checked = engine.run_live(rule, rule.homes[0])
+    assert checked['verdict'] == 'grey' and any(expected in reason for reason in checked['grey']), checked
+
+
+def test_failing_bounded_input_retains_the_original_probe_reason(tmp_path, monkeypatch):
+    from flowguard.intent.engine import PredicateError, WitnessUnavailable
+
+    model, engine, _ = project(tmp_path, 'def accept(days): return days <= 3', SINGLE)
+    rule = model.rules['LIMIT']
+    effective = engine.effective
+    variants = engine._witness_variants
+
+    def failed_point(declaration, cell):
+        if cell.get('days') == 4:
+            raise PredicateError('failed predicate at days=4', cell=cell, rule_id=declaration.id)
+        return effective(declaration, cell)
+
+    def missing_witness(declaration, cell):
+        if cell.get('days') == 3:
+            raise WitnessUnavailable('no lower witness at days=3')
+        return variants(declaration, cell)
+
+    monkeypatch.setattr(engine, 'effective', failed_point)
+    monkeypatch.setattr(engine, '_witness_variants', missing_witness)
+    measured = engine.probe(rule, rule.homes[0])
+    assert sorted(reason.rpartition(': ')[2] for reason in measured['unmeasured']) == [
+        'failed predicate at days=4', 'no lower witness at days=3']
+
+
+def test_static_boundary_refusal_prints_the_original_reader_error(tmp_path, monkeypatch):
+    from flowguard.intent import engine as computation
+
+    model, engine, _ = project(tmp_path, 'def accept(days): return days <= 3', SINGLE)
+    model.deep = False
+    read = computation.read_predicate
+
+    def unread_home(fn, fields):
+        if fn.__name__ == 'accept':
+            raise OSError('unreadable home source')
+        return read(fn, fields)
+
+    monkeypatch.setattr(computation, 'read_predicate', unread_home)
+    result = engine.run_home(model.rules['LIMIT'], model.rules['LIMIT'].homes[0], 'cells')
+    assert result['verdict'] == 'grey' and any(
+        'OSError: unreadable home source' in reason and 'check --deep' in reason for reason in result['grey']), result
+
+
 def test_zero_realized_sites_are_not_vacuously_live(tmp_path):
     model, engine, _ = project(tmp_path, 'def accept(days): return True', SINGLE)
     result = engine.run_live(model.rules['LIMIT'], model.rules['LIMIT'].homes[0])
