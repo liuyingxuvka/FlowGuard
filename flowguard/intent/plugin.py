@@ -572,10 +572,9 @@ def run_source(path, digest=''):
     if imported is not None and util.source_hash(data) != imported or \
             imported is None and digest and content_digest(path, data=data) != digest:
         return None, CHANGED_DURING_RUN
-    text = read_source(path, data=data)
-    if _parse_baseline(text)[0] is None:         # one parser's words for every version it reads
+    if _parse_baseline(data)[0] is None:         # Python parses the source bytes with their own encoding
         return None, CHANGED_DURING_RUN
-    return text, ''
+    return read_source(path, data=data), ''
 
 
 def _signature(text, qual):

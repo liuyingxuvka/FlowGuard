@@ -75,14 +75,14 @@ def parse_python(root: Path, path: str, module: str, *, data: bytes | None = Non
     info = PyInfo(module=module)
     try:
         text = read_source(root / path, data=data)
+        info.loc = sum(1 for line in text.splitlines() if line.strip() and not line.strip().startswith("#"))
+        tree = syntax_tree(text)
     except OSError as exc:
         info.parse_error = str(exc)
         return info
-    info.loc = sum(1 for line in text.splitlines() if line.strip() and not line.strip().startswith("#"))
-    try:
-        tree = syntax_tree(text)
     except SyntaxError as exc:
-        info.parse_error = f"SyntaxError: {exc.msg} line {exc.lineno}"
+        location = f" line {exc.lineno}" if exc.lineno is not None else ""
+        info.parse_error = f"SyntaxError: {exc.msg}{location}"
         return info
     package = module if path.endswith("__init__.py") else module.rpartition(".")[0]
 

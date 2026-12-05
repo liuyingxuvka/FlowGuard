@@ -300,20 +300,16 @@ def content_digest(path: Path, *, data: bytes | None = None, source_only: bool =
 
 
 def read_source(path: Path, *, data: bytes | None = None) -> str:
-    """Source text as Python reads it: UTF-8 BOM and PEP 263 coding cookie honored, LF newlines,
-    undecodable bytes replaced (never raises UnicodeDecodeError). Raises OSError like read_text."""
-    data = normalize_newlines(path.read_bytes() if data is None else data)
-    encoding = "utf-8-sig"
-    if path.suffix == ".py":
-        try:
-            encoding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]
-        except SyntaxError:                       # unknown or conflicting coding cookie
-            pass
+    """Read Python's declared encoding strictly. Other source text keeps the UTF-8 replacement policy."""
+    raw = path.read_bytes() if data is None else data
+    data = normalize_newlines(raw)
+    if path.suffix != '.py':
+        return data.decode('utf-8-sig', errors='replace')
+    encoding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]
     try:
-        text = data.decode("utf-8-sig" if encoding == "utf-8" else encoding, errors="replace")
-    except LookupError:
-        text = data.decode("utf-8-sig", errors="replace")
-    return text
+        return data.decode(encoding)
+    except (LookupError, UnicodeDecodeError) as error:
+        raise SyntaxError(str(error)) from error
 
 
 

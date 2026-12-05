@@ -771,16 +771,6 @@ count = 1
 reason = "Only a failed operation on the CLI standard output stream signals that its consumer closed the pipe. The command can then stop quietly while internal broken pipes still fail and report the original error."
 rule = { file = "docs/intent-guide.md", text = "A pipeline consumer that closes standard output can stop the CLI quietly." }
 
-["flowguard/map/common.py:read_source:LookupError"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-
-["flowguard/map/common.py:read_source:SyntaxError"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-
 ["flowguard/map/common.py:safe_stdio:(AttributeError, ValueError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
@@ -800,6 +790,7 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A Python file that fails decoding or parsing contributes no syntax facts. The map retains the parser's original message and its line when available. Invalid encoding and syntax cases skip that one file while a Latin-1 control still maps its function."
 
 ["flowguard/map/requests.py:_readable:OSError"]
 count = 1

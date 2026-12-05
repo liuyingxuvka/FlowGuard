@@ -1459,8 +1459,8 @@ def collect_sources(root, files_with_modules):
     for item in files_with_modules:
         file, module, *role = item
         raw = (root / file).read_bytes()
-        text = read_source(root / file, data=raw)
         try:
+            text = read_source(root / file, data=raw)
             tree = ast.parse(text, str(root / file))
         except SyntaxError as error:
             # An unparsable file is unknown, not a verdict: only this file stays grey.
