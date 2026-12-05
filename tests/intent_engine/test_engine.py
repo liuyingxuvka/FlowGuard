@@ -202,6 +202,33 @@ def test_binding_never_entered_is_a_failure(tmp_path):
     assert any('Rule.home() call adapters were removed' in e['msg'] and 'rebuild' in e['msg'] for e in model.errors)
 
 
+@pytest.mark.parametrize('scenario_binding', [False, True])
+def test_observation_backend_errors_reach_the_caller(tmp_path, monkeypatch, scenario_binding):
+    from flowguard.intent import anchors, calibration
+    from flowguard.intent.engine import ObservationUnavailable
+
+    code = ('class Policy:\n    def accept(self, days): return days <= 3\n' if scenario_binding
+            else 'def accept(days): return days <= 3\n')
+    model, engine, _ = project(tmp_path, code, SINGLE)
+    assert not model.errors, model.errors
+    home, = model.rules['LIMIT'].homes
+    owner, name = (calibration, '_observe_scenario_current') if scenario_binding else (anchors, 'observe')
+    assert hasattr(home, 'scenario') is scenario_binding
+
+    for status in ('grey', 'red'):
+        monkeypatch.setattr(owner, name, lambda *_: anchors.Observation(status, reasons=('explicit observation result',)))
+        answer = engine.call(home, {'days': 4}, None)
+        assert isinstance(answer.error, ObservationUnavailable)
+        assert answer.error.status == status and str(answer.error) == 'explicit observation result'
+
+    def broken_backend(*args):
+        raise RuntimeError('observation backend failed unexpectedly')
+
+    monkeypatch.setattr(owner, name, broken_backend)
+    with pytest.raises(RuntimeError, match='observation backend failed unexpectedly'):
+        engine.call(home, {'days': 4}, None)
+
+
 def test_zero_realized_sites_are_not_vacuously_live(tmp_path):
     model, engine, _ = project(tmp_path, 'def accept(days): return True', SINGLE)
     result = engine.run_live(model.rules['LIMIT'], model.rules['LIMIT'].homes[0])

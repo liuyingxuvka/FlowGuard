@@ -1015,8 +1015,6 @@ class Engine:
                 return observed.value
             except WitnessUnavailable as error:
                 return Raised(error)
-            except Exception as error:
-                return Raised(WitnessUnavailable(f'scenario backend did not provide an observation: {type(error).__name__}: {error}'))
         if isinstance(home, _AnchorBinding):
             from .anchors import observe
             try:
@@ -1045,8 +1043,6 @@ class Engine:
                 return observed.value
             except WitnessUnavailable as error:
                 return Raised(error)
-            except Exception as error:
-                return Raised(WitnessUnavailable(f'anchor backend did not provide an observation: {type(error).__name__}: {error}'))
         raise TypeError('a source anchor or Flow scenario binding is required; rebuild the original test')
 
     @contextmanager
