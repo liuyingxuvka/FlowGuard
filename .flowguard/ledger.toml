@@ -766,10 +766,10 @@ count = 1
 reason = "读不出字面值（不是字面值，或嵌套太深）时返回调用方给的默认值；调用方把它当成不是字面值，报出自己的错误或不取这个值，不会当成通过"
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/map/common.py:quiet_broken_pipe.run:BrokenPipeError"]
+["flowguard/map/common.py:quiet_broken_pipe.run:ClosedOutputPipe"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "Only a failed operation on the CLI standard output stream signals that its consumer closed the pipe. The command can then stop quietly while internal broken pipes still fail and report the original error."
+rule = { file = "docs/intent-guide.md", text = "A pipeline consumer that closes standard output can stop the CLI quietly." }
 
 ["flowguard/map/common.py:read_source:LookupError"]
 count = 1

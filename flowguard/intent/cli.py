@@ -18,7 +18,7 @@ import tomllib
 import typing
 
 from flowguard import __version__
-from flowguard.map.common import MapError, document_text, git_files
+from flowguard.map.common import ClosedOutputPipe, MapError, document_text, git_files
 from flowguard.map.records import NO_ORIGINAL_FACT
 from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines, retire_request,
                                     store_choice, store_request)
@@ -2230,7 +2230,7 @@ def _show_signals(text, status):
         try:
             from .differences import display
             display(text)
-        except BrokenPipeError:
+        except ClosedOutputPipe:
             raise           # A closed consumer is quiet at the command entry, not an unavailable output.
         except (OSError, ValueError) as error:
             try:
@@ -3937,7 +3937,7 @@ def main(argv=None):
         if options.command == 'req':
             return requests(cfg, options)
         return screen(cfg, new_task=options.command == 'new-task')
-    except BrokenPipeError:
+    except ClosedOutputPipe:
         raise               # The command entry exits quietly when the consumer closes stdout.
     except (ValueError, MapError, OSError) as error:
         print(f'flowguard: {error}', file=sys.stderr)

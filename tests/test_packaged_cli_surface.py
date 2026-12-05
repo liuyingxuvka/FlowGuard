@@ -90,3 +90,15 @@ def test_quiet_pipe_does_not_swallow_command_einval(monkeypatch):
         patch.setattr(sys, "stdout", io.StringIO())
         with pytest.raises(OSError, match="invalid filesystem"):
             quiet_broken_pipe(command)()
+
+
+def test_the_cli_reports_an_internal_broken_pipe(tmp_path, capsys, monkeypatch):
+    from flowguard.__main__ import main
+    from flowguard.intent import cli
+
+    def broken_worker(*args, **kwargs):
+        raise BrokenPipeError(errno.EPIPE, "map worker channel broke")
+
+    monkeypatch.setattr(cli, "static_check", broken_worker)
+    assert main(["--root", str(tmp_path), "check", "--static"]) == 2
+    assert "map worker channel broke" in capsys.readouterr().err

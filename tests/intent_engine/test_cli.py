@@ -37,6 +37,7 @@ LIMIT.rows(row(days=4,expect=False,why='a corrected fourth-day regression'))
 
 def test_check_output_reports_its_original_error_and_leaves_broken_pipes_to_the_command_entry(monkeypatch, capsys):
     from flowguard.intent import differences
+    from flowguard.map.common import ClosedOutputPipe
 
     def fail(_):
         raise OSError('stdout device rejected verification')
@@ -48,10 +49,10 @@ def test_check_output_reports_its_original_error_and_leaves_broken_pipes_to_the_
     assert seen.err == 'FlowGuard output unavailable: OSError: stdout device rejected verification; verification status 1\n'
 
     def closed(_):
-        raise BrokenPipeError('consumer closed stdout')
+        raise ClosedOutputPipe('consumer closed stdout')
 
     monkeypatch.setattr(differences, 'display', closed)
-    with pytest.raises(BrokenPipeError, match='consumer closed stdout'):
+    with pytest.raises(ClosedOutputPipe, match='consumer closed stdout'):
         cli._show_signals('verification block', 0)
     assert capsys.readouterr().err == ''
 

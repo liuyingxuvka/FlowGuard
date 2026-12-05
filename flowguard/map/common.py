@@ -327,8 +327,12 @@ def safe_stdio() -> None:
 
 
 
+class ClosedOutputPipe(BrokenPipeError):
+    """The CLI's stdout consumer closed the pipe."""
+
+
 class _PipeOutput:
-    """Translate the Windows closed-pipe spelling only at stdout operations."""
+    """Identify a broken pipe by the stdout operation that encountered it."""
     def __init__(self, stream):
         self.stream = stream
 
@@ -339,8 +343,8 @@ class _PipeOutput:
         try:
             return getattr(self.stream, operation)(*args)
         except OSError as exc:
-            if sys.platform == "win32" and exc.errno == errno.EINVAL:
-                raise BrokenPipeError("closed stdout pipe") from exc
+            if isinstance(exc, BrokenPipeError) or sys.platform == "win32" and exc.errno == errno.EINVAL:
+                raise ClosedOutputPipe("closed stdout pipe") from exc
             raise
 
     def write(self, text):
@@ -356,19 +360,17 @@ def quiet_broken_pipe(command):
     @wraps(command)
     def run(*args, **kwargs):
         original = sys.stdout
-        if sys.platform == "win32" and not isinstance(original, _PipeOutput):
+        if not isinstance(original, _PipeOutput):
             sys.stdout = _PipeOutput(original)
         output = sys.stdout
         try:
-            try:
-                try:
-                    return command(*args, **kwargs)
-                finally:
-                    sys.stdout.flush()
-            except BrokenPipeError:
-                # Prevent another buffered write during interpreter shutdown.
-                sys.stdout = open(os.devnull, "w")
-                return 0
+            result = command(*args, **kwargs)
+            output.flush()
+            return result
+        except ClosedOutputPipe:
+            # Prevent another buffered write during interpreter shutdown.
+            sys.stdout = open(os.devnull, "w")
+            return 0
         finally:
             if sys.stdout is output:
                 sys.stdout = original
