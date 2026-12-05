@@ -276,7 +276,9 @@ def _root_names(root):
             elif root.is_relative_to(directory):
                 names.add(os.path.normcase(root.relative_to(directory).parts[0]).casefold())
             providers[directory] = finder
-    except Exception:
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        # The standard FileFinder tolerates the same unreadable directories.
+        # Its ordinary lookup decides when the prefix cannot prove a stop.
         return set(), {}
     return names, providers
 
@@ -316,13 +318,10 @@ def prepare(root, *, host=False):
             if (name.isidentifier() and path.name == name + '.py'
                     and os.path.normcase(name).casefold() not in names
                     and (provider := providers.get(path.parent)) is not None):
-                try:
-                    stopping = provider.find_spec(name)
-                    if (stopping is not None and stopping.loader is not None and stopping.origin
-                            and not project_code(stopping.origin, root)):
-                        continue
-                except Exception:
-                    pass
+                stopping = provider.find_spec(name)
+                if (stopping is not None and stopping.loader is not None and stopping.origin
+                        and not project_code(stopping.origin, root)):
+                    continue
             expected = _find(name, specs)
             if (expected is not None and expected.origin and project_code(expected.origin, root)
                     and Path(expected.origin).resolve() != path and sys.modules.get(name) is module):

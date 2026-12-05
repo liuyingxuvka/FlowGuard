@@ -230,46 +230,55 @@ rule = { file = "README.md", text = "in a project whose tests npm runs and pytes
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A mapped file that can no longer be read or parsed leaves its original error text in the unresolved reasons. The saved result cannot be reused. Other files are still checked, and the ordinary test inventory still selects a broken test file."
 
 ["flowguard/intent/deps.py:_file_dependencies:(TypeError, ValueError)"]
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A computed pytest plugin list makes plugin inputs unverified. A computed fixture decorator argument keeps the decorator out of the verified framework declarations and makes pytest runtime use unverified. Both paths prevent proof reuse without executing project declarations to guess the inputs."
 
 ["flowguard/intent/deps.py:_file_dependencies:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unmapped project dependency leaves the exact missing identifier in the unresolved reasons. Neither an ordinary test record nor an intent result with that dependency qualifies for reuse. Other independent fingerprints can still be collected."
 
 ["flowguard/intent/deps.py:test_files:(OSError, SyntaxError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A candidate test file that becomes unreadable between map build and source inspection is kept in the test inventory. The dependency record retains the parse error and requires a fresh run, so pytest still owns its actual collection verdict."
 
 ["flowguard/intent/differences.py:_source_index:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Invalid source containing an import-root directive contributes a source-syntax issue with its own path, line and original parser message. A readable independent anchor remains available. The file with unverified import-root syntax contributes no inferred root."
 
 ["flowguard/intent/differences.py:display:UnicodeEncodeError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A comparison written to a terminal that cannot encode its words uses a reversible ASCII spelling with the original line breaks. The real CP1252 run and UTF-8 data round trip verify that the display fallback leaves comparison data intact."
 
 ["flowguard/intent/differences.py:joint_partition:(NameError, TypeError, ValueError, AttributeError, ZeroDivisionError, OverflowError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A source atom that cannot be evaluated keeps its exception class and original message and invalidates the logical classes. Existing input points are still compared on both sides, with the result marked incomplete rather than proof of agreement."
 
 ["flowguard/intent/differences.py:joint_partition:TypeError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An atom referring to an absent Optional input contributes an undefined truth reading only to that absence group. The actual source callable supplies the guarded result or refusal. A TypeError without a referenced absent input reaches the incomplete-partition diagnostic."
 
 ["flowguard/intent/differences.py:joint_partition:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An atom containing a call is ineligible for grouping. Its exact refusal is carried into an incomplete partition, and the existing input points are retained for actual execution without executing the call during source analysis."
 
 ["flowguard/intent/engine.py:Engine._answers:PredicateError"]
 count = 1
@@ -476,16 +485,12 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Missing or unreadable optional bytecode means there is no verified cache header. The loader compiles the already-read authoritative source and its content digest controls reuse. Source read and compilation failures still reach the importer."
 
-["flowguard/intent/imports.py:_root_names:Exception"]
+["flowguard/intent/imports.py:_root_names:(FileNotFoundError, NotADirectoryError, PermissionError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-
-["flowguard/intent/imports.py:prepare:Exception"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "An absent, non-directory or denied directory cannot certify the optional import search shortcut. The existing standard FileFinder owns the lookup in those cases. Unexpected inventory and provider errors still reach the caller with their original text."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/ledger.py:_baseline_ledger:MapError"]
 count = 1
@@ -511,21 +516,25 @@ rule = "旧账"
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unsupported argument projection leaves the flow name and the exact planning error in the rule's scenario issues. No binding is invented for that relation, and validation of independent relations continues."
 
 ["flowguard/intent/loader.py:_validate:Exception"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The row calls a user-supplied predicate that can raise any ordinary exception. The model rejects the row at its own source line with the exception class and text, continues validation of independent inputs, and lets interrupts propagate."
 
 ["flowguard/intent/loader.py:_validate:IntentError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A source claim the parser refuses remains an explicit model error with the declaration ID, file, line and original parser text. The model still validates other declarations and never treats the refused reference as verified."
 
 ["flowguard/intent/loader.py:_validate:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unsupported field type contributes a model error naming the rule, field and exact type refusal. Validation continues for independent fields and declarations without substituting a value kind for the rejected field."
 
 ["flowguard/intent/loader.py:load:BaseException"]
 count = 1
@@ -690,11 +699,6 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
 reviewed = "Pre-evaluation stores the exception and its original traceback so the intent item raises that same failure within pytest and normal failure reporting remains intact."
-
-["flowguard/intent/probe.py:out:Exception"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
 
 ["flowguard/intent/runtime.py:Runtime.__init__:(MapError, TypeError)"]
 count = 1

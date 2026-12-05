@@ -55,6 +55,39 @@ def native_scenario(root, anchor):
     return binding,scope
 
 
+def test_site_probe_preserves_project_truth_and_records_plain_outcomes():
+    from flowguard.intent import probe, sites
+
+    class FirstCall:
+        calls = 0
+
+        def __bool__(self):
+            self.calls += 1
+            return self.calls == 1
+
+    def branch(value):
+        if value:
+            return True
+        return False
+
+    original = FirstCall()
+    assert branch(original) is True and original.calls == 1
+    observed = FirstCall()
+    code = sites.probe_code(branch, 0, sites.sites_of(branch), home=True)
+    probe.start()
+    try:
+        with sites.installed(branch, code):
+            for case, value in enumerate((observed, 0, 3)):
+                probe.CASE = case
+                answer = branch(value)
+                if case == 0:
+                    assert answer is True and observed.calls == 1
+    finally:
+        recording = probe.take()
+
+    assert {case: values[0] for case, values in recording[(0, 0)].items()} == {0: set(), 1: {False}, 2: {True}}
+
+
 
 
 

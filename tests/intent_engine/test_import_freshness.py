@@ -443,6 +443,54 @@ assert calls == [] and verifier_flat_17.VALUE == 3
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_flat_lookup_only_defers_expected_unreadable_directories(flat_import_roots):
+    result = python(flat_import_roots, _FLAT_IMPORT_HOST + '''
+import os
+listdir = os.listdir
+def fail_target(directory):
+    if Path(directory) == target:
+        raise failure
+    return listdir(directory)
+os.listdir = fail_target
+failure = PermissionError('target directory is unreadable')
+prepare(target)
+assert verifier_flat_17.VALUE == 3
+
+failure = RuntimeError('directory inventory lost its invariants')
+try:
+    prepare(target)
+except RuntimeError as error:
+    assert error is failure
+else:
+    raise AssertionError('unexpected inventory failure disappeared')
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_flat_lookup_keeps_an_unexpected_provider_error(flat_import_roots):
+    result = python(flat_import_roots, _FLAT_IMPORT_HOST + '''
+prepare(target)
+provider = sys.path_importer_cache[str(host)]
+find_spec = machinery.FileFinder.find_spec
+failure = RuntimeError('cached provider failed')
+fail_once = True
+def failing_provider(self, fullname, target=None):
+    global fail_once
+    if self is provider and fullname == 'verifier_flat_17' and fail_once:
+        fail_once = False
+        raise failure
+    return find_spec(self, fullname, target)
+machinery.FileFinder.find_spec = failing_provider
+try:
+    prepare(target)
+except RuntimeError as error:
+    assert error is failure
+else:
+    raise AssertionError('unexpected provider failure disappeared')
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize('namespace', [True, False], ids=['namespace-provider', 'early-unknown'])
 def test_origin_lookup_reaches_source_after_namespace_or_early_unknown(flat_import_roots, namespace):
     result = python(flat_import_roots, _FLAT_IMPORT_HOST + '''

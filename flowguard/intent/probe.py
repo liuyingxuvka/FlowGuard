@@ -24,6 +24,9 @@ from decimal import Decimal
 CASE = None          # the index of the cell being probed, or None outside a probe
 DEPTH = 0            # how many calls of the home are running: sites count only inside the home
 REC: dict = {}       # (function index, site index) -> {cell index: (outcomes, left values, right values)}
+# Only exact types whose truth test cannot call project code or alter the measured value.
+_PLAIN_TRUTH_TYPES = (type(None), bool, int, float, complex, Decimal, timedelta, str, bytes, bytearray,
+                      list, tuple, dict, set, frozenset, range)
 
 
 def enter():
@@ -46,10 +49,10 @@ def _slot(fi, si):
 
 def out(fi, si, v):
     if CASE is not None and DEPTH:
-        try:
-            _slot(fi, si)[0].add(bool(v))
-        except Exception:   # an outcome without a truth value is not recorded  # flowguard: handler-listed
-            pass
+        outcomes = _slot(fi, si)[0]
+        value_type = type(v)
+        if any(value_type is plain for plain in _PLAIN_TRUTH_TYPES):
+            outcomes.add(bool(v))
     return v
 
 
