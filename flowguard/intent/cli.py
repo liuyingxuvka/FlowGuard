@@ -2234,7 +2234,8 @@ def _show_signals(text, status):
             raise           # A closed consumer is quiet at the command entry, not an unavailable output.
         except (OSError, ValueError) as error:
             try:
-                print(f'FlowGuard output unavailable: {type(error).__name__}; verification status {status}', file=sys.stderr)
+                print(f'FlowGuard output unavailable: {type(error).__name__}: {error}; verification status {status}',
+                      file=sys.stderr)
             except (OSError, ValueError):
                 pass
 

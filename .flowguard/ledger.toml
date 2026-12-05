@@ -215,6 +215,7 @@ rule = "旧账"
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A verification result and its saved record already exist when terminal output fails. Report the original output error to stderr with the verification status. If stderr also cannot write, keep that status. Broken stdout pipes still reach the command entry's stream handling."
 
 ["flowguard/intent/cli.py:main:(ValueError, MapError, OSError)"]
 count = 1

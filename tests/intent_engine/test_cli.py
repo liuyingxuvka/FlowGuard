@@ -35,6 +35,27 @@ LIMIT.rows(row(days=4,expect=False,why='a corrected fourth-day regression'))
     return root, load_config(root)
 
 
+def test_check_output_reports_its_original_error_and_leaves_broken_pipes_to_the_command_entry(monkeypatch, capsys):
+    from flowguard.intent import differences
+
+    def fail(_):
+        raise OSError('stdout device rejected verification')
+
+    monkeypatch.setattr(differences, 'display', fail)
+    cli._show_signals('verification block', 1)
+    seen = capsys.readouterr()
+    assert seen.out == ''
+    assert seen.err == 'FlowGuard output unavailable: OSError: stdout device rejected verification; verification status 1\n'
+
+    def closed(_):
+        raise BrokenPipeError('consumer closed stdout')
+
+    monkeypatch.setattr(differences, 'display', closed)
+    with pytest.raises(BrokenPipeError, match='consumer closed stdout'):
+        cli._show_signals('verification block', 0)
+    assert capsys.readouterr().err == ''
+
+
 def test_a_fresh_screen_lists_rules_without_executing_them(tmp_path, capsys):
     root, cfg = project(tmp_path)
     path = cfg.intent / 'policy.py'
