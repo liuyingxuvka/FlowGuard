@@ -1079,7 +1079,12 @@ class Engine:
                 values = arguments(home.argument_plan, Case(cell, self, home.rule, witness_index))
                 requested = copy.copy(home)
                 requested.requested_inputs = {name: cell[name] for name in home.observed_fields}
-                observed = _observe_scenario_current(self.m.cfg.root, requested, values)
+                try:
+                    observed = _observe_scenario_current(self.m.cfg.root, requested, values)
+                except ValueError as error:
+                    # Projection failures do not supply a business outcome or mutation evidence.
+                    reason = f'scenario backend did not provide an observation: {type(error).__name__}: {error}'
+                    raise ObservationUnavailable('grey', (reason,)) from error
                 if observed.status != 'ok':
                     raise ObservationUnavailable(observed.status, observed.reasons)
                 return observed.value

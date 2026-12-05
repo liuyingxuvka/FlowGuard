@@ -114,8 +114,23 @@ def test_backend_value_error_cannot_satisfy_an_expected_business_refusal(tmp_pat
     result = engine.run_home(rule, binding, 'rows')
     assert result['verdict'] == 'grey', result
     assert result['entered']
+    assert any('ValueError: projection failed after the actual call' in reason for reason in result['grey']), result
     got = engine.call(binding, {'age': 4}, fn)
     assert not same(Refused('ValueError'), got)
+
+
+def test_scenario_argument_error_reaches_the_caller(tmp_path, monkeypatch):
+    model, engine, _ = project(tmp_path)
+    binding, = model.rules['LIMIT'].homes
+    fn = engine.home_sites(binding.target)[0]
+
+    class BrokenFields(dict):
+        def items(self):
+            raise ValueError('invalid scenario argument plan')
+
+    monkeypatch.setitem(binding.argument_plan, 'fields', BrokenFields())
+    with pytest.raises(ValueError, match='invalid scenario argument plan'):
+        engine.call(binding, {'age': 4}, fn)
 
 
 def test_red_source_observation_is_not_downgraded_to_a_grey_lower_contract(tmp_path, monkeypatch):
