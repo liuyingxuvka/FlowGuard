@@ -110,6 +110,30 @@ def test_show_keeps_damaged_or_deleted_protected_retirement_hidden(tmp_path, cap
     assert code == 2 and not output and 'stored original is not verified' in errors
 
 
+def test_a_point_read_does_not_read_an_unrelated_sidecar_twice(tmp_path, monkeypatch):
+    from pathlib import Path
+    from flowguard.map import requests
+
+    target = b'target original words\r\n'
+    requests.store_request(tmp_path, target, identifier='Rtarget')
+    requests.store_request(tmp_path, b'unrelated original words\n', identifier='Rother')
+    other = tmp_path / requests.REQUEST_DIR / 'Rother.json'
+    real, reads = Path.read_bytes, []
+
+    def read(path):
+        if path == other:
+            reads.append(path)
+            if len(reads) > 1:
+                raise PermissionError('unrelated sidecar became unavailable after the first read')
+        return real(path)
+
+    monkeypatch.setattr(Path, 'read_bytes', read)
+    result = requests.request_state(tmp_path, 'Rtarget')
+    assert result['kind'] == 'request' and not result['superseded_by']
+    assert reads == [other]
+    assert (tmp_path / requests.REQUEST_DIR / 'Rtarget.md').read_bytes() == target
+
+
 def test_show_without_original_fact_keeps_sidecar_comparison(tmp_path, capsys):
     from flowguard.map.requests import store_request
 

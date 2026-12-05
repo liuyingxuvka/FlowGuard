@@ -483,13 +483,15 @@ def _baseline_ledger(cfg, baseline):
     try:
         return git_blob(cfg.root, baseline, LEDGER), ''
     except MapError as error:
-        # A baseline commit this clone does not have vouches for nothing; the caller reports why.
-        return None, str(error)
+        # A baseline commit this clone cannot read vouches for nothing.
+        return None, f'Cannot read baseline commit {baseline[:12]}: {error}'
 
 
 def absent(cfg, baseline) -> Result:
-    """No ledger now: red when the baseline commit still has one, since deleting it would silence every entry."""
-    before, _ = _baseline_ledger(cfg, baseline)
+    """No ledger now: red for a proven deletion, unverified if the baseline could not be read."""
+    before, reason = _baseline_ledger(cfg, baseline)
+    if reason:
+        return Result(present=False, grey=[reason])
     return Result(present=False) if before is None else removed(baseline)
 
 
@@ -726,7 +728,7 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
                            f'{"is" if len(legacy) == 1 else "are"} unverified: {provenance}')
     before_bytes, missing_baseline = _baseline_ledger(cfg, baseline)
     if missing_baseline:
-        result.notes.append(f'Cannot read baseline commit {baseline[:12]}: {missing_baseline}')
+        result.notes.append(missing_baseline)
     change = Change(cfg, graph, baseline) if baseline and not missing_baseline else None
     files = {key.partition(':')[0] for key in entries.keys() | found.keys()}
     old = _old_fallbacks(change, files) if change is not None and entries else {}

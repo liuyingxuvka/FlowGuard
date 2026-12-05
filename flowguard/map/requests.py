@@ -9,7 +9,7 @@ import re
 
 from .common import (MapError, decode_text, document_text, git_blob, git_common_directory, git_head, git_run,
                      normalize_newlines, sha256_bytes)
-from .records import (NO_ORIGINAL_FACT, Unverifiable, archive_write_scope, first_committed_bytes, history_scope, inspect_integrity,
+from .records import (Unverifiable, archive_write_scope, first_committed_bytes, history_scope, inspect_integrity,
                       integrity_problem, prepare_directory, protected_paths, read_original_bytes, receipt_digests,
                       restore_advice, validate_new_files, write_once)
 
@@ -347,12 +347,13 @@ def _retire_record(root: Path, identifier: str) -> dict:
     except (OSError, ValueError):
         return item  # the sidecar's own finding names it
     if item['request_sha256'] != sidecar['sha256']:
+        mismatch = f'it names other bytes than {identifier}'
         try:
             if integrity_problem(root, sidecar_path):
                 return item  # the sidecar was edited: its own finding names it
-        except Unverifiable:
-            pass  # which side changed is unknown here
-        raise ValueError(f'it names other bytes than {identifier}')
+        except Unverifiable as error:
+            raise ValueError(f'{mismatch}; the request sidecar cannot be verified here: {error.reason}') from error
+        raise ValueError(mismatch)
     return item
 
 
@@ -387,8 +388,8 @@ def _retire_states(root: Path, *, identifiers=None) -> dict:
         try:
             _retire_record(root, identifier)
             states[identifier] = (None, None)
-        except Unverifiable:
-            states[identifier] = ('unverified', "cannot be checked here: " + NO_ORIGINAL_FACT)
+        except Unverifiable as error:
+            states[identifier] = ('unverified', f'cannot be checked here: {error.reason}')
         except OSError as error:
             states[identifier] = ('unreadable', f"cannot be read: {error}")
         except ValueError as error:
@@ -507,12 +508,12 @@ def request_citations(root: Path) -> tuple[dict, bool]:
     return cited, history['known']
 
 
-def _readable(path: Path) -> bool:
+def _readable(path: Path) -> bytes | None:
+    """One read for advisory relationship screening; the record's own integrity check reports its failures."""
     try:
-        path.read_bytes()
+        return path.read_bytes()
     except OSError:
-        return False
-    return True
+        return None
 
 
 def _receipt_retirement(root, identifier, common, digest):
@@ -561,7 +562,7 @@ def _owner_row(root, identifier, retired, cited, common):
         # cannot be read is unreadable. Either way none of its fields are trusted or shown.
         files = [(REQUEST_DIR / (identifier + suffix)).as_posix() for suffix in ('.md', '.json')]
         problem = f'{invalid}; {restore_advice(root, files, common)}'
-        readable = item is not None or _readable(root / REQUEST_DIR / (identifier + '.json'))
+        readable = item is not None or _readable(root / REQUEST_DIR / (identifier + '.json')) is not None
         return dict(id=identifier, kind=None, received='', supersedes=[],
                     superseded_by=[], cited_by=[],
                     edited=problem if readable else None, invalid=None if readable else problem,
@@ -614,9 +615,9 @@ def request_states(root: Path, identifiers) -> dict:
     rows = {identifier: _owner_row(root, identifier, retired, {}, common) for identifier in wanted}
     for other in stored:
         meta = root / REQUEST_DIR / (other + '.json')
-        if not meta.is_file() or not _readable(meta):
+        raw = _readable(meta)
+        if raw is None:
             continue        # without a readable sidecar its row is invalid and supersedes nothing
-        raw = meta.read_bytes()
         # Only a sidecar that spells an id (even escaped) can list it.
         named = [identifier for identifier in wanted if identifier.encode() in raw or b'\\u' in raw]
         if not named:

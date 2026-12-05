@@ -554,6 +554,31 @@ def test_deleting_the_ledger_is_red_while_the_baseline_commit_still_has_it(shop)
     assert evaluate(shop, head(shop)).red == []           # Once the deletion is the baseline, nothing is checked.
 
 
+def test_missing_ledger_reports_the_failed_baseline_read_without_claiming_deletion(shop, monkeypatch, capsys):
+    from flowguard.intent import cli
+    from flowguard.map.common import MapError
+
+    baseline = head(shop)
+    (shop / ledger.LEDGER).unlink()
+
+    def unreadable(root, revision, relative):
+        assert root == shop and revision == baseline and relative == ledger.LEDGER
+        raise MapError('Git could not open the baseline tree')
+
+    monkeypatch.setattr(ledger, 'git_blob', unreadable)
+    cfg = load_config(shop)
+    result = ledger.absent(cfg, baseline)
+    expected = f'Cannot read baseline commit {baseline[:12]}: Git could not open the baseline tree'
+    assert not result.present and not result.red and result.grey == [expected]
+    capsys.readouterr()
+    assert cli.main(['--root', str(shop), 'ledger', 'check']) == 0
+    assert 'not checked: ' + expected in capsys.readouterr().out
+    assert cli.main(['--root', str(shop), 'check', '--static']) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any('not compared: ' in line and 'Git could not open the baseline tree' in line for line in lines), lines
+    assert not any(line.startswith('red:') for line in lines), lines
+
+
 def test_missing_task_baseline_does_not_invalidate_the_first_committed_ledger(shop):
     missing = 'f' * 40
     assert evaluate(shop, missing).red == []              # The first committed ledger vouches for the legacy entry.

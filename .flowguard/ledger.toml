@@ -503,6 +503,7 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A failed Git baseline read preserves its revision and the original error; a missing current ledger cannot then be represented as a proven historical deletion or absence."
 
 ["flowguard/intent/ledger.py:_legacy_reference:Unverifiable"]
 count = 1
@@ -513,6 +514,7 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A malformed ledger gives one red with the original TOML error and no parsed entries, so the unreadable file supplies no verification evidence."
 
 ["flowguard/intent/linear.py:from_num:(ValueError, OverflowError)"]
 count = 1
@@ -823,41 +825,43 @@ reviewed = "A Python file that fails decoding or parsing contributes no syntax f
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unreadable sidecar establishes no advisory supersession link; the target request and locally readable links still work, and an individual inspected record keeps its own diagnostic."
 
 ["flowguard/map/requests.py:_request_problems.problem_of:Unverifiable"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Missing original byte provenance is recorded with its exact cause, while the paired digest and length are still checked before the record can be used."
 
 ["flowguard/map/requests.py:_request_problems:(OSError, ValueError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unreadable or malformed sidecar cannot supply trusted archival fields or authorization; its error or the more specific integrity cause is carried to the caller."
 
 ["flowguard/map/requests.py:_retire_record:(OSError, ValueError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
-
-["flowguard/map/requests.py:_retire_record:Unverifiable"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reviewed = "A protected retirement remains effective independently of a damaged request sidecar; the paired sidecar has its own diagnostic and cannot supply owner authorization."
 
 ["flowguard/map/requests.py:_retire_states:OSError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unreadable protected retirement keeps its status and original file error, so a failed read cannot silently make the retired text usable."
 
 ["flowguard/map/requests.py:_retire_states:Unverifiable"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Unavailable retirement provenance is explicitly reported with the original reason, while an unverified record retains its separate archival status and does not become independently verified."
 
 ["flowguard/map/requests.py:_retire_states:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A damaged or mismatched retirement remains explicitly invalid with its original reason; an invalid record cannot silently restore the associated archived attribution."
 
 ["flowguard/structure/api.py:MapHandle.moved:MapError"]
 count = 1

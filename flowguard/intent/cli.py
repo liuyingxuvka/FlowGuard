@@ -3750,7 +3750,9 @@ def ledger(cfg, operation):
     missing = [missing_start(commit)] if kind == 'missing' else []
     result = _ledger_result(cfg, None if missing else commit)
     if not result.present and not result.red:
-        print('\n'.join([*missing, f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.']))
+        unchecked = ['not checked: ' + line for line in result.grey]
+        print('\n'.join([*missing, *unchecked,
+                         f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.']))
         return 0
     print('\n'.join([*missing, fallbacks.summary(result), *fallbacks.lines(result), *('not checked: ' + line for line in result.grey)]))
     return int(bool(result.red or result.sections))

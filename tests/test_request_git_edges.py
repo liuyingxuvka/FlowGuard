@@ -202,6 +202,44 @@ def test_original_at_a_shallow_boundary_is_reported_as_unverifiable(tmp_path, ca
     assert '(quote found in R1; original unverifiable here)' in rules and '(quote found in R1)' not in rules
 
 
+def test_retirement_unverified_state_reports_the_shallow_provenance_without_authorizing_it(tmp_path):
+    from flowguard.map.requests import request_state, retired_requests
+
+    root = start(tmp_path / 'project')
+    store_request(root, WORDS, identifier='R1')
+    commit(root, 'record request bytes')
+    retire_request(root, 'R1')
+    commit(root, 'record retirement')
+    assert request_state(root, 'R1')['retired']
+    clone = tmp_path / 'shallow'
+    git(tmp_path, 'clone', '-q', '--depth', '1', root.as_uri(), str(clone))
+    [problem] = retired_requests(clone).values()
+    assert 'the history is shallow' in problem and 'fetch-depth 0' in problem
+    row = request_state(clone, 'R1')
+    assert not row['retired'] and 'the history is shallow' in row['retire_note']
+    assert (clone / BODY).read_bytes() == WORDS
+
+
+def test_a_retirement_with_a_mismatched_target_retains_the_sidecar_provenance_failure(tmp_path):
+    from flowguard.map.requests import request_state, retired_requests
+
+    root = start(tmp_path / 'project')
+    store_request(root, WORDS, identifier='R1')
+    commit(root, 'record request bytes')
+    invalid = dict(retire_request(root, 'R1'), request_sha256='0' * 64)
+    write(root, '.flowguard/requests/retired/R1.json', json.dumps(invalid))
+    commit(root, 'record a wrong target in the fixture')
+    for folder, options in (('complete', ()), ('shallow', ('--depth', '2'))):
+        clone = tmp_path / folder
+        git(tmp_path, 'clone', '-q', *options, root.as_uri(), str(clone))
+        [problem] = retired_requests(clone).values()
+        assert problem.startswith('edited: it names other bytes than R1'), problem
+        assert ('the history is shallow' in problem) is bool(options), problem
+        row = request_state(clone, 'R1')
+        assert row['retired'] and row['retire_note'] == problem
+        assert (clone / BODY).read_bytes() == WORDS
+
+
 def test_duplicate_id_explains_the_owner_and_leaves_existing_bytes(tmp_path, capsys):
     root = start(tmp_path / 'project')
     store_request(root, WORDS, identifier='R1')
