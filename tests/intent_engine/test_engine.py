@@ -186,6 +186,104 @@ def test_predicate_borrowing_project_constant_is_not_independent(tmp_path):
     assert any('borrows' in line for line in result['grey'])
 
 
+def test_loaded_project_import_is_traced_without_a_module_spec(tmp_path, monkeypatch):
+    import sys
+
+    text = SINGLE.replace("@rule('LIMIT'", "from PKG import LIMIT_VALUE\n@rule('LIMIT'").replace(
+        'return days <= 3', 'return days <= LIMIT_VALUE')
+    model, engine, module = project(tmp_path, 'LIMIT_VALUE = 3\ndef accept(days): return days <= LIMIT_VALUE', text)
+    rule = model.rules['LIMIT']
+    assert f'LIMIT_VALUE from {module}' in engine.borrowed(rule)
+    monkeypatch.setattr(sys.modules[module], '__spec__', None)
+    assert f'LIMIT_VALUE from {module}' in engine.borrowed(rule)
+
+
+def test_unresolvable_import_reports_its_actual_error(tmp_path, monkeypatch):
+    import importlib.util
+    import sys
+
+    text = SINGLE.replace("@rule('LIMIT'", "from PKG import LIMIT_VALUE\n@rule('LIMIT'").replace(
+        'return days <= 3', 'return days <= LIMIT_VALUE')
+    model, engine, module = project(tmp_path, 'LIMIT_VALUE = 3\ndef accept(days): return days <= LIMIT_VALUE', text)
+    find_spec = importlib.util.find_spec
+
+    def missing_spec(name, *args, **kwargs):
+        if name == module:
+            raise ImportError('actual loaded provider could not be located')
+        return find_spec(name, *args, **kwargs)
+
+    monkeypatch.delitem(sys.modules, module)
+    monkeypatch.setattr(importlib.util, 'find_spec', missing_spec)
+    assert any(module in reason and 'ImportError: actual loaded provider could not be located' in reason
+               for reason in engine.borrowed(model.rules['LIMIT']))
+
+
+@pytest.mark.parametrize('modified', [False, True])
+def test_missing_or_changed_rule_source_is_not_silently_independent(tmp_path, modified):
+    model, engine, _ = project(tmp_path, 'def accept(days): return days <= 3', SINGLE)
+    rule = model.rules['LIMIT']
+    engine.rr_space(rule.decides)
+    source = Path(rule.file)
+    if modified:
+        source.write_text(source.read_text(encoding='utf-8').replace('days <= 3', 'days <= 2'), encoding='utf-8')
+    else:
+        source.unlink()
+
+    source_incomplete = [reason for reason in engine.borrowed(rule) if 'source' in reason and 'unavailable' in reason]
+    assert source_incomplete, engine.borrowed(rule)
+    reasons = engine.independence(rule)
+    assert any('source' in reason and 'unavailable' in reason for reason in reasons), reasons
+    assert not any(reason.startswith('rule borrows the code') for reason in reasons), reasons
+
+
+def test_unreadable_predicate_body_reports_its_actual_error(tmp_path, monkeypatch):
+    import inspect
+
+    model, engine, _ = project(tmp_path, 'def accept(days): return days <= 3', SINGLE)
+    rule = model.rules['LIMIT']
+    read = inspect.getsource
+
+    def unreadable(fn):
+        if fn is rule.pred:
+            raise OSError('could not read the predicate body')
+        return read(fn)
+
+    monkeypatch.setattr(inspect, 'getsource', unreadable)
+    assert any('predicate source unavailable: OSError: could not read the predicate body' in reason
+               for reason in engine.borrowed(rule))
+
+
+def test_import_provenance_accepts_the_rule_loaders_utf8_bom(tmp_path):
+    file = tmp_path / 'tests/intent/policy.py'
+    file.parent.mkdir(parents=True)
+    file.write_text('from flowguard.intent import rule\n' + SINGLE.partition('LIMIT.rows')[0].replace(
+        ", anchor='LIMIT'", ''), encoding='utf-8-sig')
+    model = load(root=tmp_path)
+    assert not model.errors, model.errors
+    assert Engine(model).borrowed(model.rules['LIMIT']) == []
+
+
+def test_missing_test_alias_source_is_not_silently_independent(tmp_path, monkeypatch):
+    import importlib
+
+    text = SINGLE.partition('LIMIT.rows')[0].replace('return days <= 3', 'return days <= support.COPY')
+    model, engine, module = project(tmp_path, 'LIMIT_VALUE = 3\ndef accept(days): return days <= LIMIT_VALUE', text)
+    rule = model.rules['LIMIT']
+    helper = model.cfg.root / f'test_{module}_support.py'
+    helper.write_text(f'from {module} import LIMIT_VALUE as COPY\n', encoding='utf-8')
+    support = importlib.import_module(helper.stem)
+    monkeypatch.setitem(rule.pred.__globals__, 'support', support)
+    assert 'support.COPY (from project code)' in engine.borrowed(rule)
+    reasons = engine.independence(rule)
+    assert any('COPY' in reason and 'borrows' in reason for reason in reasons), reasons
+
+    fresh = Engine(model)
+    helper.unlink()
+    reasons = fresh.independence(rule)
+    assert any(helper.name in reason and 'unavailable' in reason for reason in reasons), reasons
+    assert any(helper.name in reason and 'unavailable' in reason for reason in fresh.borrowed(rule))
+
+
 def test_perturbation_keeps_date_and_duration_bounds_representable():
     for lower, upper in ((date.min, date.max),
                          (datetime.min.replace(tzinfo=timezone.utc), datetime.max.replace(tzinfo=timezone.utc)),

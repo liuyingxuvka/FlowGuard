@@ -12,6 +12,7 @@ import os
 import sys
 import textwrap
 import time
+import tokenize
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -24,6 +25,7 @@ from .cells import (Kind, Raised, base_value, build_space, coerce, read_predicat
                     smallest)
 from .config import project_code
 from .api import Refused, _AnchorBinding
+from .imports import changed_since_import
 from .sources import parse as parse_source
 from .tracer import Footprint
 
@@ -734,7 +736,7 @@ class Engine:
         if entered:
             q = sorted(entered)[0]
             reasons.append(f"circular: the predicate enters project code ({self.qual(q)})")
-        borrowed = self.borrowed(rule)
+        borrowed = self.borrowed(rule, unverified=reasons)
         borrowed += [x for x in self.perturbed(rule, cells, before) if not any(x.split(" ")[0] in b for b in borrowed)]
         if borrowed:
             reasons.append(f"rule borrows the code's value: {', '.join(borrowed[:2])}")
@@ -768,22 +770,27 @@ class Engine:
                         out += [(v, a, x, f"{mod.__name__}.{name}.{a}") for a, x in list(vars(v).items())
                                 if not a.startswith("__") and _bump(x) is not None]
             elif self.test_side(f):
-                for name in self._imported_from_project(mod):
+                names, _ = self._imported_from_project(mod)
+                for name in names:
                     v = vars(mod).get(name)
                     if _bump(v) is not None:
                         out.append((mod, name, v, f"{name} (from project code, via {mod.__name__})"))
         return out
 
-    def _imported_from_project(self, mod) -> set:
+    def _imported_from_project(self, mod, *, check_source=False):
+        """The module's copied project bindings and any reason their source could not be read."""
         key = getattr(mod, "__file__", "")
-        if key in self._copies:
-            return self._copies[key]
-        names = set()
         try:
-            tree = ast.parse(Path(key).read_text(encoding="utf-8"))
-        except (OSError, SyntaxError, ValueError):
-            tree = None
-        for n in (tree.body if tree else []):
+            if check_source and changed_since_import(mod.__name__, key):
+                return set(), f'{self.m.cfg.rel(key)}: copied binding source unavailable after the file changed or was removed'
+            if key in self._copies:
+                return self._copies[key], ''
+            with tokenize.open(key) as source:
+                tree = ast.parse(source.read(), filename=key)
+        except (OSError, SyntaxError, ValueError) as error:
+            return set(), f'{self.m.cfg.rel(key)}: copied binding source unavailable: {type(error).__name__}: {error}'
+        names = set()
+        for n in tree.body:
             if isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
                 src = __import__("sys").modules.get(n.module)
                 if src is not None and self.is_project(getattr(src, "__file__", "") or ""):
@@ -793,7 +800,7 @@ class Engine:
                 if any(_project_value(vars(mod).get(r), self.is_project) for r in roots):
                     names |= {x.id for t in n.targets for x in ast.walk(t) if isinstance(x, ast.Name)}
         self._copies[key] = names
-        return names
+        return names, ''
 
     def perturbed(self, rule, cells, before) -> list[str]:
         """Labels of project globals the predicate's answers depend on: each is moved (numbers by a
@@ -833,7 +840,8 @@ class Engine:
                     stack.append(part)
         return out
 
-    def borrowed(self, rule) -> list[str]:
+    def borrowed(self, rule, *, unverified=None) -> list[str]:
+        """Copied bindings and, by default, reasons their independence could not be checked."""
         names, stack = set(), [rule.pred.__code__]
         while stack:
             co = stack.pop()
@@ -841,7 +849,9 @@ class Engine:
             stack += [c for c in co.co_consts if inspect.iscode(c)]
         g = rule.pred.__globals__
         out = []
-        imported = self._project_imports(rule)
+        problems = [] if unverified is None else unverified
+        imported = self._project_imports(rule, names, problems)
+        origins = imported or {}
         for n in sorted(names):
             v = g.get(n)
             if v is Refused:
@@ -851,11 +861,12 @@ class Engine:
             ofile = getattr(__import__("sys").modules.get(owner), "__file__", None) if isinstance(owner, str) else None
             if mod and self.is_project(mod):
                 out.append(f"{n} (project module {v.__name__})")
-            elif (ofile and self.is_project(ofile)) or n in imported:
-                out.append(f"{n} from {imported.get(n) or owner}")
+            elif (ofile and self.is_project(ofile)) or n in origins:
+                out.append(f"{n} from {origins.get(n) or owner}")
         try:   # a.b.c through modules: helpers.members reaches a project module through a test module
-            tree = ast.parse(textwrap.dedent(inspect.getsource(rule.pred)))
-        except (OSError, TypeError, SyntaxError):
+            tree = ast.parse(textwrap.dedent(inspect.getsource(rule.pred))) if imported is not None else None
+        except (OSError, TypeError, SyntaxError) as error:
+            problems.append(f'{self.m.cfg.rel(rule.file)}: predicate source unavailable: {type(error).__name__}: {error}')
             tree = None
         for n in (ast.walk(tree) if tree else []):
             if not isinstance(n, ast.Attribute):
@@ -868,6 +879,16 @@ class Engine:
                 continue
             obj, path = g[x.id], x.id
             for attr in reversed(chain):
+                file = getattr(obj, '__file__', None)
+                if isinstance(file, str) and self.test_side(file):
+                    bindings, problem = self._imported_from_project(obj, check_source=True)
+                    if problem and problem not in problems:
+                        problems.append(problem)
+                    if attr in bindings:
+                        hit = f'{path}.{attr} (from project code)'
+                        if hit not in out:
+                            out.append(hit)
+                        break
                 obj, path = getattr(obj, attr, None), f"{path}.{attr}"
                 if inspect.ismodule(obj) and self.is_project(getattr(obj, "__file__", "") or ""):
                     hit = f"{path} (project module {obj.__name__})"
@@ -876,23 +897,34 @@ class Engine:
                     break
                 if not inspect.ismodule(obj):
                     break
-        return out
+        return out + problems if unverified is None else out
 
-    def _project_imports(self, rule) -> dict:
+    def _project_imports(self, rule, names, problems) -> dict | None:
+        path = self.m.cfg.rel(rule.file)
         try:
-            tree = ast.parse(Path(rule.file).read_text(encoding="utf-8"))
-        except OSError:
-            return {}
+            if changed_since_import(rule.pred.__module__, rule.file):
+                problems.append(f'{path}: rule source imports unavailable after the file changed or was removed')
+                return None
+            tree = ast.parse(Path(rule.file).read_text(encoding='utf-8-sig'), filename=rule.file)
+        except (OSError, SyntaxError, ValueError) as error:
+            problems.append(f'{path}: rule source imports unavailable: {type(error).__name__}: {error}')
+            return None
         out = {}
         for n in ast.walk(tree):
             if isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
-                try:
-                    spec = importlib.util.find_spec(n.module)
-                except (ImportError, ValueError):
+                aliases = {a.asname or a.name for a in n.names} & names
+                if not aliases:
                     continue
-                if spec and spec.origin and self.is_project(spec.origin):
-                    for a in n.names:
-                        out[a.asname or a.name] = n.module
+                origin = getattr(sys.modules.get(n.module), '__file__', None)
+                if not origin:
+                    try:
+                        spec = importlib.util.find_spec(n.module)
+                    except (ImportError, ValueError) as error:
+                        problems.append(f'{path}: source of {n.module} unavailable: {type(error).__name__}: {error}')
+                        continue
+                    origin = spec.origin if spec else None
+                if origin and self.is_project(origin):
+                    out.update((alias, n.module) for alias in aliases)
         return out
 
     def qual(self, entered) -> str:

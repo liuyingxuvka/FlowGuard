@@ -296,6 +296,7 @@ reviewed = "When a fields call reaches a predicate error, name the original erro
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "When the source of a referenced test helper cannot be read or parsed, report the actual problem and treat its copied binding evidence as unavailable. Unrelated loaded helpers supply only optional perturbation candidates."
 
 ["flowguard/intent/engine.py:Engine._outcome_space:PredicateError"]
 count = 1
@@ -306,16 +307,18 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Prefer the actual loaded module file when tracing a referenced import. If its spec must be resolved and fails, preserve that real error as unavailable provenance rather than guessing that the referenced binding is independent."
 
-["flowguard/intent/engine.py:Engine._project_imports:OSError"]
+["flowguard/intent/engine.py:Engine._project_imports:(OSError, SyntaxError, ValueError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "If the current rule source cannot be read or parsed, preserve its real error as incomplete import evidence. The verdict receives that reason instead of treating absent provenance as a check of an independent rule."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/engine.py:Engine.borrowed:(OSError, TypeError, SyntaxError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "When the rule source body cannot be read for a nested module reference, retain the exact reader error in its independence evidence. Direct known imports stay visible, and the missing body cannot provide verification."
 
 ["flowguard/intent/engine.py:Engine.call:WitnessUnavailable"]
 count = 2
