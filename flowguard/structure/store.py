@@ -372,8 +372,9 @@ class Linker:
     """Name resolution for one build: every module name, the 1.x resolver's inputs, constant envs."""
 
     def __init__(self, con, root: Path, file_names: dict, every: dict, root_dirs: list[str], multi=None,
-                 syspath=None):
+                 syspath=None, root_diagnostics=None):
         self.con, self.root = con, root
+        self.root_diagnostics = root_diagnostics if root_diagnostics is not None else []
         self.primary = {f: ns[0][0] for f, ns in file_names.items()}
         self.mod_to_path = {n: f for f, ns in file_names.items() for n, _ in ns}
         self.every = every
@@ -522,9 +523,9 @@ class Linker:
         return self._envp[ident]
 
     def external(self, top: str) -> bool:
-        """Does the interpreter find this top-level name outside the repository (stdlib, site-packages)?"""
+        """Should local inference abstain because this name is external or the environment cannot answer?"""
         if top not in self._external:
-            self._external[top] = bool(rootmod.installed_tops({top}, self.root))
+            self._external[top] = bool(rootmod.installed_tops({top}, self.root, diagnostics=self.root_diagnostics))
         return self._external[top]
 
     def by_suffix(self, mod: str, importer: str, want: str = "") -> str | None:
@@ -751,7 +752,9 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
                 syspath[f] = memo['syspath'][f, shas[f]]
         elif old[f][2]:
             syspath[f] = json.loads(old[f][2])
-    found_roots = rootmod.detect(root, disk['files'], python_files, {f: v for f, v in syspath.items() if v})
+    root_diagnostics = []
+    found_roots = rootmod.detect(root, disk['files'], python_files, {f: v for f, v in syspath.items() if v},
+                                 diagnostics=root_diagnostics)
     if roots is not None:
         explicit = []
         for value in roots:
@@ -768,8 +771,12 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
         found_roots = sorted(dict(found_roots + explicit).items(), key=lambda item: (-len(item[0]), item[0]))
     tops = frozenset(rootmod.implicit_tops(python_files, found_roots))
     if tops not in memo['installed']:
-        memo['installed'][tops] = rootmod.installed_tops(tops, root) if tops else set()
-    file_names, every, multi = rootmod.names(python_files, found_roots, memo['installed'][tops])
+        environment_errors = []
+        installed = rootmod.installed_tops(tops, root, diagnostics=environment_errors) if tops else set()
+        memo['installed'][tops] = installed, environment_errors
+    installed, environment_errors = memo['installed'][tops]
+    root_diagnostics.extend(environment_errors)
+    file_names, every, multi = rootmod.names(python_files, found_roots, installed)
     for f in py:
         if f not in file_names:
             name = module_name(f)
@@ -780,7 +787,7 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     renamed = {f for f in py if f not in changed and old[f][1] != json.dumps(file_names[f])}
     return dict(changed=changed, removed=removed, renamed=renamed, redo=changed | renamed, roots_changed=roots_changed,
                 syspath=syspath, found_roots=found_roots, file_names=file_names, every=every, multi=multi,
-                old_files=old, old_roots=old_roots,
+                old_files=old, old_roots=old_roots, root_diagnostics=root_diagnostics,
                 changes=bool(changed or removed or renamed or roots_changed))
 
 
@@ -791,7 +798,7 @@ def _unchanged(con, disk, plan) -> dict:
             "roots": [{"path": p, "how": h} for p, h in plan['found_roots']],
             "build": int(con.execute("SELECT v FROM meta WHERE k='build'").fetchone()[0]),
             "source_lines": con.execute(lines, (0,)).fetchone()[0], "test_lines": con.execute(lines, (1,)).fetchone()[0],
-            "capabilities": _capabilities(con, disk['files'])}
+            "capabilities": _capabilities(con, disk['files'], plan['root_diagnostics'])}
 
 
 def _facts_key(f, disk, plan) -> tuple:
@@ -919,7 +926,8 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     clock['phase'] = 'store import roots'
     con.execute("DELETE FROM root")
     con.executemany("INSERT INTO root VALUES(?,?,?)", [(p, h, i) for i, (p, h) in enumerate(found_roots)])
-    linker = Linker(con, root, file_names, every, [p for p, _ in found_roots], multi, syspath)
+    linker = Linker(con, root, file_names, every, [p for p, _ in found_roots], multi, syspath,
+                    root_diagnostics=plan['root_diagnostics'])
     linker.names = file_names
     facts = linker.facts()
     if not relink_all:
@@ -949,7 +957,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
                        "link": round(t_link - t_extract, 2), "store": round(t_end - t_link, 2)}
     stats.update(build=build_no, seconds=round(time.perf_counter() - clock['start'], 3), changed=True,
                  resolve_errors=linker.resolve_errors[:20], resolve_error_count=len(linker.resolve_errors),
-                 capabilities=_capabilities(con, files))
+                 capabilities=_capabilities(con, files, plan['root_diagnostics']))
     return stats
 
 
@@ -1046,14 +1054,13 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
 
 
 def _resolve_call(lk, facts, call: str, sym: str, f: str):
-    """1.x `discover._resolve`, except that its unbounded recursion on a constructor that names itself
-    (seen in pip: `self.x = self.x.y(...)`) is counted in the build stats instead of stopping the build.
-    When 1.x finds nothing, a name bound by an import (also inside the function) is followed through
+    """Resolve Python calls. Excessive resolution depth is reported in the build stats.
+    When the resolver finds nothing, a name bound by an import (also inside the function) is followed through
     package re-exports (`from pkg import f` where pkg/__init__.py has `from .impl import f`)."""
     try:
         found = _resolve(call, sym, f, facts, lk.index, lk.mod_to_path, py_paths=lk.py_paths, import_roots=lk.root_dirs)
-    except RecursionError:
-        lk.resolve_errors.append(f"{f}:{sym}: {call}")
+    except RecursionError as error:
+        lk.resolve_errors.append(f"{f}:{sym}: {call}: {error}")
         return None
     if found or (found := _follow_export(lk, facts, call, sym, f)):
         return found
@@ -1371,7 +1378,7 @@ def _record_delta(con, snapshot: dict, readers: dict, build_no: int, redo, *, cl
     con.execute("DELETE FROM delta WHERE build < ?", (build_no - 20,))
 
 
-def _capabilities(con, files):
+def _capabilities(con, files, root_diagnostics):
     """Inventory semantics are explicit: parsing never promises foreign execution."""
     languages = {}
     stored = parts(con, ('language', 'parser'))
@@ -1386,5 +1393,9 @@ def _capabilities(con, files):
     unsupported = [path for path in files if Path(path).suffix.lower() in OTHER_SOURCE]
     from .readers.registry import available
     from .readers.context import config_files
-    return dict(languages=languages, available=available(), parser_inputs=config_files(files), unsupported_files=unsupported,
-                meaning='static source facts; grammar parse is not execution or complete semantic resolution')
+    coverage = dict(languages=languages, available=available(), parser_inputs=config_files(files), unsupported_files=unsupported,
+                    meaning='static source facts; grammar parse is not execution or complete semantic resolution')
+    if root_diagnostics:
+        coverage['root_diagnostics'] = [dict(subject=subject, error=error)
+                                        for subject, error in dict.fromkeys(root_diagnostics)]
+    return coverage

@@ -845,16 +845,19 @@ rule = { file = "docs/intent-guide.md", text = "A pipeline consumer that closes 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unsupported optional console reconfiguration keeps the original streams usable, while a configurable CP1252 stream escapes unmappable text."
 
 ["flowguard/map/discovery_syntax.py:_annotation_class:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unparseable quoted annotation cannot supply a class, and an ordinary Optional class still resolves."
 
 ["flowguard/map/inventory.py:parse_python:OSError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "The unavailable source contributes no inventory and keeps the original operating system read error as parse_error."
 
 ["flowguard/map/inventory.py:parse_python:SyntaxError"]
 count = 1
@@ -908,51 +911,59 @@ reviewed = "A damaged or mismatched retirement remains explicitly invalid with i
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Unavailable revisions are returned as per-anchor errors with zero confidence, while available history still verifies exact moves."
 
 ["flowguard/structure/api.py:_expression:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unparseable comparison expression yields no AST and therefore no inferred argument or comparison value."
 
 ["flowguard/structure/decide.py:_expr:SyntaxError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Unparseable expression text yields no AST, while a valid attribute expression retains its reference."
 
 ["flowguard/structure/decide.py:_field_names:(SyntaxError, RecursionError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Invalid alias syntax or exhausted field-name analysis emits no field proof, while a parseable alias names its field."
 
 ["flowguard/structure/decide.py:site_signatures:(SyntaxError, RecursionError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Invalid or exhausted unit analysis omits inferred units while preserving only independently verified boundary values."
 
 ["flowguard/structure/extract.py:syntax_records.Reader.literal:(ValueError, TypeError, SyntaxError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A dynamic container is marked partial with no folded value, while independently parsed numeric entries remain available."
 
 ["flowguard/structure/extract.py:syntax_records.annotation_expression:SyntaxError"]
 count = 1
 reason = "字符串注解不符合 Python 表达式语法时，地图没有从它证明接收者类型或容器类型的依据。源文件的解析和其他事实照常保留。"
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/structure/features.py:fold:(ValueError, ZeroDivisionError)"]
+["flowguard/structure/features.py:fold:(ValueError, ZeroDivisionError, OverflowError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "Invalid or unrepresentable rational constants provide no numeric value, while finite constants and known identities remain available."
+rule = { file = "docs/intent-guide.md", text = "The static map records literal values only where their source syntax and numeric representation can be read reliably." }
 
 ["flowguard/structure/homes.py:site_homes.strong:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A malformed numeric signature is excluded from strong evidence and cannot introduce a candidate match."
 
 ["flowguard/structure/query.py:numeric_atoms.read:(ValueError, TypeError, ArithmeticError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Unsupported function calls and arithmetic failures contribute no literal, while other numeric entries remain intact."
 
 ["flowguard/structure/readers/common.py:optional_version:PackageNotFoundError"]
 count = 1
@@ -963,6 +974,7 @@ rule = { file = ".agents/skills/flowguard/reference.md", text = "Unsupported rea
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Only absent optional settings retain built-in error propagation names, while inaccessible or invalid settings raise their original diagnostics."
 
 ["flowguard/structure/readers/context.py:typescript_paths:(ValueError, OSError)"]
 count = 1
@@ -974,31 +986,34 @@ reviewed = "A TypeScript configuration that cannot be read as strict JSON suppli
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Unsupported string syntax supplies no literal, and variable-width C Sharp hexadecimal escapes cannot acquire Python meanings."
 
 ["flowguard/structure/readers/csharp.py:_literal:ValueError"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "A real-number token the narrow decoder cannot read remains unknown, while a finite real number is represented."
 
-["flowguard/structure/readers/ecma.py:literal:(ValueError, SyntaxError)"]
+["flowguard/structure/readers/ecma.py:scalar_literal:(ValueError, SyntaxError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
+reason = "A scalar outside shared syntax remains unknown for assignments and constant queries, and shared syntax retains its value."
+rule = { file = "docs/intent-guide.md", text = "The static map records literal values only where their source syntax and numeric representation can be read reliably." }
+
+["flowguard/structure/roots.py:config_roots:(OSError, UnicodeError, configparser.Error)"]
+count = 1
+reason = "Bad INI files retain path and original reason on cold and warm maps, while independent import roots remain available."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/structure/roots.py:config_roots:UnreadableConfig"]
 count = 1
 reason = "A pyproject.toml whose packaging or pytest tables FlowGuard cannot read (a cookiecutter template, a test fixture, a conflict marker) declares no import roots to FlowGuard; its package root stays, as for an empty file. The project's own tools judge that file, and the project's [tool.flowguard] table is still refused by load_config with the file named."
 rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
-["flowguard/structure/roots.py:config_roots:(OSError, configparser.Error)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-
 ["flowguard/structure/roots.py:installed_tops:(ImportError, ValueError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "An unavailable finder reports its error and blocks unsafe local aliases, while an independent ordinary implicit alias remains."
 
 ["flowguard/structure/store.py:_cache_space:OSError"]
 count = 1
@@ -1014,6 +1029,7 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "旧账"
+reviewed = "Explicit constructor cycles are unresolved without exceeding the stack, and unexpected stack exhaustion keeps its original error in build statistics."
 
 ["scripts/install_skill.py:differences:OSError"]
 count = 1

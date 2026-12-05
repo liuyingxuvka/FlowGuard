@@ -223,6 +223,31 @@ export function f() { const LOCAL = [1, 2]; return LOCAL; }
                     '[first, second]': (False, None), 'LOCAL': (False, None)}
 
 
+def test_js_literal_evidence_does_not_apply_python_only_semantics(tmp_path):
+    source = r'''
+const IDENTITY_ESCAPE = "\a";
+const OTHER_ESCAPE = "\q";
+const HEX_ESCAPE = "\x41B";
+const LITERAL_SLASH = "\\a";
+const UNICODE_CODE_POINT = "\u{1F600}";
+const SURROGATE_PAIR = "\uD83D\uDE00";
+const UNSAFE_INTEGER = 9007199254740993;
+const BIGINT = 123n;
+const SAFE_INTEGER = 9_007_199_254_740_991;
+'''
+    with closing(project(tmp_path, {'settings.js': source})) as graph:
+        rows = {row['target']: (row['literal'], row['value']) for row in graph.assignments(include_unknown=True)
+                if row['form'] == 'declarator'}
+        for name in ('IDENTITY_ESCAPE', 'OTHER_ESCAPE', 'UNICODE_CODE_POINT', 'SURROGATE_PAIR',
+                     'UNSAFE_INTEGER', 'BIGINT'):
+            assert rows[name] == (False, None)
+            assert not graph._ts_constant('settings.js', name)[0]
+        for name, value in {'HEX_ESCAPE': 'AB', 'LITERAL_SLASH': r'\a',
+                            'SAFE_INTEGER': 9007199254740991}.items():
+            assert rows[name] == (True, value)
+            assert graph._ts_constant('settings.js', name) == (True, value)
+
+
 ALWAYS_CALLED = [
     ('await helper(tx);', 0), ('await svc.helper(tx);', 0), ('return helper(tx);', 0), ('if (helper(tx)) {}', 0),
     ('const x = helper(tx) ? 1 : 2;', 0), ('helper(tx) && s;', 0), ('for (const i of helper(tx)) {}', 0),

@@ -19,8 +19,12 @@ def _scope_imports(file, caller):
 
 def _resolve(call: str, caller: str, path: str, facts: dict, index: dict[str, dict[str, str]],
              mod_to_path: dict[str, str], *,
-             dependency_files: dict[str, set[str]] | None = None, py_paths=(), import_roots=()) -> str | None:
+             dependency_files: dict[str, set[str]] | None = None, py_paths=(), import_roots=(),
+             _constructor_chain=frozenset()) -> str | None:
     """Resolve a call to 'path#symbol' inside the repo, or None (external / dynamic)."""
+    site = (caller, call)
+    if site in _constructor_chain:
+        return None  # A cycle among inferred receiver assignments is no evidence for a target.
     file = facts[path]
     funcs = file["functions"]
     cls = funcs.get(caller, {}).get("class", "")
@@ -54,7 +58,8 @@ def _resolve(call: str, caller: str, path: str, facts: dict, index: dict[str, di
     instances = file.get("instances", {})
     ctor = instances.get(f"{caller}|{parts[0]}") or instances.get(f"|{parts[0]}")
     if ctor and len(parts) == 2:
-        init = _resolve(ctor, caller, path, facts, index, mod_to_path, py_paths=py_paths, import_roots=import_roots)       # -> path#Cls.__init__ or path#Cls
+        init = _resolve(ctor, caller, path, facts, index, mod_to_path, py_paths=py_paths,
+                        import_roots=import_roots, _constructor_chain=_constructor_chain | {site})
         cls_path, _, cls_symbol = (init or "").partition("#")
         cls_symbol = cls_symbol.removesuffix(".__init__")
         if cls_path and f"{cls_symbol}.{parts[1]}" in index.get(cls_path, {}):
@@ -75,7 +80,8 @@ def _resolve(call: str, caller: str, path: str, facts: dict, index: dict[str, di
     if parts[0] == "self" and cls and len(parts) == 3:
         ctor = instances.get(f"{cls}|self.{parts[1]}", "")
         if ctor and ctor != "<unresolved>":
-            init = _resolve(ctor, f"{cls}.__init__", path, facts, index, mod_to_path, py_paths=py_paths, import_roots=import_roots)
+            init = _resolve(ctor, f"{cls}.__init__", path, facts, index, mod_to_path, py_paths=py_paths,
+                            import_roots=import_roots, _constructor_chain=_constructor_chain | {site})
             cls_path, _, cls_symbol = (init or "").partition("#")
             cls_symbol = cls_symbol.removesuffix(".__init__")
             if not cls_path:

@@ -296,3 +296,39 @@ def test_an_assigned_threshold_is_a_decision_site_with_identity_and_value(repo):
     assert "plat.readiness:Matrix.apply_download_plan" in found, found
     assert found["plat.readiness:Matrix.apply_download_plan"]["strength"] == "strong"
     assert "plat.limits:check_upload" in found                     # same 1 GiB value, written as a literal
+
+
+
+def test_cyclic_receiver_assignments_do_not_exhaust_call_resolution(repo):
+    repo.write({"local.py": """
+        class SelfCycle:
+            def __init__(self):
+                self.x = self.x.build()
+
+            def use(self):
+                return self.x.run()
+
+        class MutualCycle:
+            def __init__(self):
+                self.left = self.right.build()
+                self.right = self.left.build()
+
+            def use(self):
+                return self.left.run()
+
+        class Service:
+            def run(self):
+                return True
+
+        class Known:
+            def __init__(self):
+                self.x = Service()
+
+            def use(self):
+                return self.x.run()
+    """})
+    graph = repo.build()
+    assert graph.stats["resolve_error_count"] == 0
+    assert not graph.edges("local:SelfCycle.use", kind="calls")
+    assert not graph.edges("local:MutualCycle.use", kind="calls")
+    assert {edge["dst"] for edge in graph.edges("local:Known.use", kind="calls")} == {"local:Service.run"}

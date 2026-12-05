@@ -106,9 +106,9 @@ def fold(node, env: dict, lex: dict, depth: int = 0):
     if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)) and len(node.args) == 1 \
             and (node.func.id if isinstance(node.func, ast.Name) else node.func.attr) in ("Decimal", "Fraction") \
             and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, (str, int, float)):
-        try:   # Decimal("50.00") is the amount 50.00; a text that is not a number folds to nothing
+        try:   # A number outside the site's finite-float representation has no folded value.
             return ("num", float(Fraction(str(node.args[0].value))))
-        except (ValueError, ZeroDivisionError):
+        except (ValueError, ZeroDivisionError, OverflowError):
             return None
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         items = [fold(e, env, lex, depth) for e in node.elts]

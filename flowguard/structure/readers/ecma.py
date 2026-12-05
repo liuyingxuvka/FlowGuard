@@ -2,6 +2,8 @@
 from __future__ import annotations
 import ast
 import json
+import math
+import re
 from .common import blank, parse, text, position, fingerprint, walk
 from ..analysis import kinds_shape
 
@@ -16,18 +18,36 @@ OVERLOAD_SIGNATURE = {'function_declaration': 'function_signature', 'generator_f
 OVERLOAD_CONTAINERS = {'program', 'statement_block', 'class_body', 'switch_case', 'switch_default'}
 
 
-def literal(node, source):
-    if node is None:
+_ESCAPE = re.compile(r'\\(.)', re.DOTALL)
+_SHARED_ESCAPES = frozenset("0bfnrtvxu") | {'\\', '"', "'", '\n'}
+_MAX_SAFE_INTEGER = 2 ** 53 - 1
+
+
+def scalar_literal(value):
+    """Read the scalar syntax Python and ECMAScript share, leaving other source values unknown."""
+    if value in ('true', 'false', 'null'):
+        return True, {'true': True, 'false': False, 'null': None}[value]
+    string = value.startswith(('"', "'"))
+    if string and any(match[1] not in _SHARED_ESCAPES or
+                      match[1] == '0' and value[match.end():match.end() + 1].isdigit()
+                      for match in _ESCAPE.finditer(value)):
         return False, None
-    value = text(node, source)
-    if node.type in ('true', 'false', 'null'):
-        return True, {'true':True, 'false':False, 'null':None}[node.type]
-    if node.type in ('string', 'number'):
-        try:
-            return True, ast.literal_eval(value)
-        except (ValueError, SyntaxError):
-            return False, None
+    try:
+        parsed = ast.literal_eval(value)
+    except (ValueError, SyntaxError):
+        return False, None
+    if string and isinstance(parsed, str) and not any(0xD800 <= ord(char) <= 0xDFFF for char in parsed):
+        return True, parsed
+    if (type(parsed) is int and abs(parsed) <= _MAX_SAFE_INTEGER) or (
+            type(parsed) is float and math.isfinite(parsed)):
+        return True, parsed
     return False, None
+
+
+def literal(node, source):
+    if node is None or node.type not in ('true', 'false', 'null', 'string', 'number'):
+        return False, None
+    return scalar_literal(text(node, source))
 
 
 def negative(node):

@@ -30,6 +30,12 @@ def _literal(node, source):
     if node.type in ("string_literal", "verbatim_string_literal", "character_literal"):
         if value.startswith('@"') and value.endswith('"'):
             return value[2:-1].replace('""', '"'), True
+        # C# consumes up to four hex digits after \x; Python consumes exactly two.
+        for child in node.named_children:
+            if child.type == "escape_sequence":
+                escape = text(child, source)
+                if escape == r"\e" or escape.startswith(r"\x") and len(escape) != 4:
+                    return None, False
         try:
             parsed = ast.literal_eval(value)
         except (ValueError, SyntaxError):

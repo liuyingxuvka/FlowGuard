@@ -85,3 +85,23 @@ def test_a_text_that_may_share_no_word_shares_none():
     assert not may_share(tokens('count working days'), 'utils/payroll.ts:sumHours')
     assert not may_share(tokens('取整'), '员工在职')
     assert may_share(tokens('取整'), '取 的 整')       # CJK pairs ignore what stands between the characters
+
+
+def test_oversized_decimal_declines_value_without_disabling_other_sites(repo):
+    repo.write({"limits.py": """
+        from decimal import Decimal
+        NORMAL = Decimal("50")
+        HUGE = Decimal("1e1000")
+
+        def threshold(amount):
+            return amount > NORMAL
+
+        def very_high(amount):
+            return amount > HUGE
+    """})
+    graph = repo.build()
+    normal, = graph.sites("limits:threshold")
+    huge, = graph.sites("limits:very_high")
+    assert normal["value"] == "50.0"
+    assert huge["identity"] == "limits:HUGE"
+    assert not huge["value"]

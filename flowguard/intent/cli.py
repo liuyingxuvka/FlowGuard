@@ -153,12 +153,15 @@ def _map_notice(graph):
     coverage = graph.capabilities()
     foreign = {name: row for name, row in coverage.get('languages', {}).items() if name != 'python'}
     unsupported = coverage.get('unsupported_files', [])
-    if not foreign and not unsupported:
+    root_diagnostics = coverage.get('root_diagnostics', [])
+    if not foreign and not unsupported and not root_diagnostics:
         return ''
     parts = [f'{name} {row["parsed"]}/{row["files"]} parsed' for name, row in sorted(foreign.items())]
     if unsupported:
         parts.append(f'{len(unsupported)} unsupported source files (first: {unsupported[0]})')
-    return 'Map: ' + '; '.join(parts) + '; static facts, foreign native-home execution not verified.'
+    lines = ['Map: ' + '; '.join(parts) + '; static facts, foreign native-home execution not verified.'] if parts else []
+    lines.extend(f'Map import roots: {row["subject"]}: {row["error"]}' for row in root_diagnostics)
+    return '\n'.join(lines)
 
 
 BRIEF_LINES = 8            # design 4.7: the one FlowGuard output an agent surely reads before it writes code

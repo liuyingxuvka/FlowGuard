@@ -47,13 +47,14 @@ def _norm(base: str, value: str) -> str | None:
     return None if path == ".." or path.startswith("../") else path
 
 
-def config_roots(root: Path, files: list[str]) -> list[tuple[str, str]]:
+def config_roots(root: Path, files: list[str], *, diagnostics=None) -> list[tuple[str, str]]:
     """Roots that configuration files declare: [(directory, how)]. `[tool.flowguard] roots` is read as every reader
     of [tool.flowguard] reads it (`store.project_config`, which judges only that key): an array of strings, or
     UnreadableConfig with the file's text; the packaging and pytest tables of each pyproject.toml, the project's own
     and each package's below it, are read after it by the same reader (`_tool`); one it cannot read declares no roots
     (its package root stays, as for an empty file), since FlowGuard must not stop the project's tests over a file the
-    project's own tools judge (R85)."""
+    project's own tools judge (R85). An unreadable INI contributes its path and error to `diagnostics` and
+    declares no roots. A caller without a diagnostics list receives that exception directly."""
     from .store import UnreadableConfig, project_config
     out = []
     flowguard = project_config(root, keys=("roots",)) if "pyproject.toml" in files else {}
@@ -91,8 +92,11 @@ def config_roots(root: Path, files: list[str]) -> list[tuple[str, str]]:
             continue
         parser = configparser.ConfigParser(interpolation=None)
         try:
-            parser.read_string((root / rel).read_text(encoding="utf-8-sig"))
-        except (OSError, configparser.Error):
+            parser.read_string((root / rel).read_text(encoding="utf-8-sig"), source=rel)
+        except (OSError, UnicodeError, configparser.Error) as error:
+            if diagnostics is None:
+                raise
+            diagnostics.append((rel, str(error)))
             continue
         section = "tool:pytest" if name == "setup.cfg" else "pytest"
         for value in parser.get(section, "pythonpath", fallback="").split():
@@ -164,10 +168,11 @@ def syspath_entries(tree: ast.AST, rel: str) -> list[tuple[int, str]]:
     return out
 
 
-def detect(root: Path, files: list[str], py_files: list[str], syspath: dict[str, list]) -> list[tuple[str, str]]:
+def detect(root: Path, files: list[str], py_files: list[str], syspath: dict[str, list], *,
+           diagnostics=None) -> list[tuple[str, str]]:
     """All roots, deepest first: [(directory, how)]; the first `how` found for a directory is kept."""
     found: dict[str, str] = {}
-    for path, how in config_roots(root, files):
+    for path, how in config_roots(root, files, diagnostics=diagnostics):
         found.setdefault(path, how)
     for rel, entries in sorted(syspath.items()):
         for line, path in entries:
@@ -191,13 +196,14 @@ def _name_under(rel: str, root: str) -> str | None:
 IMPLICIT = ("repository root", "parent of a top-level")
 
 
-def installed_tops(tops, root: Path) -> set[str]:
+def installed_tops(tops, root: Path, *, diagnostics=None) -> set[str]:
     """Top-level names that an interpreter path outside the repository provides (the standard library,
-    site-packages): a package of that name under an implicit root is most likely not what `import` finds."""
+    site-packages): a package of that name under an implicit root is most likely not what `import` finds.
+    If the environment cannot answer, report its error and also block the unsafe local inference."""
     import importlib.machinery
     import sys
-    base = str(root.resolve())
-    outside = [p for p in sys.path if p and not str(Path(p).resolve()).startswith(base)]
+    base = root.resolve()
+    outside = [p for p in sys.path if isinstance(p, str) and p and not Path(p).resolve().is_relative_to(base)]
     out = set()
     for top in sorted(set(tops)):
         if top in sys.builtin_module_names or top in getattr(sys, "stdlib_module_names", ()):
@@ -205,8 +211,12 @@ def installed_tops(tops, root: Path) -> set[str]:
             continue
         try:
             spec = importlib.machinery.PathFinder.find_spec(top, outside)
-        except (ImportError, ValueError):   # a broken path entry finds nothing; the name stays the repo's
-            spec = None
+        except (ImportError, ValueError) as error:
+            if diagnostics is None:
+                raise
+            diagnostics.append((top, f'external import lookup failed: {error}'))
+            out.add(top)
+            continue
         if spec is not None:
             out.add(top)
     return out

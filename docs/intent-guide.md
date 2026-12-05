@@ -8,6 +8,8 @@ The first `init` previews existing structure and high-risk exception sites. If a
 
 A pipeline consumer that closes standard output can stop the CLI quietly. Failures inside a check still reach the caller or the report.
 
+The static map records literal values only where their source syntax and numeric representation can be read reliably. A declaration with an unsupported value can still supply its source location.
+
 The canonical API guide and executable two-anchor example are in [the skill's local reference](../.agents/skills/flowguard/reference.md). The skill installer copies that reference with SKILL.md, so the first rule does not depend on retrieving a web page or guessing the API.
 
 Inside `tests/intent/`, files pytest would collect also run their ordinary tests with pytest's import mode, assertion rewriting and collection settings, using the same module as their intent declarations. Other intent files contribute only their declarations unless named on the command line.

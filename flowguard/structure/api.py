@@ -2421,15 +2421,9 @@ _UNREADABLE = object()
 
 def _js_literal(text):
     """The value of a JS/TS literal the reader stored as a constant's signature, else _UNREADABLE."""
-    text = text.strip()
-    if text in ('true', 'false'):
-        return text == 'true'
-    if text == 'null':
-        return None
-    from flowguard.map.common import literal_value
-    # A signature that is not a literal Python can read is not folded: no value is invented.
-    value = literal_value(text.replace('_', '') if text[:1].isdigit() or text[:1] in '-.' else text, _UNREADABLE)
-    return value if isinstance(value, (int, float, str)) else _UNREADABLE
+    from .readers.ecma import scalar_literal
+    readable, value = scalar_literal(text.strip())
+    return value if readable else _UNREADABLE
 
 
 _JS_STRING = r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\$])*`'''

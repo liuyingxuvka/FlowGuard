@@ -223,3 +223,92 @@ def test_only_an_absent_pyproject_uses_empty_settings(tmp_path, monkeypatch):
     for read in (lambda: project_config(tmp_path), lambda: load_config(tmp_path), lambda: search_paths(cfg)):
         with pytest.raises(PermissionError, match='project settings cannot be read'):
             read()
+
+
+
+def test_import_root_ini_errors_are_reported_on_cold_and_warm_builds(repo):
+    from flowguard.intent.cli import _map_notice
+
+    paths = {"shared/pkg/__init__.py": "", "shared/pkg/util.py": "def helper(): return 1\n"}
+    repo.write({**paths, "pytest.ini": "[pytest]\npythonpath = shared\n[pytest]\n"})
+    graph = repo.build()
+    for _ in range(2):
+        diagnostic, = graph.capabilities()["root_diagnostics"]
+        assert diagnostic["subject"] == "pytest.ini"
+        assert "already exists" in diagnostic["error"]
+        assert "Map import roots: pytest.ini:" in _map_notice(graph)
+        assert not any(row["how"].startswith("pytest pythonpath") for row in graph.roots())
+        graph.refresh()
+    assert graph.stats["changed"] is False
+
+    repo.write({"pytest.ini": b"[pytest]\npythonpath = \xff\n"})
+    graph.refresh()
+    diagnostic, = graph.capabilities()["root_diagnostics"]
+    assert diagnostic["subject"] == "pytest.ini"
+    assert "can't decode byte" in diagnostic["error"]
+
+    repo.write({"pytest.ini": "[pytest]\npythonpath = shared\n"})
+    graph.refresh()
+    assert "root_diagnostics" not in graph.capabilities()
+    assert {"path": "shared", "how": "pytest pythonpath in pytest.ini"} in graph.roots()
+
+
+def test_import_root_ini_open_error_keeps_independent_roots(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from flowguard.structure import roots
+
+    read = Path.read_text
+
+    def denied(path, *args, **kwargs):
+        if path.name == "pytest.ini":
+            raise PermissionError("test fixture access denied")
+        return read(path, *args, **kwargs)
+
+    (tmp_path / "setup.cfg").write_text("[tool:pytest]\npythonpath = shared\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "read_text", denied)
+    diagnostics = []
+    assert roots.config_roots(tmp_path, ["pytest.ini", "setup.cfg"], diagnostics=diagnostics) == [
+        ("shared", "pytest pythonpath in setup.cfg")]
+    assert diagnostics == [("pytest.ini", "test fixture access denied")]
+
+
+def test_external_import_path_with_same_prefix_cannot_bind_local_alias(repo, monkeypatch):
+    import sys
+
+    partner = repo.path.with_name(repo.path.name + "-tools")
+    partner.mkdir()
+    (partner / "fg_fixture_pkg.py").write_text("EXTERNAL = True\n", encoding="utf-8")
+    repo.write({
+        "tools/fg_fixture_pkg/__init__.py": "def local_only(): return True\n",
+        "tools/fg_also_local/__init__.py": "def ordinary(): return True\n",
+        "consume.py": "import fg_fixture_pkg\nimport fg_also_local\n",
+    })
+    monkeypatch.setattr(sys, "path", [str(partner), *sys.path])
+    graph = repo.build()
+    assert graph.node("tools.fg_fixture_pkg:local_only")
+    assert not graph.node("fg_fixture_pkg:local_only")
+    assert graph.node("fg_also_local:ordinary")
+
+
+def test_failed_external_import_probe_reports_error_and_does_not_bind_local_alias(repo, monkeypatch):
+    import importlib.machinery
+
+    find_spec = importlib.machinery.PathFinder.find_spec
+
+    def broken_finder(name, path=None, target=None):
+        if name == "fg_fixture_pkg":
+            raise ImportError("test fixture finder unavailable")
+        return find_spec(name, path, target)
+
+    repo.write({
+        "tools/fg_fixture_pkg/__init__.py": "def local_only(): return True\n",
+        "tools/fg_also_local/__init__.py": "def ordinary(): return True\n",
+        "consume.py": "import fg_fixture_pkg\nimport fg_also_local\n",
+    })
+    monkeypatch.setattr(importlib.machinery.PathFinder, "find_spec", broken_finder)
+    graph = repo.build()
+    assert not graph.node("fg_fixture_pkg:local_only")
+    assert graph.node("fg_also_local:ordinary")
+    assert graph.capabilities()["root_diagnostics"] == [
+        {"subject": "fg_fixture_pkg", "error": "external import lookup failed: test fixture finder unavailable"}]

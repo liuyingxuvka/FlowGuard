@@ -54,6 +54,22 @@ def test_literal_member_and_string_keys_are_written_or_read_without_inventing_rh
     assert not any(k[0:2] == ("field", "key") for k in f["keys"])
 
 
+def test_csharp_variable_width_hex_escape_is_not_a_python_string_value():
+    facts = read(r'''
+class C {
+    void Run() {
+        this.different = "\x41B";
+        this.shared = "\x41";
+        this.literalSlash = "\\x41B";
+    }
+}
+''')
+    writes = {row["target"]: (row["literal"], row["value"]) for row in facts["assignments"]}
+    assert writes["this.different"] == (False, None)
+    assert writes["this.shared"] == (True, "A")
+    assert writes["this.literalSlash"] == (True, r"\x41B")
+
+
 def test_static_lexical_calls_work_but_overload_virtual_generic_and_dynamic_do_not():
     f = read("namespace App { public class C { static int Unique(int x)=>x; "
              "static int Pick(int x)=>x; static int Pick(string x)=>0; "

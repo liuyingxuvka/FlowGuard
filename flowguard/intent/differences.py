@@ -211,7 +211,9 @@ def _source_index(root, get_map):
             except SyntaxError as error:
                 # Only this file is unknown; the map build reads it the same way.
                 unreadable.append(anchors.Issue('grey', 'source-syntax', str(error), file, error.lineno or 0))
-    detected = roots.detect(root, files, python, syspath)
+    root_diagnostics = []
+    detected = roots.detect(root, files, python, syspath, diagnostics=root_diagnostics)
+    unreadable.extend(anchors.Issue('grey', 'source-import-roots', error, rel, 0) for rel, error in root_diagnostics)
     names = roots.names(python, detected)[0]
     selected = [(file, names[file][0][0], '/tests/' in '/'+file or Path(file).name.startswith('test_'))
                 for file, raw in sources.items() if b'flowguard:' in raw]
