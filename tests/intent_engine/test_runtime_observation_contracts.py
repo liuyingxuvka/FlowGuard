@@ -307,8 +307,21 @@ def test_nested_recorders_keep_the_outer_owner_live_and_do_not_mix_cases(tmp_pat
     assert all(event.case == 'inner' for event in inner.events)
 
 
-def test_observation_leaves_a_monitoring_id_that_another_owner_claimed(monkeypatch):
+def test_observation_leaves_a_monitoring_id_that_another_owner_claimed():
+    import subprocess
+    from pathlib import Path
+
+    # A running pytest plugin owns a real sys.monitoring observer on Python 3.12 and later.
+    script = ('from tests.intent_engine.test_runtime_observation_contracts import _assert_monitoring_id_race\n'
+              '_assert_monitoring_id_race()\n')
+    result = subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).resolve().parents[2],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _assert_monitoring_id_race():
     from types import SimpleNamespace
+    from unittest.mock import patch
 
     from flowguard.intent import runtime
 
@@ -322,10 +335,10 @@ def test_observation_leaves_a_monitoring_id_that_another_owner_claimed(monkeypat
         register_callback=lambda tool, event, callback: None, free_tool_id=cleanup.append,
         events=SimpleNamespace(PY_START=1, PY_RESUME=2, PY_THROW=4, PY_RETURN=8, PY_YIELD=16, PY_UNWIND=32),
     )
-    monkeypatch.setattr(runtime, 'sys', SimpleNamespace(gettrace=lambda: None, monitoring=monitoring))
     hub = runtime._ObserverHub()
     record = runtime._Record(None, (), None, None, False, (), True, events=[])
-    hub.add(record)
+    with patch.object(runtime, 'sys', SimpleNamespace(gettrace=lambda: None, monitoring=monitoring)):
+        hub.add(record)
 
     assert cleanup == []
     assert hub.records == [] and hub.tool is None and not record.active
