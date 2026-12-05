@@ -247,18 +247,18 @@ def explicit(db, stock: int) -> bool: return stock > 0
 
 def test_imported_enum_uses_actual_value_but_explicit_context_stays_context(tmp_path):
     import enum
-    index = source(tmp_path, """from unimported_dependency import QuoteCase
+    index = source(tmp_path, """from unimported_dependency import ImportedQuoteCase
 # flowguard: same INFERRED
-def inferred(quote: QuoteCase) -> bool: return True
+def inferred(quote: ImportedQuoteCase) -> bool: return True
 # flowguard: same EXPLICIT(; quote)
-def explicit(quote: QuoteCase) -> bool: return True
+def explicit(quote: ImportedQuoteCase) -> bool: return True
 """)
     inferred, explicit = index.entries
-    class QuoteCase(enum.Enum):
+    class ImportedQuoteCase(enum.Enum):
         EXACT = 'exact'
         CHANGED = 'changed'
     assert inferred.contexts[0].inferred
-    kind = A.parameter_kind(inferred.contexts[0], QuoteCase.EXACT)
-    assert kind.enum_type is QuoteCase and kind.literals == tuple(QuoteCase)
-    assert A.parameter_kind(explicit.contexts[0], QuoteCase.EXACT) is None
+    kind = A.parameter_kind(inferred.contexts[0], ImportedQuoteCase.EXACT)
+    assert kind.enum_type is ImportedQuoteCase and kind.literals == tuple(ImportedQuoteCase)
+    assert A.parameter_kind(explicit.contexts[0], ImportedQuoteCase.EXACT) is None
     assert 'unimported_dependency' not in __import__('sys').modules
