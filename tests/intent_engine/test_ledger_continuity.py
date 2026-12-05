@@ -355,3 +355,55 @@ def another(operation):
     red, = result.red
     assert 'policy.py:another:Exception' in red.text
     assert f'the first commit of .flowguard/ledger.toml ({original[:12]}) records 0' in red.text
+
+
+def test_a_removed_legacy_handler_cannot_be_restored_in_a_later_task(tmp_path, capsys):
+    cfg = fixture(tmp_path)
+    path = ledger.path(cfg)
+    original = path.read_text(encoding='utf-8')
+    commit(tmp_path, 'first ledger')
+    key = 'policy.py:dispatch:Exception'
+    entry = '\n'.join(ledger._entry_lines(key, 1, ledger.LEGACY_REASON, ledger.LEGACY_RULE)) + '\n'
+    assert entry in original
+    write(tmp_path, 'policy.py', ORIGINAL.partition('\ndef dispatch(')[0])
+    write(tmp_path, ledger.LEDGER, original.replace(entry, ''))
+    baseline = commit(tmp_path, 'remove a broad handler and its entry')
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    assert not evaluate(cfg, baseline).red
+    capsys.readouterr()
+
+    write(tmp_path, 'policy.py', ORIGINAL)
+    write(tmp_path, ledger.LEDGER, original)
+    assert cli.main(['check', '--static'], cwd=tmp_path) == 1
+    red, = [line for line in capsys.readouterr().out.splitlines() if line.startswith('red: ledger:')]
+    assert key in red and f'the task baseline ({baseline[:12]}) records 0' in red
+
+
+def test_a_reduced_legacy_count_cannot_grow_back_to_its_original_size(tmp_path):
+    cfg = fixture(tmp_path, initialized=False)
+    extra_catch = '        pass\n    try:\n        path.unlink()\n    except OSError:\n        pass\n'
+    twice = ORIGINAL.replace('        pass\n', extra_catch)
+    write(tmp_path, 'policy.py', twice)
+    with closing(build(tmp_path, workers=1)) as graph:
+        ledger.init(cfg, graph)
+    path = ledger.path(cfg)
+    original = path.read_text(encoding='utf-8')
+    commit(tmp_path, 'first ledger lists both handlers')
+    key = 'policy.py:drop:OSError'
+    heading = f'["{key}"]\ncount = '
+    assert heading + '2' in original
+    reduced = original.replace(heading + '2', heading + '1')
+    write(tmp_path, 'policy.py', ORIGINAL)
+    write(tmp_path, ledger.LEDGER, reduced)
+    baseline = commit(tmp_path, 'shrink a legacy entry to one handler')
+    assert not evaluate(cfg, baseline).red
+
+    write(tmp_path, 'policy.py', twice)
+    write(tmp_path, ledger.LEDGER, original)
+    red, = evaluate(cfg, baseline).red
+    assert key in red.text and f'the task baseline ({baseline[:12]}) records 1' in red.text
+
+    # The remaining narrow handler can still be registered with a reason and a written rule.
+    write(tmp_path, 'policy.py', ORIGINAL)
+    save_named(cfg, 'policy.py', 'drop', 'OSError')
+    assert not evaluate(cfg, baseline).red

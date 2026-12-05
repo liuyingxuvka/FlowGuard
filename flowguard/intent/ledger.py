@@ -730,7 +730,8 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
     change = Change(cfg, graph, baseline) if baseline and not missing_baseline else None
     files = {key.partition(':')[0] for key in entries.keys() | found.keys()}
     old = _old_fallbacks(change, files) if change is not None and entries else {}
-    old_entries = parse(before_bytes.decode('utf-8-sig'))[0] if legacy and before_bytes is not None else {}
+    old_entries, old_problems, _, _ = (parse(before_bytes.decode('utf-8-sig')) if legacy and before_bytes is not None
+                                      else ({}, [], None, []))
     older = _member_migrations(graph, found)
 
     def reference_key(key):
@@ -742,8 +743,13 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
     for entry in old_entries.values():
         if entry.legacy:
             baseline_totals[reference_key(entry.key)] += entry.count
-    overfull = {entry.key for entry in legacy if reference is not None
-                and totals[reference_key(entry.key)] > reference.get(reference_key(entry.key), 0)}
+    beyond_first = {key for key, count in totals.items() if reference is not None and count > reference.get(key, 0)}
+    # The first ledger vouches for what was once allowed. A readable task baseline also bounds what remains.
+    # This uses the same keys as the first-entry check so a 5.x member split preserves its previous total.
+    beyond_baseline = ({key for key, count in totals.items() if count > baseline_totals[key]}
+                       if before_bytes is not None and not old_problems else set())
+    excess = beyond_first | beyond_baseline
+    overfull = {entry.key for entry in legacy if reference_key(entry.key) in excess}
     complete = {key: items for key, items in found.items() if items[0].file not in unread}
     split = _migration_entries(result.red, entries, complete, older, overfull)
     paired = _paired_changes(change, {key: entry for key, entry in entries.items()
@@ -758,12 +764,20 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
         if key in overfull:
             prior = reference_key(key)
             if prior not in reported:
-                claimed, permitted = totals[prior], reference.get(prior, 0)
+                claimed = totals[prior]
                 previous = f' (5.x\'s {_quote(prior)} included)' if claimed != listed or prior != key else ''
-                destination = result.before if baseline_totals[prior] >= claimed else result.red
+                if prior in beyond_first:
+                    heading = 'Only ledger init may record legacy entries'
+                    authority = f'{provenance} {reference.get(prior, 0)}'
+                    destination = result.before if baseline_totals[prior] >= claimed else result.red
+                else:
+                    heading = 'Legacy count grew'
+                    start = ('the Git index baseline' if change.baseline == ':' else
+                             f'the task baseline ({change.baseline[:12]})')
+                    authority = f'{start} records {baseline_totals[prior]}'
+                    destination = result.red
                 destination.append(Finding(
-                    f'Only ledger init may record legacy entries: {_quote(key)} claims {_counted(claimed, "legacy handler")}'
-                    f'{previous}; {provenance} {permitted}',
+                    f'{heading}: {_quote(key)} claims {_counted(claimed, "legacy handler")}{previous}; {authority}',
                     ('legacy entries cannot increase: supply the real reason and rule'
                      + ('' if not items or not items[0].refused else '; this form cannot be registered; fix the code'),), file))
                 reported.add(prior)
