@@ -231,13 +231,15 @@ def test_init_is_idempotent_and_merges_existing_plugin_and_project_rules(tmp_pat
     (root / 'tests/conftest.py').write_text('pytest_plugins = ["pytester"]\n')
     (root / 'AGENTS.md').write_text('Keep this project rule.\n\n## FlowGuard rules for the project agent\nOld model workflow.\n\n## Other rules\nKeep these too.\n')
     assert cli.init(cfg) == 0
-    first = {name: (root / name).read_bytes() for name in ['tests/conftest.py', 'AGENTS.md', '.flowguard/ci.yml']}
+    paths = ['tests/conftest.py', 'conftest.py', '.flowguard/pytest-enabled', 'AGENTS.md', '.flowguard/ci.yml']
+    first = {name: (root / name).read_bytes() for name in paths}
     assert cli.init(cfg) == 0
     assert first == {name: (root / name).read_bytes() for name in first}
     assert 'pytester' in (root / 'tests/conftest.py').read_text()
-    # registered once, in pytest's addopts (it loads before any conftest), not a second time in conftest.py
+    # Keep the project's other plugin and make the FlowGuard registration optional.
     assert 'flowguard.intent.plugin' not in (root / 'tests/conftest.py').read_text()
-    assert '-p flowguard.intent.plugin' in tomllib.loads((root / 'pyproject.toml').read_text())['tool']['pytest']['ini_options']['addopts']
+    assert '-p flowguard.intent.plugin' not in (root / 'pyproject.toml').read_text()
+    assert 'pytest_flowguard_register' in (root / 'conftest.py').read_text()
     agents = (root / 'AGENTS.md').read_text()
     assert 'Old model workflow' not in agents
     assert 'Keep this project rule' in agents and 'Keep these too' in agents
@@ -452,23 +454,24 @@ def test_init_registers_the_plugin_once_and_removes_the_conftest_line_an_older_i
     (root / 'tests/conftest.py').write_text('import os\n\npytest_plugins = ["flowguard.intent.plugin"]\n')
     assert cli.init(cfg) == 0
     assert (root / 'tests/conftest.py').read_text() == 'import os\n'
-    # With pytest.ini, pytest never reads pyproject.toml's options: the conftest registration is the one.
+    # The optional route also works with a separate pytest configuration.
     other, other_cfg = project(tmp_path)
-    (other / 'pytest.ini').write_text('[pytest]\ntestpaths = tests\n')
+    (other / 'pytest.ini').write_text('[pytest]\ntestpaths = tests\naddopts = -rA\n    -p flowguard.intent.plugin\n')
     assert cli.init(other_cfg) == 0
     assert 'ini_options' not in (other / 'pyproject.toml').read_text()
-    assert (other / 'tests/conftest.py').read_text().strip() == 'pytest_plugins = ["flowguard.intent.plugin"]'
+    assert (other / 'pytest.ini').read_text() == '[pytest]\ntestpaths = tests\naddopts = -rA\n'
+    assert (other / 'conftest.py').is_file() and not (other / 'tests/conftest.py').exists()
     assert cli_fixture.main(['--root', str(other), 'check']) == 0     # the plugin runs once from conftest.py
 
 
 def test_init_with_pytest_toml_registers_the_plugin_where_pytest_reads_it(tmp_path, capsys):
-    # pytest 9 reads pytest.toml before pyproject.toml: options in pyproject.toml are never read there, so the
-    # registration that loads the plugin is the conftest line, as with pytest.ini.
+    # pytest 9 reads pytest.toml before pyproject.toml. Migrate the effective option and keep the other paths.
     root, cfg = project(tmp_path)
-    (root / 'pytest.toml').write_text('[pytest]\ntestpaths = ["tests"]\n')
+    (root / 'pytest.toml').write_text('[pytest]\ntestpaths = ["tests"]\naddopts = ["-rA", "-pflowguard.intent.plugin"]\n')
     assert cli.init(cfg) == 0
     assert 'ini_options' not in (root / 'pyproject.toml').read_text()
-    assert (root / 'tests/conftest.py').read_text().strip() == 'pytest_plugins = ["flowguard.intent.plugin"]'
+    assert tomllib.loads((root / 'pytest.toml').read_text())['pytest'] == {'testpaths': ['tests'], 'addopts': ['-rA']}
+    assert (root / 'conftest.py').is_file()
     assert cli_fixture.main(['--root', str(root), 'check']) == 0     # the sentinel finds the plugin loaded
 
 
@@ -508,31 +511,32 @@ def test_init_names_test_files_of_an_older_flowguard_and_the_norecursedirs_line(
 
 
 @pytest.mark.parametrize('setting,expected', [
-    ('addopts = "-q --strict-markers"', '-q --strict-markers -p flowguard.intent.plugin'),
-    ('addopts = [\n "-q",\n "--strict-markers",\n]', ['-q', '--strict-markers', '-p', 'flowguard.intent.plugin']),
-    ('', '-p flowguard.intent.plugin'),
+    ('addopts = "-q -p flowguard.intent.plugin --strict-markers"', '-q --strict-markers'),
+    ('addopts = [\n "-q",\n "-p",\n "flowguard.intent.plugin",\n "--strict-markers",\n]', ['-q', '--strict-markers']),
+    ('addopts = "-pflowguard.intent.plugin"', ''),
+    ('', None),
 ])
-def test_init_enables_early_project_plugin_without_losing_pytest_options(tmp_path, setting, expected):
+def test_init_makes_the_project_plugin_optional_without_losing_pytest_options(tmp_path, setting, expected):
     root, cfg = project(tmp_path)
     path = root / 'pyproject.toml'
     path.write_text(path.read_text() + '\n[tool.pytest.ini_options]\n' + setting + '\ntestpaths=["tests"]\n')
     assert cli.init(cfg) == 0
     first = path.read_bytes()
     ini = tomllib.loads(first.decode())['tool']['pytest']['ini_options']
-    assert ini['addopts'] == expected
+    assert ini.get('addopts') == expected
     assert ini['testpaths'] == ['tests']
     assert cli.init(cfg) == 0
     assert path.read_bytes() == first
 
 
 @pytest.mark.parametrize('setting,expected', [
-    ('addopts = "-q"\n', '-q -p flowguard.intent.plugin'),
-    ('', '-p flowguard.intent.plugin'),
+    ('addopts = "-q -p flowguard.intent.plugin"\n', '-q'),
+    ('', None),
 ])
 def test_init_does_not_confuse_multiline_toml_text_with_the_pytest_configuration(tmp_path, setting, expected):
     root, cfg = project(tmp_path)
     path = root / 'pyproject.toml'
-    quoted = 'sample = """\n[tool.pytest.ini_options]\naddopts = "-q"\n"""\n'
+    quoted = 'sample = """\n[tool.pytest.ini_options]\naddopts = "-q -p flowguard.intent.plugin"\n"""\n'
     prefix = path.read_text() + '\n[tool.sample]\n' + quoted + '\n[tool.pytest.ini_options]\n' + quoted
     path.write_text(prefix + setting + 'testpaths = ["tests"]\n')
     original = path.read_bytes()
@@ -542,19 +546,19 @@ def test_init_does_not_confuse_multiline_toml_text_with_the_pytest_configuration
     first = path.read_bytes()
     assert first.count(quoted_bytes) == original.count(quoted_bytes) == 2
     ini = tomllib.loads(first.decode())['tool']['pytest']['ini_options']
-    assert ini['addopts'] == expected
+    assert ini.get('addopts') == expected
     assert ini['testpaths'] == ['tests']
     assert cli.init(cfg) == 0
     assert path.read_bytes() == first
 
 
-def test_init_can_extend_a_final_pytest_table_without_a_trailing_newline(tmp_path):
+def test_init_preserves_a_final_pytest_table_without_a_trailing_newline(tmp_path):
     root, cfg = project(tmp_path)
     path = root / 'pyproject.toml'
     path.write_text(path.read_text().rstrip() + '\n[tool.pytest.ini_options]')
-    assert cli.init(cfg) == 0
     first = path.read_bytes()
-    assert tomllib.loads(first.decode())['tool']['pytest']['ini_options']['addopts'] == '-p flowguard.intent.plugin'
+    assert cli.init(cfg) == 0
+    assert tomllib.loads(first.decode())['tool']['pytest']['ini_options'] == {}
     assert cli.init(cfg) == 0
     assert path.read_bytes() == first
 

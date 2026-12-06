@@ -200,11 +200,10 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 reviewed = "A finite date or datetime boundary may have no representable neighbour or far point on one side. Keep the actual boundary and all representable points without inventing an out-of-range value."
 
-["flowguard/intent/cli.py:_early_plugin:tomllib.TOMLDecodeError"]
+["flowguard/intent/cli.py:_strip_required_toml_plugin:tomllib.TOMLDecodeError"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "A partial multiline pytest setting often cannot be parsed; the next line is read until complete, and an edit is accepted only if the effective option changes while literal text is preserved."
+reason = "A partial multiline pytest setting may need another line to parse. The migration accepts an edit only when the effective option changes and leaves the input untouched with a diagnostic otherwise."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/cli.py:_owner_rules_unverified:IntentError"]
 count = 1

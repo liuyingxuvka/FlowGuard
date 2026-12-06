@@ -2612,60 +2612,69 @@ def _owner_rules_unverified(cfg, data):
 
 
 def _has_flowguard_plugin_option(parts):
+    return bool(_flowguard_plugin_positions(parts))
+
+
+def _flowguard_plugin_positions(parts):
     plugin = 'flowguard.intent.plugin'
-    return '-p' + plugin in parts or any(a == '-p' and b == plugin for a, b in zip(parts, parts[1:]))
+    standalone = {index for index, value in enumerate(parts) if value == '-p' + plugin}
+    paired = {position for index, (option, value) in enumerate(zip(parts, parts[1:]))
+              if option == '-p' and value == plugin for position in (index, index + 1)}
+    return standalone | paired
 
 
-def _early_plugin(text):
-    """Use pytest's project configuration so preparation precedes conftest imports."""
-    if text.startswith('\ufeff'):
-        return '\ufeff' + _early_plugin(text[1:])
-    header = '[tool.pytest.ini_options]'
-    data = tomllib.loads(text).get('tool', {}).get('pytest', {}).get('ini_options', {})
-    options = data.get('addopts', '')
+def _without_required_plugin(options):
     if not isinstance(options, (str, list)):
         raise ValueError('pytest addopts must be text or a list of text options')
-    parts = shlex.split(options) if isinstance(options, str) else list(options)
-    if _has_flowguard_plugin_option(parts):
-        return text
+    parts = shlex.split(options) if isinstance(options, str) else options
     if any(not isinstance(part, str) for part in parts):
         raise ValueError('pytest addopts must be text or a list of text options')
-    plugin = 'flowguard.intent.plugin'
-    expected = (options.rstrip() + ' -p ' + plugin).lstrip() if isinstance(options, str) else [*options, '-p', plugin]
-    line = 'addopts = ' + json.dumps(expected, ensure_ascii=False) + '\n'
-    if 'addopts' in data:
-        settings = re.finditer(r"^[ \t]*(?:addopts|\"addopts\"|'addopts')[ \t]*=", text, re.M)
-        edits = [(setting.start(), setting.end(), line) for setting in settings]
-    else:
-        sections = re.finditer(r'^\[tool\.pytest\.ini_options\][ \t]*(?:#.*)?$', text, re.M)
-        edits = [(section.end() + 1, None, line) if section.end() < len(text)
-                 else (len(text), None, '\n' + line) for section in sections]
-        if not edits:
-            edits = [(len(text), None, '\n\n' + header + '\n' + line)]
-    # A line looking like an assignment or table header may be literal multiline text. Only accept an
-    # edit that changes the effective pytest option. Leave every other byte outside the chosen edit alone.
-    for start, key_end, insertion in edits:
-        finish = start
-        if key_end is not None:
-            newline = text.find('\n', key_end)
-            finish = len(text) if newline == -1 else newline + 1
+    removed = _flowguard_plugin_positions(parts)
+    if not removed:
+        return options
+    kept = [part for index, part in enumerate(parts) if index not in removed]
+    return shlex.join(kept) if isinstance(options, str) else kept
+
+
+def _pytest_toml_options(text, external=False):
+    data = tomllib.loads(text.lstrip('\ufeff'))
+    if external:
+        return data.get('pytest', {})
+    pytest_options = data.get('tool', {}).get('pytest', {})
+    return pytest_options.get('ini_options', pytest_options)
+
+
+def _strip_required_toml_plugin(text, external=False):
+    """Remove only the required FlowGuard plugin option from pytest's TOML."""
+    data = _pytest_toml_options(text, external)
+    options = data.get('addopts', '')
+    expected = _without_required_plugin(options)
+    if expected == options:
+        return text
+    # A line looking like an assignment may be literal multiline text. Only
+    # accept an edit that changes pytest's effective option.
+    for setting in re.finditer(r"^[\ufeff \t]*(?:addopts|\"addopts\"|'addopts')[ \t]*=", text, re.M):
+        start = setting.start() + text[setting.start():setting.end()].startswith('\ufeff')
+        newline = text.find('\n', setting.end())
+        finish = len(text) if newline == -1 else newline + 1
         while True:
-            complete = key_end is None
+            complete = False
             try:
-                if key_end is not None:
-                    fragment = tomllib.loads(text[start:finish])
-                    complete = True
-                    if fragment != {'addopts': options}:
-                        break
+                fragment = tomllib.loads(text[start:finish])
+                complete = True
+                if fragment != {'addopts': options}:
+                    break
+                ending = '\r\n' if text[start:finish].endswith('\r\n') else '\n' if text[finish - 1:finish] == '\n' else ''
+                insertion = 'addopts = ' + json.dumps(expected, ensure_ascii=False) + ending
                 candidate = text[:start] + insertion + text[finish:]
-                parsed = tomllib.loads(candidate).get('tool', {}).get('pytest', {}).get('ini_options', {})
+                parsed = _pytest_toml_options(candidate, external)
             except tomllib.TOMLDecodeError:
                 if complete or finish == len(text):
                     break
                 newline = text.find('\n', finish)
                 finish = len(text) if newline == -1 else newline + 1
                 continue
-            if parsed.get('addopts') == expected:
+            if parsed == {**data, 'addopts': expected}:
                 return candidate
             break
     raise ValueError('cannot update pytest addopts without changing other settings')
@@ -3211,18 +3220,148 @@ def _npm_check(cfg, package, *, write=Path.write_text):
 CONFTEST_PLUGIN = ('pytest_plugins = ["flowguard.intent.plugin"]\n',
                    'pytest_plugins = ([pytest_plugins] if isinstance(pytest_plugins, str) else list(pytest_plugins)) + ["flowguard.intent.plugin"]\n')
 
+CONFTEST_START = '# Begin FlowGuard optional pytest integration'
+CONFTEST_END = '# End FlowGuard optional pytest integration'
+CONFTEST_OPTIONAL = '''# Begin FlowGuard optional pytest integration
+import ast as _fg_ast
+from fnmatch import fnmatchcase as _fg_match
+from importlib.machinery import PathFinder as _fg_path_finder
+from importlib.util import find_spec as _fg_find_spec
+from pathlib import Path as _fg_path
+from sys import modules as _fg_modules
 
-def _conftest_plugin(path, text):
-    """Whether the conftest has plugin settings to keep, and whether its source registers FlowGuard."""
+from pytest import Module as _fg_module, hookimpl as _fg_hook
+
+_fg_plugin = "flowguard.intent.plugin"
+_fg_root = _fg_path(__file__).parent
+_fg_intent = _fg_root / __FLOWGUARD_INTENT__
+
+
+@_fg_hook(specname="pytest_plugin_registered")
+def pytest_flowguard_register(plugin, manager):
+    if plugin is not _fg_modules.get(__name__) or manager.is_blocked(_fg_plugin) or manager.has_plugin(_fg_plugin):
+        return
+    package = _fg_find_spec("flowguard")
+    if package is not None and package.submodule_search_locations is not None:
+        intent = _fg_path_finder.find_spec("flowguard.intent", package.submodule_search_locations)
+        if intent is not None and intent.submodule_search_locations is not None:
+            if _fg_path_finder.find_spec("flowguard.intent.pytest_bootstrap", intent.submodule_search_locations):
+                from flowguard.intent.pytest_bootstrap import enable
+
+                enable(manager.get_plugin("pytestconfig"))
+
+
+def _fg_declarations_only(path, config):
+    # Keep ordinary tests in the intent directory, including mixed modules.
+    # Bypass native import only for an unambiguous FlowGuard declaration module.
+    content = path.read_bytes()
+    if b"flowguard.intent" not in content:
+        return False
+    native_patterns = (*config.getini("python_functions"), *config.getini("python_classes"))
+
+    def native(name):
+        return any(name.startswith(pattern) or _fg_match(name, pattern) for pattern in native_patterns)
+
+    decorators, rules = set(), set()
+    for node in _fg_ast.parse(content, filename=str(path)).body:
+        if isinstance(node, (_fg_ast.Import, _fg_ast.ImportFrom)):
+            if any(alias.name == "*" or native(alias.asname or alias.name.split(".")[0]) for alias in node.names):
+                return False
+            if isinstance(node, _fg_ast.ImportFrom) and node.module == "flowguard.intent":
+                decorators.update(alias.asname or alias.name for alias in node.names if alias.name in ("rule", "flow"))
+        elif isinstance(node, _fg_ast.Assign):
+            if not all(isinstance(target, _fg_ast.Name) and target.id.isupper() and not native(target.id)
+                       for target in node.targets):
+                return False
+            literal = (_fg_ast.Constant, _fg_ast.Tuple, _fg_ast.List, _fg_ast.Set, _fg_ast.Dict, _fg_ast.Load,
+                       _fg_ast.UnaryOp, _fg_ast.UAdd, _fg_ast.USub)
+            if not all(isinstance(value, literal) for value in _fg_ast.walk(node.value)):
+                return False
+        elif isinstance(node, _fg_ast.FunctionDef):
+            if (native(node.name) or len(node.decorator_list) != 1
+                    or not isinstance(decorator := node.decorator_list[0], _fg_ast.Call)
+                    or not isinstance(decorator.func, _fg_ast.Name) or decorator.func.id not in decorators):
+                return False
+            rules.add(node.name)
+        elif isinstance(node, _fg_ast.Expr):
+            value = node.value
+            if isinstance(value, _fg_ast.Constant) and isinstance(value.value, str):
+                continue
+            if (not isinstance(value, _fg_ast.Call) or not isinstance(value.func, _fg_ast.Attribute)
+                    or not isinstance(value.func.value, _fg_ast.Name) or value.func.value.id not in rules
+                    or value.func.attr != "rows"):
+                return False
+        else:
+            return False
+    return bool(rules)
+
+
+def _fg_owned_path(path, config):
+    if config.pluginmanager.has_plugin(_fg_plugin):
+        return False
+    return (not path.name.startswith("_")
+            and (path.is_relative_to(_fg_intent) or path.parent.resolve().is_relative_to(_fg_intent.resolve()))
+            and _fg_declarations_only(path, config))
+
+
+class _FlowGuardUnavailableModule(_fg_module):
+    def collect(self):
+        return ()
+
+
+@_fg_hook(specname="pytest_pycollect_makemodule", tryfirst=True)
+def pytest_flowguard_optional_module(module_path, parent):
+    if _fg_owned_path(module_path, parent.config):
+        return _FlowGuardUnavailableModule.from_parent(parent, path=module_path)
+    return None
+
+
+@_fg_hook(specname="pytest_collection_modifyitems", tryfirst=True)
+def pytest_flowguard_optional_sentinel(config, items):
+    if not config.pluginmanager.has_plugin(_fg_plugin):
+        sentinel = _fg_root / "tests/test_flowguard_intent.py"
+        items[:] = [item for item in items if not (item.path == sentinel and item.name == "test_flowguard_intent")]
+
+
+@_fg_hook(specname="pytest_sessionfinish", wrapper=True, tryfirst=True)
+def pytest_flowguard_optional_status(session):
+    result = yield
+    manager = session.config.pluginmanager
+    terminal = manager.get_plugin("terminalreporter")
+    if terminal is not None and not manager.has_plugin(_fg_plugin):
+        reason = "the pytest plugin was disabled" if manager.is_blocked(_fg_plugin) else "the pytest plugin is unavailable"
+        terminal.write_line("FlowGuard checks did not run: " + reason + ".")
+    return result
+# End FlowGuard optional pytest integration
+'''
+
+
+def _conftest_plugin(statement):
+    """Whether the assignment registers FlowGuard without checking availability."""
     import ast
     from flowguard.map.common import literal_value
     from flowguard.map.inventory import syntax_tree
-    from flowguard.structure.extract import module_bindings
+
+    if statement is None:
+        return False
+    value = statement.value
+    plugins = literal_value(value)
+    if isinstance(plugins, str):
+        plugins = plugins.split(',')
+    if isinstance(plugins, (tuple, list)):
+        return 'flowguard.intent.plugin' in plugins
+    appended = syntax_tree(CONFTEST_PLUGIN[1]).body[0].value
+    return ast.dump(value) == ast.dump(appended)
+
+
+def _conftest_registration(path, text):
+    import ast
+    from flowguard.map.inventory import syntax_tree
 
     if 'pytest_plugins' not in text:
-        return False, False
+        return None
     try:
-        tree = syntax_tree(text)
+        tree = syntax_tree(text.lstrip('\ufeff'))
     except SyntaxError as error:
         raise ValueError(f'{path}: cannot read pytest plugin registration: {error}') from error
     for statement in reversed(tree.body):
@@ -3232,17 +3371,9 @@ def _conftest_plugin(path, text):
             targets = (statement.target,)
         else:
             continue
-        if not any(isinstance(target, ast.Name) and target.id == 'pytest_plugins' for target in targets):
-            continue
-        value = statement.value
-        plugins = literal_value(value)
-        if isinstance(plugins, str):
-            plugins = plugins.split(',')
-        if isinstance(plugins, (tuple, list)):
-            return True, 'flowguard.intent.plugin' in plugins
-        appended = syntax_tree(CONFTEST_PLUGIN[1]).body[0].value
-        return True, ast.dump(value) == ast.dump(appended)
-    return 'pytest_plugins' in module_bindings(tree, text), False
+        if any(isinstance(target, ast.Name) and target.id == 'pytest_plugins' for target in targets):
+            return statement
+    return None
 
 
 def _pytest_config(root, pyproject_text):
@@ -3252,7 +3383,7 @@ def _pytest_config(root, pyproject_text):
     for name in ('pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini'):
         if (root / name).is_file():
             return name
-    if re.search(r'^\[tool\.pytest\.ini_options\]', pyproject_text, re.M):
+    if re.search(r'^\[tool\.pytest(?:\.ini_options)?\]', pyproject_text, re.M):
         return None
     for name, section in (('tox.ini', 'pytest'), ('setup.cfg', 'tool:pytest')):
         path = root / name
@@ -3267,39 +3398,154 @@ def _pytest_addopts(root):
     pyproject_text = pyproject.read_text(encoding='utf-8-sig') if pyproject.is_file() else ''
     name = _pytest_config(root, pyproject_text)
     if name is None:
-        return tomllib.loads(pyproject_text).get('tool', {}).get('pytest', {}).get('ini_options', {}).get('addopts', '')
+        return _pytest_toml_options(pyproject_text).get('addopts', '')
     path = root / name
     text = path.read_text(encoding='utf-8-sig')
     if name.endswith('.toml'):
-        return tomllib.loads(text).get('pytest', {}).get('addopts', '')
+        return _pytest_toml_options(text, external=True).get('addopts', '')
+    return _parse_pytest_ini(path, text).get(_pytest_ini_section(path), 'addopts', fallback='')
+
+
+def _pytest_ini_section(path):
+    return 'tool:pytest' if path.name == 'setup.cfg' else 'pytest'
+
+
+def _parse_pytest_ini(path, text):
     import configparser
     # Pytest's INI reader treats [DEFAULT] as an ordinary section.
     ini = configparser.ConfigParser(interpolation=None, default_section=None)
     ini.optionxform = str
     try:
-        ini.read_string(text, source=str(path))
+        ini.read_string(text.lstrip('\ufeff'), source=str(path))
     except configparser.Error as error:
         raise ValueError(str(error)) from error
-    return ini.get('tool:pytest' if name == 'setup.cfg' else 'pytest', 'addopts', fallback='')
+    return ini
 
 
-def _register_plugin(cfg, conftest, text, *, write=Path.write_text, remove=Path.unlink):
-    """The pyproject.toml text with the plugin registered once: in pytest's addopts when pyproject.toml is
-    pytest's configuration (it loads before any conftest), else in the sentinel's conftest.py. A conftest
-    line an earlier init wrote beside addopts is removed."""
-    content = conftest.read_text(encoding='utf-8') if conftest.exists() else ''
-    if _pytest_config(cfg.root, text) is None:
-        kept = content
-        for line in CONFTEST_PLUGIN:
-            kept = kept.replace('\n\n' + line, '\n').replace(line, '')
-        if kept != content and kept.strip():
-            write(conftest, kept.rstrip('\n') + '\n', encoding='utf-8')
-        elif kept != content:
-            remove(conftest)            # it held nothing but init's own registration
-        return _early_plugin(text)
-    bound, loaded = _conftest_plugin(conftest, content)
-    if not loaded:
-        write(conftest, content.rstrip() + '\n\n' + CONFTEST_PLUGIN[bound], encoding='utf-8')
+def _strip_required_ini_plugin(path, text):
+    ini = _parse_pytest_ini(path, text)
+    section = _pytest_ini_section(path)
+    options = ini.get(section, 'addopts', fallback='')
+    expected = _without_required_plugin(options)
+    if expected == options:
+        return text
+    lines = text.splitlines(keepends=True)
+    active = False
+    for index, line in enumerate(lines):
+        if (header := re.match(r'^\s*\[([^]]+)\]', line.lstrip('\ufeff'))):
+            active = header[1] == section
+        if not active or not (setting := re.match(r'^([ \t]*)addopts[ \t]*[:=]', line)):
+            continue
+        stop = index + 1
+        preserved = []
+        for following in lines[stop:]:
+            value = following.lstrip()
+            if not value or value.startswith(('#', ';')):
+                preserved.append(following)
+            elif len(following) - len(value) <= len(setting[1]):
+                break
+            stop += 1
+        ending = line[len(line.rstrip('\r\n')):]
+        candidate = ''.join([*lines[:index], setting[1] + 'addopts = ' + expected + ending,
+                             *preserved, *lines[stop:]])
+        ini.set(section, 'addopts', expected)
+        revised = _parse_pytest_ini(path, candidate)
+        if dict(revised.items()) == dict(ini.items()):
+            return candidate
+    raise ValueError(f'{path}: cannot update pytest addopts without changing other settings')
+
+
+def _remove_conftest_registration(path, text):
+    """Move legacy literal registrations without changing other plug-ins or application hooks."""
+    from flowguard.map.common import literal_value
+
+    statement = _conftest_registration(path, text)
+    if not _conftest_plugin(statement):
+        return text
+    bom = text[:1] == '\ufeff'
+    lines = text[bom:].encode('utf-8').splitlines(keepends=True)
+    first, last = statement.lineno - 1, statement.end_lineno - 1
+    statement_text = b''.join(lines[first:last + 1]).strip().decode('utf-8')
+    if statement_text in (line.strip() for line in CONFTEST_PLUGIN):
+        before = b''.join(lines[:first])
+        ending = b'\r\n' if before.endswith(b'\r\n') else b'\n'
+        if before.endswith(ending * 2):
+            before = before[:-len(ending)]
+        return text[:bom] + (before + b''.join(lines[last + 1:])).decode('utf-8')
+    plugin = 'flowguard.intent.plugin'
+    value = statement.value
+    plugins = literal_value(value)
+    if isinstance(plugins, str):
+        kept = ','.join(name for name in plugins.split(',') if name != plugin)
+    elif isinstance(plugins, (tuple, list)):
+        kept = type(plugins)(name for name in plugins if name != plugin)
+    else:
+        # A formatter changed the old generated append expression's spelling.
+        kept = None
+    start = sum(map(len, lines[:value.lineno - 1])) + value.col_offset
+    end = sum(map(len, lines[:value.end_lineno - 1])) + value.end_col_offset
+    replacement = (repr(kept) if kept is not None else 'pytest_plugins').encode('utf-8')
+    source = b''.join(lines)
+    return text[:bom] + (source[:start] + replacement + source[end:]).decode('utf-8')
+
+
+def _register_plugin(cfg, text, *, write=Path.write_text, remove=Path.unlink):
+    """Migrate hard registrations and write the root's optional pytest integration."""
+    from .pytest_bootstrap import MARKER
+
+    root = cfg.root
+    conftest = root / 'conftest.py'
+    legacy = root / 'tests/conftest.py'
+    marker = root / MARKER
+    name = _pytest_config(root, text)
+    targets = (conftest, legacy, marker, root / name if name else root / 'pyproject.toml')
+    if outside := next((path for path in targets if not path.resolve().is_relative_to(root)), None):
+        raise ValueError(f'{outside}: cannot migrate pytest registration outside the project')
+    changed_options = None
+    if name is None:
+        text = _strip_required_toml_plugin(text)
+        # Pytest 8.0 does not use a pyproject without this table to locate the
+        # project root. Keep discovery of the root conftest from subdirectories.
+        if 'pytest' not in tomllib.loads(text.lstrip('\ufeff')).get('tool', {}):
+            ending = '\r\n' if '\r\n' in text else '\n'
+            text = text.rstrip() + ending * 2 + '[tool.pytest.ini_options]' + ending
+    else:
+        path = root / name
+        content = path.read_bytes().decode('utf-8')
+        stripped = (_strip_required_toml_plugin(content, external=True) if name.endswith('.toml')
+                    else _strip_required_ini_plugin(path, content))
+        if stripped != content:
+            changed_options = path, stripped
+
+    held_legacy = legacy.read_bytes().decode('utf-8') if legacy.is_file() else ''
+    kept_legacy = _remove_conftest_registration(legacy, held_legacy)
+
+    content = conftest.read_bytes().decode('utf-8') if conftest.is_file() else ''
+    kept = _remove_conftest_registration(conftest, content)
+    ending = '\r\n' if '\r\n' in content else '\n'
+    optional = CONFTEST_OPTIONAL.replace('__FLOWGUARD_INTENT__', ascii(cfg.rel(cfg.intent))).replace('\n', ending)
+    if CONFTEST_START in kept or CONFTEST_END in kept:
+        if kept.count(CONFTEST_START) != 1 or kept.count(CONFTEST_END) != 1 or kept.index(CONFTEST_END) < kept.index(CONFTEST_START):
+            raise ValueError(f'{conftest}: cannot update the optional FlowGuard pytest block; check its markers')
+        start, end = kept.index(CONFTEST_START), kept.index(CONFTEST_END) + len(CONFTEST_END)
+        updated = kept[:start] + optional.rstrip('\r\n') + kept[end:]
+    else:
+        ending_count = 2 if not kept.endswith(ending) else 0 if kept.endswith(ending * 2) else 1
+        prefix = kept + ending * ending_count if kept.lstrip('\ufeff').strip() else kept
+        updated = prefix + optional
+    # Validate all existing files before removing a required registration.
+    if updated != content:
+        write(conftest, updated, encoding='utf-8', newline='')
+    if not marker.is_file():
+        write(marker, 'Created by FlowGuard init to enable optional pytest checks.\n', encoding='utf-8')
+    if kept_legacy != held_legacy:
+        if kept_legacy.lstrip('\ufeff').strip():
+            write(legacy, kept_legacy, encoding='utf-8', newline='')
+        else:
+            remove(legacy)
+    if changed_options is not None:
+        path, stripped = changed_options
+        write(path, stripped, encoding='utf-8', newline='')
     return text
 
 
@@ -3633,12 +3879,13 @@ def init(cfg, *, preview=False):
             path.unlink()
 
     pyproject = cfg.root / 'pyproject.toml'
-    text = pyproject.read_text(encoding='utf-8') if pyproject.is_file() else ''
+    text = pyproject.read_bytes().decode('utf-8') if pyproject.is_file() else ''
     fragment = cfg.root / '.flowguard/ci.yml'
     held_fragment = fragment.is_file()
     write_fragment = not held_fragment and not _plugin_loaded(cfg)
     if '[tool.flowguard]' not in text:
-        text = text.rstrip() + '\n\n[tool.flowguard]\n'
+        ending = '\r\n' if '\r\n' in text else '\n'
+        text = text.rstrip() + ending * 2 + '[tool.flowguard]' + ending
     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
     held_sentinel = _sentinel_tree(sentinel, sentinel.read_text(encoding='utf-8')) if sentinel.exists() else None
     if held_sentinel is not None and held_sentinel not in {_sentinel_tree(sentinel, known) for known in (SENTINEL, *EARLIER_SENTINELS)}:
@@ -3646,16 +3893,15 @@ def init(cfg, *, preview=False):
     if not preview:
         cfg.intent.mkdir(parents=True, exist_ok=True)
         sentinel.parent.mkdir(parents=True, exist_ok=True)
-    write(pyproject, _register_plugin(cfg, sentinel.parent / 'conftest.py', text, write=write, remove=remove),
-          encoding='utf-8')
+        fragment.parent.mkdir(parents=True, exist_ok=True)
+    text = _register_plugin(cfg, text, write=write, remove=remove)
+    write(pyproject, text, encoding='utf-8', newline='')
     if held_sentinel != _sentinel_tree(sentinel, SENTINEL):
         write(sentinel, SENTINEL, encoding='utf-8')
     elif preview:
         planned.append(cfg.rel(sentinel) + ' (existing sentinel)')
     from .deps import npm_packages, static_only
     if write_fragment:
-        if not preview:
-            fragment.parent.mkdir(parents=True, exist_ok=True)
         write(fragment, CI_STATIC if static_only(cfg) else CI_PYTEST, encoding='utf-8')
     elif held_fragment:
         name = cfg.rel(fragment)
@@ -3723,6 +3969,10 @@ def init(cfg, *, preview=False):
 
 def _plugin_loaded(cfg, graph=None):
     """Whether pytest's configuration or a mapped conftest.py loads the FlowGuard plugin."""
+    from .pytest_bootstrap import MARKER
+
+    if (cfg.root / MARKER).is_file() and (cfg.root / 'conftest.py').is_file():
+        return True
     options = _pytest_addopts(cfg.root)
     parts = shlex.split(options) if isinstance(options, str) else options
     if isinstance(parts, list) and _has_flowguard_plugin_option(parts):
@@ -3731,7 +3981,8 @@ def _plugin_loaded(cfg, graph=None):
     files = [node['file'] for node in graph.nodes(kind='module') if node['file']] if graph is not None else \
         mapped(cfg.root, sorted(path for path in git_files(cfg.root) if path.rpartition('/')[2] == 'conftest.py'))
     paths = [cfg.root / path for path in files if path.rpartition('/')[2] == 'conftest.py']
-    return any(_conftest_plugin(path, path.read_text(encoding='utf-8-sig'))[1] for path in paths if path.is_file())
+    return any(_conftest_plugin(_conftest_registration(path, path.read_text(encoding='utf-8-sig')))
+               for path in paths if path.is_file())
 
 
 def ledger(cfg, operation):

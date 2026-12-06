@@ -21,6 +21,9 @@ languages = [
 [project.scripts]
 flowguard = "flowguard.__main__:main"
 
+[project.entry-points.pytest11]
+flowguard_optional = "flowguard.intent.pytest_bootstrap"
+
 [tool.setuptools]
 include-package-data = false
 

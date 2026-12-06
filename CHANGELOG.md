@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Rerun `python -m flowguard init` to migrate an older pytest setup.
+  Ordinary tests keep their results when FlowGuard is unavailable or explicitly disabled, and pytest reports that its checks did not run.
+
 ## v6.2.0 - 2026-12-05 - Report historical backlog without blocking current work
 
 **Minor release.** Reports add a compact `standing backlog` line for historical structure issues and unreviewed production legacy fallbacks. Existing findings still follow their previous severity and exit rules. Use `check --static --all` or `check --all` to review the debt deliberately.

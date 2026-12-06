@@ -210,6 +210,7 @@ FlowGuard 6.2 在本轮没有发现问题、项目也没有历史存量隐患时
 FlowGuard 6.2 (since 99f025e): 0 red; 0.2 s
 ```
 
+如果项目由旧版本接入，请重新运行 `python -m flowguard init`，把 pytest 检查改为可选。
 用 `python -m pytest -p no:flowguard.intent.plugin` 可以和原生 pytest 对照。要撤掉接入，请让 AI 撤回它的接入改动。如果环境里的 FlowGuard 是专为此项目安装的，也可以一并卸载。
 
 </details>

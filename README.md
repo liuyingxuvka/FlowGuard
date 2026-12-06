@@ -210,6 +210,7 @@ On FlowGuard 6.2, a run with no findings or standing backlog prints a single lin
 FlowGuard 6.2 (since 99f025e): 0 red; 0.2 s
 ```
 
+For a project initialized by an earlier release, rerun `python -m flowguard init` to make its pytest checks optional.
 To compare with native pytest, use `python -m pytest -p no:flowguard.intent.plugin`. To remove the integration, have your AI revert the setup changes and uninstall FlowGuard from that environment if it installed it for this project.
 
 </details>

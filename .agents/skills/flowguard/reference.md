@@ -161,7 +161,10 @@ A SQL file kept in the repository, such as a database package installed by hand,
 
 ## Inspecting a result
 
-Pytest's summary above the FlowGuard block gives the test outcomes. The block counts FlowGuard findings. To compare the project's result with the plugin disabled, run `python -m pytest -p no:flowguard.intent.plugin`. `init` registers the plugin under that name. Keep the usual plugin-enabled verification for FlowGuard findings.
+Pytest's summary above the FlowGuard block gives the test outcomes. The block counts FlowGuard findings. To compare the project's result with the plugin disabled, run `python -m pytest -p no:flowguard.intent.plugin`. `init` registers the plugin under that name when FlowGuard is available.
+Rerun `python -m flowguard init` to migrate a project initialized by an earlier release.
+With FlowGuard absent or explicitly disabled, pytest reports that its checks did not run and keeps the ordinary test result.
+A test that imports FlowGuard itself still needs that dependency. Keep the usual plugin-enabled verification for FlowGuard findings.
 
 Read the FlowGuard block after the tests. Its first line counts each kind and FlowGuard's own time, and names what the run compared with; a pytest session that ended before its selected tests had all run says so there (`0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`). Each further line is `kind: what -> step`:
 

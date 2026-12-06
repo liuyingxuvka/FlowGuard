@@ -121,8 +121,16 @@ def test_init_preview_recognizes_only_actual_conftest_registration(tmp_path, mon
     assert ('  .flowguard/ci.yml' in preview.splitlines()) is not registered, preview
     status, output = _flowguard(tmp_path, 'init')
     assert status == 0 and (tmp_path / '.flowguard/ci.yml').is_file() is not registered, output
+    former = tmp_path / 'tests/conftest.py'
     if registered:
-        assert (tmp_path / 'tests/conftest.py').read_text(encoding='utf-8') == conftest
+        if former.is_file():
+            held = former.read_text(encoding='utf-8')
+            assert 'flowguard.intent.plugin' not in held
+            assert ('pytester' in held) is ('pytester' in conftest)
+        else:
+            assert 'pytester' not in conftest
+    else:
+        assert former.read_text(encoding='utf-8') == conftest
     native = _pytest(tmp_path)
     assert native.returncode == 0 and '2 passed' in native.stdout and '0 red' in native.stdout, native.stdout + native.stderr
 
