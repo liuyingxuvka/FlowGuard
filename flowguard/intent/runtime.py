@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from . import cells, sites
-from flowguard.map.common import MapError, read_source
+from flowguard.map.common import MapError, read_source, sha256_bytes
 
 is_transport, transport = sites.is_transport, sites.transport
 _PRIVATE = ContextVar('flowguard_runtime_private', default=False)
@@ -263,6 +263,53 @@ _METHODS = frozenset(('real imag numerator denominator year month day hour minut
     'count index isalpha isdigit isdecimal isalnum isspace capitalize title casefold zfill '
     'keys values items get copy bit_length as_integer_ratio quantize normalize is_finite '
     'as_posix name suffix stem parts parent').split())
+
+
+_REUSABLE_BUILTINS = (abs, all, any, bool, dict, float, int, len, list, max, min, range, round, sum, tuple)
+_REUSABLE_SYNTAX = (
+    ast.FunctionDef, ast.arguments, ast.arg, ast.Return, ast.Expr, ast.Assign, ast.AnnAssign, ast.Pass, ast.If, ast.IfExp,
+    ast.Compare, ast.cmpop, ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Pow,
+    ast.UnaryOp, ast.unaryop, ast.BoolOp, ast.boolop, ast.Name, ast.Load, ast.Store, ast.Constant, ast.Call, ast.keyword,
+    ast.Tuple, ast.List, ast.Dict, ast.Subscript, ast.Slice,
+)
+
+
+def _reusable_literal(value):
+    return type(value) in (type(None), bool, int, float, str, bytes) or (
+        type(value) is tuple and all(_reusable_literal(item) for item in value))
+
+
+class SealedProof:
+    """The sources and path decisions of one group of completed, context-independent sealed replays."""
+
+    def __init__(self):
+        self.files = {}
+        self.paths = {}
+        self.functions = set()
+        self.complete = True
+
+    @staticmethod
+    def digest(text):
+        return None if text is None else sha256_bytes(text.encode('utf-8'))
+
+    def definition(self, node, env, local, functions):
+        for part in ast.walk(node):
+            if not isinstance(part, _REUSABLE_SYNTAX) or isinstance(part, (ast.Is, ast.IsNot)):
+                self.complete = False
+                return
+            if isinstance(part, ast.Constant) and not _reusable_literal(part.value):
+                self.complete = False
+                return
+            if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load) and part.id not in local and part.id not in functions:
+                value = env.get(part.id, _MISSING)
+                if not (_reusable_literal(value) or any(value is fn for fn in _REUSABLE_BUILTINS)
+                        or type(value) is types.FunctionType and value in self.functions):
+                    self.complete = False
+                    return
+
+    def inputs(self):
+        return {'files': [[old, file, digest] for (old, file), digest in self.files.items()],
+                'paths': [[file, owned] for file, owned in self.paths.items()]}
 
 
 _MAIN = ast.dump(ast.parse('__name__ == "__main__"', mode='eval').body)
@@ -863,6 +910,7 @@ def _scope(tree, imports=None, *, imported=False):
 def _closed(source, qual, imports=None, *, chain=frozenset(), prepared=None, compiled=None):
     compiled = {} if compiled is None else compiled
     origin = getattr(imports, 'origin', None)
+    proof = getattr(imports, 'proof', None)
     if origin:
         chain = chain | {(origin[0], qual, origin[1])}
     if prepared is None:
@@ -956,11 +1004,15 @@ def _closed(source, qual, imports=None, *, chain=frozenset(), prepared=None, com
                     raise Refused('uses attribute ' + part.attr)
         todo.extend(p.id for p in ast.walk(n) if isinstance(p, ast.Name) and isinstance(p.ctx, ast.Load)
                     and p.id in functions and p.id not in local)
+        if proof is not None and proof.complete:
+            proof.definition(n, env, local, functions)
         definitions.append(n)
     for name in [name for name, value in env.items() if type(value) in (_Import, _Fold)]:
         del env[name]       # never read: the sealed code has no way to reach it
     exec(compile(ast.fix_missing_locations(ast.Module(body=definitions, type_ignores=[])),
                  '<flowguard-sealed>', 'exec'), env)
+    if proof is not None and proof.complete:
+        proof.functions.add(env[qual])
     return env[qual]
 
 
@@ -1611,8 +1663,9 @@ class Patch:
 
 
 class Runtime:
-    def __init__(self, root, baseline='HEAD', *, previous=None):
+    def __init__(self, root, baseline='HEAD', *, previous=None, proof=None):
         self.root, self.baseline, self.previous = Path(root).resolve(), baseline, previous
+        self.proof = proof
         self._baseline_error = ''
         if previous is None:
             from flowguard.map.common import git_run
@@ -1659,6 +1712,8 @@ class Runtime:
         if package:
             parts.pop()
         if not own or parts[len(parts) - len(own):] != own:
+            if self.proof is not None:
+                self.proof.complete = False
             return lambda name, level: None          # the name does not follow the path: no import root
         prefix = parts[:len(parts) - len(own)]
         def find(name, level, *, missing=False):
@@ -1676,6 +1731,7 @@ class Runtime:
                     return _Module(self, relative, name, old)
             return None
         find.origin = file, old
+        find.proof = self.proof
         if old:
             find.missing = lambda name, level: find(name, level, missing=True)
         return find
@@ -1684,11 +1740,15 @@ class Runtime:
         """A project source as Python reads it (PEP 263), once per runtime; the baseline blob when `old`;
         None when there is no such file."""
         if old:
-            return self._source(file)
-        if (file, old) not in self._texts:
+            text = self._source(file)
+        elif (file, old) not in self._texts:
             path = self.root / file
-            self._texts[file, old] = read_source(path) if path.is_file() else None
-        return self._texts[file, old]
+            text = self._texts[file, old] = read_source(path) if path.is_file() else None
+        else:
+            text = self._texts[file, old]
+        if self.proof is not None and (old, file) not in self.proof.files:
+            self.proof.files[old, file] = self.proof.digest(text)
+        return text
 
     def _tree(self, file, old):
         where = ' at the baseline' if old else ''
@@ -2061,4 +2121,11 @@ class Runtime:
         if file not in self._projects:
             from flowguard.structure.paths import project_code
             self._projects[file] = project_code(file, self.root)
-        return self._projects[file]
+        owned = self._projects[file]
+        if self.proof is not None:
+            path = Path(file)
+            if path.is_relative_to(self.root):
+                self.proof.paths[path.relative_to(self.root).as_posix()] = owned
+            else:
+                self.proof.complete = False
+        return owned

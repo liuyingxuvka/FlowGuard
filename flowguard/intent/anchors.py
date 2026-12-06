@@ -1664,25 +1664,41 @@ def observe(root, anchor, values):
     return execute(root, anchor, values)
 
 
-def _observe_current(root, anchor, values):
+@dataclass
+class NativePreparation:
+    sources: dict = field(default_factory=dict)
+    refusals: dict = field(default_factory=dict)
+
+
+def _observe_current(root, anchor, values, *, preparation=None):
     if _SESSION.get() != Path(root).resolve():
         raise RuntimeError('project observation requires the verified execution session')
     # Worker and in-process verification use this one boundary. Synthetic
     # sensor calls must not become coverage of an ordinary project test.
     from .flow import _without_ordinary_observers
     with _without_ordinary_observers():
-        return _observe_verified(root, anchor, values)
+        return _observe_verified(root, anchor, values, preparation=preparation)
 
 
-def _observe_verified(root, anchor, values):
+def _observe_verified(root, anchor, values, *, preparation=None):
     if anchor.issues:
         return Observation(anchor.status, reasons=tuple(i.message for i in anchor.issues), anchor=anchor.target)
     if anchor.kind == 'states':
         return Observation('grey', reasons=('state fields are read by their existing project lifecycle check',), anchor=anchor.target)
     try:
         # The digest is checked on every call; the parse and the comment check once per session and digest.
-        digest = content_digest(Path(root) / anchor.file)
-        path, tree, function = _session_fact(('source', str(root), anchor, digest), lambda: _source(root, anchor))
+        source_file = Path(root) / anchor.file
+        digest = content_digest(source_file)
+        key = ('source', str(root), anchor, digest)
+        if preparation is None:
+            path, tree, function = _session_fact(key, lambda: _source(root, anchor))
+        else:
+            # Only share static, content-checked preparation across standalone native observations. Imports,
+            # loaded module state and every actual function call are evaluated separately for each input.
+            key += (source_file.resolve(),)
+            if key not in preparation.sources:
+                preparation.sources[key] = _source(root, anchor)
+            path, tree, function = preparation.sources[key]
     except (ValueError, SyntaxError, OSError) as error:
         return Observation('red', reasons=(str(error),), anchor=anchor.target)
     if anchor.calibrated_by:
@@ -1712,12 +1728,27 @@ def _observe_verified(root, anchor, values):
         loaded = tuple((name, getattr(sys.modules.get(name), '__file__', None),
                         getattr(getattr(sys.modules.get(name), '__spec__', None), 'origin', None))
                        for name in sorted(_PURE_MODULES | _TYPE_IMPORTS.keys()))
-        reasons = list(_session_fact(('imports', anchor, digest, tuple(sys.path), loaded),
-                                     lambda: tuple(_import_reasons(cfg, anchor, tree, function))))
+        key = ('imports', anchor, digest, tuple(sys.path), loaded)
+        if preparation is None:
+            reasons = list(_session_fact(key, lambda: tuple(_import_reasons(cfg, anchor, tree, function))))
+        else:
+            key += (path,)
+            held = preparation.refusals.get(key)
+            if held is not None and held[0].matches(cfg):
+                reasons = held[1]
+            else:
+                proof = _ImportProof()
+                reasons = tuple(_import_reasons(cfg, anchor, tree, function, proof=proof))
+                if reasons:
+                    preparation.refusals[key] = proof, reasons
     except (ValueError, SyntaxError, OSError, ImportError) as error:
         return Observation('red', reasons=(f'source verification: {type(error).__name__}: {error}',), anchor=anchor.target)
     if reasons:
         return Observation('grey', reasons=tuple(reasons), anchor=anchor.target)
+    if preparation is not None:
+        # A successful proof may reach native imports and application code. Fresh initialization evidence is
+        # required after that boundary even when every on-disk input stayed the same.
+        preparation.refusals.clear()
     try:
         prepare(cfg.root)
         fn = importlib.import_module(anchor.module)
@@ -1903,11 +1934,53 @@ _TYPE_IMPORTS = {'typing': {'Literal', 'Optional', 'Annotated'}, 'decimal': {'De
                  'datetime': {'date', 'datetime', 'timedelta'}}
 
 
-def _import_reasons(cfg, anchor, tree, function):
+class _ImportProof:
+    """One input-independent refusal's actual search, ownership and source facts, within a native batch."""
+
+    def __init__(self):
+        self.imports = {}
+        self.ownership = {}
+        self.sources = {}
+
+    @staticmethod
+    def signature(spec):
+        return (spec.origin, spec.submodule_search_locations is not None) if spec is not None else None
+
+    def matches(self, cfg):
+        from .imports import _find
+        from ..structure.paths import project_files
+        specs = {}
+        try:
+            if any(self.signature(_find(name, specs)) != signature for name, signature in self.imports.items()):
+                return False
+            if list(self.ownership.values()) != project_files(list(self.ownership), cfg.root):
+                return False
+            return all(path.resolve() == resolved and content_digest(resolved) == digest
+                       for path, (resolved, digest) in self.sources.items())
+        except (OSError, ImportError, RuntimeError):
+            return False  # Recompute the refusal from the current input and let the existing reader diagnose its errors.
+
+
+def _import_reasons(cfg, anchor, tree, function, *, proof=None):
     """Verify initialization before importing an otherwise unobserved function."""
     from .imports import _find
     from ..structure.paths import project_code
     reasons, checked, pending = {}, set(), deque()
+    specs, ownership = {}, {}
+
+    def find(name):
+        spec = _find(name, specs)
+        if proof is not None:
+            proof.imports[name] = proof.signature(spec)
+        return spec
+
+    def owned(path):
+        if path not in ownership:
+            ownership[path] = project_code(path, cfg.root)
+        return ownership[path]
+
+    if proof is not None:
+        proof.ownership = ownership
     def unknown(message, depth=0):
         reasons[message] = min(depth, reasons.get(message, depth))
     if anchor.receiver:
@@ -1952,26 +2025,26 @@ def _import_reasons(cfg, anchor, tree, function):
             unknown(f'function annotation initialization is not proved pure: {node.name}')
 
     def imported(module, names, origin=None, depth=0):
-        if module in _PURE_MODULES and not project_code(getattr(sys.modules.get(module), '__file__', None) or 'built-in', cfg.root):
+        if module in _PURE_MODULES and not owned(getattr(sys.modules.get(module), '__file__', None) or 'built-in'):
             return
         for count in range(1, len(module.split('.')) + 1):
             name = '.'.join(module.split('.')[:count])
-            spec = _find(name)
+            spec = find(name)
             if spec is None or not spec.origin:
                 unknown(f'module initialization import is unresolved: {name}')
                 continue
             trusted = name in _TYPE_IMPORTS and name in sys.modules and spec.origin == getattr(sys.modules[name].__spec__, 'origin', None)
             if trusted and names <= _TYPE_IMPORTS[name]:
                 continue
-            if not str(spec.origin).endswith('.py') or not project_code(spec.origin, cfg.root):
+            if not str(spec.origin).endswith('.py') or not owned(spec.origin):
                 unknown(f'module initialization of {name} is not proved pure')
                 continue
             pending.append((Path(spec.origin), name, origin, depth))
         # A from import may initialize a child submodule, not only its package.
         for member in sorted(names):
-            child = _find(module + '.' + member)
+            child = find(module + '.' + member)
             if child and child.origin:
-                if str(child.origin).endswith('.py') and project_code(child.origin, cfg.root):
+                if str(child.origin).endswith('.py') and owned(child.origin):
                     pending.append((Path(child.origin), module + '.' + member, origin, depth))
                 else:
                     unknown(f'imported child initialization is not proved pure: {module}.{member}')
@@ -1993,7 +2066,8 @@ def _import_reasons(cfg, anchor, tree, function):
                 else:
                     name = statement.module or ''
                     if statement.level:
-                        package = module if module and _find(module) and _find(module).submodule_search_locations is not None else module.rpartition('.')[0]
+                        spec = find(module) if module else None
+                        package = module if spec and spec.submodule_search_locations is not None else module.rpartition('.')[0]
                         try:
                             name = importlib.util.resolve_name('.' * statement.level + name, package)
                         except ImportError as error:
@@ -2023,11 +2097,20 @@ def _import_reasons(cfg, anchor, tree, function):
                 unknown(f'module initialization contains {type(statement).__name__}')
 
     def module_safe(path, module, origin, depth):
+        lexical = path
         path = path.resolve()
         if path in checked:
             return
         checked.add(path)
-        module_tree = tree if path == (cfg.root / anchor.file).resolve() else ast.parse(read_source(path), str(path))
+        if path == (cfg.root / anchor.file).resolve():
+            module_tree = tree
+            if proof is not None:
+                proof.sources[lexical] = path, anchor.source_digest
+        else:
+            raw = path.read_bytes()
+            module_tree = ast.parse(read_source(path, data=raw), str(path))
+            if proof is not None:
+                proof.sources[lexical] = path, content_digest(path, data=raw)
         postponed = any(isinstance(s, ast.ImportFrom) and s.module == '__future__' and any(a.name == 'annotations' for a in s.names) for s in module_tree.body)
         type_names = imports if module == anchor.module else {}
         statements(module_tree.body, postponed, type_names, module, cfg.rel(path), origin, depth)

@@ -50,6 +50,88 @@ def _commit(root, message='fixture baseline'):
     _git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message)
 
 
+def test_static_map_memo_keeps_live_document_authority_and_rejects_stale_map(tmp_path, monkeypatch, capsys):
+    from contextlib import closing
+    from flowguard.intent import cache, health, owners
+    from flowguard.intent.config import load_config
+    from flowguard.structure import build
+
+    _project(tmp_path, {'app.py': 'def limit(): return 3\n', 'SPEC.md': 'At most three days.\n',
+                        '.flowguard/rules.toml': '''[rule.limit]
+text = "At most three days."
+source = 'doc SPEC.md "At most three days."'
+'''}, pyproject='[tool.flowguard]\nauthority_docs = ["SPEC.md"]\nexclude = ["SPEC.md"]\n')
+    cfg = load_config(tmp_path)
+    base = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    with closing(build(tmp_path, workers=1)) as graph:
+        index = anchors.collect(graph)
+        cold = owners.static_findings(cfg, graph, index, base, memo=False)
+        assert owners.static_findings(cfg, graph, index, base) == cold
+        assert cache.map_memo(graph, 'static_map_findings')['stages']
+        copied, calls = health.copies, []
+
+        def capture(*args, **kwargs):
+            calls.append(1)
+            return copied(*args, **kwargs)
+
+        monkeypatch.setattr(health, 'copies', capture)
+        assert owners.static_findings(cfg, graph, index, base) == cold
+        assert not calls
+        with graph.con:
+            cache.put_meta(graph.con, 'static_map_findings', b'broken memo')
+        assert owners.static_findings(cfg, graph, index, base) == cold and calls
+        assert 'cannot read static_map_findings map reuse data' in capsys.readouterr().err
+        calls.clear()
+        (tmp_path / 'SPEC.md').write_text('At most seven days.\n', encoding='utf-8')
+        current = owners.static_findings(cfg, graph, index, base)
+        assert not calls
+        assert current == owners.static_findings(cfg, graph, index, base, memo=False)
+        assert any(issue.name == 'source:rule.limit' and issue.fresh for issue in current.issues)
+        source = tmp_path / 'app.py'
+        original_time = source.stat()
+        source.write_text('def limit(): return 7\n')
+        os.utime(source, ns=(original_time.st_atime_ns, original_time.st_mtime_ns))
+        calls.clear()
+        owners.static_findings(cfg, graph, index, base)
+        assert calls, 'a stale map handle must not return the saved owner decisions'
+
+
+def test_writer_groups_reuse_independent_fields_and_keep_two_distant_writers(tmp_path, monkeypatch):
+    from contextlib import closing
+    from flowguard.intent import health, owners
+    from flowguard.intent.config import load_config
+    from flowguard.structure import build
+
+    def writer(label):
+        return (f'from model import Item\n\ndef set_value_{label}(item: Item):\n    item.value = 1\n\n'
+                f'def set_reserve_{label}(item: Item):\n    item.reserve = 2\n')
+
+    files = {'model.py': 'class Item:\n    value: int\n    reserve: int\n'}
+    paths = ['outer/write.py', 'middle/write.py', 'distant/write.py']
+    files.update({path: writer(label) for path, label in zip(paths, ('a', 'b', 'c'))})
+    _project(tmp_path, files)
+    cfg = load_config(tmp_path)
+    base = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    with closing(build(tmp_path, workers=1)) as graph:
+        initial = health.writers(owners.Change(cfg, graph, base), anchors.collect(graph), reuse=True)
+    assert {issue.name for issue in initial.issues} == {'writers:Item.value', 'writers:Item.reserve'}
+    group, computed = health._writer_group, []
+
+    def capture(name, *args):
+        computed.append(name)
+        return group(name, *args)
+
+    monkeypatch.setattr(health, '_writer_group', capture)
+    (tmp_path / paths[0]).write_text(files[paths[0]] + '\ndef another_value(item: Item):\n    item.value = 3\n')
+    with closing(build(tmp_path, workers=1)) as graph:
+        index = anchors.collect(graph)
+        actual = health.writers(owners.Change(cfg, graph, base), index, reuse=True)
+        assert computed == ['Item.value']
+        assert actual == health.writers(owners.Change(cfg, graph, base), index)
+    [issue] = [issue for issue in actual.issues if issue.name == 'writers:Item.value']
+    assert issue.files == set(paths) and {ident.rpartition(':')[2] for ident in issue.fresh} == {'another_value'}
+
+
 def _pytest(root):
     bootstrap = ('import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; '
                  'raise SystemExit(pytest.main(sys.argv[1:]))')
@@ -85,6 +167,72 @@ def _facts(text, file='policy.py'):
     import ast
     source = textwrap.dedent(text).lstrip()
     return anchors.source_facts(ast.parse(source), source, file[:-3], file)
+
+
+def test_check_reuses_completed_sealed_answers_and_invalidates_transitive_sources(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    root = _project(tmp_path, {
+        'policy.py': '''
+            # flowguard: same FEE ref
+            def policy(amount: int) -> int:
+                return amount + 2
+        ''',
+        'elsewhere/__init__.py': '',
+        'elsewhere/export.py': '''
+            from rates.bridge import adjust
+            # flowguard: same FEE
+            def fees(amount: int) -> int:
+                return adjust(amount)
+        ''',
+        'third.py': '''
+            # flowguard: same FEE
+            def third(amount: int) -> int:
+                return amount + 2
+        ''',
+        'rates/__init__.py': '',
+        'rates/bridge.py': 'from rates.costs import ADD\ndef adjust(x): return x + ADD\n',
+        'rates/costs.py': 'ADD = 2\n',
+    })
+    leaf = root / 'rates/costs.py'
+    leaf.write_text('ADD = 3\n', encoding='utf-8')
+    track = '''
+from flowguard.intent import calibration
+from flowguard.intent.runtime import Runtime
+
+native, sealed = calibration.execute_many, Runtime.evaluate_sealed
+def seen_native(root, requests):
+    print('observed native requests')
+    return native(root, requests)
+def seen_sealed(self, *args, **kwargs):
+    if self.proof is not None:
+        print('evaluated a sealed answer')
+    return sealed(self, *args, **kwargs)
+calibration.execute_many, Runtime.evaluate_sealed = seen_native, seen_sealed
+'''
+    code, first = _check(root, before_main=track)
+    assert code == 1 and 'observed native requests' in first and 'evaluated a sealed answer' in first, first
+    assert any(line.startswith('red: same FEE:') and all(site in line for site in ('policy.py:policy', 'third.py:third', 'export.py:fees'))
+               for line in _block(first)), first
+    cfg = load_config(root)
+    stored = cache.sealed_copy_results(cfg)['FEE']
+    assert {(old, path) for old, path, _ in stored['proof']['files']} >= {
+        (False, 'rates/bridge.py'), (True, 'rates/bridge.py'), (False, 'rates/costs.py'), (True, 'rates/costs.py'),
+    }
+    code, second = _check(root, before_main=track)
+    assert code == 1 and 'observed native requests' in second and 'evaluated a sealed answer' not in second, second
+    assert _block(first)[1:] == _block(second)[1:], (first, second)
+
+    # This representation-only helper edit leaves the same anchor bytes and native witness values. Its changed
+    # content still invalidates the previously validated proof of the sealed answers.
+    (root / 'rates/bridge.py').write_text('from rates.costs import ADD\ndef adjust(x): return ADD + x\n', encoding='utf-8')
+    code, changed = _check(root, before_main=track)
+    assert code == 1 and 'observed native requests' in changed and 'evaluated a sealed answer' in changed, changed
+    updated = cache.sealed_copy_results(cfg)['FEE']
+    assert updated['identity'] == stored['identity'] and updated['proof'] != stored['proof']
+    code, full = _check(root, before_main=track + '\nfrom flowguard.intent import cache\ncache.sealed_copy_results = lambda cfg: {}\n')
+    assert code == 1 and 'evaluated a sealed answer' in full and _block(changed)[1:] == _block(full)[1:], (changed, full)
 
 
 # ---- comments ----------------------------------------------------------------------------------------
@@ -1511,6 +1659,39 @@ def test_a_third_copy_a_task_adds_names_the_copies_it_differs_from_and_its_detai
         '    at app/report_a.py:_section',
         '    at app/report_b.py:_section',
         '    finding copies:_section'], shown
+
+
+def test_structural_copy_group_reuses_body_differences_but_reads_distant_caller(tmp_path, monkeypatch):
+    from contextlib import closing
+    from flowguard.intent import health, owners
+    from flowguard.intent.config import load_config
+    from flowguard.structure import build
+
+    def section(key, mark, shown):
+        return SECTION.format(key=key, title='title', rows='rows', lines='lines', row='row', mark=mark, shown=shown)
+
+    _project(tmp_path, {'app/__init__.py': '', 'app/report_a.py': section('a', '-', 'str'),
+                        'app/report_b.py': section('b', '*', 'repr'), 'app/report_c.py': section('c', '+', 'format')})
+    cfg = load_config(tmp_path)
+    base = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    with closing(build(tmp_path, workers=1)) as graph:
+        initial = health.copies(owners.Change(cfg, graph, base), anchors.collect(graph), reuse=True)
+    assert len(initial.issues) == 1
+    difference, calls = health._difference_lines, []
+
+    def capture(*args):
+        calls.append(1)
+        return difference(*args)
+
+    monkeypatch.setattr(health, '_difference_lines', capture)
+    (tmp_path / 'remote.py').write_text('from app.report_c import _section\n\ndef second_caller():\n    return _section("t", [])\n')
+    with closing(build(tmp_path, workers=1)) as graph:
+        index = anchors.collect(graph)
+        current = health.copies(owners.Change(cfg, graph, base), index, reuse=True)
+        assert not calls
+        assert current == health.copies(owners.Change(cfg, graph, base), index)
+    assert any('second_caller (remote.py:3)' in line for line in current.issues[0].detail)
+    assert current.issues[0].files == {'app/report_a.py', 'app/report_b.py', 'app/report_c.py'}
 
 
 def test_a_copies_line_names_only_the_copies_whose_body_differs_from_its_own(tmp_path):

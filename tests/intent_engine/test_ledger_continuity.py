@@ -70,6 +70,34 @@ def evaluate(cfg, baseline=None):
         return ledger.evaluate(cfg, graph, baseline=baseline)
 
 
+def test_ledger_memo_rechecks_live_rule_documents(tmp_path, monkeypatch):
+    from flowguard.intent import cache
+    write(tmp_path, 'owner.py', 'def retrieve(read):\n    try:\n        return read()\n    except OSError:\n        return None\n')
+    authority = 'When the optional reading is unavailable, its displayed value is empty.'
+    write(tmp_path, 'POLICY.md', authority + '\n')
+    write(tmp_path, ledger.LEDGER, '\n'.join(ledger._entry_lines('owner.py:retrieve:OSError', 1, REASON,
+                                                               dict(file='POLICY.md', text=authority))))
+    cfg = load_config(tmp_path)
+    with closing(build(tmp_path, workers=1)) as graph:
+        full = ledger.evaluate(cfg, graph, memo=False)
+        assert full.fallbacks == 1 and not full.red
+        assert ledger.evaluate(cfg, graph) == full
+        assert cache.map_memo(graph, 'ledger_evaluation')['rules']
+        complete, calls = ledger._member_migrations, []
+
+        def capture(*args, **kwargs):
+            calls.append(1)
+            return complete(*args, **kwargs)
+
+        monkeypatch.setattr(ledger, '_member_migrations', capture)
+        assert ledger.evaluate(cfg, graph) == full
+        assert not calls
+        write(tmp_path, 'POLICY.md', 'The optional value must raise when unavailable.\n')
+        changed = ledger.evaluate(cfg, graph)
+        assert calls
+        assert changed == ledger.evaluate(cfg, graph, memo=False)
+        assert len(changed.red) == 1 and 'missing from POLICY.md' in changed.red[0].text
+
 def test_move_and_caught_type_change_require_the_new_key_and_preserve_the_written_reason(tmp_path):
     cfg = fixture(tmp_path)
     save_named(cfg, 'policy.py', 'drop', 'OSError')

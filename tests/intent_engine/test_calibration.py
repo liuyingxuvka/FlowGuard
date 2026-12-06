@@ -1,12 +1,16 @@
 """Native same-session observations; retired RPC names are not execution paths."""
 from dataclasses import replace
 import importlib
+import os
 from pathlib import Path
+import subprocess
 import sys
+
+import pytest
 
 from flowguard.intent import anchors, calibration, sites
 from flowguard.intent.cells import Raised
-from flowguard.intent.runtime import Runtime
+from flowguard.intent.runtime import Runtime, SealedProof
 from tests.intent_engine._source_fixture import source_sessions
 from tests.intent_engine._protocol_controls import bind_anchor
 
@@ -36,6 +40,100 @@ def limit(x: int) -> bool:
     assert again.status == 'ok' and again.value is False
     assert sys.modules['policy'] is module and module.limit is alias and alias.__code__ is code
     assert sys.modules['flowguard'] is live_tool
+
+
+def test_native_batch_reuses_only_current_refusals_and_still_calls_live_objects(tmp_path, monkeypatch):
+    anchor = project(tmp_path, '''from batch_bridge import adjust
+# flowguard: same limit(x: count) -> amount: int
+def limit(x: int) -> int:
+    return adjust(x)
+''', '')
+    (tmp_path / 'batch_bridge.py').write_text('from batch_leaf import OFFSET\ndef adjust(x): return x + OFFSET\n')
+    leaf = tmp_path / 'batch_leaf.py'
+    leaf.write_text('OFFSET = 2\nINITIALIZER = str(1)\n')
+    actual = anchors._import_reasons
+    prepared = []
+
+    def observe(*args, **kwargs):
+        prepared.append(True)
+        return actual(*args, **kwargs)
+
+    monkeypatch.setattr(anchors, '_import_reasons', observe)
+
+    def points():
+        yield anchor, {'x': 2}
+        yield anchor, {'x': 4}            # receives the same input-independent refusal
+        leaf.write_text('OFFSET = 2\n')   # a second-hop source changes without changing the observation anchor
+        yield anchor, {'x': 2}
+        sys.modules['batch_bridge'].OFFSET = 5
+        yield anchor, {'x': 2}            # prove that a live module value cannot be replaced by an old answer
+
+    first, repeated, sealed_now, changed_live = calibration.execute_many(tmp_path, points())
+    assert first == repeated and first.status == 'grey'
+    assert 'module initialization computes a nonliteral value' in first.reasons
+    assert (sealed_now.status, sealed_now.value, changed_live.status, changed_live.value) == ('ok', 4, 'ok', 7)
+    assert len(prepared) == 3
+
+
+@pytest.mark.parametrize('pinned_code_path', [False, True])
+def test_native_batch_checks_retargeted_source_alias_like_standalone_observations(tmp_path, pinned_code_path):
+    text = '# flowguard: same LIMIT\ndef limit(value: int) -> int:\n    return value + 1\n'
+
+    def observations(root, *, batch):
+        provider = root / 'batch_providers'
+        provider.mkdir(parents=True)
+        (provider / '__init__.py').write_text('')
+        old, current, alias = (provider / name for name in ('old', 'current', 'alias'))
+        for folder in (old, current):
+            folder.mkdir()
+            (folder / '__init__.py').write_text('')
+            (folder / 'policy.py').write_text(text)
+
+        def link(folder):
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', str(alias), str(folder)], check=True, capture_output=True)
+            else:
+                alias.symlink_to(folder, target_is_directory=True)
+
+        link(old)
+        [point] = anchors.collect_sources(root, [('batch_providers/alias/policy.py', 'batch_providers.alias.policy')]).entries
+
+        def inputs():
+            yield point, {'value': 2}
+            yield point, {'value': 3}  # let the import owner verify the objects loaded by the first call
+            if pinned_code_path:
+                function = sys.modules[point.module].limit
+                function.__code__ = function.__code__.replace(co_filename=str(old / 'policy.py'))
+            if os.name == 'nt':
+                alias.rmdir()
+            else:
+                alias.unlink()
+            link(current)
+            yield point, {'value': 5}
+
+        return (calibration.execute_many(root, inputs()) if batch else
+                [calibration.execute(root, point, values) for point, values in inputs()])
+
+    direct = observations(tmp_path / 'direct', batch=False)
+    batched = observations(tmp_path / 'batched', batch=True)
+    assert batched == direct
+    assert [item.value for item in direct[:2]] == [3, 4]
+    last = direct[-1]
+    if pinned_code_path:
+        assert last.status == 'red' and last.reasons == ('loaded callable does not match the actual source anchor',)
+    else:
+        assert last.status == 'ok' and last.value == 6
+
+
+def test_sealed_proof_cannot_make_an_outside_file_a_project_dependency(tmp_path):
+    outside = tmp_path / 'elsewhere.py'
+    outside.write_text('VALUE = 1\n')
+    root = tmp_path / 'project'
+    root.mkdir()
+    proof = SealedProof()
+    runtime = Runtime(root, previous={}, proof=proof)
+    assert runtime._project_file(str(outside)) is False
+    assert not proof.complete and not proof.paths
 
 
 def test_side_effect_sensor_uses_only_the_real_fixture_call_and_restores_alias(tmp_path):

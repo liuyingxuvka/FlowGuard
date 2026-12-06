@@ -9,7 +9,9 @@ import re
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
 import time
+import zlib
 
 from .config import intent_files
 from .loader import api_aliases, api_call_name, is_literal, literal_problems
@@ -20,14 +22,19 @@ from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, cache_dir
 TASK_FORMAT = 'flowguard-task-1'
 LEASES = 'vitest_leases'
 LEASE_SECONDS = 24 * 60 * 60
+SEALED_COPIES = 'sealed_copy_results'
+SEALED_COPY_LIMIT = 256 * 1024
 # Persisted records are owned by one cache. The format marker and meta container belong to each file's schema.
 CACHE_LAYOUT = {
-    'map.sqlite': dict(keys={'brief_counts', 'build', 'built_at', 'reader_digest'}, prefixes=('baseline_facts:',),
+    'map.sqlite': dict(keys={'brief_counts', 'build', 'built_at', 'reader_digest', 'static_map_findings',
+                            'ledger_handler_facts', 'ledger_evaluation', 'label_groups', 'copy_groups', 'writer_groups'},
+                        prefixes=('baseline_facts:',),
                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part'}),
     'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
                              'ordinary_collection', 'ordinary_input_snapshot', 'ordinary_syntax_facts',
                              'runtime_observations', LEASES, 'task_start_notice',
-                             'previous_task_format', 'map_rebuild_notice', 'site_history_build'}, prefixes=('last_lines:',),
+                             'previous_task_format', 'map_rebuild_notice', 'site_history_build', SEALED_COPIES},
+                        prefixes=('last_lines:',),
                         tables={'reading', 'result', 'test_dependency', 'site_history'}),
 }
 TASK_SCHEMA = '''
@@ -686,6 +693,63 @@ def save_structure(con, summary):
     put_meta(con, STRUCTURE, json.dumps(summary, ensure_ascii=False))
 
 
+def map_generation(graph):
+    """One local generation of the map and its readers, or None for a stale handle."""
+    meta = dict(graph.con.execute("SELECT k,v FROM meta WHERE k IN ('format','build','reader_digest')"))
+    if len(meta) != 3 or meta['build'] != str(graph.stats.get('build')):
+        return None
+    return [meta['format'], meta['build'], meta['reader_digest']]
+
+
+def map_memo(graph, name):
+    """Read one bounded, versioned derivation from the same SQLite map as its primary facts."""
+    from ..structure.store import unpack
+    row = graph.con.execute('SELECT v FROM meta WHERE k=?', (name,)).fetchone()
+    if row:
+        try:
+            return unpack(row[0])
+        except (ValueError, TypeError, zlib.error) as error:
+            print(f'FlowGuard cannot read {name} map reuse data: {error}', file=sys.stderr)
+    return None
+
+
+def _save_map_memo(graph, generation, version, name, record):
+    from ..structure.store import pack
+    if graph.con.in_transaction:
+        return
+    raw = pack(record)
+    if len(raw) > 4 * 1024 * 1024:
+        return
+    try:
+        with graph.con:
+            begin_write(graph.con)
+            if map_generation(graph) == generation and graph.con.execute('PRAGMA data_version').fetchone()[0] == version:
+                put_meta(graph.con, name, raw)
+    except sqlite3.OperationalError as error:
+        print(f'FlowGuard cannot save {name} map reuse data: {error}', file=sys.stderr)
+
+
+def save_static_map_findings(graph, proof, stages, historical):
+    _save_map_memo(graph, proof['generation'], proof['version'], 'static_map_findings',
+                   dict(evidence=proof['key'], stages=stages, historical=historical))
+
+
+def save_ledger_handler_facts(graph, generation, version, evidence, data):
+    _save_map_memo(graph, generation, version, 'ledger_handler_facts', dict(evidence=evidence, data=data))
+
+
+def save_ledger_evaluation(graph, generation, version, evidence, result, rules):
+    _save_map_memo(graph, generation, version, 'ledger_evaluation', dict(evidence=evidence, result=result, rules=rules))
+
+
+def save_label_groups(graph, generation, version, groups):
+    _save_map_memo(graph, generation, version, 'label_groups', groups)
+
+
+def save_health_groups(graph, generation, version, name, groups):
+    _save_map_memo(graph, generation, version, name, groups)
+
+
 def _structure_summary(cfg):
     """The last summary and current map build number from the same existing cache."""
     path = cfg.cache / 'map.sqlite'
@@ -763,6 +827,37 @@ def _stored_run(con, scope):
     return json.loads(row[0]) if row else None
 
 
+def _sealed_copy_results(con):
+    row = con.execute('SELECT v FROM meta WHERE k = ?', (SEALED_COPIES,)).fetchone()
+    if not row:
+        return {}
+    try:
+        saved = json.loads(row[0])
+    except json.JSONDecodeError:
+        return {}       # This optional cache can always be rebuilt by the same comparison.
+    return saved if isinstance(saved, dict) else {}
+
+
+def sealed_copy_results(cfg):
+    with task_reader(cfg.cache / 'task.sqlite') as con:
+        return _sealed_copy_results(con) if con is not None else {}
+
+
+def _save_sealed_copy_results(con, updates):
+    saved = _sealed_copy_results(con)
+    for group, memo in updates.items():
+        saved.pop(group, None)
+        saved[group] = memo
+    keys, size = [], 2
+    for group in reversed(saved):
+        weight = len(json.dumps({group: saved[group]}, separators=(',', ':')))
+        if size + weight <= SEALED_COPY_LIMIT:
+            size += weight
+            keys.append(group)
+    saved = {group: saved[group] for group in reversed(keys)}
+    put_meta(con, SEALED_COPIES, json.dumps(saved, separators=(',', ':')))
+
+
 def save_last(con, payload):
     """The last run's lines for `show --last` and the brief, in the slot `payload['scope']` names (a disposable key: the
     next run of that slot replaces it, the other slots stay): a JSON object with the run's scope, FlowGuard's full
@@ -812,7 +907,7 @@ def _plan_leases(con):
     return json.loads(row[0]) if row else []
 
 
-def keep_last(cfg, payload=None, *, started=None, plan=None, release=None):
+def keep_last(cfg, payload=None, *, started=None, plan=None, release=None, sealed_copies=None):
     """Save a run or its start note under the task-cache write lock. `started` holds (scope, stamp, run, since), where
     `since` selects the waits this preparation records for its package. An active preparation adds one lease for
     `plan`. A preparation removes expired leases and other plans its leases leave unreferenced. A report releases
@@ -824,6 +919,8 @@ def keep_last(cfg, payload=None, *, started=None, plan=None, release=None):
             stamp_start(con, scope, stamp, run, [(cfg.rel(path), seconds) for path, seconds in common.LOCK_WAITS[since:]])
         elif payload is not None:
             save_last(con, payload)
+        if sealed_copies:
+            _save_sealed_copy_results(con, sealed_copies)
         if release is not None:
             leases = _plan_leases(con)
             name = cfg.rel(Path(release))

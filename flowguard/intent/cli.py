@@ -2035,7 +2035,7 @@ def _judged_names(model, data):
 
 
 @timed_step('same-name copies')
-def _same_name_findings(cfg, index, compared, touched, baseline, old):
+def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=None, updates=None):
     """D24 and design 4.5: the same-name copies check's pytest batch did not compare (`compared`: the names it did).
     Where their current code differs (`differences._compare_pairs`), the copies are compared as a pytest session
     compares them (`plugin.compare_copies`): sealed, now and at `baseline`, on the inputs where they differ. A pair
@@ -2049,12 +2049,10 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old):
     (issues, lines, ran, touched functions):
     `ran` names the groups whose every pair was compared on every input made for it and agreed (`same:NAME`), whose
     known entry is then `known fixed?`, as in pytest."""
-    import math
     from dataclasses import replace
-    from ..map.common import git_renames, read_source
-    from .differences import _compare_pairs
-    from .plugin import _parse_baseline, compare_copies
-    from .runtime import Runtime, _module_at, sealed
+    from ..map.common import git_renames
+    from .differences import _compare_pairs, sealed_copy_group
+    from .runtime import Runtime
     from .signals import copies_parameters, finding, not_compared, parameters_finding
     issues, lines, ran, members = [], [], set(), set()
     # the groups whose flowguard comments already show copies that take different parameters (`anchors._index`),
@@ -2064,25 +2062,6 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old):
     # without a baseline the copies still run sealed now; nothing is read at a baseline
     runtime = Runtime(cfg.root, baseline) if baseline else Runtime(cfg.root, previous={})
     renamed = git_renames(cfg.root, baseline) if baseline else {}
-    texts = {}
-    def source(point, old=False):
-        key = point['file'], old
-        if key not in texts:
-            texts[key] = runtime._source(renamed.get(key[0], key[0])) if old else read_source(cfg.root / key[0])
-        return texts[key]
-    def run(point, sample, old=False):
-        text = source(point, old)
-        file, module = point['file'], point['module']
-        if old and file in renamed:         # at the baseline a moved file imported from its old place
-            file, module = renamed[file], _module_at(renamed[file], file, module)
-        if old and text and (why := _parse_baseline(text)[1]):       # in the words a pytest session gives
-            return dict(status='unavailable', reason=f'{file} {why}')
-        return sealed(text, point['qual'], sample['args'], sample['kwargs'], runtime.imports(file, module, old)) \
-            if text is not None else dict(status='unavailable', reason='no baseline source')
-    def json_input(row):
-        """A sealed comparison's input holds JSON values only: no Decimal, date or non-finite number."""
-        return all(value is None or type(value) in (bool, int, str) or type(value) is float and math.isfinite(value)
-                   for value in row.values())
     for name in sorted({anchor.name for anchor in index.entries if anchor.kind == 'sensor'} - compared):
         # A reference (`same NAME ref`) is the function its same-name copies are compared with.
         copies = sorted((anchor for anchor in index.named(name, 'sensor') if anchor.source_role == 'production'),
@@ -2095,12 +2074,8 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old):
         new = bool(files & touched) or baseline is None
         differ = result['witnesses']
         if differ:
-            points = [dict(anchor=anchor, target=anchor.target, file=anchor.file, module=anchor.module, qual=anchor.qual,
-                           name=anchor.name, kind='sensor', node=None) for anchor in copies]
-            lines_of = {anchor.target: f'{anchor.file}:{anchor.target_line}' for anchor in copies}
-            found = compare_copies(name, points, [row for row in differ if json_input(row)], source, run, lines_of.get,
-                                   no_inputs='the inputs where its copies differ are not JSON', said=name in named,
-                                   took=name in old)
+            found = sealed_copy_group(copies, differ, runtime, renamed, said=name in named, took=name in old,
+                                      memos=memos, updates=updates)
             if found.issue is not None:
                 issues.append(found.issue)
                 if found.issue.files & touched:
@@ -2206,8 +2181,10 @@ def check(cfg, *, everything=False, deep=False, base=None):
     compared |= {name for part in reports for name in part.get('checked_copies', ())}
     compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
     compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
+    copy_updates = {}
     issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
-                                                      found.old_parameters)
+                                                      found.old_parameters, memos=cache.sealed_copy_results(cfg),
+                                                      updates=copy_updates)
     own.issues += issues
     own.lines += lines
     own.ran |= ran
@@ -2233,7 +2210,8 @@ def check(cfg, *, everything=False, deep=False, base=None):
             function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds,
-                                          function_tests={target: sorted(tests) for target, tests in function_tests.items()}))
+                                          function_tests={target: sorted(tests) for target, tests in function_tests.items()}),
+                    sealed_copies=copy_updates)
     status = int(any(line.kind == 'red' for line in lines))
     _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files), status)
     return status
@@ -2305,7 +2283,7 @@ def static_check(cfg, *, everything=False, base=None):
         index = anchors.collect(graph)
         found = owners.static_findings(cfg, graph, index, base, everything=everything)
         baseline = owners.baseline(cfg, base)
-        result = fallbacks.evaluate(cfg, graph, baseline=baseline) if fallbacks.path(cfg).is_file() \
+        result = fallbacks.evaluate(cfg, graph, baseline=baseline, memo=not everything) if fallbacks.path(cfg).is_file() \
             else fallbacks.absent(cfg, baseline)
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)

@@ -324,19 +324,23 @@ def _observe_current(root, anchor, values):
     return _result(anchor, _sensor(root, anchor, values))
 
 
-def execute(root, anchor, values):
+def execute(root, anchor, values, *, preparation=None):
     if anchor.calibrated_by:
+        if preparation is not None:
+            preparation.refusals.clear()
         with _execution_session(root):
             prepared = _prepare(root, anchor)
             return _result(anchor, _sensor(root, anchor, values) if prepared['status'] == 'ok' else prepared)
     from .anchors import _execution_session as anchor_session, _observe_current as observe
     with anchor_session(root):
-        return observe(root, anchor, values)
+        return observe(root, anchor, values, preparation=preparation)
 
 
 def execute_many(root, requests):
+    from .anchors import NativePreparation
     with _execution_session(root):
-        return [execute(root, anchor, values) for anchor, values in requests]
+        preparation = NativePreparation()
+        return [execute(root, anchor, values, preparation=preparation) for anchor, values in requests]
 
 
 def _rule_id(binding):

@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from functools import cache
+import json
+import math
 from pathlib import Path
 import re
 import sys
 import time
+from types import SimpleNamespace
 
-from flowguard.map.common import read_source
+from flowguard.map.common import MapError, read_source, sha256_bytes, timed_step
 from . import cells as C
 
 
@@ -240,6 +244,7 @@ def _compare_pairs(root, pairs, *, answers=False, witnesses=False):
     from .calibration import execute_many
     prepared_at = time.perf_counter()
     selected, reasons, conflict = [], [], False
+    prepared = {}
     for left, right in pairs:
         if not _compatible(left, right):
             conflict |= left.name == right.name
@@ -249,7 +254,10 @@ def _compare_pairs(root, pairs, *, answers=False, witnesses=False):
             reasons.append(f'{right.name}: comparison needs both anchors in the same actual call context; '
                            'independent fresh fixtures are not a shared context')
             continue
-        old, new = decision_reading(root, left), decision_reading(root, right)
+        for anchor in (left, right):
+            if anchor not in prepared:
+                prepared[anchor] = decision_reading(root, anchor)
+        old, new = prepared[left], prepared[right]
         if old.kinds != new.kinds:
             reasons.append(f'{right.name}: input kinds are unavailable under one common declared domain')
             continue
@@ -262,7 +270,8 @@ def _compare_pairs(root, pairs, *, answers=False, witnesses=False):
     requests = [(anchor, region.inputs) for left, right, part in selected
                 for anchor in (left, right) for region in part.regions]
     start = time.perf_counter()
-    observations = execute_many(root, requests) if requests else []
+    with timed_step('same-name native observations'):
+        observations = execute_many(root, requests) if requests else []
     if len(observations) != len(requests):
         raise ValueError('anchor executor returned the wrong number of observations')
     items, offset = [], 0
@@ -306,6 +315,122 @@ def _compare_pairs(root, pairs, *, answers=False, witnesses=False):
                 complete=not reasons and all(item['complete'] for item in items),
                 reasons=list(dict.fromkeys(reasons)), selected=len(selected), comparison=True,
                 phases={'partition_and_selection': partition_seconds, 'execution': time.perf_counter() - start})
+
+
+@cache
+def _sealed_semantics():
+    """The version of the source-only replay and its source/config readers."""
+    where = Path(__file__).parent
+    implementations = ('runtime.py', 'sites.py', 'owners.py', '../map/common.py', '../structure/paths.py')
+    return [sys.version, sys.platform, sys.flags.optimize,
+            *(sha256_bytes((where / rel).read_bytes()) for rel in implementations)]
+
+
+def _valid_copy_proof(runtime, proof):
+    """Recheck the sealed resolver's actual file reads, including absent candidates and denied paths."""
+    from .runtime import SealedProof
+
+    def relative(path):
+        return (isinstance(path, str) and path.endswith('.py') and not Path(path).is_absolute()
+                and not Path(path).drive and '..' not in Path(path).parts)
+
+    try:
+        paths = proof.get('paths', ())
+        files = proof.get('files', ())
+        if not files:
+            return False
+        for path, owned in paths:
+            if not relative(path) or runtime._project_file(str(runtime.root / path)) is not owned:
+                return False
+        for old, path, digest in files:
+            if type(old) is not bool or not relative(path) or SealedProof.digest(runtime._text(path, old)) != digest:
+                return False
+    except (MapError, OSError, UnicodeError, SyntaxError, TypeError, ValueError):
+        # A stale proof can lead to files the present replay would never reach. Let the real replay diagnose its own reads.
+        return False
+    return True
+
+
+@timed_step('same-name sealed replay')
+def sealed_copy_group(copies, witnesses, history, renamed, *, said, took, memos=None, updates=None):
+    """Check this invocation's native witnesses with the existing sealed comparer and fresh report membership."""
+    from .plugin import _parse_baseline, compare_copies
+    from .runtime import Runtime, SealedProof, _module_at
+
+    def json_input(row):
+        return all(value is None or type(value) in (bool, int, str) or type(value) is float and math.isfinite(value)
+                   for value in row.values())
+
+    recorded = [row for row in witnesses if json_input(row)]
+    name = copies[0].name
+    stored = (memos or {}).get(name) if updates is not None and recorded else None
+    proof = SealedProof() if updates is not None and recorded else None
+    previous = SimpleNamespace(get=history._source)
+    runtime = Runtime(history.root, history.baseline, previous=previous, proof=proof)
+    points = [dict(anchor=anchor, target=anchor.target, file=anchor.file, module=anchor.module, qual=anchor.qual,
+                   name=name, kind='sensor', node=None) for anchor in copies]
+    places = {anchor.target: f'{anchor.file}:{anchor.target_line}' for anchor in copies}
+    # Actual closure fingerprints are a separate part of the proof. The digest of each current marker also
+    # binds parameters, units, projection, reference, class/context and its source line for every group member.
+    identity = None
+    if proof is not None:
+        identities = [(anchor.file, anchor.module, anchor.qual, anchor.source_digest, anchor.target_line, anchor.owner,
+                       renamed.get(anchor.file)) for anchor in copies]
+        identity = sha256_bytes(json.dumps([str(history.root), history.baseline, _sealed_semantics(), identities,
+                                             said, took, recorded], separators=(',', ':')).encode())
+    saved = {}
+    if isinstance(stored, dict) and stored.get('identity') == identity and isinstance(stored.get('answers'), dict):
+        observed = Runtime(history.root, history.baseline, previous=previous)
+        if isinstance(stored.get('proof'), dict) and _valid_copy_proof(observed, stored['proof']):
+            saved = stored['answers']
+
+    def location(point, old):
+        file, module = point['file'], point['module']
+        if old and file in renamed:
+            file, module = renamed[file], _module_at(renamed[file], file, module)
+        return file, module
+
+    def source(point, old=False):
+        file, _ = location(point, old)
+        text = runtime._text(file, old)
+        if text is None and not old:
+            return read_source(history.root / file)         # the current member's own read failure
+        return text
+
+    answers = {}
+    def run(point, sample, old=False):
+        key = json.dumps([point['target'], old, sample], separators=(',', ':'))
+        if key in answers:
+            return answers[key]
+        previous_answer = saved.get(key)
+        if type(previous_answer) is dict and previous_answer.get('status') == 'ok' and 'value' in previous_answer:
+            return previous_answer
+        text = source(point, old)
+        file, module = location(point, old)
+        if old and text and (why := _parse_baseline(text)[1]):
+            answer = dict(status='unavailable', reason=f'{file} {why}')
+        elif text is None:
+            answer = dict(status='unavailable', reason='no baseline source')
+        else:
+            if proof is not None:
+                proof.functions.clear()
+            answer = runtime.evaluate_sealed(file, module, text, point['qual'], sample['args'], sample['kwargs'],
+                                             historical=old)
+        if proof is not None:
+            if answer['status'] != 'ok' or saved:
+                proof.complete = False
+            if proof.complete:
+                answers[key] = answer
+        return answer
+
+    result = compare_copies(name, points, recorded, source, run, places.get,
+                            no_inputs='the inputs where its copies differ are not JSON', said=said, took=took)
+    if answers and proof.complete:
+        observed = Runtime(history.root, history.baseline, previous=previous)
+        evidence = proof.inputs()
+        if _valid_copy_proof(observed, evidence):
+            updates[name] = dict(identity=identity, proof=evidence, answers=answers)
+    return result
 
 
 def display(text, *, file=None):

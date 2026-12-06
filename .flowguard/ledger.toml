@@ -620,10 +620,30 @@ count = 1
 reason = "When the map a load needs to read its rules' flowguard comments cannot be built (a reader whose optional extra is not installed, Git, the cache, a pyproject.toml its import roots read), it keeps the error's text in Model.map_error and an empty index; each rule's binding of a comment is then not run with that reason, never an anchor gone, a pytest session gives the text as the one red map checks line with exit 1 while the project's tests run (R85), and check and show build the map themselves and stop with it, exit 2."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
+["flowguard/intent/cache.py:map_memo:(ValueError, TypeError, zlib.error)"]
+count = 1
+reason = "Malformed optional reuse data is reported with the original error. The caller runs the ordinary map comparison and does not infer a verdict from the unusable cache."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "Failure to read or save optional reuse data is reported separately from the verified findings." }
+
+["flowguard/intent/cache.py:_save_map_memo:sqlite3.OperationalError"]
+count = 1
+reason = "An optional result cache write failure is reported with the original SQLite error; the findings computed on the active inputs and their verification disposition are unchanged."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "Failure to read or save optional reuse data is reported separately from the verified findings." }
+
 ["flowguard/intent/owners.py:Change.newly_excluded:UnreadableConfig"]
 count = 1
 reason = "A baseline pyproject.toml whose bytes do not decode or parse, or whose tool table, [tool.flowguard] or exclude, the one key this reads there, has another TOML type than FlowGuard reads, leaves unknown which files this change takes out of the map: it becomes one not compared line with the file's text, the decoder's or parser's own words or the key and the type found, the baseline's own problem that the change may repair (R99), and every other map check still runs, as for a baseline .py file that does not parse."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
+["flowguard/intent/owners.py:_static_map_proof:(OSError, MapError)"]
+count = 1
+reason = "An unavailable proof of reuse cannot grant a cached verdict. The normal static computation reads the inputs it actually needs and reports its own underlying source or Git errors."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "If the cache evidence cannot be established, the ordinary check reads and reports the inputs it actually needs." }
+
+["flowguard/intent/owners.py:_historical_proof:MapError"]
+count = 1
+reason = "The original Git history could not be verified for this cached result. The ordinary static computation still makes its normal Git reads and returns their original result or error."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "If the cache evidence cannot be established, the ordinary check reads and reports the inputs it actually needs." }
 
 ["flowguard/intent/owners.py:_classes:(ValueError, SyntaxError, OSError)"]
 count = 1
@@ -1191,3 +1211,18 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "An optional reader can be missing after initialization has wired the tests. This advisory preview reports the missing reader and leaves actual checks to judge the source."
 rule = { file = "docs/intent-guide.md", text = "If an optional reader is missing, setup prints why the baseline preview is unavailable." }
+
+["flowguard/intent/anchors.py:_ImportProof.matches:(OSError, ImportError, RuntimeError)"]
+count = 1
+reason = "Discards an import-initialization refusal whose recorded sources or import search are no longer readable. The ordinary source and import check runs again and owns the current diagnostic."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/intent/cache.py:_sealed_copy_results:json.JSONDecodeError"]
+count = 1
+reason = "Discards undecodable optional sealed answers. The comparison still runs from the project sources and retains the current verdict and receipt."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/intent/differences.py:_valid_copy_proof:(MapError, OSError, UnicodeError, SyntaxError, TypeError, ValueError)"]
+count = 1
+reason = "Discards an unreadable or invalid sealed memo proof, including an old dependency the new comparison does not reach. The current comparison reports errors from the files it actually reads."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }

@@ -68,6 +68,43 @@ def _findings(root, base, everything):
         return owners.static_findings(cfg, graph, anchors.collect(graph), base, everything=everything)
 
 
+def test_label_group_reuse_follows_full_components_and_distant_dropdowns(tmp_path, monkeypatch):
+    from flowguard.structure import api
+    files = {
+        'outer/a/labels.ts': "export const FIRST = { a: 'Alpha', b: 'Beta', c: 'Charlie' };\n",
+        'middle/b/labels.ts': "export const BRIDGE = { a: 'Alpha', b: 'Brave', c: 'Charlie', d: 'Delta', e: 'Echo', f: 'Foxtrot' };\n",
+        'distant/c/labels.ts': "export const REMOTE = { d: 'Delta', e: 'Echo', f: 'Final' };\n",
+        'forms/dropdown.ts': "export const CODES = { a: 'a1', b: 'b1', c: 'c1', d: 'd1', e: 'e1' };\n",
+        'other/u/labels.ts': "export const ONE = { x: 'X ray', y: 'Yard', z: 'Zebra' };\n",
+        'other/v/labels.ts': "export const TWO = { x: 'X ray', y: 'Year', z: 'Zebra' };\n",
+    }
+    _write(tmp_path, files)
+    with closing(build(tmp_path, workers=1)) as graph:
+        reference = graph.label_tables()
+        assert graph.label_tables(reuse=True) == reference
+    assert len(reference) == 2
+    assert {table['name'] for table in reference[0]['tables']} == {'BRIDGE', 'FIRST', 'REMOTE', 'CODES'}
+    spellings, evaluated = api._label_spellings, []
+
+    def capture(tables):
+        evaluated.append([table['name'] for table in tables])
+        return spellings(tables)
+
+    monkeypatch.setattr(api, '_label_spellings', capture)
+    _write(tmp_path, {'outer/a/labels.ts': files['outer/a/labels.ts'].replace('Beta', 'Bright')})
+    with closing(build(tmp_path, workers=1)) as graph:
+        edited = graph.label_tables(reuse=True)
+        assert evaluated == [['BRIDGE', 'REMOTE', 'FIRST']]
+        assert edited == graph.label_tables()
+    assert 'Bright' in edited[0]['differ']['b']
+    bridge = files['middle/b/labels.ts'].replace('Alpha', 'Alternative').replace('Charlie', 'Replacement')
+    _write(tmp_path, {'middle/b/labels.ts': bridge})
+    with closing(build(tmp_path, workers=1)) as graph:
+        split = graph.label_tables(reuse=True)
+        assert split == graph.label_tables()
+    assert {table['name'] for table in split[0]['tables']} == {'BRIDGE', 'REMOTE', 'CODES'}
+
+
 def test_label_tables_that_disagree_are_findings_new_when_this_change_edits_one(tmp_path):
     _write(tmp_path, {'.gitignore': '.flowguard/cache/\n', **FILES})
     _git(tmp_path, 'init', '-q', '-b', 'main')

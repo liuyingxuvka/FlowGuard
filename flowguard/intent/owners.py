@@ -13,7 +13,7 @@ import ast
 from collections import Counter
 from contextlib import contextmanager
 import ctypes
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from functools import cached_property
 import os
 import re
@@ -2394,8 +2394,100 @@ class _Paths:
         return min(reached, default=None)
 
 
+def _static_map_proof(change, index):
+    """Revalidate the live inventory, source bytes and Git view before using a map result."""
+    from . import cache, deps
+    from ..map.common import MapError, sha256_bytes
+    from ..structure import store
+    graph, root = change.graph, change.cfg.root
+    generation = cache.map_generation(graph)
+    if generation is None or change.baseline == ':':
+        return None
+    version = graph.con.execute('PRAGMA data_version').fetchone()[0]
+    try:
+        disk = store._files(root)
+        if dict(graph.con.execute('SELECT path,sha FROM file')) != disk['shas'] or generation[2] != disk['tool']:
+            return None
+        configuration = root / 'pyproject.toml'
+        config_bytes = configuration.read_bytes() if configuration.is_file() else None
+        tree = graph._baseline_tree(change.baseline) if change.baseline else {}
+        current = sorted(graph._git_changed(change.baseline)) if change.baseline else []
+        renamed = git_renames(root, change.baseline) if change.baseline else {}
+        if set(current) != change.files or {old: new for new, old in renamed.items()} != change.renamed():
+            return None
+    except (OSError, MapError):
+        # A proof read is optional. The ordinary check reads and reports the inputs it actually needs.
+        return None
+    identity = (generation, deps.Now(change.cfg, graph)('engine:'), change.baseline, sorted(tree.items()), current,
+                sorted(change.baseline_paths()), sorted(change.renamed().items()),
+                sorted((file, sha256_bytes(raw)) for file, raw in disk['blobs'].items()), disk['files'],
+                sha256_bytes(config_bytes) if config_bytes is not None else None, graph.capabilities(),
+                tuple(map(repr, index.entries)), tuple(map(repr, index.issues)))
+    if version != graph.con.execute('PRAGMA data_version').fetchone()[0]:
+        return None
+    return dict(generation=generation, version=version, key=deps.digest(identity))
+
+
+def _collected_history(change):
+    """The baseline bytes actually read by the static stages, by Git file."""
+    from ..map.common import sha256_bytes
+    if not change.baseline:
+        return {}
+    seen = change.graph._derived.get('baseline_bytes', {})
+    tree = change.graph._baseline_tree(change.baseline)
+    paths = {path for path, blob in tree.items() if blob in seen or path in change.baseline_paths()}
+    evidence = _historical_proof(change, paths)
+    if evidence is not None and all(evidence[path] == sha256_bytes(seen[tree[path]])
+                                    for path in paths if tree[path] in seen):
+        return evidence
+    return None
+
+
+def _historical_proof(change, paths):
+    from hashlib import sha1, sha256
+    from ..map.common import MapError, git_blobs, sha256_bytes
+    if not paths:
+        return {}
+    try:
+        blobs = git_blobs(change.cfg.root, change.baseline, paths)
+    except MapError:
+        return None
+    tree = change.graph._baseline_tree(change.baseline)
+    evidence = {}
+    for path in sorted(paths):
+        raw, oid = blobs.get(path), tree.get(path)
+        if raw is None or oid is None:
+            return None
+        algorithm = sha1 if len(oid) == 40 else sha256
+        if algorithm(f'blob {len(raw)}\0'.encode() + raw, usedforsecurity=False).hexdigest() != oid:
+            return None             # Git replacements can otherwise serve new bytes under the same name.
+        evidence[path] = sha256_bytes(raw)
+    return evidence
+
+
+def _saved_map_stage(found):
+    """Keep the internal finding shape and order inside the existing compressed map cache."""
+    issues = [dict(asdict(issue), nodes=sorted(issue.nodes), files=sorted(issue.files), fresh=sorted(issue.fresh))
+              for issue in found.issues]
+    return dict(issues=issues, lines=[asdict(line) for line in found.lines], stats=found.stats, ran=sorted(found.ran))
+
+
+def _loaded_map_stage(saved):
+    from .health import Issue
+    from .signals import Line
+
+    def tuples(value):
+        return tuple(tuples(item) for item in value) if isinstance(value, list) else value
+
+    issues = [Issue(**dict(issue, nodes=frozenset(issue['nodes']), files=frozenset(issue['files']),
+                           fresh=frozenset(issue['fresh']), parts=tuples(issue['parts']), detail=tuples(issue['detail']),
+                           held_files=tuples(issue['held_files']))) for issue in saved['issues']]
+    lines = [Line(**dict(line, places=tuples(line['places']), detail=tuples(line['detail']))) for line in saved['lines']]
+    return Findings(issues=issues, lines=lines, stats=saved['stats'].copy(), ran=set(saved['ran']))
+
+
 @timed_step('map checks setup and summary')
-def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False):
+def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False, memo=True):
     """The one assembly of owner and structure findings. Without replay (pytest, `check --static`): owner
     writes and pairs, values outside declared sets, declarations of one name that differ, deletes that leave
     children, missing columns and the open structure problems (`health`). `replay` (`check`) also runs copy
@@ -2408,40 +2500,57 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     from . import cache, health, sources
     change = Change(cfg, graph, baseline(cfg, base))
     context = cache.structure_context(cfg, baseline=change.baseline, build=graph.stats['build'])
+    with timed_step('static proof'):
+        proof = _static_map_proof(change, index) if memo and not everything else None
+        saved = cache.map_memo(graph, 'static_map_findings') if proof is not None else None
+        if saved and (saved['evidence'] != proof['key'] or _historical_proof(change, saved['historical']) != saved['historical']
+                      or graph.con.execute('PRAGMA data_version').fetchone()[0] != proof['version']):
+            saved = None
+    stages = {}
+
+    def stage(name, compute):
+        if saved is not None:
+            return _loaded_map_stage(saved['stages'][name])
+        result = compute()
+        if proof is not None:
+            stages[name] = _saved_map_stage(result)
+        return result
+
     with timed_step('map copies'):
-        copies = health.copies(change, index)
+        copies = stage('copies', lambda: health.copies(change, index, reuse=memo and not everything))
     with timed_step('map owner writes'):
-        found = owner_writes(change, index)
+        found = stage('owner writes', lambda: owner_writes(change, index))
     with timed_step('map owner pairs'):
-        found.extend(owner_pairs(change, index))
+        found.extend(stage('owner pairs', lambda: owner_pairs(change, index)))
     with timed_step('map rule sources'):
         found.extend(sources.findings(cfg, graph, change))
-        found.extend(loosened(change, index))
+        found.extend(stage('loosened', lambda: loosened(change, index)))
     with timed_step('map values and declarations'):
-        found.extend(literal_findings(change, index))
+        found.extend(stage('literals', lambda: literal_findings(change, index)))
     if everything:
         with timed_step('map copies'):
             found.lines.extend(site_copy_lines(graph))
     with timed_step('map field, call and document impacts'):
-        found.extend(field_impact(change, index))
-        found.extend(_removed_calls(change))
+        found.extend(stage('field impact', lambda: field_impact(change, index)))
+        found.extend(stage('removed calls', lambda: _removed_calls(change)))
         from . import docs               # a document's text that describes code this change edits
         found.extend(docs.findings(change, touched_functions(change), everything=everything))
     with timed_step('map values and declarations'):
-        found.extend(health.values(change))
-        declarations = declarations_differ(change)
+        found.extend(stage('values', lambda: health.values(change)))
+        declarations = stage('declarations', lambda: declarations_differ(change))
     inventory_only = ()
     if change.baseline or everything:
         found.extend(declarations)
     else:
         inventory_only = declarations.issues
     with timed_step('map deletes and columns'):
-        found.extend(health.deletes(change)).extend(health.columns(change))
-        found.extend(health.delete_rules(change))
+        found.extend(stage('deletes', lambda: health.deletes(change))).extend(stage('columns', lambda: health.columns(change)))
+        found.extend(stage('delete rules', lambda: health.delete_rules(change)))
     with timed_step('map writers and creation'):
-        found.extend(copies).extend(health.writers(change, index)).extend(health.uncreated(change))
+        found.extend(copies).extend(stage('writers', lambda: health.writers(change, index, reuse=memo and not everything)))
+        found.extend(stage('uncreated', lambda: health.uncreated(change)))
     with timed_step('map labels'):
-        found.extend(health.labels(change))
+        found.extend(stage('labels', lambda: health.labels(change, reuse=memo and not everything)))
     backlog = health.standing_inventory([*found.issues, *inventory_only], found.known)
     if replay:
         found.extend(discover(cfg, graph, index, change, everything=everything))
@@ -2452,6 +2561,11 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     found.ran.add('pair')
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
     found.old_parameters = old_parameters(change, index)
+    if proof is not None and saved is None:
+        with timed_step('static proof'):
+            historical = _collected_history(change)
+            if historical is not None and _static_map_proof(change, index) == proof:
+                cache.save_static_map_findings(graph, proof, stages, historical)
     return found
 
 

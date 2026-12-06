@@ -30,6 +30,23 @@ SIMILAR = 0.85
 PRISMA_CLIENT = re.compile(r'(^|/)(@prisma/client|\.prisma/client|generated/prisma)(/|$)')
 
 
+def _label_spellings(tables):
+    """Disagreements in the complete component, keeping each label's ordered member positions."""
+    differ = {}
+    for key in sorted({key for table in tables for key in table['values']}):
+        spelled = {}
+        for position, table in enumerate(tables):
+            if key in table['values']:
+                spelled.setdefault(table['values'][key], []).append(position)
+        # 'Code (required)' and 'Area / Expert group' are labels with additions.
+        plain = {label for label in spelled if not any(label != other and label.startswith(other)
+                                                        and not label[len(other):].strip()[:1].isalnum()
+                                                        for other in spelled)}
+        if len(plain) > 1:
+            differ[key] = {label: spelled[label] for label in sorted(plain)}
+    return differ
+
+
 def build(root, store_path=None, *, roots=None, force=False, workers=None) -> "MapHandle":
     """Bring the map of `root` up to date and return a handle on it."""
     root = Path(root).resolve()
@@ -1691,7 +1708,7 @@ class MapHandle:
                 and all(isinstance(value, str) and value for value in row['values'].values())
                 and any(key != value for key, value in row['values'].items())]
 
-    def label_tables(self, tables=None):
+    def label_tables(self, tables=None, *, reuse=False):
         """Label tables that disagree: module-level JS/TS tables of production code (`const_tables` and
         `option_lists`, outside tests and `archived` files) with at least 3 keys and only non-empty string
         values, an enum object (every value its key) aside. A label table shows text: at least half of its
@@ -1710,8 +1727,26 @@ class MapHandle:
         def shares(a, b):
             common = a.keys() & b.keys()
             return len(common) >= 3 and 2 * len(common) >= min(len(a), len(b))
+        generation, previous, computed = None, {}, {}
+        if reuse and tables:
+            from ..intent import cache
+            from ..intent.deps import digest
+            generation = cache.map_generation(self)
+            version = self.con.execute('PRAGMA data_version').fetchone()[0]
+            if generation is not None:
+                previous = cache.map_memo(self, 'label_groups') or {}
+                algorithm = sha256_bytes(Path(__file__).read_bytes())
         peers = {i: set() for i in labels}
-        for i, j in itertools.combinations(labels, 2):
+        if reuse:
+            postings = {}
+            for i in labels:
+                for item in tables[i]['values'].items():
+                    postings.setdefault(item, []).append(i)
+            candidates = ((i, j) for i in labels for j in sorted({
+                other for item in tables[i]['values'].items() for other in postings[item] if other > i}))
+        else:
+            candidates = itertools.combinations(labels, 2)
+        for i, j in candidates:
             a, b = tables[i]['values'], tables[j]['values']
             if shares(a, b) and any(a[key] == b[key] for key in a.keys() & b.keys()):
                 peers[i].add(j)
@@ -1720,31 +1755,26 @@ class MapHandle:
         for start in labels:
             if start in seen or not peers[start]:
                 continue
-            family, todo = [], [start]
+            family, todo, reached = [], [start], set()
             while todo:
                 item = todo.pop()
-                if item not in family:
+                if item not in reached:
+                    reached.add(item)
                     family.append(item)
                     todo.extend(peers[item])
             seen.update(family)
             members = sorted(family, key=lambda i: (-len(tables[i]['values']), tables[i]['kind'] != 'const_tables',
                                                     tables[i]['file'], tables[i]['line']))
-            keys = sorted({key for i in members for key in tables[i]['values']})
-            differ = {}
-            for key in keys:
-                spelled = {}
-                for position, i in enumerate(members):
-                    if key in tables[i]['values']:
-                        spelled.setdefault(tables[i]['values'][key], []).append(position)
-                # 'Code (required)' or 'Area / Expert group' is the label 'Code' or 'Area' with an addition.
-                plain = {label for label in spelled if not any(label != other and label.startswith(other)
-                                                                and not label[len(other):].strip()[:1].isalnum()
-                                                                for other in spelled)}
-                if len(plain) > 1:
-                    differ[key] = {label: spelled[label] for label in sorted(plain)}
+            if generation is None:
+                differ = _label_spellings([tables[i] for i in members])
+            else:
+                family_rows = [tables[i] for i in members]
+                key = digest((algorithm, family_rows))
+                differ = previous[key] if key in previous else _label_spellings(family_rows)
+                computed[key] = differ
             shown_at, lacking = list(members), {}
             for i, row in enumerate(tables):
-                if row['kind'] != 'const_tables' or i in labels and i not in family:
+                if row['kind'] != 'const_tables' or i in labels and i not in reached:
                     continue                  # a dropdown offers a choice of keys; another label table has its family
                 for other in members:
                     mine, theirs = row['values'].keys(), tables[other]['values'].keys()
@@ -1755,6 +1785,8 @@ class MapHandle:
             if differ or lacking:
                 out.append(dict(tables=[tables[i] for i in shown_at], differ=differ,
                                 lacking={i: sorted(keys) for i, keys in sorted(lacking.items())}))
+        if generation is not None and computed != previous:
+            cache.save_label_groups(self, generation, version, computed)
         return out
 
     def lookup_keys(self):

@@ -345,7 +345,8 @@ class Session:
                     return self.ledger_result
                 baseline = self.config.getoption('--flowguard-base', default=None) or cache.session_baseline(self.cfg)
                 with self.timed('map checks'):
-                    self.ledger_result = ledger.evaluate(self.cfg, graph, baseline=baseline)
+                    self.ledger_result = ledger.evaluate(self.cfg, graph, baseline=baseline,
+                                                         memo=not self.config.getoption('--flowguard-complete'))
                 self.ledger_judged = True
             except (MapError, OSError, UnicodeError) as error:
                 self.ledger_result = ledger.Result(present=True, red=[ledger.Finding(

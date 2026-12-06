@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 
 from flowguard.map.common import is_test_file, read_source
 
@@ -578,13 +579,21 @@ def _body(root, file, line, end):
     return [(line + offset, ' '.join(row.split())) for offset, row in enumerate(text) if row.strip()]
 
 
-def _first_difference(root, one, other):
+def _first_difference(root, one, other, *, groups=None):
     """`first difference: app/psp.py:5 break | web/psp.py:5 raise ValueError("cycle")`: the first lines of two copies'
     bodies (`_body`, at most DIFF_LINES each) where difflib finds them apart, each side cut to DIFF_TEXT characters, a
     side with no line there `(no line)`. It only locates the difference: what each copy answers is for the tests."""
-    import difflib
     (file_a, line_a, end_a), (file_b, line_b, end_b) = one, other
     a, b = _body(root, file_a, line_a, end_a)[:DIFF_LINES], _body(root, file_b, line_b, end_b)[:DIFF_LINES]
+    if groups is not None:
+        return groups.result(('difference', one, other, a, b), lambda: _difference_lines(one, other, a, b))
+    return _difference_lines(one, other, a, b)
+
+
+def _difference_lines(one, other, a, b):
+    import difflib
+    file_a, _, end_a = one
+    file_b, _, end_b = other
     codes = difflib.SequenceMatcher(None, [row for _, row in a], [row for _, row in b], autojunk=False).get_opcodes()
     found = next(((i, j, tag) for tag, i, _, j, _ in codes if tag != 'equal'), None)
     if found is None:
@@ -609,7 +618,7 @@ def _signature(qual, sig):
     return said if said.partition('(')[0].strip().endswith(qual) else qual + said
 
 
-def _copies_detail(change, items, similar):
+def _copies_detail(change, items, similar, *, groups=None):
     """The detail of a `copies` finding (`show --last`): each copy's place, signature and the functions that call
     it through a call the map resolved (`MapHandle.resolved_calls`), then the first line where each later copy's body
     differs from the first one's (`_first_difference`)."""
@@ -635,11 +644,47 @@ def _copies_detail(change, items, similar):
             detail.append(f'{file}:{line} {_signature(qual, sig)}: {share}{called}')
     for _, members in items:
         (first, *rest) = [(file, nodes[ident][2], nodes[ident][3]) for ident, file, *_ in members]
-        detail.extend(_first_difference(change.graph.root, first, other) for other in rest)
+        detail.extend(_first_difference(change.graph.root, first, other, groups=groups) for other in rest)
     return tuple(detail)
 
 
-def copies(change, index, *, before=False):
+def _copy_members(rows):
+    """Whole qualified-name bucket, including candidates the first member excludes."""
+    first = rows[0]
+    members = []
+    for position, row in enumerate(rows[1:], 1):
+        share = len(row[4] & first[4]) / len(row[4] | first[4])
+        if row[1] != first[1] and row[2] != first[2] and share >= SIMILAR_COPY:
+            members.append([position, share])
+    return members
+
+
+class _HealthGroups:
+    def __init__(self, graph, name):
+        from . import cache
+        from ..map.common import sha256_bytes
+        self.graph = graph
+        self.name = name
+        self.generation = cache.map_generation(graph)
+        self.version = graph.con.execute('PRAGMA data_version').fetchone()[0]
+        self.algorithm = sha256_bytes(Path(__file__).read_bytes())
+        self.previous = (cache.map_memo(graph, name) or {}) if self.generation is not None else {}
+        self.current = {}
+
+    def result(self, identity, compute):
+        from .deps import digest
+        key = digest((self.algorithm, identity))
+        value = self.previous[key] if key in self.previous else compute()
+        self.current[key] = value
+        return value
+
+    def save(self):
+        from . import cache
+        if self.generation is not None and self.current != self.previous:
+            cache.save_health_groups(self.graph, self.generation, self.version, self.name, self.current)
+
+
+def copies(change, index, *, before=False, reuse=False, grouped=None):
     """Module-level functions with one name in different files, almost the same structure (3-gram shape
     similarity SIMILAR_COPY or more) but different bodies: copies that drifted apart. One issue per set of
     files (two files that share several such functions are one issue), its members compared with the one
@@ -661,22 +706,25 @@ def copies(change, index, *, before=False):
         shape = set(shape_list(blob) if isinstance(blob, bytes) else blob or ())
         if len(shape) >= 8:
             groups.setdefault(qual, []).append((ident, file, fp, line, shape))
+    own_groups = reuse and grouped is None and not before
+    if own_groups:
+        grouped = _HealthGroups(change.graph, 'copy_groups')
     by_files, similar = {}, {}          # similar: {member: its shape similarity to the first member}
     for name, rows in sorted(groups.items()):
-        first = rows[0]
-        members = [first]
-        for row in rows[1:]:
-            share = len(row[4] & first[4]) / len(row[4] | first[4])
-            if row[1] != first[1] and row[2] != first[2] and share >= SIMILAR_COPY:
-                members.append(row)
-                similar[row[0]] = share
+        if len(rows) < 2:
+            continue
+        matched = (_copy_members(rows) if grouped is None else grouped.result(
+            ('members', before, name, [(*row[:4], sorted(row[4])) for row in rows]), lambda: _copy_members(rows)))
+        members = [rows[0], *(rows[position] for position, _ in matched)]
+        similar.update((rows[position][0], share) for position, share in matched)
         if len(members) > 1:
             by_files.setdefault(frozenset(row[1] for row in members), []).append((name, members))
     then = None
     if not before and by_files and change.baseline and change.baseline_paths():
         # The problems at the baseline, read once per change (`static_findings` asks for them too); a change that
         # alters no file has the baseline's code, so none of its members is new (`then` stays None).
-        then = {issue.name: issue.nodes for issue in change.held('copies before', lambda: copies(change, index, before=True)).issues}
+        then = {issue.name: issue.nodes for issue in change.held(
+            'copies before', lambda: copies(change, index, before=True, grouped=grouped)).issues}
     for files, items in sorted(by_files.items(), key=lambda item: sorted(item[0])):
         names = [name for name, _ in items]
         text = (f'Same-named functions have different bodies (structural similarity at least {SIMILAR_COPY:g}): '
@@ -700,7 +748,10 @@ def copies(change, index, *, before=False):
         found.issues.append(Issue(name, 5, f'copy {names[0]}' + (f' ({len(names)} total)' if len(names) > 1 else ''),
                                   text, step, nodes, files, family='copies',
                                   subject='copies ' + '+'.join(names[:3]) + (f' (+{len(names) - 3} more)' if len(names) > 3 else ''), parts=parts,
-                                  fresh=fresh, joint=joint, detail=() if before else _copies_detail(change, items, similar)))
+                                  fresh=fresh, joint=joint, detail=() if before else _copies_detail(
+                                      change, items, similar, groups=grouped)))
+    if own_groups:
+        grouped.save()
     return found
 
 
@@ -763,13 +814,13 @@ def _test_files(graph):
     return {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
 
 
-def writers(change, index, rows=None, *, listed=False):
+def writers(change, index, rows=None, *, listed=False, reuse=False):
     """A model field written from WRITER_FILES or more production files with no data owner: an issue for
     the owner to decide (`check --all`, `show`); bookkeeping columns are left out. `rows` limits the
     writes read (show of one field). A member (a function writing it) is new when the baseline code had no such
     issue or that function did not write it then. `listed`: the view lists each write below the issue (`show
     Model.field`), so its text counts the places instead of naming them again."""
-    from .owners import place, position_spelling, row_function
+    from .owners import position_spelling, row_function
     found = _findings()
     found.ran.add('writers')
     owned = {anchor.name.casefold() for anchor in index.entries if anchor.kind == 'owner'}
@@ -786,37 +837,56 @@ def writers(change, index, rows=None, *, listed=False):
     by_field = unowned(change.writes() if rows is None else rows)
     before = unowned(change.baseline_writes() if change.baseline_paths() else change.writes()) \
         if by_field and rows is None and change.baseline else None
-    then = {name: {row_function(row) for row in rows} for name, rows in before.items()} if before is not None else None
-    for name, rows in sorted(by_field.items(), key=lambda item: (-len({row['file'] for row in item[1]}), item[0])):
-        files = {row['file'] for row in rows}
-        # Each writer as a writers comment resolves it (`owners.position_spelling`): `path:object.method` for a method
-        # of an object literal or class, so the comment the step gives is one the check reads (pt-smoke-0).
-        functions = list(dict.fromkeys(position_spelling(change.graph, row_function(row)) for row in rows))
-        places = dict.fromkeys(f'{row["file"]}:{row["line"]}' for row in rows)
-        text = (f'{name} is written by {len(files)} files in {len(places)} places without a registered writer '
-                'agreement (the writes lines below list them)') if listed else \
-            f'{name} is written by {len(files)} files without a registered writer agreement: ' + '  '.join(places)
-        comment = '//' if any(row.get('language', 'python') != 'python' for row in rows) else '#'
-        step = (f'if one place should own {name}, write {comment} flowguard: writers {name} {",".join(functions)} with only the '
-                f'writers that should stay; which those are may be the owner\'s decision, so leave it unless your task is about it')
-        members = {}
-        for row in rows:
-            members.setdefault(row_function(row), row)
-        what = f'writes {name}, which {len(files)} files write without a writers agreement'
-        # What held at task start (code-2): the files that wrote it at the baseline, not with the writers this change
-        # adds. A field the baseline had no such problem of has only members this change added, which state no fact.
-        started = before[name] if before is not None and name in before else rows
-        held_files = tuple(dict.fromkeys(row['file'] for row in started))
-        found.issues.append(Issue(f'writers:{name}', 6, f'write {name}', text, step,
-                                  frozenset(row_function(row) for row in rows), frozenset(files),
-                                  family='writers',
-                                  subject=f'no writers agreement for {name}',
-                                  held=f'{name} has no writers agreement and {len(held_files)} files write it',
-                                  held_files=held_files,
-                                  parts=tuple((function, place(row), what, WRITER_STEP)
-                                              for function, row in sorted(members.items())),
-                                  fresh=frozenset(set(members) - then.get(name, set())) if then is not None else frozenset()))
+    groups = _HealthGroups(change.graph, 'writer_groups') if reuse and rows is None else None
+    for name, members in sorted(by_field.items(), key=lambda item: (-len({row['file'] for row in item[1]}), item[0])):
+        functions = list(dict.fromkeys(position_spelling(change.graph, row_function(row)) for row in members))
+        earlier = before.get(name, []) if before is not None else None
+        if groups is None:
+            found.issues.append(_writer_group(name, members, functions, earlier, listed))
+        else:
+            from .owners import _loaded_map_stage, _saved_map_stage
+            cached = groups.result((name, members, functions, earlier, listed), lambda: _saved_map_stage(
+                _writer_stage(name, members, functions, earlier, listed)))
+            found.issues.extend(_loaded_map_stage(cached).issues)
+    if groups is not None:
+        groups.save()
     return found
+
+
+def _writer_stage(name, members, functions, earlier, listed):
+    found = _findings()
+    found.issues.append(_writer_group(name, members, functions, earlier, listed))
+    return found
+
+
+def _writer_group(name, rows, functions, earlier, listed):
+    """The complete field cohort after reading current and baseline writer identities."""
+    from .owners import place, row_function
+    files = {row['file'] for row in rows}
+    places = dict.fromkeys(f'{row["file"]}:{row["line"]}' for row in rows)
+    text = (f'{name} is written by {len(files)} files in {len(places)} places without a registered writer '
+            'agreement (the writes lines below list them)') if listed else \
+        f'{name} is written by {len(files)} files without a registered writer agreement: ' + '  '.join(places)
+    comment = '//' if any(row.get('language', 'python') != 'python' for row in rows) else '#'
+    step = (f'if one place should own {name}, write {comment} flowguard: writers {name} {",".join(functions)} with only the '
+            f'writers that should stay; which those are may be the owner\'s decision, so leave it unless your task is about it')
+    members = {}
+    for row in rows:
+        members.setdefault(row_function(row), row)
+    what = f'writes {name}, which {len(files)} files write without a writers agreement'
+    # What held at task start (code-2): the files that wrote it at the baseline, not with the writers this change
+    # adds. A field the baseline had no such problem of has only members this change added, which state no fact.
+    started = rows if not earlier else earlier
+    held_files = tuple(dict.fromkeys(row['file'] for row in started))
+    return Issue(f'writers:{name}', 6, f'write {name}', text, step,
+                              frozenset(row_function(row) for row in rows), frozenset(files),
+                              family='writers',
+                              subject=f'no writers agreement for {name}',
+                              held=f'{name} has no writers agreement and {len(held_files)} files write it',
+                              held_files=held_files,
+                              parts=tuple((function, place(row), what, WRITER_STEP)
+                                          for function, row in sorted(members.items())),
+                              fresh=frozenset(set(members) - {row_function(row) for row in earlier}) if earlier is not None else frozenset())
 
 
 # ---- fields written together with one field: together candidates for show -----------------------
@@ -971,7 +1041,7 @@ def uncreated(change):
 
 # ---- label tables that disagree --------------------------------------------------------------------
 
-def labels(change, named=None):
+def labels(change, named=None, *, reuse=False):
     """Label tables that disagree (`MapHandle.label_tables()`): copies of one table of labels that spell a
     key's label differently, and lookup tables that lack a key their copies have. One issue per family, new when this
     change adds one of its tables or changes its keys or labels (`_table_changed`); its files are those of the tables
@@ -980,7 +1050,7 @@ def labels(change, named=None):
     (`show NAME`)."""
     found = _findings()
     found.ran.add('labels')
-    for family in change.graph.label_tables():
+    for family in change.graph.label_tables(reuse=reuse):
         tables = family['tables']
         if named is not None and all(table['name'] != named for table in tables):
             continue

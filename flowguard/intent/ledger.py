@@ -39,7 +39,7 @@ read.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from functools import cache
 import json
 import math
@@ -235,6 +235,37 @@ def _handler_facts(cfg, graph):
     unread = {file: issue['reason'] for issue in graph.query_coverage()['issues']
               for file in issue['files'] if covered(file)}
     return _fallback_rows(rows), unread, raisers
+
+
+def _handler_projection(cfg, graph, *, memo):
+    """Reuse only an exact map projection, then compare it with live ledger authority."""
+    from . import cache as memo_cache
+    from ..map.common import sha256_bytes
+    from .deps import digest
+    generation = memo_cache.map_generation(graph) if memo else None
+    if generation is None:
+        return _handler_facts(cfg, graph)
+    version = graph.con.execute('PRAGMA data_version').fetchone()[0]
+    covered = _scope(cfg)
+    rows = graph.con.execute("SELECT kind, path, data FROM part WHERE kind IN ('handlers','syntax_calls','language') "
+                             "ORDER BY kind,path")
+    facts = [(kind, path, sha256_bytes(raw)) for kind, path, raw in rows if covered(path)
+             and (kind != 'syntax_calls' or language_for(path) == 'python')]
+    attrs = [row for row in graph.con.execute('SELECT path,parse_error FROM file ORDER BY path') if covered(row[0])]
+    evidence = digest((generation, sha256_bytes(Path(__file__).read_bytes()), cfg.ledger_paths, cfg.ledger_exclude,
+                       graph.capabilities().get('unsupported_files'), facts, attrs))
+    saved = memo_cache.map_memo(graph, 'ledger_handler_facts')
+    if saved and saved['evidence'] == evidence and graph.con.execute('PRAGMA data_version').fetchone()[0] == version:
+        graph.reset_query_coverage()
+        graph._mark_query('handlers')
+        graph._mark_query('calls')
+        found, unread, raisers = saved['data']
+        return ({key: [Fallback(**dict(row, callback=tuple(row['callback']))) for row in items] for key, items in found.items()},
+                unread, {key: (tuple(names), tuple(callback)) for key, (names, callback) in raisers.items()})
+    found, unread, raisers = _handler_facts(cfg, graph)
+    memo_cache.save_ledger_handler_facts(graph, generation, version, evidence,
+                                        [{key: [asdict(item) for item in items] for key, items in found.items()}, unread, raisers])
+    return found, unread, raisers
 
 
 def fallbacks(cfg, graph):
@@ -705,13 +736,20 @@ def _migration_entries(findings, entries, found, older, overfull):
     return covered
 
 
+def _read_evaluation(data):
+    for level in ('red', 'before', 'impacts'):
+        data[level] = [Finding(**dict(finding, fix=tuple(finding['fix']))) for finding in data[level]]
+    return Result(**data)
+
+
 @timed_step('ledger')
-def evaluate(cfg, graph, *, baseline=None) -> Result:
+def evaluate(cfg, graph, *, baseline=None, memo=True) -> Result:
     """Compare the ledger with the code. `baseline` is the task's baseline commit (None outside Git)."""
     ledger = path(cfg)
     if not ledger.is_file():
         return absent(cfg, baseline)
-    entries, red, malformed, sections = parse(ledger.read_text(encoding='utf-8-sig'))
+    text = ledger.read_text(encoding='utf-8-sig')
+    entries, red, malformed, sections = parse(text)
     result = Result(present=True, entries=len(entries), legacy=sum(entry.legacy for entry in entries.values()),
                     reviewed=sum(bool(entry.reviewed) for entry in entries.values()), red=red, sections=sections)
     if malformed is None:
@@ -719,7 +757,9 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
     from collections import Counter
     from .owners import Change, _counted
     from flowguard.map.common import is_test_file
-    found, unread, raisers = _handler_facts(cfg, graph)
+    from . import cache as memo_cache
+    from .deps import digest
+    found, unread, raisers = _handler_projection(cfg, graph, memo=memo)
     result.fallbacks = sum(len(items) for items in found.values())
     covered, texts = _scope(cfg), {}
     legacy = [entry for entry in entries.values() if entry.legacy]
@@ -735,6 +775,22 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
     if missing_baseline:
         result.notes.append(missing_baseline)
     change = Change(cfg, graph, baseline) if baseline and not missing_baseline else None
+    generation = memo_cache.map_generation(graph) if memo else None
+    version = graph.con.execute('PRAGMA data_version').fetchone()[0] if generation is not None else None
+    evidence, verified_rules = None, {}
+    if (generation is not None and not unread and not missing_baseline and reference is not None
+            and not (change and change.baseline_paths()) and not OWNER_ALLOWED.keys() & entries.keys()
+            and not any(items[0].refused and key in entries and not entries[key].legacy for key, items in found.items())):
+        # In this lane, no old handler, rename or broad owner grant can keep changing the ledger decision.
+        # Legacy provenance and every written rule this decision cites are still verified in this run.
+        evidence = digest((generation, Path(__file__).read_bytes(), baseline, before_bytes, text,
+                           cfg.ledger_paths, cfg.ledger_exclude, cfg.archives, reference, provenance, result.notes,
+                           found, raisers))
+        saved = memo_cache.map_memo(graph, 'ledger_evaluation')
+        if saved and saved['evidence'] == evidence and all(
+                _sentence_problem(cfg, tuple(rule), texts) == expected for rule, expected in saved['rules']) \
+                and graph.con.execute('PRAGMA data_version').fetchone()[0] == version:
+            return _read_evaluation(saved['result'])
     files = {key.partition(':')[0] for key in entries.keys() | found.keys()}
     old = _old_fallbacks(change, files) if change is not None and entries else {}
     old_entries, old_problems, _, _ = (parse(before_bytes.decode('utf-8-sig')) if legacy and before_bytes is not None
@@ -822,6 +878,7 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
             continue
         if entry and not entry.legacy:
             problem = _sentence_problem(cfg, entry.rule, texts)
+            verified_rules[entry.rule] = problem
             if problem:
                 result.red.append(Finding(f"""Fallback ledger entry {_quote(key)}: {problem}""",
                                           ('quote an exact written rule that occurs in that file',)))
@@ -852,6 +909,8 @@ def evaluate(cfg, graph, *, baseline=None) -> Result:
     for file, reason in sorted(unread.items()):
         if file not in absent_from_partial or file in observed_files:
             result.unverified_source(file, file, reason)
+    if evidence is not None and ledger.is_file() and ledger.read_text(encoding='utf-8-sig') == text:
+        memo_cache.save_ledger_evaluation(graph, generation, version, evidence, asdict(result), list(verified_rules.items()))
     return result
 
 
