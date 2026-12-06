@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from types import ModuleType
 
 from ..structure.paths import project_code
 
@@ -28,6 +29,7 @@ def _remember(name, path, fingerprint):
     path = Path(path).resolve()
     owner = _finder.root if _finder.root is not None and _finder.project(str(path), _finder.root) else _finder.host
     _finder.loaded[name] = (path, fingerprint, sys.modules.get(name), owner)
+    _finder.initial = {}
 
 
 def changed_since_import(name, filename):
@@ -77,14 +79,21 @@ def _notify(module):
 
 
 @contextmanager
-def observe_imports(root, callback):
-    """Notify after the same verified loader completes; never bypass its checks."""
+def observe_imports(root, callback, *, unwatched=()):
+    """Offer existing imports in loader order and notify after each new verified load.
+
+    An observer may already know raw filenames that have no points to bind. That only
+    filters initial modules: a newly loaded module can also supply runtime event code.
+    """
     observer = (Path(root).resolve(), callback)
     _finder.observers.append(observer)
     try:
-        for path, digest, module, owner in tuple(_finder.loaded.values()):
-            if module is not None and _finder.project(str(path), observer[0]):
-                callback(module)
+        for module in _finder.initial_modules(observer[0]):
+            if unwatched and type(module) is ModuleType:
+                filename = vars(module).get('__file__')
+                if type(filename) is str and filename in unwatched:
+                    continue
+            callback(module)
         yield
     finally:
         _finder.observers.remove(observer)
@@ -139,6 +148,7 @@ class _Finder:
         self.root = self.host = None
         self.active = False
         self.loaded = {}
+        self.initial = {}
         self.observers = []
         # Modules already classified by prepare() for (root, host): name -> (module id, file).
         self.verified, self.verified_for = {}, None
@@ -156,6 +166,16 @@ class _Finder:
         if key not in self.projects:
             self.projects[key] = project_code(filename, root)
         return self.projects[key]
+
+    def initial_modules(self, root):
+        # A concurrent import replaces the cache, so a snapshot made before it
+        # cannot populate the new cache. The names' original order matters when
+        # two module objects match the same observation point.
+        initial = self.initial
+        if root not in initial:
+            initial[root] = tuple(module for path, _, module, _ in tuple(self.loaded.values())
+                                  if module is not None and self.project(str(path), root))
+        return initial[root]
 
     def resolved(self, filename):
         """Path(filename).resolve(), once per process for the same text, as project() decides once: every call hook
@@ -201,6 +221,7 @@ class _Finder:
                 if sys.modules.get(name) is module:
                     sys.modules.pop(name, None)
                 del self.loaded[name]
+                self.initial = {}
 
     def find_spec(self, fullname, path=None, target=None):
         spec = machinery.PathFinder.find_spec(fullname, path, target)

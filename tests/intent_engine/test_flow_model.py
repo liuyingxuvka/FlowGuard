@@ -10,7 +10,7 @@ from tests.intent_engine._source_fixture import source_engine, source_sessions
 
 from flowguard.intent.api import Refused, rule
 from flowguard.intent.anchors import collect_sources
-from flowguard.intent.flow import Capture, Flow, Node, Read, Relation, check_flow, finite_check, runtime_check, validate
+from flowguard.intent.flow import Capture, CapturePlan, Flow, Node, Read, Relation, check_flow, finite_check, runtime_check, validate
 
 
 def source(tmp_path, body):
@@ -497,6 +497,82 @@ def test_one_recorder_can_delegate_from_existing_calibration_hook(tmp_path):
     assert sys.gettrace() is ambient
     assert recorder.issues==[]
     assert [(e.phase,e.result)for e in recorder.events]==[('call',None),('return',3)]
+
+
+def test_capture_plan_reads_late_imports_and_a_manual_replacement_module(tmp_path, monkeypatch):
+    from types import ModuleType
+
+    from flowguard.intent.imports import _Source, _finder, observe_imports
+
+    name = 'late_capture_' + uuid.uuid4().hex
+    path = tmp_path / (name + '.py')
+    body = '# flowguard: event save(value: int)\ndef save(value: int): return value\n'
+    path.write_text(body, encoding='utf-8')
+    index = collect_sources(tmp_path, [(path.name, name)])
+    plan = CapturePlan(tmp_path)
+    with plan.capture(index, 'before import', models=()) as unused:
+        assert name not in sys.modules
+
+    loader = _Source(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        with plan.capture(index, 'late import', models=()) as late, observe_imports(tmp_path, late.loaded):
+            monkeypatch.setitem(sys.modules, name, module)
+            loader.exec_module(module)
+            alias = module.save
+            assert alias(7) == 7
+    finally:
+        _finder.loaded.pop(name, None)
+
+    def alternate_file(attribute):
+        if attribute == '__file__':
+            return str(path)
+        raise AttributeError(attribute)
+
+    alternate = ModuleType(name)
+    alternate.__getattr__ = alternate_file
+    exec(compile(body, str(path), 'exec'), alternate.__dict__)
+    monkeypatch.setitem(sys.modules, name, alternate)
+    assert alternate.save.__code__ is not alias.__code__
+    with plan.capture(index, 'manual replacement', models=()) as replacement:
+        assert alternate.save(8) == 8
+        assert alias(9) == 9
+
+    assert [(event.phase, event.values, event.result) for event in late.events] == [
+        ('call', {'value': 7}, None), ('return', {'value': 7}, 7),
+    ]
+    assert [(event.phase, event.values, event.result) for event in replacement.events] == [
+        ('call', {'value': 8}, None), ('return', {'value': 8}, 8),
+    ]
+    assert not unused.events and not unused.issues and not late.issues and not replacement.issues
+
+
+def test_capture_plan_rechecks_all_source_digests_during_and_between_cases(tmp_path):
+    index, module = source(tmp_path, BASIC)
+    source_path = Path(module.__file__)
+    states = tmp_path / 'unused_state.py'
+    states.write_text("class State:\n    # flowguard: states State.status = new | old\n    status = 'new'\n",
+                      encoding='utf-8')
+    index = collect_sources(tmp_path, [(source_path.name, module.__name__), (states.name, states.stem)])
+    state, = tuple(anchor for anchor in index.entries if anchor.kind == 'states')
+    plan = CapturePlan(tmp_path)
+    with plan.capture(index, 'before edits', models=()) as first:
+        assert module.save(2) == 2
+        states.unlink()  # No module or event ever used this file.
+    assert [event.phase for event in first.events] == ['call', 'return']
+    assert first.issues == [f'{state.name} ({states.name}:{state.line}): source changed during anchor observation']
+
+    source_path.write_text(BASIC.replace('return value', 'return value + 1'), encoding='utf-8')
+    with plan.capture(index, 'after edit', models=()) as changed:
+        assert module.save(2) == 2  # an old loaded function cannot supply evidence for the changed source
+    event_anchors = [anchor for anchor in index.entries if anchor.kind == 'event']
+    assert not changed.events
+    assert changed.issues == [
+        f'{anchor.name} ({anchor.file}:{anchor.line}): anchor source changed; rebuild the map'
+        for anchor in event_anchors
+    ] + [f'{anchor.name} ({anchor.file}:{anchor.line}): source changed during anchor observation'
+         for anchor in index.entries]
 
 
 def replacement_flow(tmp_path, *, wrong=False, overrides=False, conflict=False):

@@ -77,6 +77,53 @@ def _restore(root):
     git(root, 'clean', '-qfdx', '-e', '.flowguard')
 
 
+def test_fixture_late_import_and_cached_alias_keep_actual_findings(tmp_path):
+    root = tmp_path / 'fixture_calls'
+    write(root, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["src"]\n'
+                                  'addopts = "-p flowguard.intent.plugin"\n')
+    write(root, '.gitignore', '.flowguard/cache/\n__pycache__/\n')
+    write(root, 'src/charges/__init__.py', '')
+    reference = ('# flowguard: same SHIPPING ref\ndef shipping(quantity: int) -> bool:\n'
+                 '    return quantity >= 8\n\n\ndef total(quantity: int) -> int:\n    return quantity * 3\n')
+    duplicate = '# flowguard: same SHIPPING\ndef shipping(quantity: int) -> bool:\n    return quantity >= 8\n'
+    write(root, 'src/charges/reference.py', reference)
+    write(root, 'src/charges/duplicate.py', duplicate)
+    write(root, 'tests/conftest.py', '''\
+from importlib import import_module
+
+import pytest
+
+saved_total = None
+
+
+@pytest.fixture(params=['reference', 'duplicate'])
+def charge(request):
+    global saved_total
+    subject = import_module('charges.' + request.param)
+    if request.param == 'reference':
+        saved_total = subject.total
+    yield subject.shipping(8)
+    if request.param == 'duplicate':
+        assert saved_total(12) <= 60
+''')
+    write(root, 'tests/test_charge.py', 'def test_charge(charge):\n    assert isinstance(charge, bool)\n')
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'baseline')
+    write(root, 'src/charges/reference.py', reference.replace('quantity * 3', 'quantity * 4'))
+    write(root, 'src/charges/duplicate.py', duplicate.replace('>= 8', '>= 9'))
+
+    native = _pytest(root, '-o', 'addopts=')
+    result = _pytest(root)
+    assert native.returncode == 0 and '2 passed' in native.stdout, native.stdout + native.stderr
+    assert result.returncode == 1 and '2 passed' in result.stdout, result.stdout + result.stderr
+    lines = block(result)
+    assert any(line.startswith('red: same SHIPPING: on quantity=8:') and 'returns True' in line
+               and 'returns False' in line for line in lines), lines
+    saved = last(root)
+    assert 'changed: total (src/charges/reference.py:6): (quantity=12) was 36, now 48; 1/1 inputs differ' in saved, saved
+
+
 @pytest.mark.parametrize('copy, act, changed', [
     ('same', 'deleted', False), ('same', 'syntax error', False), ('same', 'deleted', True),
     ('sensor', 'deleted', True), ('plain', 'deleted, map rebuilt', True), ('same', 'deleted, map rebuilt', True)],

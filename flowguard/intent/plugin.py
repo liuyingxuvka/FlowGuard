@@ -124,6 +124,7 @@ class Session:
         self.started = time.time()
         self.events, self.anchor_issues = [], []
         self.anchor_source_issues = set()
+        self.capture_plan = None
         self.calibration_facts, self.anchor_facts = {}, {}
         self._runtime = None
         self.observations = None
@@ -843,6 +844,7 @@ class Observations:
                 if not hasattr(home, 'scenario'):
                     self.rules.setdefault(home.target, []).append(rule)
         self.by_file, self.rels = {}, {}
+        self.unwatched = set()
         views, trees, facts, dumps = {}, {}, {}, {}
         moved_imports, mapped_modules = {}, {}
         def parsed(file):
@@ -1027,8 +1029,11 @@ class Observations:
         if not filename:
             return
         if filename not in self.rels:
-            self.rels[filename] = self.cfg.rel(filename)       # every test binds every loaded module again
-        for point in self.by_file.get(self.rels[filename], ()):
+            self.rels[filename] = self.cfg.rel(filename)
+        points = self.by_file.get(self.rels[filename], ())
+        if not points and type(module) is types.ModuleType and type(filename) is str:
+            self.unwatched.add(filename)
+        for point in points:
             if point['target'] in self.bound:
                 continue
             value, receiver = module, None
@@ -1249,7 +1254,8 @@ class Observations:
         try:
             with ExitStack() as self.scopes:
                 self.bound = {}
-                with observe_imports(self.cfg.root, self._module):
+                unwatched = self.unwatched if self.capture is None else ()
+                with observe_imports(self.cfg.root, self._module, unwatched=unwatched):
                     for name in self.modules:
                         # a module a test loaded by path under the map's name is not the module FlowGuard imported
                         # (`imports.loaded_outside`): its functions are never hooked, so no reading of it is compared
@@ -2360,21 +2366,24 @@ def pytest_runtest_protocol(item, nextitem):
         except Exception as error:
             item._evaluation_error = error, error.__traceback__
     state.last_test = item.nodeid
+    ordinary = not isinstance(item, IntentItem) and item.name != SENTINEL
     capture = None
     with ExitStack() as scopes:
         with state.timed('hooks'):  # entering the test's observation scopes is FlowGuard's own work
-            if not isinstance(item, IntentItem) and item.name != SENTINEL and state.observations is not None:
+            if ordinary and state.observations is not None:
                 scopes.enter_context(state.observations.scope(item))
             from .calibration import probe_context
             # Anchor events are always recorded (local events on anchored code only), so
             # show NAME has data after a plain pytest run. A source change keeps the
             # Flows' test-entry filter: no old-code rerun reads the other events (design 6.5). Without
             # one (no Flows, or a Flow that starts in production code) an anchor no Flow reads is sampled.
-            if (not isinstance(item, IntentItem) and item.name != SENTINEL and state.model is not None
-                    and state.model.anchor_index.entries and not probe_context(item.config)):
-                from .flow import Capture
-                capture = scopes.enter_context(Capture(state.cfg.root, state.model.anchor_index, item.nodeid,
-                                                       models=state.model.flows.values(), _ordinary=True))
+            if (ordinary and state.model is not None and state.model.anchor_index.entries
+                    and not probe_context(item.config)):
+                if state.capture_plan is None:
+                    from .flow import CapturePlan
+                    state.capture_plan = CapturePlan(state.cfg.root)
+                capture = scopes.enter_context(state.capture_plan.capture(state.model.anchor_index, item.nodeid,
+                                                                           models=state.model.flows.values()))
                 if state.observations is not None:
                     # Modules imported during this test add their anchored code to the capture.
                     state.observations.capture = capture

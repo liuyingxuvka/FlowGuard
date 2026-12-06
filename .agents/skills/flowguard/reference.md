@@ -60,6 +60,10 @@ The diagnostic on stderr measures each step's wall time with its measured subste
 The pytest batch row includes project tests and any pytest work without a separate timer.
 The diagnostic also shows time without a named step; it needs no extra cache entry.
 
+Ordinary pytest tests reuse preparation for observation points within a session. The recorder uses the
+current source and callable identities for each test. It watches imports during setup, the test and
+teardown, including code loaded through fixtures. Tests with uncertain runtime inputs keep verification.
+
 `check` prepares repeated same-name inputs together. It reuses an import refusal only while its sources and import
 paths still match, and keeps calling functions that are eligible for native observation. Some completed sealed answers
 are reused when the inputs, the recorded baseline and the files reached through imports still match.

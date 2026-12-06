@@ -31,6 +31,49 @@ def python(root, body, *args):
                           cwd=root, capture_output=True, text=True)
 
 
+def test_observer_seeds_keep_loader_order_and_see_live_file_names(tmp_path):
+    for name in ('fg_seed_first', 'fg_seed_second', 'fg_seed_late'):
+        (tmp_path / f'{name}.py').write_text('VALUE = 1\n')
+    result = python(tmp_path, '''\
+from pathlib import Path
+import sys
+from flowguard.intent.imports import _finder, observe_imports, prepare
+
+root = Path.cwd()
+prepare(root, host=True)
+import fg_seed_first, fg_seed_second
+
+# Initially these filenames have no observation points. A new load
+# still notifies the callback, since it can supply event code.
+unwatched = {fg_seed_first.__file__, str(root / 'fg_seed_late.py')}
+seen = []
+with observe_imports(root, seen.append, unwatched=unwatched):
+    assert seen == [fg_seed_second], seen
+    import fg_seed_late
+    assert seen == [fg_seed_second, fg_seed_late], seen
+
+# A loaded object's current filename can differ from its loader path.
+# Its position among the initial observations remains the loader's order.
+fg_seed_first.__file__ = fg_seed_second.__file__
+seen.clear()
+with observe_imports(root, seen.append, unwatched=unwatched):
+    assert seen == [fg_seed_first, fg_seed_second], seen
+
+del sys.modules['fg_seed_second']
+import fg_seed_second as replacement
+assert replacement is not fg_seed_second
+seen.clear()
+with observe_imports(root, seen.append, unwatched=unwatched):
+    assert seen == [fg_seed_first, replacement], seen
+
+_finder.forget(root)
+seen.clear()
+with observe_imports(root, seen.append):
+    assert not seen, seen
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_content_cache_replaces_old_timestamp_once_and_reuses_unchanged_code(tmp_path):
     cached = collision(tmp_path / 'owned.py', 'VALUE = 3\n', 'VALUE = 4\n')
     result = python(tmp_path, '''

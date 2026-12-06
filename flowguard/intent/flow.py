@@ -943,13 +943,98 @@ def _source_digest(path):
     """
     try:
         stat = path.stat()
-        key = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        key = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
         cached = _DIGESTS.get(str(path))
         if cached is None or cached[0] != key:
             cached = _DIGESTS[str(path)] = (key, content_digest(path))
     except FileNotFoundError:
         return None
     return cached[1]
+
+
+def _digest_paths(root, entries):
+    sources = {}
+    for anchor in entries:
+        if anchor.source_digest:
+            sources.setdefault(anchor.file, set()).add(anchor.source_digest)
+    return {file: (root / file, expected) for file, expected in sources.items()}
+
+
+def _state_sites(entries):
+    states = []
+    for anchor in entries:
+        if anchor.kind == 'states':
+            owner, _, name = anchor.qual.rpartition('.')
+            states.append((anchor, owner, name))
+    return tuple(states)
+
+
+class CapturePlan:
+    """Share source preparation across ordinary tests; keep the recorder and live code per case."""
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self._entries = self._models = None
+        self._model_scopes = self._read = None
+        self._source_snapshot = None
+
+    def capture(self, index, case, *, models=None):
+        return Capture(self.root, index, case, models=models, _ordinary=True, _plan=self)
+
+    def _prepare(self, index, models):
+        entries = tuple(index.entries)
+        changed = entries is not self._entries
+        if changed:
+            self._entries = entries
+            self._event_anchors = tuple(anchor for anchor in entries if anchor.kind in {'event', 'sensor'})
+            self._event_files = {anchor.file: self.root / anchor.file for anchor in self._event_anchors}
+            self._digest_paths = _digest_paths(self.root, entries)
+            self._state_sites = _state_sites(entries)
+            self._source_snapshot = None
+
+        model_nodes = None if models is None else tuple((model, tuple(model.nodes)) for model in models)
+        same_models = model_nodes is self._models or (
+            model_nodes is not None and self._models is not None and len(model_nodes) == len(self._models)
+            and all(model is old and nodes is old_nodes
+                    for (model, nodes), (old, old_nodes) in zip(model_nodes, self._models)))
+        if changed or not same_models:
+            self._models = model_nodes
+            self._model_scopes = self._read = None
+            if model_nodes is not None:
+                references = [_test_entry_references(model, index) for model, _ in model_nodes]
+                if references and all(references):
+                    self._model_scopes = frozenset().union(*references)
+                else:
+                    # A Flow starting in production needs even downstream events without their start.
+                    # Only sample events outside those Flows (or every anchor when there are no Flows).
+                    self._read = frozenset(node.reference for _, nodes in model_nodes for node in nodes)
+
+        # A file can be edited, removed or have its symlink retargeted while this session is running.
+        current = {}
+        for file, source in self._event_files.items():
+            path = source.resolve()
+            current[file] = str(path), _source_digest(path)
+        if self._source_snapshot == current:
+            return
+
+        from .anchors import runtime_starts
+        starts_by_file, sites, by_file, issues = {}, {}, {}, []
+        for anchor in self._event_anchors:
+            filename, digest = current[anchor.file]
+            if anchor.source_digest and digest != anchor.source_digest:
+                issues.append((anchor, 'anchor source changed; rebuild the map'))
+                continue
+            if anchor.file not in starts_by_file:
+                starts_by_file[anchor.file] = runtime_starts(Path(filename), digest)
+            starts, error = starts_by_file[anchor.file]
+            if error:
+                issues.append((anchor, 'its runtime source position could not be read: ' + error))
+                continue
+            site = filename, anchor.qual
+            sites.setdefault(site, []).append((anchor, starts.get((anchor.qual, anchor.target_line))))
+            by_file.setdefault(filename, set()).add(site)
+        self._sites, self._by_file, self._preparation_issues = sites, by_file, issues
+        self._source_snapshot = current if not issues else None
 
 
 class Capture:
@@ -959,64 +1044,43 @@ class Capture:
     or turn an interrupted test into a pass. Values never survive this scope by
     themselves. Unsupported async/generator frames remain explicit unknowns.
     """
-    def __init__(self, root, index, case, *, models=None, _ordinary=False, on_event=None):
-        self.root, self.index, self.case = Path(root).resolve(), index, str(case)
+    def __init__(self, root, index, case, *, models=None, _ordinary=False, on_event=None, _plan=None):
+        plan = CapturePlan(root) if _plan is None else _plan
+        self.root, self.index, self.case = plan.root, index, str(case)
         self.on_event, self.diagnostic_issues = on_event, []
         self._ordinary = _ordinary
-        self._model_scopes = self._read = None
+        plan._prepare(index, models)
+        self._entries, self._digest_paths, self._state_sites = plan._entries, plan._digest_paths, plan._state_sites
+        self._model_scopes, self._read = plan._model_scopes, plan._read
+        self._sites, self._by_file = plan._sites, plan._by_file
         self._sampled = {}      # anchor target -> the inert keys of the calls kept
-        if models is not None:
-            models = list(models)
-            entries = [_test_entry_references(model, index) for model in models]
-            if models and all(entries):
-                self._model_scopes = frozenset().union(*entries)
-            else:
-                # No test entry scopes every Flow. _scenario_scopes keeps the whole case for a production entry,
-                # including a downstream call without its start, so every event of an anchor a Flow names is kept.
-                # Of any other anchor (all of them in a project without Flows) the first _SAMPLE distinct calls are
-                # kept for `show NAME`: the capture does not grow with the number of calls.
-                self._read = frozenset(node.reference for model in models for node in model.nodes)
         self.events, self.issues = [], []
         self.anchor_issues = set()
-        self._frames, self._counts, self._sites = {}, Counter(), {}
-        paths = {}      # one resolve per file: several anchors share one
-        from .anchors import runtime_starts
-        for anchor in index.entries:
-            if anchor.kind not in {'event','sensor'}: continue
-            if anchor.file not in paths:
-                path = (self.root / anchor.file).resolve()
-                paths[anchor.file] = path, _source_digest(path)
-            path, digest = paths[anchor.file]
-            if anchor.source_digest and digest != anchor.source_digest:
-                self._anchor_issue(anchor, 'anchor source changed; rebuild the map')
-                continue
-            starts, error = runtime_starts(path, digest)
-            if error:
-                self._anchor_issue(anchor, 'its runtime source position could not be read: ' + error)
-                continue
-            start = starts.get((anchor.qual, anchor.target_line))
-            self._sites.setdefault((str(path), anchor.qual), []).append((anchor, start))
-        self._by_file = {}
-        for site in self._sites:
-            self._by_file.setdefault(site[0], set()).add(site)
+        self._frames, self._counts = {}, Counter()
+        for anchor, reason in plan._preparation_issues:
+            self._anchor_issue(anchor, reason)
         self._trace = self._callback
         self._active = False
 
-    def _codes(self, module):
+    def _codes(self, modules):
         from .runtime import module_codes
-        filename = getattr(module, '__file__', None)
-        wanted = self._by_file.get(_resolved(filename)) if isinstance(filename, str) else None
-        return [(code, '') for code in module_codes(module, wanted)] if wanted else []
+        wanted_for = self._by_file.get
+        for module in modules:
+            # Use the current registry and module, including a manual loader, alias, or dynamic __file__.
+            filename = getattr(module, '__file__', None)
+            if isinstance(filename, str) and (wanted := wanted_for(_resolved(filename))):
+                for code in module_codes(module, wanted):
+                    yield code, ''
 
     def loaded(self, module):
         """A module imported during the case adds its anchored code objects."""
         if self._active:
-            for code, name in self._codes(module):
+            for code, name in self._codes((module,)):
                 self._scope._record.add_code(code, name)
 
     def __enter__(self):
         # Only the anchored functions' code objects are observed, with local events.
-        codes = [pair for module in list(sys.modules.values()) for pair in self._codes(module)]
+        codes = list(self._codes(list(sys.modules.values())))
         self._scope = _TraceScope(self._trace, ordinary=self if self._ordinary else None, codes=codes)
         try:
             self._scope.__enter__()
@@ -1031,12 +1095,17 @@ class Capture:
             self._scope.__exit__(*error)
             self.issues.extend(self._scope.problems)
             self._active = False
-        digests = {}        # one status check per file
-        for anchor in self.index.entries:
-            if anchor.source_digest and anchor.file not in digests:
-                digests[anchor.file] = _source_digest(self.root/anchor.file)
-            if anchor.source_digest and digests[anchor.file]!=anchor.source_digest:
-                self._anchor_issue(anchor, 'source changed during anchor observation')
+        entries = self.index.entries
+        paths = self._digest_paths if entries is self._entries else _digest_paths(self.root, entries)
+        changed = {}
+        for file, (path, expected) in paths.items():
+            digest = _source_digest(path)
+            if len(expected) != 1 or digest not in expected:
+                changed[file] = digest
+        if changed:
+            for anchor in entries:
+                if anchor.source_digest and anchor.file in changed and changed[anchor.file] != anchor.source_digest:
+                    self._anchor_issue(anchor, 'source changed during anchor observation')
         self._frames.clear()
 
     def on_trace(self, frame, event, arg):
@@ -1056,9 +1125,9 @@ class Capture:
         # Only explicitly declared class fields; never walk config objects or
         # call arbitrary getters. More than one actual instance is ambiguous.
         values = {id(value): value for value in frame.f_locals.values()}
-        for state in self.index.entries:
-            if state.kind != 'states': continue
-            owner, _, name = state.qual.rpartition('.')
+        entries = self.index.entries
+        state_sites = self._state_sites if entries is self._entries else _state_sites(entries)
+        for state, owner, name in state_sites:
             matches = [value for value in values.values() if type(value).__module__ == state.module
                        and type(value).__qualname__.replace('.<locals>.','.') == owner]
             if len(matches) > 1:
