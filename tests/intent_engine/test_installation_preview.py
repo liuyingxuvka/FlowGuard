@@ -39,19 +39,20 @@ def test_plugin_without_rules_gets_a_brief_hint_only(tmp_path):
     assert hint not in _flowguard(tmp_path)[1]
 
 
-def test_preview_names_changed_rule_and_keeps_every_file_byte(tmp_path):
+@pytest.mark.parametrize('ending', [b'\n', b'\r\n'], ids=['lf', 'crlf'])
+def test_preview_names_changed_rule_and_keeps_every_file_byte(tmp_path, ending):
     from flowguard import __version__
 
     _commit(tmp_path, {'app.py': 'def ready(): return True\n'})
     assert _flowguard(tmp_path, 'init')[0] == 0
     path = tmp_path / 'AGENTS.md'
-    original = path.read_text(encoding='utf-8')
-    current_rule = next(line for line in original.splitlines() if line.startswith('7. '))
+    original = path.read_bytes().replace(b'\n', ending)
+    current_rule = next(line for line in original.decode('utf-8').splitlines() if line.startswith('7. '))
     previous_rule = ("7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text; "
                      "when he picks one of options you offered, store his reply with them (`--offer FILE --picked TEXT`), "
                      "the options as your words and the pick as his. Keep `.flowguard/rules.toml` current, "
                      "each rule's source quoting those words.")
-    path.write_text(original.replace(current_rule, previous_rule), encoding='utf-8')
+    path.write_bytes(original.replace(current_rule.encode('utf-8'), previous_rule.encode('utf-8')))
     _, brief = _flowguard(tmp_path)
     assert 'rule 7 differs' in brief
 
@@ -65,7 +66,7 @@ def test_preview_names_changed_rule_and_keeps_every_file_byte(tmp_path):
 
     status, output = _flowguard(tmp_path, 'init')
     assert status == 0 and 'AGENTS.md contains seven instructions for the coding AI.' in output, output
-    assert _snapshot(tmp_path) == before | {'AGENTS.md': sha256(original.encode()).hexdigest()}
+    assert _snapshot(tmp_path) == before | {'AGENTS.md': sha256(original).hexdigest()}
 
 
 def test_init_refresh_respects_a_manually_wired_ci(tmp_path):
