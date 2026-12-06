@@ -316,7 +316,7 @@ def _listed_docs(cfg, raw):
 # ---- the catalog: .flowguard/rules.toml and .flowguard/known.toml (4.3) ------------------------------------
 
 CATALOG_FILES = ('.flowguard/rules.toml', '.flowguard/known.toml')
-ACTS = ('leave', 'ask', 'fix', 'ignore')       # what a known entry asks of the agent (`act`)
+ACTS = ('leave', 'ask', 'fix', 'ignore', 'reviewed')
 
 
 @dataclass(frozen=True)
@@ -346,6 +346,9 @@ class Known:
     nodes: frozenset = frozenset()
     files: frozenset = frozenset()
     resolved: tuple = ()
+    evidence: str = ''          # actual evidence for a reviewed structure finding
+    reviewed_at: str = ''       # UTC timestamp, including the time of this review
+    fingerprint: str = ''      # versioned structural proof, never an exception to enforcement
 
 
 @dataclass
@@ -364,7 +367,8 @@ def catalog_files(cfg):
 RULES, KNOWN = CATALOG_FILES
 PREFIX = {'rule': 'rules', 'known': 'known'}         # the input findings: rules-entry:rule.<id>, known-file:<path>, ...
 RULE_KEYS = ('text', 'source')
-KNOWN_KEYS = ('sites', 'why', 'act', 'ask', 'asked', 'fix', 'source', 'finding')
+REVIEW_KEYS = ('evidence', 'reviewed_at', 'fingerprint')
+KNOWN_KEYS = ('sites', 'why', 'act', 'ask', 'asked', 'fix', 'source', 'finding', *REVIEW_KEYS)
 SHA = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')     # a commit id: what it names never changes
 _HEADER = re.compile(r'\s*\[\s*(rule|known)\s*\.\s*(?:"([^"\\]*)"|\'([^\']*)\'|([A-Za-z0-9_-]+))\s*\]\s*(?:#.*)?')
 _AT = {}            # (root, commit, what) -> what that commit holds: its catalog, a file's bytes, its intent declarations
@@ -498,10 +502,11 @@ def _known_entry(cfg, value, revision):
     for key in ('sites', 'why', 'act'):
         if key not in value:
             problems.append(f'missing {key}')
-    for key in ('why', 'act', 'ask', 'asked', 'fix', 'finding'):
+    string_keys = ('why', 'act', 'ask', 'asked', 'fix', 'finding', *REVIEW_KEYS)
+    for key in string_keys:
         if key in value and not isinstance(value[key], str):
             problems.append(f'{key} is a string, not {value[key]!r}')
-    text = {key: value[key] for key in ('why', 'act', 'ask', 'asked', 'fix', 'finding') if isinstance(value.get(key), str)}
+    text = {key: value[key] for key in string_keys if isinstance(value.get(key), str)}
     sites = value.get('sites')
     if 'sites' in value:
         if not isinstance(sites, list) or not sites:
@@ -524,10 +529,25 @@ def _known_entry(cfg, value, revision):
         problems.append('act = "ignore" is only for a finding of an automatic structure check (delete:, columns:, '
                         'ondelete:, labels:, uncreated:, copies:, declarations:, writers:); for an agreement of a '
                         'flowguard: comment write except= there')
+    if act == 'reviewed':
+        from .health import REVIEW_FAMILIES, REVIEW_VERSION
+        if family_of(finding) not in REVIEW_FAMILIES:
+            problems.append('act = "reviewed" needs an exact structural finding with complete review evidence')
+        if not text.get('evidence', '').strip():
+            problems.append('act = "reviewed" needs evidence from the review')
+        date = text.get('reviewed_at', '')
+        if (not re.fullmatch(r'\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ', date)
+                or date[:4] == '0000' or _date_problem(date[:10])):
+            problems.append('reviewed_at needs a UTC timestamp written YYYY-MM-DDTHH:MM:SSZ')
+        if not re.fullmatch(re.escape(REVIEW_VERSION) + r'[0-9a-f]{64}', text.get('fingerprint', '')):
+            problems.append('fingerprint needs a supported structural proof: rerun known add for the finding')
+    elif any(key in value for key in REVIEW_KEYS):
+        problems.append('evidence, reviewed_at and fingerprint belong only to act = "reviewed"')
     if 'source' in value:
         problems.extend(_source_problems(value['source']))
     fields = dict(sites=tuple(sites) if isinstance(sites, list) else (), why=why, act=act, ask=text.get('ask', ''),
-                  asked=text.get('asked', ''), fix=text.get('fix', ''), source=value.get('source', ''), finding=finding)
+                  asked=text.get('asked', ''), fix=text.get('fix', ''), source=value.get('source', ''), finding=finding,
+                  **{key: text.get(key, '') for key in REVIEW_KEYS})
     return fields, problems
 
 
@@ -1071,7 +1091,7 @@ def known_sites(graph, entries, change=None):
     document site, the file of each other constant site whose declaration this change edits, and the file of each
     function or method site whose text this change edits although its code is the same (a comment or blank line
     inside it: `Change.edited`) (D31: a site is touched when its node changes, or that file changes)."""
-    entries = list(entries)
+    entries = [entry for entry in entries if entry.act != 'reviewed']
     if not entries:
         return [], []
     resolve = site_resolver(graph, change)
@@ -1110,9 +1130,10 @@ def input_findings(cfg, mapped):
     entries whose sites need resolving. A run whose map checks do not run (no baseline, no source change) reports
     these, as `findings` does where they run."""
     now = catalog(cfg)
-    if not now.known:
+    ordinary = [entry for entry in now.known.values() if entry.act != 'reviewed']
+    if not ordinary:
         return list(now.issues)
-    return [*now.issues, *known_sites(mapped(), now.known.values())[1]]
+    return [*now.issues, *known_sites(mapped(), ordinary)[1]]
 
 
 def remaining_finding_sites(cfg, graph, issues):
@@ -1182,6 +1203,8 @@ def findings(cfg, graph, change):
     now = catalog(cfg)
     known, unresolved = known_sites(graph, now.known.values(), change)
     found = Findings(issues=[*now.issues, *unresolved], known=known, lines=loosened_lines)
+    if any(entry.act == 'reviewed' for entry in now.known.values()):
+        found.review_entries = list(now.known.values())
     archive, baseline = shared_archive(cfg.root), change.baseline
     then = catalog(cfg, baseline) if baseline else Catalog()
     words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
@@ -1246,9 +1269,11 @@ def loosened(old, new, *, authority_state=None):
     if f'known-file:{KNOWN}' not in invalid:
         for identifier, entry in old.known.items():
             if identifier in new.known:
-                changed = [key for key in KNOWN_KEYS if key != 'asked' and getattr(new.known[identifier], key) != getattr(entry, key)]
+                current = new.known[identifier]
+                if entry.act == current.act == 'reviewed':
+                    continue
+                changed = [key for key in KNOWN_KEYS if key != 'asked' and getattr(current, key) != getattr(entry, key)]
                 if changed:
-                    current = new.known[identifier]
                     detail = [f'{key}: {value(key, getattr(entry, key))} -> {value(key, getattr(current, key))}'
                               for key in changed]
                     if 'finding' not in changed:
@@ -1257,12 +1282,12 @@ def loosened(old, new, *, authority_state=None):
                         detail.append(authority_state(current.source))
                     add(f'known.{identifier}', KNOWN, f'known.{identifier} changed ({", ".join(changed)})',
                         detail=tuple(detail))
-            elif f'known-entry:known.{identifier}' not in invalid:
+            elif entry.act != 'reviewed' and f'known-entry:known.{identifier}' not in invalid:
                 add(f'known.{identifier}', KNOWN, f'known.{identifier} removed from {KNOWN}',
                     detail=(f'act: {entry.act}', f'finding: {entry.finding or "-"}'),
                     finding=entry.finding if entry.act != 'ask' else '')
         for identifier, entry in new.known.items():
-            if identifier not in old.known and entry.act != 'ask':
+            if identifier not in old.known and entry.act not in ('ask', 'reviewed'):
                 add(f'known.{identifier}', KNOWN, f'known.{identifier} added with act = "{entry.act}"')
     return lines
 
@@ -1301,7 +1326,7 @@ def _known_id(finding, taken):
     return name
 
 
-def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=()):
+def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(), evidence=''):
     """`python -m flowguard known add`: append one `[known.<id>]` entry to .flowguard/known.toml; returns the Known
     written. `finding` is a finding's name as `show --last` lists it, '' for a matter no check finds. Without `sites`,
     the sites are the places the last run's lines of that finding name that a site can be (`path:symbol` naming one
@@ -1317,10 +1342,15 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=())
     if finding and not family_of(finding):
         raise ValueError(f'known add: {finding} is not a finding name (pair:..., values:..., same:..., writers:..., ...); '
                          'python -m flowguard show --last names the finding of each line')
-    if identifier and identifier in found.known:
+    review, previous = _new_review(cfg, graph, found, finding, sites, evidence) if act == 'reviewed' else ({}, None)
+    if previous and identifier and identifier != previous.id:
+        raise ValueError(f'known add: {finding} already has the reviewed entry known.{previous.id}')
+    if identifier and identifier in found.known and previous is None:
         raise ValueError(f'known add: known.{identifier} is already an entry of {KNOWN}')
+    if evidence and not review:
+        raise ValueError('known add: --evidence is only for --act reviewed')
     resolve = site_resolver(graph)
-    given = list(dict.fromkeys(sites))
+    given = list(dict.fromkeys(review.pop('sites', sites)))
     for site in given:
         problem = _site_problem(cfg, site, None) or resolve(site)[2]
         if problem:
@@ -1356,10 +1386,11 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=())
                              'path:symbol (a function, constant or Model.field of a file, or a table of a .sql file)')
     if not given:
         raise ValueError('known add: name its sites with --site path:symbol, or the finding the last run reported')
-    identifier = identifier or _known_id(finding, found.known)
+    identifier = previous.id if previous else (identifier or _known_id(finding, found.known))
     if not re.fullmatch(CATALOG_ID, identifier):
         raise ValueError(f'known add: an id is letters, digits, - and _, starting with a letter or digit, not {identifier!r}')
-    value = dict(sites=given, why=why, act=act, **({'ask': ask} if ask else {}), **({'finding': finding} if finding else {}))
+    value = dict(sites=given, why=why, act=act, **({'ask': ask} if ask else {}),
+                 **({'finding': finding} if finding else {}), **review)
     _, problems = _known_entry(cfg, value, None)
     if problems:
         raise ValueError('known add: ' + '; '.join(problems))
@@ -1367,14 +1398,30 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=())
     old = path.read_bytes() if path.is_file() else None
     text = old.decode('utf-8-sig') if old is not None else ''
     newline = '\r\n' if '\r\n' in text else '\n'
+
     def string(words):
+        if act == 'reviewed':
+            from .ledger import _quote
+            return _quote(words)
         return json.dumps(words, ensure_ascii=False)        # a JSON string is a TOML basic string
     lines = [f'[known.{identifier}]', 'sites = [' + ', '.join(map(string, given)) + ']', f'why = {string(why)}',
              f'act = {string(act)}', *([f'ask = {string(ask)}'] if ask else []),
-             *([f'finding = {string(finding)}'] if finding else [])]
+             *([f'finding = {string(finding)}'] if finding else []),
+             *(f'{key} = {string(value[key])}' for key in REVIEW_KEYS if key in value)]
     head = text.rstrip('\r\n') + newline * 2 if text.strip() else ''
     bom = b'\xef\xbb\xbf' if old is not None and old.startswith(b'\xef\xbb\xbf') else b''
     path.parent.mkdir(exist_ok=True)
+    if act == 'reviewed':
+        from ..map.common import atomic_write_text
+        content = (_replace_review(text, previous, newline.join(lines[1:]) + newline, value) if previous
+                   else head + newline.join(lines) + newline)
+        if tomllib.loads(content)['known'].get(identifier) != value:
+            raise ValueError(f'known add: [{identifier}] did not round-trip as a review')
+        before_write = path.read_bytes() if path.is_file() else None
+        if before_write != old:
+            raise ValueError(f'known add: {KNOWN} changed while preparing the review; retry')
+        atomic_write_text(path, bom.decode('utf-8') + content, newline='')
+        return _read_catalog(cfg, None).known[identifier]
     path.write_bytes(bom + (head + newline.join(lines) + newline).encode('utf-8'))
     after = _read_catalog(cfg, None)
     if identifier not in after.known or len(after.issues) > len(found.issues):
@@ -1385,3 +1432,49 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=())
         raise ValueError(f'known add: {KNOWN} did not load with the new entry, so it is left as it was: '
                          + '; '.join(issue.text for issue in after.issues))
     return after.known[identifier]
+
+
+def _replace_review(text, previous, payload, value):
+    """Replace one reviewed table's fields and verify that the rest still parses as the same TOML."""
+    lines = text.splitlines(keepends=True)
+    starts = [(index, match[2] or match[3] or match[4]) for index, line in enumerate(lines)
+              if (match := _HEADER.fullmatch(line.rstrip('\r\n'))) and match[1] == 'known']
+    matches = [position for position, identifier in starts if identifier == previous.id]
+    if len(matches) != 1:
+        raise ValueError(f'known add: cannot isolate [known.{previous.id}] in {KNOWN}')
+    start = matches[0]
+    end = next((position for position, _ in starts if position > start), len(lines))
+    while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].lstrip().startswith('#')):
+        end -= 1
+    updated = ''.join([*lines[:start + 1], payload, *lines[end:]])
+    expected = tomllib.loads(text)
+    expected['known'][previous.id] = value
+    if tomllib.loads(updated) != expected:
+        raise ValueError(f'known add: replacing [known.{previous.id}] would change other catalog data')
+    return updated
+
+
+def _new_review(cfg, graph, catalog, finding, sites, evidence):
+    from datetime import datetime, timezone
+    from . import anchors, health, owners
+    from .signals import family_of
+
+    if family_of(finding) not in health.REVIEW_FAMILIES or not evidence.strip() or sites:
+        raise ValueError('known add: --act reviewed needs an exact structural finding and --evidence TEXT; '
+                         'FlowGuard determines every member without --site')
+    named = [entry for entry in catalog.known.values() if entry.finding == finding]
+    if len(named) > 1 or named and named[0].act != 'reviewed':
+        raise ValueError(f'known add: {finding} already has a catalog entry; check it in {KNOWN} before replacing it')
+    previous = named[0] if named else None
+    start = owners.baseline(cfg)
+    if not start:
+        raise ValueError('known add: a review needs a task baseline; run python -m flowguard new-task')
+    current = owners.static_findings(cfg, graph, anchors.collect(graph), start)
+    if previous and not current.reviews[finding][0]:
+        raise ValueError(f'known add: {finding} already has an active review in known.{previous.id}')
+    matches = [issue for issue in current.issues if issue.name == finding]
+    fingerprint, reason = health.review_proof(graph, matches, live=True)
+    if not fingerprint:
+        raise ValueError(f'known add: cannot review {finding}: {reason}')
+    stamp = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+    return dict(sites=matches[0].review_sites, evidence=evidence, reviewed_at=stamp, fingerprint=fingerprint), previous

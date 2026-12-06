@@ -59,6 +59,8 @@ class Issue:
     broken: str = ''             # what a before line says of an old member after its place; '' for its family's
                                  # (`signals.BROKEN`): 'was a diverged copy of the reference at task start'
     held_files: tuple = ()       # files that established `held` at task start, including any removed since then
+    review_sites: tuple = ()    # complete member sites supplied by the structural finding's owner
+    review_facts: tuple = ()    # position-independent bindings supporting those sites
 
 
 def _findings():
@@ -748,7 +750,8 @@ def copies(change, index, *, before=False, reuse=False, grouped=None):
         found.issues.append(Issue(name, 5, f'copy {names[0]}' + (f' ({len(names)} total)' if len(names) > 1 else ''),
                                   text, step, nodes, files, family='copies',
                                   subject='copies ' + '+'.join(names[:3]) + (f' (+{len(names) - 3} more)' if len(names) > 3 else ''), parts=parts,
-                                  fresh=fresh, joint=joint, detail=() if before else _copies_detail(
+                                  fresh=fresh, joint=joint, review_sites=tuple(sorted(part[1] for part in parts)),
+                                  detail=() if before else _copies_detail(
                                       change, items, similar, groups=grouped)))
     if own_groups:
         grouped.save()
@@ -878,6 +881,7 @@ def _writer_group(name, rows, functions, earlier, listed):
     # adds. A field the baseline had no such problem of has only members this change added, which state no fact.
     started = rows if not earlier else earlier
     held_files = tuple(dict.fromkeys(row['file'] for row in started))
+    review_sites, review_facts = _writer_review_basis(rows, place)
     return Issue(f'writers:{name}', 6, f'write {name}', text, step,
                               frozenset(row_function(row) for row in rows), frozenset(files),
                               family='writers',
@@ -886,7 +890,42 @@ def _writer_group(name, rows, functions, earlier, listed):
                               held_files=held_files,
                               parts=tuple((function, place(row), what, WRITER_STEP)
                                           for function, row in sorted(members.items())),
-                              fresh=frozenset(set(members) - {row_function(row) for row in earlier}) if earlier is not None else frozenset())
+                              fresh=frozenset(set(members) - {row_function(row) for row in earlier}) if earlier is not None else frozenset(),
+                              review_sites=review_sites, review_facts=review_facts)
+
+
+def _writer_review_basis(rows, place):
+    """Only a direct write to a bound scalar has complete binding origins in these rows."""
+    if any(row['how'] != 'prisma' or row.get('nested') is not False or not row.get('schema') or not row.get('db_column')
+           for row in rows):
+        return (), ()
+    facts = tuple(sorted((place(row), row['accessor'], row['model'], row['field'], row['db_column'], row['table'],
+                          row['schema'], row['kind']) for row in rows))
+    sites = {where for where, *_ in facts}
+    sites.update(f'{row["schema"]}:{row["model"]}.{row["field"]}' for row in rows)
+    return tuple(sorted(sites)), facts
+
+
+def writers_review_problem(graph, issue):
+    """A qualified writer group still needs a single binding and a covered source inventory."""
+    model, _, name = issue.name.partition(':')[2].rpartition('.')
+    models = graph._models()
+    field, description = models.field(model, name)
+    if len(models.by_name.get(model, ())) != 1 or field is None or models.is_relation(field) or field['list']:
+        return 'the data field has no unique scalar binding in the mapped Prisma schemas'
+    if f'{description["file"]}:{model}.{name}' not in issue.review_sites:
+        return 'the source binding used by these writers changed'
+    if 'writer_review_gaps' not in graph._derived:
+        # A saved owner stage does not mark its queries. Read the actual current
+        # writes once when the first writer review is verified on this handle.
+        writes = graph.writes(by_name=True, fold=False)
+        tests = _test_files(graph)
+        coverage = {file for gap in graph.query_coverage()['issues'] if gap['query'] == 'writes' for file in gap['files']}
+        opaque = {row['file'] for row in writes if row['how'] in ('prisma', 'sql') and row.get('unclear')}
+        graph._derived['writer_review_gaps'] = tuple(sorted(file for file in coverage | opaque
+                                                            if file not in tests and not is_test_file(file)))
+    gaps = graph._derived['writer_review_gaps']
+    return f'not every production write can be checked ({gaps[0]})' if gaps else ''
 
 
 # ---- fields written together with one field: together candidates for show -----------------------
@@ -1076,7 +1115,8 @@ def labels(change, named=None, *, reuse=False):
                                   parts=(('', f'{head["file"]}:{head["name"]}', 'disagrees with '
                                           + ', '.join(f'{table["file"]}:{table["name"]}' for table in tables[1:]) + ': '
                                           + _ascii_part('; '.join(parts)), 'derive these tables from one source'),),
-                                  fresh=frozenset({''}) if fresh else frozenset()))
+                                  fresh=frozenset({''}) if fresh else frozenset(),
+                                  review_sites=tuple(sorted(f'{table["file"]}:{table["name"]}' for table in tables))))
     return found
 
 
@@ -1131,6 +1171,64 @@ def standing_inventory(issues, known):
                 and any(member not in issue.fresh for member, *_ in issue.parts)
                 and not ignore_covers(issue, known)}
     return [[name, short] for name, short in standing.items()]
+
+
+REVIEW_VERSION = 'structure-v1:'
+REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
+
+
+def review_proof(graph, matches, *, live=False):
+    """The versioned proof of one fully located historical structural group, or why it cannot be reviewed."""
+    from ..map.common import content_digest
+    from .deps import digest
+    if len(matches) != 1:
+        return '', 'the structural finding is absent' if not matches else 'the finding name identifies several groups'
+    issue = matches[0]
+    sites = issue.review_sites
+    if issue.family not in REVIEW_FAMILIES or not sites or len(sites) != len(set(sites)):
+        return '', 'the current structural check cannot prove every member'
+    if issue.fresh:
+        return '', 'the finding has a member this task introduced'
+    if issue.family == 'writers' and (problem := writers_review_problem(graph, issue)):
+        return '', problem
+    sources = []
+    for file in sorted({site.rpartition(':')[0] for site in sites}):
+        row = graph.con.execute('SELECT sha, module, parse_error FROM file WHERE path = ?', (file,)).fetchone()
+        if not row or not row[0] or row[2]:
+            return '', f'{file} has no complete map evidence'
+        path = graph.root / file
+        if live and (not path.is_file() or content_digest(path) != row[0]):
+            return '', f'{file} changed since the structural check read it'
+        sources.append((file, row[0], row[1]))
+    return REVIEW_VERSION + digest((issue.name, issue.family, sites, sorted(issue.nodes), sources,
+                                    issue.review_facts)), ''
+
+
+def review_matches(graph, issues, entries):
+    """Find which stored reviews still match exactly, and keep the reason for focused lookup."""
+    named = {entry.finding for entry in entries if entry.act == 'reviewed'}
+    if not named:
+        return {}
+    groups = {name: [] for name in named}
+    records = {name: [] for name in named}
+    for issue in issues:
+        if issue.name in groups:
+            groups[issue.name].append(issue)
+    for entry in entries:
+        if entry.finding in records:
+            records[entry.finding].append(entry)
+    result = {}
+    for name in groups:
+        matches, same_name = groups[name], records[name]
+        if len(same_name) != 1:
+            result[name] = ('the finding has conflicting catalog entries', matches)
+            continue
+        fingerprint, reason = review_proof(graph, matches)
+        review = same_name[0]
+        if fingerprint and (fingerprint != review.fingerprint or review.sites != matches[0].review_sites):
+            reason = 'the members or their source evidence changed'
+        result[name] = (reason, matches)
+    return result
 
 
 def brief_lines(cfg):

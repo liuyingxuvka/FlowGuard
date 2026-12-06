@@ -172,6 +172,152 @@ def test_backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed
     assert not (root / '.flowguard/ledger.toml').exists()
 
 
+def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(tmp_path):
+    import tomllib
+
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    text = ('export function {name}(items: number[], rate: number): number {{\n  let sum = 0;\n'
+            '  for (const item of items) {{\n    if (item > {limit}) {{ sum += item * rate; }} else {{ sum += item; }}\n'
+            '  }}\n  return Math.round(sum * 100) / 100;\n}}\n')
+    copies = {f'src/copy{number}_{side}.ts': text.format(name=f'total{number}', limit=limit)
+              for number in range(5) for side, limit in (('a', 10), ('b', 20))}
+    root = _commit(tmp_path, copies)
+    cfg = load_config(root)
+    expected = {f'copies:total{number}' for number in range(5)}
+
+    def standing():
+        code, output = _flowguard(root, 'check', '--static', '--all')
+        assert code == 0 and 'loosened:' not in output, output
+        return {name for name, _ in cache.structure_summary(cfg)['backlog']}
+
+    code, output = _flowguard(root, 'new-task')
+    assert code == 0, output
+    assert standing() == expected
+    for name in sorted(expected):
+        code, output = _flowguard(root, 'known', 'add', name, '--act', 'reviewed', '--why',
+                                  'The reports have intentionally different ranges', '--evidence',
+                                  'Compared the two price report inputs against their documented limits')
+        assert code == 0 and 'review recorded for these exact members' in output, output
+    assert standing() == set()
+
+    catalog = root / '.flowguard/known.toml'
+    records = tomllib.loads(catalog.read_text(encoding='utf-8'))['known']
+    row = records['copies-total2']
+    assert row['sites'] == ['src/copy2_a.ts:total2', 'src/copy2_b.ts:total2']
+    assert row['fingerprint'].startswith('structure-v1:')
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', row['reviewed_at'])
+    code, output = _flowguard(root, 'show', 'copies:total2')
+    assert code == 0 and 'reviewed, kept with the same evidence' in output, output
+    assert row['why'] in output and row['evidence'] in output and row['reviewed_at'] in output, output
+
+    peer = 'src/copy2_b.ts'
+    _write(root, {peer: copies[peer].replace('sum += item * rate;', 'sum += (item * rate);')})
+    assert standing() == {'copies:total2'}
+    code, output = _flowguard(root, 'show', 'known.copies-total2')
+    assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
+
+    # A missing or unreadable member invalidates the historical review without creating a catalog red.
+    (root / peer).unlink()
+    assert standing() == set()
+    code, output = _flowguard(root, 'show', 'copies:total2')
+    assert code == 0 and 'review expired: the structural finding is absent' in output, output
+    _write(root, {peer: copies[peer]})
+    assert standing() == set()
+
+    _write(root, {peer: copies[peer].replace('sum += item * rate;', 'sum += (item * rate);')})
+    code, output = _flowguard(root, 'known', 'add', 'copies:total2', '--act', 'reviewed', '--why',
+                              'Rechecked the reports after a source-only edit', '--evidence', 'Read both current copies')
+    assert code == 0 and 'known.copies-total2' in output, output
+    updated = tomllib.loads(catalog.read_text(encoding='utf-8'))['known']
+    assert updated['copies-total2']['fingerprint'] != row['fingerprint']
+    assert {key: value for key, value in records.items() if key != 'copies-total2'} == {
+        key: value for key, value in updated.items() if key != 'copies-total2'}
+    assert standing() == set()
+
+    _commit(root, message='Preserve legitimate structural reviews')
+    raw = catalog.read_text(encoding='utf-8')
+    _write(root, {'.flowguard/known.toml': raw.replace('different ranges', 'separate purposes')})
+    assert standing() == set()
+    catalog.unlink()
+    assert standing() == expected
+
+
+def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog_project):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    root = backlog_project
+    finding = 'labels:src/a.ts:TYPE_LABELS'
+    review = ['known', 'add', finding, '--act', 'reviewed', '--why', 'Short labels fit a compact screen',
+              '--evidence', 'Read both display-specific tables']
+    code, output = _flowguard(root, *review, '--site', 'src/a.ts:TYPE_LABELS')
+    assert code == 2 and 'without --site' in output, output
+    code, output = _flowguard(root, *review[:2], 'same:LOCK', *review[3:])
+    assert code == 2 and 'exact structural finding' in output, output
+    _write(root, {'src/b.ts': LABELS % ('KIND_LABELS', 'Ui Areas')})
+    code, output = _flowguard(root, *review)
+    assert code == 2 and 'this task introduced' in output, output
+    _write(root, {'src/b.ts': LABELS % ('KIND_LABELS', 'Areas')})
+    code, output = _flowguard(root, *review)
+    assert code == 0 and 'src/a.ts:TYPE_LABELS, src/b.ts:KIND_LABELS' in output, output
+    code, output = _flowguard(root, *review)
+    assert code == 2 and 'already has an active review' in output, output
+
+    for route in ('pytest', 'static', 'check'):
+        code, output = _run(root, route)
+        assert code == 0 and 'loosened:' not in output, output
+        _, summary = _standing(output, structure=1, fallbacks=3)
+        assert 'missing columns' in summary and 'TYPE_LABELS' not in summary, output
+
+    _commit(root, message='Record the reviewed label group')
+    code, output = _flowguard(root, 'new-task')
+    assert code == 0, output
+    code, output = _run(root, 'check')
+    assert code == 0, output
+    cfg = load_config(root)
+    snapshot = cache.structure_summary(cfg)
+    assert snapshot['backlog_reviews'] and snapshot['backlog_clean']
+    assert cache.structure_inventory(cfg, baseline=cache.structure_baseline(snapshot)) is None
+
+    _write(root, {'legacy.py': LEGACY + NEW_FALLBACK})
+    code, output = _run(root, 'static')
+    assert code == 1, output
+    lines, _ = _standing(output, structure=1, fallbacks=3)
+    assert any(line.startswith('red: ') and 'new_silent_default' in line for line in lines), output
+
+
+def test_review_append_preserves_the_catalog_when_encoding_fails(backlog_project, monkeypatch, capsys):
+    import tomllib
+
+    from flowguard.intent import cli, ledger
+
+    root = backlog_project
+    name = '.flowguard/known.toml'
+    _write(root, {name: '[known.keep]\nsites = ["legacy.py:read_amount"]\nwhy = "historical importer"\nact = "leave"\n'})
+    path = root / name
+    original = path.read_bytes()
+    evidence = 'Read both display-specific tables, including the DEL marker \x7f'
+    add = ['known', 'add', 'labels:src/a.ts:TYPE_LABELS', '--act', 'reviewed', '--why',
+           'Short labels fit a compact screen', '--evidence', evidence, '--id', 'control-labels']
+
+    quote = ledger._quote
+    with monkeypatch.context() as context:
+        context.setattr(ledger, '_quote', lambda words: '"\x7f"' if words == evidence else quote(words))
+        assert cli.main(['--root', str(root), *add]) == 2
+    assert 'Illegal' in capsys.readouterr().err
+    assert path.read_bytes() == original
+
+    code, output = _flowguard(root, *add)
+    assert code == 0, output
+    persisted = path.read_bytes()
+    assert b'\\u007f' in persisted and b'\x7f' not in persisted
+    known = tomllib.loads(persisted.decode('utf-8'))['known']
+    assert known['keep'] == tomllib.loads(original.decode('utf-8'))['known']['keep']
+    assert known['control-labels']['evidence'] == evidence
+
+
 def test_vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filtered(vitest_home):
     from flowguard.intent.signals import MAP_CHECKS_NOT_RUN
     from tests.intent_engine.test_vitest_adapter import VITEST, _vitest
@@ -207,3 +353,20 @@ def test_vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filte
     assert ': 1 red; ' in lines[0] and MAP_CHECKS_NOT_RUN not in output, output
     [red] = [line for line in lines[1:] if line.startswith('red: ')]
     assert 'new_silent_default' in red and lines.index(red) < lines.index(summary), output
+
+    _write(root, {'legacy.py': LEGACY})
+    code, output = _flowguard(root, 'known', 'add', 'labels:src/a.ts:TYPE_LABELS', '--act', 'reviewed', '--why',
+                              'The smaller view abbreviates its labels', '--evidence', 'Read both label declarations')
+    assert code == 0, output
+    _commit(root, message='Preserve the review and set a clean warm scope')
+    for args in (('new-task',), ('check', '--static')):
+        code, output = _flowguard(root, *args)
+        assert code == 0, output
+    code, output = _vitest(root, vitest_home, 'tests/ready.test.mjs')
+    assert code == 0 and MAP_CHECKS_NOT_RUN in output, output
+    _standing(output, structure=0, fallbacks=3)
+
+    _write(root, {'src/b.ts': '// A clarification outside the label table.\n' + LABELS % ('KIND_LABELS', 'Areas')})
+    code, output = _vitest(root, vitest_home, 'tests/ready.test.mjs')
+    assert code == 0 and MAP_CHECKS_NOT_RUN in output, output
+    _standing(output, structure=1, fallbacks=3)

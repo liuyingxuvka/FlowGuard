@@ -36,8 +36,9 @@ def _brief_line(text, more=0, tail=''):
     return (text if len(text) <= width else text[:width - 3] + '...') + tail
 
 
-KNOWN_ORDER = {'ask': 0, 'fix': 2, 'leave': 3, 'ignore': 4}     # an asked question is still open: after those not asked
-KNOWN_WORDS = {'fix': 'to fix when its code changes', 'leave': 'left as it is', 'ignore': 'ignored, not reported'}
+KNOWN_ORDER = {'ask': 0, 'fix': 2, 'leave': 3, 'ignore': 4, 'reviewed': 5}
+KNOWN_WORDS = {'fix': 'to fix when its code changes', 'leave': 'left as it is', 'ignore': 'ignored, not reported',
+               'reviewed': 'structural review recorded'}
 
 
 def _known_order(entries):

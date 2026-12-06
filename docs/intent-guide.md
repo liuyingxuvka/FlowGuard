@@ -6,6 +6,24 @@ In pytest, Vitest, `check` and `check --static`, `before: standing backlog` coun
 
 The first `init` previews existing structure and high-risk exception sites. If an optional reader is missing, setup prints why the baseline preview is unavailable. `ledger init` records existing fallback handlers and shows representative production sites. `new-task` includes historical examples and the unreviewed ledger count in its brief. Old findings recorded at the baseline are nonblocking. New violations still fail.
 
+For a historical structure finding you have checked and decided to keep,
+record the reason and the evidence you inspected. For example:
+
+```bash
+python -m flowguard known add copies:total --act reviewed \
+  --why "The export and checkout serve different price ranges" \
+  --evidence "Checked both implementations against the two documented price ranges"
+python -m flowguard show copies:total
+```
+
+FlowGuard verifies the complete group against the task baseline and stores the
+review, timestamp, and proof in `.flowguard/known.toml`. While that proof still
+matches, the finding leaves the open count without a `loosened` line. If its
+members or their source change, the still-present finding returns to the count.
+Inspect the current evidence and repeat `known add` to refresh an expired review.
+This applies where the static check can prove every member. New violations and
+the existing `ask`, `fix`, `ignore`, and `leave` decisions retain their behavior.
+
 A pipeline consumer that closes standard output can stop the CLI quietly. Failures inside a check still reach the caller or the report.
 
 The static map records literal values only where their source syntax and numeric representation can be read reliably. A declaration with an unsupported value can still supply its source location.

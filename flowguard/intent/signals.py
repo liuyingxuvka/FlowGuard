@@ -109,7 +109,7 @@ def ignore_covers(issue, entries):
     """Whether known.toml's `act = "ignore"` entries cover the finding `issue`: its family may be ignored, an ignore
     entry names it and no entry of another act does. `deliver` counts its members without a line, and the session
     brief leaves it out of its count of open structure problems (`health.assess`)."""
-    acts = [entry.act for entry in entries if entry.finding == issue.name]
+    acts = [entry.act for entry in entries if entry.finding == issue.name and entry.act != 'reviewed']
     return FAMILIES[issue.family][2] and bool(acts) and all(act == 'ignore' for act in acts)
 
 
@@ -206,7 +206,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     one when an ignore entry covers it.
     Pure: no map, no Git, no file."""
     touched_functions, touched_files = frozenset(touched_functions), frozenset(touched_files)
-    entries = list(known)
+    entries = [entry for entry in known if entry.act != 'reviewed']
     for entry in entries:
         if entry.act not in ACTS:
             raise ValueError(f'known.{entry.id}: act is one of {", ".join(ACTS)}, not {entry.act!r}')

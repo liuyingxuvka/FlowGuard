@@ -732,12 +732,13 @@ def git_files(root) -> frozenset[str]:
 
 
 
-def atomic_write_text(path: Path, text: str) -> None:
-    """Replace a disposable cache atomically, leaving no partial shared file."""
+def atomic_write_text(path: Path, text: str, *, newline=None) -> None:
+    """Replace the file atomically, leaving no partial shared file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False,
+                                         newline=newline) as stream:
             temporary = Path(stream.name)
             stream.write(text)
         os.replace(temporary, path)

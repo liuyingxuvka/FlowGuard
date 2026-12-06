@@ -167,7 +167,8 @@ def test_the_red_of_an_invalid_entry_or_file_names_it_once(tmp_path, capsys):
     assert cli.main(['--root', str(tmp_path), 'check', '--static']) == 1
     assert capsys.readouterr().out.splitlines()[1:] == [
         "red: rules.toml: holds only [rule.<id>] tables, not 1 -> move each entry under [rule.<id>] in rules.toml",
-        "red: known.night-transfer: act is one of leave, ask, fix, ignore, not 'later' -> correct [known.night-transfer] in known.toml"]
+        "red: known.night-transfer: act is one of leave, ask, fix, ignore, reviewed, not 'later' "
+        '-> correct [known.night-transfer] in known.toml']
 
 BASE = 'sites = ["src/fees.py:fee"]\nwhy = "w"\nact = "leave"\n'
 
@@ -176,7 +177,8 @@ BASE = 'sites = ["src/fees.py:fee"]\nwhy = "w"\nact = "leave"\n'
     ('why = "w"\nact = "leave"\n', 'missing sites'),
     ('sites = ["src/fees.py:fee"]\nact = "leave"\n', 'missing why'),
     ('sites = ["src/fees.py:fee"]\nwhy = "w"\n', 'missing act'),
-    (BASE + 'kind = "x"\n', 'unknown key kind (known.toml entries have sites, why, act, ask, asked, fix, source, finding)'),
+    (BASE + 'kind = "x"\n', 'unknown key kind (known.toml entries have sites, why, act, ask, asked, fix, source, finding, '
+                            'evidence, reviewed_at, fingerprint)'),
     (BASE.replace('["src/fees.py:fee"]', '[]'), 'sites is a non-empty list of path:symbol'),
     (BASE.replace('["src/fees.py:fee"]', '"src/fees.py:fee"'), 'sites is a non-empty list of path:symbol'),
     (BASE.replace('["src/fees.py:fee"]', '[3]'), 'a site is a string path:symbol, not 3'),
@@ -186,7 +188,7 @@ BASE = 'sites = ["src/fees.py:fee"]\nwhy = "w"\nact = "leave"\n'
     (BASE.replace('src/fees.py:fee', 'src\\\\fees.py:fee'), 'site src\\fees.py:fee needs a repository-relative path before the colon (forward slashes, no ..)'),
     (BASE.replace('src/fees.py:fee', 'src/fees.py:'), 'site src/fees.py: needs a function, object.method, constant or Model.field after the colon'),
     (BASE.replace('"w"', '" "'), 'why says what the matter is: it is empty'),
-    (BASE.replace('"leave"', '"maybe"'), "act is one of leave, ask, fix, ignore, not 'maybe'"),
+    (BASE.replace('"leave"', '"maybe"'), "act is one of leave, ask, fix, ignore, reviewed, not 'maybe'"),
     (BASE.replace('"leave"', '"ask"'), 'act = "ask" needs ask: the question for the owner'),
     (BASE + 'asked = "12.11.2026"\n', "asked is a date written YYYY-MM-DD, not '12.11.2026'"),
     (BASE + 'asked = "2026-02-30"\n', 'asked 2026-02-30 is no calendar date'),
@@ -195,6 +197,11 @@ BASE = 'sites = ["src/fees.py:fee"]\nwhy = "w"\nact = "leave"\n'
     (BASE.replace('"leave"', '"ignore"'), 'act = "ignore" is only for a finding of an automatic structure check'),
     (BASE.replace('"leave"', '"ignore"') + 'finding = "pair:A>B"\n', 'act = "ignore" is only for a finding of an automatic structure check'),
     (BASE.replace('"leave"', '"ignore"') + 'finding = "same:WEEKS"\n', 'act = "ignore" is only for a finding of an automatic structure check'),
+    (BASE + 'evidence = "looked at code"\n', 'evidence, reviewed_at and fingerprint belong only to act = "reviewed"'),
+    (BASE.replace('"leave"', '"reviewed"') + 'finding = "same:WEEKS"\n',
+     'act = "reviewed" needs an exact structural finding with complete review evidence'),
+    (BASE.replace('"leave"', '"reviewed"') + 'finding = "copies:fee"\nevidence = "review"\nreviewed_at = "2026-02-30T00:00:00Z"\n',
+     'reviewed_at needs a UTC timestamp written YYYY-MM-DDTHH:MM:SSZ'),
     (BASE + "source = 'assumed: x'\n", "source 'assumed: x' is neither R<id> \"exact words\", R<id> picked \"exact words\" nor doc PATH \"exact words\""),
     (BASE + 'source = "R1 picked \'Keep one version\'"\n', 'source "R1 picked \'Keep one version\'" names a pick: the option\'s words go between double quotes, R1 picked "exact words"'),
     # A valid site beside an invalid one does not make the entry count.

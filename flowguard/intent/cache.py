@@ -863,7 +863,7 @@ def structure_inventory(cfg, *, baseline, build=None):
     if data is None or generation is None or 'backlog_context' not in data:
         return None
     if build is None:
-        if not baseline or baseline == ':' or not data.get('backlog_clean'):
+        if not baseline or baseline == ':' or not data.get('backlog_clean') or data.get('backlog_reviews'):
             return None
     elif str(build) != generation:
         return None

@@ -186,7 +186,7 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
         first += " (the change is this whole working tree's difference from it)"
     head = [first + ('; ' + note.removeprefix('baseline: ') if note else ''), *notices]
     found = catalog(cfg)
-    waiting = _known_order(entry for entry in found.known.values() if entry.act != 'ignore')
+    waiting = _known_order(entry for entry in found.known.values() if entry.act not in ('ignore', 'reviewed'))
     runs = cache.read_runs(cfg)
     last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
     if note.startswith('baseline: task start,') and last and (metrics := last.get('timing')):
@@ -630,6 +630,8 @@ def show_catalog(cfg, query, full=False):
     from .differences import display
     from .sources import KNOWN, RULES, catalog, catalog_authority, citing, known_sites, parse, shared_archive
     found = catalog(cfg)
+    if query.startswith('known.') and (entry := found.known.get(query.partition('.')[2])) and entry.act == 'reviewed':
+        return _show_review(cfg, entry.finding, (entry,))
     resolved, unresolved = [], []
     if found.known:                     # only a known entry's sites need the map
         with closing(build(cfg.root, roots=cfg.roots)) as graph:
@@ -664,11 +666,15 @@ def show_catalog(cfg, query, full=False):
     for entry in entries:
         act = (f'ask, asked on {entry.asked}' if entry.asked else 'ask, not asked yet') if entry.act == 'ask' else entry.act
         lines.append(f'known.{entry.id}: act {act}')
-        lines.extend(f'    {key}: {getattr(entry, key)}' for key in ('why', 'ask', 'fix') if getattr(entry, key))
+        lines.extend(f'    {key}: {getattr(entry, key)}' for key in ('why', 'ask', 'fix', 'evidence', 'reviewed_at')
+                     if getattr(entry, key))
         for site in entry.sites:
-            lines.append(f'    site {site}' + ('' if entry.id in sites else ' (see the input problem below)'))
+            lines.append(f'    site {site}' + ('' if entry.id in sites or entry.act == 'reviewed'
+                                              else ' (see the input problem below)'))
         if entry.finding:
-            lines.append(f'    finding {entry.finding}: {_finding_state(runs, entry)}')
+            state = (f'python -m flowguard show {entry.finding} checks the review now' if entry.act == 'reviewed'
+                     else _finding_state(runs, entry))
+            lines.append(f'    finding {entry.finding}: {state}')
         if entry.source:
             valid, reason = catalog_authority(parse(entry.source, strict=True), cfg, archive)
             lines.extend(_source_lines(entry.source, valid, reason, archive))
@@ -717,7 +723,7 @@ def _structure_line(cfg, issue):
         if entry.act == 'fix':          # the block's fix step adds `as this change does`: show is no change
             return 'marked to fix when its code changes'
         return KNOWN_WORDS['ignore'] if entry.act == 'ignore' else _known_step(entry)
-    naming = [entry for entry in catalog(cfg).known.values() if entry.finding == issue.name]
+    naming = [entry for entry in catalog(cfg).known.values() if entry.finding == issue.name and entry.act != 'reviewed']
     if not naming:
         return f'structure: {issue.text} -> ' + issue.step.replace(KNOWN_ADD, f'after {RECORDING_RUN}, {KNOWN_ADD}')
     return f'structure: {issue.text} -> ' + '; '.join(f'known.{entry.id}: {step(entry)}' for entry in naming)
@@ -1337,12 +1343,34 @@ def _show_finding(cfg, query):
     from .differences import display
     from .sources import catalog
 
+    entries = [entry for entry in catalog(cfg).known.values() if entry.finding == query]
+    if reviews := [entry for entry in entries if entry.act == 'reviewed']:
+        return _show_review(cfg, query, reviews)
     runs = [run for run in cache.read_runs(cfg) if run['stamp'] is not None]
     lines = [text for run in runs for line in run['lines'] if line['name'] == query for text in _finding_line(line)]
-    lines.extend(_known_line(entry) for entry in catalog(cfg).known.values() if entry.finding == query)
+    lines.extend(_known_line(entry) for entry in entries)
     if not lines:
         last = f" ({runs[0]['run']} at {_when(runs[0]['stamp'])})" if runs else ' (no run recorded)'
         lines.append(f'finding {query}: not in the last run{last}; python -m flowguard check --static --all lists every finding')
+    display('\n'.join(lines))
+    return 0
+
+
+def _show_review(cfg, query, entries):
+    from . import anchors, owners
+    from .differences import display
+
+    with closing(build(cfg.root, roots=cfg.roots)) as graph:
+        found = owners.static_findings(cfg, graph, anchors.collect(graph))
+    reason, issues = found.reviews[query]
+    state = f'review expired: {reason}' if reason else 'reviewed, kept with the same evidence'
+    lines = [f'{query}: {state}']
+    for entry in entries:
+        lines.extend((f'known.{entry.id}: act reviewed', f'    reviewed_at: {entry.reviewed_at}',
+                      f'    why: {entry.why}', f'    evidence: {entry.evidence}',
+                      *(f'    site {site}' for site in entry.sites)))
+    for issue in issues:
+        lines.extend((issue.text, *issue.detail))
     display('\n'.join(lines))
     return 0
 
@@ -1886,10 +1914,12 @@ def add_known_entry(cfg, options):
     from .sources import KNOWN, add_known
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         entry = add_known(cfg, graph, '' if options.finding == '-' else options.finding, act=options.act, why=options.why,
-                          ask=options.ask, identifier=options.identifier, sites=options.site)
+                          ask=options.ask, identifier=options.identifier, sites=options.site, evidence=options.evidence)
     print(f'known.{entry.id} added to {KNOWN}: act {entry.act}, sites {", ".join(entry.sites)}'
           + (f', finding {entry.finding}' if entry.finding else ''))
-    if entry.act != 'ask':
+    if entry.act == 'reviewed':
+        print(f'review recorded for these exact members; python -m flowguard show {entry.finding} checks it now')
+    elif entry.act != 'ask':
         print('the next run lists it as loosened, as every new entry whose act is not ask')
     return 0
 
@@ -4347,6 +4377,7 @@ def main(argv=None):
     from .sources import ACTS
     known_add.add_argument('--act', required=True, choices=ACTS)
     known_add.add_argument('--why', required=True, help='what the matter is')
+    known_add.add_argument('--evidence', default='', help='review evidence (with --act reviewed)')
     known_add.add_argument('--ask', default='', help='the question for the owner (with --act ask)')
     known_add.add_argument('--id', dest='identifier', default='', help="the entry's id; the finding's name by default")
     known_add.add_argument('--site', action='append', default=[], help='path:symbol, instead of the finding\'s places')

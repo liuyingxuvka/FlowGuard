@@ -84,10 +84,13 @@ class Findings:
     touched_files: frozenset = frozenset()          # touched (`deliver`); files for a file-level member
     old_parameters: frozenset = frozenset()         # the same names whose copies took the different parameters they
                                                     # take now at the baseline (`anchors.parameters_then`)
+    review_entries: list = field(default_factory=list)  # catalog records relevant to current structural reviews
+    reviews: dict = field(default_factory=dict)      # exact finding name -> (current review reason, raw issues)
 
     def extend(self, other):
         self.issues.extend(other.issues)
         self.known.extend(other.known)
+        self.review_entries.extend(other.review_entries)
         self.lines.extend(other.lines)
         self.ran |= other.ran
         self.touched_functions |= other.touched_functions
@@ -2482,7 +2485,9 @@ def _loaded_map_stage(saved):
 
     issues = [Issue(**dict(issue, nodes=frozenset(issue['nodes']), files=frozenset(issue['files']),
                            fresh=frozenset(issue['fresh']), parts=tuples(issue['parts']), detail=tuples(issue['detail']),
-                           held_files=tuples(issue['held_files']))) for issue in saved['issues']]
+                           held_files=tuples(issue['held_files']), review_sites=tuple(issue.get('review_sites', ())),
+                           review_facts=tuples(issue.get('review_facts', ()))))
+              for issue in saved['issues']]
     lines = [Line(**dict(line, places=tuples(line['places']), detail=tuples(line['detail']))) for line in saved['lines']]
     return Findings(issues=issues, lines=lines, stats=saved['stats'].copy(), ran=set(saved['ran']))
 
@@ -2552,6 +2557,11 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
         found.extend(stage('uncreated', lambda: health.uncreated(change)))
     with timed_step('map labels'):
         found.extend(stage('labels', lambda: health.labels(change, reuse=memo and not everything)))
+    if found.review_entries:
+        found.reviews = health.review_matches(graph, [*found.issues, *inventory_only], found.review_entries)
+        closed = {name for name, (reason, _) in found.reviews.items() if not reason}
+        found.issues = [issue for issue in found.issues if issue.name not in closed]
+        inventory_only = [issue for issue in inventory_only if issue.name not in closed]
     backlog = health.standing_inventory([*found.issues, *inventory_only], found.known)
     if replay:
         found.extend(discover(cfg, graph, index, change, everything=everything))
@@ -2559,6 +2569,8 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     found.issues = sources.remaining_finding_sites(cfg, graph, found.issues)
     found = families_ran(health.assess(found), index)
     found.summary.update(backlog=backlog, backlog_context=context, backlog_clean=not change.files)
+    if found.reviews:
+        found.summary['backlog_reviews'] = True
     found.ran.add('pair')
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
     found.old_parameters = old_parameters(change, index)
@@ -3256,6 +3268,8 @@ def check_findings(cfg, graph, index, base=None, *, everything=False, static=Non
     checked = health.assess(families_ran(Findings().extend(static).extend(found), index))
     for key in ('backlog', 'backlog_context', 'backlog_clean'):
         checked.summary[key] = static.summary[key]
+    if static.summary.get('backlog_reviews'):
+        checked.summary['backlog_reviews'] = True
     return checked
 
 
