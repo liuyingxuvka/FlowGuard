@@ -867,12 +867,20 @@ def test_untouched_known_result_and_changed_catalog_wording_are_explicit(tmp_pat
                       '.flowguard/known.toml': known.replace('finding = "copies:flag"\n        act = "leave"',
                                                             'finding = "copies:flag"\n        act = "ignore"')})
     assert cli.static_check(cfg) == 0
-    assert 'impact: rules: rule.flag text changed since task start (source R73 unchanged)' in capsys.readouterr().out
+    brief = capsys.readouterr().out
+    assert len(brief.splitlines()) <= 3 and 'loosened: known.preview changed' in brief, brief
+    assert 'known.reset' in brief and "loosening an agreement is the owner's decision" in brief, brief
+    assert 'python -m flowguard show --last' in brief, brief
     assert cli.show_last(cfg) == 0
     shown = capsys.readouterr().out
+    assert 'impact: rules: rule.flag text changed since task start (source R73 unchanged)' in shown, shown
     assert 'act: leave -> ignore' in shown and 'finding: copies:flag' in shown and 'quote verified' in shown, shown
     _write(tmp_path, {'.flowguard/rules.toml': rules.replace('use the setter', 'for flags')})
     assert cli.static_check(cfg) == 0
+    brief = capsys.readouterr().out
+    assert len(brief.splitlines()) <= 3 and 'loosened:' in brief and 'rule.flag' in brief, brief
+    assert "loosening an agreement is the owner's decision" in brief, brief
+    assert cli.show_last(cfg) == 0
     shown = capsys.readouterr().out
     assert 'loosened: rule.flag changed source' in shown and 'rules: rule.flag text changed' not in shown, shown
 

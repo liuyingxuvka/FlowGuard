@@ -86,7 +86,7 @@ Offline CSV row for the same invoice: INV-42,6
 但项目里的**两个普通单测全绿通过**（`2 passed`，退出码 `0`）——一个只测在线结账第 5 天，另一个只测离线导出第 3 天宽限期。用**完全相同的测试命令加上 FlowGuard 6.2**，退出码立刻变 `1`，一次揪出 3 个问题：
 
 ```console
-red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Ex...es unrelated programming errors together -> python -m flowguard ledger check prints what to change
+red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
 red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```

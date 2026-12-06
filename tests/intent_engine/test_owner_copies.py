@@ -1317,6 +1317,9 @@ def test_known_add_names_check_all_which_reports_the_look_alike_of_a_reference_t
 
 
 def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
     body = ("export function total(items: number[], rate: number): number {{\n  let sum = 0;\n"
             "  for (const item of items) {{\n    if (item > {limit}) {{ sum += item * rate; }} else {{ sum += item; }}\n  }}\n"
             "  return Math.round(sum * 100) / 100;\n}}\n")
@@ -1324,12 +1327,22 @@ def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(t
     (tmp_path / 'src/a.ts').write_text(body.format(limit=10).replace('* 100) / 100', '* 1000) / 1000'), encoding='utf-8')
     static = lambda: _check(tmp_path, '--static')
     code, text = static()
-    assert code == 0 and _block(text)[1:] == ['before: copies total at a.ts:total differed from b.ts:total at task start '
-                                              '-> there at task start; yours to change if your task is about it'], text
+    assert code == 0 and _block(text)[1:] == [
+        'before: copies total at a.ts:total differed from b.ts:total at task start '
+        '-> there at task start; yours to change if your task is about it',
+        'before: standing backlog: 1 open structure issue (copy total) -> not blocking; flowguard check --static --all',
+    ], text
+    cfg = load_config(tmp_path)
+    original = cache.read_last(cfg, cache.STATIC)
+    assert [(line['kind'], line['places']) for line in original['lines'] if line['name'] == 'copies:total'] == [
+        ('before', ['src/a.ts:total', 'src/b.ts:total'])]
     _known_ignore(tmp_path, 'copies:total', 'the two totals round differently on purpose until the reports merge')
     code, text = static()
     assert code == 0 and _block(text)[1:] == ['loosened: known.copies-total added with act = "ignore" -> name it in your report; '
                                               "loosening an agreement is the owner's decision"], text
+    current = cache.read_last(cfg, cache.STATIC)
+    assert current['stamp'] > original['stamp'] and current['ignored'] > 0
+    assert not {'copies:total', 'standing backlog'} & {line['name'] for line in current['lines']}
 
 
 def test_a_copies_problem_lists_the_same_functions_after_a_file_is_mapped_again(tmp_path):
@@ -1374,6 +1387,9 @@ def test_a_copies_problem_this_task_made_is_impact_and_known_add_with_act_ignore
 
 
 def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
     _project(tmp_path, {'a/contracts.py': '''
         from enum import StrEnum
 
@@ -1401,12 +1417,17 @@ def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path
     assert code == 0 and _block(text)[1:] == [
         'before: declarations AvailabilityStatus at a/contracts.py:4 was broken at task start -> '
         + declaration_step.format('AvailabilityStatus')], text
+    cfg = load_config(tmp_path)
+    original = cache.read_last(cfg, cache.REPO)
     (tmp_path / 'b/kinds.py').write_text('from typing import Literal\nKind = Literal["member", "guest", "staff"]\n', encoding='utf-8')
     code, text = _check(tmp_path)
-    assert code == 0 and _block(text)[1:] == [
-        standing,
-        "impact: declarations Kind: a/kinds.py:2 declares 'guest' | 'member'; b/kinds.py:2 declares 'guest' | 'member' | 'staff' "
-        '-> ' + declaration_step.format('Kind')], text
+    difference = ("declarations Kind: a/kinds.py:2 declares 'guest' | 'member'; "
+                  "b/kinds.py:2 declares 'guest' | 'member' | 'staff'")
+    assert code == 0 and _block(text)[1:] == [f'impact: {difference} -> {declaration_step.format("Kind")}', standing], text
+    current = cache.read_last(cfg, cache.REPO)
+    assert current['stamp'] > original['stamp']
+    assert [(line['kind'], line['text'], line['step']) for line in current['lines'] if line['name'] == 'declarations:Kind'] == [
+        ('impact', difference, declaration_step.format('Kind'))]
 
 
 def test_two_typescript_union_declarations_with_different_members_are_a_lead(tmp_path):
@@ -1593,12 +1614,17 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
     source = tmp_path / 'src/app/model_source.py'
     source.write_text(source.read_text(encoding='utf-8').replace('raise KeyError(name)', 'raise KeyError("no " + name)'),
                       encoding='utf-8')
-    code, text = _check(tmp_path, '--static')            # the task touches one copy: its line alone (R99)
-    assert code == 0 and _block(text)[1:] == [
-        'before: copies _literal at model_source.py:_literal differed from build_runtime.py:_literal at task start '
-        '-> there at task start; yours to change if your task is about it'], text
-    shown = _cli_fixture.last(tmp_path).splitlines()
-    shown_line = _block(text)[1].replace('model_source.py', 'src/app/model_source.py').replace('build_runtime.py', 'packaging/build_runtime.py')
+    code, text = _check(tmp_path, '--static')            # R99: one touched copy and the independent standing total.
+    finding = ('before: copies _literal at model_source.py:_literal differed from build_runtime.py:_literal at task start '
+               '-> there at task start; yours to change if your task is about it')
+    headline, *block = _block(text)
+    assert code == 0 and block == [
+        finding, 'before: standing backlog: 1 open structure issue (copy _literal) '
+                 '-> not blocking; flowguard check --static --all'], text
+    status, full = _flowguard(tmp_path, 'show', '--last', '--full')
+    assert status == 0 and headline in full, full
+    shown = full.splitlines()
+    shown_line = finding.replace('model_source.py', 'src/app/model_source.py').replace('build_runtime.py', 'packaging/build_runtime.py')
     assert shown[shown.index(shown_line) + 1:][:3] == [
         '    packaging/build_runtime.py:4 _literal(tree, name): called by no function through a call the map resolved',
         '    src/app/model_source.py:4 _literal(tree, name): structural similarity 1.00 to the first copy; called by no '
@@ -1634,6 +1660,8 @@ def test_a_third_copy_a_task_adds_names_the_copies_it_differs_from_and_its_detai
     # `impact: copies _section: app/report_c.py:_section has another body than the same-named _section in
     # app/report_a.py, app/report_b.py -> fix it, or say why in your report` and the finding's name, with no
     # similarity, signature, caller or difference.
+    from tests.intent_engine.test_static_check import _flowguard
+
     def section(key, title, rows, lines, row, mark, shown):
         return SECTION.format(key=key, title=title, rows=rows, lines=lines, row=row, mark=mark, shown=shown)
     _project(tmp_path, {'app/__init__.py': '', 'app/report_a.py': section('a', 'title', 'rows', 'lines', 'row', '-', 'str'),
@@ -1646,8 +1674,11 @@ def test_a_third_copy_a_task_adds_names_the_copies_it_differs_from_and_its_detai
     standing = ('before: standing backlog: 1 open structure issue (copy _section) '
                 '-> not blocking; flowguard check --static --all')
     code, text = _check(tmp_path, '--static')
-    assert code == 0 and _block(text)[1:] == [standing, impact], text
-    shown = _cli_fixture.last(tmp_path).splitlines()
+    headline, *block = _block(text)
+    assert code == 0 and block == [impact, standing], text
+    status, full = _flowguard(tmp_path, 'show', '--last', '--full')
+    assert status == 0 and headline in full, full
+    shown = full.splitlines()
     line = shown.index(impact.replace('report_', 'app/report_'))
     assert shown[line + 1:line + 10] == [
         '    app/report_a.py:1 _section(title, rows): called by 1 function through a resolved call: build_a (app/report_a.py:8)',

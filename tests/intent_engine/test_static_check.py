@@ -1957,7 +1957,8 @@ def test_a_table_the_code_reads_or_deletes_but_never_fills_is_a_structure_proble
     # the change touches deputiesOf, which reads Deputy: the problem was there before
     assert code == 0 and _block(text) == [
         before.format('Deputy', 'deputiesOf') + ' -> there at task start; yours to change if your task is about it',
-        'before: standing backlog: 1 open structure issue (row creation Request) -> not blocking; flowguard check --static --all',
+        'before: standing backlog: 2 open structure issues (row creation Deputy, row creation Request) '
+        '-> not blocking; flowguard check --static --all',
     ], text
 
 
@@ -2126,9 +2127,14 @@ def test_an_ondelete_pair_keeps_its_name_and_its_known_entry_when_the_other_sche
     assert 'ondelete:prisma/a.prisma~prisma/b.prisma' in _names(tmp_path), _names(tmp_path)
     code, text = _static(tmp_path)
     # the change added no difference: the pair is before, as the change touches one of its schemas
-    assert _block(text) == [turned + ' -> there at task start; yours to change if your task is about it',
-                            'impact: columns a.prisma against prisma/b.prisma: a.prisma lacks missing table Barn; missing table Shed '
-                                    '-> fix it, or say why in your report'], text
+    assert code == 0 and _block(text) == [
+        turned + ' | there at task start; yours to change if your task is about it -> python -m flowguard show --last',
+        'before: standing backlog: 1 open structure issue (onDelete a.prisma) -> not blocking; flowguard check --static --all',
+    ], text
+    assert [line for line, _ in _last(tmp_path, 'impact: ')] == [
+        'impact: columns prisma/a.prisma against prisma/b.prisma: prisma/a.prisma lacks missing table Barn; missing table Shed '
+        '-> fix it, or say why in your report',
+    ]
     code, text = _flowguard(tmp_path, 'known', 'add', 'ondelete:prisma/a.prisma~prisma/b.prisma', '--act', 'ignore', '--why',
                             'the second schema cascades on purpose, the owner keeps both', '--site', 'prisma/b.prisma:Room.unitId')
     assert code == 0, text
@@ -2145,7 +2151,11 @@ def test_a_change_to_either_schema_of_an_open_ondelete_pair_gets_the_touched_lea
         path.write_text(saved + '// reviewed\n', encoding='utf-8')
         code, text = _static(tmp_path)
         assert code == 0 and _block(text) == [
-            'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start -> there at task start; yours to change if your task is about it'], (file, text)
+            'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start '
+            '-> there at task start; yours to change if your task is about it',
+            'before: standing backlog: 1 open structure issue (onDelete schema.sqlite.prisma) '
+            '-> not blocking; flowguard check --static --all',
+        ], (file, text)
         assert _detail(tmp_path, 'before: onDelete ') == [
             'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma',
             'prisma/schema.prisma (sqlserver): Room.unit room(unitid)->unit: NoAction/Restrict',
@@ -2170,8 +2180,12 @@ def test_a_mapping_added_to_both_schemas_adds_no_ondelete_difference(tmp_path, h
     _write(tmp_path, {'prisma/schema.prisma': _mapped(old, how), 'prisma/schema.sqlite.prisma': _mapped(template, how)})
     assert _mapped(old, how) != old and _mapped(template, how) != template
     code, text = _static(tmp_path)
-    assert code == 0 and [line for line in _block(text) if 'onDelete' in line] == [
-        'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start -> there at task start; yours to change if your task is about it'], text
+    assert code == 0 and _block(text) == [
+        'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start '
+        '-> there at task start; yours to change if your task is about it',
+        'before: standing backlog: 1 open structure issue (onDelete schema.sqlite.prisma) '
+        '-> not blocking; flowguard check --static --all',
+    ], text
 
 
 def test_a_schema_that_drops_a_relation_but_keeps_its_key_column_has_no_foreign_key(tmp_path):
@@ -2308,7 +2322,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
                                    '"devDependencies": {"vitest": "2.1.9"}}\n'})
     frontend.write_bytes(saved)
     code, text = _static(root)
-    standing, differ = _block(text)
+    differ, standing = _block(text)
     assert code == 0 and differ.startswith('impact: declarations OrganizationNavigationLabel: '), text
     assert standing == ('before: standing backlog: 11 open structure issues (missing columns init-azure-sql.sql, '
                         'missing columns migrations, write Employee.organizationalUnitId) -> not blocking; '
@@ -2323,7 +2337,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     run = _run_generated(root, generated)
     output = _text(run.stdout + run.stderr)
     assert run.returncode == 0 and 'PASS FlowGuard check --static' in output, output
-    assert _block(output.partition('PASS FlowGuard check --static')[0]) == [standing, differ], output
+    assert _block(output.partition('PASS FlowGuard check --static')[0]) == [differ, standing], output
     _write(root, {'backend/src/services/notice.service.ts': '''
         export async function notice(prisma: any) {
           await prisma.auditEvent.create({ data: { severity: 'WARN' } });
@@ -2591,8 +2605,9 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
     # pytest and check --static print the 4.3 block: fields several files write without an agreement get no line of
     # their own (the impact line of a function whose written fields change names them); --all lists each writer.
     code, text = _pytest(tmp_path)
-    assert code == 0 and _cli_fixture.block(text)[1:] == [standing,
+    assert code == 0 and _cli_fixture.block(text)[1:] == [
         'not compared: hold (hold.py:4) (its calls were not observable in this run) -> not a failure',
+        standing,
     ], text
     code, text = _static(tmp_path)
     assert code == 0 and _block(text) == [standing], text
@@ -2611,9 +2626,11 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
     '''})
     code, text = _static(tmp_path)
     # The mapped Job() constructor types the test's local alias, and test_close reads its status.
-    assert code == 0 and _block(text) == [standing,
+    assert code == 0 and _block(text) == [
         'impact: cancel now writes Job.status; 3 other writers (no writers agreement), 1 reader (untyped reads not counted) '
-        '-> check them for this change only (python -m flowguard show Job.status)'], text
+        '-> check them for this change only (python -m flowguard show Job.status)',
+        standing,
+    ], text
     code, text = _flowguard(tmp_path, 'show', 'Job.status', '--full')
     assert code == 0 and 'reads Job.status tests/test_shop.py:8 test_close (attribute)' in text.splitlines(), text
     # --all names the new writer as a member of the open problem, with who decides (R101) instead of a fix.

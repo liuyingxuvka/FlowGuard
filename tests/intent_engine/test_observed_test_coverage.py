@@ -105,13 +105,15 @@ def test_repeat():
     write(tmp_path, 'unloaded.py', 'def unseen(): return 2\n')
     result = _pytest(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    lines = result.stdout.splitlines()
-    review, = [line for line in lines if line.endswith('-> run their tests or check these items')]
+    activity, = [line for line in result.stdout.splitlines() if line.startswith('not compared: ')]
+    sections = activity.split(' | ')
+    review, = [section for section in sections if section.endswith('(unverified agreements or checks)')]
     assert 'FEE' in review and 'policy.py:' in review
-    zero, = [line for line in lines if '(changed, ran in 0 tests)' in line]
+    zero, = [section for section in sections if section.endswith('(changed, ran in 0 tests)')]
     assert 'orphan_edit (policy.py:32)' in zero and 'only_created' not in zero and 'unseen' not in zero
-    background, = [line for line in lines if '5 functions ran in project tests' in line]
-    assert lines.index(review) < lines.index(background) and lines.index(zero) < lines.index(background)
+    background, = [section for section in sections if section.startswith('5 functions ran in project tests')]
+    assert sections.index(review) < sections.index(zero) < sections.index(background)
+    assert activity.endswith('-> python -m flowguard show --last'), activity
 
     saved = cache.read_last(load_config(tmp_path))
     refused = {line['function']: signals.not_compared_details(line['detail']) for line in saved['lines'] if line['function']

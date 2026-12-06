@@ -651,14 +651,18 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0 and 'TypeError' not in text, text
-    # a required parameter inserted first: not compared, never `was raises TypeError`; a trailing parameter added
-    # with its default left as it is keeps over(3) compared (was False, now True); a signature kept, a changed line
-    assert block(result)[1:] == [
+    # The green terminal block keeps the named gap and one changed example. The full receipt keeps both comparisons.
+    brief = block(result)
+    activity = '\n'.join(brief[1:])
+    assert len(brief) <= 3 and 'not compared: person_label (policy.py:1) (parameters differ from the baseline)' in activity, text
+    assert 'changed: over (policy.py:4): (x=3, strict=False) was False, now True' in activity, text
+    assert activity.endswith(' -> python -m flowguard show --last'), text
+    receipt = last(tmp_path)
+    assert [line for line in receipt.splitlines() if line.startswith('changed: ')] == [
         'changed: over (policy.py:4): (x=3, strict=False) was False, now True; 1/1 inputs differ -> if you meant it, say so',
-        'changed: ratio (policy.py:7): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so',
-        'not compared: person_label (policy.py:1) (parameters differ from the baseline) -> not a failure'], text
+        'changed: ratio (policy.py:7): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], receipt
     assert ('not compared: person_label (policy.py:1) -> not a failure\n    parameters differ from the baseline (was '
-            'person_label(record), now person_label(kind, record))') in last(tmp_path), last(tmp_path)
+            'person_label(record), now person_label(kind, record))') in receipt, receipt
 
 
 def test_a_call_that_gives_a_new_parameter_a_value_of_its_own_is_not_compared(tmp_path):

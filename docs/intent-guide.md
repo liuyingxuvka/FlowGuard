@@ -2,10 +2,15 @@
 
 ## Historical backlog
 
-In pytest, Vitest, `check` and `check --static`, `before: standing backlog` counts historical structure issues
-that the block has yet to name and unreviewed production legacy fallbacks. This includes a historically unowned
-field with several writers. The backlog does not contribute to the headline counts or the exit status.
-A clean project has no backlog line. Leave unrelated old files for a cleanup the owner requests.
+In pytest, Vitest, `check` and `check --static`, `before: standing backlog` counts open historical structure issues
+and unreviewed production legacy fallbacks. This includes a historically unowned field with several writers.
+The count covers the current inventory, including old findings named elsewhere in the block. The backlog does not
+contribute to the headline counts or the exit status. A clean project has no backlog line. Leave unrelated old files
+for a cleanup the owner requests.
+
+A run without red uses at most three lines in its ordinary closing block. Unverified agreements, unchecked ledger
+files and changed functions that ran in zero tests are named. A long line of names may wrap in the terminal.
+FlowGuard prints every red verdict in full and keeps the complete report in `python -m flowguard show --last`.
 
 Use `python -m flowguard check --static --all` for the grouped health checklist. It puts the fields with the
 most writer files first and groups legacy handlers by how they handle errors. The checklist names each finding

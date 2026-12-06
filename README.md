@@ -86,7 +86,7 @@ Offline CSV row for the same invoice: INV-42,6
 Yet **both ordinary unit tests still pass** (`2 passed`, exit `0`) — one tests checkout on day 5, and the other only tests export inside the grace period (day 3). Running the **exact same test command with FlowGuard 6.2** exits `1` and flags all three problems immediately:
 
 ```console
-red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Ex...es unrelated programming errors together -> python -m flowguard ledger check prints what to change
+red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
 red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```

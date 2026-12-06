@@ -348,8 +348,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
 
 
 # ---- the end-of-run block (4.3) -------------------------------------------------------------------
-# One renderer for every run: the first line counts each kind and FlowGuard's own time, then only lines of the
-# kinds, in KINDS order, within the budget of design 4.7; `show --last` prints every line with its detail. A run
+# One renderer for every run: the first line counts each kind and FlowGuard's own time, then the current findings
+# and the standing backlog. `show --last` prints every line with its detail. A run
 # that has findings of its own gives them to `delivery` (Issues, and lines already of their kind); `collect`
 # turns them, with the static findings, into lines (`deliver`); `title` and `render_block` print them, and the run
 # keeps them with `cache.save_last`. The pytest plugin does so for a session (`Observations.report`); a check that
@@ -360,15 +360,12 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
 MORE = 'python -m flowguard show --last'
 WIDTH = 200                 # characters of one line, its paths not counted
 PLACES = 3                  # places one line names; more are counted
-SHOWN = {'changed': 3, 'impact': 2}        # lines of these kinds shown; the others are counted in `+N more`
-OLD = 2                     # before and known lines shown; the others are one count line
-COMPACT_LINES = 10          # non-red lines within the design 4.7 budget
 STANDING_BACKLOG = 'standing backlog'
 BACKLOG_STEP = 'not blocking; flowguard check --static --all'
 NOT_COMPARED_STEP = 'not a failure'
 # The reason of the one not compared item a vitest run gives when its package's static test did not report to it (a
-# filtered run): the map checks (every agreement, known entry and ledger entry) did not run, so the block prints it on
-# a line of its own (`render_block`), never summed up with the reasons of the other items.
+# filtered run): the map checks (every agreement, known entry and ledger entry) did not run, so the block explicitly
+# names that scope, outside the background reasons of individual functions.
 MAP_CHECKS_NOT_RUN = 'map checks did not report to this vitest run'
 VITEST_RECORDING_INCOMPLETE = 'vitest recording incomplete'
 CHANGED_STEP = 'if you meant it, say so'
@@ -531,25 +528,17 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
 
 
 def render_block(lines, *, title, everything=False, files=()):
-    """The block a run prints: `title`, then the lines in KINDS order. red, loosened, resolved and known fixed? are listed in
-    full. The block shows up to 3 changed lines, 2 impact lines, and 2 before and known lines combined (known lines
-    first). It names each unchecked scope on its own, summarizes each comparison group, and counts any omitted changed,
-    impact, before and known lines. The standing backlog shares the old finding budget, and its limit includes the
-    step and all names. Other lines keep at most WIDTH (200) characters besides paths as far as their words allow
-    (`_cap`: the middle of their
-    text gives way, never its subject, places or step; a line of copies that take different parameters gives way by
-    whole return types, then parameter lists, `_cap_parameters`; an impact line of writes moved to a helper, or
-    written by one the path queries did not see write them every time, by its other callers and counts, then by
-    counting its field lists, and by its counts alone where no form fits, `_cap_moved`), and is longer where they do
-    not: a copies line whose step alone passes WIDTH keeps its words, and those two lines are longer than WIDTH where what they keep is. It names
-    at most three places; a place's path is its file name (the shortest unique end of the path where another path
-    has that name, of the block or of the repository's file list `files`, read once per run).
-    `everything` (`--all`): every visible line, uncut. Untouched runtime refusals stay in the run's receipt."""
+    """The headline, all red lines, and at most two routine lines including the entire standing inventory count.
+
+    Small reports keep their direct findings. Larger reports share an activity line without dropping names of
+    unchecked scopes, unverified agreements or ledger files, or changed functions no test reached. `--all`
+    keeps every visible detail. Untouched runtime refusals stay in the run's receipt.
+    """
     lines = tuple(lines)
     snapshot = next((line for line in lines if line.name == STANDING_BACKLOG), None)
     lines = sorted((line for line in lines if line.name != STANDING_BACKLOG and not _untouched(line)),
                    key=lambda line: KINDS.index(line.kind))
-    names = _short_paths((path for line in lines for path in map(_path_of, line.places) if path), files)
+    names = _short_paths((path for line in lines for path in map(_path_of, line.places) if path), files, rooted=not everything)
     out = [title]
     if everything:
         backlog = _standing_line(snapshot, lines)
@@ -559,40 +548,56 @@ def render_block(lines, *, title, everything=False, files=()):
                 out.append(backlog)
         out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
         return '\n'.join(out)
-    by = {kind: [line for line in lines if line.kind == kind] for kind in KINDS}
-    # Keep a failed map's original error, and both keys and the rule in a ledger migration.
-    full_ledger = ('ledger:moved:', 'ledger:legacy entry ', 'ledger:caught types of ')
-    out += [_said(line, names, cap=line.name != 'session:map checks' and not line.name.startswith(full_ledger))
-            for line in by['red']]
-    compared = _not_compared_block(by['not compared'], names)
-    shown = {kind: min(len(by[kind]), limit) for kind, limit in SHOWN.items()}
-    more = sum(len(by[kind]) - count for kind, count in shown.items())
-    room = COMPACT_LINES
-    if snapshot is not None:
-        map_notice = f' ({MAP_CHECKS_NOT_RUN}) -> {NOT_COMPARED_STEP}'
-        room -= sum(shown.values()) + bool(more) + sum(not line.endswith(map_notice) for line in compared)
-    older = _old_block(by, names, snapshot, room)
-    if room < 1 and any(f'{STANDING_BACKLOG}: ' in line for line in older):
-        # Fold optional details first. Starting a new overflow line costs one slot, but once it exists each
-        # folded detail makes room for the backlog without losing a named gap or scope notice.
-        cost = int(not more)
-        gained = min(1 - room, sum(shown.values()) - cost)
-        if gained > 0:
-            folded = gained + cost
-            impacts = min(shown['impact'], folded)
-            shown['impact'] -= impacts
-            shown['changed'] -= folded - impacts
-            more += folded
-            older = _old_block(by, names, snapshot, room + gained)
-    rest = [_said(line, names) for line in by['known fixed?'] + by['resolved']]
-    rest += [_said(line, names) for line in by['changed'][:shown['changed']]]
-    rest += [_said(line, names, cap=not line.name.startswith('docs:neighbour:'))
-             for line in by['impact'][:shown['impact']]]
-    rest += [_said(line, names) for line in by['loosened']]
-    rest += compared
-    if more:
-        rest.append(f'+{more} more: {MORE}')
-    return '\n'.join(out + older + rest)
+    out.extend(_said(line, names, cap=False) for line in lines if line.kind == 'red')
+    backlog = _standing_line(snapshot, ())
+    out.extend(_guard_activity(lines, names, 2 - bool(backlog)))
+    if backlog:
+        out.append(backlog)
+    return '\n'.join(out)
+
+
+def _guard_activity(lines, names, room):
+    comparisons = [line for line in lines if line.kind == 'not compared']
+    compared = _not_compared_block(comparisons, names)
+    advisory = [line for line in lines if line.kind not in ('red', 'not compared')]
+    if len(advisory) + len(compared) <= room:
+        return [_said(line, names, cap=not line.name.startswith('docs:neighbour:')) for line in advisory] + compared
+
+    parts = list(compared)
+    if changed := next((line for line in advisory if line.kind == 'changed'), None):
+        parts.append(_said(changed, names))
+    for kind in ('loosened', 'known fixed?', 'resolved', 'known'):
+        decisions = [line for line in advisory if line.kind == kind]
+        if len(decisions) == 1:
+            parts.append(_said(decisions[0], names, cap=False))
+        elif decisions:
+            names_here = ', '.join(dict.fromkeys(_unarrowed(line.name) for line in decisions))
+            step = f' -> {LOOSENED_STEP}' if kind == 'loosened' else ''
+            parts.append(f'{kind}: {names_here}{step}')
+    if not parts:
+        first = advisory[0]
+        parts.append(_said(first, names, cap=not first.name.startswith('docs:neighbour:')))
+    return [_guard_join(parts)]
+
+
+_GUARD_CHECK_STEPS = frozenset(('run their tests or check these items', 'run their tests or check these edits'))
+
+
+def _guard_join(parts):
+    """Multiple activity sections in one logical line and one route to the full details."""
+    joined, actions = [], []
+    first_kind = parts[0].partition(': ')[0] + ': '
+    for part in parts:
+        body, arrow, step = part.rpartition(' -> ')
+        body = _unarrowed(body if arrow else part)
+        if step in _GUARD_CHECK_STEPS:
+            actions.append('run tests or inspect the named items')
+        elif arrow and step not in (NOT_COMPARED_STEP, 'sealed comparison unavailable'):
+            actions.append(_unarrowed(step))
+        joined.append(body.removeprefix(first_kind) if joined else body)
+    if actions:
+        joined.append('; '.join(dict.fromkeys(actions)))
+    return ' | '.join(joined) + f' -> {MORE}'
 
 
 HEALTH_WIDTH = 8_000
@@ -771,40 +776,6 @@ def _health_body(groups, shared, optional, *, budget=None):
     return out, omitted, reviewable
 
 
-def _old_block(by, names, snapshot, room):
-    """Select known entries first; display in KINDS order, folding overflow and standing backlog together."""
-    known = by['known'][:OLD]
-    before = by['before'][:OLD - len(known)]
-    def omitted():
-        return len(by['known']) - len(known), len(by['before']) - len(before)
-
-    left = omitted()
-    backlog = _standing_line(snapshot, known + before)
-    if backlog and len(known) + len(before) >= room:
-        # Comparison groups can already fill the rest of the block. Make space for one overflow line,
-        # preserving known-first priority and leaving any newly hidden issue in the backlog count.
-        details = max(0, room - 1)
-        known = known[:details]
-        before = before[:details - len(known)]
-        left = omitted()
-    count = ''
-    if sum(left):
-        counted = ', '.join(f'{number} {kind}' for number, kind in zip(left, ('known', 'before')) if number)
-        kind = 'known' if left[0] > left[1] else 'before'
-        lead, end = f'{kind}: {sum(left)} more ({counted}', f') -> {MORE}'
-        extra = f'; plus {STANDING_BACKLOG}: '
-        notice = ', not blocking'
-        words = _backlog_words(*_remaining_backlog(snapshot, known + before), WIDTH - len(lead + extra + notice + end))
-        count = lead + (extra + words + notice if words else '') + end
-        backlog = ''
-    out = [_said(line, names) for line in before]
-    out.extend(line for line in (count, backlog) if line.startswith('before: '))
-    out.extend(_said(line, names) for line in known)
-    if count.startswith('known: '):
-        out.append(count)
-    return out
-
-
 def _not_compared_block(lines, names, *, everything=False):
     from .sources import unreadable_reason
 
@@ -821,25 +792,24 @@ def _not_compared_block(lines, names, *, everything=False):
     for line in groups['scope']:
         subject = _not_compared_subject(line)
         if line.name == TEST_SELECTION_ALL:
-            out.append(_said(line, names, cap=not everything))
+            out.append(_said(line, names, cap=False))
         elif line.name == 'not compared:' + VITEST_RECORDING_INCOMPLETE:
             reasons = not_compared_details(line.detail)[2]
             text = f'{subject}: ' + '; '.join(_one_line(reason) for reason in reasons)
             out.append(_said(replace(line, text=text), names, cap=False))
         else:
-            line = replace(line, text=subject)
-            out.append(_said(line, names, cap=False) if everything else _summary([line], names))
-    listed_sources = unreadable_sources if everything else unreadable_sources[:PLACES]
-    out += [_said(line, names, cap=not everything) for line in listed_sources]
-    if len(listed_sources) < len(unreadable_sources):
-        out.append(f'not compared: +{len(unreadable_sources) - len(listed_sources)} more unreadable sources -> {MORE}')
+            reasons = not_compared_details(line.detail)[2]
+            if not everything and reasons:
+                subject += ' (' + '; '.join(map(_unarrowed, reasons)) + ')'
+            out.append(_said(replace(line, text=subject), names, cap=False))
+    out += [_said(line, names, cap=False) for line in unreadable_sources]
     for group, label, step in (
         ('needs_review', 'unverified agreements or checks', 'run their tests or check these items'),
         ('zero_tests', 'changed, ran in 0 tests', 'run their tests or check these edits'),
     ):
         listed = groups[group]
         if everything:
-            out.extend(_not_compared_named([line], names, label, step, cap=False, use_function=group == 'zero_tests')
+            out.extend(_not_compared_named([line], names, label, step, use_function=group == 'zero_tests')
                        for line in listed)
         elif listed:
             out.append(_not_compared_named(listed, names, label, step, use_function=group == 'zero_tests'))
@@ -850,7 +820,7 @@ def _not_compared_block(lines, names, *, everything=False):
             _, count, reasons = not_compared_details(line.detail)
             said = _reason_summary(_ranked_reasons([reasons]))
             tests = f'{count} test' + ('s' if count != 1 else '')
-            out.append(_not_compared_named([line], names, f'ran in {tests}, {said}', 'sealed comparison unavailable', cap=False))
+            out.append(_not_compared_named([line], names, f'ran in {tests}, {said}', 'sealed comparison unavailable'))
     else:
         if unknown:
             out.append(_summary(unknown, names))
@@ -863,15 +833,13 @@ def _not_compared_block(lines, names, *, everything=False):
     return out
 
 
-def _not_compared_named(lines, names, label, step, *, cap=True, use_function=False):
-    """Keep the first named subjects and their locations even when the remaining entries need the saved view."""
+def _not_compared_named(lines, names, label, step, *, use_function=False):
+    """Name every item and its location, with one reason for the group."""
     steps = {line.step if line.step and line.step != NOT_COMPARED_STEP else step for line in lines}
     if len(steps) == 1:
         step = _one_line(next(iter(steps)))
     subjects = [_shorten(_not_compared_subject(line, use_function=use_function), line.places, names)
-                for line in (lines[:PLACES] if cap else lines)]
-    if cap and len(lines) > PLACES:
-        subjects.append(f'+{len(lines) - PLACES} more (show --last)')
+                for line in lines]
     return f'not compared: {", ".join(subjects)} ({label}) -> {step}'
 
 

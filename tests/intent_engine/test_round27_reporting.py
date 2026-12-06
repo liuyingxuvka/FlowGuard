@@ -106,9 +106,9 @@ def test_fields_share_a_line_per_field_and_a_new_class_keeps_individual_details(
                 self.begin = 1
                 self.end = 2
     '''})
-    _, output = _static(tmp_path, '--all')
-    impact = [line for line in _cli_fixture.block(output) if line.startswith('impact:') and 'NewDialog' in line]
-    assert impact == ['impact: NewDialog is new and writes 2 fields (dialog.py)'], output
+    code, output = _static(tmp_path, '--all')
+    impact = [line for line in output.splitlines() if line.startswith('impact:') and 'NewDialog' in line]
+    assert code == 0 and impact == ['impact: NewDialog is new and writes 2 fields (dialog.py)'], output
     shown = _cli_fixture.last(tmp_path)
     assert 'NewDialog.edit now writes NewDialog.begin at dialog.py:' in shown, shown
     assert 'NewDialog.edit now writes NewDialog.end at dialog.py:' in shown, shown

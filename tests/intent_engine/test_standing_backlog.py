@@ -134,10 +134,10 @@ def test_touched_structure_is_listed_once_and_counts_shrink_after_repair_or_revi
     _write(root, {'src/b.ts': (LABELS % ('KIND_LABELS', 'Areas')).replace("{ BU", "{ /* label copy */ BU")})
     code, output = _run(root, 'static')
     assert code == 0, output
-    lines, summary = _standing(output, structure=1, fallbacks=3)
+    lines, summary = _standing(output, structure=2, fallbacks=3)
     assert ': 0 red, 1 before;' in lines[0], output
     assert 'labels TYPE_LABELS' in lines[1] and lines[2:] == [summary], lines
-    assert 'labels TYPE_LABELS' not in summary and 'missing columns' in summary, summary
+    assert 'missing columns' in summary, summary
 
     _write(root, {'src/b.ts': LABELS % ('KIND_LABELS', 'Area')})
     code, output = _run(root, 'static')

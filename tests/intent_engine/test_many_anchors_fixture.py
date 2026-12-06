@@ -98,9 +98,11 @@ def test_without_a_change_the_run_passes_quietly(shop):
     # No new findings. The full run names the existing unverified declarations and their saved details.
     title, *rest = block(text)
     assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\): 0 red, 22 not compared; \d+\.\d s', title), title
-    assert rest == ['not compared: ADULT_RULE[rules] (rules.py:70), BOOKING_RULE[rules] (rules.py:19), '
-                    'FREE_SHIPPING_RULE[rules] (rules.py:35), +19 more (show --last) (unverified agreements or checks) '
-                    '-> run their tests or check these items'], rest
+    review, = rest
+    assert review.startswith('not compared: ADULT_RULE[rules] (rules.py:70), BOOKING_RULE[rules] (rules.py:19), '
+                             'FREE_SHIPPING_RULE[rules] (rules.py:35), '), review
+    assert review.count('(rules.py:') == 22 and 'ROUND_RULE[shop.report_money.report_round:cells]' in review, review
+    assert review.endswith('(unverified agreements or checks) -> run their tests or check these items'), review
     shown = last(shop)
     assert 'not compared: DEPOSIT_REVIEW' not in shown
     assert 'assumed -> confirm against actual owner words' in shown

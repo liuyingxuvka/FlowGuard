@@ -1936,11 +1936,15 @@ def test_vitest_wraps_members_where_they_appear_without_changing_project_observa
     code, text, tests = _vitest_project_outcomes(root, vitest_home)
     assert code == plain_code and tests == plain_tests, text
     assert json.loads(observation.read_text(encoding='utf-8')) == plain_data, text
-    block = '\n'.join(_block(text))
-    assert "changed: service.label (service.ts:2): (active=false) was 'Inactive', now 'Off'; 1/2 inputs differ" in block, block
-    assert 'changed: service.arrow (service.ts:6): (n=1) was 2, now 3' in block, block
-    assert 'service.double' not in block, block
+    brief = _block(text)
+    activity = '\n'.join(brief[1:])
+    assert len(brief) <= 3 and 'not compared: 11 functions' in activity, text
+    assert "changed: service.label (service.ts:2): (active=false) was 'Inactive', now 'Off'; 1/2 inputs differ" in activity, activity
+    assert activity.endswith(' -> python -m flowguard show --last'), activity
     shown = _cli_fixture.last(root)
+    assert "changed: service.label (src/service.ts:2): (active=false) was 'Inactive', now 'Off'" in shown, shown
+    assert 'changed: service.arrow (src/service.ts:6): (n=1) was 2, now 3' in shown, shown
+    assert 'service.double' not in activity and 'service.double' not in shown, shown
     for reason in ('is async', 'reads this', 'a getter or setter is not wrapped',
                    'a spread after it in its object can replace it', 'its key is written twice in its object',
                    'its object shares its const declaration with other names', 'its key is not a plain name',
@@ -2530,12 +2534,17 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
         "it('over', () => { expect(over(3)).toBe(true); expect(ratio(2)).toBe(6); });\n", encoding='utf-8', newline='\n')
     code, text = _vitest(root, vitest_home)
     assert code == 0 and 'directory unavailable' not in text.split('Test Files')[-1], text
-    # the trailing optional parameter keeps over(3) compared, and a kept signature with new output stays changed
-    assert _block(text)[1:] == [
-        'changed: over (labels.ts:9): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so',
-        'changed: ratio (labels.ts:11): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so',
-        'not compared: 2 functions: businessPersonLabel (labels.ts:1) and createBusinessDraft (labels.ts:5) (parameters '
-        'differ from the baseline) -> not a failure'], text
+    # The green terminal block keeps both named gaps. The receipt still verifies both complete comparison results.
+    brief = _block(text)
+    activity = '\n'.join(brief[1:])
+    assert len(brief) <= 3 and ('not compared: 2 functions: businessPersonLabel (labels.ts:1) and '
+                                'createBusinessDraft (labels.ts:5) (parameters differ from the baseline)') in activity, text
+    assert 'changed: over (labels.ts:9): (x=3) was false, now true' in activity, text
+    assert activity.endswith(' -> python -m flowguard show --last'), text
+    receipt = _cli_fixture.last(root)
+    assert [line for line in receipt.splitlines() if line.startswith('changed: ')] == [
+        'changed: over (src/labels.ts:9): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so',
+        'changed: ratio (src/labels.ts:11): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], receipt
     assert _cli_fixture.unchecked(root) == {
         'businessPersonLabel (src/labels.ts:1)': ['parameters differ from the baseline (was businessPersonLabel(record), '
                                                   'now businessPersonLabel(kind, record))'],

@@ -140,59 +140,57 @@ def test_the_first_line_shortens_a_commit_id_and_names_a_ref_as_it_was_given():
         'since --base 6e18a86f', 'since --base ccccccc', 'since --base ddddddd']
 
 
-def test_red_loosened_and_known_fixed_are_listed_in_full_and_the_rest_keep_to_ten_lines():
+def test_red_lines_are_full_and_a_busy_guard_keeps_current_checks_and_decisions():
     lines = ([_line('red', number) for number in range(15)] + [_line('loosened', number) for number in range(4)]
              + [_line('known fixed?', number) for number in range(3)] + [_line('changed', number) for number in range(5)]
              + [_line('before', number) for number in range(4)] + [_line('known', number) for number in range(2)]
              + [_line('impact', number) for number in range(6)] + [_line('not compared', number) for number in range(9)])
     block = _block(lines)
     assert block[0] == f'FlowGuard {VERSION} (since aaaaaaa): 15 red, 4 before, 2 known, 3 known fixed?, 5 changed, 6 impact, 4 loosened, 9 not compared; 1.2 s'
-    kinds = [line.partition(': ')[0] for line in block[1:]]
-    assert kinds == ['red'] * 15 + ['before', 'known', 'known'] + ['known fixed?'] * 3 + ['changed'] * 3 + [
-        'impact'] * 2 + ['loosened'] * 4 + ['not compared', '+6 more'], block
-    # known lines (each a step of the owner's entry, an open question among them) come first within the two lines; the count
-    # line stands where its kind keeps the order of the kinds
-    assert block[16:19] == ['before: 4 more (4 before) -> python -m flowguard show --last',
-                            'known: subject 0: file0.py:f0 broke -> do it', 'known: subject 1: file1.py:f1 broke -> do it'], block
-    assert block[-2] == 'not compared: 9 functions (no reason recorded) -> not a failure'
-    assert block[-1] == '+6 more: python -m flowguard show --last'
-    rest = [line for line in block[1:] if not line.startswith(('red: ', 'loosened: ', 'known fixed?: '))]
-    assert len(rest) == 10
-    # The count line takes the kind most of the hidden lines have.
-    assert _block([_line('before', 0)] + [_line('known', number) for number in range(4)])[1:] == [
-        'known: subject 0: file0.py:f0 broke -> do it', 'known: subject 1: file1.py:f1 broke -> do it',
-        'known: 3 more (2 known, 1 before) -> python -m flowguard show --last']
-    # Two or more before lines never hide a known line: one known and one before fill the two lines.
-    assert _block([_line('before', number) for number in range(3)] + [_line('known', 9, step='an open question for the owner, not asked yet')])[1:] == [
-        'before: subject 0: file0.py:f0 broke -> do it', 'before: 2 more (2 before) -> python -m flowguard show --last',
-        'known: subject 9: file9.py:f9 broke -> an open question for the owner, not asked yet']
-    # Nothing to say: the first line alone.
+    assert block[1:16] == [f'red: subject {number}: file{number}.py:f{number} broke -> do it' for number in range(15)]
+    [activity] = block[16:]
+    assert activity.startswith('not compared: 9 functions (no reason recorded)')
+    assert 'changed: subject 0: file0.py:f0 broke' in activity
+    for kind, count in (('loosened', 4), ('known fixed?', 3), ('known', 2)):
+        assert ', '.join(f'{kind}:{index}' for index in range(count)) in activity
+    assert "loosening an agreement is the owner's decision" in activity
+    assert activity.endswith(' -> python -m flowguard show --last')
+    complete = _block(lines, everything=True)
+    assert len(complete) == len(lines) + 1 and complete[1:16] == block[1:16]
+
+    ordinary = _block([_line('before', 0)] + [_line('known', number) for number in range(4)])
+    assert len(ordinary) == 2 and '1 before, 4 known' in ordinary[0]
+    assert all(f'known:{number}' in ordinary[1] for number in range(4))
+    assert ordinary[1].endswith(' -> python -m flowguard show --last')
+    ordinary = _block([_line('before', number) for number in range(3)]
+                      + [_line('known', 9, step='an open question for the owner, not asked yet')])
+    assert len(ordinary) == 2 and '3 before, 1 known' in ordinary[0]
+    assert 'known: subject 9: file9.py:f9 broke' in ordinary[1]
+    assert 'an open question for the owner, not asked yet' in ordinary[1]
     assert _block([]) == [f'FlowGuard {VERSION} (since aaaaaaa): 0 red; 1.2 s']
 
 
-def test_standing_backlog_counts_only_structure_issues_not_shown_in_old_details():
+def test_standing_backlog_counts_the_same_inventory_when_findings_are_shown():
     given = [('declarations:Seen', 'declarations Seen'), ('labels:Seen', 'label Seen'),
              ('columns:Hidden', 'missing columns Order')]
     backlog = signals.standing_backlog(given, {'total': 4, 'broad': 1, 'substitute': 2, 'empty': 1})
     shown_before = Line('before', 'declarations:Seen', text='an old declaration')
     shown_known = Line('known', 'known.acknowledged', text='an old catalogued issue', detail=('finding: labels:Seen',))
     red = Line('red', 'same:LATE_FEE', text='the preview drifted')
-    title, complaint, before, standing, known = _block([red, shown_before, shown_known, backlog])
+    title, complaint, activity, standing = _block([red, shown_before, shown_known, backlog])
     assert title == f'FlowGuard {VERSION} (since aaaaaaa): 1 red, 1 before, 1 known; 1.2 s'
     assert complaint == 'red: the preview drifted'
-    assert before == 'before: an old declaration'
-    assert known == 'known: an old catalogued issue'
-    assert standing.startswith('before: standing backlog: 1 open structure issue (missing columns Order), '
-                               '4 unreviewed legacy fallbacks (1 broad except')
+    assert activity == 'known: an old catalogued issue -> python -m flowguard show --last'
+    assert standing.startswith('before: standing backlog: 3 open structure issues')
+    assert '4 unreviewed legacy fallbacks' in standing and '1 broad except' in standing
     assert standing.endswith(' -> not blocking; flowguard check --static --all')
     assert len(standing) <= 200
     assert signals.standing_backlog((), {'total': 0}) is None
-    assert _block([shown_before, shown_known, signals.standing_backlog(given[:2])]) == _block([shown_before, shown_known])
+    assert any(line.startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
+               for line in _block([red, shown_before, shown_known, backlog], everything=True))
 
 
-def test_standing_backlog_uses_fold_line_and_keeps_hidden_issue_in_the_count():
-    from tests.intent_engine._cli_fixture import block
-
+def test_standing_backlog_and_current_changes_each_stay_on_their_own_line_when_busy():
     fixed = Line('known', 'known.seen', text='shown catalog entry', detail=('finding: labels:Known',))
     shown = Line('before', 'columns:Seen', text='shown before issue')
     hidden = Line('before', 'columns:Hidden', text='hidden before issue')
@@ -202,75 +200,68 @@ def test_standing_backlog_uses_fold_line_and_keeps_hidden_issue_in_the_count():
                                        {'total': 999, 'empty': 999})
     saturated = [*(_line('changed', number) for number in range(5)), *(_line('impact', number) for number in range(3)),
                  _line('not compared', 6)]
-    displayed = block('\n'.join(_block([fixed, shown, hidden, backlog, *saturated])))
-    assert len(displayed) == 11
-    assert displayed[1] == 'before: shown before issue'
-    folded = displayed[2]
-    assert folded.startswith('before: 1 more (1 before; plus standing backlog: 2 open structure issues '
-                             '(missing columns Hidden), 999 unreviewed legacy fallbacks')
-    assert folded.endswith(', not blocking) -> python -m flowguard show --last')
-    assert len(folded) <= 200
-    assert displayed[3] == 'known: shown catalog entry'
+    displayed = _block([fixed, shown, hidden, backlog, *saturated])
+    assert len(displayed) == 3 and all(SHAPE.match(line) for line in displayed)
+    assert 'changed: subject 0: file0.py:f0 broke' in displayed[1]
+    assert 'known: shown catalog entry' in displayed[1]
+    assert displayed[1].endswith(' -> python -m flowguard show --last')
+    standing = displayed[2]
+    assert standing.startswith('before: standing backlog: 4 open structure issues')
+    assert '999 unreviewed legacy fallbacks' in standing
+    assert standing.endswith(' -> not blocking; flowguard check --static --all')
+    assert len(standing) <= 200
     assert 'hidden before issue' not in '\n'.join(displayed)
     all_lines = _block([fixed, shown, hidden, backlog], everything=True)
     assert 'before: hidden before issue' in all_lines
     assert any(line.startswith('before: standing backlog: 1 open structure issue') for line in all_lines)
 
 
-def test_standing_backlog_folds_an_old_detail_when_exactly_two_details_saturate_the_block():
-    from tests.intent_engine._cli_fixture import block
-
+def test_standing_backlog_adds_a_line_to_saturated_required_items():
     fixed = Line('known', 'known.seen', text='shown catalog entry', detail=('finding: labels:Known',))
     hidden = Line('before', 'columns:Hidden', text='hidden before issue')
     backlog = signals.standing_backlog([('labels:Known', 'label Known'), ('columns:Hidden', 'missing columns Hidden'),
                                        ('delete:Old', 'delete Old')])
     saturated = [*(_line('changed', number) for number in range(4)), *(_line('impact', number) for number in range(2)),
                  _line('not compared', 6), _line('not compared', 7, detail=(signals.NOT_COMPARED_REVIEW,))]
-    original = block('\n'.join(_block([fixed, hidden, *saturated])))
-    assert len(original) == 11
-    with_backlog = block('\n'.join(_block([fixed, hidden, backlog, *saturated])))
-    assert len(with_backlog) == len(original)
-    assert with_backlog[0] == original[0]
-    assert with_backlog[1] == ('before: 1 more (1 before; plus standing backlog: 2 open structure issues '
-                              '(missing columns Hidden, delete Old), not blocking) -> python -m flowguard show --last')
-    assert with_backlog[2:] == original[2:]
+    original = _block([fixed, hidden, *saturated])
+    with_backlog = _block([fixed, hidden, backlog, *saturated])
+    assert len(original) == 2 and with_backlog[:2] == original
+    assert all(SHAPE.match(line) for line in with_backlog)
+    assert 'subject 7: file7.py:f7 broke' in with_backlog[1]
+    assert 'unverified agreements or checks' in with_backlog[1]
+    assert with_backlog[2] == ('before: standing backlog: 3 open structure issues (label Known, missing columns Hidden, '
+                               'delete Old) -> not blocking; flowguard check --static --all')
 
 
-def test_standing_backlog_reserves_a_line_when_comparison_groups_fill_the_compact_block():
-    from tests.intent_engine._cli_fixture import block
-
+def test_standing_backlog_keeps_named_comparison_groups_and_scope_under_the_routine_budget():
     changed = [_line('changed', number) for number in range(4)]
     impacts = [_line('impact', number) for number in range(2)]
     compared = [_line('not compared', number, detail=(reason,)) for number, reason in enumerate((
         signals.NOT_COMPARED_REVIEW, signals.NO_OBSERVED_CALL, signals.NOT_COMPARED_TESTS + '1', 'async'))]
     backlog = signals.standing_backlog([('columns:Old', 'missing columns Order')])
-    original = block('\n'.join(_block([*changed, *impacts, *compared])))
-    assert len(original) == 11 and original[-1] == '+1 more: python -m flowguard show --last'
-
-    displayed = block('\n'.join(_block([*changed, *impacts, *compared, backlog])))
-    assert len(displayed) == 11 and displayed[0] == original[0]
-    assert displayed[1].startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
-    assert displayed[2:6] == original[1:5]
-    assert displayed[6:-1] == original[6:-1]
-    assert displayed[-1] == '+2 more: python -m flowguard show --last'
+    original = _block([*changed, *impacts, *compared])
+    displayed = _block([*changed, *impacts, *compared, backlog])
+    assert len(original) == 2 and displayed[:2] == original
+    assert displayed[2].startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
+    for name in ('subject 0: file0.py:f0 broke', 'subject 1: file1.py:f1 broke', '1 function ran in project tests',
+                 'unverified agreements or checks', 'changed, ran in 0 tests', 'changed: subject 0: file0.py:f0 broke'):
+        assert name in displayed[1], displayed
+    assert displayed[1].endswith(' -> python -m flowguard show --last')
 
     before = Line('before', 'columns:Old', text='an old column issue')
     known = Line('known', 'known.attested', text='an unrelated known issue')
-    second = signals.standing_backlog([('columns:Old', 'missing columns Order'), ('delete:Old', 'delete Report')])
-    displayed = block('\n'.join(_block([*changed, *impacts, *compared, before, known, second])))
-    assert len(displayed) == 11
-    assert displayed[1] == ('before: 2 more (1 known, 1 before; plus standing backlog: 2 open structure issues '
-                            '(missing columns Order, delete Report), not blocking) -> python -m flowguard show --last')
-    assert displayed[2:] == block('\n'.join(_block([*changed, *impacts, *compared, backlog])))[2:]
+    two_issues = signals.standing_backlog([('columns:Old', 'missing columns Order'), ('delete:Old', 'delete Report')])
+    displayed = _block([*changed, *impacts, *compared, before, known, two_issues])
+    assert len(displayed) == 3 and all(SHAPE.match(line) for line in displayed)
+    assert 'known: an unrelated known issue' in displayed[1]
+    assert displayed[2] == ('before: standing backlog: 2 open structure issues (missing columns Order, delete Report) '
+                            '-> not blocking; flowguard check --static --all')
 
     scope = signals.not_compared('filtered plan', ['plan unavailable'], places=('checks/plan.mjs',), scope=True)
-    no_overflow = [*changed[:3], *impacts, *compared, scope]
-    original = block('\n'.join(_block(no_overflow)))
-    assert len(original) == 11 and not original[-1].startswith('+')
-    displayed = block('\n'.join(_block([*no_overflow, backlog])))
-    assert len(displayed) == 11
-    assert displayed[5:-1] == original[6:]
-    assert displayed[-1] == '+2 more: python -m flowguard show --last'
+    displayed = _block([*changed[:3], *impacts, *compared, scope, backlog])
+    assert len(displayed) == 3 and all(SHAPE.match(line) for line in displayed)
+    assert displayed[1].startswith('not compared: filtered plan (plan.mjs) (plan unavailable)')
+    assert displayed[1].index('plan unavailable') < displayed[1].index('unverified agreements or checks')
 
 
 def test_everything_lists_every_line_uncut_and_one_line_per_item_not_compared():
@@ -292,23 +283,24 @@ def test_untouched_refusal_marker_never_hides_a_red_line():
         ]
 
 
-def test_a_line_keeps_200_characters_besides_its_places_and_its_subject_places_and_step():
+def test_advisory_lines_can_shorten_their_text_but_red_keeps_the_complete_evidence():
+    from dataclasses import replace
+
     deep = 'src/' + '/'.join(f'level{number}' for number in range(30)) + '/policy.py'
-    line = Line('red', 'rule:R', 'm:f', f'rule R: {"a" * 150} at {deep}:standing and {"b" * 150}', 'change the code',
+    line = Line('impact', 'rule:R', 'm:f', f'rule R: {"a" * 150} at {deep}:standing and {"b" * 150}', 'change the code',
                 (f'{deep}:standing',))
     said, = _block([line])[1:]
-    assert said.startswith('red: rule R: a') and said.endswith(' -> change the code') and 'policy.py:standing' in said, said
-    assert '...' in said and deep not in said and len(said) - len('policy.py:standing') == 200, said
+    assert said.startswith('impact: rule R: a') and said.endswith(' -> change the code') and 'policy.py:standing' in said, said
+    assert '...' in said and deep not in said and len(said) - len('policy.py:standing') <= 200, said
+    assert _block([replace(line, kind='red')])[1:] == [
+        f'red: rule R: {"a" * 150} at policy.py:standing and {"b" * 150} -> change the code']
     # Project text on several lines stays on one line of the block.
     broken = Line('red', 'rule:S', '', 'rule S: "first\nsecond"\r\nthird', 'x')
     assert _block([broken])[1:] == ['red: rule S: "first second" third -> x']
 
 
-def test_a_long_input_gives_way_first_and_a_changed_line_keeps_what_was_and_what_is_now():
-    """Design 4.7, at most 200 characters besides the paths: the input a line is about gives way first (a changed
-    line's inputs, a same-name line's `on ...:`), so a 300-character input never cuts away what a function answered
-    before and now, nor which copy returns what; long answers give way after it, to one length together, and the
-    words between the values stay."""
+def test_changed_shortens_a_long_input_first_and_red_keeps_both_complete_answers():
+    """A changed line keeps both answers through its width budget; a red comparison prints the full witness."""
     text = 'abcd' + 'efgh' * 73 + 'hijx'                 # 300 characters
     def changed(old, new):
         line = signals.changed_line('longOne', 'src/m:longOne', 'src/m.ts', 25, [({'text': text}, old, new)], 1)
@@ -325,9 +317,8 @@ def test_a_long_input_gives_way_first_and_a_changed_line_keeps_what_was_and_what
     same = Line('red', 'same:N', 'a|b', f'same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2',
                 'decide which copy is right, then make the other agree', ('a.py:f', 'b.py:g'))
     said, = _block([same])[1:]
-    assert said == ("red: same N: on (text='abcdefghefghefghefghefghefghefghefghefghefg...efghefghefghefghefghefghefghefghefgh"
-                    "efghefghhijx'): a.py:f returns 1, b.py:g returns 2 -> decide which copy is right, then make the other agree")
-    assert len(said) - len('a.py:f') - len('b.py:g') == 200, said
+    assert said == (f'red: same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2 '
+                    '-> decide which copy is right, then make the other agree')
 
 
 def test_the_comment_a_step_tells_the_user_to_write_keeps_its_whole_paths():
@@ -375,20 +366,20 @@ def test_every_rule_step_that_stores_the_owners_decision_names_both_routes(said,
         '"TEXT", then update rule tests/intent/days.py:9']
 
 
-def test_a_line_names_at_most_three_places_and_paths_are_file_names_unless_two_share_one():
+def test_advisory_lists_three_places_and_red_keeps_all_shortest_unique_paths():
     places = tuple(f'src/a{number}.py:f' for number in range(5))
     line = Line('known', 'known.k', '', 'known.k at ' + ', '.join(places), 'an open question for the owner, not asked yet', places)
     assert _block([line])[1] == 'known: known.k at a0.py:f, a1.py:f, a2.py:f (+2 places) -> an open question for the owner, not asked yet'
-    # The step's places count too: the text names one, the step two more, the rest are counted.
+    # A red step lists all its locations, even when the evidence already names one.
     homes = [f'src/a{number}.py:f' for number in range(5)]
     step = signals.rule_steps('R', homes, 'tests/intent/r.py:3', ['days=4 -> rule False, code True'])[0].rstrip('; ')
     assert step == 'change the code so src/a0.py:f, src/a1.py:f, src/a2.py:f, src/a3.py:f and src/a4.py:f follow rule R', step
     line = Line('red', 'rule:R', '', 'rule R: days=4: rule False, code True at src/a0.py:f', step, tuple(homes))
     assert _block([line])[1] == ('red: rule R: days=4: rule False, code True at a0.py:f -> change the code so a0.py:f, '
-                                 'a1.py:f, a2.py:f (+2 places) follow rule R')
+                                 'a1.py:f, a2.py:f, a3.py:f and a4.py:f follow rule R')
     code = ['days=4 -> rule False, code True']
     one = Line('red', 'rule:R', '', 'rule R: x', signals.rule_steps('R', homes[:4], 'r.py:3', code)[0].rstrip('; '), tuple(homes[:4]))
-    assert _block([one])[1] == 'red: rule R: x -> change the code so a0.py:f, a1.py:f, a2.py:f (+1 place) follow rule R'
+    assert _block([one])[1] == 'red: rule R: x -> change the code so a0.py:f, a1.py:f, a2.py:f and a3.py:f follow rule R'
     assert signals.rule_steps('R', homes[:1], 'r.py:3', code)[0] == 'change the code so src/a0.py:f follows rule R; '
     clash = [Line('red', 'x', 'f', 'same X: on n=1: web/api/util.ts:f returns 1, app/api/util.ts:f returns 2', 'decide',
                   ('web/api/util.ts:f', 'app/api/util.ts:f')),
@@ -717,11 +708,7 @@ def test_a_moved_line_takes_its_least_shortened_form_that_fits_and_gets_back_wha
 
 
 def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_signature_or_a_return_type():
-    """Review of 5.1 (FT open 3): the block cut such a line in the middle of a declared return type, `scope.ts:
-    visibleProjects(user, projects): { org: numb...[] take different parameters`; with Planning Tool's paths and names
-    the signatures and output types it asked for were what the block dropped. The return types give way first, each
-    whole and the longest first, then the parameter lists, all of them; each copy's `path:function` stays, and show
-    --last (`everything`) keeps every word."""
+    """A compact advisory preserves whole types and signatures; red and full views keep every word."""
     service = 'backend/src/services/org-unit.service.ts:orgUnitService.canViewOrgUnit'
     registry = 'backend/src/services/org-unit-reference-registry.ts:listVisibleOrgUnitReferences'
     planning = 'frontend/src/components/planning/ProjectPlanningContent.tsx:visibleOrgUnits'
@@ -737,7 +724,10 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
         whole = _block([line], everything=True)[1]
         assert whole == f'{kind}: {line.text} -> {line.step}'.replace(service, shown[service]).replace(
             registry, shown[registry]).replace(planning, shown[planning])
-        return _block([line])[1]
+        if kind == 'red':
+            assert _block([line])[1] == whole
+        names = {path.partition(':')[0]: place.partition(':')[0] for path, place in shown.items()}
+        return signals._said(line, names, cap=True)
     tail = 'take different parameters -> ' + signals.PARAMETERS_STEP
     # the longest return type gives way whole; the other stays
     assert said([(service, '(user, orgUnit): boolean'), (registry, '(user, orgUnits): OrgUnitReference[]')]) == (
@@ -759,15 +749,16 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
             (registry, '(authenticatedUser, orgUnitsWithMembers, includeArchived): Promise<OrgUnitReference[]>')]
     assert said(long) == ('red: same ORG_UNIT_SCOPE: org-unit.service.ts:orgUnitService.canViewOrgUnit and '
                           f'org-unit-reference-registry.ts:listVisibleOrgUnitReferences {tail}')
-    # a rule bound to their anchor states them in its red, cut the same way
+    # A rule bound to their anchor also keeps both signatures in its red evidence.
     text, _ = signals.copies_parameters(long)
     rule = Line('red', 'rule:SCOPE', 'SCOPE', 'rule SCOPE: same anchor ORG_UNIT_SCOPE: ' + text,
                 'inspect rule tests/intent/scope_rule.py:3 and correct its source, binding or regression rows',
                 ('tests/intent/scope_rule.py:3', service, registry))
     assert _block([rule])[1] == (
-        'red: rule SCOPE: same anchor ORG_UNIT_SCOPE: org-unit.service.ts:orgUnitService.canViewOrgUnit and '
-        'org-unit-reference-registry.ts:listVisibleOrgUnitReferences take different parameters -> inspect rule '
-        'scope_rule.py:3 and correct its source, binding or regression rows')
+        'red: rule SCOPE: same anchor ORG_UNIT_SCOPE: '
+        f'org-unit.service.ts:orgUnitService.canViewOrgUnit{long[0][1]} and '
+        f'org-unit-reference-registry.ts:listVisibleOrgUnitReferences{long[1][1]} take different parameters '
+        '-> inspect rule scope_rule.py:3 and correct its source, binding or regression rows')
     # Review of 5.1 (FT2 open 1): a parenthesis inside a quoted default (a Python copy's parameters as a comparison
     # spells them) closes no parameter list; the line was cut in its middle, inside the signature and into `take`
     for default in ("label=')'", "label='it\\'s )'", 'label="("'):
@@ -1637,19 +1628,22 @@ def test_not_compared_groups_name_real_gaps_and_keep_project_tests_out_of_the_he
     untouched = signals.not_compared('unchanged', [signals.UNTOUCHED_COMPARISON], tests=1)
     block = _block([*tested, old, zero, untouched, review, scope, ledger])
     assert block[0].endswith('0 red, 5 not compared; 1.2 s'), block
-    assert block[1:] == [
-        'not compared: filtered plan (plan.mjs) (plan unavailable) -> not a failure',
-        'not compared: same FEE (fees.py:2), ledger (guard.py:14) (unverified agreements or checks) '
-        '-> run their tests or check these items',
-        'not compared: orphan_edit (billing.py:42) (changed, ran in 0 tests) -> run their tests or check these edits',
-        'not compared: legacy (no archived result) -> not a failure',
-        'not compared: 5 functions ran in project tests (is async) -> sealed comparison unavailable',
-    ]
+    [activity] = block[1:]
+    expected = ('filtered plan (plan.mjs) (plan unavailable)',
+                'same FEE (fees.py:2), ledger (guard.py:14) (unverified agreements or checks)',
+                'orphan_edit (billing.py:42) (changed, ran in 0 tests)', 'legacy (no archived result)',
+                '5 functions ran in project tests (is async)')
+    assert all(phrase in activity for phrase in expected)
+    assert [activity.index(phrase) for phrase in expected] == sorted(activity.index(phrase) for phrase in expected)
+    assert not any(name in activity for name in ('background_1', 'unchanged'))
+    assert activity.count(' -> ') == 1 and activity.endswith(' -> python -m flowguard show --last')
     alone = _block(tested)
-    assert alone[0].endswith('0 red; 1.2 s') and alone[1:] == block[-1:]
+    assert alone[0].endswith('0 red; 1.2 s') and alone[1:] == [
+        'not compared: 5 functions ran in project tests (is async) -> sealed comparison unavailable']
     every = _block([*tested, ledger, zero], everything=True)
     assert every[1].endswith('ledger (guard.py:14) (unverified agreements or checks) -> review exceptional paths in this file')
-    assert every[2] == block[3]
+    assert every[2] == ('not compared: orphan_edit (billing.py:42) (changed, ran in 0 tests) '
+                        '-> run their tests or check these edits')
     assert len(every) == 8
     assert every[3].endswith('(ran in 1 test, is async) -> sealed comparison unavailable')
     assert every[-1].endswith('(ran in 5 tests, is async) -> sealed comparison unavailable')
@@ -1664,7 +1658,8 @@ def test_terminal_zero_test_budget_keeps_names_and_unique_locations():
     shown = _block(lines)
     assert shown[1:] == [
         'not compared: fn0 (module0/actions.py:1), fn1 (module1/actions.py:2), fn2 (module2/actions.py:3), '
-        '+2 more (show --last) (changed, ran in 0 tests) -> run their tests or check these edits',
+        'fn3 (module3/actions.py:4), fn4 (module4/actions.py:5) (changed, ran in 0 tests) '
+        '-> run their tests or check these edits',
     ]
     full = _block(lines, everything=True)
     assert 'fn4 (module4/actions.py:5)' in full[-1]

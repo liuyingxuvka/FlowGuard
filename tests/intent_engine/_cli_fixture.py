@@ -10,8 +10,6 @@ import subprocess
 import sys
 import uuid
 
-from flowguard.intent.signals import MAP_CHECKS_NOT_RUN
-
 
 SOURCE = str(Path(__file__).resolve().parents[2])
 _OBSERVED = None
@@ -93,18 +91,18 @@ KINDS = ('red', 'before', 'known', 'known fixed?', 'changed', 'impact', 'loosene
 
 def block(output):
     """The FlowGuard block a pytest run printed last on stdout (`output` the run, its stdout, or its stdout followed by
-    its stderr): its first line and every line after it, each of one of the block's shapes, in the order of the kinds,
-    at most ten lines besides red, loosened, known fixed? and the not compared line of map checks that did not report
-    to a vitest run (`signals.MAP_CHECKS_NOT_RUN`)."""
+    its stderr). An ordinary green closing block has at most three lines, with a separate historical total last."""
     text = output.stdout if hasattr(output, 'stdout') else output
     lines = display_text(text).splitlines()
     start = next(index for index, line in enumerate(lines) if re.match(r'FlowGuard \d+\.\d+ \(', line))
     lines = lines[start:]
     assert all(SHAPE.match(line) for line in lines), lines
-    order = [next(KINDS.index(kind) for kind in sorted(KINDS, key=len, reverse=True) if line.startswith(kind)) for line in lines[1:]]
+    history = [line for line in lines[1:] if line.startswith('before: standing backlog: ')]
+    assert not history or history == lines[-1:], lines
+    current = lines[1:-1] if history else lines[1:]
+    order = [next(KINDS.index(kind) for kind in sorted(KINDS, key=len, reverse=True) if line.startswith(kind)) for line in current]
     assert order == sorted(order), lines
-    assert len([line for line in lines[1:] if not line.startswith(('red: ', 'loosened: ', 'known fixed?: '))
-                and not line.endswith(f' ({MAP_CHECKS_NOT_RUN}) -> not a failure')]) <= 10, lines
+    assert any(line.startswith('red: ') for line in current) or len(lines) <= 3, lines
     return lines
 
 
