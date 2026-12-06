@@ -26,7 +26,8 @@ SEALED_COPIES = 'sealed_copy_results'
 SEALED_COPY_LIMIT = 256 * 1024
 # Persisted records are owned by one cache. The format marker and meta container belong to each file's schema.
 CACHE_LAYOUT = {
-    'map.sqlite': dict(keys={'brief_counts', 'task_backlog_preview', 'build', 'built_at', 'reader_digest', 'static_map_findings',
+    'map.sqlite': dict(keys={'brief_counts', 'task_backlog_preview', 'build', 'built_at', 'reader_digest', 'reader_parts',
+                            'static_map_findings',
                             'ledger_handler_facts', 'ledger_evaluation', 'label_groups', 'copy_groups', 'writer_groups'},
                         prefixes=('baseline_facts:',),
                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part',

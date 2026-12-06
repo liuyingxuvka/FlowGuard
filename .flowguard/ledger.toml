@@ -48,11 +48,10 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 reviewed = "Each branch is checked against the exact runtime shape. A different branch may match. When no branch matches and one is unsupported, the union raises an explicit error and records no result."
 
-["flowguard/intent/anchors.py:_base_type:SyntaxError"]
+["flowguard/intent/anchor_syntax.py:_base_type:SyntaxError"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "An unparseable type spelling stays opaque, including the missing-type marker. It is returned only as spelling for identity checks and never becomes a supported domain or a verified observation."
+reason = "An unparseable type spelling stays opaque, including the missing-type marker. It is returned only as spelling for identity checks and never becomes a supported domain or a verified observation."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/anchors.py:_import_reasons.statements:ImportError"]
 count = 1
@@ -95,17 +94,15 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 reviewed = "An explicitly projected field or item can be absent from an actual result. Report its original projection diagnostic as grey. No replacement value is compared or recorded as passing."
 
-["flowguard/intent/anchors.py:_parameter_role:(ValueError, SyntaxError, TypeError, AttributeError)"]
+["flowguard/intent/anchor_syntax.py:_parameter_role:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "A source annotation outside the simple-domain reader remains contextual instead of being assigned a guessed input kind. Primitive annotations and explicit inputs keep their own validation."
+reason = "A source annotation outside the simple-domain reader remains contextual instead of being assigned a guessed input kind. Primitive annotations and explicit inputs keep their own validation."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/anchors.py:_projection_path:SyntaxError"]
+["flowguard/intent/anchor_syntax.py:_projection_path:SyntaxError"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "A malformed path cannot designate a result field. Return the parser's no-path signal so the surrounding anchor parser reports invalid syntax and attaches no projection."
+reason = "A malformed path cannot designate a result field. Return the parser's no-path signal so the surrounding anchor parser reports invalid syntax and attaches no projection."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/anchors.py:_read_decision:(SyntaxError, ValueError, TypeError, AttributeError)"]
 count = 1
@@ -113,11 +110,10 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 reviewed = "A parameter without a supported domain gets a grey range diagnostic containing its name and error. The remaining readable parameters provide independent bounds and do not verify the omitted one."
 
-["flowguard/intent/anchors.py:_type_id:(ValueError, SyntaxError, TypeError, AttributeError)"]
+["flowguard/intent/anchor_syntax.py:_type_id:(ValueError, SyntaxError, TypeError, AttributeError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "Types outside the finite-domain reader are compared by their normalized source spelling only. That preserves custom annotation identity and never grants a primitive domain or executes an annotation."
+reason = "Types outside the finite-domain reader are compared by their normalized source spelling only. That preserves custom annotation identity and never grants a primitive domain or executes an annotation."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/anchors.py:collect_sources:SyntaxError"]
 count = 1
@@ -136,28 +132,27 @@ count = 1
 reason = "If an anchor's source cannot be reopened or parsed for its code position, the capture keeps the original error and no position. It reports the anchor once and records no event for that unreadable source."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/anchors.py:source_facts:(ValueError, tokenize.TokenError)"]
+["flowguard/intent/anchor_syntax.py:source_facts:(ValueError, tokenize.TokenError)"]
 count = 2
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "Malformed field expressions and parameter lists produce red anchor diagnostics with the cause at the comment line. Rejected declarations cannot provide executable verification evidence."
+reason = "Malformed field expressions and parameter lists produce red anchor diagnostics with the cause at the comment line. Rejected declarations cannot provide executable verification evidence."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/anchors.py:source_facts:SyntaxError"]
+["flowguard/intent/anchor_syntax.py:source_facts:SyntaxError"]
 count = 1
 reason = "Report invalid quoted source annotations as red at their anchor with the original parser message. A malformed annotation provides no input or result evidence, and other anchors from the same file remain readable."
 rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/anchors.py:source_facts:ValueError"]
+["flowguard/intent/anchor_syntax.py:source_facts:ValueError"]
 count = 1
 reason = "Report invalid agreement syntax as a red source issue with its original error text and line. Collection continues only to report other independent errors; an invalid agreement never becomes valid."
 rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/anchors.py:_data_owner:ValueError"]
+["flowguard/intent/anchor_syntax.py:_data_owner:ValueError"]
 count = 1
 reason = "Report an invalid writer or exception position as a red syntax issue with the original error and source line. No invalid position authorizes a write or suppresses a paired-field violation."
 rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
-["flowguard/intent/anchors.py:foreign_owners:ValueError"]
+["flowguard/intent/anchor_syntax.py:foreign_owners:ValueError"]
 count = 1
 reason = "Report invalid foreign-source agreement syntax as a red issue with its original message and source line. Parsing other comments cannot turn the rejected comment into a valid agreement."
 rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
@@ -1063,11 +1058,10 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 reviewed = "Only absent optional settings retain built-in error propagation names, while inaccessible or invalid settings raise their original diagnostics."
 
-["flowguard/structure/readers/context.py:typescript_paths:(ValueError, OSError)"]
+["flowguard/structure/readers/context.py:_read_typescript_config:(ValueError, OSError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "A TypeScript configuration that cannot be read as strict JSON supplies no alias mappings. Its path and original read or decoding error travel with each affected unresolved dependency. Valid aliases and relative imports still resolve through their existing paths."
+reason = "An unreadable or invalid closest TypeScript config keeps alias resolution explicitly unknown with the configuration path and original error. Its link identity carries that diagnostic so later readable input gets a fresh resolution. Relative imports retain their independent lookup."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "Unsupported readers and observations remain explicit." }
 
 ["flowguard/structure/readers/csharp.py:_literal:(ValueError, SyntaxError)"]
 count = 1

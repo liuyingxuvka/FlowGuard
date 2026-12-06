@@ -2020,6 +2020,6 @@ def extract(root, rel, data, module, is_test):
     if class_fields:
         out['collection_fields'] = class_fields
     if b'flowguard:' in data:
-        from flowguard.intent.anchors import foreign_owners
+        from flowguard.intent.anchor_syntax import foreign_owners
         out.update(foreign_owners(source.decode('utf-8'), module, rel, is_test=is_test, functions=out['nodes']))
     return out

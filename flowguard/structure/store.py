@@ -23,6 +23,7 @@ import time
 import zlib
 from array import array
 from contextlib import ExitStack
+from functools import lru_cache
 from pathlib import Path
 
 from flowguard.map.common import CACHE_RELDIR, CACHE_TIMEOUT, DEFAULT_IGNORE, MapError, begin_write, cache_dir, \
@@ -424,22 +425,109 @@ def project_config(root: Path, *, section='flowguard', data=None, keys=None, pat
     return settings if read is None else {key: value for key, value in settings.items() if key in read}
 
 
-def reader_digest():
-    """A map also depends on the reader that produced it, not only project bytes."""
+_READER_SOURCE_FILES = {
+    'python': ('map/inventory.py', 'map/discovery_syntax.py', 'structure/extract.py', 'structure/analysis.py',
+               'structure/query.py', 'structure/roots.py', 'structure/receivers.py', 'structure/readers/sql.py',
+               'intent/anchor_syntax.py', 'intent/cells.py'),
+    'ecma': ('structure/readers/ecma.py', 'structure/readers/sql.py', 'structure/analysis.py',
+             'intent/anchor_syntax.py', 'intent/cells.py'),
+    'c': ('structure/readers/cfamily.py',),
+    'cpp': ('structure/readers/cfamily.py',),
+    'csharp': ('structure/readers/csharp.py',),
+    'prisma': ('structure/readers/prisma.py',),
+    'sql': ('structure/readers/sql.py',),
+}
+_LINK_SOURCE_FILES = ('structure/store.py', 'structure/readers/link.py', 'structure/readers/context.py',
+                      'structure/readers/registry.py', 'structure/analysis.py', 'structure/query.py',
+                      'structure/roots.py', 'structure/paths.py', 'structure/decide.py', 'structure/features.py',
+                      'structure/receivers.py', 'map/common.py', 'map/inventory.py', 'map/discover.py')
+
+
+def _reader_identity(value):
+    return content_digest(Path(__file__), data=json.dumps(value, sort_keys=True, separators=(',', ':')).encode())
+
+
+def _reader_code(languages):
+    """Version the actual extraction owners and the separate graph linker."""
     package = Path(__file__).resolve().parents[1]
-    paths = sorted((package / 'structure').rglob('*.py'))
-    paths += [package / 'map' / name for name in ('common.py', 'inventory.py', 'discover.py', 'discovery_syntax.py')]
-    paths.append(package / 'intent' / 'anchors.py')
-    text = sys.version + '\n' + '\n'.join(path.name + ':' + content_digest(path) for path in paths)
-    return content_digest(Path(__file__), data=text.encode())
+    read = {}
+
+    def sources(paths):
+        for path in paths:
+            if path not in read:
+                read[path] = content_digest(package / path)
+        return [(path, read[path]) for path in paths]
+
+    per_language = {}
+    native = ('map/common.py', 'structure/readers/registry.py')
+    foreign = (*native, 'structure/readers/common.py')
+    for language in sorted(languages):
+        owner = 'ecma' if language in ECMA else language
+        shared = native if language == 'python' else foreign
+        per_language[language] = sources((*shared, *_READER_SOURCE_FILES[owner]))
+    return per_language, sources(_LINK_SOURCE_FILES)
+
+
+def reader_digest(root=None):
+    """Reader and linker identities, including actual project context when it is available."""
+    if root is not None:
+        files = mapped(root, list_files(root))
+        manifest, _ = _reader_manifest(root, [path for path in files if language_for(path)])
+        return _reader_identity(manifest)
+    from .readers.registry import SUFFIXES
+    return _reader_identity((FORMAT, sys.version, _reader_code(set(SUFFIXES.values()))))
+
+
+def _reader_manifest(root, paths):
+    from .readers.context import TypeScriptConfigs, reader_contexts
+    languages = {language_for(path) for path in paths}
+    readers, link = _reader_code(languages)
+    contexts = reader_contexts(root, languages)
+    typescript = TypeScriptConfigs(root)
+    directories = {posixpath.dirname(path): path for path in paths if language_for(path) in ECMA}
+    resolution = {}
+    for directory, path in directories.items():
+        selected = typescript.inputs(path)
+        if selected['path']:
+            resolution[directory] = selected
+    manifest = {
+        'source': {language: _reader_identity((FORMAT, code, contexts[language])) for language, code in readers.items()},
+        'link': _reader_identity((FORMAT, link, resolution)),
+    }
+    return manifest, typescript
+
+
+def source_reader_digest(root, language):
+    """The active reader for a historical language absent from the current file set."""
+    from .readers.context import reader_contexts
+    readers, _ = _reader_code({language})
+    return _reader_identity((FORMAT, readers[language], reader_contexts(root, {language})[language]))
+
+
+def stored_readers(con):
+    identity = dict(con.execute("SELECT k,v FROM meta WHERE k IN ('reader_digest','reader_parts')"))
+    digest = identity.get('reader_digest')
+    if 'reader_parts' not in identity:
+        return digest, None
+    return digest, _verified_reader_parts(identity['reader_parts'], digest)
+
+
+@lru_cache(maxsize=8)
+def _verified_reader_parts(document, digest):
+    parts = json.loads(document)
+    if (isinstance(parts, dict) and isinstance(parts.get('source'), dict) and isinstance(parts.get('link'), str)
+            and _reader_identity(parts) == digest):
+        return parts
+    return None
 
 
 class Linker:
     """Name resolution for one build: every module name, the 1.x resolver's inputs, constant envs."""
 
     def __init__(self, con, root: Path, file_names: dict, every: dict, root_dirs: list[str], multi=None,
-                 syspath=None, root_diagnostics=None):
+                 syspath=None, root_diagnostics=None, typescript_configs=None):
         self.con, self.root = con, root
+        self.typescript_configs = typescript_configs
         self.root_diagnostics = root_diagnostics if root_diagnostics is not None else []
         self.primary = {f: ns[0][0] for f, ns in file_names.items()}
         self.mod_to_path = {n: f for f, ns in file_names.items() for n, _ in ns}
@@ -865,13 +953,12 @@ def _files(root, *, sampled=None, previous=None) -> dict:
     """The files a build of `root` maps, as they are now: their paths (`mapped`), the source files among them and the
     Python ones, each source file's bytes and digest, and the digest of the readers with the project's reader context
     (`tool`). It reads no cache, so a build reads the files before it opens a transaction."""
-    from .readers.context import context_digest
     files = mapped(root, list_files(root))
     py = [f for f in files if language_for(f)]
     blobs, shas = _file_bytes(root, py, sampled=sampled, previous=previous)
+    readers, typescript = _reader_manifest(root, py)
     return dict(files=files, py=py, python_files=[f for f in py if language_for(f) == 'python'], blobs=blobs,
-                shas=shas,
-                tool=content_digest(Path(__file__), data=(reader_digest() + context_digest(root, files)).encode()))
+                shas=shas, tool=_reader_identity(readers), readers=readers, typescript_configs=typescript)
 
 
 def _prepare(con, root, roots, force, workers, memo, ready, clock):
@@ -901,10 +988,15 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     py, python_files, blobs, shas = disk['py'], disk['python_files'], disk['blobs'], disk['shas']
     old = {p: (s, n, sp) for p, s, n, sp in con.execute("SELECT path, sha, names, syspath FROM file")}
     changed = {f for f in py if f not in old or old[f][0] != shas[f]}
-    previous_tool = con.execute("SELECT v FROM meta WHERE k='reader_digest'").fetchone()
-    same_reader = not force and previous_tool == (disk['tool'],)
-    if not same_reader:
+    _, previous = stored_readers(con)
+    if force or previous is None:
         changed = set(py)
+    else:
+        reader_changes = {language for language, key in disk['readers']['source'].items()
+                          if previous['source'].get(language) != key}
+        changed.update(f for f in py if language_for(f) in reader_changes)
+    same_reader = not force and previous == disk['readers']
+    link_changed = previous is None or previous['link'] != disk['readers']['link']
     removed = set(old) - set(blobs)
     syspath = {}
     for f in py:
@@ -954,7 +1046,7 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     return dict(changed=changed, removed=removed, renamed=renamed, redo=changed | renamed, roots_changed=roots_changed,
                 syspath=syspath, found_roots=found_roots, file_names=file_names, every=every, multi=multi,
                 old_files=old, old_roots=old_roots, root_diagnostics=root_diagnostics, same_reader=same_reader,
-                changes=bool(changed or removed or renamed or roots_changed))
+                link_changed=link_changed, changes=bool(changed or removed or renamed or roots_changed or not same_reader))
 
 
 def _unchanged(con, disk, plan) -> dict:
@@ -970,7 +1062,7 @@ def _unchanged(con, disk, plan) -> dict:
 def _facts_key(f, disk, plan) -> tuple:
     """What one file's extracted facts depend on: its path, its bytes, its module name and the readers with their
     context."""
-    return f, disk['shas'][f], plan['file_names'][f][0][0], disk['tool']
+    return f, disk['shas'][f], plan['file_names'][f][0][0], disk['readers']['source'][language_for(f)]
 
 
 def _parse(root, disk, plan, workers, ready) -> int:
@@ -1097,7 +1189,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     stable = _same_link_surfaces(con, disk, plan, ready, clock)
     affected = touched - stable
     # A changed or removed constructor call can change which collaborator its target uses.
-    relink_all = roots_changed or bool(renamed)
+    relink_all = plan['link_changed'] or roots_changed or bool(renamed)
     relink = set(redo)
     if not relink_all:
         relink |= _old_constructor_owners(con, root, plan, affected, clock)
@@ -1155,7 +1247,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     con.execute("DELETE FROM root")
     con.executemany("INSERT INTO root VALUES(?,?,?)", [(p, h, i) for i, (p, h) in enumerate(found_roots)])
     linker = Linker(con, root, file_names, every, [p for p, _ in found_roots], multi, syspath,
-                    root_diagnostics=plan['root_diagnostics'])
+                    root_diagnostics=plan['root_diagnostics'], typescript_configs=disk['typescript_configs'])
     linker.names = file_names
     facts = linker.facts()
     if not relink_all:
@@ -1175,6 +1267,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     clock['phase'] = 'store build metadata and counts'
     con.execute("INSERT OR REPLACE INTO meta VALUES('build', ?)", (str(build_no),))
     con.execute("INSERT OR REPLACE INTO meta VALUES('reader_digest', ?)", (tool_digest,))
+    con.execute("INSERT OR REPLACE INTO meta VALUES('reader_parts', ?)", (json.dumps(disk['readers'], sort_keys=True),))
     con.execute("INSERT OR REPLACE INTO meta VALUES('built_at', ?)", (time.strftime("%Y-%m-%dT%H:%M:%S"),))
     stats['source_lines'] = con.execute('SELECT COALESCE(SUM(physical_lines),0) FROM file WHERE is_test=0').fetchone()[0]
     stats['test_lines'] = con.execute('SELECT COALESCE(SUM(physical_lines),0) FROM file WHERE is_test=1').fetchone()[0]

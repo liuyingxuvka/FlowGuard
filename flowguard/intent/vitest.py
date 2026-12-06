@@ -59,10 +59,11 @@ def _key(cfg, commit, changed, kind):
     resolved. The modules of the records the plan keeps by their fields (`health.Issue`, `sources.Known`) are part of
     it too: a plan cached before one of them changed would rebuild records of fields that are no longer theirs."""
     from ..structure.store import reader_digest
-    from . import health, sources
+    from . import anchors, config, health, owners, sources
     from .sources import CATALOG_FILES
-    own = [Path(__file__), Path(health.__file__), Path(sources.__file__), *sorted(ADAPTER.glob('*.mjs'))]
-    parts = [commit, kind, reader_digest(), *(_digest(path.read_bytes()) for path in own)]
+    analysis = (anchors, config, health, owners, sources)
+    own = [Path(__file__), *(Path(module.__file__) for module in analysis), *sorted(ADAPTER.glob('*.mjs'))]
+    parts = [commit, kind, reader_digest(cfg.root), *(_digest(path.read_bytes()) for path in own)]
     for rel in [*changed, *CATALOG_FILES]:
         path = cfg.root / rel
         parts.append(rel + ':' + (_digest(path.read_bytes()) if path.is_file() else 'deleted'))

@@ -2,6 +2,9 @@
 from functools import lru_cache
 from pathlib import Path
 
+from flowguard.map.common import MapError
+
+
 SUFFIXES = {
     '.py':'python', '.js':'javascript', '.jsx':'javascript', '.mjs':'javascript', '.cjs':'javascript',
     '.ts':'typescript', '.mts':'typescript', '.cts':'typescript', '.tsx':'tsx',
@@ -40,6 +43,33 @@ def extract(root, rel, data, module, is_test):
     else:
         raise ValueError('no source reader for ' + rel)
     return read(root, rel, data, module, is_test)
+
+
+class OptionalReaderUnavailable(MapError):
+    """The selected source reader needs an optional dependency."""
+
+
+def extract_source(root: Path, rel: str, data: bytes, module: str, is_test: bool) -> dict:
+    """One file-fact interface; Python remains native and grammars load on demand."""
+    language = language_for(rel)
+    if language != 'python':
+        from importlib.metadata import PackageNotFoundError
+        from .common import GRAMMARS
+        try:
+            return extract(root, rel, data, module, is_test)
+        except (PackageNotFoundError, ModuleNotFoundError) as error:
+            missing = getattr(error, 'name', None)
+            if missing not in {'tree-sitter', 'tree_sitter', *GRAMMARS[language][:2]}:
+                raise
+            raise OptionalReaderUnavailable(f'{rel}: {language} reader unavailable: missing {missing} -> pip install '
+                                            '"flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git", '
+                                            'or list it in [tool.flowguard] exclude') from error
+    from ..extract import _extract_python
+    facts = _extract_python(root, rel, data, module, is_test)
+    facts['language'] = 'python'
+    import sys
+    facts['parser'] = dict(engine='stdlib ast', version=sys.version.split()[0])
+    return facts
 
 
 def available():

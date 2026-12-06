@@ -13,10 +13,11 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
-from flowguard.map.common import MapError, read_source
+from flowguard.map.common import read_source
 from flowguard.map.discovery_syntax import _FileVisitor, _name as _call_spelling
 from flowguard.map.inventory import parse_python, syntax_tree
 from . import analysis as fgs
+from .readers.registry import OptionalReaderUnavailable, extract_source as extract
 from .roots import syspath_entries
 from .query import exit_may_suppress, handler_outcome, numeric_atoms
 
@@ -1452,10 +1453,10 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
         return out
     text = read_source(root / rel, data=data)
     tree = syntax_tree(text)
-    from flowguard.intent.anchors import _ENUM_BASES, _enum_names
+    from flowguard.intent.anchor_syntax import _ENUM_BASES, _enum_names
     enums = _enum_names(tree, _ENUM_BASES)
     if 'flowguard:' in text:
-        from flowguard.intent.anchors import source_facts
+        from flowguard.intent.anchor_syntax import source_facts
         from flowguard.map.common import content_digest
         out.update(source_facts(tree, text, module, rel,
                                 source_digest=content_digest(root / rel, data=data), is_test=is_test))
@@ -1569,30 +1570,3 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
                       + [s for h in getattr(node, "handlers", []) for s in h.body], prefix, cls, False)
     visit(tree.body, "", None, False)
     return out
-
-
-class OptionalReaderUnavailable(MapError):
-    """The selected source reader needs an optional dependency."""
-
-
-def extract(root: Path, rel: str, data: bytes, module: str, is_test: bool) -> dict:
-    """One file-fact interface; Python remains native and grammars load on demand."""
-    from .readers.registry import language_for, extract as foreign
-    language = language_for(rel)
-    if language != 'python':
-        from importlib.metadata import PackageNotFoundError
-        from .readers.common import GRAMMARS
-        try:
-            return foreign(root, rel, data, module, is_test)
-        except (PackageNotFoundError, ModuleNotFoundError) as error:
-            missing = getattr(error, 'name', None)
-            if missing not in {'tree-sitter', 'tree_sitter', *GRAMMARS[language][:2]}:
-                raise
-            raise OptionalReaderUnavailable(f'{rel}: {language} reader unavailable: missing {missing} -> pip install '
-                                            '"flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git", '
-                                            'or list it in [tool.flowguard] exclude') from error
-    facts = _extract_python(root, rel, data, module, is_test)
-    facts['language'] = 'python'
-    import sys
-    facts['parser'] = dict(engine='stdlib ast', version=sys.version.split()[0])
-    return facts

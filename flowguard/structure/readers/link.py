@@ -4,19 +4,20 @@ import posixpath
 from .context import typescript_paths
 
 
-def resolve_module(root, files, spelling, importer, kind):
+def resolve_module(root, files, spelling, importer, kind, *, typescript_configs=None):
     """Read a local module spelling using the source path and configured TypeScript aliases."""
-    return _module_resolution(root, files, spelling, importer, kind)[0]
+    return _module_resolution(root, files, spelling, importer, kind, typescript_configs=typescript_configs)[0]
 
 
-def _module_resolution(root, files, spelling, importer, kind):
+def _module_resolution(root, files, spelling, importer, kind, *, typescript_configs=None):
     bases, reason = [], ''
     if spelling.startswith('.') or kind == 'include':
         bases.append(posixpath.normpath(posixpath.join(posixpath.dirname(importer), spelling)))
         if kind == 'include':
             bases.append(posixpath.normpath(spelling))
     else:
-        aliases, reason = typescript_paths(root, importer)
+        aliases, reason = (typescript_paths(root, importer) if typescript_configs is None
+                           else typescript_configs.paths(importer))
         for pattern, base, target in aliases:
             before, star, after = pattern.partition('*')
             if spelling == pattern or star and spelling.startswith(before) and spelling.endswith(after):
@@ -40,6 +41,7 @@ def link(con, lk, file, data):
     from ..query import tokens
     module = lk.primary[file]
     files = set(lk.primary)
+    configs = getattr(lk, 'typescript_configs', None)
     rows = con.execute('SELECT id,qual,kind,raw FROM node WHERE file=?', (file,)).fetchall()
     from ..store import unpack
     declarations = [(ident, qual, kind, unpack(raw)) for ident, qual, kind, raw in rows]
@@ -50,7 +52,7 @@ def link(con, lk, file, data):
     edges = []
 
     def resolve(spelling, importer, kind):
-        return resolve_module(lk.root, files, spelling, importer, kind)
+        return resolve_module(lk.root, files, spelling, importer, kind, typescript_configs=configs)
 
     def exported(path, name, seen=frozenset()):
         if (path,name) in seen:
@@ -97,7 +99,8 @@ def link(con, lk, file, data):
         item.pop('resolved_name', None)
         target, detail = (None, '')
         if item['module'] and not item.get('reason'):
-            target, detail = _module_resolution(lk.root, files, item['module'], file, item['kind'])
+            target, detail = _module_resolution(lk.root, files, item['module'], file, item['kind'],
+                                                typescript_configs=configs)
         if target:
             item['resolved'] = lk.primary[target]
             if item['kind'] in ('import', 'reexport') and item.get('name') not in ('', '*'):
@@ -162,6 +165,7 @@ def link(con, lk, file, data):
         edges.append((call['node'],dst,kind,prov,file,call['line']))
     references = set()
     for site in data.get('value_refs', ()):
+        site.pop('owner', None)
         target, _ = lexical_binding(site, 'refers')
         site['resolved'] = target
         if target:

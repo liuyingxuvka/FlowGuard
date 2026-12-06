@@ -75,7 +75,7 @@ def test_config_only_change_relinks_alias_and_warm_build_reuses_files(tmp_path):
         assert graph.stats['parsed']==0 and graph.stats['changed'] is False
     cfg.write_text(json.dumps({'compilerOptions':{'paths':{'@/*':['two/*']}}}))
     with closing(build(tmp_path,tmp_path/'graph.sqlite',workers=1)) as graph:
-        assert graph.stats['changed'] and graph.stats['parsed']==3
+        assert graph.stats['changed'] and graph.stats['parsed'] == 0 and graph.stats['linked'] == 3
         assert graph.calls()[0]['resolved']=='typescript/two/owner.ts:owner'
 
 
@@ -352,3 +352,61 @@ def test_bad_typescript_config_shapes_are_unknown_instead_of_crashing_the_map(tm
         with closing(project(tmp_path, contents)) as graph:
             [alias] = graph.imports(declarations=True)
             assert alias['resolved'] is None and alias['reason'] == f'tsconfig.json: {reason}', alias
+
+
+def test_config_only_relink_forgets_a_resolved_reference_owner(tmp_path):
+    from flowguard.structure import store
+
+    files = {
+        'tsconfig.json': json.dumps({'compilerOptions': {'paths': {'@/*': ['source/*']}}}),
+        'source/quote.ts': 'export function quote() { return 1; }\n',
+        'app.ts': 'import { quote } from "@/quote"; export const payload = { quote };\n',
+    }
+
+    def references(graph):
+        row = graph.con.execute("SELECT data FROM part WHERE kind='value_refs' AND path='app.ts'").fetchone()
+        return store.unpack(row[0])
+
+    with closing(project(tmp_path, files)) as graph:
+        [reference] = references(graph)
+        assert reference['owner'] and reference['resolved'] == 'typescript/source/quote.ts:quote'
+    (tmp_path / 'tsconfig.json').write_text(json.dumps({'compilerOptions': {'paths': {'@/*': ['absent/*']}}}))
+    with closing(build(tmp_path, tmp_path / 'graph.sqlite', workers=1)) as graph, closing(
+            build(tmp_path, tmp_path / 'full.sqlite', workers=1)) as full:
+        assert (graph.stats['parsed'], graph.stats['linked']) == (0, 2)
+        [reference] = references(graph)
+        assert 'owner' not in reference and reference['resolved'] is None
+        assert references(graph) == references(full)
+        assert graph.imports(declarations=True) == full.imports(declarations=True)
+
+
+def test_a_typescript_grammar_change_reextracts_typescript_and_tsx_only(tmp_path, monkeypatch):
+    from flowguard.structure import store
+    from flowguard.structure.readers import context
+
+    files = {
+        'calculation.py': 'def fees(amount): return amount + 1\n',
+        'fallback.js': 'export function fallback() { return 1; }\n',
+        'card.tsx': 'export function Card() { return <article/>; }\n',
+        'totals.ts': 'export function total(value: number) { return value + 1; }\n',
+    }
+    database = tmp_path / 'graph.sqlite'
+    with closing(project(tmp_path, files)) as graph:
+        declarations = graph.imports(declarations=True)
+    installed = context.optional_version
+    monkeypatch.setattr(context, 'optional_version', lambda package, **kwargs:
+                        'different test grammar' if package == 'tree-sitter-typescript' else installed(package, **kwargs))
+    extracted = []
+    read = store.extract
+
+    def extract(root, relative, *args):
+        extracted.append(relative)
+        return read(root, relative, *args)
+
+    monkeypatch.setattr(store, 'extract', extract)
+    with closing(build(tmp_path, database, workers=1)) as graph:
+        assert graph.stats['parsed'] == 2
+        assert extracted == ['card.tsx', 'totals.ts']
+        assert graph.imports(declarations=True) == declarations
+    with closing(build(tmp_path, database, workers=1)) as graph:
+        assert (graph.stats['parsed'], graph.stats['linked']) == (0, 0)

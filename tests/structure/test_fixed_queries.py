@@ -99,8 +99,15 @@ def test_a_new_reader_invalidates_old_syntax_facts(repo, monkeypatch):
     repo.write({'source.py': 'def accept(value): return value <= 3\n'})
     mapped = repo.build()
     mapped.close()
-    before = store.reader_digest()
-    monkeypatch.setattr(store, 'reader_digest', lambda: before + ':new-reader')
+    original = store._reader_code
+
+    def new_reader(languages):
+        sources, link = original(languages)
+        if 'python' in sources:
+            sources['python'] = [*sources['python'], ('python extractor changed', 'new reader')]
+        return sources, link
+
+    monkeypatch.setattr(store, '_reader_code', new_reader)
     mapped = repo.build()
     assert mapped.stats['parsed'] == 1 and mapped.stats['changed']
     mapped.close()

@@ -4492,12 +4492,11 @@ def test_existing_wrapper_without_the_timing_argument_receives_this_preparations
 def test_the_plan_key_covers_the_modules_of_the_records_the_plan_keeps(tmp_path, monkeypatch):
     # Review of 4.3: the plan keeps health.Issue and sources.Known records by their fields; a change of either module
     # alone must make a new plan, or a cached plan rebuilds records of fields the class no longer has.
-    from flowguard.intent import health, sources, vitest
-    from flowguard.intent.config import load_config
-    cfg = load_config(tmp_path)
+    from flowguard.intent import anchors, config, health, owners, sources, vitest
+    cfg = config.load_config(tmp_path)
     before = vitest._key(cfg, 'c' * 40, [], 'task')
     real = Path.read_bytes
-    for module in (health, sources, vitest):
+    for module in (anchors, config, health, owners, sources, vitest):
         target = Path(module.__file__).resolve()
         monkeypatch.setattr(Path, 'read_bytes', lambda self: real(self) + (b'#' if self.resolve() == target else b''))
         assert vitest._key(cfg, 'c' * 40, [], 'task') != before, module.__name__
@@ -5070,3 +5069,23 @@ def test_init_recommends_a_scoped_vitest_script_when_discovery_can_reach_another
     for folder, contents in starts.items():
         assert (tmp_path / folder / 'package.json').read_text(encoding='utf-8') == contents
     assert 'Do not run `npm test`' in (tmp_path / 'AGENTS.md').read_text(encoding='utf-8')
+
+
+def test_a_nearer_ignored_typescript_config_changes_the_plan_key(tmp_path):
+    from flowguard.intent import vitest
+    from flowguard.intent.config import load_config
+    from flowguard.map.inventory import list_files
+
+    _commit(tmp_path, {
+        '.gitignore': 'src/tsconfig.json\n',
+        'src/file.ts': 'export function read() { return 1; }\n',
+        'tsconfig.json': '{"compilerOptions":{"paths":{"@/*":["initial/*"]}}}',
+    })
+    cfg = load_config(tmp_path)
+    first = vitest._key(cfg, 'c' * 40, [], 'task')
+    config = tmp_path / 'src/tsconfig.json'
+    config.write_text('{"compilerOptions":{"paths":{"@/*":["nearby/*"]}}}', encoding='utf-8')
+    assert 'src/tsconfig.json' not in list_files(tmp_path)
+    assert vitest._key(cfg, 'c' * 40, [], 'task') != first
+    config.unlink()
+    assert vitest._key(cfg, 'c' * 40, [], 'task') == first

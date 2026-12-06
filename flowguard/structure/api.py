@@ -686,7 +686,16 @@ class MapHandle:
         put_meta(self.con, key + ':', store.pack(sorted(facts)))
 
     def _baseline_key(self, revision, blob, path, module, is_test):
-        reader = self.con.execute("SELECT v FROM meta WHERE k='reader_digest'").fetchone()[0]
+        from .readers.registry import language_for
+        reader, manifest = store.stored_readers(self.con)
+        language = language_for(path)
+        if manifest is not None and language is not None:
+            reader = manifest['source'].get(language)
+            if reader is None:
+                historical = self._derived.setdefault('historical_reader_keys', {})
+                if language not in historical:
+                    historical[language] = store.source_reader_digest(self.root, language)
+                reader = historical[language]
         identity = json.dumps([blob, reader, path, module, bool(is_test)], separators=(',', ':'))
         return f'baseline_facts:{self._baseline_revision(revision)}:' + sha256_bytes(identity.encode())
 
