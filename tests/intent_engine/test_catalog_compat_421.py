@@ -2,6 +2,7 @@
 without a red line (design 6.2): it reads neither file, and 4.3 adds no `[tool.flowguard]` key it would refuse."""
 import ast
 import io
+import os
 from pathlib import Path
 import re
 import site
@@ -27,13 +28,17 @@ def _release_421(target):
 
 
 def _run_421(release, project, code):
-    """`code` under 4.2.1: `-I -S` reads no PYTHONPATH and no .pth file (so not the editable 4.3 install); the
-    release comes first on the path, then this interpreter's site-packages for its dependencies. `-X utf8`: 4.2.1
-    prints its red lines as written (U+7EA2), not escaped for a Windows console, so RED can find them there too."""
+    """Run archived 4.2.1 code with its own pytest registration.
+
+    `-I -S` isolates Python startup. Adding site-packages for dependencies still exposes installed pytest
+    entry points, so disable their autoload. The archived init enables its plugin explicitly in addopts.
+    `-X utf8` preserves the old red lines on Windows.
+    """
     paths = [str(release), *site.getsitepackages()]
     boot = f'import sys; sys.path[:0] = {paths!r}; import flowguard; assert flowguard.__version__ == "4.2.1"; ' + code
+    environment = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
     return subprocess.run([sys.executable, '-I', '-S', '-X', 'utf8', '-c', boot], cwd=project, capture_output=True,
-                          text=True, encoding='utf-8', timeout=600)
+                          env=environment, text=True, encoding='utf-8', timeout=600)
 
 
 FILES = {

@@ -367,7 +367,7 @@ def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: o
          map_path: Path | None = None, pytest_loader=None):
     cfg = cfg or load_config(root)
     setup_path(cfg)
-    prepare(cfg.root)
+    prepare(cfg.root, declaration_config=cfg if pytest_loader is None else None)
     model = Model(cfg)
     for path in intent_files(cfg):
         rel = cfg.rel(path)

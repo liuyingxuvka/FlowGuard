@@ -304,7 +304,7 @@ def _root_names(root):
     return names, providers
 
 
-def prepare(root, *, host=False):
+def prepare(root, *, host=False, declaration_config=None):
     """Start a verification snapshot before application imports.
 
     Recreate a Model/Engine after changing files. Existing references held by an
@@ -346,6 +346,14 @@ def prepare(root, *, host=False):
             expected = _find(name, specs)
             if (expected is not None and expected.origin and project_code(expected.origin, root)
                     and Path(expected.origin).resolve() != path and sys.modules.get(name) is module):
+                if declaration_config is not None and name == 'conftest':
+                    from .cli import _generated_pytest_conftest
+                    adapter = Path(expected.origin)
+                    # Loading declarations directly does not load pytest's
+                    # generated adapter. A project's own conftest still conflicts.
+                    if (adapter == root / 'conftest.py' and not adapter.is_symlink()
+                            and _generated_pytest_conftest(declaration_config, adapter, adapter.read_bytes(), modules=names)):
+                        continue
                 raise ValueError(f'{name} conflicts with the active pytest verifier; '
                                  'start a fresh verification process for this project')
     # Classify each loaded module once per (root, host): a later preparation in the

@@ -141,7 +141,8 @@ def test_static_findings_take_the_catalog_loosened_and_impact_findings_and_carry
         impact = Line('impact', 'impact:f', 'app/a.ts:f', 'f now writes F', 'check them')
         monkeypatch.setattr(owners, 'loosened', lambda change, index: owners.Findings(lines=[loosened]))
         monkeypatch.setattr(owners, 'field_impact', lambda change, index: owners.Findings(lines=[impact]))
-        found = owners.static_findings(cfg, graph, index)
+        # Exercise the new hook results after the plain run populated the static-stage memo.
+        found = owners.static_findings(cfg, graph, index, memo=False)
     assert found.known == [entry] and catalog in found.issues
     assert loosened in found.lines and impact in found.lines
 

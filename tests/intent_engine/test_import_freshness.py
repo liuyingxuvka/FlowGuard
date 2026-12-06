@@ -330,6 +330,45 @@ assert sys.modules['shared'] is original and original.VALUE == 3
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_nested_declarations_ignore_only_the_exact_generated_pytest_adapter(tmp_path):
+    host = tmp_path / 'host'
+    host.mkdir()
+    (host / 'conftest.py').write_text('OWNER = "host configuration"\n')
+    temporary = tmp_path / 'temporary'
+    temporary.mkdir()
+    result = python(tmp_path, '''\
+import pytest
+from flowguard.intent.cli import init
+from flowguard.intent.config import load_config, setup_path
+from flowguard.intent.imports import prepare
+from flowguard.intent.loader import load
+
+host, temporary = load_config('host'), load_config('temporary')
+assert init(temporary) == 0
+setup_path(host)
+prepare(host.root, host=True)
+import conftest
+assert conftest.OWNER == 'host configuration'
+
+assert load(temporary).cfg.root == temporary.root
+assert sys.modules['conftest'] is conftest
+with pytest.raises(ValueError, match='conftest conflicts with the active pytest verifier'):
+    prepare(temporary.root)
+
+adapter = temporary.root / 'conftest.py'
+original = adapter.read_bytes()
+adapter.write_bytes(original + b'\\nOWNER = "custom test configuration"\\n')
+with pytest.raises(ValueError, match='conftest conflicts with the active pytest verifier'):
+    load(temporary)
+adapter.write_bytes(original)
+(temporary.root / '.flowguard/pytest-enabled').unlink()
+with pytest.raises(ValueError, match='conftest conflicts with the active pytest verifier'):
+    load(temporary)
+assert sys.modules['conftest'] is conftest
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_changed_project_inspection_is_fresh_without_clearing_external_linecache(tmp_path):
     (tmp_path / 'app.py').write_text('def f(): return 3\n')
     result = python(tmp_path, '''

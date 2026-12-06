@@ -410,6 +410,28 @@ def test_a_stale_region_is_named_only_when_this_change_edits_its_source_or_the_r
     assert said() == [] and brief() == []                 # rewritten: none is out of date
 
 
+def test_rewritten_region_clears_the_brief_with_the_same_changed_paths(tmp_path):
+    from tests.intent_engine.test_static_check import _flowguard, _git
+
+    doc = ('# Old introduction\n\n<!-- flowguard: generate constants app.ts -->\n'
+           '| Constant | Value |\n|---|---|\n| `LIMIT` | `24` |\n<!-- flowguard: end -->\n')
+    _commit(tmp_path, {'app.ts': 'export const LIMIT = 25;\n', 'docs/limits.md': doc})
+    _write(tmp_path, {'docs/limits.md': doc.replace('Old introduction', 'New introduction')})
+
+    assert _static(tmp_path)[0] == 0
+    status, brief = _flowguard(tmp_path)
+    assert status == 0 and '1 generated region is out of date' in brief, brief
+    assert _git(tmp_path, 'diff', '--name-only').splitlines() == ['docs/limits.md']
+
+    status, rewritten = _flowguard(tmp_path, 'docs')
+    assert status == 0 and rewritten.strip() == 'docs/limits.md:3 generate constants app.ts: rewritten', rewritten
+    assert '`25`' in (tmp_path / 'docs/limits.md').read_text(encoding='utf-8')
+    assert _git(tmp_path, 'diff', '--name-only').splitlines() == ['docs/limits.md']
+    assert _static(tmp_path)[0] == 0
+    status, brief = _flowguard(tmp_path)
+    assert status == 0 and 'generated region' not in brief, brief
+
+
 def test_a_constants_region_lists_a_module_constant_that_is_an_array_of_literals(tmp_path):
     """T4 (U2.5): the JS/TS reader now keeps a module-level array of literals (`[0, 5, 50] as const`) as the constant's
     value, so `generate constants` lists it beside the scalar constants, which it lists as before; an array with a
