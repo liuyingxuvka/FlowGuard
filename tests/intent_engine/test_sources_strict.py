@@ -802,12 +802,12 @@ def test_a_record_that_is_no_text_keeps_its_fact_on_the_block_line_and_its_own_s
     of the middle of its line, `red: rule THREE: R2: .flowgua...uation byte -> store his reply and the options you
     offered again as UTF-8 text: ...`: pytest and check never said `is no UTF-8 or UTF-16 text`. And check --all gave a
     rule grey for such a record the step `restore observability so the rule is checked again`, which no observability
-    restores. The block keeps the file and those words whole, the decoder's text giving way, and check --all gives the
-    source's own step. The step stores his original message again, never the stored bytes re-encoded: FlowGuard cannot
-    know which encoding they were meant in."""
+    restores. The block keeps the file, the decoder's full error and the recovery step. Check --all gives the
+    source's own step. The owner supplies the original message again, since FlowGuard cannot know which encoding the
+    stored bytes were meant to use."""
     import subprocess
     import sys
-    from flowguard.intent import cli, signals
+    from flowguard.intent import cli
     from tests.intent_engine import _cli_fixture as cli_fixture
     from tests.stored_records import stored_as_given
     root = tmp_path / 'project'
@@ -831,9 +831,7 @@ def test_a_record_that_is_no_text_keeps_its_fact_on_the_block_line_and_its_own_s
     assert ran.returncode == 1, ran.stdout + ran.stderr
     for lines in (cli_fixture.block(ran), (cli_fixture.check(cfg), cli_fixture.block(capsys.readouterr().out))[1]):
         three = next(line for line in lines if line.startswith('red: rule THREE: '))
-        assert three.startswith('red: rule THREE: R2: .flowguard/requests/R2.md is no UTF-8 or UTF-16 text: '), lines
-        assert three.endswith(f" -> {REREAD_CHOICE.format(rid='R2')}") and '...' in three, lines
-        assert signals._width(three, ['.flowguard/requests/R2.md']) <= signals.WIDTH, three
+        assert three == f"red: rule THREE: {reply} -> {REREAD_CHOICE.format(rid='R2')}", lines
         assert any(line.startswith('not compared: WEEKS[rules] (R1: .flowguard/requests/R1.md is no UTF-8 or UTF-16 text')
                    for line in lines), lines
     assert f'    THREE: {reply} -> {REREAD_CHOICE.format(rid="R2")}' in cli_fixture.last(root).splitlines()

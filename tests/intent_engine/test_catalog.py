@@ -1807,8 +1807,12 @@ PLAIN = {
     '.gitignore': '.flowguard/cache/\n__pycache__/\n',
     '.flowguard/known.toml': BROKEN_KNOWN,
 }
-NO_BASELINE = {'outside Git': 'no baseline: nothing compared', 'unborn branch': 'no baseline: nothing compared',
-               'recorded start missing': 'since bbbbbbb, not in this repository: nothing compared; run python -m flowguard new-task'}
+NO_BASELINE = {
+    'outside Git': 'no baseline: nothing compared',
+    'unborn branch': 'no baseline: nothing compared',
+    'recorded start missing': ('since bbbbbbb, not in this repository: nothing compared; fetch the branch containing it '
+                               'to keep this comparison, or run python -m flowguard new-task to start at HEAD'),
+}
 
 
 def _without_baseline(root, state):

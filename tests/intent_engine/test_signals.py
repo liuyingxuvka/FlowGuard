@@ -152,7 +152,8 @@ def test_red_lines_are_full_and_a_busy_guard_keeps_current_checks_and_decisions(
     assert activity.startswith('not compared: 9 functions (no reason recorded)')
     assert 'changed: subject 0: file0.py:f0 broke' in activity
     for kind, count in (('loosened', 4), ('known fixed?', 3), ('known', 2)):
-        assert ', '.join(f'{kind}:{index}' for index in range(count)) in activity
+        names = ', '.join(map(str, range(count)))
+        assert f'{kind}: {names}' in activity.split(' | ')
     assert "loosening an agreement is the owner's decision" in activity
     assert activity.endswith(' -> python -m flowguard show --last')
     complete = _block(lines, everything=True)
@@ -160,8 +161,7 @@ def test_red_lines_are_full_and_a_busy_guard_keeps_current_checks_and_decisions(
 
     ordinary = _block([_line('before', 0)] + [_line('known', number) for number in range(4)])
     assert len(ordinary) == 2 and '1 before, 4 known' in ordinary[0]
-    assert all(f'known:{number}' in ordinary[1] for number in range(4))
-    assert ordinary[1].endswith(' -> python -m flowguard show --last')
+    assert ordinary[1] == 'known: 0, 1, 2, 3 -> python -m flowguard show --last'
     ordinary = _block([_line('before', number) for number in range(3)]
                       + [_line('known', 9, step='an open question for the owner, not asked yet')])
     assert len(ordinary) == 2 and '3 before, 1 known' in ordinary[0]

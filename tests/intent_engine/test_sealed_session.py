@@ -804,11 +804,17 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     def said(lines):
         return [line for line in lines if line.startswith(('red: ', 'before: ', 'known: '))]
 
-    def runs(root):
+    def runs(root, *, compact_hint=None):
         """(exit, red, before and known lines) of check --static, pytest and check, in that order."""
         result = _run(root)
+        lines = block(result)
+        if compact_hint:
+            activity = '\n'.join(lines[1:])
+            assert len(lines) <= 3 and compact_hint in activity, activity
+            assert activity.endswith(' -> python -m flowguard show --last'), activity
+            lines = last(root).splitlines()
         return [(code, said(lines)) for code, lines in (flowguard(root, 'check', '--static'),
-                                                        (result.returncode, block(result)), flowguard(root, 'check'))]
+                                                        (result.returncode, lines), flowguard(root, 'check'))]
     _project(tmp_path, 'def other():\n    return 1\n', 'def test_nothing():\n    assert True\n')
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip(), encoding='utf-8')
     (tmp_path / 'tests/test_scope.py').write_text(SCOPE_TEST.lstrip(), encoding='utf-8')
@@ -835,7 +841,8 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     # own comparison judged by the touched files too, beside pytest's before for unannotated copies)
     helper = '\n\ndef helper():\n    return 1\n'
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip() + helper, encoding='utf-8')
-    assert runs(tmp_path) == [(0, [f'{before} -> there at task start; yours to change if your task is about it'])] * 3
+    expected = f'{before} -> there at task start; yours to change if your task is about it'
+    assert runs(tmp_path, compact_hint='helper (scope.py:10) (changed, ran in 0 tests)') == [(0, [expected])] * 3
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip(), encoding='utf-8')
     # a known entry naming it is honoured: --all lists the entry, a run that touches none of the copies says nothing
     assert flowguard(tmp_path, 'known', 'add', 'same:PROJECT_SCOPE', '--act', 'leave', '--why', 'two decisions')[0] == 0
@@ -855,7 +862,7 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
                                        encoding='utf-8')
     known = ('known: known.same-project_scope at scope.py:can_view (1 of 2 places) -> left as it is on purpose; yours to '
              'change only if your task is about it')
-    assert runs(tmp_path) == [(0, [known])] * 3
+    assert runs(tmp_path, compact_hint=known.partition(' -> ')[0]) == [(0, [known])] * 3
     shown = last(tmp_path).splitlines()
     assert '    why: two decisions' in shown and not [line for line in shown if 'stays red' in line], shown
     # a change that alters a copy's parameters makes it this change's: red, the entry in its detail
@@ -867,10 +874,11 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     # so does a mark this change writes on a third copy
     third = '\n\n# flowguard: same PROJECT_SCOPE\ndef third(user: dict, projects: list) -> list:\n    return projects\n'
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip() + third, encoding='utf-8')
-    assert said(flowguard(tmp_path, 'check', '--static')[1]) == [
-        'red: same PROJECT_SCOPE: scope.py:can_view(user, project): bool, scope.py:visible_projects(user, projects) and '
-        'scope.py:third(user, projects) take different parameters -> check whether these are copies of one decision, then '
-        'correct the code or the marks']
+    code, terminal = flowguard(tmp_path, 'check', '--static')
+    assert code == 1 and said(terminal) == [
+        'red: same PROJECT_SCOPE: scope.py:can_view(user, project): bool, scope.py:visible_projects(user, projects): list '
+        'and scope.py:third(user, projects): list take different parameters -> check whether these are copies of one decision, '
+        'then correct the code or the marks'], terminal
     # without a baseline (no commit yet) it is red
     root = tmp_path / 'uncommitted'
     root.mkdir()
@@ -929,18 +937,30 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     # does; the rule's step stays first in show --last's detail and appears in --all.
     from tests.intent_engine._cli_fixture import main
 
-    def flowguard(*arguments):
-        code = main(['--root', str(tmp_path), *arguments], cwd=tmp_path)
-        return code, sorted(line for line in capsys.readouterr().out.splitlines() if line.startswith(('red: ', 'before: ')))
+    def historical_details(lines):
+        activity = '\n'.join(lines[1:])
+        assert len(lines) <= 3 and 'helper (policy.py:10) (changed, ran in 0 tests)' in activity, activity
+        assert 'SCOPE[policy.can_view:cells] (decisions.py:2)' in activity, activity
+        assert activity.endswith(' -> python -m flowguard show --last'), activity
+        return last(tmp_path).splitlines()
 
-    def runs():
+    def flowguard(*arguments, saved=False):
+        code = main(['--root', str(tmp_path), *arguments], cwd=tmp_path)
+        stdout = capsys.readouterr().out
+        lines = historical_details(block(stdout)) if saved else stdout.splitlines()
+        return code, sorted(line for line in lines if line.startswith(('red: ', 'before: ')))
+
+    def runs(*, saved=False):
         """(exit, red and before lines in their order of kind and name) of check --static, pytest and check, with
         pytest's own summary line."""
         result = _run(tmp_path)
         summary = [line.partition(' in ')[0] for line in _text(result).splitlines() if ' passed' in line]
+        lines = block(result)
+        if saved:
+            lines = historical_details(lines)
         return [flowguard('check', '--static'),
-                (result.returncode, sorted(line for line in block(result) if line.startswith(('red: ', 'before: ')))),
-                flowguard('check')], summary[-1:]
+                (result.returncode, sorted(line for line in lines if line.startswith(('red: ', 'before: ')))),
+                flowguard('check', saved=saved)], summary[-1:]
     policy = _project(tmp_path, TYPED_SCOPE, SCOPE_TEST.replace('from scope', 'from policy'), rule=SCOPE_RULE)
     copies = ('same anchor PROJECT_SCOPE: policy.py:can_view(user, project): bool and policy.py:visible_projects(user, '
               'projects): list take different parameters')
@@ -960,8 +980,8 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     # a helper appended to the copies' file leaves them as they were: before in every run, the rule's own step in its
     # detail
     policy.write_text(policy.read_text(encoding='utf-8') + '\n\ndef helper():\n    return 1\n', encoding='utf-8')
-    assert runs() == ([(0, [same_block]), (0, [compact_rule, same_block]), (0, [compact_rule, same_block])],
-                      ['3 passed, 4 unverified'])
+    historical = [f'{rule_before} -> {leave}', same_block]
+    assert runs(saved=True) == ([(0, [same_block]), (0, historical), (0, historical)], ['3 passed, 4 unverified'])
     shown = last(tmp_path).splitlines()
     at = shown.index(f'{rule_before} -> {leave}')
     assert shown[at + 1:at + 3] == ['    ' + step.replace('rule decisions.py', 'rule tests/intent/decisions.py'), detail], shown

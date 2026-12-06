@@ -372,18 +372,36 @@ def untyped(x): return x == 1
 
 
 def test_parser_owner_digest_invalidates_existing_map(tmp_path, monkeypatch):
+    from flowguard.intent import anchor_syntax
     from flowguard.structure import store
+
     root, _ = source(tmp_path, GOOD)
     db = tmp_path / 'map.sqlite'
-    with closing(build(root, db, workers=1)):
-        pass
+    with closing(build(root, db, workers=1)) as graph:
+        expected = A.collect(graph)
+    assert expected.status == 'ok'
+
     original = store.content_digest
+    changed_owner = Path(A.__file__).resolve()
+
     def changed(path, **kwargs):
         digest = original(path, **kwargs)
-        return digest + '-reader-change' if Path(path).resolve() == Path(A.__file__).resolve() else digest
+        return digest + '-owner-change' if Path(path).resolve() == changed_owner else digest
+
     monkeypatch.setattr(store, 'content_digest', changed)
+    # The analyzer consumes stored source anchors. Editing it does not change the stored facts.
     with closing(build(root, db, workers=1)) as graph:
-        assert graph.stats['parsed'] == 1 and A.collect(graph).status == 'ok'
+        assert graph.stats['parsed'] == graph.stats['linked'] == 0
+        assert A.collect(graph) == expected
+
+    changed_owner = Path(anchor_syntax.__file__).resolve()
+    with closing(build(root, db, workers=1)) as graph:
+        assert graph.stats['parsed'] == graph.stats['linked'] == 1
+        assert A.collect(graph) == expected
+
+    with closing(build(root, db, workers=1)) as graph:
+        assert graph.stats['parsed'] == graph.stats['linked'] == 0
+        assert A.collect(graph) == expected
 
 
 def test_annotated_parameter_is_observed_without_guessing_unit(tmp_path):

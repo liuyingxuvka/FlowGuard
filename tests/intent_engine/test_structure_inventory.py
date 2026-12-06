@@ -119,13 +119,15 @@ def test_mixed_age_copy_group_keeps_its_historical_members_in_the_inventory(tmp_
     assert found.summary['backlog'] == [['copies:adjust', 'copy adjust']]
 
 
-def test_writers_stay_in_the_original_summary_without_entering_the_inventory(tmp_path):
+def test_historical_writers_are_in_the_standing_inventory_and_keep_their_summary(tmp_path):
     from tests.intent_engine.test_static_check import WRITERS, _write
     _write(tmp_path, WRITERS)
     cfg, base = _start(tmp_path)
-    found, _ = _record(cfg, base)
+    found, generation = _record(cfg, base)
+    expected = [['writers:Job.status', 'write Job.status']]
     assert found.summary['writers'] == 1
-    assert found.summary['backlog'] == []
+    assert found.summary['backlog'] == expected
+    assert cache.structure_inventory(cfg, baseline=base, build=generation) == expected
 
 
 def test_a_rebuilt_map_or_a_changed_reader_invalidates_the_cached_inventory(tmp_path, monkeypatch):

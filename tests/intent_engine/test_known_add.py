@@ -34,12 +34,19 @@ def test_known_add_writes_an_entry_from_the_findings_places_that_the_next_run_re
     assert out.splitlines() == ['known.declarations-status added to .flowguard/known.toml: act leave, sites src/a.ts:STATUS, '
                                 'finding declarations:STATUS',
                                 'the next run lists it as loosened, as every new entry whose act is not ask'], out
-    # The next run reads it: no input problem, and a change to a site gives the entry's line, not before.
+    # The entry stays open overall; its touched site gets the known entry in place of a separate finding.
     _commit(tmp_path, {}, message='recorded')
     _write(tmp_path, {'src/a.ts': A.replace("['open', 'closed']", "[\n  'open', 'closed',\n]")})
     code, text = _static(tmp_path)
-    assert code == 0 and not [line for line in _block(text) if line.startswith(('red', 'before'))], text
-    assert any(line.startswith('known: known.declarations-status') for line in _block(text)), text
+    brief = _block(text)
+    assert code == 0 and len(brief) == 2, text
+    assert 'known: known.declarations-status at a.ts:1' in brief[0], text
+    assert brief[-1] == ('before: standing backlog: 1 open structure issue (declarations STATUS) '
+                         '-> not blocking; flowguard check --static --all'), text
+    code, saved = _flowguard(tmp_path, 'show', '--last', '--full')
+    kinds = ('known: ', 'red: ', 'before: ')
+    assert code == 0 and [line for line in saved.splitlines() if line.startswith(kinds)] == [
+        'known: known.declarations-status at src/a.ts:1 -> left as it is on purpose; yours to change only if your task is about it'], saved
     # That run printed the entry's line, not the finding's: known add names the run that lists every finding, copy
     # discovery's included, which check --static leaves out.
     code, out = _flowguard(tmp_path, 'known', 'add', FINDING, '--act', 'leave', '--why', 'x')

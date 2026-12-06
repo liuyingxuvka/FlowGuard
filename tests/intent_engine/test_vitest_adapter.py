@@ -665,7 +665,7 @@ def test_init_wires_the_vitest_config_readably_and_says_jest_is_static_only(tmp_
     assert not (tmp_path / 'job/flowguard.vitest.mjs').exists()
     generated = (tmp_path / 'web/flowguard.vitest.mjs').read_text(encoding='utf-8')
     # No machine path in a committed file: the interpreter that ran init is read from the git-ignored cache.
-    assert "'-m', 'flowguard.intent.vitest', 'prepare'" in generated and sys.executable not in generated
+    assert "'-c', PACKAGE_PROBE, 'flowguard.intent.vitest', 'prepare'" in generated and sys.executable not in generated
     assert '".flowguard/cache/python"' in generated and sys.executable not in (tmp_path / 'web/flowguard.static.test.mjs').read_text(encoding='utf-8')
     assert (tmp_path / '.flowguard/cache/python').read_text(encoding='utf-8') == sys.executable
     code, again = _flowguard(tmp_path, 'init')
@@ -2590,13 +2590,11 @@ def test_same_name_copies_whose_parameters_differ_where_an_input_fills_them_are_
     code, text = _vitest(root, vitest_home)
     block = _block(text)
     assert code == 1 and 'TypeError' not in '\n'.join(block), text
-    # the map checks of this run name the copies with their declared return types, and their line is the group's one
-    # red; the block keeps 200 characters besides the places by leaving out the longest return type whole, never cut
-    # inside it (5.1 review: `{ org: numb...[]`), show --last keeps the whole line
+    # The map checks give the group one red with both declared return types in full.
     assert [line for line in block if 'same PROJECT_SCOPE:' in line] == [
-        'red: same PROJECT_SCOPE: scope.ts:canView(user, project): boolean and scope.ts:visibleProjects(user, projects) '
-        'take different parameters -> check whether these are copies of one decision, then correct the code or the '
-        'marks'], block
+        'red: same PROJECT_SCOPE: scope.ts:canView(user, project): boolean and scope.ts:visibleProjects(user, projects): '
+        '{ org: number }[] take different parameters -> check whether these are copies of one decision, then correct '
+        'the code or the marks'], block
     assert 'red: same PROJECT_SCOPE: src/scope.ts:canView(user, project): boolean and src/scope.ts:visibleProjects(user, ' \
            'projects): { org: number }[] take different parameters -> check whether these are copies of one decision, ' \
            'then correct the code or the marks' in _cli_fixture.last(root).splitlines(), _cli_fixture.last(root)

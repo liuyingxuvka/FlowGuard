@@ -146,10 +146,16 @@ def test_incremental_relinks_only_changed_files_and_importers(repo):
     m.close()
     repo.write({"m0.py": "def f0(x):\n    return x - 1\n"})
     m = repo.build()
-    assert (m.stats["parsed"], m.stats["linked"]) == (1, 2)             # m0 and its importer user
+    assert (m.stats["parsed"], m.stats["linked"]) == (1, 1)             # m0's body changed, its binding did not
     impact = m.impact(["m0.py"])
     assert impact["changed"] == ["m0:f0"] and impact["callers"] == ["user:use"]
     assert impact["tests"] == ["tests/test_user.py"]
+    m.close()
+    repo.write({"m0.py": "def renamed(x):\n    return x - 1\n"})
+    m = repo.build()
+    assert (m.stats["parsed"], m.stats["linked"]) == (1, 2)             # a changed binding also relinks user
+    assert m.node("m0:f0") is None
+    assert {edge["dst"] for edge in m.edges("user")} == {"missing:m0:f0"}
     m.close()
     repo.write({"m5.py": "def f5(x):\n    return x * 5\n"})
     m = repo.build()
