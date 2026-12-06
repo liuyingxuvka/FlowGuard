@@ -178,5 +178,6 @@ def link(con, lk, file, data):
     for ident,qual,kind,raw in declarations:
         for token in tokens(qual):
             con.execute('INSERT OR IGNORE INTO post VALUES(?,(SELECT nid FROM node WHERE id=?))',(_tid(con,lk.tids,token),ident))
-    from ..store import save_facts
+    from ..store import save_facts, save_imports
     save_facts(con, file, data)
+    save_imports(con, file, module, data)

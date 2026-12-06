@@ -1,6 +1,6 @@
 """SQLite storage of the map and its incremental build (C-1).
 
-A build hashes every Python file, re-extracts only files whose bytes changed (or whose module
+A build verifies the source bytes, re-extracts only files whose bytes changed (or whose module
 name changed), and re-links only those files, the files that import them (two levels through a
 package `__init__`), files whose missing imports a new module may now satisfy, and files whose
 guessed calls name a short name that was added or removed. Edges carry a provenance: `resolved`
@@ -12,10 +12,12 @@ parsed with no lock held; the write lock is taken only to write (`build`), so pa
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import time
 import zlib
@@ -74,6 +76,11 @@ CREATE TABLE IF NOT EXISTS delta(build INT, id TEXT, change TEXT, old_fp TEXT, n
 CREATE INDEX IF NOT EXISTS delta_file ON delta(file, build);
 CREATE TABLE IF NOT EXISTS part(kind TEXT, path TEXT, data BLOB, PRIMARY KEY(kind, path)) WITHOUT ROWID;
 """
+IMPORT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS import_declaration(file TEXT, line INT, dst TEXT, ordinal INT,
+  kind TEXT, name TEXT, alias TEXT, data TEXT, PRIMARY KEY(file, line, dst, ordinal)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS import_declaration_target ON import_declaration(dst, kind, name);
+"""
 GUESS_MIN = 4                                       # fgmap: a short name of more than 3 letters, not COMMON
 SKETCH = 4                                          # shape postings per node (the smallest 3-gram hashes)
 
@@ -84,6 +91,44 @@ def pack(obj) -> bytes:
 
 def unpack(blob):
     return json.loads(zlib.decompress(blob)) if blob else {}
+
+
+def _declaration_rows(file, module, facts):
+    # Keep source emission order for declarations with the same file, line and target.
+    for declaration in facts.get('dependencies', ()):
+        yield dict(declaration, src=module, dst=declaration.get('resolved') or declaration['module'],
+                   node=module, file=file, prov='source', language=facts.get('language'))
+    for typing, group in ((False, facts.get('lines_all', {})), (True, facts.get('typing', {}))):
+        for identity, lines in group.items():
+            imported, _, name = identity.partition(':')
+            for line in lines:
+                yield dict(src=module, dst=identity, node=module, file=file, line=line, kind='import-declaration',
+                           prov='source', module=imported, name=name, typing=typing)
+
+
+def _insert_imports(con, files):
+    con.executemany('INSERT INTO import_declaration VALUES(?,?,?,?,?,?,?,?)', (
+        (file, row['line'], row['dst'], ordinal, row['kind'], row.get('name'), row.get('alias') or None,
+         json.dumps(row, separators=(',', ':')))
+        for file, module, facts in files for ordinal, row in enumerate(_declaration_rows(file, module, facts))))
+
+
+def save_imports(con, file, module, facts):
+    """Replace a file's source declarations in the same transaction as its final facts."""
+    con.execute('DELETE FROM import_declaration WHERE file=?', (file,))
+    _insert_imports(con, ((file, module, facts),))
+
+
+def import_declarations(con):
+    return (json.loads(data) for (data,) in con.execute(
+        'SELECT data FROM import_declaration ORDER BY file,line,dst,ordinal'))
+
+
+def named_import_aliases(con, target, names):
+    """Alias projections for the changed module, in declaration order."""
+    rows = _select_in(con, "SELECT file,line,ordinal,alias FROM import_declaration WHERE dst=? AND kind='import' "
+                      'AND name IN ({bindings}) AND alias IS NOT NULL', sorted(names), leading=(target,))
+    return ((file, alias) for file, _, _, alias in sorted(rows, key=lambda row: row[:3]))
 
 
 def save_facts(con, path: str, facts: dict) -> None:
@@ -130,18 +175,18 @@ def save_facts(con, path: str, facts: dict) -> None:
     con.executemany("INSERT INTO part VALUES(?,?,?)", rows)
 
 
-def _select_in(con, sql, values, *, clock=None, phase=''):
+def _select_in(con, sql, values, *, clock=None, phase='', leading=()):
     """Bind each distinct value once, below the connection's variable limit."""
     values = tuple(dict.fromkeys(values))
     limit = con.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
-    size = min(500, limit - 1)
+    size = min(500, limit - max(1, len(leading)))
     if values and size < 1:
         raise sqlite3.OperationalError(f'{phase}: SQLite variable limit {limit} leaves no room for one binding')
     for start in range(0, len(values), max(size, 1)):
         batch = values[start:start + size]
         if clock is not None:
             clock['phase'] = f'{phase} ({len(batch)} SQL bindings, limit {limit})'
-        yield from con.execute(sql.format(bindings=','.join('?' * len(batch))), batch)
+        yield from con.execute(sql.format(bindings=','.join('?' * len(batch))), (*leading, *batch))
 
 
 def parts(con, kinds) -> dict:
@@ -198,6 +243,26 @@ def _ready(con):
         name for (name,) in con.execute('SELECT name FROM sqlite_master')}
 
 
+def _ensure_access_paths(con):
+    """Add optional access paths to a compatible map without discarding the stored graph."""
+    def paths():
+        return {name for (name,) in con.execute("SELECT name FROM sqlite_master WHERE name IN "
+                                                "('file_module', 'import_declaration', 'import_declaration_target')")}
+
+    if len(paths()) == 3:
+        return
+    with con:
+        begin_write(con)
+        before = paths()
+        con.execute(FILE_MODULE_INDEX)
+        for sql in IMPORT_SCHEMA.split(';'):
+            if sql.strip():
+                con.execute(sql)
+        if 'import_declaration' not in before:
+            rows = con.execute('SELECT path,module,data FROM file')
+            _insert_imports(con, ((file, module, unpack(data)) for file, module, data in rows))
+
+
 class MapCacheError(MapError):
     """A cache operation refused with the original error and its filesystem context."""
 
@@ -246,7 +311,7 @@ def connect(path: Path) -> sqlite3.Connection:
                 with con:
                     begin_write(con)
                     if format_of(con) is None:
-                        build_schema(con, SCHEMA, FORMAT)
+                        build_schema(con, SCHEMA + IMPORT_SCHEMA, FORMAT)
             cleanup.pop_all()
     except (sqlite3.DatabaseError, OSError) as error:
         raise MapCacheError(path, f'SQLite cache could not be opened ({phase})', error,
@@ -387,6 +452,7 @@ class Linker:
         self.py_paths = tuple(sorted(file_names))
         self.tops = {n.split(".")[0] for n in every} | {n.split(".")[0] for n in self.mod_to_path}
         self._data, self._own = {}, {}
+        self._stored_import_bindings = {}
         self.index = {}
         self.short = {}
         for file, qual, kind, cls in con.execute(
@@ -590,6 +656,23 @@ class Linker:
     def is_module(self, name: str) -> bool:
         return name in self.mod_to_path or name in self.every
 
+    def _import_bindings(self, path):
+        # A file being linked can already have its imports normalized in memory.
+        # Otherwise its small projection avoids unpacking unrelated file facts.
+        if path not in self._data:
+            if path in self._stored_import_bindings:
+                return self._stored_import_bindings[path]
+            row = self.con.execute("SELECT kind,data FROM part WHERE kind IN ('facts.imports','facts') AND path=? "
+                                   'ORDER BY kind DESC LIMIT 1', (path,)).fetchone()
+            if row is not None:
+                kind, encoded = row
+                bindings = unpack(encoded)
+                if kind == 'facts':
+                    bindings = (bindings or {}).get('imports', {})
+                self._stored_import_bindings[path] = bindings
+                return bindings
+        return (self.data(path).get("facts") or {}).get("imports", {})
+
     def canon(self, mod: str, name: str, depth: int = 0) -> str | None:
         """`module:NAME` of a constant reached as mod.name, through submodules and re-exports."""
         parts = name.split(".")
@@ -604,7 +687,7 @@ class Linker:
         primary = self.primary[path]
         if f"{primary}:{dotted}" in self.consts or f"{primary}:{parts[0]}" in self.consts or depth >= 3:
             return f"{primary}:{dotted}"
-        binding = (self.data(path).get("facts") or {}).get("imports", {}).get(parts[0])
+        binding = self._import_bindings(path).get(parts[0])
         rest = ".".join(parts[1:])
         if binding and ":" in binding:
             m2, _, n2 = binding.partition(":")
@@ -646,12 +729,8 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
         memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0, phase='plan build')
         stats = None
         if _ready(con):
-            if not con.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='file_module'").fetchone():
-                # This additive index requires neither a new format nor a reset of existing source facts.
-                clock['phase'] = 'index existing module names'
-                with con:
-                    begin_write(con)
-                    con.execute(FILE_MODULE_INDEX)
+            clock['phase'] = 'index existing module names and import declarations'
+            _ensure_access_paths(con)
             clock['phase'] = 'plan build'
             stats = _prepare(con, root, roots, force, workers, memo, ready, clock)
         if stats is None:
@@ -665,7 +744,7 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
                 if not _ready(con):
                     before = format_of(con)
                     clock['phase'] = f'rebuild schema from {before}'
-                    reset_schema(con, SCHEMA, FORMAT)
+                    reset_schema(con, SCHEMA + IMPORT_SCHEMA, FORMAT)
                     cache.put_meta(con, 'map_rebuild_notice', before, database='task')
                 con.execute(FILE_MODULE_INDEX)
                 if 'workers' not in clock:
@@ -710,16 +789,88 @@ def mapped(root, paths, ignore=None):
     return [path for path in kept if owned.get(path, True)]
 
 
-def _files(root) -> dict:
+def _local_source_device(root):
+    # Windows ctime can be birth time, and remote file systems can serve cached
+    # attributes. Recognize local Linux devices with an inode change time.
+    if sys.platform != 'linux':
+        return None
+    try:
+        device = root.stat().st_dev
+        devices = Path('/proc/self/mountinfo').read_bytes().splitlines()
+    except OSError:
+        return None  # The source reader below still opens and verifies the files.
+    token = f'{os.major(device)}:{os.minor(device)}'.encode('ascii')
+    kinds = set()
+    for row in devices:
+        mount, _, backing = row.partition(b' - ')
+        fields = mount.split()
+        if len(fields) > 2 and fields[2] == token:
+            kinds.add(backing.split(b' ', 1)[0])
+    if kinds and kinds <= {b'ext4', b'xfs', b'tmpfs'}:
+        return device
+    return None
+
+
+def _source_state(info, device, cutoff):
+    """An old, fine-grained state on a supported device, for one build's two passes."""
+    if (info.st_dev == device and info.st_ino and stat.S_ISREG(info.st_mode)
+            and info.st_ctime_ns % 1_000_000_000 and max(info.st_mtime_ns, info.st_ctime_ns) < cutoff):
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return None
+
+
+def _current_source_state(path, device, cutoff):
+    try:
+        return _source_state(path.lstat(), device, cutoff)
+    except OSError:
+        return None  # The actual open below retains the original read error if the path is unusable.
+
+
+def _file_bytes(root, sources, *, sampled, previous):
+    blobs, shas = {}, {}
+    have_states = previous is not None and any(state is not None for _, _, state in previous.values())
+    device = _local_source_device(root) if sampled is not None or have_states else None
+    # File systems can round timestamps or reuse a recent clock tick even when
+    # they expose nanoseconds. Do not use any recent change time as evidence.
+    cutoff = time.time_ns() - 3_000_000_000 if device is not None else 0
+    for relative in sources:
+        path = root / relative
+        old = previous.get(relative) if previous else None
+        if (old is not None and old[2] is not None and device is not None
+                and _current_source_state(path, device, cutoff) == old[2]):
+            blobs[relative], shas[relative] = old[0], old[1]
+            continue
+        state = None
+        if sampled is not None and device is not None:
+            with path.open('rb') as source:
+                before = _source_state(os.fstat(source.fileno()), device, cutoff)
+                data = source.read()
+                if before is not None and before == _source_state(os.fstat(source.fileno()), device, cutoff):
+                    state = before
+        else:
+            data = path.read_bytes()
+        # If metadata could not prove it, compare the actual bytes. A file with
+        # different bytes still gets the normal newline-aware digest.
+        if old is not None and data == old[0]:
+            data, sha = old[:2]
+        else:
+            sha = content_digest(path, data=data)
+        blobs[relative], shas[relative] = data, sha
+        if sampled is not None:
+            sampled[relative] = data, sha, state
+    return blobs, shas
+
+
+def _files(root, *, sampled=None, previous=None) -> dict:
     """The files a build of `root` maps, as they are now: their paths (`mapped`), the source files among them and the
     Python ones, each source file's bytes and digest, and the digest of the readers with the project's reader context
     (`tool`). It reads no cache, so a build reads the files before it opens a transaction."""
     from .readers.context import context_digest
     files = mapped(root, list_files(root))
     py = [f for f in files if language_for(f)]
-    blobs = {f: (root / f).read_bytes() for f in py}
+    blobs, shas = _file_bytes(root, py, sampled=sampled, previous=previous)
     return dict(files=files, py=py, python_files=[f for f in py if language_for(f) == 'python'], blobs=blobs,
-                shas={f: content_digest(root / f, data=b) for f, b in blobs.items()},
+                shas=shas,
                 tool=content_digest(Path(__file__), data=(reader_digest() + context_digest(root, files)).encode()))
 
 
@@ -727,7 +878,8 @@ def _prepare(con, root, roots, force, workers, memo, ready, clock):
     """The part of a build that takes no lock: read the files, plan against the map in one read transaction, and parse
     the files that changed into `ready`, with no transaction open; the stats of a build that finds the map holding
     these files already, else None."""
-    disk = _files(root)
+    sampled = {}
+    disk = _files(root, sampled=sampled)
     with con:
         con.execute('BEGIN')                          # one view of the map to plan against, released before the parse
         plan = _plan(con, root, disk, roots, force, memo)
@@ -736,6 +888,7 @@ def _prepare(con, root, roots, force, workers, memo, ready, clock):
     clock['planned'] = time.perf_counter()
     clock['workers'] = _parse(root, disk, plan, workers, ready)
     clock['parsed'] = time.perf_counter()
+    memo['source_reads'] = sampled
     return None
 
 
@@ -749,7 +902,8 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     old = {p: (s, n, sp) for p, s, n, sp in con.execute("SELECT path, sha, names, syspath FROM file")}
     changed = {f for f in py if f not in old or old[f][0] != shas[f]}
     previous_tool = con.execute("SELECT v FROM meta WHERE k='reader_digest'").fetchone()
-    if force or previous_tool is None or previous_tool[0] != disk['tool']:
+    same_reader = not force and previous_tool == (disk['tool'],)
+    if not same_reader:
         changed = set(py)
     removed = set(old) - set(blobs)
     syspath = {}
@@ -799,7 +953,7 @@ def _plan(con, root, disk, roots, force, memo) -> dict:
     renamed = {f for f in py if f not in changed and old[f][1] != json.dumps(file_names[f])}
     return dict(changed=changed, removed=removed, renamed=renamed, redo=changed | renamed, roots_changed=roots_changed,
                 syspath=syspath, found_roots=found_roots, file_names=file_names, every=every, multi=multi,
-                old_files=old, old_roots=old_roots, root_diagnostics=root_diagnostics,
+                old_files=old, old_roots=old_roots, root_diagnostics=root_diagnostics, same_reader=same_reader,
                 changes=bool(changed or removed or renamed or roots_changed))
 
 
@@ -855,12 +1009,71 @@ def _old_constructor_owners(con, root, plan, paths, clock):
     return _constructor_owners(linker, facts, calls)
 
 
+def _external_link_facts(data):
+    """The information another file's linker can read from this file's extracted facts."""
+    language = data.get('language', 'python')
+    if language == 'python':
+        bindings = data.get('facts') or {}
+        functions = {name: {key: value for key, value in function.items()
+                            if key in ('class', 'local_imports', 'params', 'ctor_calls')}
+                     for name, function in bindings.get('functions', {}).items()}
+        return ({key: data.get(key) for key in ('bound', 'lazy', 'submodules', 'getattr', 'star', 'field_types')},
+                {key: value for key, value in bindings.items() if key != 'functions'}, functions)
+    if language in ECMA:
+        # Foreign resolution follows exports, namespace and re-export aliases and module rebinding.
+        rebound = sorted({row['target'] for row in data.get('assignments', ())
+                          if row.get('binding_mutation') and not row.get('local_binding_mutation')})
+        exports = [(row.get('module'), row.get('name')) for row in data.get('dependencies', ())
+                   if row.get('kind') == 'reexport']
+        return data.get('exports'), data.get('bindings'), exports, rebound
+    return None
+
+
+def _external_link_nodes(nodes, python):
+    """Identities and signatures, plus fields loaded by env wrapper or foreign export resolution."""
+    key = 'envp' if python else 'declared_qual'
+    consts = [(qual, sig) for qual, kind, _, sig, _ in nodes if kind == 'const']
+    values = [(qual, kind, cls, sig, raw.get(key)) for qual, kind, cls, sig, raw in nodes if kind != 'const']
+    # Python folds these assignments in their original order.
+    return consts, sorted(values, key=lambda row: row[:4])
+
+
+def _same_link_surfaces(con, disk, plan, ready, clock):
+    """Files whose body or positions changed but whose effects on other files' links did not."""
+    if not plan['same_reader'] or plan['roots_changed'] or plan['renamed']:
+        return set()
+    known = {f: ready[_facts_key(f, disk, plan)] for f in plan['redo'] & plan['old_files'].keys()
+             if _facts_key(f, disk, plan) in ready}
+    paths = sorted(f for f, data in known.items() if not data['parse_error'] and _external_link_facts(data) is not None)
+    rows = {}
+    for file, qual, kind, cls, sig, raw in _select_in(
+            con, 'SELECT file,qual,kind,cls,sig,raw FROM node WHERE file IN ({bindings}) AND '
+                 "kind NOT IN ('module','alias','missing') ORDER BY line,nid",
+            paths, clock=clock, phase='read existing external link nodes'):
+        rows.setdefault(file, []).append((qual, kind, cls, sig, unpack(raw)))
+    unchanged = set()
+    for file, blob in _select_in(con, "SELECT path,data FROM file WHERE path IN ({bindings}) AND parse_error = ''",
+                                 paths, clock=clock, phase='read existing external link facts'):
+        before, after = unpack(blob), known[file]
+        if before.get('language', 'python') != after.get('language', 'python'):
+            continue
+        # SQL stores JSON lists. A freshly extracted record can still contain tuples.
+        if unpack(pack(_external_link_facts(before))) != unpack(pack(_external_link_facts(after))):
+            continue
+        python = language_for(file) == 'python'
+        new_nodes = [(n['qual'], n['kind'], n['cls'], n['sig'], n.get('raw') or {})
+                     for n in sorted(after['nodes'], key=lambda node: node['line'])]
+        if _external_link_nodes(rows.get(file, ()), python) == _external_link_nodes(new_nodes, python):
+            unchanged.add(file)
+    return unchanged
+
+
 def _build(con, root, roots, force, workers, memo, ready, clock):
     """The write of one build, under the write lock: the files are read and planned again against the map as it now
     is, so what another process wrote meanwhile counts, and only what still differs is written; a file `ready` holds
     no facts for (its bytes changed since the parse, or the map now names it differently) is parsed here."""
     clock['phase'] = 'plan build under the write lock'
-    disk = _files(root)
+    disk = _files(root, previous=memo.pop('source_reads', None))
     plan = _plan(con, root, disk, roots, force, memo)
     if not plan['changes']:
         return _unchanged(con, disk, plan)
@@ -881,20 +1094,23 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
         con, "SELECT id, fp, kind, shape, file, sig, short FROM node WHERE file IN ({bindings})",
         sorted(touched), clock=clock, phase=f'snapshot of {len(touched)} files')}
     old_modules = {r[0] for r in snapshot.values() if r[2] in ("module", "alias")}
+    stable = _same_link_surfaces(con, disk, plan, ready, clock)
+    affected = touched - stable
     # A changed or removed constructor call can change which collaborator its target uses.
     relink_all = roots_changed or bool(renamed)
     relink = set(redo)
     if not relink_all:
-        relink |= _old_constructor_owners(con, root, plan, touched, clock)
+        relink |= _old_constructor_owners(con, root, plan, affected, clock)
     readers, importers = {}, set()
     for src, dst, kind, file in _select_in(
             con, "SELECT src, dst, kind, file FROM edge WHERE dst IN ({bindings})", snapshot,
             clock=clock, phase=f'edge lookup of {len(snapshot)} changed nodes'):
         if kind != 'refers':
             readers.setdefault(dst, set()).add(src)
-        relink.add(file)
-        if kind.startswith('imports'):
-            importers.add(file)
+        if snapshot[dst][4] in affected:
+            relink.add(file)
+            if kind.startswith('imports'):
+                importers.add(file)
     inits = sorted(f for f in importers if f.endswith("__init__.py"))
     relink |= {f for (f,) in _select_in(
         con, "SELECT DISTINCT file FROM edge WHERE kind LIKE 'imports%' AND dst IN "
@@ -902,7 +1118,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
         inits, clock=clock, phase=f're-export lookup of {len(inits)} packages')}
     for f in sorted(touched):
         clock['phase'] = f'delete old facts for {f}'
-        _delete_file(con, f, keep_file=f in redo)
+        _delete_file(con, f, keep_file=f in redo, keep_implicit_aliases=f in stable)
     t_read = time.perf_counter()
     stats["workers"] = max(clock['workers'], _parse(root, disk, plan, workers, ready))
     for f in sorted(redo):                            # stored in path order whatever process read the file
@@ -924,10 +1140,10 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
         con, "SELECT DISTINCT file FROM edge WHERE dst IN ({bindings})",
         sorted(f"missing:{name}" for name in added_names), clock=clock,
         phase=f'missing import lookup of {len(added_names)} modules')}
-    shorts = {r[6] for r in snapshot.values() if r[2] in ("function", "method")}
+    shorts = {r[6] for r in snapshot.values() if r[2] in ('function', 'method') and r[4] in affected}
     shorts |= {short for (short,) in _select_in(
         con, "SELECT short FROM node WHERE file IN ({bindings}) AND kind IN ('function','method')",
-        sorted(redo), clock=clock, phase=f'function name lookup of {len(redo)} files')}
+        sorted(redo - stable), clock=clock, phase='function name lookup of changed link surfaces')}
     shorts = sorted(short for short in shorts if short and len(short) >= GUESS_MIN and short not in fgs.COMMON)
     relink |= {f for (f,) in _select_in(
         con, "SELECT DISTINCT file FROM unres WHERE last IN ({bindings})", shorts,
@@ -944,7 +1160,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     facts = linker.facts()
     if not relink_all:
         clock['phase'] = 'resolve new constructor owners'
-        relink |= _constructor_owners(linker, facts, _constructor_calls(facts, sorted(redo))) & set(py)
+        relink |= _constructor_owners(linker, facts, _constructor_calls(facts, sorted(redo - stable))) & set(py)
     for f in sorted(relink):
         clock['phase'] = f'link {f}'
         if f not in redo:
@@ -973,13 +1189,15 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     return stats
 
 
-def _delete_file(con, f: str, keep_file: bool) -> None:
+def _delete_file(con, f: str, keep_file: bool, *, keep_implicit_aliases=False) -> None:
     _unlink_file(con, f)
     con.execute("DELETE FROM post WHERE nid IN (SELECT nid FROM node WHERE file=?)", (f,))
-    con.execute("DELETE FROM node WHERE file=? AND kind NOT IN ('missing')", (f,))
+    con.execute("DELETE FROM node WHERE file=? AND kind != 'missing' AND NOT (? AND kind='alias' AND build=0)",
+                (f, keep_implicit_aliases))
     if not keep_file:
         con.execute("DELETE FROM file WHERE path=?", (f,))
         con.execute("DELETE FROM part WHERE path=?", (f,))
+        con.execute('DELETE FROM import_declaration WHERE file=?', (f,))
 
 
 def _unlink_file(con, f: str) -> None:
@@ -1051,6 +1269,8 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
                 (f, sha, module, json.dumps(names), int(is_test), facts["parse_error"], facts["loc"], build_no,
                  json.dumps(facts["syspath"]), None, facts.get('source_lines',0)))
     save_facts(con, f, keep)
+    if keep.get('language', 'python') == 'python':
+        save_imports(con, f, module, keep)
     rows = [(module, f, module, "", "", "module", "", 1, None, "", facts.get("doc", ""), facts.get("module_fp", sha[:20]),
              b"", 0, "", b"", build_no)]
     for alias, _root in names[1:]:

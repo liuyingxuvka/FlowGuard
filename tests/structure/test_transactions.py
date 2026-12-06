@@ -1,6 +1,7 @@
 """A map is one committed source snapshot, also after interruption or concurrent access."""
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -164,7 +165,9 @@ def tree(folder, count=1):
 
 def saved_again(root):
     for path in root.glob('*.py'):
+        stamp = path.stat()
         path.write_text(path.read_text().replace('value + 2', 'value + 3'))
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
 
 
 def contents(path):
@@ -282,7 +285,7 @@ def test_a_file_saved_while_a_build_parses_is_mapped_as_it_is_when_the_build_wri
     child = parsing(root, path)
     try:
         assert child.stdout.readline().strip() == 'PARSING'
-        saved_again(root)                        # the editor saves again while the build parses the first save
+        saved_again(root)                        # same length and mtime, but new bytes during the first parse
         out, err = child.communicate('go\n', timeout=30)
         assert child.returncode == 0, err
         assert json.loads(out)['parsed'] == 2
@@ -292,6 +295,29 @@ def test_a_file_saved_while_a_build_parses_is_mapped_as_it_is_when_the_build_wri
     with closing(build(serial_root, serial_path, workers=1)):
         pass
     assert contents(path) == contents(serial_path)
+
+
+def test_write_pass_hashes_only_sources_whose_bytes_changed_since_the_first_read(tmp_path, monkeypatch):
+    root, path = project(tmp_path)
+    assert store.build(root, path, workers=1)['parsed'] == 2
+    changed(root)
+    hashes = []
+    digest = store.content_digest
+
+    def measured(path, **options):
+        if path.parent == root:
+            hashes.append(path.name)
+        return digest(path, **options)
+
+    # Even on a device with no trustworthy timestamps, identical raw bytes
+    # are a proof that the previous digest still applies.
+    monkeypatch.setattr(store, '_local_source_device', lambda root: None)
+    monkeypatch.setattr(store, 'content_digest', measured)
+    assert store.build(root, path, workers=1)['parsed'] == 2
+    assert hashes == ['a.py', 'b.py']
+    hashes.clear()
+    assert store.build(root, path, workers=1)['parsed'] == 0
+    assert hashes == ['a.py', 'b.py']  # A separate build verifies its own inputs.
 
 
 def test_a_build_leaves_alone_what_another_run_wrote_while_it_parsed(tmp_path):

@@ -117,10 +117,48 @@ def test_last_run_timing_reports_the_map_builds_actual_work(tmp_path):
         with closing(build(root, database, workers=1)):
             pass
     write(root, 'shared.py', 'def common(value): return value + 2\n')
-    with closing(build(root, independent, workers=1)) as graph:
-        assert graph.stats['parsed'] == 1 and graph.stats['linked'] == 2, graph.stats
+    with closing(build(root, independent, workers=1)) as graph, closing(
+            build(root, tmp_path / 'complete.sqlite', force=True, workers=1)) as full:
+        assert graph.stats['parsed'] == 1 and graph.stats['linked'] == 1, graph.stats
+        assert _facts(graph) == _facts(full)
         counts = graph.stats['parsed'], graph.stats['linked']
     result = run(root)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
     last = cli.last(root)
     assert re.search(rf'time: .*\bmap [0-9.]+ s \({counts[0]} parsed, {counts[1]} linked\)', last), last
+
+
+def test_a_body_edit_that_changes_an_environment_wrapper_relinks_its_callers(tmp_path):
+    root, database = tmp_path / 'project', tmp_path / 'incremental.sqlite'
+    wrapper = 'import os\n\ndef option(name):\n    return os.getenv(name)\n'
+    write(root, 'options.py', wrapper)
+    write(root, 'app.py', 'from options import option\n\ndef read():\n    return option("APP_OPTION")\n')
+    with closing(build(root, database, workers=1)) as graph:
+        before = graph.con.execute('SELECT tok FROM post JOIN tok USING(tid) JOIN node USING(nid) WHERE id=?',
+                                   ('app:read',)).fetchall()
+        assert ('env:APP_OPTION',) in before
+    write(root, 'options.py', wrapper.replace('os.getenv(name)', 'os.getenv("DEFAULT_OPTION")'))
+    with closing(build(root, database, workers=1)) as graph, closing(
+            build(root, tmp_path / 'complete.sqlite', force=True, workers=1)) as full:
+        assert (graph.stats['parsed'], graph.stats['linked']) == (1, 2)
+        assert _facts(graph) == _facts(full)
+        query = 'SELECT tok FROM post JOIN tok USING(tid) JOIN node USING(nid) WHERE id=?'
+        actual = graph.con.execute(query, ('app:read',)).fetchall()
+        assert ('env:APP_OPTION',) not in actual
+        assert set(actual) == set(full.con.execute(query, ('app:read',)))
+
+
+def test_a_constant_reordered_before_its_input_relinks_the_consuming_sites(tmp_path):
+    root, database = tmp_path / 'project', tmp_path / 'incremental.sqlite'
+    write(root, 'limits.py', 'LIMIT = 7\nALLOWED = LIMIT\n')
+    write(root, 'app.py', 'from limits import ALLOWED\n\ndef accept(value):\n    return value < ALLOWED\n')
+    with closing(build(root, database, workers=1)) as graph:
+        before = _facts(graph)['site']
+        assert before
+    write(root, 'limits.py', 'ALLOWED = LIMIT\nLIMIT = 7\n')
+    with closing(build(root, database, workers=1)) as graph, closing(
+            build(root, tmp_path / 'complete.sqlite', force=True, workers=1)) as full:
+        assert (graph.stats['parsed'], graph.stats['linked']) == (1, 2)
+        facts = _facts(graph)
+        assert facts == _facts(full)
+        assert facts['site'] != before

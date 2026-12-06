@@ -43,11 +43,13 @@ def test_initializer_and_registered_lambda_inputs_stay_unknown_without_execution
 def test_one_analysis_decodes_map_facts_once_for_all_test_files(tmp_path, monkeypatch):
     (tmp_path / 'tests').mkdir()
     for name in ('a', 'b', 'c'):
-        (tmp_path / f'tests/test_{name}.py').write_text(f'def test_{name}(): assert True\n')
+        (tmp_path / f'tests/test_{name}.py').write_text(
+            f'import math\ndef test_{name}(): assert math.isfinite(1)\n')
     cfg = load_config(tmp_path)
     with closing(build(tmp_path)) as graph:
         graph.nodes()  # Populate the Map's existing node-detail cache first.
         file_count = graph.con.execute('SELECT count(*) FROM file').fetchone()[0]
+        assert graph.con.execute('SELECT count(*) FROM import_declaration').fetchone() == (3,)
         unpack, decoded = store.unpack, []
         def measured(blob):
             decoded.append(blob)
@@ -55,12 +57,12 @@ def test_one_analysis_decodes_map_facts_once_for_all_test_files(tmp_path, monkey
         monkeypatch.setattr(store, 'unpack', measured)
         first = deps.test_dependencies(cfg, graph)
         assert len(first) == 3
-        # Facts and source declarations each read the Map once, rather than
-        # once for each ordinary test file. A later analysis must read afresh.
-        assert len(decoded) == 2 * file_count
+        # The dependency facts decode once per file. Declarations use their
+        # own rows without decoding a second copy of the complete file facts.
+        assert len(decoded) == file_count
         decoded.clear()
         assert deps.test_dependencies(cfg, graph) == first
-        assert len(decoded) == 2 * file_count
+        assert len(decoded) == file_count
 
 
 def test_one_node_pass_keeps_the_first_fingerprint_at_a_file_and_name(tmp_path, monkeypatch):

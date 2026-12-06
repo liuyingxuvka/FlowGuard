@@ -1900,22 +1900,15 @@ class MapHandle:
         """
         self._mark_query('imports',language)
         if declarations:
-            rows = []
-            for file, module, blob in self.con.execute("SELECT path, module, data FROM file ORDER BY path"):
-                data = store.unpack(blob)
-                for declaration in data.get('dependencies', []):
-                    rows.append(dict(declaration, src=module, dst=declaration.get('resolved') or declaration['module'],
-                        node=module, file=file, prov='source', language=data.get('language')))
-                for typing, group in ((False, data.get('lines_all', {})), (True, data.get('typing', {}))):
-                    for identity, lines in group.items():
-                        imported, _, name = identity.partition(':')
-                        rows.extend(dict(src=module, dst=identity, node=module, file=file, line=line,
-                                         kind='import-declaration', prov='source', module=imported,
-                                         name=name, typing=typing) for line in lines)
-            return self._language_rows(sorted(rows, key=lambda row: (row['file'], row['line'], row['dst'])),language)
+            return self._language_rows(store.import_declarations(self.con), language)
         cols = ("src", "dst", "kind", "prov", "file", "line")
         return self._language_rows([dict(zip(cols,row),node=row[0]) for row in self.con.execute(
             "SELECT src, dst, kind, prov, file, line FROM edge WHERE kind LIKE 'imports%' ORDER BY file,line,dst")],language)
+
+    def named_import_aliases(self, target, names):
+        """The (file, alias) pairs for named imports from a mapped module."""
+        self._mark_query('imports')
+        return store.named_import_aliases(self.con, target, names)
 
     def tests(self, *, language=None):
         self._mark_query("tests",language)

@@ -950,9 +950,8 @@ def plan(cfg, commit, changed, key):
             names = _constants_changed(before, now, _const_reads(old, renamed.get(rel, rel)) if old is not None else {}, constants[rel])
             if names:               # like the pytest side: a function reading a changed constant changed too
                 readers.setdefault(rel, set()).update(names)
-                for row in graph.imports(declarations=True):
-                    if row.get('kind') == 'import' and row['dst'] == modules[rel] and row.get('name') in names and row.get('alias'):
-                        readers.setdefault(row['file'], set()).add(row['alias'])
+                for file, alias in graph.named_import_aliases(modules[rel], names):
+                    readers.setdefault(file, set()).add(alias)
         for rel, names in readers.items():
             if rel not in modules or is_test_rel(rel):
                 continue

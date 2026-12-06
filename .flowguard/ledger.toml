@@ -1107,6 +1107,16 @@ count = 1
 reason = "When storage metadata cannot be read, the diagnostic prints that error alongside the original cache failure without inventing size or free space or changing the cache."
 rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
+["flowguard/structure/store.py:_current_source_state:OSError"]
+count = 1
+reason = "An unavailable metadata probe does not establish source identity. The build performs its ordinary file read at the same path and reports any actual read error without retaining or inventing bytes."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/structure/store.py:_local_source_device:OSError"]
+count = 1
+reason = "The kernel's mount list is optional evidence only. If it or the root's device cannot be read, the map takes its original byte-reading path and retains any source read or parser failure."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
 ["flowguard/structure/store.py:_plan:SyntaxError"]
 count = 1
 reason = "A changed Python file that names sys.path but does not parse adds no import root of its own to the build's plan; the build still parses it, stores the parser's own words as that file's parse_error, and the map's coverage and flow paths report it as source parse failed with those words, so the error is never hidden and no root is guessed."

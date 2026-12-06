@@ -227,6 +227,36 @@ def _reads(rows):
                   for row in rows)
 
 
+def test_linker_reads_projected_imports_until_it_has_live_facts(tmp_path):
+    from flowguard.structure import store
+
+    sources = {
+        'original': 'class Receiver: pass\n',
+        'replacement': 'class Receiver: pass\n',
+        'bridge': 'from original import Receiver as Alias\n',
+        'older': 'from bridge import Alias as Export\n',
+        'legacy': 'from bridge import Alias as Export\n',
+    }
+    for module, content in sources.items():
+        (tmp_path / f'{module}.py').write_text(content)
+    database = tmp_path / 'map.sqlite'
+    with closing(build(tmp_path, database, workers=1)):
+        pass
+    with closing(store.connect(database)) as con:
+        con.execute("DELETE FROM part WHERE kind='facts.imports' AND path='older.py'")
+        con.execute("DELETE FROM part WHERE kind IN ('facts.imports','facts') AND path='legacy.py'")
+        names = {f'{module}.py': [(module, '')] for module in sources}
+        linker = store.Linker(con, tmp_path, names, {}, [''])
+        assert linker.canon('bridge', 'Alias') == 'original:Receiver'
+        assert 'bridge.py' not in linker._data
+        assert linker.canon('older', 'Export') == 'original:Receiver'
+        assert 'older.py' not in linker._data  # the whole facts part still proves its imports
+        assert linker.canon('legacy', 'Export') == 'original:Receiver'
+        assert 'legacy.py' in linker._data     # compatible maps can lack both parts
+        linker.data('bridge.py')['facts']['imports']['Alias'] = 'replacement:Receiver'
+        assert linker.canon('older', 'Export') == 'replacement:Receiver'
+
+
 def test_python_reads_of_a_field_are_typed_as_writes_type_their_receiver(tmp_path):
     # PYREAD18-2: a read counts through self, an annotated name, a local alias of a typed value and an attribute whose
     # class declares its type; asdict, astuple and vars read every field, replace every field but those it sets.
