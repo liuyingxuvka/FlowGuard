@@ -28,8 +28,8 @@ from . import cache
 from .config import INIT_MARK, RECORDED_PYTHON, find_root, load_config
 from .run_report import (BASELINE_FAMILIES as BASELINE_FAMILIES, BRIEF_WIDTH as BRIEF_WIDTH, KNOWN_ORDER as KNOWN_ORDER, KNOWN_WORDS,
                          _brief_line, _brief_reds, _brief_selection, _catalog_result, _failed_tail, _finding_line,
-                         _finding_state, _kept_lines, _known_brief, _known_line, _known_order, _last_reds, _red_tail,
-                         _rule_colour, _run_lines, _when)
+                         _finding_state, _kept_lines, _known_brief, _known_line, _known_order, _last_reds,
+                         _past_ledger_tail, _past_static_ledger, _red_tail, _rule_colour, _run_lines, _when)
 
 
 # The collection test init writes, in the style black and ruff format leave as it is. init accepts a file whose syntax
@@ -169,7 +169,7 @@ BRIEF_RULES = 4
 BRIEF_KNOWN = 2
 
 
-def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
+def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_ledger=None, current_ledger=None):
     """The brief (design 4.7, at most BRIEF_LINES lines, no map, no project code): the baseline with its note; the
     first rules of .flowguard/rules.toml in file order; the open matters of .flowguard/known.toml (ask, not asked yet;
     ask, asked; fix; leave; never ignore); the last check's lines (`health.brief_lines`: one count of the open
@@ -187,7 +187,6 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
     head = [first + ('; ' + note.removeprefix('baseline: ') if note else ''), *notices]
     found = catalog(cfg)
     waiting = _known_order(entry for entry in found.known.values() if entry.act not in ('ignore', 'reviewed'))
-    runs = cache.read_runs(cfg)
     last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
     if note.startswith('baseline: task start,') and last and (metrics := last.get('timing')):
         head.append(f"the last run covered {metrics['changed']} changed functions in {metrics['files']} files "
@@ -195,10 +194,12 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
     if _partial_installation(cfg):
         head.append(NO_RULES_BLOCK)
     reds, failed = _brief_reds(cfg, data)
-    before, still = _last_reds(cfg, baseline, runs, data['collection'], reds['result_rules'])
+    before, still = _last_reds(cfg, baseline, runs, data['collection'], reds['result_rules'], past_ledger=past_ledger)
     selection, current = _brief_selection(last, data['attempt'], failed)
     tail = [f'{before} red from the previous task are now before'] if before else []
     tail += [text for text in (_red_tail(still, runs, last, reds, data['collection']), _failed_tail(current)) if text]
+    if history := _past_ledger_tail(past_ledger, current_ledger):
+        tail.append(history)
     if found.issues:
         tail.append(f'{len(found.issues)} invalid entries in .flowguard/rules.toml or known.toml: python -m flowguard show rules')
     # The project's copy of the rules may still say what this FlowGuard no longer does.
@@ -226,7 +227,7 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
 
 
 @timed_step('baseline preview')
-def _baseline_preview(cfg, baseline, *, task_summary=None):
+def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
     """Record source evidence for the brief and name a few sites without running application code."""
     from ..structure.extract import OptionalReaderUnavailable
     from . import anchors, ledger, owners
@@ -237,7 +238,10 @@ def _baseline_preview(cfg, baseline, *, task_summary=None):
             examples = ledger.fallback_preview(cfg, graph, limit=3, unregistered=True, include_empty=False)
             if examples:
                 found.summary['unregistered_example'] = examples[0].strip()
+            checked_ledger = ledger.evaluate(cfg, graph, baseline=baseline) if ledger_recheck is not None and evidence else None
             stable = evidence is not None and _task_preview_proof(cfg, baseline, graph.con) == evidence
+            if stable and checked_ledger is not None:
+                ledger_recheck.append(checked_ledger)
             with graph.con:
                 cache.save_structure(graph.con, found.summary)
                 if stable and (not evidence.startswith('tree:') or found.summary['backlog_clean']):
@@ -376,7 +380,7 @@ def _task_preview_inputs(cfg, baseline, con):
     return identity[0] + ':' + deps.digest(proof)
 
 
-def _task_backlog(cfg, baseline):
+def _task_backlog(cfg, baseline, *, ledger_recheck=None):
     from . import ledger
     from .owners import _counted
     summary = cache.structure_summary(cfg) or {}
@@ -386,7 +390,8 @@ def _task_backlog(cfg, baseline):
         held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con))
         if held is None:
             summary = {}
-            preview = _baseline_preview(cfg, baseline, task_summary=summary)
+            preview = _baseline_preview(cfg, baseline, task_summary=summary,
+                                        ledger_recheck=ledger_recheck if ledger_enabled else None)
             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
                 return preview
         else:
@@ -408,9 +413,10 @@ def screen(cfg, *, new_task=False):
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
     from .health import brief_lines
     from ..structure.store import MapCacheError
+    map_upgrade = []
     with timed_step('task baseline'):
         try:
-            baseline, note = cache.remember_baseline(cfg, new_task=new_task)
+            baseline, note = cache.remember_baseline(cfg, new_task=new_task, map_upgrade=map_upgrade)
         except MapCacheError as error:
             if new_task and error.corrupt and error.path.name == 'map.sqlite':
                 raise MapError(f'{error} -> delete .flowguard/cache/map.sqlite (rebuilt on the next run; '
@@ -418,10 +424,14 @@ def screen(cfg, *, new_task=False):
             raise
     vacuum = cache._vacuum_map(cfg) if new_task and baseline is not None else ''
     with timed_step('task brief'):
-        data = cache.read(cfg)
+        data, runs = cache.read(cfg), cache.read_runs(cfg)
+        past_ledger = _past_static_ledger(runs, baseline)
+        ledger_recheck = [] if past_ledger is not None else None
         from .differences import display
-        structure = [*(_task_backlog(cfg, baseline) if new_task else ()), *brief_lines(cfg)]
-        display('\n'.join(_brief(cfg, data, baseline, note, structure=structure, notices=cache.cache_notices(cfg))))
+        risks = _task_backlog(cfg, baseline, ledger_recheck=ledger_recheck) if new_task else ()
+        display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *brief_lines(cfg)),
+                                 notices=cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)),
+                                 past_ledger=past_ledger, current_ledger=ledger_recheck[0] if ledger_recheck else None)))
     if vacuum:
         print(vacuum, file=sys.stderr)
     return int(bool(data['summary']['errors']))

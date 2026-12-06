@@ -136,6 +136,8 @@ def inform(work, notify):
         assert not result.red and not result.grey
         assert result.production_legacy == dict(total=3, broad=3, substitute=1, log=0, empty=1)
         assert ledger.unreviewed_production(cfg, graph) == result.production_legacy
+        assert ledger.summary(result) == ('FlowGuard fallback ledger: 6 entries (6 legacy: 3 in production, 2 in tests, '
+                                          '1 archived), 6 code handlers; 0 red, 0 unverified')
     assert ledger.unreviewed_production(cfg) == dict(total=3, broad=0, substitute=0, log=0, empty=0,
                                                     example='app.py:inform')
     file = ledger.path(cfg)
@@ -145,10 +147,43 @@ def inform(work, notify):
     file.write_text(text.replace(original, original + '\nreviewed = "The maintainer reviewed this historical handler and its existing contract."'),
                     encoding='utf-8')
     assert ledger.unreviewed_production(cfg)['total'] == 2
-    assert evaluate(tmp_path).production_legacy == dict(total=2, broad=2, substitute=1, log=0, empty=0)
+    recorded = evaluate(tmp_path)
+    assert recorded.production_legacy == dict(total=2, broad=2, substitute=1, log=0, empty=0)
+    assert '6 legacy: 3 in production, 2 in tests, 1 archived, 1 of them reviewed' in ledger.summary(recorded)
     write(tmp_path, 'pyproject.toml', '[tool.flowguard]\narchives = []\n')
     assert ledger.unreviewed_production(load_config(tmp_path))['total'] == 3
-    assert evaluate(tmp_path).production_legacy == dict(total=3, broad=3, substitute=2, log=0, empty=0)
+    no_archives = evaluate(tmp_path)
+    assert no_archives.production_legacy == dict(total=3, broad=3, substitute=2, log=0, empty=0)
+    assert '6 legacy: 4 in production, 2 in tests, 1 of them reviewed' in ledger.summary(no_archives)
+
+
+@pytest.mark.parametrize('test_file', ['tests/test_fallback_example.py', 'config/conftest.py'])
+def test_ledger_summary_distinguishes_archives_from_production(tmp_path, capsys, test_file):
+    from tests.intent_engine._cli_fixture import main
+
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    for path in ('src/fallback_example.py', test_file, 'docs/releases/fallback_example.py'):
+        write(tmp_path, path, LEGACY_CODE)
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'Commit three fallback examples')
+    assert main(['new-task'], cwd=tmp_path) == 0
+    assert main(['ledger', 'init'], cwd=tmp_path) == 0
+    capsys.readouterr()
+    git(tmp_path, 'add', '--', ledger.LEDGER)
+    git(tmp_path, 'commit', '-qm', 'Commit the generated ledger')
+
+    overlap = test_file.partition('/')[0]
+    for archives, labels, active in ((None, '1 in production, 1 in tests, 1 archived', '1 unreviewed legacy fallback'),
+                                     ([], '2 in production, 1 in tests', '2 unreviewed legacy fallbacks'),
+                                     (['src', overlap], '1 in production, 1 in tests, 1 archived', '1 unreviewed legacy fallback')):
+        if archives is not None:
+            write(tmp_path, 'pyproject.toml', f'[tool.flowguard]\narchives = {archives!r}\n')
+        assert main(['ledger', 'check'], cwd=tmp_path) == 0
+        assert capsys.readouterr().out.splitlines() == [
+            f'FlowGuard fallback ledger: 3 entries (3 legacy: {labels}), 3 code handlers; 0 red, 0 unverified']
+        assert main(['new-task'], cwd=tmp_path) == 0
+        assert active in capsys.readouterr().out
 
 
 def test_legacy_production_previews_bound_terminal_and_keep_all_saved_locations(tmp_path, capsys):
@@ -212,9 +247,12 @@ def test_a_handler_that_raises_on_every_path_is_not_a_fallback(shop):
 def test_code_removed_while_its_entry_stays_is_red(shop):
     append(shop, LOOKUP)
     add_entry(shop, entry('src/shop/stock.py:lookup:KeyError'))
-    assert evaluate(shop, head(shop)).red == []
+    git(shop, 'add', '-A')
+    git(shop, 'commit', '-qm', 'Record the matching lookup handler')
+    baseline = head(shop)
+    assert evaluate(shop, baseline).red == []
     write(shop, 'src/shop/stock.py', LEGACY_CODE)
-    assert texts(evaluate(shop, head(shop))) == [
+    assert texts(evaluate(shop, baseline)) == [
         'Code disappeared: ledger entry "src/shop/stock.py:lookup:KeyError" records 1 handler, but none remain in the code']
 
 
@@ -251,7 +289,8 @@ def test_counts_must_be_equal_in_both_directions(shop):
     result = evaluate(shop, head(shop))
     assert texts(result)[0] == 'More fallbacks: src/shop/stock.py:12,18 except KeyError now has 2 handlers; the ledger records 1'
     assert 'count = 2' in result.red[0].fix and ledger._quote(REASON) in ' '.join(result.red[0].fix)
-    assert texts(result)[1] == 'Code disappeared: ledger entry "src/shop/stock.py:lookup_again:KeyError" records 1 handler, but none remain in the code'
+    assert texts(result)[1] == ('Ledger entry has no matching fallback: ledger entry "src/shop/stock.py:lookup_again:KeyError" '
+                                'records 1 handler, but no matching handler was found in the current code')
     write(shop, ledger.LEDGER, (shop / ledger.LEDGER).read_text(encoding='utf-8').replace(
         'count = 1\nreason = ' + ledger._quote(REASON), 'count = 3\nreason = ' + ledger._quote(REASON), 1))
     assert 'Fewer fallbacks: "src/shop/stock.py:lookup:KeyError" records 3 handlers, but only 2 remain (src/shop/stock.py:12,18)' in texts(evaluate(shop, head(shop)))
@@ -1061,7 +1100,7 @@ def test_legacy_inventory_keeps_uncertain_registrations_without_inventing_source
         evaluated = ledger.evaluate(cfg, graph, inventory=True)
         regular = ledger.evaluate(cfg, graph)
         assert evaluated.red == regular.red and evaluated.grey == regular.grey
-        assert any('Code disappeared' in message and 'removed.py' in message for message in texts(evaluated))
+        assert any('Ledger entry has no matching fallback' in message and 'removed.py' in message for message in texts(evaluated))
         assert any('Form cannot be registered' in message and 'added.py' in message for message in texts(evaluated))
         bad, removed = ledger.legacy_inventory(cfg, graph)
         assert evaluated.legacy_inventory == (bad, removed)

@@ -207,6 +207,8 @@ export function wrap(point, fn) {
       } else if (seen.size < 20 && !seen.has(key)) {
         seen.add(key);
         const record = { id: point.id, test: testState().currentTestName ?? '', args: encoded };
+        const current = point.sameGroup && S.testContext?.getStore();
+        if (current?.open) record.test_file = current.location.file;
         if (threw) record.raised = true;
         else record.result = answer;
         write(record, 'write an observation');

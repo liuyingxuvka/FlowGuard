@@ -169,7 +169,80 @@ def test_changed_registered_handler_body_is_only_impact(tmp_path):
     write(tmp_path, 'policy.py', ORIGINAL.replace('        pass', '        return None'))
     changed = evaluate(cfg, start)
     assert not changed.red and len(changed.impacts) == 1
-    assert 'policy.py:drop:OSError handler body changed since task start; its reason was written for the earlier body' in changed.impacts[0].text
+    assert changed.impacts[0].text == ('policy.py:drop:OSError handler body changed since task start. '
+                                      'Its recorded reason is unchanged since task start. Check the rationale against the current handler.')
+    path = ledger.path(cfg)
+    path.write_text(path.read_text(encoding='utf-8').replace(REASON,
+                    'The caller receives no alternate outcome and stored content remains unchanged.'), encoding='utf-8')
+    changed = evaluate(cfg, start)
+    assert not changed.red and len(changed.impacts) == 1
+    assert 'Its recorded reason also changed since task start.' in changed.impacts[0].text
+
+
+def test_changed_legacy_body_reports_the_reason_and_review_against_the_same_baseline(tmp_path, capsys):
+    file = 'src/recover.py'
+    key = f'{file}:recover:OSError'
+    old_code = "def recover(read):\n    try:\n        return read()\n    except OSError:\n        return 'original'\n"
+    new_code = old_code.replace("'original'", "'unavailable'")
+    reason = 'On an OSError the caller displays the original sentinel to indicate the reading is unavailable.'
+    review = 'The previous review confirms original is the only historical sentinel accepted by the display.'
+    new_reason = 'On an OSError the caller now displays the unavailable sentinel instead of the original sentinel.'
+    new_review = 'This review covers the new unavailable sentinel returned by the modified handler on the same error.'
+
+    def set_record(why, checked, *, spacing=' '):
+        value = [*ledger._entry_lines(key, 1, why, ledger.LEGACY_RULE), f'reviewed{spacing}= {ledger._quote(checked)}']
+        write(tmp_path, ledger.LEDGER, '\n'.join(value) + '\n')
+
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    write(tmp_path, file, old_code)
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    commit(tmp_path, 'Commit the original handler')
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    assert cli.main(['ledger', 'init'], cwd=tmp_path) == 0
+    set_record(reason, review)
+    commit(tmp_path, 'Commit the documented rationale')
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    capsys.readouterr()
+    cases = (
+        (new_code, reason, review, 'Its recorded reason and review are unchanged since task start.'),
+        (new_code, new_reason, review, 'Its recorded reason also changed since task start.'),
+        (new_code, reason, new_review, 'Its recorded review also changed since task start.'),
+        (new_code, new_reason, new_review, 'Its recorded reason and review also changed since task start.'),
+        (old_code, new_reason, new_review, ''),
+    )
+    for body, why, checked, claim in cases:
+        write(tmp_path, file, body)
+        set_record(why, checked, spacing='   ')
+        for argv in (['ledger', 'check'], ['check', '--static', '--all']):
+            assert cli.main(argv, cwd=tmp_path) == 0
+            terminal = capsys.readouterr().out
+            assert '0 red' in terminal
+            impacts = [line for line in terminal.splitlines() if line.startswith('impact: ')]
+            if claim:
+                assert len(impacts) == 1 and 'handler body changed since task start.' in impacts[0] and claim in impacts[0], terminal
+            else:
+                assert not impacts, terminal
+
+
+def test_changed_handler_has_neutral_advice_without_a_readable_baseline_rationale(tmp_path):
+    file = 'src/recover.py'
+    key = f'{file}:recover:OSError'
+    code = 'def recover(read):\n    try:\n        return read()\n    except OSError:\n        return None\n'
+    write(tmp_path, file, code)
+    write(tmp_path, 'AGENTS.md', AUTHORITY + '\n')
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    write(tmp_path, ledger.LEDGER, '')
+    absent = commit(tmp_path, 'Commit without a rationale entry')
+    (tmp_path / ledger.LEDGER).write_bytes(b'\xff\n')
+    unreadable = commit(tmp_path, 'Commit an unreadable catalog for the negative control')
+    write(tmp_path, file, code.replace('return None', 'return 0'))
+    write(tmp_path, ledger.LEDGER, '\n'.join(ledger._entry_lines(key, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))))
+    cfg = load_config(tmp_path)
+    for baseline in (absent, unreadable):
+        result = evaluate(cfg, baseline)
+        assert not result.red and len(result.impacts) == 1
+        assert 'handler body changed since task start. Its recorded rationale could not be compared with the task baseline.' in result.impacts[0].text
+        assert ('invalid start byte' in result.impacts[0].text) == (baseline == unreadable)
 
 
 def test_inline_typescript_import_type_suggests_an_alias_but_leaves_the_ledger_unverified(tmp_path, capsys):
@@ -326,11 +399,55 @@ export function Panel() {
     assert 'New unregistered fallback:' in new.text and where in new.text
     write(tmp_path, ledger.LEDGER, '\n'.join(ledger._entry_lines(wrong, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))))
     result = evaluate(cfg)
-    disappeared, = [finding for finding in result.red if finding.text.startswith('Code disappeared:')]
-    assert where in disappeared.text and wrong in disappeared.text
+    unmatched, = [finding for finding in result.red if finding.text.startswith('Ledger entry has no matching fallback:')]
+    assert where in unmatched.text and wrong in unmatched.text
     write(tmp_path, ledger.LEDGER, '\n'.join(ledger._entry_lines(right, 1, REASON, dict(file='AGENTS.md', text=AUTHORITY))))
     result = evaluate(cfg)
     assert all('panel.ts' not in finding.text for finding in result.red)
+
+
+def test_ledger_distinguishes_unmatched_new_entry_from_proven_fallback_removal(tmp_path, capsys):
+    file = 'src/counter.ts'
+    key = f'{file}:readCounter:any'
+    no_catch = 'export function readCounter(read: () => number) { return read(); }\n'
+    catch = 'export function readCounter(read: () => number) { try { return read(); } catch { return 0; } }\n'
+    raises = 'export function readCounter(read: () => number) { try { return read(); } catch (error) { throw error; } }\n'
+    partial = catch.replace('return 0;', 'return @;')
+    rule = 'The optional counter falls back to zero when its data is unavailable.'
+    listing = '\n'.join(ledger._entry_lines(key, 1, rule, dict(file='policy.md', text=rule))) + '\n'
+    cases = (
+        ('new-unmatched', no_catch, '', '0 code handlers; 0 red, 0 unverified', 'Ledger entry has no matching fallback'),
+        ('removed', catch, listing, '1 code handler; 0 red, 0 unverified', 'Code disappeared'),
+        ('partial-history', partial, listing, '1 code handler; 0 red, 1 unverified', 'Ledger entry has no matching fallback'),
+    )
+    for name, old, registration, initial, heading in cases:
+        root = tmp_path / name
+        write(root, '.gitignore', '.flowguard/cache/\n')
+        write(root, file, old)
+        write(root, ledger.LEDGER, registration)
+        write(root, 'policy.md', rule + '\n')
+        git(root, 'init', '-q', '-b', 'main')
+        commit(root, 'Commit the TypeScript baseline')
+        assert cli.main(['new-task'], cwd=root) == 0
+        capsys.readouterr()
+        if not registration:
+            write(root, file, raises)
+        assert cli.main(['ledger', 'check'], cwd=root) == 0
+        assert initial in capsys.readouterr().out
+
+        write(root, file, raises if not registration else no_catch)
+        write(root, ledger.LEDGER, listing)
+        assert cli.main(['ledger', 'check'], cwd=root) == 1
+        output = capsys.readouterr().out
+        assert f'red: {heading}: ledger entry "{key}"' in output
+        assert 'remove this entry from .flowguard/ledger.toml' in output
+
+        if name == 'removed':
+            write(root, file, 'export function readCounter(read: () => number) { @\n')
+            assert cli.main(['ledger', 'check'], cwd=root) == 0
+            output = capsys.readouterr().out
+            assert f'not checked: {key} is unverified: source parse failed' in output
+            assert '0 code handlers; 0 red, 1 unverified' in output and 'Code disappeared' not in output
 
 
 def test_shallow_history_cannot_turn_boundary_keys_into_legacy(tmp_path):

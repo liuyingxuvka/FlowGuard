@@ -259,6 +259,56 @@ def _handled(child, parent, rows, queries, back):
     return False
 
 
+def _registry_evidence(models, child, guards):
+    """The count sites for this foreign key, when every grouped delete passes the referenced key to a guard."""
+    references = {tuple(field['relation']['references'])
+                  for description in models.by_name.get(child['child'], ()) if description['file'] == child['file']
+                  for field in description['fields'] if field['name'] == child['relation'] and field.get('relation')}
+    if len(child['keys']) != 1 or len(references) != 1:
+        return []
+    counts = []
+    for guard in guards:
+        if (guard['key'],) not in references:
+            return []
+        matched = [row for row in guard['counts'] if row['model'] == child['child'] and tuple(row['keys']) == child['keys']]
+        if not matched:
+            return []
+        counts.extend(matched)
+    return counts
+
+
+def _registry_children(change, models, parent, function, name, member, calls, children, registry):
+    """Keep certainty only about unguarded relations and save the exact uncertain ones as a coverage line."""
+    from .signals import UNTOUCHED_COMPARISON, not_compared
+
+    guards = [registry.get((row['file'], row['line'], row['column'])) for row in calls]
+    if not all(guards):
+        return children, None
+    open_children, uncertain = {}, {}
+    evidence_files = {row['file'] for row in calls}
+    for model, relations in children.items():
+        for relation in relations:
+            if counts := _registry_evidence(models, relation, guards):
+                uncertain[f"{model}.{relation['keys'][0]}"] = counts
+                evidence_files.add(relation['file'])
+                evidence_files.update(row['file'] for row in counts)
+            else:
+                open_children.setdefault(model, []).append(relation)
+    if not uncertain:
+        return children, None
+    detail = [f"awaited guard at {guard['guard']}; registry dispatch at {guard['dispatch']}" for guard in guards]
+    count_sites = {f"{row['file']}:{row['line']}" for rows in uncertain.values() for row in rows}
+    for key, rows in uncertain.items():
+        detail.extend(f"{key} count at {row['file']}:{row['line']}" for row in rows)
+    if not change.files.intersection(evidence_files):
+        detail.append(UNTOUCHED_COMPARISON)
+    places = tuple(dict.fromkeys([*(f"{row['file']}:{row['line']}" for row in calls),
+                                 *(guard['guard'] for guard in guards), *(guard['dispatch'] for guard in guards),
+                                 *sorted(count_sites)]))
+    subject = f"delete {parent} in {function}: could not verify registry counts for {', '.join(uncertain)}"
+    return open_children, not_compared(subject, detail, finding=name, function=member, places=places, needs_review=True)
+
+
 def deletes(change):
     """A Prisma delete of a parent whose restricting children (NoAction/Restrict) are not deleted, nulled
     or counted anywhere in the same operation: the function's callers three levels up and what they call
@@ -280,6 +330,7 @@ def deletes(change):
                and (row['kind'] in CREATING or row['kind'].startswith(('nested:create', 'nested:upsert', 'nested:update',
                                                                        'nested:connectOrCreate')))}
     queries = [row for row in graph.queries() if row.get('model')]
+    registry = None
     by_function = {}
     for row in [*rows, *queries]:
         by_function.setdefault(row_function(row), []).append(row)
@@ -317,20 +368,27 @@ def deletes(change):
                 open_children.setdefault(child['child'], []).append(child)
         if not open_children:
             continue
+        name, member = f'delete:{file}:{function}:{parent}', named(ident)
+        if registry is None:
+            registry = graph._delete_registry(queries)
+        if registry:
+            open_children, unchecked = _registry_children(change, models, parent, function, name, member, calls, open_children, registry)
+            if unchecked is not None:
+                found.lines.append(unchecked)
+            if not open_children:
+                continue
         by_name = 'name' in tree.values()
         parts = []
-        for name, relations in open_children.items():
+        for child_name, relations in open_children.items():
             keys = [key for relation in relations for key in relation['keys']]
-            parts.append(name + (f' ({len(keys)} foreign keys: {", ".join(keys)})' if len(keys) > 1 else ''))
+            parts.append(child_name + (f' ({len(keys)} foreign keys: {", ".join(keys)})' if len(keys) > 1 else ''))
         actions = '/'.join(dict.fromkeys(relation['on_delete'] or 'Restrict' for items in open_children.values() for relation in items))
         text = (f'Delete leaves child rows: {_places(calls)} {function} deletes {parent}; {actions} child tables {", ".join(parts)} '
                 f'are not deleted, cleared or counted in the same operation' + (' (calls resolved by name)' if by_name else ''))
-        name = f'delete:{file}:{function}:{parent}'
         step = ('delete or clear these child rows first, or count them and reject deletion; if the database is meant to reject '
                 f'the delete, {_leave(name)}')
         fresh = bool(change.baseline) and (file in change.files and _fresh_delete(change, file, function, parent)
                                           or bool(change.files & {child['file'] for items in open_children.values() for child in items}))
-        member = named(ident)
         child_models = {child['child'] for child in children}
         cleanup = sorted({(row['file'], row.get('call_line', row['line']), row['function'], row['model'], row['kind'])
                           for row in near if 'kind' in row and row.get('model') in child_models

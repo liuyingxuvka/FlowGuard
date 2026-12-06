@@ -91,6 +91,28 @@ def test_a_string_ends_where_its_dialect_ends_it_so_no_later_statement_is_taken_
         ('alter', "o'neil", ['seen']),
     ], found
 
+def test_collated_check_reads_only_a_simple_literal_in_list():
+    script = """
+        CREATE TABLE [parcels] (
+            [CHECK (phase COLLATE Latin1_General_100_BIN2 IN (N'FALSE'))] NVARCHAR(20),
+            [phase] NVARCHAR(20),
+            [status] NVARCHAR(20) CHECK (status IN ('OPEN', 'CLOSED'))
+        );
+        ALTER TABLE [parcels] ADD CONSTRAINT good CHECK (([phase] COLLATE Latin1_General_100_BIN2 IN (N'O''BRIEN', N'SENT')));
+        ALTER TABLE [parcels] ADD CONSTRAINT computed CHECK (LOWER([phase]) COLLATE Latin1_General_100_BIN2 IN (N'foo'));
+        ALTER TABLE [parcels] ADD CONSTRAINT other_column CHECK ([phase] COLLATE Latin1_General_100_BIN2 IN ([status]));
+        ALTER TABLE [parcels] ADD CONSTRAINT missing_comma CHECK ([phase] COLLATE Latin1_General_100_BIN2 IN (N'A' N'B'));
+        ALTER TABLE [parcels] ADD CONSTRAINT trailing_comma CHECK ([phase] COLLATE Latin1_General_100_BIN2 IN (N'A',));
+        ALTER TABLE [parcels] ADD CONSTRAINT other_predicate CHECK ([phase] COLLATE Latin1_General_100_BIN2 IN (N'A') OR [status] = N'CLOSED');
+        EXEC(N'ALTER TABLE [parcels] ADD CONSTRAINT dynamic CHECK ([phase] COLLATE Latin1_General_100_BIN2 IN (N''FALSE''))');
+    """
+    assert [{key: value for key, value in check.items() if key != 'offset'}
+            for row in statements(script) for check in row.get('checks', ())] == [
+        {'column': 'status', 'values': ['OPEN', 'CLOSED']},
+        {'column': 'phase', 'values': ["O'BRIEN", 'SENT'], 'collation': 'latin1_general_100_bin2'},
+    ]
+
+
 def test_prisma_schema_reads_maps_relations_enums_and_reports_unclosed_blocks(tmp_path):
     with closing(project(tmp_path, {
         'prisma/schema.prisma': '''datasource db {

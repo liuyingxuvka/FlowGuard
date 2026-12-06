@@ -151,6 +151,7 @@ class Result:
     legacy: int = 0
     reviewed: int = 0   # the legacy entries whose `reviewed` says why their handler may stay
     legacy_tests: int = 0
+    legacy_archived: int = 0
     fallbacks: int = 0
     red: list[Finding] = field(default_factory=list)
     before: list[Finding] = field(default_factory=list)
@@ -294,19 +295,28 @@ def fallbacks(cfg, graph):
     return found, unread
 
 
-def _production_files(cfg):
+def _file_category(cfg):
     from ..map.common import archive_patterns, is_archived
     from ..structure.store import _is_test
     archives = archive_patterns(cfg.archives)
-    return cache(lambda file: not _is_test(file) and not is_archived(file, archives))
+
+    @cache
+    def category(file):
+        if _is_test(file):
+            return 'test'
+        return 'archived' if is_archived(file, archives) else 'production'
+
+    return category
 
 
-def _production_entries(cfg, entries):
+def _production_entries(cfg, entries, *, category=None):
     if not entries:
         return []
-    production, covered = _production_files(cfg), _scope(cfg)
+    if category is None:
+        category = _file_category(cfg)
+    covered = _scope(cfg)
     return [entry for entry in entries.values() if entry.legacy
-            and production(file := entry.key.partition(':')[0]) and covered(file)]
+            and category(file := entry.key.partition(':')[0]) == 'production' and covered(file)]
 
 
 def _unreviewed_keys(cfg, entries):
@@ -434,10 +444,10 @@ def fallback_preview(cfg, graph, found=None, *, limit=3, unregistered=False, inc
         return []
     if found is None:
         found, _ = fallbacks(cfg, graph)
-    production = _production_files(cfg)
+    category = _file_category(cfg)
     endings = {'substitute': 1, **({'empty': 2} if include_empty else {})}
     candidates = [(0 if item.refused else endings[item.ends], item) for key, items in found.items() if key not in entries
-                  for item in items if production(item.file) and (item.refused or item.ends in endings)]
+                  for item in items if category(item.file) == 'production' and (item.refused or item.ends in endings)]
     candidates.sort(key=lambda pair: (pair[0], pair[1].file, pair[1].line, pair[1].key))
     lines = [f'  {item.file}:{item.line} {item.function} ({item.caught} -> {item.ends})' for _, item in candidates[:limit]]
     if len(candidates) > limit:
@@ -668,6 +678,23 @@ def _bodies(items):
     return sorted(item.body for item in items)
 
 
+def _rationale_change(entry, previous, problem):
+    """The recorded words compared with the same task start as the handler body."""
+    if previous is None:
+        detail = f' {problem}.' if problem else ''
+        return ('Its recorded rationale could not be compared with the task baseline.' + detail
+                + ' Check that it describes the current handler.')
+    fields = [('reason', entry.reason, previous.reason)]
+    if entry.reviewed or previous.reviewed:
+        fields.append(('review', entry.reviewed, previous.reviewed))
+    changes = [name for name, current, old in fields if current != old]
+    if changes:
+        return f'Its recorded {" and ".join(changes)} also changed since task start. Check the rationale against the current handler.'
+    names = ' and '.join(name for name, _, _ in fields)
+    verb = 'is' if len(fields) == 1 else 'are'
+    return f'Its recorded {names} {verb} unchanged since task start. Check the rationale against the current handler.'
+
+
 def _paired_changes(change, entries, old, found, result):
     if change is None:
         return set()
@@ -818,7 +845,6 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
         return result                       # An unreadable ledger is compared with nothing until it is corrected.
     from collections import Counter
     from .owners import Change, _counted
-    from flowguard.map.common import is_test_file
     from . import cache as memo_cache
     from .deps import digest
     found, unread, raisers = _handler_projection(cfg, graph, memo=memo)
@@ -826,11 +852,13 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
     covered, texts = _scope(cfg), {}
     legacy = [entry for entry in entries.values() if entry.legacy]
     if legacy:
-        production = _production_entries(cfg, entries)
+        category = _file_category(cfg)
+        counts = Counter(category(entry.key.partition(':')[0]) for entry in legacy)
+        result.legacy_tests, result.legacy_archived = counts['test'], counts['archived']
+        production = _production_entries(cfg, entries, category=category)
         result.production_legacy = _production_legacy([entry.key for entry in production if not entry.reviewed], found)
         if inventory:
             result.legacy_inventory = _legacy_items(production, found, unread)
-    result.legacy_tests = sum(is_test_file(entry.key.partition(':')[0]) for entry in legacy)
     recorded = cache(lambda: _legacy_reference(cfg, result.notes))
     reference, provenance = recorded() if legacy else ({}, '')
     if reference is None:
@@ -860,6 +888,16 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
     old = _old_fallbacks(change, files) if change is not None and entries else {}
     old_entries, old_problems, _, _ = (parse(before_bytes.decode('utf-8-sig')) if legacy and before_bytes is not None
                                       else ({}, [], None, []))
+    rationale_problem = ''
+    if old and not legacy and before_bytes is not None:
+        decoded, rationale_problem = document_text(LEDGER, before_bytes)
+        if decoded is not None:
+            if decoded[2] == 'utf-8':
+                old_entries, problems, malformed, _ = parse(decoded[0])
+                if malformed is None:
+                    rationale_problem = problems[0].text
+            else:
+                rationale_problem = f'{LEDGER} at the task baseline uses an unsupported encoding ({decoded[2]})'
     older = _member_migrations(graph, found)
 
     def reference_key(key):
@@ -919,10 +957,13 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
                                           ('remove this entry or correct [tool.flowguard.ledger] paths/exclude',)))
             else:
                 names, callback = raisers.get(key, ((), ())) if listed == 1 else ((), ())
+                removed = change is not None and key in old and change.old_part(file, 'parse_error') == ''
+                heading = 'Code disappeared' if removed else 'Ledger entry has no matching fallback'
+                absence = 'none remain in the code' if removed else 'no matching handler was found in the current code'
                 why = (f'{key}: its handler always raises through ' + ', '.join(names) if names else
-                       f'ledger entry {_quote(key)} records {_counted(listed, "handler")}, but none remain in the code')
-                where = _missing_callback(key, old, found, callback)
-                result.red.append(Finding(f'Code disappeared: {why}{where}',
+                       f'ledger entry {_quote(key)} records {_counted(listed, "handler")}, but {absence}')
+                where = _missing_callback(key, old if removed else {}, found, callback)
+                result.red.append(Finding(f'{heading}: {why}{where}',
                                           ('remove this entry from .flowguard/ledger.toml',), file,
                                           'remove the entry' if names else ''))
             continue
@@ -948,8 +989,8 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
                 result.red.append(Finding(f"""Fallback ledger entry {_quote(key)}: {problem}""",
                                           ('quote an exact written rule that occurs in that file',)))
         if entry and key in old and len(items) == len(old[key]) == listed and _bodies(items) != _bodies(old[key]):
-            result.impacts.append(Finding(f'{key} handler body changed since task start; its reason was written for the earlier body',
-                                          file=file))
+            reason = _rationale_change(entry, old_entries.get(key), rationale_problem)
+            result.impacts.append(Finding(f'{key} handler body changed since task start. {reason}', file=file))
         if len(items) > listed:
             if not entry:
                 text = f"""New unregistered fallback: {_where(items)} {_what(first)} can end without raising"""
@@ -999,7 +1040,12 @@ def summary(result) -> str:
     """The ledger's count line; `N of them reviewed` once a legacy entry says it was reviewed (`reviewed`)."""
     from .owners import _counted
     reviewed = f', {result.reviewed} of them reviewed' if result.reviewed else ''
-    split = f': {result.legacy - result.legacy_tests} in production, {result.legacy_tests} in tests' if result.legacy_tests else ''
+    split = ''
+    if result.legacy_tests or result.legacy_archived:
+        production = result.legacy - result.legacy_tests - result.legacy_archived
+        split = f': {production} in production, {result.legacy_tests} in tests'
+        if result.legacy_archived:
+            split += f', {result.legacy_archived} archived'
     before = f', {len(result.before)} before' if result.before else ''
     impact = f', {len(result.impacts)} impact' if result.impacts else ''
     return (f"FlowGuard fallback ledger: {_counted(result.entries, 'entry', 'entries')} ({result.legacy} legacy{split}{reviewed}), "

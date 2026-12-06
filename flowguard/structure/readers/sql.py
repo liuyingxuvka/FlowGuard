@@ -177,20 +177,37 @@ def literal(text: str):
 
 CHECK = re.compile(r'\bcheck\s*\(', re.I)
 QUOTED = re.compile(r"N?'((?:[^']|'')*)'", re.I)
+COLLATED_IN = re.compile(rf'({NAME})\s+collate\s+([A-Za-z0-9_]+)\s+in\s*\((.*)\)', re.I | re.S)
+QUOTED_LIST = re.compile(rf'\s*{QUOTED.pattern}(?:\s*,\s*{QUOTED.pattern})*\s*', re.I)
+SQL_SERVER_BIN2 = 'latin1_general_100_bin2'
+
+
+def bin2_text(value: object) -> bool:
+    """Printable ASCII needs no code-page conversion under the supported SQL Server BIN2 collation."""
+    return isinstance(value, str) and value.isascii() and value.isprintable()
 
 
 def checks(source: str, start: int, end: int) -> list[dict]:
     """`CHECK (col IN ('a', 'b'))` groups that open between `start` and `end`: the column and its closed
-    set of string values. A check on anything else (a range, a relation between columns) is not a set.
-    Inside `EXEC(N'...')` the doubled quotes of the string are read as single ones."""
+    set of string values, with an explicit `COLLATE` when present. A check on anything else (a range,
+    a relation between columns) is not a set."""
     found = []
+    spans = None
     for match in CHECK.finditer(source, start, end):
         closing = balanced(source, match.end() - 1)
         if closing < 0:
             continue
-        body = source[match.end():closing - 1].replace("''", "'").strip()
-        while body.startswith('(') and balanced(body, 0) == len(body):
-            body = body[1:-1].strip()
+        raw = source[match.end():closing - 1]
+        if collated := COLLATED_IN.fullmatch(_bare(raw)):
+            if spans is None:
+                spans = [(start + left, start + right) for _, left, right in _lexemes(source[start:end])]
+            listed = collated[3]
+            if QUOTED_LIST.fullmatch(listed) and not any(left <= match.start() < right for left, right in spans):
+                values = [value.replace("''", "'") for value in QUOTED.findall(listed)]
+                found.append(dict(column=unquote(collated[1]), values=values,
+                                  offset=match.start(), collation=collated[2].lower()))
+            continue
+        body = _bare(raw.replace("''", "'"))
         listed = re.fullmatch(rf'({NAME})\s+in\s*\((.*)\)', body, re.I | re.S)
         if not listed:
             continue
@@ -248,9 +265,9 @@ def ranges(source: str, start: int, end: int) -> list[dict]:
     return found
 
 
-def _range_rows(text: str, row: dict) -> list[dict]:
+def _located_rows(text: str, row: dict, kind: str) -> list[dict]:
     return [dict({key: value for key, value in item.items() if key != 'offset'}, line=line_of(text, item['offset']))
-            for item in row.get('ranges', ())]
+            for item in row.get(kind, ())]
 
 
 def _column(part: str, at: int):
@@ -419,8 +436,7 @@ def extract(root, rel, data, module, is_test):
             end = line_of(text, row['end'])
             body = text[row['offset']:row['end']]
             tables.append(dict(name=row['table'], schema=row['schema'], line=line, end=end, columns=columns,
-                               checks=[dict(column=c['column'], values=c['values'], line=line_of(text, c['offset']))
-                                       for c in row.get('checks', ())], ranges=_range_rows(text, row)))
+                               checks=_located_rows(text, row, 'checks'), ranges=_located_rows(text, row, 'ranges')))
             out['nodes'].append(dict(qual=qual, kind='table', cls='', line=line, end=end, column=1, end_column=1,
                                      sig=' '.join(body.split())[:160], doc='',
                                      fp=hashlib.sha256(' '.join(body.lower().split()).encode()).hexdigest()[:20],
@@ -434,8 +450,7 @@ def extract(root, rel, data, module, is_test):
                                 add=columns, drop=row['drop'], **({'rename': row['rename']} if 'rename' in row else {}),
                                 retype=[dict(name=c['name'], line=line_of(text, c['offset']), type=c['type'])
                                         for c in row['retype']],
-                                checks=[dict(column=c['column'], values=c['values'], line=line_of(text, c['offset']))
-                                        for c in row.get('checks', ())], ranges=_range_rows(text, row)))
+                                checks=_located_rows(text, row, 'checks'), ranges=_located_rows(text, row, 'ranges')))
             out['keys'] += [('column', row['table'] + '.' + c['name'], c['line'], '') for c in columns]
         else:
             out['writes'].append(dict(node=module, file=rel, line=line, via='sql', statement=row['verb'], function='<module>',

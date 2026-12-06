@@ -221,7 +221,10 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     for entry in entries:
         if entry.act not in ACTS:
             raise ValueError(f'known.{entry.id}: act is one of {", ".join(ACTS)}, not {entry.act!r}')
-    lines, ignored, ignored_entries, said, names = [], set(), set(), set(), set()
+    extra = tuple(extra)
+    # A coverage line can keep an exact finding unjudged even when the rest of that family ran.
+    names = {line.name for line in extra if line.kind == 'not compared' and family_of(line.name)}
+    lines, ignored, ignored_entries, said = [], set(), set(), set()
     for issue in issues:
         if issue.family not in FAMILIES:
             raise ValueError(f'{issue.name}: family {issue.family!r} is not a key of signals.FAMILIES')
@@ -405,6 +408,7 @@ NO_OBSERVED_CALL = 'ran in no test of this run'
 NOT_COMPARED_REVIEW = 'flowguard:not-compared:review'
 NOT_COMPARED_SCOPE = 'flowguard:not-compared:scope'
 NOT_COMPARED_TESTS = 'flowguard:not-compared:tests='
+NOT_COMPARED_UNFINISHED = 'flowguard:not-compared:unfinished'
 TEST_SELECTION_ALL = 'check:test selection used the full scope'
 
 
@@ -416,7 +420,7 @@ def not_compared_details(detail):
             value = item.removeprefix(NOT_COMPARED_TESTS)
             if value.isascii() and value.isdecimal() and len(value) <= 10:
                 counts.add(int(value))
-        elif item not in (NOT_COMPARED_REVIEW, NOT_COMPARED_SCOPE):
+        elif item not in (NOT_COMPARED_REVIEW, NOT_COMPARED_SCOPE, NOT_COMPARED_UNFINISHED):
             reasons.append(item)
     tests = next(iter(counts)) if len(counts) == 1 else None
     if NO_OBSERVED_CALL in reasons:
@@ -780,10 +784,12 @@ def _not_compared_block(lines, names, *, everything=False):
     from .sources import unreadable_reason
 
     groups = defaultdict(list)
-    unreadable_sources = []
+    unreadable_sources, unfinished = [], []
     for line in lines:
         group, _, reasons = not_compared_details(line.detail)
-        if group == 'needs_review' and (source := unreadable_reason(reasons)):
+        if NOT_COMPARED_UNFINISHED in line.detail:
+            unfinished.append(replace(line, text=f'{line.text} ({reasons[0]})') if reasons else line)
+        elif group == 'needs_review' and (source := unreadable_reason(reasons)):
             fact, _, step = source.rpartition(' -> ')
             unreadable_sources.append(replace(line, text=f'{line.text} ({fact})', step=step))
         else:
@@ -802,6 +808,7 @@ def _not_compared_block(lines, names, *, everything=False):
             if not everything and reasons:
                 subject += ' (' + '; '.join(map(_unarrowed, reasons)) + ')'
             out.append(_said(replace(line, text=subject), names, cap=False))
+    out += [_said(line, {}, cap=False) for line in unfinished]   # a test selector needs its exact path
     out += [_said(line, names, cap=False) for line in unreadable_sources]
     for group, label, step in (
         ('needs_review', 'unverified agreements or checks', 'run their tests or check these items'),
@@ -1383,8 +1390,8 @@ def finding(family, name, subject, whats, step, *, function='', places=(), files
                  detail=tuple(whats[1:]) + tuple(detail))
 
 
-def not_compared(subject, reasons, *, function='', places=(), needs_review=False, scope=False, tests=None):
-    """A `not compared` line with reason text and optional scope, review and observed-test facts in its detail."""
+def not_compared(subject, reasons, *, finding='', function='', places=(), needs_review=False, scope=False, tests=None):
+    """A coverage line with optional exact unjudged finding name, scope, review or observed-test detail."""
     detail = list(dict.fromkeys(reasons)) or ['no reason recorded']
     if needs_review:
         detail.append(NOT_COMPARED_REVIEW)
@@ -1392,8 +1399,15 @@ def not_compared(subject, reasons, *, function='', places=(), needs_review=False
         detail.append(NOT_COMPARED_SCOPE)
     if tests is not None:
         detail.append(f'{NOT_COMPARED_TESTS}{tests}')
-    return Line('not compared', 'not compared:' + (function or subject), function, subject, NOT_COMPARED_STEP,
+    return Line('not compared', finding or 'not compared:' + (function or subject), function, subject, NOT_COMPARED_STEP,
                 tuple(places), tuple(detail))
+
+
+def unfinished_copy_comparison(name, reasons, step, *, places=()):
+    """Keep an unfinished same-group comparison visible within the existing advisory budget."""
+    line = not_compared(name, reasons, places=places, needs_review=True)
+    return replace(line, text=f'{name}: comparison unfinished', step=step,
+                   detail=(*line.detail, NOT_COMPARED_UNFINISHED))
 
 
 def delivery(issues=(), lines=(), *, touched_functions=(), touched_files=(), ran=()):
@@ -1926,8 +1940,9 @@ def copy_inputs(recorded, numbers, limit=64):
 
 def copy_cut(name, limit, left):
     """The grey line that names what the `limit` of a same-name comparison left out (`copy_inputs`), or None."""
-    parts = ([f'{left["recorded"]} recorded inputs'] if left['recorded'] else []) + (
-        [f'{left["numbers"]} numbers the copies use'] if left['numbers'] else [])
+    recorded, numbers = left['recorded'], left['numbers']
+    parts = ([f'{recorded} recorded input{"s" if recorded != 1 else ""}'] if recorded else []) + (
+        [f'{numbers} number{"s" if numbers != 1 else ""} the copies use'] if numbers else [])
     return f'{name}: compared on {limit} inputs; {" and ".join(parts)} left out' if parts else None
 
 

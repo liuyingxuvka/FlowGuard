@@ -815,7 +815,7 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
     try:
         from ..intent import cache
         memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0, phase='plan build')
-        stats = None
+        stats, previous_format = None, None
         if _ready(con):
             clock['phase'] = 'index existing module names and import declarations'
             _ensure_access_paths(con)
@@ -833,7 +833,9 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
                     before = format_of(con)
                     clock['phase'] = f'rebuild schema from {before}'
                     reset_schema(con, SCHEMA + IMPORT_SCHEMA, FORMAT)
-                    cache.put_meta(con, 'map_rebuild_notice', before, database='task')
+                    if before not in (None, FORMAT):
+                        previous_format = before
+                        cache.put_meta(con, 'map_rebuild_notice', before, database='task')
                 con.execute(FILE_MODULE_INDEX)
                 if 'workers' not in clock:
                     clock.update(workers=0, planned=clock['locked'], parsed=clock['locked'])
@@ -847,6 +849,8 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
     finally:
         con.close()
     stats['seconds'] = round(committed - t0, 3)
+    if previous_format is not None:
+        stats['previous_format'] = previous_format
     if 'phases' in stats:
         stats['phases']['commit'] = round(committed - prepared, 3)
     return stats
@@ -1356,6 +1360,7 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
                                   "language", "parser", "locations", "dependencies", "exports", "bindings",
                                   "binding_unknowns", "syntax_recoveries", "anchors", "anchor_issues",
                                   "writes", "literals", "schema", "field_types", "queries", "value_sets",
+                                  "prisma_delete_guards", "prisma_delete_dispatches",
                                   "typed_fields", "typed_writes", "field_reads", "numbers", "compared_names", "const_tables",
                                   "table_lookups", "option_lists", "type_names", "module_objects", "collection_fields") if k in facts}
     con.execute("INSERT OR REPLACE INTO file VALUES(?,?,?,?,?,?,?,?,?,?,?)",

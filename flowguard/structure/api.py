@@ -953,7 +953,8 @@ class MapHandle:
         field (the gate's key), values, where (file:line), kind, guessed, file (the first of `files`), files (the
         files that declare it), place (where the set is declared: the schema, the CHECK's description, the first TS
         file declaring the member with it, the first guessed file), scope, packages, excluded_packages, fold (the
-        database compares text without case: SQL Server and MySQL default collations)."""
+        database compares text without case: SQL Server and MySQL default collations). A supported explicit SQL
+        collation is carried separately from that default."""
         if 'value_sets' in self._derived:
             return self._derived['value_sets']
         from .readers.prisma import schema_folders
@@ -968,13 +969,15 @@ class MapHandle:
             for model in schema['models']:
                 model_packages.setdefault(model['name'], set()).add(self.package(schema['file']))
         enums_out, guesses, providers = {}, {}, {}
+        mixed_providers = set()
         for schema in schemas:
             guess, package = schema['files'][0] in guessed, self.package(schema['files'][0])
             enums = {enum['name']: enum for enum in schema['enums']}
             for model in schema['models']:
                 if guess and model['name'] in defined:
                     continue
-                providers.setdefault(model['name'], schema['provider'])
+                if providers.setdefault(model['name'], schema['provider']) != schema['provider']:
+                    mixed_providers.add(model['name'])
                 for field in model['fields']:
                     enum = enums.get(field['type'])
                     if not enum or not enum['fields']:
@@ -1002,11 +1005,16 @@ class MapHandle:
                 kind='prisma-enum', guessed=True, fold=False, file=files[0], files=files, place=files[0], scope=(), packages=(),
                 excluded_packages=frozenset(model_packages.get(key.partition('.')[0], set()) - {package})))
         for key, (_, check) in self._check_sets().items():
+            if check is None:
+                continue
             model = key.partition('.')[0]
+            collation = check.get('collation')
+            if collation and (providers.get(model) != 'sqlserver' or model in mixed_providers):
+                continue
             rows.append(dict(key=key, name=key, field=key, values=check['values'], where=check['where'],
-                             kind='sql-check', guessed=False, fold=providers.get(model, '') in ('sqlserver', 'mysql'),
+                             kind='sql-check', guessed=False, fold=not collation and providers.get(model) in ('sqlserver', 'mysql'),
                              file=check['file'], files=(check['file'],), place=check['description'], scope=(), packages=(),
-                             excluded_packages=frozenset()))
+                             excluded_packages=frozenset(), **({'collation': collation} if collation else {})))
         types = {}
         for _, _, facts in self._kinds('typed_fields'):
             for row in facts.get('typed_fields', ()):
@@ -1075,11 +1083,11 @@ class MapHandle:
     def _check_sets(self):
         """{Model.field: (per description {description: (values, file, line)}, the gate's set)} of SQL
         `CHECK (column IN (...))` on mapped tables outside `archived` files: a migrations folder's latest CHECK
-        of a column, or one file's; the gate's set adds the descriptions up and is cited from a migrations
-        folder when one has it (its `description`: the folder, `prisma/migrations/`, or the .sql file)."""
+        of a column, or one file's. The gate's set adds the descriptions up when they agree on comparison
+        semantics, citing a migrations folder first (its `description`: the folder or the .sql file)."""
         if 'check_sets' in self._derived:
             return self._derived['check_sets']
-        from .readers.sql import MIGRATION
+        from .readers.sql import MIGRATION, SQL_SERVER_BIN2, bin2_text
         models, groups = self._models(), {}
         for schema in sorted((item for item in self.schemas() if item.get('kind') == 'sql' and not self.archived(item['file'])),
                              key=lambda item: item['file']):
@@ -1089,22 +1097,29 @@ class MapHandle:
                 for check in item.get('checks', ()):
                     group[(item.get('name') or item['table']).casefold(), check['column'].casefold()] = \
                         (item.get('name') or item['table'], dict(check, file=schema['file']))
-        out = {}
-        # A migrations folder (applied in order) is the description a CHECK is cited from when it has one.
+        declarations = {}
         for description, group in sorted(groups.items(), key=lambda item: (not item[0].endswith('/'), item[0])):
             for (table, column), (spelled, check) in group.items():
                 model = models.table_model(spelled)
                 field = models.column_field(model, check['column']) if model else None
-                if field is None:
-                    continue
-                key = f"{model}.{field['name']}"
-                each, gate = out.setdefault(key, ({}, None))
-                each[description] = (tuple(check['values']), check['file'], check['line'])
-                if gate is None:
-                    gate = dict(values=tuple(check['values']), where=f"CHECK {check['file']}:{check['line']}", file=check['file'],
-                                description=description)
-                else:
-                    gate = dict(gate, values=tuple(dict.fromkeys([*gate['values'], *check['values']])))
+                if field is not None:
+                    declarations.setdefault(f"{model}.{field['name']}", []).append((description, check))
+        out = {}
+        for key, rows in declarations.items():
+            each = {description: (tuple(check['values']), check['file'], check['line'])
+                    for description, check in rows if check.get('collation') in (None, SQL_SERVER_BIN2)}
+            description, first = rows[0]
+            # Preserve a single description's values verbatim, as before.
+            values = tuple(first['values']) if len(rows) == 1 else tuple(dict.fromkeys(
+                value for _, check in rows for value in check['values']))
+            mode = first.get('collation')
+            comparable = mode is None or mode == SQL_SERVER_BIN2 and all(map(bin2_text, values))
+            gate = None
+            if comparable and all(check.get('collation') == mode for _, check in rows):
+                gate = dict(values=values, where=f"CHECK {first['file']}:{first['line']}", file=first['file'], description=description)
+                if mode:
+                    gate['collation'] = mode
+            if each or gate is not None:
                 out[key] = (each, gate)
         self._derived['check_sets'] = out
         return out
@@ -1238,6 +1253,32 @@ class MapHandle:
                 if model is None or bound == model:
                     rows.append(dict(row, model=bound, language=facts.get('language')))
         return Rows(rows)
+
+    def _delete_registry(self, queries):
+        """Potential child-count sites of an awaited helper on the delete's transaction, by delete site.
+
+        The reader keeps the guard and dispatch sparse. Resolve the actual guard call using its linked syntax
+        row, and give the caller only Prisma query rows in that particular literal registry's matching entries.
+        """
+        parts = store.parts(self.con, ('prisma_delete_guards', 'prisma_delete_dispatches'))
+        dispatches = {item['node']: (file, item) for file, items in parts['prisma_delete_dispatches'].items() for item in items}
+        if not dispatches:
+            return {}
+        counts = {(row['file'], row['line'], row['column']): row for row in queries if row['method'] == 'count'}
+        evidence = {}
+        for file, guards in parts['prisma_delete_guards'].items():
+            data = self.con.execute("SELECT data FROM part WHERE kind='syntax_calls' AND path=?", (file,)).fetchone()
+            calls = {(row['line'], row['column']): row.get('resolved') for row in store.unpack(data[0])} if data else {}
+            for guard in guards:
+                target = dispatches.get(calls.get(tuple(guard['guard'])))
+                if target is None:
+                    continue
+                source, dispatch = target
+                rows = [counts[site] for line, column in dispatch['counts'] if (site := (source, line, column)) in counts]
+                if rows:
+                    evidence[(file, *guard['delete'])] = dict(key=guard['key'], guard=f"{file}:{guard['guard'][0]}",
+                                                            dispatch=f"{source}:{dispatch['dispatch'][0]}", counts=rows)
+        return evidence
 
     def query_fields(self, target):
         """Prisma reads of a field and reads of its model whose fields are unresolved."""

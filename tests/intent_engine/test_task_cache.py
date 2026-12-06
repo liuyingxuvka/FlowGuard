@@ -159,18 +159,72 @@ def test_old_format_rebuild_explains_the_new_task_start_once(tmp_path, capsys):
     first = run(tmp_path)
     assert first.returncode == 0 and '1 passed' in first.stdout, first.stdout + first.stderr
     assert f'since {head[:7]}, recorded by this run' in first.stdout
-    assert 'map cache rebuilt:' not in first.stdout
+    assert 'map cache rebuilt in this run:' not in first.stdout
     last = cli.last(tmp_path)
-    assert 'map cache rebuilt: .flowguard/cache/map.sqlite had format flowguard-map-1' in last
+    historical = 'previous map cache upgrade: .flowguard/cache/map.sqlite had format flowguard-map-1'
+    assert historical in last
     assert 'obsolete run from the old map' not in last
     assert cli.main([], cwd=tmp_path) == 0
     brief = capsys.readouterr().out
-    assert 'map cache rebuilt: .flowguard/cache/map.sqlite had format flowguard-map-1' in brief
+    assert historical in brief
     assert f'task start recorded now at HEAD {head[:7]}' in brief
     assert 'the task start, last runs and readings kept there were not read' in brief
     second = run(tmp_path)
     assert 'recorded by this run' not in second.stdout
     assert rows(db, "SELECT v FROM meta WHERE k='format'") == [(store.FORMAT,)]
+
+
+@pytest.mark.parametrize('competing_build', [False, True])
+def test_new_task_only_claims_the_map_upgrade_it_committed(tmp_path, capsys, monkeypatch, competing_build):
+    git(tmp_path, 'init', '-q')
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    write(tmp_path, 'sample.ts', 'export const value = 1;\n')
+    git(tmp_path, 'add', '.')
+    git(tmp_path, 'commit', '-qm', 'initial source')
+    cfg = load_config(tmp_path)
+    db = cfg.cache / 'map.sqlite'
+    store.build(tmp_path, workers=1)
+    old_format = 'flowguard-map-1'
+    set_format(db, old_format)
+    reset_schema = store.reset_schema
+    resets = []
+
+    def record_reset(con, schema, version, database='main'):
+        if version == store.FORMAT:
+            resets.append(version)
+        return reset_schema(con, schema, version, database)
+
+    monkeypatch.setattr(store, 'reset_schema', record_reset)
+    if competing_build:
+        def finish_after_version_read(cfg):
+            observed = store.cache_format(db)
+            if observed == old_format:
+                assert store.build(tmp_path, workers=1)['previous_format'] == old_format
+            return observed
+
+        monkeypatch.setattr(cache, '_map_version', finish_after_version_read)
+
+    current = f'map cache rebuilt in this run: .flowguard/cache/map.sqlite had format {old_format}'
+    historical = f'previous map cache upgrade: .flowguard/cache/map.sqlite had format {old_format}'
+    assert screen(cfg, new_task=True) == 0
+    first = capsys.readouterr().out.splitlines()
+    assert (current in first, historical in first) == (not competing_build, competing_build), first
+    assert resets == [store.FORMAT]
+    write(tmp_path, 'sample.ts', 'export const value = 2;\n')
+    git(tmp_path, 'commit', '-qam', 'next task')
+    assert screen(cfg, new_task=True) == 0
+    second = capsys.readouterr().out.splitlines()
+    assert historical in second and current not in second, second
+    assert resets == [store.FORMAT]
+    last = cli.last(tmp_path).splitlines()
+    assert historical in last and current not in last, last
+
+    # Repairing an incomplete schema of the current format leaves the actual upgrade receipt intact.
+    with closing(sqlite3.connect(db)) as con, con:
+        con.execute('DROP TABLE part')
+    assert 'previous_format' not in store.build(tmp_path, workers=1)
+    assert resets == [store.FORMAT, store.FORMAT]
+    assert historical in cli.last(tmp_path).splitlines()
 
 
 def test_rebuild_rollback_does_not_accept_the_new_format(tmp_path):
@@ -234,7 +288,7 @@ def test_new_task_times_the_direct_rebuild_of_an_old_map(tmp_path, monkeypatch, 
     code = cli.main(['new-task'], cwd=tmp_path)
     result = capsys.readouterr()
     assert code == 0, result.out + result.err
-    assert 'map cache rebuilt: .flowguard/cache/map.sqlite had format an-older-map-format' in result.out, result.out
+    assert 'map cache rebuilt in this run: .flowguard/cache/map.sqlite had format an-older-map-format' in result.out, result.out
     assert re.findall(r'^  map build: [\d.]+ s \((\d+) call\)$', result.err, re.MULTILINE) == ['1'], result.err
     assert store.cache_format(db) == store.FORMAT
     cfg = load_config(tmp_path)

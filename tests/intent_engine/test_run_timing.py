@@ -234,7 +234,7 @@ def test_pytest_attributes_an_old_format_rebuild_to_map_time(tmp_path):
     result = run(root)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
     shown, _, _ = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(result)), PYTEST_PHASES)
-    assert 'map cache rebuilt:' in shown
+    assert 'previous map cache upgrade:' in shown
     phases = cache.read_last(cfg)['timing']['phases']
     seconds = next(phase['seconds'] for phase in phases if phase['name'] == 'map')
     assert seconds >= 0.3, shown

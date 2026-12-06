@@ -754,6 +754,73 @@ def test_new_task_says_which_reds_of_the_previous_task_are_before_now(tmp_path, 
     assert cli.screen(cfg) == 0 and capsys.readouterr().out.splitlines()[-1] == '1 red in the last run: python -m flowguard show --last'
 
 
+@pytest.mark.parametrize(('current', 'status', 'verdict'), [
+    ('registered', 0, '0 red, 0 unverified'),
+    ('unregistered', 1, '1 red, 0 unverified'),
+    ('unreadable', 0, '0 red, 1 unverified'),
+])
+def test_new_task_keeps_the_last_static_ledger_red_distinct_from_current_evidence(tmp_path, capsys, current, status, verdict):
+    from flowguard.intent.signals import last_run
+
+    root, cfg = project(tmp_path, rules=0)
+
+    def invoke(*args):
+        return cli.main(['--root', str(root), *args])
+
+    helper = root / 'limits.py'
+    helper.write_text('def display_day(text: str) -> str:\n    return text\n', encoding='utf-8')
+    rule = 'Keep the original display text when an optional date format cannot be decoded.'
+    (root / 'POLICY.md').write_text(rule + '\n', encoding='utf-8')
+    ledger = root / '.flowguard' / 'ledger.toml'
+    ledger.parent.mkdir()
+    ledger.write_text('# Fallback ledger fixture\n', encoding='utf-8')
+    git(root, 'add', '.'); git(root, 'commit', '-qm', 'fixture ledger')
+
+    assert cli.screen(cfg, new_task=True) == 0
+    capsys.readouterr()
+    helper.write_text('from datetime import date\n\ndef display_day(text: str) -> str:\n'
+                      '    try:\n        return date.fromisoformat(text).isoformat()\n'
+                      '    except ValueError:\n        return text\n', encoding='utf-8')
+    assert invoke('check', '--static', '--all') == 1
+    assert 'red: ledger: New unregistered fallback: limits.py:' in capsys.readouterr().out
+    original = cache.read_last(cfg, cache.STATIC)
+
+    if current != 'unregistered':
+        ledger.write_text(f'["limits.py:display_day:ValueError"]\ncount = 1\n'
+                          'reason = "If an optional date cannot be decoded, show the original text to the operator."\n'
+                          f'rule = {{ file = "POLICY.md", text = "{rule}" }}\n', encoding='utf-8')
+    if current == 'unreadable':
+        helper.write_text('def display_day(\n', encoding='utf-8')
+    git(root, 'add', '.'); git(root, 'commit', '-qm', 'commit the current source and ledger')
+
+    if current == 'registered':
+        assert invoke('ledger', 'check') == 0
+        assert verdict in capsys.readouterr().out
+    assert cli.screen(cfg, new_task=True) == 0
+    brief = capsys.readouterr().out
+    assert '1 red from the previous task are now before' not in brief, brief
+    assert re.search(r'last saved check --static at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: 1 ledger red', brief), brief
+    assert f'current ledger recheck: {verdict}' in brief, brief
+    assert cache.read_last(cfg, cache.STATIC) == original
+    assert invoke('ledger', 'check') == status
+    assert verdict in capsys.readouterr().out
+
+    with cache.task_writer(cfg) as con:
+        unrelated = last_run([], 0, scope='vitest:.', run='vitest', stamp=original['stamp'] + 1,
+                             baseline=git(root, 'rev-parse', 'HEAD'), kind='task', title='FlowGuard', seconds=0)
+        cache.save_last(con, unrelated)
+    assert invoke('show', '--last') == 0
+    assert 'red: ledger: New unregistered fallback: limits.py:' in capsys.readouterr().out
+    assert cli.screen(cfg) == 0
+    standalone = capsys.readouterr().out
+    assert 'last saved check --static' in standalone and 'python -m flowguard ledger check' in standalone, standalone
+    assert 'current ledger recheck:' not in standalone, standalone
+    assert invoke('check', '--static', '--all') == status
+    capsys.readouterr()
+    assert cli.screen(cfg, new_task=True) == 0
+    assert 'last saved check --static' not in capsys.readouterr().out
+
+
 def test_checks_own_pytest_red_counts_with_its_run_and_a_failed_tests_red_line_counts_as_a_failed_test(tmp_path, capsys):
     """`check` says a failed test as `red: test ...` and a pytest that failed with no finding to say why as `red: pytest:
     exit 2`. The brief counts the test by its reading, as a failed test, and the pytest red with the run's reds; 5.0.1

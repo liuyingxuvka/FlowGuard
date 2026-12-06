@@ -143,13 +143,38 @@ def _slot_label(run):
     return 'partial pytest' if run['scope'] == cache.PARTIAL else _package(run) or run['run']
 
 
-def _last_reds(cfg, baseline, runs, collection, result_rules):
+def _ledger_red(line):
+    return line['kind'] == 'red' and line['name'].startswith('ledger:')
+
+
+def _past_static_ledger(runs, baseline):
+    if baseline is None:
+        return None
+    return next((run for run in runs if run['scope'] == cache.STATIC and run['baseline'] not in (None, baseline)
+                 and any(map(_ledger_red, run['lines']))), None)
+
+
+def _past_ledger_tail(run, current):
+    """The saved static result and, if available, the ledger proof from this task's preview."""
+    if run is None:
+        return ''
+    when = f' at {_when(run["stamp"])}' if run['stamp'] is not None else ''
+    count = sum(map(_ledger_red, run['lines']))
+    saved = f'last saved check --static{when}: {count} ledger red'
+    if current is None or not current.present:
+        return saved + '; check the current ledger with python -m flowguard ledger check'
+    before = f', {len(current.before)} before' if current.before else ''
+    return (f'{saved}; current ledger recheck: {len(current.red) + len(current.sections)} red{before}, '
+            f'{len(current.grey)} unverified; python -m flowguard show --last has the saved result')
+
+
+def _last_reds(cfg, baseline, runs, collection, result_rules, *, past_ledger=None):
     """(now before, {slot label: still red}) of the reds of each slot's last run (`cache.read_runs`), newest first, but
     those the brief counts where they are read now (`_recounted`). Count a finding member at its newest appearance.
     When a slot's run compared with another commit than
     `baseline` (new-task has moved it since), a red of a baseline-judged family whose places' files are all clean
     against HEAD is before now (D26); one that names no place, one with a dirty file and every red of another family
-    still count."""
+    still count. A saved standalone ledger result against an older baseline is described separately as history."""
     from .signals import family_of
     before, still, dirty = 0, {}, None
     seen = set()
@@ -157,6 +182,8 @@ def _last_reds(cfg, baseline, runs, collection, result_rules):
         reds = []
         for line in run['lines']:
             if line['kind'] != 'red' or _recounted(cfg, line, run['stamp'], collection, result_rules):
+                continue
+            if run is past_ledger and _ledger_red(line):
                 continue
             key = (line['name'], line['function']) if line['name'] else ('', line['text'])
             if key not in seen:

@@ -1567,11 +1567,67 @@ def shifted(point, args):
     return parameters_differ(f'{point["fn"]}({", ".join(was)})', f'{point["fn"]}({", ".join(now)})')
 
 
+def _omitted_recording_files(records, tried):
+    """Keep actual test files for omitted inputs, using the same JSON identity as the selected inputs."""
+    picked = {json.dumps(args, sort_keys=True) for args in tried}
+    sources = {}
+    for record in records:
+        key = json.dumps(record['args'], sort_keys=True)
+        if key in picked:
+            continue
+        files = sources.setdefault(key, set())
+        file = record.get('test_file')
+        if isinstance(file, str) and file.isprintable():
+            files.add(file)
+    return tuple(sources.values())
+
+
+def _copy_cut_followup(cfg, package, cut, *, static_reported):
+    """Use a file a Vitest task actually recorded in this package, without quoting test names or input values."""
+    import os
+    from .signals import MORE
+
+    folder = Path(package).resolve() if package else cfg.root
+    observed = cut.get('recording_files', ())
+    names = {}
+    for file in set().union(*observed):
+        path = Path(file)
+        if not path.is_absolute() or not path.is_relative_to(folder) or '..' in path.parts:
+            continue
+        resolved = Path(os.path.realpath(path))
+        if resolved.is_relative_to(folder) and os.path.isfile(resolved):
+            names[file] = path.relative_to(folder).as_posix()
+    files = sorted(set(names.values()))
+    unknown = sum(not any(file in names for file in locations) for locations in observed)
+    details = []
+    if unknown:
+        details.append(f'recording test file unavailable for {unknown} omitted input{"s" if unknown != 1 else ""}')
+    if files:
+        details.append('recorded by Vitest file selectors: ' + ', '.join(files))
+    view = MORE + ' --full'
+    if not files:
+        return details, view
+    first = files[0]
+    here = '' if folder == cfg.root else f' from {cfg.rel(folder)}'
+    partial = len(files) > 1 or bool(unknown)
+    if (os.environ.get('npm_lifecycle_event') == 'test'
+            and os.environ.get('npm_lifecycle_script', '').strip() == 'vitest run'
+            and Path(os.environ.get('npm_package_json', '')) == folder / 'package.json'
+            and re.fullmatch(r'[A-Za-z0-9._][A-Za-z0-9._/-]*', first)):
+        static = f' {STATIC_TEST}' if static_reported and os.path.isfile(folder / STATIC_TEST) else ''
+        follow = f'{"start with" if partial else "run"} npm test -- {first}{static}{here}'
+    else:
+        follow = f'{"start with" if partial else "rerun only"} the Vitest file {first}{here}'
+    if partial:
+        follow += f'; {view}'
+    return details, follow
+
+
 def closed_rows(data, records):
     """Compare source-only functions after the session, using real JSON inputs and copy neighbours. Returns the
     rows, the reasons by point, the reasons of real calls by point (a call the test made that was not recorded or
     could not run; a copy neighbour that gives NaN is none), by same name what the input limit left out
-    (`signals.copy_inputs`), and the number of sealed jobs sent to Node."""
+    (`signals.copy_inputs`) with the actual recording files when available, and the number of sealed jobs sent to Node."""
     import subprocess
     from .signals import copy_inputs
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
@@ -1581,7 +1637,7 @@ def closed_rows(data, records):
             reasons.setdefault(record['id'], []).append(record['reason'])
             real.setdefault(record['id'], set()).add(record['reason'])
         elif 'args' in record:
-            actual.setdefault(record['id'], []).append(record['args'])
+            actual.setdefault(record['id'], []).append(record)
     for point in points.values():
         if point['anchored']:
             groups.setdefault(point['name'], []).append(point)
@@ -1600,9 +1656,14 @@ def closed_rows(data, records):
         if len(peers) < 2:
             continue
         # The same union as the pytest side, on the positions of the arguments.
-        inputs, cuts[name] = copy_inputs([dict(enumerate(args)) for peer in peers for args in actual.get(peer['id'], ())],
-                                         [number for peer in peers for number in peer['numbers']], LIMIT)
+        recorded = [record for peer in peers for record in actual.get(peer['id'], ())]
+        inputs, cut = copy_inputs([dict(enumerate(record['args'])) for record in recorded],
+                                  [number for peer in peers for number in peer['numbers']], LIMIT)
         shared[name] = [[row[index] for index in sorted(row)] for row in inputs]
+        if cut['recorded']:
+            cut['recording_files'] = _omitted_recording_files(recorded, shared[name])
+        cuts[name] = cut
+    actual = {ident: [record['args'] for record in observations] for ident, observations in actual.items()}
     wanted, jobs, keys = {}, [], {}
     for ident, point in points.items():
         wanted[ident] = unique([*actual.get(ident, ()), *shared.get(point['name'], ())], None)
@@ -1707,7 +1768,7 @@ def _rule_shown(item):
     return _shown(item) if item is None or type(item) in (bool, datetime) else show_value(item)
 
 
-def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None):
+def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None, static_reported=False):
     """What this run found, as the 4.3 block reads it (`delivered`): `delivery` holds same-name copies as family
     'same' (one member per input: red where this change broke a pair that agreed at the baseline, before where the
     copies already differed on that input, `signals.copy_partition`), the changed line of each changed function whose
@@ -1808,7 +1869,9 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         if cut := signals.copy_cut(name, LIMIT, left):
             places = tuple(f'{point["rel"]}:{point["target_line"]}' for point in points.values()
                            if point['name'] == name and point['anchored'])
-            skipped(name, [cut.removeprefix(name + ': ')], places=places, needs_review=True)
+            details, followup = _copy_cut_followup(cfg, package, left, static_reported=static_reported)
+            lines.append(signals.unfinished_copy_comparison(name, [cut.removeprefix(name + ': '), *details],
+                                                            followup, places=places))
     handled, agreed, compared_new = set(), set(), set()
     comparisons = []
     missing = lambda answer: isinstance(answer, dict) and '$missing' in answer
@@ -2164,7 +2227,7 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
             lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
     else:
         result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
-                       function_tests=_observed_tests(cfg, records))
+                       function_tests=_observed_tests(cfg, records), static_reported=static is not None)
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if reasons:

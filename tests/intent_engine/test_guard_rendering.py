@@ -99,3 +99,17 @@ def test_guard_keeps_one_long_scope_diagnostic_without_counting_ordinary_tests_a
     assert reason in output[1]
     assert output[2] == ('not compared: 1 function ran in project tests (holds a UI value) '
                          '-> sealed comparison unavailable')
+
+
+def test_unfinished_comparison_keeps_its_test_selector_and_other_named_gaps_within_three_lines():
+    command = 'run npm test -- src/rare.test.ts flowguard.static.test.mjs'
+    unfinished = signals.unfinished_copy_comparison(
+        'SAMPLE_LIMIT', ['compared on 64 inputs; 1 recorded input left out'], command,
+        places=('src/rare.test.ts:2', 'src/copies.ts:4'))
+    gap = not_compared('OTHER', ['no result'], places=('src/copies.ts:6',), needs_review=True)
+    history = standing_backlog([('copies:old', 'old copies')])
+    output = _render([gap, history, unfinished])
+    assert len(output) == 3
+    assert 'SAMPLE_LIMIT: comparison unfinished' in output[1] and 'OTHER (copies.ts:6)' in output[1]
+    assert command in output[1]
+    assert output[2].startswith('before: standing backlog: ')

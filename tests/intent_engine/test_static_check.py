@@ -259,6 +259,72 @@ def test_value_sets_come_from_prisma_enums_sql_checks_and_typescript_types(tmp_p
     # Kind.BOT resolves through the `as const` object; Kind.ROBOT names no member, so its value is not judged.
 
 
+def test_sqlserver_bin2_check_uses_explicit_case_and_sql_padding(tmp_path):
+    migration = 'prisma/migrations/001/migration.sql'
+    collation = ' COLLATE Latin1_General_100_BIN2'
+    ddl = '''
+        CREATE TABLE [dbo].[parcels] (
+          [id] INT PRIMARY KEY,
+          [phase] NVARCHAR(20) NOT NULL,
+          [status] NVARCHAR(20) NOT NULL,
+          CONSTRAINT [CK_parcel_phase] CHECK ([phase] COLLATE Latin1_General_100_BIN2 IN (N'READY', N'SENT')),
+          CONSTRAINT [CK_parcel_status] CHECK ([status] IN (N'OPEN', N'CLOSED'))
+        );
+    '''
+    _commit(tmp_path, {
+        'prisma/schema.prisma': '''
+            datasource db {
+              provider = "sqlserver"
+              url = env("DATABASE_URL")
+            }
+            model Parcel {
+              id Int @id
+              phase String
+              status String
+              @@map("parcels")
+            }
+        ''',
+        migration: ddl,
+    })
+    code, text = _flowguard(tmp_path, 'new-task')
+    assert code == 0, text
+    _write(tmp_path, {'src/update.ts': '''
+        export async function update(prisma: any, id: number) {
+          await prisma.parcel.updateMany({ where: { id }, data: { phase: 'SENT', status: 'open' } });
+          await prisma.parcel.updateMany({ where: { id }, data: { phase: 'READY ' } });
+          await prisma.parcel.updateMany({ where: { id }, data: { phase: 'ready' } });
+          await prisma.parcel.updateMany({ where: { id }, data: { phase: 'BROKEN' } });
+        }
+    '''})
+    code, shown = _flowguard(tmp_path, 'show', 'Parcel.phase', '--full')
+    assert code == 0 and f'values Parcel.phase: READY | SENT (CHECK {migration}:5)' in shown, shown
+    assert 'OPEN' not in shown and 'CLOSED' not in shown, shown
+
+    code, text = _static_details(tmp_path)
+    assert code == 1, text
+    [red] = _lines(text, 'red: values ')
+    assert red == "red: values Parcel.phase: update.ts:update writes 'ready', 'BROKEN' outside 'READY'|'SENT' -> use a declared value", text
+    assert _detail(tmp_path, 'red: values Parcel.phase:') == [f'declared at CHECK {migration}:5']
+
+    _write(tmp_path, {migration: ddl.replace(collation, '')})
+    code, text = _static_details(tmp_path)
+    assert code == 1 and _lines(text, 'red: values ') == [
+        "red: values Parcel.phase: update.ts:update writes 'READY ', 'BROKEN' outside 'READY'|'SENT' -> use a declared value",
+    ], text  # Preserve the old plain-CHECK heuristic.
+
+    _write(tmp_path, {migration: ddl.replace(collation, ' COLLATE Unmapped_CI_AI')})
+    code, text = _static_details(tmp_path)
+    assert code == 0 and not _lines(text, 'red: values '), text
+    _write(tmp_path, {migration: ddl, 'init-schema.sql': ddl.replace(collation, '')})
+    code, text = _static_details(tmp_path)
+    assert code == 0 and not _lines(text, 'red: values '), text
+    with closing(build(tmp_path)) as graph:
+        assert graph.field_declarations()['Parcel.phase'] == [
+            (migration, 5, frozenset({'READY', 'SENT'})),
+            ('init-schema.sql', 5, frozenset({'READY', 'SENT'})),
+        ]
+
+
 def test_a_package_whose_prisma_files_name_no_schema_in_use_is_judged_by_all_of_them_and_says_so(tmp_path):
     # Round 21 verification of V1: with only provider templates committed (the generated schema.prisma is
     # git-ignored) or one schema under another name, every Prisma enum stopped gating without a word.
@@ -1686,6 +1752,122 @@ def test_delete_repoint_requires_the_old_foreign_key_selector(tmp_path):
     code, text = _static(tmp_path)
     assert code == 0 and any('child tables Child' in line for line in _lines(text, 'impact: delete ')), text
     assert 'none in the operation: callers 3 up / 3 down' in _detail(tmp_path, 'impact: delete '), text
+
+
+REGISTRY_COUNTS = '''
+    const REFERENCES = [
+      { policy: 'BLOCK', count: (tx: any, ids: string[]) =>
+        tx.label.count({ where: { shelfId: { in: ids } } }) },
+      { policy: 'BLOCK', count: (tx: any, ids: string[]) =>
+        tx.exhibit.count({ where: { floorShelfId: { in: ids } } }) },
+    ] as const;
+    export async function requireUnreferenced(tx: any, ids: string[]) {
+      const matching = REFERENCES.filter(entry => entry.policy === 'BLOCK');
+      const counts = await Promise.all(matching.map(entry => entry.count(tx, ids)));
+      if (counts.some(count => count > 0)) throw new Error('Shelf is referenced');
+    }
+'''
+REGISTRY_DELETE = '''
+    import { requireUnreferenced } from './references.js';
+    declare const store: { $transaction<T>(work: (tx: any) => Promise<T>): Promise<T> };
+    declare const externalTx: any;
+    export function removeShelf(shelfId: string) {
+      return store.$transaction(async tx => {
+        await requireUnreferenced(tx, [shelfId]);
+        return tx.shelf.delete({ where: { id: shelfId } });
+      });
+    }
+'''
+
+
+def _registry_project(root):
+    _commit(root, {
+        'prisma/schema.prisma': '''
+            model Shelf {
+              id       String @id
+              labels   Label[]
+              exhibits Exhibit[]
+            }
+            model Label {
+              id      String @id
+              shelfId String
+              shelf   Shelf @relation(fields: [shelfId], references: [id], onDelete: NoAction)
+            }
+            model Exhibit {
+              id           String @id
+              floorShelfId String
+              floorShelf   Shelf @relation(fields: [floorShelfId], references: [id], onDelete: NoAction)
+            }
+        ''',
+        'src/create.ts': '''
+            export function addShelf(tx, id) { return tx.shelf.create({data: {id}}); }
+            export function addLabel(tx, id, shelfId) { return tx.label.create({data: {id, shelfId}}); }
+            export function addExhibit(tx, id, floorShelfId) { return tx.exhibit.create({data: {id, floorShelfId}}); }
+        ''',
+    })
+
+
+def test_awaited_transaction_registry_names_unverified_counts_and_updates_warm_evidence(tmp_path):
+    _registry_project(tmp_path)
+    _write(tmp_path, {'src/delete.ts': REGISTRY_DELETE, 'src/references.ts': REGISTRY_COUNTS})
+    finding = 'delete:src/delete.ts:removeShelf:Shelf'
+    code, text = _static(tmp_path)
+    assert code == 0 and not _lines(text, 'impact: delete Shelf'), text
+    [line] = _lines(text, 'not compared: delete Shelf')
+    assert 'could not verify registry counts for Exhibit.floorShelfId, Label.shelfId' in line, text
+    assert finding in _names(tmp_path)
+    [(_, detail)] = _last(tmp_path, 'not compared: delete Shelf')
+    assert detail[:3] == [
+        'awaited guard at src/delete.ts:6; registry dispatch at src/references.ts:9',
+        'Exhibit.floorShelfId count at src/references.ts:5',
+        'Label.shelfId count at src/references.ts:3',
+    ], detail
+
+    # The previously good count is now on a different key. The unchanged operation and other count still exist.
+    _write(tmp_path, {'src/references.ts': REGISTRY_COUNTS.replace('floorShelfId: { in: ids }', 'id: { in: ids }')})
+    code, text = _static_details(tmp_path)
+    assert code == 0 and 'could not verify registry counts for Label.shelfId' in text, text
+    [line] = _lines(text, 'impact: delete Shelf')
+    assert 'NoAction child tables Exhibit are not deleted, cleared or counted' in line, text
+    assert 'child tables Exhibit, Label' not in line, text
+    _write(tmp_path, {'src/references.ts': REGISTRY_COUNTS})
+    code, text = _static_details(tmp_path)
+    assert code == 0 and 'could not verify registry counts for Exhibit.floorShelfId, Label.shelfId' in text, text
+    assert not _lines(text, 'impact: delete Shelf'), text
+
+    # One guarded callback cannot cover a second delete in the same reported function.
+    extra_delete = 'void store.$transaction(async tx => tx.shelf.delete({ where: { id: shelfId } }));\n      '
+    _write(tmp_path, {'src/delete.ts': REGISTRY_DELETE.replace('return store.$transaction', extra_delete + 'return store.$transaction')})
+    code, text = _static_details(tmp_path)
+    assert code == 0 and not _lines(text, 'not compared: delete Shelf'), text
+    [line] = _lines(text, 'impact: delete Shelf')
+    assert 'NoAction child tables Exhibit, Label are not deleted, cleared or counted in the same operation' in line, text
+
+
+@pytest.mark.parametrize('variant', ('missing', 'other-client', 'unawaited', 'optional', 'ordinary-count', 'other-registry', 'other-ids'))
+def test_registry_counts_elsewhere_do_not_replace_the_missing_child_advisory(tmp_path, variant):
+    _registry_project(tmp_path)
+    delete, registry = REGISTRY_DELETE, REGISTRY_COUNTS
+    if variant == 'missing':
+        delete = delete.replace('await requireUnreferenced(tx, [shelfId]);', '')
+    elif variant == 'other-client':
+        delete = delete.replace('requireUnreferenced(tx,', 'requireUnreferenced(externalTx,')
+    elif variant == 'unawaited':
+        delete = delete.replace('await requireUnreferenced', 'void requireUnreferenced')
+    elif variant == 'optional':
+        delete = delete.replace('requireUnreferenced(tx,', 'requireUnreferenced?.(tx,')
+    elif variant == 'other-ids':
+        delete = delete.replace('[shelfId]', '[anotherId]')
+    elif variant == 'ordinary-count':
+        registry = registry.replace('tx.label.count', 'tx.count').replace('tx.exhibit.count', 'tx.count')
+    else:
+        wrong = registry.partition('    export async function')[0].replace('REFERENCES', 'UNCONNECTED')
+        registry = wrong + registry.replace('shelfId: { in: ids }', 'id: { in: ids }').replace('floorShelfId: { in: ids }', 'id: { in: ids }')
+    _write(tmp_path, {'src/delete.ts': delete, 'src/references.ts': registry})
+    code, text = _static_details(tmp_path)
+    assert code == 0 and not _lines(text, 'not compared: delete Shelf'), text
+    [line] = _lines(text, 'impact: delete Shelf')
+    assert 'NoAction child tables Exhibit, Label are not deleted, cleared or counted in the same operation' in line, text
 
 
 def test_a_new_hard_delete_names_the_children_it_leaves_once_per_function_and_parent(tmp_path):

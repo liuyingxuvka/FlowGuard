@@ -521,6 +521,8 @@ def declared_sets(entries, field_types=(), classes=None, constants=None, foreign
         declared = dict(name=row['name'], values=tuple(row['values']), where=row['where'], fold=row['fold'],
                         file=row['file'], files=row['files'], kind=row['kind'], guessed=row['guessed'], place=row['place'],
                         scope=row['scope'], excluded_packages=row['excluded_packages'])
+        if collation := row.get('collation'):
+            declared['collation'] = collation
         key = row.get('field', row['key'])
         if key in table:
             table[key].setdefault('also', []).append(declared)
@@ -532,9 +534,11 @@ def declared_sets(entries, field_types=(), classes=None, constants=None, foreign
 def outside_sets(table, writes):
     """(write, declared set, value) for every readable value written to a declared field that its set (or
     one of its sets) does not hold. A write whose value cannot be read (a parameter, a call) is not judged;
-    a set with `fold` compares text without case (the database's collation does); a set does not judge the
+    a set with `fold` compares text without case; a SQL Server BIN2 set compares supported text case
+    sensitively, padding the shorter string with spaces. A set does not judge the
     writes of a package (the write's `package`) in its `excluded_packages`, and a set with a `scope` judges
     only the writes whose `scope` (the schema or declaring file the write is resolved to) is in it."""
+    from ..structure.readers.sql import SQL_SERVER_BIN2, bin2_text
     for row in writes:
         first = table.get(row.get('gate', row['field']))       # a write's `gate` key, when its field name is not it
         values = row.get('values') or ([row['value']] if row.get('literal') else None)
@@ -546,7 +550,12 @@ def outside_sets(table, writes):
             if declared.get('scope') and row['scope'] not in declared['scope']:
                 continue
             for value in values:
-                if declared.get('fold') and isinstance(value, str):
+                if declared.get('collation') == SQL_SERVER_BIN2:
+                    if not bin2_text(value):
+                        continue
+                    text = value.rstrip(' ')
+                    held = any(allowed.rstrip(' ') == text for allowed in declared['values'])
+                elif declared.get('fold') and isinstance(value, str):
                     held = any(isinstance(allowed, str) and allowed.casefold() == value.casefold() for allowed in declared['values'])
                 else:
                     held = any(type(value) is type(allowed) and value == allowed for allowed in declared['values'])

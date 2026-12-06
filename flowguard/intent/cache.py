@@ -227,7 +227,7 @@ def _replace_stale_map(cfg, version, *, map_timer=nullcontext):
     from ..structure import store
     if version is not None and version != store.FORMAT:
         with map_timer():
-            store.build(cfg.root, roots=cfg.roots)
+            return store.build(cfg.root, roots=cfg.roots).get('previous_format')
 
 
 def _record_baseline(cfg, commit, map_version=None, *, replace=True):
@@ -323,14 +323,16 @@ def _vacuum_map(cfg):
     return ''
 
 
-def cache_notices(cfg):
+def cache_notices(cfg, *, upgraded_from=None):
     with task_reader(cfg.cache / 'task.sqlite') as con:
         if con is None:
             return []
         notices = dict(con.execute("SELECT k,v FROM meta WHERE k IN ('map_rebuild_notice','task_start_notice')"))
     lines = []
-    if 'map_rebuild_notice' in notices:
-        lines.append('map cache rebuilt: .flowguard/cache/map.sqlite had format ' + notices['map_rebuild_notice'])
+    if upgraded_from is not None:
+        lines.append('map cache rebuilt in this run: .flowguard/cache/map.sqlite had format ' + upgraded_from)
+    elif previous := notices.get('map_rebuild_notice'):
+        lines.append('previous map cache upgrade: .flowguard/cache/map.sqlite had format ' + previous)
     if 'task_start_notice' in notices:
         lines.append(notices['task_start_notice'])
     return lines
@@ -340,7 +342,7 @@ def _commits(number):
     return f'{number} commit{"s" * (number != 1)}'
 
 
-def remember_baseline(cfg, *, new_task=False):
+def remember_baseline(cfg, *, new_task=False, map_upgrade=None):
     """(commit, note) of the brief. The task baseline is recorded at HEAD only when none is recorded, when
     the recorded commit is not an ancestor of HEAD (another branch, rewritten history) or this repository lacks
     it, or when `new_task` starts the next task (`python -m flowguard new-task`). Commits made during a task keep
@@ -350,7 +352,8 @@ def remember_baseline(cfg, *, new_task=False):
     when it was recorded at HEAD with nothing recorded before. When new-task replaces a start HEAD descends from,
     the note says those commits are no longer compared and how to compare them once (pytest, or `check --static` in
     a project whose tests npm runs, `deps.static_only`). Test runs only record a
-    baseline when none is recorded (`task_start(record=True)`); moving one is this call's alone, as it says why."""
+    baseline when none is recorded (`task_start(record=True)`); moving one is this call's alone, as it says why.
+    `map_upgrade` receives a previous format only if this call commits the schema upgrade."""
     if git_common_directory(cfg.root) is None:
         return None, ''
     head = git_head(cfg.root)
@@ -358,7 +361,9 @@ def remember_baseline(cfg, *, new_task=False):
         return None, ''
     version = _map_version(cfg)
     recorded = _recorded_baseline(cfg)
-    _replace_stale_map(cfg, version)
+    upgraded_from = _replace_stale_map(cfg, version)
+    if upgraded_from is not None and map_upgrade is not None:
+        map_upgrade.append(upgraded_from)
     known, ahead = _position(cfg, recorded) if recorded is not None else (False, None)
     if new_task:
         _record_baseline(cfg, head, version)

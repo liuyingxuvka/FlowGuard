@@ -123,7 +123,10 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
     configureVitest(context) {
       context.experimental_defineCacheKeyGenerator?.(({ id }) => {
         const entry = lookup(id);
-        return entry ? digest([entry, plan.key, RUNTIME, available]) : '';
+        if (!entry) return '';
+        const key = [entry, plan.key, RUNTIME, available];
+        if (entry.points.some((point) => point.anchored)) key.push('record same-group test files');
+        return digest(key);
       });
       if (injected || !available) return;
       injected = true;
@@ -191,6 +194,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
         }
         const meta = JSON.stringify({
           id: point.id, rel: point.rel, fn: point.fn, line: point.line, testCoverage: point.test_coverage,
+          sameGroup: point.anchored || undefined,
         });
         const install = point.form === 'member'
           ? `${RECORDER}.member(${meta}, ${point.holder}, ${JSON.stringify(point.key)})`

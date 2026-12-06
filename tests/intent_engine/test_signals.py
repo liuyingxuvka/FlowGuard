@@ -1664,3 +1664,19 @@ def test_terminal_zero_test_budget_keeps_names_and_unique_locations():
     full = _block(lines, everything=True)
     assert 'fn4 (module4/actions.py:5)' in full[-1]
     assert len(full) == 6 and '+2 more' not in '\n'.join(full)
+
+
+def test_an_exact_unjudged_delete_does_not_close_a_known_entry_or_its_removal():
+    from flowguard.intent.sources import Known
+
+    uncertain = 'delete:src/shelf.ts:remove:Shelf'
+    absent = 'delete:src/room.ts:remove:Room'
+    entry = Known('shelf', ('src/shelf.ts:remove',), 'reply pending', 'ask', finding=uncertain)
+    other = Known('room', ('src/room.ts:remove',), 'reply pending', 'ask', finding=absent)
+    gap = signals.not_compared('Shelf guard coverage', ['registry dispatch unresolved'], finding=uncertain, needs_review=True)
+    removal = signals.KnownRemoval('loosened', 'loosened:known.removed', finding=uncertain)
+    lines, _ = signals.deliver([], touched_functions=(), touched_files=(), known=[entry, other], ran={'delete'}, everything=True,
+                               extra=[gap, removal])
+    assert {(line.kind, line.name) for line in lines} == {
+        ('known', 'known.shelf'), ('known fixed?', 'known.room'), ('loosened', 'loosened:known.removed'), ('not compared', uncertain),
+    }

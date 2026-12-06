@@ -4109,6 +4109,102 @@ def test_a_function_moved_to_another_folder_reads_its_relative_imports_from_its_
     assert 'const GRACE = 7;' in moved['source'] and 'const GRACE = 3;' in moved['old_source'], moved
 
 
+def test_vitest_names_the_actual_test_file_for_a_capped_same_group(vitest_home):
+    root = _commit(vitest_home / 'same-group-recording-files', {
+        'package.json': '{"name":"same-group-recording-files","private":true,"type":"module",'
+                        '"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/copies.ts': '\n'.join(
+            f'// flowguard: same SAMPLE_LIMIT{" ref" if name == "zreference" else ""}\n'
+            f'export function {name}(key: string) {{ return key.length >= 0; }}'
+            for name in ('one', 'two', 'three', 'four', 'zreference')),
+        'src/probe.test.ts': '''
+            import { expect, test } from 'vitest';
+            import { one, two, three, four } from './copies.js';
+            test('check lower case keys', () => {
+              for (let count = 0; count < 16; count++) {
+                expect(one(`ordinary-a-${count}`)).toBe(true);
+                expect(two(`ordinary-b-${count}`)).toBe(true);
+                expect(three(`ordinary-c-${count}`)).toBe(true);
+                expect(four(`ordinary-d-${count}`)).toBe(true);
+              }
+            });
+        ''',
+        'src/rare.test.ts': '''
+            import { expect, test } from 'vitest';
+            import { zreference } from './copies.js';
+            test('the additional key', () => expect(zreference('RARE')).toBe(true));
+        ''',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='healthy rule with FlowGuard')
+    assert _flowguard(root, 'new-task')[0] == 0
+    path = root / 'src/copies.ts'
+    _write(root, {'src/copies.ts': path.read_text().replace(
+        'four(key: string) { return key.length >= 0;',
+        'four(key: string) { return key.toLowerCase() === key;')})
+
+    def run(*selectors):
+        run = subprocess.run([_tool('npm'), 'test', '--', '--maxWorkers=2', *selectors], cwd=root,
+                             env=_environment(), capture_output=True, encoding='utf-8', timeout=180)
+        return run.returncode, display_text(ANSI.sub('', run.stderr + run.stdout))
+
+    code, text = run()
+    assert code == 0 and re.search(r'Tests +4 passed \(4\)', text), text
+    block = _block(text)
+    assert len(block) == 2 and '0 red, 1 not compared' in block[0], block
+    assert block[1] == (
+        'not compared: SAMPLE_LIMIT: comparison unfinished (compared on 64 inputs; 1 recorded input left out)'
+        ' -> run npm test -- src/rare.test.ts flowguard.static.test.mjs'), block
+    assert 'RARE' not in text, text
+    code, full = _flowguard(root, 'show', '--last', '--full')
+    assert code == 0 and 'recorded by Vitest file selectors: src/rare.test.ts' in full, full
+    assert 'RARE' not in full and '(642 jobs)' in full, full
+
+    code, text = run('src/rare.test.ts', 'flowguard.static.test.mjs')
+    assert code == 1 and re.search(r'Tests +2 passed \(2\)', text), text
+    assert "red: same SAMPLE_LIMIT: on key='RARE'" in '\n'.join(_block(text)), text
+    code, text = run('src/probe.test.ts', 'flowguard.static.test.mjs')
+    assert code == 0 and 'comparison unfinished' not in text, text
+
+
+def test_omitted_vitest_recordings_only_suggest_existing_files_in_the_same_package(tmp_path, monkeypatch):
+    from flowguard.intent.config import load_config
+    from flowguard.intent.vitest import _copy_cut_followup, _omitted_recording_files
+
+    root = _commit(tmp_path, {'frontend/src/real.test.ts': '', 'frontend/src/picked.test.ts': '',
+                              'frontend/src/linked.test.ts': '', 'frontend/src/another.test.ts': '',
+                              'src/elsewhere.test.ts': ''})
+    folder = root / 'frontend'
+    link = folder / 'src/linked.test.ts'
+    realpath = os.path.realpath
+
+    def follow_link(path, *args, **kwargs):
+        return str(root / 'src/elsewhere.test.ts') if path == link else realpath(path, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, 'realpath', follow_link)
+    monkeypatch.setenv('npm_lifecycle_event', 'test')
+    monkeypatch.setenv('npm_lifecycle_script', 'vitest run')
+    monkeypatch.setenv('npm_package_json', str(root / 'package.json'))
+    records = [
+        dict(args=['already compared'], test_file=str(folder / 'src/picked.test.ts')),
+        dict(args=['repeat']),
+        dict(args=['repeat'], test_file=str(folder / 'src/real.test.ts')),
+        dict(args=['additional'], test_file=str(folder / 'src/another.test.ts')),
+        dict(args=['linked outside'], test_file=str(link)),
+        dict(args=['outside'], test_file=str(root / 'src/elsewhere.test.ts')),
+        dict(args=['vanished'], test_file=str(folder / 'src/removed.test.ts')),
+    ]
+    cut = dict(recorded=5, numbers=0, recording_files=_omitted_recording_files(records, [['already compared']]))
+    cfg = load_config(root)
+    details, step = _copy_cut_followup(cfg, str(folder), cut, static_reported=False)
+    assert details == ['recording test file unavailable for 3 omitted inputs',
+                       'recorded by Vitest file selectors: src/another.test.ts, src/real.test.ts']
+    assert step == 'start with the Vitest file src/another.test.ts from frontend; python -m flowguard show --last --full'
+    assert _copy_cut_followup(cfg, str(folder), dict(recorded=0, numbers=1), static_reported=False) == (
+        [], 'python -m flowguard show --last --full',
+    )
+
+
 def test_recorded_inputs_alone_over_the_cap_still_leave_every_constant_a_place_in_vitest(tmp_path):
     # Four copies, 16 distinct far records each: 64 recorded inputs fill the cap alone. The constants 3 and 7
     # still get their place, and the cut is named.
@@ -4125,7 +4221,11 @@ def test_recorded_inputs_alone_over_the_cap_still_leave_every_constant_a_place_i
         ('red', 'same LIMIT: on days=7: src/g.ts:g, src/h.ts:h and src/k.ts:k return false, 1 other copy returns true')], lines
     assert reds[0].detail == ('copies: src/f.ts:f, src/g.ts:g, src/h.ts:h, src/k.ts:k',), reds      # a line names three copies
     assert not [line for line in lines if line.kind == 'before'], lines
-    assert _reasons(lines)['LIMIT'] == ('compared on 64 inputs; 3 recorded inputs left out',), lines
+    assert _reasons(lines)['LIMIT: comparison unfinished'] == (
+        'compared on 64 inputs; 3 recorded inputs left out',
+        'recording test file unavailable for 3 omitted inputs',
+    ), lines
+    assert result['jobs'] == 518
 
 
 @pytest.mark.parametrize('prefix,expression,name', [

@@ -875,6 +875,155 @@ def extract(root, rel, data, module, is_test):
             item = item.parent
         return None, [], f'{name} is not declared in this file'
 
+    def registry_children(node):
+        return [child for child in node.named_children if child.type not in COMMENTS] if node is not None else []
+
+    def registry_name(node):
+        return text(node, source) if node is not None and node.type in ('identifier', 'property_identifier') else ''
+
+    def registry_parameters(node):
+        arguments = field(node, 'parameters')
+        patterns = [field(arg, 'pattern') or arg for arg in registry_children(arguments)] if arguments else [field(node, 'parameter')]
+        return [registry_name(pattern) for pattern in patterns]
+
+    def registry_optional(node):
+        return any(child.type in ('optional_chain', '?.') for child in node.children)
+
+    def registry_call(node, method):
+        """The receiver and arguments of a direct dotted call. Optional dispatch is outside this proof."""
+        if node is None or node.type != 'call_expression':
+            return None, []
+        callee = field(node, 'function')
+        if callee is None or callee.type != 'member_expression' or registry_name(field(callee, 'property')) != method:
+            return None, []
+        if registry_optional(node) or registry_optional(callee):
+            return None, []
+        return field(callee, 'object'), registry_children(field(node, 'arguments'))
+
+    def registry_fields(node):
+        fields = {}
+        if node is not None and node.type == 'object':
+            for entry in registry_children(node):
+                key = registry_name(field(entry, 'key'))
+                if entry.type != 'pair' or not key or key in fields or key == '__proto__':
+                    return {}
+                fields[key] = field(entry, 'value')
+        return fields
+
+    def registry_filter_arg(args):
+        fields = registry_fields(args[0]) if len(args) == 1 else {}
+        return fields.get('where') if set(fields) == {'where'} else None
+
+    def registry_site(node):
+        spot = position(node, source)
+        return [spot['line'], spot['column']]
+
+    def transaction_guard(node):
+        """An awaited helper on the callback's transaction and ID, then a delete on the same pair."""
+        if registry_optional(node):
+            return None
+        ancestors = [node.parent]
+        for kind in ('await_expression', 'expression_statement', 'statement_block', 'arrow_function', 'arguments'):
+            parent = ancestors[-1]
+            if parent is None or parent.type != kind:
+                return None
+            ancestors.append(parent.parent)
+        _, statement, block, callback, _, transaction = ancestors
+        receiver, args = registry_call(transaction, '$transaction')
+        params = registry_parameters(callback)
+        if not registry_name(receiver) or args != [callback] or len(params) != 1 or not params[0]:
+            return None
+        guard_args = registry_children(field(node, 'arguments'))
+        if len(guard_args) != 2 or registry_name(guard_args[0]) != params[0] or guard_args[1].type != 'array':
+            return None
+        ids = registry_children(guard_args[1])
+        statements = registry_children(block)
+        if len(ids) != 1 or not (id_name := registry_name(ids[0])) or len(statements) != 2 or statements[0] != statement \
+                or [child.type for child in guard_args[1].children if child.type not in COMMENTS] not in (
+                    ['[', 'identifier', ']'], ['[', 'identifier', ',', ']']):
+            return None
+        delete = value_of(statements[1]) if statements[1].type == 'return_statement' else None
+        accessor, args = registry_call(delete, 'delete')
+        if accessor is None or accessor.type != 'member_expression' or registry_name(field(accessor, 'object')) != params[0] \
+                or registry_optional(accessor):
+            return None
+        selector = registry_fields(registry_filter_arg(args))
+        if len(selector) == 1:
+            key, value = next(iter(selector.items()))
+            if registry_name(value) == id_name:
+                return dict(guard=registry_site(node), delete=registry_site(delete), key=key)
+        return None
+
+    def registry_count_sites(node):
+        """Count candidates in the particular literal registry feeding one awaited Promise.all dispatch."""
+        await_node = node.parent
+        if await_node is None or await_node.type != 'await_expression':
+            return None
+        holder = await_node.parent
+        if holder is None or holder.type != 'variable_declarator' or field(holder, 'value') != await_node:
+            return None
+        declaration = holder.parent
+        body = declaration.parent
+        function = body.parent
+        if declaration.type != 'lexical_declaration' or body.type != 'statement_block' or function.type != 'function_declaration':
+            return None
+        params = registry_parameters(function)
+        statements = registry_children(body)
+        if len(params) != 2 or not all(params) or len(statements) < 2 or statements[1] != declaration:
+            return None
+        promise, calls = registry_call(node, 'all')
+        if registry_name(promise) != 'Promise' or len(calls) != 1:
+            return None
+        filtered, maps = registry_call(calls[0], 'map')
+        if not registry_name(filtered) or len(maps) != 1 or maps[0].type != 'arrow_function':
+            return None
+        mapper = maps[0]
+        dispatch = field(mapper, 'body')
+        entry, args = registry_call(dispatch, 'count')
+        if not registry_name(entry) or registry_parameters(mapper) != [registry_name(entry)] or list(map(registry_name, args)) != params:
+            return None
+        selector, updates, _ = local_value(filtered, const_only=True)
+        if selector is None or updates or selector.parent.parent != statements[0]:
+            return None
+        table, filters = registry_call(selector, 'filter')
+        if not registry_name(table) or len(filters) != 1 or filters[0].type != 'arrow_function':
+            return None
+        predicate = field(filters[0], 'body')
+        if predicate is None or predicate.type != 'binary_expression' or operator(predicate) != '===':
+            return None
+        test = field(predicate, 'left')
+        if test is None or test.type != 'member_expression' or registry_optional(test):
+            return None
+        filter_member = registry_name(field(test, 'object'))
+        filter_key = registry_name(field(test, 'property'))
+        filter_value = string(field(predicate, 'right'))
+        if not filter_member or not filter_key or filter_key == 'count' or filter_value is None or registry_parameters(filters[0]) != [filter_member]:
+            return None
+        array, updates, _ = local_value(table, const_only=True)
+        if array is None or updates or array.type != 'array' or array.parent.type != 'as_expression' \
+                or not any(child.type == 'const' for child in array.parent.children) or array.start_byte >= function.start_byte:
+            return None
+        counts = []
+        for item in registry_children(array):
+            properties = registry_fields(item)
+            if filter_key not in properties or 'count' not in properties or string(properties[filter_key]) is None:
+                return None
+            if string(properties[filter_key]) != filter_value:
+                continue
+            counter = properties['count']
+            if counter.type != 'arrow_function' or len(names := registry_parameters(counter)) != 2 or not all(names):
+                continue
+            call = field(counter, 'body')
+            accessor, args = registry_call(call, 'count')
+            if accessor is None or accessor.type != 'member_expression' or registry_name(field(accessor, 'object')) != names[0] \
+                    or registry_optional(accessor):
+                continue
+            keys = registry_fields(registry_filter_arg(args))
+            membership = registry_fields(next(iter(keys.values()))) if len(keys) == 1 else {}
+            if set(membership) == {'in'} and registry_name(membership['in']) == names[1]:
+                counts.append(registry_site(call))
+        return dict(dispatch=registry_site(dispatch), counts=counts) if counts else None
+
     def add_write(rows, base, path, leaf, at, reason='', written=None):
         rows.append(dict(base, path=path, leaf=leaf, reason=reason, **(written or {}), **position(at, source)))
 
@@ -1925,6 +2074,13 @@ def extract(root, rel, data, module, is_test):
                                             function=named_scope(scope), **declared, **position(node, source)))
         if node.type == 'call_expression':
             prisma_call(node, owner, scope)
+            if node.parent.type == 'await_expression' and not out.get('parse_error'):
+                callee = field(node, 'function')
+                if text(callee, source) == 'Promise.all' and 'Promise' not in shadows and 'Promise' not in local_shadows:
+                    if dispatch := registry_count_sites(node):
+                        out.setdefault('prisma_delete_dispatches', []).append(dict(dispatch, node=owner))
+                elif callee is not None and callee.type == 'identifier' and (guard := transaction_guard(node)):
+                    out.setdefault('prisma_delete_guards', []).append(guard)
         if node.type in ('call_expression', 'new_expression'):
             callee = field(node, 'function') or field(node, 'constructor')
             spelling = text(callee, source)
@@ -2017,6 +2173,9 @@ def extract(root, rel, data, module, is_test):
     names, mutations = scoped_names(tree.root_node)
     visit(tree.root_node, shadows=frozenset(names | mutations))
     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']
+    if 'prisma_delete_dispatches' in out and ('Promise' in local_functions(tree.root_node) or
+            any(row['alias'] == 'Promise' for row in out['bindings'])):
+        del out['prisma_delete_dispatches']
     if class_fields:
         out['collection_fields'] = class_fields
     if b'flowguard:' in data:
