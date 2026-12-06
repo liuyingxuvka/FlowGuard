@@ -23,6 +23,10 @@ and setup, show `git status --short` and `git diff`, and name any new files or i
 - The baseline report during the first `init`, `ledger init`, `new-task` and enabled pytest can write
   `.flowguard/cache/.gitignore`, `map.sqlite` and `task.sqlite` as needed. `new-task` records the baseline
   and can compact the map. During pytest, FlowGuard saves its checks and observations in its cache.
+  Its project import loader can write checked-hash Python bytecode and removes existing pytest
+  assertion-rewrite bytecode before loading a test file. These use the interpreter's cache location,
+  including an explicit `PYTHONPYCACHEPREFIX` outside the project. The removal also happens with
+  bytecode writes disabled.
   SQLite can create temporary files and journals. Python, pytest, plugins and application tests can
   have their own writes, including `__pycache__`, `.pytest_cache` and files in the system temp directory.
 
