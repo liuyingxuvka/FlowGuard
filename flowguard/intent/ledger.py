@@ -19,7 +19,7 @@ exception is the place the owner allowed by his pick of an offered option (`OWNE
 pytest session finish, whose `except Exception` reports FlowGuard's internal error after pytest's summary. Its entry
 is listed only while its rule quotes that choice's offered options (`.flowguard/requests/offers/R106.md`) with words of
 the option he picked, as `R106 picked "words"` holds (`sources.catalog_authority`).
-`ledger init` records the existing handlers as legacy (`rule = "旧账"`), which also covers those forms; a
+`ledger init` records the existing handlers as legacy (`rule = "legacy"`), which also covers those forms; a
 legacy entry can only shrink, never grow, compared with the ledger at the task's baseline commit and with
 the record `ledger init` kept. Deleting a ledger that the baseline commit still has is red as well. A legacy entry
 whose handler was reviewed may say so with `reviewed = "why it may stay"` (at least eight words) beside its count
@@ -52,7 +52,8 @@ from flowguard.structure.readers.registry import ECMA, language_for
 
 LEDGER = '.flowguard/ledger.toml'
 INIT_RECORD = 'ledger-init.json'
-LEGACY_RULE = '旧账'
+LEGACY_RULE = 'legacy'
+_LEGACY_RULE_MARKERS = (LEGACY_RULE, '旧账')  # the previous standalone marker remains valid in saved ledgers
 LEGACY_REASON = 'Legacy, unreviewed: this fallback existed when ledger init recorded it; when editing it, explain what it does, why it may remain, and the written rule it serves'
 PLACEHOLDER_REASON = 'Replace with the real reason: what this handler does and why it may remain (at least 8 words)'
 PLACEHOLDER_RULE = dict(file='file containing the written rule', text='an exact sentence that must occur in that file')
@@ -467,12 +468,12 @@ class Entry:
     key: str
     count: int
     reason: str
-    rule: object        # LEGACY_RULE or (file, text)
+    rule: object        # a legacy marker as stored, or (file, text)
     reviewed: str = ''  # a legacy entry's review: why it may stay (REVIEWED); '' when it was not reviewed
 
     @property
     def legacy(self):
-        return self.rule == LEGACY_RULE
+        return self.rule in _LEGACY_RULE_MARKERS
 
 
 def parse(text):
@@ -494,6 +495,7 @@ def parse(text):
         problems = [f"""unknown field {name}""" for name in sorted(set(value) - FIELDS - {REVIEWED})]
         problems += [f"""missing {name}""" for name in sorted(FIELDS - set(value))]
         count, reason, rule = value.get('count'), value.get('reason'), value.get('rule')
+        legacy = rule in _LEGACY_RULE_MARKERS
         if 'count' in value and (type(count) is not int or count < 1):
             problems.append('count must be a positive integer')
         if 'reason' in value:
@@ -503,17 +505,15 @@ def parse(text):
                 problems.append('reason is still a placeholder: explain what this handler does and why it may remain')
             elif words(reason) < MIN_WORDS:
                 problems.append(f"""reason has {words(reason)} words; at least {MIN_WORDS} are required: explain what this handler does and why it may remain""")
-        if 'rule' in value:
-            if rule == LEGACY_RULE:
-                pass
-            elif (not isinstance(rule, dict) or set(rule) != {'file', 'text'}
-                  or not all(isinstance(rule[name], str) and rule[name].strip() for name in ('file', 'text'))):
+        if 'rule' in value and not legacy:
+            if (not isinstance(rule, dict) or set(rule) != {'file', 'text'}
+                    or not all(isinstance(rule[name], str) and rule[name].strip() for name in ('file', 'text'))):
                 problems.append('rule must be { file = "file", text = "an exact sentence that must occur in that file" }')
             else:
                 rule = (rule['file'], rule['text'])
         reviewed = value.get(REVIEWED, '')
         if REVIEWED in value:
-            if rule != LEGACY_RULE:
+            if not legacy:
                 problems.append(f'{REVIEWED} belongs to a legacy entry (rule = "{LEGACY_RULE}"); the reason and rule of a listed entry are its review')
             elif not isinstance(reviewed, str):
                 problems.append(f'{REVIEWED} must be a string')
@@ -568,6 +568,8 @@ def _owner_allowed(cfg, entry):
 
 def _entry_lines(key, count, reason=PLACEHOLDER_REASON, rule=None):
     rule = PLACEHOLDER_RULE if rule is None else rule
+    if rule in _LEGACY_RULE_MARKERS:
+        rule = LEGACY_RULE
     shown = _quote(rule) if isinstance(rule, str) else '{ file = ' + _quote(rule['file']) + ', text = ' + _quote(rule['text']) + ' }'
     return ['[' + _quote(key) + ']', f'count = {count}', 'reason = ' + _quote(reason), 'rule = ' + shown]
 

@@ -46,17 +46,26 @@ def test_preview_names_changed_rule_and_keeps_every_file_byte(tmp_path):
     assert _flowguard(tmp_path, 'init')[0] == 0
     path = tmp_path / 'AGENTS.md'
     original = path.read_text(encoding='utf-8')
-    path.write_text(original.replace('7. Store', '7. Archive'), encoding='utf-8')
+    current_rule = next(line for line in original.splitlines() if line.startswith('7. '))
+    previous_rule = ("7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text; "
+                     "when he picks one of options you offered, store his reply with them (`--offer FILE --picked TEXT`), "
+                     "the options as your words and the pick as his. Keep `.flowguard/rules.toml` current, "
+                     "each rule's source quoting those words.")
+    path.write_text(original.replace(current_rule, previous_rule), encoding='utf-8')
     _, brief = _flowguard(tmp_path)
     assert 'rule 7 differs' in brief
 
     before = _snapshot(tmp_path)
     status, view = _flowguard(tmp_path, 'show', 'AGENTS.md')
     assert status == 0
-    assert '7. Archive' in view and '7. Store' in view
+    assert f'  current: {previous_rule}' in view and f'  init: {current_rule}' in view, view
     assert 'pyproject.toml' in view and 'tests/test_flowguard_intent.py' in view and '.flowguard/ci.yml' in view
     assert f'v{__version__}' in view and f'flowguard-skill-{__version__}.zip' in view
     assert _snapshot(tmp_path) == before
+
+    status, output = _flowguard(tmp_path, 'init')
+    assert status == 0 and 'AGENTS.md contains seven instructions for the coding AI.' in output, output
+    assert _snapshot(tmp_path) == before | {'AGENTS.md': sha256(original.encode()).hexdigest()}
 
 
 def test_init_refresh_respects_a_manually_wired_ci(tmp_path):
@@ -188,7 +197,8 @@ def test_init_preserves_the_existing_ci_command_and_previews_runner_changes(tmp_
     status, output = _flowguard(tmp_path, 'init')
     assert status == 0 and path.read_bytes() == scoped, output
     assert 'Kept existing .flowguard/ci.yml.' in output.splitlines(), output
-    assert 'Initialized intent sentinel, pytest plugin and seven project rules.' in output.splitlines(), output
+    assert ('Initialized intent sentinel, pytest plugin. AGENTS.md contains seven instructions for the coding AI.'
+            in output.splitlines()), output
     proposal = 'the full pytest suite with deep checks' if auxiliary_python else \
         'a static check against the default branch merge base'
     assert f'A fresh CI fragment would run {proposal}.' in output, output

@@ -15,7 +15,7 @@ EXCEPTIONS = {
     ('intent/cli.py', '﻿'): 'the byte-order mark a project file may start with, read and written back as it is',
     ('intent/engine.py', '⁣flowguard'): "an invisible separator that makes a probe string apart from the project's own "
                                              'values, never a message',
-    ('intent/ledger.py', '旧账'): 'the legacy rule marker `rule = "旧账"` of the fallback ledger, a saved value ledgers carry',
+    ('intent/ledger.py', '旧账'): 'the old fallback ledger marker read from existing files and Git history',
     ('intent/ledger.py', '换成真实的理由：这处做了什么、为什么可以留（不少于 8 个词）'):
         'the placeholder reason an earlier ledger init wrote, read so an unedited old entry stays refused',
     ('intent/ledger.py', '成文规矩所在的文件'): 'the placeholder rule file an earlier ledger init wrote, read so it stays refused',

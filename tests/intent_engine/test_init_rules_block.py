@@ -104,10 +104,10 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
     assert 'Treat `ran in project tests` as background' in rules[4]
     assert not any(word in rule for rule in rules for word in ('ask owner', 'Tell the owner', 'tell the owner', 'Never ')), rules
     # R105: the owner's pick among options the agent offered is stored too, the options as the agent's words.
-    assert rules[6] == ("7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own "
-                        "text; when he picks one of options you offered, store his reply with them (`--offer FILE --picked "
-                        "TEXT`), the options as your words and the pick as his. Keep `.flowguard/rules.toml` current, each "
-                        "rule's source quoting those words."), rules[6]
+    assert rules[6] == ("7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. "
+                        "When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), "
+                        "the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, "
+                        "each rule's source quoting those words."), rules[6]
 
 
 def test_other_level_one_headings_are_not_touched(tmp_path, capsys):
@@ -163,7 +163,8 @@ def test_the_flowguard_0_70_workflow_gives_way_to_the_rules_and_the_project_rule
         f'flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v{cli.__version__}')
     assert result == engine + cli.PROJECT_RULES + '\n' + LIMITS, result       # in the workflow's place
     assert 'flowguard read' not in result and 'current-map' not in result and 'map check' not in result
-    assert out.splitlines()[0] == 'Initialized intent sentinel, pytest plugin, CI fragment and seven project rules.'
+    assert out.splitlines()[0] == ('Initialized intent sentinel, pytest plugin, CI fragment. '
+                                   'AGENTS.md contains seven instructions for the coding AI.')
     assert 'AGENTS.md: the FlowGuard 0.70 section "Six-step workflow" is replaced by the project rules block' in out, out
     assert 'AGENTS.md: the FlowGuard 0.70 section "Owner-authorized current-map exception (2026-10-29)" is replaced' in out, out
     assert f'AGENTS.md: the FlowGuard version and install line now name {cli.__version__}' in out, out

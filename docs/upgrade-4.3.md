@@ -1,6 +1,7 @@
 # Moving from FlowGuard 4.2 to 4.3
 
-4.3 is a feature release. Source comments, intent rules, literal rows, sources, flows, ledger entries, owner-word records and `[structure]` decisions keep their meaning and bytes; nothing needs rewriting. The comments gain shorter spellings, two optional files hold the owner's current rules and the open questions, and every run ends with one English block whose first line counts what it found. FlowGuard no longer runs a function, or a test, a second time inside the test session: it records the real calls and compares them after the tests in a closed environment. This page lists what you will notice and what to do.
+4.3 is a feature release. Source comments, intent rules, literal rows, sources, flows, ledger entries, owner-word records and `[structure]` decisions keep their meaning and bytes; nothing needs rewriting. The comments gain shorter spellings, two optional files hold the owner's current rules and the open questions, and every run ends with one English block whose first line counts what it found.
+FlowGuard no longer runs a function, or a test, a second time inside the test session: it records the real calls and compares them after the tests in a closed environment. This page lists what you will notice and what to do.
 
 ## Upgrade steps
 
@@ -24,19 +25,40 @@ The block `init` writes:
 
 ## What changes in a run
 
-| 4.2 | 4.3 |
-| --- | --- |
-| The closing block was titled `FlowGuard（相对任务开始 8d062cc）` and listed `红`, `变`, `线索` and `未验证` lines in Chinese. A run without a source change printed nothing. | Every run ends with one block after the runner's summary. Its first line counts each kind and FlowGuard's own seconds, `FlowGuard 4.3 (since 8d062cc): 1 red; 0.1 s`, also when there is nothing to say (`0 red`), when vitest observed nothing, and outside Git (`no baseline: nothing compared`). When a JSON, junit or TAP reporter writes to stdout, the block goes to stderr. Each further line starts with one of the nine kinds below. `python -m flowguard show --last` prints every line of the last run with its details. |
-| A pair red ended with how to silence it: `…有意只写一边，把函数加进 owner 行的 alone=函数名(理由)`. | `red: together Booking.employee_id: booking.py:transfer writes Booking.employee_id without Booking.unit_id -> also write Booking.unit_id in transfer`. A red line never names `except=`; an `except=` this change adds is a `loosened` line. |
-| Before/after comparison replayed each real call's function at representative values (its constants, their neighbours, a grid of classes) inside the test, under an audit hook, sqlite savepoints and deep copies of the arguments. `calibrated_by=` ran the named test again, up to a dozen times in one run; an event anchor ran its test again with the old code. | During the tests FlowGuard only records the JSON arguments and result of real calls: of each function marked `same` and each function this change edited, the first 20 distinct calls per process. After the tests it runs the function's old and new source in a closed environment (below) on those inputs: `changed: label (fees.py:15): (days=3) was 'on time', now 'late'; 1/2 inputs differ -> if you meant it, say so`. Nothing runs twice inside a test, so the tests' results, test doubles and coverage are what they are without FlowGuard. `calibrated_by=` reads the call the named test made in its ordinary run. Event anchors still record the real path. |
-| Same-name copies were imported and run inside the test, so a frontend test could load the backend's modules. | The copies run in the closed environment, never imported, on the recorded inputs, the numbers the copies use and the ±1 neighbours of both (at most 64 inputs per name). Their versions at the task start run on the same inputs: copies that agreed on an input and differ now are `red` on that input; copies that already differed are `before`, or `known` when a `known.toml` entry names them. |
-| A new agreement registered over code that already broke it was red. | The current registration is also applied to the task-start code: an old violation is `before`; only what this change broke is `red`. |
-| A new automatic structure problem (a delete that leaves restricting children, a missing column, onDelete rules that differ, label tables, never-filled tables, look-alike copies, declarations that differ) was red. | Automatic structure checks are never red: a new problem is `impact`, an old one this change touches is `before`, and `check --all` lists them all. |
-| A changed function whose new code could no longer be replayed (a new write, a result that is not simple data, a generator) was a lost observation and failed the run. | It is `not compared` with its reason and fails nothing. |
-| Old-value, label-spelling and similar-implementation leads and copy discovery were `线索` lines. | They are deprecated and print neither a line nor a notice; `show --last` lists them under `deprecated leads (5.0)`. |
-| The brief fitted ten lines. | The `new-task` brief has at most eight: the baseline, the first rules of `rules.toml`, the open `known.toml` entries (questions not yet asked first) and what the last task left, such as `1 red from the previous task are now before`. |
-| vitest's failed case "FlowGuard execution side" carried the findings in its message. | It fails with one line, `FlowGuard: 1 red, see the FlowGuard block at the end`; vitest's JSON `failureMessages` hold just that line, and the block follows vitest's summary. |
-| `status` and `where`, commands of FlowGuard 0.7x, were a usage error. | They print one line: `this is a FlowGuard 0.7x command; here run python -m flowguard new-task`. |
+- **4.2.** The closing block was titled `FlowGuard（相对任务开始 8d062cc）` and listed `红`, `变`, `线索` and `未验证` lines in Chinese. A run without a source change printed nothing.
+  - **4.3.** Every run ends with one block after the runner's summary. Its first line counts each kind and FlowGuard's own seconds, `FlowGuard 4.3 (since 8d062cc): 1 red; 0.1 s`, also when there is nothing to say (`0 red`), when vitest observed nothing, and outside Git (`no baseline: nothing compared`). When a JSON, junit or TAP reporter writes to stdout, the block goes to stderr. Each further line starts with one of the nine kinds below.
+    `python -m flowguard show --last` prints every line of the last run with its details.
+
+- **4.2.** A pair red ended with how to silence it: `…有意只写一边，把函数加进 owner 行的 alone=函数名(理由)`.
+  - **4.3.** `red: together Booking.employee_id: booking.py:transfer writes Booking.employee_id without Booking.unit_id -> also write Booking.unit_id in transfer`. A red line never names `except=`; an `except=` this change adds is a `loosened` line.
+
+- **4.2.** Before/after comparison replayed each real call's function at representative values (its constants, their neighbours, a grid of classes) inside the test, under an audit hook, sqlite savepoints and deep copies of the arguments. `calibrated_by=` ran the named test again, up to a dozen times in one run; an event anchor ran its test again with the old code.
+  - **4.3.** During the tests FlowGuard only records the JSON arguments and result of real calls: of each function marked `same` and each function this change edited, the first 20 distinct calls per process. After the tests it runs the function's old and new source in a closed environment (below) on those inputs: `changed: label (fees.py:15): (days=3) was 'on time', now 'late'; 1/2 inputs differ -> if you meant it, say so`.
+    Nothing runs twice inside a test, so the tests' results, test doubles and coverage are what they are without FlowGuard. `calibrated_by=` reads the call the named test made in its ordinary run. Event anchors still record the real path.
+
+- **4.2.** Same-name copies were imported and run inside the test, so a frontend test could load the backend's modules.
+  - **4.3.** The copies run in the closed environment, never imported, on the recorded inputs, the numbers the copies use and the ±1 neighbours of both (at most 64 inputs per name). Their versions at the task start run on the same inputs: copies that agreed on an input and differ now are `red` on that input; copies that already differed are `before`, or `known` when a `known.toml` entry names them.
+
+- **4.2.** A new agreement registered over code that already broke it was red.
+  - **4.3.** The current registration is also applied to the task-start code: an old violation is `before`; only what this change broke is `red`.
+
+- **4.2.** A new automatic structure problem (a delete that leaves restricting children, a missing column, onDelete rules that differ, label tables, never-filled tables, look-alike copies, declarations that differ) was red.
+  - **4.3.** Automatic structure checks are never red: a new problem is `impact`, an old one this change touches is `before`, and `check --all` lists them all.
+
+- **4.2.** A changed function whose new code could no longer be replayed (a new write, a result that is not simple data, a generator) was a lost observation and failed the run.
+  - **4.3.** It is `not compared` with its reason and fails nothing.
+
+- **4.2.** Old-value, label-spelling and similar-implementation leads and copy discovery were `线索` lines.
+  - **4.3.** They are deprecated and print neither a line nor a notice; `show --last` lists them under `deprecated leads (5.0)`.
+
+- **4.2.** The brief fitted ten lines.
+  - **4.3.** The `new-task` brief has at most eight: the baseline, the first rules of `rules.toml`, the open `known.toml` entries (questions not yet asked first) and what the last task left, such as `1 red from the previous task are now before`.
+
+- **4.2.** vitest's failed case "FlowGuard execution side" carried the findings in its message.
+  - **4.3.** It fails with one line, `FlowGuard: 1 red, see the FlowGuard block at the end`; vitest's JSON `failureMessages` hold just that line, and the block follows vitest's summary.
+
+- **4.2.** `status` and `where`, commands of FlowGuard 0.7x, were a usage error.
+  - **4.3.** They print one line: `this is a FlowGuard 0.7x command; here run python -m flowguard new-task`.
 
 ## The nine kinds
 
@@ -119,7 +141,8 @@ Correct the entry from the question it records; nothing else needs rebuilding.
 | `# flowguard: owner A writers=f,g` | `# flowguard: writers A f,g` |
 | one owner line with `writers=` and `with=` | a `together` line and a `writers` line |
 
-`on=update` and `on=create` keep their place after the partners. A bare writer name means a function of the comment's own file; another file's function is written `path:function`. A 4.2 writer named by its module (`writers=pkg.cache:put_meta`) is written by its file in 4.3 (`pkg/cache.py:put_meta`, or `put_meta` in that file's own comment); the module form is red at its line with that step. A 4.2 bare name in `alone=` or `writers=` meant the function of that name in any file; rewritten as one of them (`except=path:f`, or `writers A f` in f's own file), the comment allows less, so the rewrite is not `loosened`.
+`on=update` and `on=create` keep their place after the partners. A bare writer name means a function of the comment's own file; another file's function is written `path:function`. A 4.2 writer named by its module (`writers=pkg.cache:put_meta`) is written by its file in 4.3 (`pkg/cache.py:put_meta`, or `put_meta` in that file's own comment); the module form is red at its line with that step.
+A 4.2 bare name in `alone=` or `writers=` meant the function of that name in any file; rewritten as one of them (`except=path:f`, or `writers A f` in f's own file), the comment allows less, so the rewrite is not `loosened`.
 
 The 4.2 spellings are read with their old meaning. This 4.2 comment still gives the same red for a function that writes the field alone:
 
@@ -150,7 +173,9 @@ A project that uses one of these gets one `deprecated` line per feature on stder
 
 ## The closed environment and what it does not compare
 
-A Python function is compiled from its source, with the same-file functions it calls, into globals that hold only `abs`, `all`, `any`, `bool`, `dict`, `divmod`, `enumerate`, `filter`, `float`, `frozenset`, `int`, `isinstance`, `len`, `list`, `map`, `max`, `min`, `range`, `repr`, `reversed`, `round`, `set`, `sorted`, `str`, `sum`, `tuple`, `zip`, the built-in exceptions, `math`, `decimal.Decimal` and `datetime`'s `date`, `datetime` and `timedelta` (whose `now`, `today` and `utcnow` refuse). Module-level literal constants are read from the source, also arithmetic on them (`10 ** DECIMALS`) and a literal constant imported from another module of the project; nothing of the project is imported or executed. A TS/JS function, its types removed, runs in a fresh `vm` context that keeps only JavaScript's own built-ins (no `console`, `process`, `require`, `fetch` or timers); `Date` without arguments, `Date.now()` and `Math.random()` refuse, and only `null`, booleans, strings and finite numbers are compared as results.
+A Python function is compiled from its source, with the same-file functions it calls, into globals that hold only `abs`, `all`, `any`, `bool`, `dict`, `divmod`, `enumerate`, `filter`, `float`, `frozenset`, `int`, `isinstance`, `len`, `list`, `map`, `max`, `min`, `range`, `repr`, `reversed`, `round`, `set`, `sorted`, `str`, `sum`, `tuple`, `zip`, the built-in exceptions, `math`, `decimal.Decimal` and `datetime`'s `date`, `datetime` and `timedelta` (whose `now`, `today` and `utcnow` refuse).
+Module-level literal constants are read from the source, also arithmetic on them (`10 ** DECIMALS`) and a literal constant imported from another module of the project; nothing of the project is imported or executed.
+A TS/JS function, its types removed, runs in a fresh `vm` context that keeps only JavaScript's own built-ins (no `console`, `process`, `require`, `fetch` or timers); `Date` without arguments, `Date.now()` and `Math.random()` refuse, and only `null`, booleans, strings and finite numbers are compared as results.
 
 Whatever cannot run there is `not compared` with its reason, for example:
 
@@ -158,11 +183,14 @@ Whatever cannot run there is `not compared` with its reason, for example:
 not compared: 2 items: price (prices.py:6) and fetch_price (uses unavailable binding RATE, or is async) -> not a failure
 ```
 
-Not compared, in Python: decorated, async and generator functions, methods, defaults that are not literals, a name the environment lacks (a configuration read, a database client), arguments or results that are not JSON (`no comparable JSON result`); in TS/JS: enums, namespaces, decorators, JSX and parameter properties. A comparison is due only for a function this change edited (its body, a constant it reads or a same-file function it calls), a function in another file that imports a constant this change altered, and names with two or more copies, so a lone unchanged `same` function is never listed. Inputs come only from what the tests called: to have an input compared, let a test call the function with it. Plain `check` runs the affected intent rules but not the project's ordinary tests, so it records no calls and prints no `changed` line; `check --all` runs the ordinary tests too. A project in a subfolder of its Git repository is compared like one at the top.
+Not compared, in Python: decorated, async and generator functions, methods, defaults that are not literals, a name the environment lacks (a configuration read, a database client), arguments or results that are not JSON (`no comparable JSON result`); in TS/JS: enums, namespaces, decorators, JSX and parameter properties.
+A comparison is due only for a function this change edited (its body, a constant it reads or a same-file function it calls), a function in another file that imports a constant this change altered, and names with two or more copies, so a lone unchanged `same` function is never listed. Inputs come only from what the tests called: to have an input compared, let a test call the function with it.
+Plain `check` runs the affected intent rules but not the project's ordinary tests, so it records no calls and prints no `changed` line; `check --all` runs the ordinary tests too. A project in a subfolder of its Git repository is compared like one at the top.
 
 ## Builds and the dev server
 
-4.2's vitest plugin also applied in `vite build`, `vite` and `vite preview`, which read the same config: the bundle and the served code could carry FlowGuard's recording calls, and a build on a machine without FlowGuard failed. In 4.3 only a vitest run loads FlowGuard. The plugin applies only when vitest has set `VITEST`, and the `flowguard.vitest.mjs` that `init` writes returns no plugin outside vitest and starts no Python. With FlowGuard 4.3 installed an older `flowguard.vitest.mjs` builds cleanly too, but it still starts Python for its preparation, and on a machine without FlowGuard it stops `vite build` with `no Python that can import flowguard was found`; run `init` again to rewrite it.
+4.2's vitest plugin also applied in `vite build`, `vite` and `vite preview`, which read the same config: the bundle and the served code could carry FlowGuard's recording calls, and a build on a machine without FlowGuard failed. In 4.3 only a vitest run loads FlowGuard. The plugin applies only when vitest has set `VITEST`, and the `flowguard.vitest.mjs` that `init` writes returns no plugin outside vitest and starts no Python.
+With FlowGuard 4.3 installed an older `flowguard.vitest.mjs` builds cleanly too, but it still starts Python for its preparation, and on a machine without FlowGuard it stops `vite build` with `no Python that can import flowguard was found`; run `init` again to rewrite it.
 
 ## Known limits
 

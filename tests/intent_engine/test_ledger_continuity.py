@@ -463,11 +463,73 @@ def test_shallow_history_cannot_turn_boundary_keys_into_legacy(tmp_path):
                for item in result.grey)
 
 
+def test_legacy_markers_preserve_mixed_current_entries_and_original_history(tmp_path, capsys):
+    cfg = fixture(tmp_path, initialized=False)
+    path = ledger.path(cfg)
+    assert cli.main(['ledger', 'check'], cwd=tmp_path) == 0
+    assert cli.main(['check', '--static', '--all'], cwd=tmp_path) == 0
+    assert not path.exists()
+    assert cli.main(['ledger', 'init'], cwd=tmp_path) == 0
+    capsys.readouterr()
+    fresh = path.read_text(encoding='utf-8')
+    assert '# New handlers' in fresh and fresh.count('\nrule = "legacy"\n') == 3
+    assert 'rule = "旧账"' not in fresh
+
+    old_reason = 'The original importer labels this empty result as 旧账 for operators during the daily report.'
+    review = 'The reviewer checked the historical importer and confirmed that the 旧账 label remains meaningful.'
+    quoted = '旧账'
+    write(tmp_path, 'policy.md', quoted + '\n')
+    historical = fresh.replace('\nrule = "legacy"\n', '\nrule = "旧账"\n')
+    historical = historical.replace(ledger._quote(ledger.LEGACY_REASON), ledger._quote(old_reason))
+    path.write_text(historical, encoding='utf-8', newline='\n')
+    first = commit(tmp_path, 'Record the three legacy keys with the original Chinese marker')
+    assert evaluate(cfg, first).red == []
+
+    drop, choose, dispatch = 'policy.py:drop:OSError', 'policy.py:choose:(OSError, RuntimeError)', 'policy.py:dispatch:Exception'
+    named_rule = dict(file='policy.md', text=quoted)
+    current = '\n\n'.join((
+        '\n'.join(ledger._entry_lines(drop, 1, old_reason, 'legacy')),
+        '\n'.join(ledger._entry_lines(choose, 1, old_reason, named_rule)),
+        f'["{dispatch}"]\ncount = 1\nrule = "旧账"\nreason = {ledger._quote(old_reason)}\nreviewed = {ledger._quote(review)}',
+    )) + '\n'
+    path.write_text(current, encoding='utf-8', newline='\n')
+    assert git(tmp_path, 'show', f'{first}:{ledger.LEDGER}').decode() == historical
+    entries, red, _, _ = ledger.parse(current)
+    assert not red and entries[drop].legacy and entries[dispatch].legacy and not entries[choose].legacy
+    assert entries[dispatch].rule == quoted and entries[choose].rule == ('policy.md', quoted)
+    assert all(entry.reason == old_reason for entry in entries.values()) and entries[dispatch].reviewed == review
+    assert ledger._entry_lines(dispatch, 1, old_reason, quoted)[-1] == 'rule = "legacy"'
+
+    result = evaluate(cfg, first)
+    assert not result.red and not result.grey and not result.impacts and not result.before
+    assert (result.entries, result.legacy, result.reviewed, result.fallbacks) == (3, 2, 1, 3)
+    assert result.production_legacy['total'] == 1
+    assert cli.main(['ledger', 'check'], cwd=tmp_path) == 0
+    assert '3 entries (2 legacy, 1 of them reviewed), 3 code handlers; 0 red, 0 unverified' in capsys.readouterr().out
+    assert path.read_bytes() == current.encode('utf-8')
+
+    write(tmp_path, 'policy.md', 'legacy\n')
+    changed = evaluate(cfg, first)
+    assert len(changed.red) == 1 and 'rule sentence "旧账" is missing from policy.md' in changed.red[0].text
+    write(tmp_path, 'policy.md', quoted + '\n')
+    write(tmp_path, 'policy.py', ORIGINAL + ORIGINAL[ORIGINAL.index('def dispatch('):].replace('dispatch(', 'new_dispatch('))
+    extra = '\n'.join(ledger._entry_lines('policy.py:new_dispatch:Exception', 1, old_reason, 'legacy'))
+    path.write_text(current + '\n' + extra + '\n', encoding='utf-8')
+    expanded = evaluate(cfg, first)
+    assert len(expanded.red) == 1 and expanded.red[0].text.startswith('Only ledger init may record legacy entries:')
+    assert f'the first commit of {ledger.LEDGER} ({first[:12]}) records 0' in expanded.red[0].text
+
+
 def test_separate_first_additions_vouch_for_the_larger_count(tmp_path):
     cfg = fixture(tmp_path, initialized=False)
     initial = git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+    original = 'def notify(work):\n    try: work()\n    except OSError: pass\n'
+    write(tmp_path, 'original.py', original)
     with closing(build(tmp_path, workers=1)) as graph:
         ledger.init(cfg, graph)
+    path = ledger.path(cfg)
+    old = path.read_text(encoding='utf-8').replace('\nrule = "legacy"\n', '\nrule = "旧账"\n')
+    path.write_text(old, encoding='utf-8', newline='\n')
     left = commit(tmp_path, 'initialize on main')
     git(tmp_path, 'switch', '-qc', 'second', initial)
     write(tmp_path, 'extra.py', 'def notify(work):\n    try: work()\n    except OSError: pass\n')
@@ -475,6 +537,10 @@ def test_separate_first_additions_vouch_for_the_larger_count(tmp_path):
         ledger.init(cfg, graph)
     right = commit(tmp_path, 'initialize independently')
     git(tmp_path, 'merge', '-q', '--no-ff', '-s', 'ours', 'main', '-m', 'combine independent histories')
+    write(tmp_path, 'original.py', original)
+    current = path.read_text(encoding='utf-8')
+    restored = '\n'.join(ledger._entry_lines('original.py:notify:OSError', 1, ledger.LEGACY_REASON, 'legacy'))
+    path.write_text(current + '\n' + restored + '\n', encoding='utf-8', newline='\n')
     result = evaluate(cfg)
     assert not result.red and not result.grey
     note, = result.notes

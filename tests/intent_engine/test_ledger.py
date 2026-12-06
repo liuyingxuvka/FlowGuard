@@ -102,7 +102,7 @@ def head(root):
 def test_ledger_init_records_existing_handlers_as_legacy_and_they_are_not_reported(shop):
     data = tomllib.loads((shop / ledger.LEDGER).read_text(encoding='utf-8'))
     assert data == {'src/shop/stock.py:old_reader:Exception': dict(count=1, reason=ledger.LEGACY_REASON, rule=ledger.LEGACY_RULE)}
-    assert ledger.LEGACY_RULE == '旧账'
+    assert ledger.LEGACY_RULE == 'legacy'
     assert ledger.words(ledger.LEGACY_REASON) >= ledger.MIN_WORDS
     result = evaluate(shop, head(shop))
     assert result.present and result.red == [] and result.grey == []
@@ -1147,7 +1147,7 @@ def test_check_all_lists_unreviewed_legacy_fallbacks_of_production_code_by_how_t
     assert legacy in text
     path.write_text(text.replace(legacy, entry('src/shop/stock.py:quiet:ValueError').strip()), encoding='utf-8')
     expected = [
-        '6 legacy production handlers do not propagate errors (.flowguard/ledger.toml, rule = "旧账", unreviewed; grouped by handler body):',
+        '6 legacy production handlers do not propagate errors (.flowguard/ledger.toml, rule = "legacy", unreviewed; grouped by handler body):',
         '   returns or substitutes another value: 3 handlers: src/shop/stock.py:4 old_reader, web/roles.ts:2 allowedRoles, web/roles.ts:17 scopes',
         '   only logs: 1 handler: web/roles.ts:8 notify',
         '   empty body: 2 handlers: src/shop/stock.py:18 nothing, web/roles.ts:5 syncAll',
@@ -1412,12 +1412,12 @@ def test_a_reviewed_legacy_entry_of_a_qt_slot_is_counted_as_reviewed_and_its_for
         f'Form cannot be registered: src/pemel/window.py:14 except Exception ({SLOT}): catching Exception hides unrelated '
         'programming errors together; a ledger entry cannot clear this failure']
     assert found[0].fix == ('catch specific error types, or re-raise on every path; then remove this ledger entry',
-                            'or, since ledger init recorded it, keep rule = "旧账" and state the review in reviewed = "why it may stay"')
+                            'or, since ledger init recorded it, keep rule = "legacy" and state the review in reviewed = "why it may stay"')
     # reviewed belongs to a legacy entry only, and says why in at least eight words.
     path.write_text(text.replace(slot, entry(SLOT, reason=REVIEW, rule=dict(file='POLICY.md', text=POLICY)).strip()
                                  + '\nreviewed = ' + ledger._quote(REVIEW)), encoding='utf-8')
     assert texts(evaluate(pemel, head(pemel))) == [
-        f'Fallback ledger entry "{SLOT}": reviewed belongs to a legacy entry (rule = "旧账"); the reason and rule of a listed entry are its review']
+        f'Fallback ledger entry "{SLOT}": reviewed belongs to a legacy entry (rule = "legacy"); the reason and rule of a listed entry are its review']
     for review, problem in (('kept on purpose', 'reviewed has 3 words; at least 8 are required: state why this handler may stay'),
                             (ledger.LEGACY_REASON, 'reviewed repeats a text FlowGuard wrote: state why this handler may stay')):
         path.write_text(text.replace(slot, slot.replace(ledger._quote(REVIEW), ledger._quote(review))), encoding='utf-8')
