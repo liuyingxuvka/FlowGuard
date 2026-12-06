@@ -124,11 +124,11 @@ python examples/fee-drift-demo/run_demo.py
 <details>
 <summary>安装、接入检查和读懂结果</summary>
 
-在开发或测试环境里使用 Python 3.11+ 和 Git。从本仓库安装已发布的 `v6.2.0`。PyPI 上的同名项目与 FlowGuard 无关。项目包含 TS/JS 时，用第二条替代第一条。Prisma 和 SQL 的读取器已包含在基础安装中。
+在开发或测试环境里使用 Python 3.11+ 和 Git。从本仓库安装 `v6.3.0`。PyPI 上的同名项目与 FlowGuard 无关。项目包含 TS/JS 时，用第二条替代第一条。Prisma 和 SQL 的读取器已包含在基础安装中。
 
 ```bash
-python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
-python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
+python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.3.0"
+python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.3.0"
 ```
 
 想固定到某个源码提交，请查看[发布说明](https://github.com/liuyingxuvka/FlowGuard/releases/latest)。
@@ -227,10 +227,11 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 FlowGuard 6.3 (since 99f025e): 0 red; 0.2 s
 ```
 
-**已发布版和当前源码。** 上面的安装命令使用 `v6.2.0`。用该发行版接入的项目如果没有安装 FlowGuard，pytest 可能在运行普通测试前就停下来。
-用 `python -m pytest -p no:flowguard.intent.plugin` 禁用插件时，如果收集到该版的专用接入测试，该测试会失败。普通测试仍可能通过。
-6.3 开发源码提供可选的 pytest 接入。先使用含有这个改动的新代码，再运行 `python -m flowguard init` 更新项目现有的 FlowGuard 接入。
-可选接入下，缺少 FlowGuard 或显式禁用时，普通测试照常报告自己的结果，同时提示 FlowGuard 守卫没有运行。
+**更新 pytest 接入。** 安装 `v6.3.0` 后，重新运行 `python -m flowguard init`，更新项目现有的 FlowGuard 接入。
+更新后，缺少 FlowGuard 或显式禁用时，普通测试仍会运行并照常报告结果。pytest 也会提示 FlowGuard 守卫没有运行。
+
+如果项目仍使用 `v6.2.0` 生成的接入配置，缺少 FlowGuard 可能导致 pytest 在收集测试前就停下来。
+在这套旧配置里运行 `python -m pytest -p no:flowguard.intent.plugin`，如果收集到该版的专用接入测试，该测试会失败。项目的普通测试仍可能通过。
 
 要退出接入，请先让 AI 撤回接入改动。如果环境里的 FlowGuard 专为该项目安装，再卸载它。
 

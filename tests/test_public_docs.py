@@ -185,7 +185,7 @@ def test_both_readmes_show_the_same_install_commands_as_the_skill():
     documents = [path.read_text(encoding='utf-8') for path in paths]
     installs = [re.findall(r'^ *python -m pip install "(flowguard(?:\[languages\])? @ git\+[^"]+)"$',
                            document, re.M) for document in documents]
-    source = 'git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0'
+    source = 'git+https://github.com/liuyingxuvka/FlowGuard.git@v6.3.0'
     assert installs[0] == [f'flowguard @ {source}', f'flowguard[languages] @ {source}']
     assert installs[0] == installs[1] == installs[2]
     for document in documents:

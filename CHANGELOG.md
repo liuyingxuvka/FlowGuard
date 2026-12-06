@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## v6.3.0 - 2026-12-06 - Keep project tests runnable and scope checks to changes
 
-**Next minor release (v6.3.0).** Existing check families, command entry points and saved project records remain supported.
+**Minor release.** Existing check families, command entry points and saved project records remain supported.
 
 - Rerun `python -m flowguard init` to migrate an older pytest setup.
   Ordinary tests keep their results when FlowGuard is unavailable or explicitly disabled, and pytest reports that its checks did not run.
