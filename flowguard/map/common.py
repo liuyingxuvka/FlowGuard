@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import tokenize
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache, wraps
@@ -99,14 +99,411 @@ class MapError(Exception):
     """The map file is missing or invalid; the message says what to fix."""
 
 
+class GitBatchUnavailable(MapError):
+    """Git lacks the NUL-delimited object protocol; use the ordinary Git reads."""
+
+
+@dataclass(frozen=True)
+class GitObject:
+    oid: str
+    kind: str
+    size: int
+    data: bytes | None
+
+
+_OBJECT_HEADER = re.compile(rb'([0-9a-f]{40}|[0-9a-f]{64}) (blob|tree|commit|tag) (0|[1-9][0-9]*)')
+
+
+class GitObjects:
+    """Read objects on demand from one Git process scoped to one working directory.
+
+    Git's `missing` frame can also mean it could not read the indicated object.
+    The caller must distinguish it from a path absent from a verified tree or index.
+    """
+
+    def __init__(self, root):
+        self.root = root
+        self._resources = ExitStack()
+        self._process = None
+        self._failure = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, traceback):
+        status, diagnostic, extra = self._finish(abort=kind is not None)
+        if kind is None and (status or extra):
+            message = 'unexpected output after the last object' if extra else f'exit status {status}'
+            raise self._error(status, diagnostic, message)
+
+    def _start(self):
+        # A temporary stderr file lets Git report errors without waiting for a
+        # second pipe reader. Unbuffered input makes disposal safe after EPIPE.
+        self._stderr = self._resources.enter_context(tempfile.TemporaryFile())
+        command = ['git', '-C', str(self.root), 'cat-file', '--batch-command', '--buffer', '-Z']
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=self._stderr, bufsize=0, env={**os.environ, 'LC_ALL': 'C'})
+        except FileNotFoundError as error:
+            raise MapError('git executable not found: FlowGuard reads the project\'s Git state with it; '
+                           'install Git or put it on PATH') from error
+        except OSError as error:
+            raise MapError(f'git cat-file failed in {self.root}: {error}') from error
+        self._process = self._resources.enter_context(process)
+        self._output = self._resources.enter_context(io.BufferedReader(process.stdout))
+
+    def _finish(self, *, abort=False):
+        process, self._process = self._process, None
+        if process is None:
+            self._resources.close()
+            return 0, b'', False
+        try:
+            if abort and process.poll() is None:
+                process.kill()
+            process.stdin.close()
+            extra = not abort and bool(self._output.read(1))
+            if extra and process.poll() is None:
+                process.kill()
+            status = process.wait()
+            self._stderr.seek(0)
+            return status, self._stderr.read(), extra
+        finally:
+            if process.poll() is None:
+                process.kill()
+            self._resources.close()
+
+    def _error(self, status, diagnostic, reason):
+        if status == 129 and (b"unknown switch `Z'" in diagnostic or b"unknown option `batch-command'" in diagnostic):
+            return GitBatchUnavailable('installed Git does not support NUL-delimited object commands')
+        detail = os.fsdecode(diagnostic).strip()
+        if detail:
+            reason += ': ' + detail
+        return MapError(f'git cat-file failed in {self.root}: {reason}')
+
+    def info(self, expression: str | bytes) -> GitObject | None:
+        return self._query(b'info', expression)
+
+    def read(self, expression: str | bytes) -> GitObject | None:
+        return self._query(b'contents', expression)
+
+    def _query(self, command, expression):
+        if self._failure is not None:
+            error_type, message = self._failure
+            raise error_type(message)
+        expression = os.fsencode(expression)
+        if not expression or b'\0' in expression:
+            raise ValueError('invalid Git object expression')
+        if self._process is None:
+            self._start()
+        try:
+            # Issue one request and drain its exact response before sending the
+            # next, so neither the input pipe nor Git's buffered output can fill.
+            pending = memoryview(command + b' ' + expression + b'\0flush\0')
+            while pending:
+                written = self._process.stdin.write(pending)
+                if not written:
+                    raise OSError('short Git batch request write')
+                pending = pending[written:]
+            self._process.stdin.flush()
+            return self._frame(expression, contents=command == b'contents')
+        except (EOFError, OSError, ValueError) as error:
+            # EOF and EPIPE allow Git's own exit and diagnostic to be read. An
+            # invalid frame can still leave unread data blocking the child.
+            status, diagnostic, _ = self._finish(abort=not isinstance(error, (BrokenPipeError, EOFError)))
+            failure = self._error(status, diagnostic, str(error))
+            self._failure = type(failure), str(failure)
+            raise failure from error
+
+    def _frame(self, expression, *, contents):
+        header = bytearray()
+        for _ in range(max(256, len(expression) + 32)):
+            byte = self._output.read(1)
+            if byte == b'\0':
+                break
+            if not byte:
+                raise EOFError('unexpected end of Git object header')
+            header.extend(byte)
+        else:
+            raise ValueError('overlong Git object header')
+        if header == expression + b' missing':
+            return None
+        match = _OBJECT_HEADER.fullmatch(header)
+        if match is None:
+            raise ValueError('invalid Git object header')
+        oid, kind, raw_size = match.groups()
+        size = int(raw_size)
+        if size > sys.maxsize:
+            raise ValueError('Git object size exceeds the platform limit')
+        data = None
+        if contents:
+            data = self._output.read(size)
+            if len(data) != size:
+                raise EOFError(f'incomplete Git object ({len(data)} of {size} bytes)')
+            terminator = self._output.read(1)
+            if not terminator:
+                raise EOFError('missing Git object terminator')
+            if terminator != b'\0':
+                raise ValueError('invalid Git object terminator')
+        return GitObject(oid.decode('ascii'), kind.decode('ascii'), size, data)
+
+
+_GIT_READS = ContextVar('flowguard_git_reads', default=None)
+_GIT_REF = re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})\Z')
+_GIT_LOCATION_OVERRIDES = ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
+                           'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES')
+
+
+@dataclass(frozen=True)
+class _GitLocation:
+    common: Path
+    index: Path
+    top: Path
+    prefix: str
+    head: str
+    shallow: bytes
+
+
+@dataclass(frozen=True)
+class _GitInventory:
+    cached: tuple[bytes, ...]
+    others: tuple[bytes, ...]
+    stage: dict[str, str]
+
+
+def _nul_list(names):
+    return b''.join(name + b'\0' for name in names)
+
+
+def _plain_git_name(name):
+    return all(32 <= byte < 127 and byte not in b'"\\' for byte in name)
+
+
+def _literal_git_file(relative):
+    return (relative not in ('', '.') and not relative.startswith((':', '/'))
+            and '..' not in relative.split('/') and not Path(relative).drive)
+
+
+class _GitReads:
+    """Related Git inputs acquired together by a single source-only command."""
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.location = self._location()
+        self._inventory = None
+        self._index_stat = None
+        self._results = {}
+        self._commit_kinds = {}
+        self._objects = None
+        self._objects_unavailable = False
+        self._stack = ExitStack()
+
+    def _location(self):
+        result = _run_git(self.root, ('rev-parse', '--path-format=absolute', '--is-inside-work-tree',
+                          '--is-inside-git-dir', '--git-common-dir', '--is-shallow-repository',
+                          '--git-path', 'index', '--show-toplevel', '--show-prefix', 'HEAD', 'HEAD^{commit}'),
+                          allowed=(0, 1, 128, 129))
+        rows = result.stdout.splitlines()
+        if result.returncode or len(rows) != 9 or rows[:2] != [b'true', b'false'] or rows[-1] != rows[-2]:
+            return None
+        common, shallow, index, top, prefix, head = map(os.fsdecode, rows[2:-1])
+        if not _GIT_REF.fullmatch(head) or shallow not in ('true', 'false'):
+            return None
+        return _GitLocation(Path(common).resolve(), Path(index), Path(top).resolve(), prefix, head, rows[3])
+
+    def matches(self, root):
+        return self.location is not None and Path(root).resolve() in (self.root, self.location.top)
+
+    def _listing(self):
+        result = _run_git(self.root, ('ls-files', '-t', '--stage', '-z', '--cached', '--others',
+                          '--exclude-standard'), allowed=(0, 1, 128, 129))
+        if result.returncode:
+            return None
+        cached, others, stage = [], [], {}
+        for line in result.stdout.split(b'\0'):
+            if not line:
+                continue
+            if line.startswith(b'? '):
+                others.append(line[2:])
+                continue
+            metadata, tab, name = line.partition(b'\t')
+            fields = metadata.split()
+            if not tab or len(fields) != 4:
+                return None
+            _, mode, oid, status = fields
+            cached.append(name)
+            if status == b'0' and mode != b'160000':
+                stage[os.fsdecode(name)] = oid.decode('ascii')
+        return _GitInventory(tuple(cached), tuple(others), stage)
+
+    def inventory(self):
+        try:
+            stat = self.location.index.stat()
+        except OSError:
+            return None                 # Let the original Git query diagnose the actual index.
+        identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        if self._inventory is None or self._index_stat != identity:
+            if self._index_stat is not None and self._index_stat != identity:
+                self._results.clear()
+            self._inventory = self._listing()
+            self._index_stat = identity
+        return self._inventory
+
+    def _listed(self, arguments):
+        requests = {
+            ('ls-files', '-z', '-co', '--exclude-standard'): 'all',
+            ('ls-files', '-z'): 'cached',
+            ('ls-files', '--others', '--exclude-standard', '-z'): 'untracked',
+            ('ls-files', '--others', '--exclude-standard'): 'untracked_text',
+        }
+        kind = requests.get(arguments)
+        prefix = arguments[3] if len(arguments) == 4 and arguments[:3] == ('ls-files', '-z', '--') else None
+        if kind is None and (prefix is None or prefix != '.flowguard/requests'):
+            return None
+        files = self.inventory()
+        if files is None:
+            return None
+        if prefix:
+            path = os.fsencode(prefix)
+            return _nul_list(name for name in files.cached if name == path or name.startswith(path + b'/'))
+        if kind == 'cached':
+            return _nul_list(files.cached)
+        if kind == 'all':
+            return _nul_list((*files.others, *files.cached))
+        if kind == 'untracked':
+            return _nul_list(files.others)
+        if all(map(_plain_git_name, files.others)):
+            return b''.join(name + b'\n' for name in files.others)
+        return None
+
+    def _changed(self, revision):
+        if self.inventory() is None:
+            return None
+        key = 'changes', revision
+        if key in self._results:
+            return self._results[key]
+        result = _run_git(self.root, ('diff', '--name-status', '-z', '--relative', revision, '--'),
+                          allowed=(0, 1, 128, 129))
+        fields = result.stdout.split(b'\0')
+        statuses, names = fields[:-1:2], fields[1:-1:2]
+        # A forced rename scan can differ from the default scan. Keep the original calls whenever additions
+        # and deletions can pair, a rename/copy was found, or Git used a shape we cannot project unambiguously.
+        safe = (not result.returncode and fields[-1] == b'' and len(statuses) == len(names)
+                and all(status in (b'A', b'D', b'M', b'T', b'U', b'X', b'B') for status in statuses)
+                and not (b'A' in statuses and b'D' in statuses))
+        self._results[key] = tuple(names) if safe else None
+        return self._results[key]
+
+    def _difference(self, arguments):
+        if len(arguments) < 3 or arguments[-1] != '--' or not _GIT_REF.fullmatch(arguments[-2]):
+            return None
+        options = arguments[1:-2]
+        if options not in (('--name-only', '--relative'),
+                           ('--name-only', '-z', '--relative', '--no-renames'),
+                           ('-M', '--name-status', '-z', '--relative', '--diff-filter=R')):
+            return None
+        names = self._changed(arguments[-2])
+        if names is None:
+            return None
+        if options[0] == '-M':
+            return b''
+        if '-z' in options:
+            return _nul_list(names)
+        if all(map(_plain_git_name, names)):
+            return b''.join(name + b'\n' for name in names)
+        return None
+
+    def _ordered(self, root, arguments):
+        key = root, arguments
+        if key not in self._results:
+            result = _run_git(root, arguments, allowed=(0, 1, 128, 129))
+            self._results[key] = result.stdout if not result.returncode else None
+        return self._results[key]
+
+    def object(self, expression, *, contents=False):
+        if self._objects_unavailable:
+            return None
+        if self._objects is None:
+            self._objects = self._stack.enter_context(GitObjects(self.root))
+        try:
+            return self._objects.read(expression) if contents else self._objects.info(expression)
+        except GitBatchUnavailable:
+            self._objects_unavailable = True
+            return None                 # Older Git still answers the same ordinary object commands.
+
+    def commit(self, revision):
+        if not _GIT_REF.fullmatch(revision):
+            return False
+        if revision == self.location.head:
+            return True
+        if revision not in self._commit_kinds:
+            item = self.object(revision)
+            self._commit_kinds[revision] = item is not None and item.kind == 'commit'
+        return self._commit_kinds[revision]
+
+    def tree_object(self, root, revision, relative):
+        if not _literal_git_file(relative) or not self.commit(revision):
+            return None
+        prefix = self.location.prefix if Path(root).resolve() == self.root else ''
+        return self.object(revision + ':' + prefix + relative)
+
+    def stdout(self, root, arguments):
+        if arguments == ('rev-parse', '--is-shallow-repository'):
+            return self.location.shallow + b'\n'
+        if arguments == ('rev-parse', '--show-toplevel'):
+            return os.fsencode(self.location.top) + b'\n'
+        if arguments in (('rev-parse', '-q', '--verify', self.location.head + '^{commit}'),
+                         ('rev-parse', '--verify', self.location.head + '^{commit}')):
+            return self.location.head.encode('ascii') + b'\n'
+        if (arguments[:-1] in (('rev-parse', '-q', '--verify'), ('rev-parse', '--verify'))
+                and arguments[-1].endswith('^{commit}') and self.commit(revision := arguments[-1][:-9])):
+            return revision.encode('ascii') + b'\n'
+        if arguments == ('rev-list', '--left-right', '--count', f'{self.location.head}...HEAD'):
+            return b'0\t0\n'
+        if arguments[0] == 'ls-files' and root == self.root:
+            return self._listed(arguments)
+        if arguments[0] == 'diff' and root == self.root:
+            return self._difference(arguments)
+        if (arguments[0] == 'ls-tree' and arguments[1:3] == ('-r', '-z') and len(arguments) == 4
+                and _GIT_REF.fullmatch(arguments[3])):
+            return self._ordered(root, arguments)
+        if (arguments[:3] == ('rev-list', '--left-right', '--count') and len(arguments) == 4
+                and arguments[3].endswith('...HEAD') and _GIT_REF.fullmatch(arguments[3][:-7])):
+            return self._ordered(root, arguments)
+        if arguments[:2] == ('cat-file', 'blob') and len(arguments) == 3 and _GIT_REF.fullmatch(arguments[2]):
+            item = self.object(arguments[2], contents=True)
+            return item.data if item is not None and item.kind == 'blob' else None
+        return None
+
+
+@contextmanager
+def git_read_scope(root):
+    """Share fresh, read-only Git inputs within static checking and task preview."""
+    place = Path(root).resolve()
+    if (_GIT_READS.get() is not None or any(name in os.environ for name in _GIT_LOCATION_OVERRIDES)
+            or not any((parent / '.git').exists() for parent in (place, *place.parents))):
+        yield
+        return
+    view = _GitReads(place)
+    token = _GIT_READS.set(view)
+    try:
+        with view._stack:
+            yield
+    finally:
+        _GIT_READS.reset(token)
+
+
+def _git_reads(root):
+    view = _GIT_READS.get()
+    return view if view is not None and view.matches(root) else None
+
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
 
-def git_run(root, *arguments: str, allowed=(0,), input: bytes | None = None, env=None) -> subprocess.CompletedProcess:
-    """Run git; a missing executable or an exit outside `allowed` is an error that carries Git's own message."""
+def _run_git(root, arguments, *, allowed=(0,), input=None, env=None):
     try:
         result = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, input=input, env=env)
     except FileNotFoundError as error:
@@ -118,6 +515,15 @@ def git_run(root, *arguments: str, allowed=(0,), input: bytes | None = None, env
     return result
 
 
+def git_run(root, *arguments: str, allowed=(0,), input: bytes | None = None, env=None) -> subprocess.CompletedProcess:
+    """Run Git with its own errors. A read scope can share known source-only calls."""
+    if arguments and 0 in allowed and input is None and env is None and (view := _git_reads(root)) is not None:
+        data = view.stdout(Path(root).resolve(), arguments)
+        if data is not None:
+            return subprocess.CompletedProcess(['git', '-C', str(root), *arguments], 0, data, b'')
+    return _run_git(root, arguments, allowed=allowed, input=input, env=env)
+
+
 
 def git_common_directory(root) -> Path | None:
     """Decide the Git mode once: the repository's shared Git directory, or None when root is in no Git repository.
@@ -127,6 +533,8 @@ def git_common_directory(root) -> Path | None:
     folder in no repository needs no Git executable. A folder inside the Git directory itself (a cache under
     .git/) has no work tree, so Git says it is not inside one and it is read as a folder without Git. Any other
     folder outside a work tree (a checkout whose repository says core.bare=true) raises with Git's refusal."""
+    if (view := _git_reads(root)) is not None:
+        return view.location.common
     place = Path(root).resolve()
     repository = "GIT_DIR" in os.environ or any((folder / ".git").exists() for folder in (place, *place.parents))
     if not repository and shutil.which("git") is None:
@@ -154,6 +562,8 @@ def git_head(root) -> str | None:
 
     A HEAD that names neither a commit nor a branch still to be born (a broken branch ref, a damaged detached
     HEAD) raises with Git's own diagnosis."""
+    if (view := _git_reads(root)) is not None:
+        return view.location.head
     found = git_run(root, "rev-parse", "-q", "--verify", "HEAD", allowed=(0, 1))
     if not found.returncode:
         return os.fsdecode(found.stdout).strip()
@@ -172,10 +582,16 @@ def git_path_object(root, revision: str, relative: str) -> str | None:
     ls-tree and ls-files, which exit 0 with no entry for an absent path and fail with Git's message for a tree or
     index it cannot read; rev-parse --verify exits 1 for both, so it never answers this question."""
     relative = Path(relative).as_posix()  # Git lists names with "/", relative to root
+    view = _git_reads(root)
     if revision == ":":
+        if (view is not None and Path(root).resolve() == view.root and _literal_git_file(relative)
+                and (files := view.inventory()) is not None):
+            return files.stage.get(relative)
         literal = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}  # the name is one file, never a glob pattern
         listing, field = git_run(root, "ls-files", "--stage", "-z", "--", relative, env=literal).stdout, 1
     else:
+        if view is not None and (item := view.tree_object(root, revision, relative)) is not None:
+            return item.oid if item.kind == 'blob' else None
         listing, field = git_run(root, "ls-tree", "-z", revision, "--", relative).stdout, 2
     for row in listing.split(b"\0"):
         description, _, name = row.partition(b"\t")
@@ -218,6 +634,10 @@ def _git_listed_blobs(root, revision, relatives, verify_allowed):
     names = list(dict.fromkeys(wanted.values()))
     folders = {name[:index] for name in names for index, char in enumerate(name) if char == "/"}
     listed = [name for name in names if name not in folders and not name.startswith((":", "/")) and ".." not in name.split("/")]
+    if (view := _git_reads(root)) is not None and len(listed) == len(names):
+        entries = {name: view.tree_object(root, revision, name) for name in listed}
+        if all(item is not None and item.kind == 'blob' for item in entries.values()):
+            return {relative: entries[name].oid for relative, name in wanted.items()}
     objects, batch, length = {}, [], 0
     for index, name in enumerate(listed):
         batch.append(name)
@@ -247,7 +667,15 @@ def git_blob_batches(root, requests, *, verify_allowed=(0, 1, 128)):
               for revision, paths in requests.items()}
     unique = dict.fromkeys(found for objects in listed.values() for found in objects.values() if found is not None)
     blobs = {}
-    if unique:
+    view = _git_reads(root) if unique else None
+    if view is not None:
+        for found in unique:
+            item = view.object(found, contents=True)
+            if item is not None and item.kind == 'blob':
+                blobs[found] = item.data
+    pending = unique.keys() - blobs.keys()
+    if pending:
+        unique = [found for found in unique if found in pending]
         output = git_run(root, "cat-file", "--batch", input=("\n".join(unique) + "\n").encode(), allowed=(0, 1, 128))
         if output.returncode:
             return {}

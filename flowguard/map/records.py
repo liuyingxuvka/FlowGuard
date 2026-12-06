@@ -151,13 +151,52 @@ def _stored_digest(root, path, relative, common):
     raise Unverifiable(relative)
 
 
-def _attribute_problem(root: Path, relative: str, common):
+_ATTRIBUTE_NAMES = ("text", "eol", "filter", "ident", "working-tree-encoding")
+_ARCHIVE_ATTRIBUTES = ContextVar('archive_attributes', default=None)
+
+
+@contextmanager
+def archive_attribute_scope(root, paths):
+    """Share effective Git attributes in one archive read, loaded on its first actual file check."""
+    token = _ARCHIVE_ATTRIBUTES.set((root, paths, {}))
+    try:
+        yield
+    finally:
+        _ARCHIVE_ATTRIBUTES.reset(token)
+
+
+def _batch_attributes(root, relatives):
+    paths = {os.fsencode(relative): relative for relative in relatives}
+    raw = git_run(root, "check-attr", "-z", "--stdin", *_ATTRIBUTE_NAMES,
+                  input=b"\0".join((*paths, b""))).stdout
+    fields = raw.split(b"\0")
+    rows = list(zip(fields[0:-1:3], fields[1::3], fields[2::3]))
+    expected = [(path, name.encode("ascii")) for path in paths for name in _ATTRIBUTE_NAMES]
+    if fields[-1] or len(fields) != 3 * len(expected) + 1 or [(path, name) for path, name, _ in rows] != expected:
+        raise MapError(f"git check-attr returned malformed attribute data in {root}")
+    attributes = {relative: {} for relative in paths.values()}
+    for path, name, value in rows:
+        attributes[paths[path]][os.fsdecode(name)] = os.fsdecode(value)
+    return attributes
+
+
+def _effective_attributes(root, relative, *, scoped):
+    scope = _ARCHIVE_ATTRIBUTES.get() if scoped else None
+    if scope is not None and scope[0] == root:
+        _, candidates, attributes = scope
+        if not attributes:
+            attributes.update(_batch_attributes(root, dict.fromkeys((relative, *candidates))))
+        if relative in attributes:
+            return attributes[relative]
+    fields = git_run(root, "check-attr", "-z", *_ATTRIBUTE_NAMES, "--", relative).stdout.split(b"\0")
+    return {os.fsdecode(fields[index + 1]): os.fsdecode(fields[index + 2])
+            for index in range(0, len(fields) - 1, 3)}
+
+
+def _attribute_problem(root: Path, relative: str, common, *, scoped=False):
     if common is None:
         return None
-    names = ("text", "eol", "filter", "ident", "working-tree-encoding")
-    fields = git_run(root, "check-attr", "-z", *names, "--", relative).stdout.split(b"\0")
-    attributes = {os.fsdecode(fields[index + 1]): os.fsdecode(fields[index + 2])
-                  for index in range(0, len(fields) - 1, 3)}
+    attributes = _effective_attributes(root, relative, scoped=scoped)
     conflicts = {name: value for name, value in attributes.items()
                  if (name == "text" and value != "unset")
                  or (name not in {"text", "eol"} and value not in {"unset", "unspecified"})}
@@ -336,7 +375,7 @@ def inspect_integrity(root, relative_path):
     if not path.is_file():
         return f"immutable file is missing: {relative}", '', ''
     common = _common_directory(root)
-    problem = _attribute_problem(root, relative, common)
+    problem = _attribute_problem(root, relative, common, scoped=True)
     if problem:
         return problem, '', ''
     expected, source = _stored_digest(root, path, relative, common)

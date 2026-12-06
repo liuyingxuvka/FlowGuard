@@ -26,7 +26,7 @@ SEALED_COPIES = 'sealed_copy_results'
 SEALED_COPY_LIMIT = 256 * 1024
 # Persisted records are owned by one cache. The format marker and meta container belong to each file's schema.
 CACHE_LAYOUT = {
-    'map.sqlite': dict(keys={'brief_counts', 'build', 'built_at', 'reader_digest', 'static_map_findings',
+    'map.sqlite': dict(keys={'brief_counts', 'task_backlog_preview', 'build', 'built_at', 'reader_digest', 'static_map_findings',
                             'ledger_handler_facts', 'ledger_evaluation', 'label_groups', 'copy_groups', 'writer_groups'},
                         prefixes=('baseline_facts:',),
                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part'}),
@@ -691,6 +691,71 @@ def save_structure(con, summary):
     """The open structure problems' count and heaviest names, the count of generated regions out of date and how many
     of them cannot be written (`health.summary`), for the session brief."""
     put_meta(con, STRUCTURE, json.dumps(summary, ensure_ascii=False))
+
+
+def save_task_preview(con, summary, evidence):
+    """The last certified new-task preview, independent of the last pytest or map check's brief counts."""
+    payload = json.dumps([evidence, summary], ensure_ascii=False)
+    if len(payload.encode('utf-8')) <= 256 * 1024:
+        _write_transaction(con)
+        if con.execute("SELECT v FROM meta WHERE k='build'").fetchone() == (summary['backlog_context'][3],):
+            put_meta(con, 'task_backlog_preview', payload)
+
+
+def _read_task_preview(raw):
+    """Decode optional reuse data, leaving the ordinary preview available after a bad record."""
+    try:
+        evidence, summary = json.loads(raw)
+        if not isinstance(evidence, str) or not isinstance(summary, dict):
+            raise ValueError('expected a preview identity and summary')
+        context, inventory = summary.get('backlog_context'), summary.get('backlog')
+        if not isinstance(context, list) or len(context) < 4 or not isinstance(context[3], str):
+            raise ValueError('missing or invalid preview context')
+        if not isinstance(inventory, list) or any(
+                not isinstance(item, list) or len(item) != 2 or not all(isinstance(part, str) for part in item)
+                for item in inventory):
+            raise ValueError('missing or invalid preview inventory')
+        if (any(type(summary.get(key)) is not int for key in ('count', 'writers', 'regions', 'unwritable'))
+                or any(not isinstance(summary.get(key), list) or not all(isinstance(item, str) for item in summary[key])
+                       for key in ('top', 'writer_fields'))):
+            raise ValueError('missing or invalid brief counts')
+        return evidence, summary
+    except (ValueError, TypeError) as error:
+        print(f'FlowGuard cannot read task_backlog_preview map reuse data: {error}', file=sys.stderr)
+        return None
+
+
+def reuse_task_preview(cfg, baseline, prove):
+    """Return a preview proved against this map, retagging its brief context for a new commit of the same tree."""
+    from ..structure import store
+    path = cfg.cache / 'map.sqlite'
+    if not path.is_file():
+        return None
+    with _read_only(path) as con, con:
+        con.execute('BEGIN')
+        if not store._ready(con):
+            return None
+        rows = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
+        if 'task_backlog_preview' not in rows:
+            return None
+        record = _read_task_preview(rows['task_backlog_preview'])
+        if record is None:
+            return None
+        evidence, summary = record
+        context = summary['backlog_context']
+        if rows.get('build') != context[3] or prove(con) != evidence:
+            return None
+        latest = json.loads(rows[STRUCTURE]) if STRUCTURE in rows else {}
+    context[2] = baseline
+    if latest.get('backlog_context') != context:
+        with closing(store.connect(path)) as con, con:
+            begin_write(con)
+            current = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
+            if current != rows:
+                return None
+            save_structure(con, summary)
+            save_task_preview(con, summary, evidence)
+    return summary
 
 
 def map_generation(graph):

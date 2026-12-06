@@ -134,6 +134,63 @@ def test_a_point_read_does_not_read_an_unrelated_sidecar_twice(tmp_path, monkeyp
     assert (tmp_path / requests.REQUEST_DIR / 'Rtarget.md').read_bytes() == target
 
 
+def test_archive_reads_batch_effective_attributes_and_recheck_them_on_the_next_read(tmp_path, monkeypatch):
+    from flowguard.map import records, requests
+
+    root = tmp_path / 'request archive'
+    root.mkdir()
+    requests.store_request(root, b'previous decision\r\n', identifier='Rbase')
+    requests.store_request(root, b'next decision\n', identifier='Rnext', supersedes=['Rbase'])
+    requests.store_request(root, b'previously misattributed\n', identifier='Rold')
+    requests.retire_request(root, 'Rold', note='The draft was forwarded')
+    requests.store_choice(root, b'the first option\n', b'first option\nsecond option\n', ['first option'],
+                          identifier='Rchoice')
+    git(root, 'init', '-q')
+    git(root, 'add', '.')
+    git(root, 'commit', '-qm', 'Archive fixtures')
+
+    calls = []
+    git_run = records.git_run
+
+    def observe(root, *args, **kwargs):
+        if args[0] == 'check-attr':
+            calls.append((args, kwargs.get('input')))
+        return git_run(root, *args, **kwargs)
+
+    monkeypatch.setattr(records, 'git_run', observe)
+    identifiers = ['Rbase', 'Rchoice', 'Rold']
+    rows = requests.request_states(root, identifiers)
+    assert rows['Rbase']['superseded_by'] == ['Rnext']
+    assert rows['Rchoice']['kind'] == 'choice' and rows['Rchoice']['edited'] is None
+    assert rows['Rold']['retired'] and not rows['Rold']['retire_note']
+    [batch] = calls
+    assert batch[0][:3] == ('check-attr', '-z', '--stdin')
+    planned = {f'.flowguard/requests/{prefix}{identifier}.{suffix}'.encode()
+               for identifier in ('Rbase', 'Rnext', 'Rchoice', 'Rold')
+               for prefix, suffix in (('', 'md'), ('', 'json'), ('offers/', 'md'), ('retired/', 'json'))}
+    assert set(batch[1].split(b'\0')) == {*planned, b''}
+
+    (root / '.git/info/attributes').write_text(
+        '.flowguard/requests/Rnext.json text filter=changed ident\n'
+        '.flowguard/requests/offers/Rchoice.md text\n'
+        '.flowguard/requests/retired/Rold.json filter=changed\n', encoding='utf-8')
+    calls.clear()
+    rows = requests.request_states(root, identifiers)
+    assert rows['Rbase']['superseded_by'] == []
+    assert rows['Rchoice']['offer_edited'] and 'offers/Rchoice.md: text=set' in rows['Rchoice']['edited']
+    assert rows['Rold']['retired'] and rows['Rold']['retire_note'] == (
+        'edited: Git attributes transform immutable bytes in .flowguard/requests/retired/Rold.json: filter=changed; '
+        'use -text and disable other transforms')
+    assert len(calls) == 1 and calls[0][0][:3] == ('check-attr', '-z', '--stdin')
+
+    calls.clear()
+    assert requests.owner_word(root, 'Rbase')['edited'] is None
+    [batch] = calls
+    assert batch[0][:3] == ('check-attr', '-z', '--stdin')
+    assert set(batch[1].split(b'\0')) == {b'', b'.flowguard/requests/Rbase.md', b'.flowguard/requests/Rbase.json',
+                                        b'.flowguard/requests/offers/Rbase.md', b'.flowguard/requests/retired/Rbase.json'}
+
+
 def test_show_without_original_fact_keeps_sidecar_comparison(tmp_path, capsys):
     from flowguard.map.requests import store_request
 

@@ -2,8 +2,11 @@
 from __future__ import annotations
 import os
 import stat
+import subprocess
+import sys
 import pytest
-from flowguard.map.common import MapError, git_blob
+from flowguard.map.common import (GitBatchUnavailable, GitObjects, MapError, git_blob, git_blobs, git_common_directory,
+                                  git_files, git_head, git_path_object, git_read_scope, git_renames, git_run)
 from test_reported_failures import _failing_git, _git
 from _pure_helpers import write
 
@@ -15,6 +18,90 @@ def _committed_shelf_project(tmp_path):
     _git(root, 'add', '-A')
     _git(root, 'commit', '-qm', 'base')
     return root
+
+def test_one_live_git_batch_reads_raw_late_paths_from_a_nested_project(tmp_path):
+    root = _committed_shelf_project(tmp_path)
+    nested = root / 'shelf'
+    raw = bytes(range(256)) * 4097
+    name = 'late\nrequest\twith space'
+    raw_file = tmp_path / 'raw'
+    raw_file.write_bytes(raw)
+    oid = _git(root, 'hash-object', '-w', str(raw_file)).decode().strip()
+    # Git itself can store these bytes in an index path even on Windows.
+    _git(root, 'config', 'core.protectNTFS', 'false')
+    _git(root, 'update-index', '--add', '--cacheinfo', '100644', oid, f'shelf/{name}')
+    write(root, 'loans.py', 'outside the nested project\n')
+    _git(root, 'add', '--', 'loans.py')
+    _git(root, 'commit', '-qm', 'binary')
+    revision = _git(root, 'rev-parse', 'HEAD').decode().strip()
+
+    with GitObjects(nested) as objects:
+        try:
+            commit = objects.info(revision + '^{commit}')
+        except GitBatchUnavailable:
+            # Validate the installed Git's fallback path rather than assuming -Z exists.
+            assert git_blob(nested, revision, name) == raw
+            with pytest.raises(GitBatchUnavailable):
+                objects.read(oid)
+            return
+        assert commit.oid == revision and commit.kind == 'commit' and commit.data is None
+        process = objects._process
+        assert objects.read(revision + ':./loans.py').data == git_blob(nested, revision, 'loans.py')
+        assert objects.read(revision + ':./absent.py') is None
+        assert objects.read(revision + ':./' + name).data == raw
+        assert objects.read(git_path_object(nested, ':', name)).oid == oid
+        assert objects._process is process and process.poll() is None
+    assert process.returncode == 0 and process.stdin.closed and process.stdout.closed
+
+
+@pytest.mark.parametrize('kind, child, expected', [
+    (GitBatchUnavailable, "sys.stderr.write(\"error: unknown switch `Z'\\n\"); sys.exit(129)",
+     'installed Git does not support NUL-delimited object commands'),
+    (MapError, "sys.stdout.buffer.write(b'0' * 40 + b' blob 8\\0short'); "
+               "sys.stderr.write('advertised blob is truncated\\n'); sys.exit(72)",
+     'incomplete Git object (5 of 8 bytes): advertised blob is truncated'),
+])
+def test_git_batch_failure_is_reaped_without_restarting_it(tmp_path, monkeypatch, kind, child, expected):
+    original = subprocess.Popen
+    started = []
+
+    def fake_git(command, **kwargs):
+        assert command[-4:] == ['cat-file', '--batch-command', '--buffer', '-Z']
+        code = "import sys\nrequest = b'contents HEAD:example\\0flush\\0'\nassert sys.stdin.buffer.read(len(request)) == request\n"
+        ran = original([sys.executable, '-c', code + child], **kwargs)
+        started.append(ran)
+        return ran
+
+    monkeypatch.setattr(subprocess, 'Popen', fake_git)
+    with GitObjects(tmp_path) as objects:
+        for _ in range(2):
+            with pytest.raises(kind) as failure:
+                objects.read('HEAD:example')
+            assert type(failure.value) is kind and expected in str(failure.value)
+    assert len(started) == 1 and started[0].returncode is not None
+    assert started[0].stdin.closed and started[0].stdout.closed
+
+
+@pytest.mark.parametrize('child_tail, expected', [
+    ("sys.stderr.write('final object store failure\\n'); sys.exit(72)", 'exit status 72: final object store failure'),
+    ("sys.stdout.buffer.write(b'unsolicited\\0'); sys.stdout.buffer.flush()", 'unexpected output after the last object'),
+])
+def test_batch_exit_checks_the_child_even_after_a_complete_frame(tmp_path, monkeypatch, child_tail, expected):
+    original = subprocess.Popen
+
+    def fake_git(command, **kwargs):
+        code = ("import sys\nrequest = b'contents HEAD:example\\0flush\\0'\n"
+                "assert sys.stdin.buffer.read(len(request)) == request\n"
+                "sys.stdout.buffer.write(b'0' * 40 + b' blob 0\\0\\0'); sys.stdout.buffer.flush()\n")
+        return original([sys.executable, '-c', code + child_tail], **kwargs)
+
+    monkeypatch.setattr(subprocess, 'Popen', fake_git)
+    with pytest.raises(MapError) as failure, GitObjects(tmp_path) as objects:
+        assert objects.read('HEAD:example').data == b''
+        process = objects._process
+    assert expected in str(failure.value)
+    assert process.returncode is not None and process.stdin.closed and process.stdout.closed
+
 
 def test_a_missing_base_tree_stops_the_origin_reader_instead_of_reading_no_file(tmp_path):
     root = _committed_shelf_project(tmp_path)
@@ -29,6 +116,44 @@ def test_a_missing_base_tree_stops_the_origin_reader_instead_of_reading_no_file(
     for read in (lambda: git_blob(root, 'HEAD', 'shelf/loans.py'), lambda: git_blob(root, 'HEAD', 'shelf/absent.py')):
         with pytest.raises(MapError, match=tree):
             read()
+
+def test_static_git_scope_matches_nested_checkout_and_refreshes_changed_index(tmp_path):
+    root = _committed_shelf_project(tmp_path)
+    nested = root / 'shelf'
+    head = git_head(nested)
+    old_bytes = git_blob(nested, ':', 'loans.py')
+    new_bytes = b'def value(): return 2\n'
+    _git(root, 'config', 'core.autocrlf', 'false')
+    (nested / 'loans.py').write_bytes(new_bytes)
+    write(root, 'shelf/intent file.txt', 'unstaged\n')
+    write(root, 'shelf/费用.txt', 'untracked\n')
+    _git(root, 'add', '-N', 'shelf/intent file.txt')
+    commands = [('ls-files', '-z', '-co', '--exclude-standard'), ('ls-files', '-z'),
+                ('ls-files', '--others', '--exclude-standard', '-z'), ('ls-files', '--others', '--exclude-standard'),
+                ('diff', '--name-only', '--relative', head, '--'),
+                ('diff', '--name-only', '-z', '--relative', '--no-renames', head, '--')]
+
+    def evidence():
+        return (git_common_directory(nested), git_head(nested), git_files(nested), git_renames(nested, head),
+                git_blob(nested, ':', 'intent file.txt'), git_blob(root, head, 'shelf/loans.py'),
+                git_blobs(nested, head, ['loans.py', 'catalog.py', 'missing.txt']),
+                tuple(git_run(nested, *command).stdout for command in commands))
+
+    before = evidence()
+    assert before[4] == b''  # the intent-to-add placeholder is the staged empty blob
+    with git_read_scope(nested):
+        assert evidence() == before
+        assert evidence() == before
+        assert git_blob(nested, ':', 'loans.py') == old_bytes
+        _git(root, 'add', 'shelf/loans.py')
+        assert git_blob(nested, ':', 'loans.py') == new_bytes
+
+    _git(root, 'mv', 'shelf/catalog.py', 'shelf/catalog moved.py')
+    moved = evidence()
+    assert moved[3] == {'catalog moved.py': 'catalog.py'}
+    with git_read_scope(nested):
+        assert evidence() == moved
+
 
 def test_a_repository_git_cannot_give_a_work_tree_is_an_error_not_a_folder_without_git(tmp_path, capsys):
     from flowguard.__main__ import main

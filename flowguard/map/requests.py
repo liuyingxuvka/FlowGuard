@@ -9,7 +9,8 @@ import re
 
 from .common import (MapError, decode_text, document_text, git_blob, git_common_directory, git_head, git_run,
                      normalize_newlines, sha256_bytes, timed_step)
-from .records import (Unverifiable, archive_write_scope, first_committed_bytes, history_scope, inspect_integrity,
+from .records import (Unverifiable, archive_attribute_scope, archive_write_scope, first_committed_bytes,
+                      history_scope, inspect_integrity,
                       integrity_problem, prepare_directory, protected_paths, read_original_bytes, receipt_digests,
                       restore_advice, validate_new_files, write_once)
 
@@ -326,6 +327,15 @@ def _identifiers(root: Path) -> list[str]:
     return _stems(root, REQUEST_DIR)
 
 
+def _attribute_paths(root, identifiers=None):
+    """Plan the roles an archive read may use, without inspecting any candidate's bytes."""
+    for directory, suffix in ((REQUEST_DIR, '.md'), (REQUEST_DIR, '.json'), (OFFER_DIR, '.md'), (RETIRED_DIR, '.json')):
+        folder = root / directory
+        paths = (folder.glob('*' + suffix) if identifiers is None else
+                 (folder / (identifier + suffix) for identifier in identifiers))
+        yield from (path.relative_to(root).as_posix() for path in paths)
+
+
 def _retire_record(root: Path, identifier: str) -> dict:
     """A retire record whose bytes are protected and whose sha names the request it retires.
 
@@ -402,7 +412,9 @@ def retired_requests(root: Path) -> dict:
     """Every retire record as written, by request ID, with its integrity problem (None when verified here).
 
     The problems remain visible independently of whether that record retires the current request."""
-    return {identifier: problem for identifier, (_, problem) in _retire_states(Path(root).resolve()).items()}
+    root = Path(root).resolve()
+    with archive_attribute_scope(root, _attribute_paths(root)):
+        return {identifier: problem for identifier, (_, problem) in _retire_states(root).items()}
 
 
 @history_scope()
@@ -589,8 +601,9 @@ def owner_word(root: Path, identifier: str) -> dict | None:
     root = Path(root).resolve()
     if not REQUEST_ID.fullmatch(identifier) or not (root / REQUEST_DIR / (identifier + '.md')).is_file():
         return None
-    retired = _retire_states(root, identifiers={identifier})
-    return _owner_row(root, identifier, retired, {}, git_common_directory(root))
+    with archive_attribute_scope(root, _attribute_paths(root, (identifier,))):
+        retired = _retire_states(root, identifiers={identifier})
+        return _owner_row(root, identifier, retired, {}, git_common_directory(root))
 
 
 def request_state(root: Path, identifier: str) -> dict | None:
@@ -612,22 +625,23 @@ def request_states(root: Path, identifiers) -> dict:
     wanted = [identifier for identifier in states if identifier in stored]
     if not wanted:
         return states
-    common = git_common_directory(root)
-    retired = _retire_states(root, identifiers=set(wanted))
-    rows = {identifier: _owner_row(root, identifier, retired, {}, common) for identifier in wanted}
-    for other in stored:
-        meta = root / REQUEST_DIR / (other + '.json')
-        raw = _readable(meta)
-        if raw is None:
-            continue        # without a readable sidecar its row is invalid and supersedes nothing
-        # Only a sidecar that spells an id (even escaped) can list it.
-        named = [identifier for identifier in wanted if identifier.encode() in raw or b'\\u' in raw]
-        if not named:
-            continue
-        supersedes = (rows[other] if other in rows else _owner_row(root, other, {}, {}, common))['supersedes']
-        for identifier in named:
-            if identifier in supersedes:
-                rows[identifier]['superseded_by'].append(other)
+    with archive_attribute_scope(root, _attribute_paths(root, stored)):
+        common = git_common_directory(root)
+        retired = _retire_states(root, identifiers=set(wanted))
+        rows = {identifier: _owner_row(root, identifier, retired, {}, common) for identifier in wanted}
+        for other in stored:
+            meta = root / REQUEST_DIR / (other + '.json')
+            raw = _readable(meta)
+            if raw is None:
+                continue        # without a readable sidecar its row is invalid and supersedes nothing
+            # Only a sidecar that spells an id (even escaped) can list it.
+            named = [identifier for identifier in wanted if identifier.encode() in raw or b'\\u' in raw]
+            if not named:
+                continue
+            supersedes = (rows[other] if other in rows else _owner_row(root, other, {}, {}, common))['supersedes']
+            for identifier in named:
+                if identifier in supersedes:
+                    rows[identifier]['superseded_by'].append(other)
     states.update(rows)
     return states
 
@@ -639,10 +653,11 @@ def owner_words(root: Path) -> dict:
 
     Each integrity problem carries its restore step, in any source project."""
     root = Path(root).resolve()
-    retired = _retire_states(root)
-    common = git_common_directory(root)
-    cited, commits_known = request_citations(root)
-    rows = [_owner_row(root, identifier, retired, cited, common) for identifier in _identifiers(root)]
+    with archive_attribute_scope(root, _attribute_paths(root)):
+        retired = _retire_states(root)
+        common = git_common_directory(root)
+        cited, commits_known = request_citations(root)
+        rows = [_owner_row(root, identifier, retired, cited, common) for identifier in _identifiers(root)]
     by_id = {row['id']: row for row in rows}
     for row in rows:
         for old in row['supersedes']:

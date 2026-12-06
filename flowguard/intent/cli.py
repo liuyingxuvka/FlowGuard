@@ -18,7 +18,7 @@ import tomllib
 import typing
 
 from flowguard import __version__
-from flowguard.map.common import ClosedOutputPipe, MapError, command_steps, document_text, git_files, timed_step
+from flowguard.map.common import ClosedOutputPipe, MapError, command_steps, document_text, git_files, git_read_scope, timed_step
 from flowguard.map.records import NO_ORIGINAL_FACT
 from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines, retire_request,
                                     store_choice, store_request)
@@ -226,18 +226,24 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
 
 
 @timed_step('baseline preview')
-def _baseline_preview(cfg, baseline):
+def _baseline_preview(cfg, baseline, *, task_summary=None):
     """Record source evidence for the brief and name a few sites without running application code."""
     from ..structure.extract import OptionalReaderUnavailable
     from . import anchors, ledger, owners
     try:
         with closing(build(cfg.root, roots=cfg.roots)) as graph:
+            evidence = _task_preview_proof(cfg, baseline, graph.con) if task_summary is not None else None
             found = owners.static_findings(cfg, graph, anchors.collect(graph), baseline)
             examples = ledger.fallback_preview(cfg, graph, limit=3, unregistered=True, include_empty=False)
             if examples:
                 found.summary['unregistered_example'] = examples[0].strip()
+            stable = evidence is not None and _task_preview_proof(cfg, baseline, graph.con) == evidence
             with graph.con:
                 cache.save_structure(graph.con, found.summary)
+                if stable and (not evidence.startswith('tree:') or found.summary['backlog_clean']):
+                    cache.save_task_preview(graph.con, found.summary, evidence)
+            if task_summary is not None:
+                task_summary.update(found.summary)
     except OptionalReaderUnavailable as error:
         return [f'Baseline preview unavailable: {error}']
     issues = {issue.name: issue for issue in found.issues}
@@ -254,19 +260,137 @@ def _baseline_preview(cfg, baseline):
                *map(_brief_line, examples)] if examples else [])]
 
 
+def _preview_revision(root, baseline, direct_inputs):
+    """Use a Git tree across commits, or bind a proved working-tree preview to this exact commit."""
+    from ..map.common import git_renames, git_run
+    overrides = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_REPLACE_REF_BASE',
+                 'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE')
+    if not baseline or any(name in os.environ for name in overrides):
+        return None
+    metadata = os.fsdecode(git_run(root, 'rev-parse', 'HEAD', '--is-shallow-repository', '--git-common-dir',
+                                   '--show-prefix').stdout)
+    if len(parts := metadata.splitlines()) != 4:
+        return None
+    head, shallow, common, prefix = parts
+    if head != baseline or shallow not in ('true', 'false') or (root / common / 'info/grafts').exists():
+        return None
+    if git_run(root, 'for-each-ref', '--format=%(refname)', 'refs/replace').stdout:
+        return None
+    status = git_run(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none',
+                     '--ignored=matching', '--no-renames').stdout
+    caches = {b'__pycache__', b'.pytest_cache', b'.mypy_cache', b'.ruff_cache', b'node_modules', b'.venv'}
+    changes, changed_paths = [], set()
+    for entry in filter(None, status.split(b'\0')):
+        kind, path = entry[:3], entry[3:]
+        if kind == b'!! ' and (path.startswith(b'.flowguard/cache/') or caches.intersection(path.split(b'/'))):
+            continue
+        # A resolver can consult an ignored file (e.g. tsconfig.json). Only accept ignored inputs read below.
+        name = os.fsdecode(path)
+        if prefix or (kind == b'!! ' and name not in direct_inputs):
+            return None
+        changes.append(entry)
+        changed_paths.add(name)
+    # Git omits assume-unchanged/sparse paths from ordinary status.
+    flags = git_run(root, 'ls-files', '-v', '-z').stdout.split(b'\0')
+    if any(entry and entry[:2] != b'H ' for entry in flags):
+        return None
+    if not changes and shallow == 'false':
+        tree = git_run(root, 'rev-parse', '--verify', baseline + '^{tree}').stdout.decode('ascii').strip()
+        return ('tree', tree), changed_paths, False
+    boundaries = b''
+    if shallow == 'true':
+        path = root / os.fsdecode(git_run(root, 'rev-parse', '--git-path', 'shallow').stdout).rstrip('\r\n')
+        if not path.is_file() or not (boundaries := path.read_bytes()):
+            return None
+    renames = sorted(git_renames(root, baseline).items()) if changes else ()
+    return ('worktree', baseline, sorted(changes), renames, boundaries), changed_paths, shallow == 'true'
+
+
+@timed_step('baseline preview proof')
+def _task_preview_proof(cfg, baseline, con):
+    """Tie the small rendered inventory to a Git tree and its live analysis inputs."""
+    try:
+        return _task_preview_inputs(cfg, baseline, con)
+    except (OSError, MapError) as error:
+        print(f'FlowGuard cannot verify saved baseline preview: {error}', file=sys.stderr)
+        return None
+
+
+def _task_preview_inputs(cfg, baseline, con):
+    from ..map.common import sha256_bytes
+    from ..structure import store
+    from . import deps, ledger, sources
+    direct_inputs = {sources.RULES, sources.KNOWN, ledger.LEDGER, 'pyproject.toml'}
+    revision = _preview_revision(cfg.root, baseline, direct_inputs)
+    if revision is None:
+        return None
+    identity, changed_paths, shallow = revision
+    disk = store._files(cfg.root)
+    inventory = {name: digest for name, digest in con.execute('SELECT path,sha FROM file')}
+    current_reader = con.execute("SELECT v FROM meta WHERE k='reader_digest'").fetchone()
+    if inventory != disk['shas'] or current_reader != (disk['tool'],):
+        return None
+    plan = store._plan(con, cfg.root, disk, cfg.roots, False, {'syspath': {}, 'installed': {}})
+    if plan['changes'] or plan['root_diagnostics']:
+        return None
+
+    # Git clean filters can hide changes to raw checkout bytes. Also read the conventional inputs
+    # used outside the file list and verify the actual authority of every live catalog citation.
+    root = cfg.root
+    files = {file for file in disk['files'] if file.endswith('.md') or Path(file).name in store.rootmod.CONFIGS}
+    files.update(direct_inputs | changed_paths)
+    inputs = []
+    for file in sorted(files):
+        path = root / file
+        value = None
+        if path.is_file():
+            if not path.resolve().is_relative_to(root):
+                return None
+            raw = disk['blobs'].get(file)
+            if raw is None:
+                # Unknown changed binaries are outside the cheap preview proof if large.
+                if file in changed_paths and path.stat().st_size > 4 * 1024 * 1024:
+                    return None
+                raw = path.read_bytes()
+            value = sha256_bytes(raw)
+        elif file in changed_paths and path.is_dir():
+            return None
+        inputs.append((file, value))
+    catalog = sources.catalog(cfg)
+    citations = [sources.parse(entry.source, strict=True) for entry in (*catalog.rules.values(), *catalog.known.values())
+                 if entry.source]
+    request_citations = [source.rids[0] for source in citations if source.kind in ('request', 'picked')]
+    if shallow and request_citations:
+        return None  # The tree alone cannot establish the archived words' first addition.
+    if citations:
+        archive = sources.shared_archive(root)
+        archive.read(request_citations)
+        if any(sources._problem(source, cfg, archive, baseline=baseline) is not None for source in citations):
+            return None
+    # This route reads source without executing it. Distinguish tool revisions and parser versions,
+    # not unrelated interpreter flags (a direct caller and python -B produce the same preview).
+    package = Path(__file__).resolve().parents[1]
+    engine = [(file.relative_to(package).as_posix(), deps.file_digest(file)) for file in sorted(package.rglob('*.py'))]
+    proof = (identity, sys.version, __version__, engine, disk['tool'], sorted(disk['shas'].items()), disk['files'],
+             inputs, plan['found_roots'], tuple(map(str, cfg.roots)))
+    return identity[0] + ':' + deps.digest(proof)
+
+
 def _task_backlog(cfg, baseline):
     from . import ledger
     from .owners import _counted
     summary = cache.structure_summary(cfg) or {}
     ledger_enabled = ledger.path(cfg).is_file()
     has_inventory = 'backlog' in summary
-    refresh = (cache.structure_baseline(summary) != baseline if has_inventory
-               else ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file())
-    if refresh:
-        preview = _baseline_preview(cfg, baseline)
-        summary = cache.structure_summary(cfg) or {}
-        if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
-            return preview
+    if has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file():
+        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con))
+        if held is None:
+            summary = {}
+            preview = _baseline_preview(cfg, baseline, task_summary=summary)
+            if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
+                return preview
+        else:
+            summary = held
     inventory = summary.get('backlog', ())
     legacy = ledger.unreviewed_production(cfg)
     parts = []
@@ -4265,7 +4389,8 @@ def main(argv=None):
             if options.command == 'check' and options.static:
                 if options.deep:
                     raise ValueError('check --static runs no tests: --deep needs the pytest check')
-                return static_check(cfg, everything=options.all, base=options.base)
+                with git_read_scope(cfg.root):
+                    return static_check(cfg, everything=options.all, base=options.base)
             if options.command == 'check':
                 return check(cfg, everything=options.all, deep=options.deep, base=options.base)
             if options.command == 'init':
@@ -4278,7 +4403,10 @@ def main(argv=None):
                 return ledger(cfg, options.operation)
             if options.command == 'req':
                 return requests(cfg, options)
-            return screen(cfg, new_task=options.command == 'new-task')
+            if options.command == 'new-task':
+                with git_read_scope(cfg.root):
+                    return screen(cfg, new_task=True)
+            return screen(cfg)
     except ClosedOutputPipe:
         raise               # The command entry exits quietly when the consumer closes stdout.
     except (ValueError, MapError, OSError) as error:

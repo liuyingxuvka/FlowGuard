@@ -64,6 +64,10 @@ Ordinary pytest tests reuse preparation for observation points within a session.
 current source and callable identities for each test. It watches imports during setup, the test and
 teardown, including code loaded through fixtures. Tests with uncertain runtime inputs keep verification.
 
+`check --static` shares Git reads within the command. Verification checks the archive's exact current
+and staged bytes, effective Git attributes, and original commits. On Git versions without NUL-delimited
+object batches, the same checks use the ordinary Git reads. Each later command checks its own inputs.
+
 `check` prepares repeated same-name inputs together. It reuses an import refusal only while its sources and import
 paths still match, and keeps calling functions that are eligible for native observation. Some completed sealed answers
 are reused when the inputs, the recorded baseline and the files reached through imports still match.

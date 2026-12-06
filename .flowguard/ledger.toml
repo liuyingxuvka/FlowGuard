@@ -625,6 +625,16 @@ count = 1
 reason = "Malformed optional reuse data is reported with the original error. The caller runs the ordinary map comparison and does not infer a verdict from the unusable cache."
 rule = { file = ".agents/skills/flowguard/reference.md", text = "Failure to read or save optional reuse data is reported separately from the verified findings." }
 
+["flowguard/intent/cache.py:_read_task_preview:(ValueError, TypeError)"]
+count = 1
+reason = "Malformed optional preview data is reported with its decoder or validation error (R85). The current new-task falls back to the ordinary map preview and does not accept a broken brief from the cache."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "Failure to read or save optional reuse data is reported separately from the verified findings." }
+
+["flowguard/intent/cli.py:_task_preview_proof:(OSError, MapError)"]
+count = 1
+reason = "A failed additional preview proof is reported with the original source or Git error (R85). The ordinary baseline preview still reads and judges its own inputs and never accepts this cached result."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "If the cache evidence cannot be established, the ordinary check reads and reports the inputs it actually needs." }
+
 ["flowguard/intent/cache.py:_save_map_memo:sqlite3.OperationalError"]
 count = 1
 reason = "An optional result cache write failure is reported with the original SQLite error; the findings computed on the active inputs and their verification disposition are unchanged."
@@ -887,6 +897,21 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "What FlowGuard refuses in its own words during a vitest run's preparation or report (the project's pyproject.toml that does not parse, a [tool.flowguard] value of another type, an unknown key) is printed as one `flowguard: ` line with that text and exit 2, as `python -m flowguard` prints it; the generated module and the adapter end the vitest run with it, so the run still fails, without a traceback."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
+["tests/test_git_failures.py:test_one_live_git_batch_reads_raw_late_paths_from_a_nested_project:GitBatchUnavailable"]
+count = 1
+reason = "The same test validates the exact nested binary Git lookup on older Git that cannot start the NUL protocol. It asserts the fallback bytes and the original capability error."
+rule = { file = "AGENTS.md", text = "Keep expectations independent of the implementation; bind actual calls and retain genuine regressions." }
+
+["flowguard/map/common.py:_GitReads.inventory:OSError"]
+count = 1
+reason = "Declines reuse when the index cannot be inspected. The original Git query still reads the requested index data and owns any diagnostic."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/map/common.py:_GitReads.object:GitBatchUnavailable"]
+count = 1
+reason = "An installed Git can lack the NUL-delimited object protocol. The same object and path checks continue through the existing Git commands."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
 ["flowguard/map/common.py:document_text:UnicodeDecodeError"]
 count = 1
