@@ -5,9 +5,9 @@
 </p>
 
 <p align="center">
-  <strong>给你的编程 AI 装一道忘不掉的护栏。</strong><br />
-  一个免费、纯本地运行的 AI 技能：普通测试全绿时，照样帮你拦住被 AI 悄悄改坏的代码。<br />
-  <sub>100% 本地运行 · MIT 开源 · 适配 Claude Code / Codex / Cursor / Antigravity · 支持 Python / TS / JS / Prisma / SQL</sub>
+  <strong>把项目体检交给你的编程 AI。</strong><br />
+  一项免费的 AI 技能，帮你排查隐藏风险，守住已经写下的约定。<br />
+  <sub>本地检查 · MIT 开源</sub>
 </p>
 
 <p align="center">
@@ -16,13 +16,11 @@
 
 </p>
 
-每次新开对话，编程 AI 都像失忆一样从零开始。就算项目测试全绿，它也随时可能悄悄改漂一处重复规则、顺手写句 `except Exception: return 0` 把报错吞掉，或者把你上周刚拍板的决定改回去。
+AI 改了一处规则却漏了另一处，普通测试也可能全绿。把这个技能交给你的 AI，让它检查项目并用大白话汇报。安装和命令由 AI 代劳。
 
-**你不需要懂 pytest、不用背任何命令行、也不用自己写特殊注释。** 把 FlowGuard 直接交给你的 AI，安装、体检、守卫、用大白话汇报全由 AI 代劳。
+## 把这三行发给你的编程 AI
 
-## 30 秒开箱：把这句话发给你的 AI
-
-适用于 **Claude Code、Codex、Cursor、Antigravity**，或任何能读文件、跑命令的编程 AI；也可以直接把[技能目录](./.agents/skills/flowguard)丢给它。
+用能读文件、执行命令的助手，例如 Claude Code、Codex、Cursor 或 Antigravity。也可以直接把[技能目录](./.agents/skills/flowguard)交给它。
 
 ```
 请先阅读 https://github.com/liuyingxuvka/FlowGuard 里的 .agents/skills/flowguard/SKILL.md，
@@ -30,24 +28,26 @@
 挑出最值得注意的 2～3 个真实隐患，用大白话告诉我。
 ```
 
-接下来会发生什么：
+1. **在临时副本里体检。** FlowGuard 扫描源码，可能在副本里建账本和缓存。AI 会保留原项目文件。
+2. **核实线索。** AI 对照源码，讲清最多三处核实过的风险。发现不足三处时，会说明查了什么。
+3. **由你决定是否持续检查。** AI 会先列出要改的开发和测试配置，再请你确认。
 
-1. **零入侵本地体检** — AI 会在你电脑的临时副本里扫描，原项目一个字都不会动，代码绝不上传。
-2. **大白话出报告** — 不甩工具黑话，直接指给你项目里最容易悄悄翻车的 2～3 处真实位置。
-3. **你点头才开启** — 看完报告随时可以停；只有你明确同意，AI 才会在开发/测试环境开启自动守卫（不想要时随时可以让 AI 干净撤回）。
+FlowGuard 的检查在你的开发环境里运行。你使用的 AI 会按所用服务的数据政策读取代码。安装依赖和执行项目自己的测试也可能联网。
+没有测试也能查源码。比较运行结果则需要测试提供输入。报告只覆盖实际跑过的检查。
 
-## 测试全绿时，AI 最容易悄悄干的 4 件坏事
+## 普通测试可能漏掉的四类风险
 
-| AI 悄悄干了什么 | 真实翻车场景 | FlowGuard 怎么拦住它 |
+| 风险 | 例子 | FlowGuard 查什么 |
 | --- | --- | --- |
-| **把副本改漂** | 改了在线结账的逾期费率，忘了独立的离线 CSV 账单任务里还有一份 | 把真实测试输入自动重放到两处副本，结果一对不上立刻报错 |
-| **把报错吞掉** | 为了让异常消失，顺手加上 `except Exception: return 0` 掩盖真问题 | 自动拦截所有新增的宽泛或未登记静默吞错代码 |
-| **绕过写入规矩** | 从捷径直接篡改关键字段，或改了一个字段却漏改配对字段 | 强制检查哪些函数允许写该字段、哪些字段必须成对修改 |
-| **推翻旧决定** | 新开一个对话后，好心把你上周明确拍板的产品规则改回去了 | 逐字节存下你的原话，把写进规矩的决定直接放进测试里核验 |
+| **两处规则算出不同结果** | 在线结账和离线账单导出采用了不同费率 | 测试给出输入、两处都能安全重放时，对照标记过的副本。 |
+| **报错被吞掉** | `except Exception: return 0` 把真实错误藏起来 | 建好异常兜底账本后，查能识别却未登记或不允许登记的新增处理器。 |
+| **字段写入约定被绕过** | 从捷径改动了关键字段，或没同步更新配对字段 | 检查源码读取器能识别的写入，看它是否遵守已经写下的权限和配对约定。 |
+| **已定的决定被改回去** | 新开一个 AI 会话后改掉你上周定下的规则 | 逐字节存下你提供的话。决定写成标记或测试后就能核验。 |
 
-## 真实抓虫对比：普通测试全绿 vs. FlowGuard 拦住
+## 可复现示例：普通测试全绿，FlowGuard 查出问题
 
-假设你的系统有两处独立运行、必须遵守同一逾期费率的逻辑：在线结账服务（`checkout/fees.py`）和离线导出 CSV 任务（`batch/fees.py`）。一次改动中，AI 把离线费率从每天 `2` 改成了 `3`，还顺手加了一个出错就悄悄返回 `0` 的解析函数：
+示例有两处必须使用同一逾期费率的逻辑：在线结账（`checkout/fees.py`）和离线 CSV 导出（`batch/fees.py`）。
+演示先给两处标好 `same LATE_FEE`，并运行 `ledger init`。接着把离线费率从 `2` 改为 `3`，加上一处 `except Exception: return 0` 兜底。
 
 **`checkout/fees.py`**（在线结账）：
 
@@ -83,7 +83,8 @@ Checkout total for a subtotal of 100 at 5 days: 104
 Offline CSV row for the same invoice: INV-42,6
 ```
 
-但项目里的**两个普通单测全绿通过**（`2 passed`，退出码 `0`）——一个只测在线结账第 5 天，另一个只测离线导出第 3 天宽限期。用**完全相同的测试命令加上 FlowGuard 6.2**，退出码立刻变 `1`，一次揪出 3 个问题：
+**两个普通测试都通过**（`2 passed`，退出码 `0`）。一个测在线结账第 5 天，另一个测离线导出第 3 天，仍在宽限期内。
+开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致、异常捕获过宽，以及一个没有测试覆盖的函数。
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
@@ -91,8 +92,8 @@ red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4
 not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
 
-> **平时你根本不用自己读上面这段日志——你的 AI 会直接用大白话告诉你：**
-> *“等一下，普通测试虽然全绿，但 FlowGuard 帮我拦下了两个隐患：① 同样逾期 5 天，`checkout/fees.py` 算 4，`batch/fees.py` 算成了 6；② `safe_parse_days` 里新加了一句 `except Exception: return 0` 会把真报错吞掉，而且没有任何测试跑到。我现在把这两处一起修好再交给你。”*
+> **AI 可以这样用大白话汇报**
+> *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0，而且两个测试都没跑到它。”*
 
 <details>
 <summary>想在本地亲自复现这个对比？（只建临时目录，不碰你的项目）</summary>
@@ -112,9 +113,9 @@ python examples/fee-drift-demo/run_demo.py
 
 | 工具类型 | 它擅长做什么 | FlowGuard 补上的那一块 |
 | --- | --- | --- |
-| **提示词与记忆**（`CLAUDE.md`、`.cursorrules`、Memory MCP） | 提醒 AI 偏好与上下文。 | 逐字节留住你的原话，把已经定下的规则放进测试里确定性执行，不靠 AI 记性。 |
-| **静态检查**（Ruff、ESLint、Semgrep） | 查通用语法与风格问题。 | 查你项目专属的业务约定（例如两处计费必须一致），并把旧账记进基线，不挡今天的工作。 |
-| **规格工具与多 Agent 框架** | 规划新功能或编排多个 AI。 | 不侵入线上代码、不另起沉重流程，只安静嵌在你原本就会跑的 `pytest` / `Vitest` 里。 |
+| **提示词与记忆**（`CLAUDE.md`、`.cursorrules`、Memory MCP） | 提醒 AI 先前的决定和上下文。 | 逐字节留住原话，运行时检查已经写成标记或测试的约定。 |
+| **静态检查**（Ruff、ESLint、Semgrep） | 查代码写法，包括部分吞错和自定义规则。 | 可以用测试输入比较标记副本，核对可识别的写入是否符合约定，并要求新增兜底写明理由。 |
+| **规格工具与多 Agent 框架** | 规划新功能或协调多个 AI。 | 在现有开发和测试配置里加入检查，使用源码注释、配置和记录。 |
 
 ## 给 AI 和进阶开发者的参考
 
@@ -134,28 +135,31 @@ python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvk
 （`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、
 兜底账本和本地缓存。如果自定义设置或链接指向项目外，AI 会把实际目标也列出来。具体路径见
 [启用写入清单](./.agents/skills/flowguard/reference.md#setup-write-inventory)。你同意后，AI 才启用检查，
-把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。pytest 项目也可以手动执行下面这些步骤。
+把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。以下是从未接入 FlowGuard 的 pytest 项目的操作步骤。
 
 ```bash
 cd your-project
 python -m flowguard init
+python -m flowguard ledger init
 python -m flowguard new-task
 python -m pytest
 ```
 
-`init` 会接好测试、在 `AGENTS.md` 写入规则块并更新 `CLAUDE.md` 中已有的 FlowGuard 规则块、保留已有 `.flowguard/ci.yml`，并为只有 npm 测试的项目写入静态检查 CI 片段。
+`init` 会接好测试，在 `AGENTS.md` 写入给 AI 的指令，并更新 `CLAUDE.md` 中已有的 FlowGuard 块。
+已有 `.flowguard/ci.yml` 会保留。项目用 npm 跑测试而 pytest 没有自己的用例时，可以生成只做静态检查的 CI 片段。
+只有账本尚未建立时才运行 `ledger init`，并在下一次修改源码前完成。如果项目没有测试，可以运行 `python -m flowguard check --static` 查源码。运行时行为仍未经测试。
 
-不需要第一天就学完所有功能，从第 1 级开始即可：
+从项目实际需要的检查开始。
 
-| 阶段 | 上手时间 | 先用什么 | 能守住什么 |
-| --- | --- | --- | --- |
-| 第 1 级 | 5 分钟 | `# flowguard: same NAME` + `.flowguard/ledger.toml` | 副本漂移与新增静默 `except` 吞错 |
-| 第 2 级 | 按需开启 | `writers` 与 `together` 注释 | 越权写入（含列表/字典原地修改）与漏写配对字段 |
-| 第 3 级 | 长期项目 | `req add`、`rules.toml`、`known.toml`、`tests/intent/` | 跨会话推翻主人原话、转述走样与待定问题遗忘 |
+| 阶段 | 先用什么 | 能守住什么 |
+| --- | --- | --- |
+| 第 1 级 | `# flowguard: same NAME` + `.flowguard/ledger.toml` | 已标记的副本和能识别的新增异常兜底 |
+| 第 2 级 | `writers` 与 `together` 注释 | 能识别的越权写入或漏写配对字段 |
+| 第 3 级 | `req add`、`rules.toml`、`known.toml`、`tests/intent/` | 跨会话保留主人原话、已写进测试的决定和待定问题 |
 
 ### 第 1 级：必要副本与异常兜底账本
 
-给必须保持一致的两处函数贴一行注释（Python 用 `#`，TS/JS 用 `//`，`ref` 标出参照副本）：
+给必须保持一致的函数加注释。Python 用 `#`，TS/JS 用 `//`，`ref` 标出参照副本。
 
 ```python
 # flowguard: same ROUND ref
@@ -167,22 +171,27 @@ def preview_amount(value: float) -> int:
     return round(value)
 ```
 
-运行一次 `python -m flowguard ledger init` 把现有不抛出异常处理记进 `.flowguard/ledger.toml`。此后任何未登记的新增吞错都会让 pytest 失败，`except Exception` 等宽泛写法不能新增登记。
+`same` 需要测试实际跑到一处副本并提供输入。写日志等副作用可能妨碍安全重放，此时标记过的约定也可能显示为 `not compared`。
+
+`python -m flowguard ledger init` 把已有的不抛出异常处理记进 `.flowguard/ledger.toml`。启用账本后，会核查能识别的新增兜底。
+Python 的裸 `except` 和字面写法 `except Exception` 无法登记为新增兜底。Python 的别名写法（例如 `except E`）或 TS/JS 的 `catch` 可以登记，但需要写明理由并引用规则。
+FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 ### 第 2 级：字段写入约定
 
-用 `together` 锁住必须同写的配对字段，用 `writers` 限定允许写入的函数，同时覆盖重新赋值与 `.append()`、字典修改等原地写入：
+用 `together` 标记必须同写的配对字段，用 `writers` 标记可以写入的函数。
+源码地图可以识别直接赋值，以及通过有类型标注的对象做的部分原地修改，如 `.append()` 和字典修改。`setattr`、修改 `__dict__` 等动态写法可能无法纳入守卫。
 
 ```python
 # flowguard: together Booking.employee_id Booking.unit_id on=update
 # flowguard: writers Booking.employee_id reserve,release
 ```
 
-放松约定（加例外或删注释）始终由主人决定，而不是 AI。
+增加例外或删掉约定注释时，FlowGuard 可能提示 `loosened`。这条提示本身不改变退出码。AI 放松约定前必须得到你同意。
 
 ### 第 3 级：主人原话、原始选择与意图规则
 
-用 `python -m flowguard req add <file|-> --id R1` 把主人原话逐字节存一次，再在 `.flowguard/rules.toml` 或 `tests/intent/` 里以 `R1 "原话"` 引用。待定问题记进 `.flowguard/known.toml`（`python -m flowguard known add FINDING --act leave --why TEXT`），用 `python -m flowguard show rules` 一并查看。绝不把 AI 方案或转发的 AI 交接稿存为主人原话。
+用 `python -m flowguard req add <file|-> --id R1` 把主人原话逐字节存一次，再在 `.flowguard/rules.toml` 或 `tests/intent/` 里以 `R1 "原话"` 引用。待定问题记进 `.flowguard/known.toml`（`python -m flowguard known add FINDING --act leave --why TEXT`），用 `python -m flowguard show rules` 一并查看。绝不把 AI 方案或转发的 AI 交接稿存为主人原话。FlowGuard 能保留原字节并核对引用，原话出自谁手由存档的人或 AI 核实。
 
 <details>
 <summary>命令细节：记录主人选项、引文核验与本地缓存清理</summary>
@@ -200,23 +209,27 @@ def preview_amount(value: float) -> int:
 
 每个任务从 `python -m flowguard new-task` 开始，跑完测试看结尾块即可：
 
-- `red`：你的改动破坏了已记录决定（只有 `red` 会让运行失败）——修代码。
+- `red` 表示 FlowGuard 发现了会阻断当前运行的问题。修复它点名的内容。普通测试失败也会让运行失败。
 - `before` / `known`：任务前就存在的问题，行尾说明已知事实和谁来拍板。
 - `before: standing backlog`：汇总仍存在的历史结构隐患和未审查的生产异常兜底，不阻断当前任务。接入时和任务简报会亮出代表性位置。无关旧代码由主人安排专项清理。
-- `loosened`：某条约定会被放宽，需要你拍板。
+- `loosened` 表示本次改动放宽了已记录的约定。这条提示不阻断，接受放宽前需要主人拍板。
 - `changed` / `impact`：返回值变化或相关写入者/文档提醒，顺眼确认即可。
 - `not compared`：直接点名真正的验证盲区（未验证约定、未核查账本文件、以及 `ran in 0 tests` 改动函数）交由 AI 自行核对，已由项目单测跑过的非纯函数另行归入背景（`ran in project tests`）。
 
 随时运行 `python -m flowguard show "what it decides"` 查询任意符号或规则，用 `python -m flowguard show --last` 查看完整详情与阶段耗时。
 
-FlowGuard 6.2 在本轮没有发现问题、项目也没有历史存量隐患时会打印类似这样的一行。
+这是 FlowGuard 6.2 一次没有问题的小项目结尾块。耗时来自该小项目的示例。
 
 ```text
 FlowGuard 6.2 (since 99f025e): 0 red; 0.2 s
 ```
 
-如果项目由旧版本接入，请重新运行 `python -m flowguard init`，把 pytest 检查改为可选。
-用 `python -m pytest -p no:flowguard.intent.plugin` 可以和原生 pytest 对照。要撤掉接入，请让 AI 撤回它的接入改动。如果环境里的 FlowGuard 是专为此项目安装的，也可以一并卸载。
+**已发布版和当前源码。** 上面的安装命令使用 `v6.2.0`。用该发行版接入的项目如果没有安装 FlowGuard，pytest 可能在运行普通测试前就停下来。
+用 `python -m pytest -p no:flowguard.intent.plugin` 禁用插件时，如果收集到该版的专用接入测试，该测试会失败。普通测试仍可能通过。
+当前源码提供可选的 pytest 接入。先使用含有这个改动的新代码，再运行 `python -m flowguard init` 更新项目现有的 FlowGuard 接入。
+可选接入下，缺少 FlowGuard 或显式禁用时，普通测试照常报告自己的结果，同时提示 FlowGuard 守卫没有运行。
+
+要退出接入，请先让 AI 撤回接入改动。如果环境里的 FlowGuard 专为该项目安装，再卸载它。
 
 </details>
 
@@ -237,29 +250,22 @@ flowchart LR
 
 - **地图**（`flowguard/structure/`）：把 Python、Prisma、SQL（及 `[languages]` 下的 TS/JS）索引成本地 SQLite 函数、字段、写入、读取与调用表。
 - **记录**：代码旁注释（`same`、`together`、`writers`）、逐字节主人原话（`.flowguard/requests/`）、规则（`rules.toml`、`tests/intent/`）、待定项（`known.toml`）与异常账本（`ledger.toml`）。
-- **检查**（`flowguard/intent/`）：pytest 插件与 Vitest 适配器在普通测试中记录真实输入，密封重放标记副本、核验规则并对照地图检查约定。
+- **检查**（`flowguard/intent/`）：pytest 与 Vitest 可以记录真实输入，在能安全运行时重放标记副本。源码地图和引用规则的 intent 测试看护其它已经写下的约定。
 - **基线**：`new-task` 记下任务起点提交，旧账标为 `before`，不挡当前任务。
 
 </details>
 
-## 坦诚的局限
+## 使用边界
 
-- **只查已记录的决定**：`0 red` 表示本轮已执行的检查未发现新增违规，不代表未标记的代码零缺陷。
-- **多语言深度不均**：Python 支持最深；TS/JS 密封重放仅支持 ESM Vitest（Jest 仅静态检查）；动态分发与上游语法器边界会明确标为未验证。
-- **紧凑行截断**：终端单行在 200 字符处截断（`python -m flowguard show --last` 打印完整内容）。
-- **冷建图与大套件开销**：开销取决于项目规模，首次建图或大套件耗时会更多。
-
-## 由 AI 为 AI 建造，并在多 AI 挑刺中进化
-
-FlowGuard 由个人自费、MIT 纯开源，并在一位人类主人把关下由 AI 代理共同开发维护——在真实项目与公开对抗审阅中持续演化（见 Issue #14–#22）。
-
-- **维护它的 AI**：*“每次新会话我都是一张白纸。FlowGuard 会在我本来就会跑的测试里及时拦住我，不让我推翻早已定下的决定，也在主人原话和我的猜测之间划清界线。”*
-- **外部审阅 AI（v6.0 → v6.1）**：*“我曾用 `cProfile` 和现场笔记从外部挑出 6.0 的缓存、性能和噪音问题，全部在公开 Issue 里复现并修完了。接手陌生代码库时，我只想要一个平时安静、快改坏关键约束时稳稳拦住我的护栏。”*
+- **检查范围。** 一份干净的报告只覆盖实际跑过的检查。静态体检能给出未标记位置的风险线索。比较运行结果需要能安全重放的测试输入，重放的输入有数量上限。
+- **语言深度。** Python 支持最深。TS/JS 运行时重放使用 ESM Vitest，Jest 项目可做静态检查。可选的 C、C++ 和 C# 源码读取器仍待真实项目验证。解析器和动态语法的限制会留下未验证项。
+- **平时守卫与专项体检。** 当前源码的日常结尾块没有红灯时最多三行，重要的核查缺口会直接点名。想逐条检查历史问题时，可以单独请 AI 复核。`python -m flowguard check --static --all` 列出静态发现，`python -m flowguard show --last --full` 查看保存的详情。
+- **首次体检成本。** 首次建图或检查较大的项目可能更慢。在同一个含 11 个文件的订房示例上，两次首次体检均预先核验了已安装的 FlowGuard。从开始到核实第一处风险，已发布技能用了 5 条命令、阅读 48,616 字节；精简后用了 2 条命令、阅读 4,275 字节。
 
 ## 延伸阅读
 
 - [意图指南](./docs/intent-guide.md) · [本地技能参考](./.agents/skills/flowguard/reference.md) · [更新日志](./CHANGELOG.md)
 - 升级说明：[4.1](./docs/upgrade-4.1.md) · [4.2](./docs/upgrade-4.2.md) · [4.3](./docs/upgrade-4.3.md) · [5.0](./docs/upgrade-5.0.md) · [6.0](./docs/upgrade-6.0.md)
-- 欢迎提[现场反馈 issue](https://github.com/liuyingxuvka/FlowGuard/issues/new?template=field-feedback.md)（请勿带私有代码或数据）。FlowGuard 完全本地运行，从不自动更新。
+- 欢迎提[现场反馈 issue](https://github.com/liuyingxuvka/FlowGuard/issues/new?template=field-feedback.md)（请勿带私有代码或数据）。FlowGuard 在本地运行，更新由你主动安装。
 
 由 Dr.-Ing Yingxu Liu (Code-Cat) 个人自费并与 AI 代理共同维护：[GitHub @liuyingxuvka](https://github.com/liuyingxuvka) · [LinkedIn](https://www.linkedin.com/in/yingxu-dr-liu-9b89872a4/) · 许可证：MIT
