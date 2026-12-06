@@ -130,7 +130,11 @@ python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard
 python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
 ```
 
-你同意后，AI 会按[技能说明](./.agents/skills/flowguard/SKILL.md)接入检查，再跑项目平时用的测试。pytest 项目也可以手动执行下面这些步骤。
+启用前，AI 会按[技能说明](./.agents/skills/flowguard/SKILL.md)先给你看会改哪些文件。清单包括开发说明
+（`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、
+兜底账本和本地缓存。如果自定义设置或链接指向项目外，AI 会把实际目标也列出来。具体路径见
+[启用写入清单](./.agents/skills/flowguard/reference.md#setup-write-inventory)。你同意后，AI 才启用检查，
+把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。pytest 项目也可以手动执行下面这些步骤。
 
 ```bash
 cd your-project

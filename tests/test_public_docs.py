@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import pytest
 from flowguard import __version__
 from flowguard.intent import cache, cli, signals
 from flowguard.intent.config import load_config
+from tests._pure_helpers import git
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / '.agents/skills/flowguard'
@@ -95,7 +97,9 @@ def _assert_current_skill_commands(text):
 
 
 def test_skill_limits_modeling_and_points_to_one_local_guide():
-    text = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
+    raw = (SKILL / 'SKILL.md').read_bytes()
+    assert len(raw) <= 4096
+    text = raw.decode('utf-8')
     for condition in ('ordinary tests', 'same-name', 'independent', 'context'):
         assert condition in text.lower()
     assert 'Do not model the development task' in text
@@ -200,35 +204,178 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
             assert excerpt in result.stdout, (name, excerpt, result.stdout)
 
 
-def test_skill_first_check_surfaces_existing_risks_without_touching_the_project(tmp_path):
-    import shutil
+def _first_use_environment(tmp_path, monkeypatch):
+    outside = tmp_path / 'outside the checkout'
+    for folder in ('home', 'cache', 'config', 'temp', 'bytecode'):
+        directory = outside / folder
+        directory.mkdir(parents=True)
+        (directory / 'sentinel').write_bytes(b'outside the project\x00')
+    global_config = outside / 'home' / '.gitconfig'
+    global_config.write_bytes(b'# Leave existing Git configuration alone.\n')
+    for name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_CONFIG_COUNT',
+                 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'FLOWGUARD_LINES'):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {
+        'HOME': outside / 'home', 'USERPROFILE': outside / 'home',
+        'XDG_CACHE_HOME': outside / 'cache', 'LOCALAPPDATA': outside / 'cache',
+        'XDG_CONFIG_HOME': outside / 'config', 'APPDATA': outside / 'config',
+        'TMPDIR': outside / 'temp', 'TMP': outside / 'temp', 'TEMP': outside / 'temp',
+        'PYTHONPYCACHEPREFIX': outside / 'bytecode',
+        'GIT_CONFIG_GLOBAL': global_config, 'GIT_CONFIG_NOSYSTEM': '1',
+        'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONIOENCODING': 'utf-8', 'PYTHONPATH': ROOT,
+        'FG2_MAP_WORKERS': '1',
+    }.items():
+        monkeypatch.setenv(name, str(value))
+    return outside
 
-    original = tmp_path / 'project'
-    original.mkdir()
+
+def _linked_entry(path):
+    # Junctions on Windows are not symlinks according to Path.is_symlink().
+    return path.is_symlink() or bool(getattr(path.lstat(), 'st_reparse_tag', 0))
+
+
+def _link_directory(path, target):
+    if os.name == 'nt':
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(path), str(target)],
+                       check=True, capture_output=True, timeout=20)
+    else:
+        path.symlink_to(target, target_is_directory=True)
+
+
+def _tree_contents(root):
+    entries = {}
+
+    def descend(directory):
+        for path in directory.iterdir():
+            relative = path.relative_to(root).as_posix()
+            if _linked_entry(path):
+                entries[relative] = ('link', os.readlink(path))
+            elif path.is_dir():
+                entries[relative] = None
+                descend(path)
+            else:
+                entries[relative] = path.read_bytes()
+
+    descend(root)
+    return entries
+
+
+def _first_use_command(cwd, target, *arguments):
+    result = subprocess.run([sys.executable, '-m', 'flowguard', '--root', str(target), *arguments],
+                            cwd=cwd, capture_output=True, encoding='utf-8', timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def test_ordinary_initialization_only_changes_documented_checkout_paths(tmp_path, monkeypatch):
+    outside = _first_use_environment(tmp_path, monkeypatch)
+    checkout = tmp_path / 'checkout'
+    (checkout / 'tests').mkdir(parents=True)
+    (checkout / 'AGENTS.md').write_bytes(b'# Importer\n')
+    (checkout / 'pyproject.toml').write_bytes(b'[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
+    (checkout / 'load.py').write_bytes(b'raise RuntimeError("application must not run")\n\n'
+                                       b'def parse(raw):\n    try:\n        return int(raw)\n'
+                                       b'    except Exception:\n        return 0\n')
+    (checkout / 'tests' / 'test_load.py').write_bytes(b'raise RuntimeError("tests must not run")\n')
+    git(checkout, 'init', '-q', '-b', 'main')
+    git(checkout, 'add', '.')
+    git(checkout, 'commit', '-qm', 'fixture')
+    before = _tree_contents(checkout)
+    outside_before = _tree_contents(outside)
+
+    preview = _first_use_command(checkout, checkout, 'show', 'AGENTS.md')
+    setup_files = {'AGENTS.md', 'pyproject.toml', 'conftest.py', '.flowguard/pytest-enabled',
+                   'tests/test_flowguard_intent.py', '.flowguard/ci.yml'}
+    assert {line[2:] for line in preview.partition('init paths:\n')[2].splitlines()
+            if line.startswith('  ')} == setup_files, preview
+    assert _tree_contents(checkout) == before
+    assert _tree_contents(outside) == outside_before
+
+    output = _first_use_command(checkout, checkout, 'init')
+    enabled = _tree_contents(checkout)
+    sqlite = {'.flowguard/cache/map.sqlite', '.flowguard/cache/task.sqlite'}
+    assert before.keys() <= enabled.keys()
+    assert enabled.keys() - before.keys() == ((setup_files - before.keys()) | sqlite | {
+        '.flowguard', '.flowguard/cache', '.flowguard/cache/.gitignore', 'tests/intent',
+    }), output
+    assert {name for name, contents in before.items() if enabled[name] != contents} == {'AGENTS.md', 'pyproject.toml'}
+    assert 'load.py:6 parse (Exception -> substitute)' in output
+    assert _tree_contents(outside) == outside_before
+
+    output = _first_use_command(checkout, checkout, 'ledger', 'init')
+    ledger = _tree_contents(checkout)
+    assert enabled.keys() <= ledger.keys()
+    assert ledger.keys() - enabled.keys() == {'.flowguard/ledger.toml', '.flowguard/cache/ledger-init.json'}, output
+    assert {name for name, contents in enabled.items() if ledger[name] != contents} <= sqlite
+    assert '1 legacy entry' in output and 'load.py:6 parse (Exception -> substitute)' in output
+    assert _tree_contents(outside) == outside_before
+
+
+@pytest.mark.parametrize('linked_checkout', [False, True], ids=['no-git', 'git-worktree'])
+def test_skill_first_check_surfaces_existing_risks_without_touching_the_project(tmp_path, monkeypatch, linked_checkout):
+    outside = _first_use_environment(tmp_path, monkeypatch)
+
+    source = tmp_path / 'source'
+    source.mkdir()
     fee = ('def late_fee(items, rate):\n    total = 0\n    for amount in items:\n'
            '        if amount > 10:\n            total += amount * rate\n'
            '        else:\n            total += amount\n    return round(total, 2)\n')
-    (original / 'billing.py').write_text(fee, encoding='utf-8')
-    (original / 'preview.py').write_text(fee.replace('> 10', '> 20'), encoding='utf-8')
-    (original / 'load.py').write_text('raise RuntimeError("application must not run")\n\n'
-                                     'def parse(raw):\n    try:\n        return int(raw)\n'
-                                     '    except Exception:\n        return 0\n', encoding='utf-8')
-    (original / 'test_billing.py').write_text('raise RuntimeError("tests must not run")\n', encoding='utf-8')
-    before = {path.name: path.read_bytes() for path in original.iterdir()}
-    copied = shutil.copytree(original, tmp_path / 'copy')
+    (source / 'billing.py').write_text(fee, encoding='utf-8')
+    (source / 'preview.py').write_text(fee.replace('> 10', '> 20'), encoding='utf-8')
+    (source / 'load.py').write_text('raise RuntimeError("application must not run")\n\n'
+                                   'def parse(raw):\n    try:\n        return int(raw)\n'
+                                   '    except Exception:\n        return 0\n', encoding='utf-8')
+    (source / 'test_billing.py').write_text('raise RuntimeError("tests must not run")\n', encoding='utf-8')
+    original = source
+    if linked_checkout:
+        git(source, 'init', '-q', '-b', 'main')
+        git(source, 'add', '.')
+        git(source, 'commit', '-qm', 'fixture')
+        original = tmp_path / 'live worktree'
+        git(source, 'worktree', 'add', '-q', '--detach', str(original))
+        assert (original / '.git').is_file()
+        assert git(original, 'rev-parse', 'HEAD') == git(source, 'rev-parse', 'HEAD')
+        (original / '.env').write_bytes(b'FIXTURE_PRIVATE_DATA=1\n')
+        cache = original / '.flowguard' / 'cache'
+        cache.parent.mkdir()
+        _link_directory(cache, outside / 'cache')
+        assert (cache / 'sentinel').is_file()
+        nested_link = original / 'nested' / 'live config'
+        nested_link.parent.mkdir()
+        _link_directory(nested_link, outside / 'config')
+        assert (nested_link / 'sentinel').is_file()
+
+    project_before = _tree_contents(original)
+    source_before = _tree_contents(source)
+    outside_before = _tree_contents(outside)
+
+    def private_or_link(directory, names):
+        return {name for name in names if name in ('.git', '.env', '__pycache__', 'node_modules', '.pytest_cache')
+                or (Path(directory).name == '.flowguard' and name == 'cache')
+                or _linked_entry(Path(directory) / name)}
+
+    copied = shutil.copytree(original, tmp_path / 'health check', ignore=private_or_link)
+    copied_before = _tree_contents(copied)
+    assert {name for name, contents in copied_before.items() if contents is not None} == {
+        'billing.py', 'preview.py', 'load.py', 'test_billing.py',
+    }
     skill = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
     commands = re.findall(r'^ +python -m flowguard --root "PATH_TO_COPY" (.*)$', skill, re.M)
     assert commands == ['ledger init', 'check --static --all']
-    env = dict(os.environ, PYTHONPATH=str(ROOT))
     for command in commands:
-        result = subprocess.run([sys.executable, '-m', 'flowguard', '--root', str(copied), *command.split()],
-                                cwd=original, env=env, capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
-    assert 'before: copies late_fee at billing.py:late_fee differed from preview.py:late_fee' in result.stdout
-    assert 'before: ledger legacy:' in result.stdout and 'load.py:6 parse' in result.stdout
-    assert (copied / '.flowguard/ledger.toml').is_file()
-    assert {path.name for path in original.iterdir()} == before.keys()
-    assert {name: (original / name).read_bytes() for name in before} == before
+        output = _first_use_command(original, copied, *command.split())
+        assert _tree_contents(original) == project_before
+        assert _tree_contents(source) == source_before
+        assert _tree_contents(outside) == outside_before
+    assert 'no baseline: nothing compared' in output
+    assert 'before: copies late_fee at billing.py:late_fee differed from preview.py:late_fee' in output
+    assert 'before: ledger legacy:' in output and 'load.py:6 parse' in output
+    copied_after = _tree_contents(copied)
+    assert {name: copied_after[name] for name in copied_before} == copied_before
+    assert {name for name, contents in copied_after.items() if contents is not None and name not in copied_before} == {
+        '.flowguard/ledger.toml', '.flowguard/cache/.gitignore', '.flowguard/cache/ledger-init.json',
+        '.flowguard/cache/map.sqlite', '.flowguard/cache/task.sqlite',
+    }
 
 
 def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):

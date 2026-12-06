@@ -1,10 +1,50 @@
 # FlowGuard reference
 
-To keep a worktree's cache on another filesystem, move its cache directory to a directory dedicated to that
-worktree and link `.flowguard/cache` to it. Use a directory symlink on Unix or a directory junction on Windows.
-Add `/.flowguard/cache` to the repository-local Git exclude file named by `git rev-parse --git-path info/exclude`
-so Git ignores the link itself. Keep one link target per worktree. FlowGuard still validates the map against the
-worktree's current source whenever a command needs those facts.
+## Setup write inventory
+
+Before enabling, use `python -m flowguard show AGENTS.md` to preview the rules and setup paths. Add any
+directories, ledger and cache files in the list below. Resolve existing links and inspect the configured
+`[tool.flowguard].intent` path. Show the planned paths to the owner before running setup. After approval
+and setup, show `git status --short` and `git diff`, and name any new files or ignored caches separately.
+
+- `init` can add or update `pyproject.toml`, `AGENTS.md`, an existing FlowGuard block in `CLAUDE.md`,
+  `conftest.py`, `.flowguard/pytest-enabled`, `tests/test_flowguard_intent.py` and a missing `.flowguard/ci.yml`.
+  It preserves an existing CI fragment. Migration may also remove the old registration from
+  `tests/conftest.py` or the active pytest settings file, and remove a generated file containing only the
+  old registration. It creates the intent directory (`tests/intent` by default), `tests/` and `.flowguard/`
+  as needed. An explicit `intent` path outside the project can create a directory there, even though
+  that directory is absent from the preview.
+- With npm test packages, `init` can also write `flowguard.static.test.mjs` for Vitest or
+  `flowguard.static.test.js` for Jest, adjust `package.json` when a test script needs it, and record
+  the interpreter in `.flowguard/cache/python`. The Vitest adapter also writes `flowguard.vitest.mjs`
+  and adds or updates its Vitest/Vite config when it can wire the adapter.
+- `ledger init` creates `.flowguard/ledger.toml` and `.flowguard/cache/ledger-init.json`.
+  It can build or update the map while checking the source.
+- The baseline report during the first `init`, `ledger init`, `new-task` and enabled pytest can write
+  `.flowguard/cache/.gitignore`, `map.sqlite` and `task.sqlite` as needed. `new-task` records the baseline
+  and can compact the map. During pytest, FlowGuard saves its checks and observations in its cache.
+  SQLite can create temporary files and journals. Python, pytest, plugins and application tests can
+  have their own writes, including `__pycache__`, `.pytest_cache` and files in the system temp directory.
+
+With project-local settings and paths, setup runs on demand. It leaves system services, background
+processes, Git hooks and global settings alone. Git may refresh the local index's file metadata while
+inspecting a working tree. A linked setup file, such as `AGENTS.md`, receives writes at its resolved
+target. Check those locations with the owner before enabling.
+
+### Copy and cache boundaries
+
+For a first health check, copy regular files only and leave out `.git`, including a linked worktree's
+`.git` pointer, as well as symlinks, junctions, caches, dependencies and private data. Check configured
+paths and explicit outputs before using the copy. In particular, clear inherited `FLOWGUARD_LINES`
+and Git directory or index overrides. Run the Skill's two source-only commands with `--root` pointing
+at the disposable copy. The ledger and cache for that report belong to the copy.
+
+To put a worktree's cache on another filesystem, choose a directory dedicated to that worktree and link
+`.flowguard/cache` to it with a directory symlink on Unix or a junction on Windows. The cache writes
+above then reach that target. If Git lists the link itself, you can manually add `/.flowguard/cache`
+to the file named by `git rev-parse --git-path info/exclude`. FlowGuard creates the `.gitignore` inside
+the cache and leaves `info/exclude` to you. Keep one cache target per worktree. FlowGuard still validates
+the map against the worktree's current source whenever a command needs those facts.
 
 Run `python -m flowguard show --last --full` to see the sizes of the map and task caches.
 `new-task` compacts the map only when more than a quarter of its pages are unused. If available disk

@@ -130,7 +130,13 @@ python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard
 python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
 ```
 
-After you approve setup, your AI uses the [skill](./.agents/skills/flowguard/SKILL.md) to enable checks in your project and run its usual tests. These are the equivalent steps for a pytest project.
+Before enabling, your AI uses the [skill](./.agents/skills/flowguard/SKILL.md) to show you what will change.
+The list covers development instructions (`AGENTS.md`, an existing FlowGuard block in `CLAUDE.md`), test setup
+and CI files, any npm test settings it needs to update, the fallback ledger and the local cache. If a custom
+setting or link points outside the project, your AI includes its actual destination. See the
+[setup write inventory](./.agents/skills/flowguard/reference.md#setup-write-inventory) for exact paths.
+After you approve, your AI enables checks, shows `git status --short` and `git diff`, then runs your usual tests.
+These are the equivalent steps for a pytest project.
 
 ```bash
 cd your-project
