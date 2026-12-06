@@ -182,11 +182,17 @@ def test_the_documented_pytest_plugin_name_runs_the_native_suite(tmp_path):
 
 def test_both_readmes_show_the_same_install_commands_as_the_skill():
     paths = (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md')
+    documents = [path.read_text(encoding='utf-8') for path in paths]
     installs = [re.findall(r'^ *python -m pip install "(flowguard(?:\[languages\])? @ git\+[^"]+)"$',
-                           path.read_text(encoding='utf-8'), re.M) for path in paths]
-    assert len(installs[0]) == 2, installs[0]
-    assert installs[0][1] == installs[0][0].replace('flowguard @', 'flowguard[languages] @', 1)
+                           document, re.M) for document in documents]
+    source = 'git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0'
+    assert installs[0] == [f'flowguard @ {source}', f'flowguard[languages] @ {source}']
     assert installs[0] == installs[1] == installs[2]
+    for document in documents:
+        assert '(https://github.com/liuyingxuvka/FlowGuard/releases/latest)' in document
+    for text in (documents[0], documents[2]):
+        assert 'full source commit in place of the tag' in text
+    assert '完整提交号，用它替换上面命令里的标签' in documents[1]
 
 
 def test_both_readmes_show_actual_output_from_the_fee_demo():
@@ -532,17 +538,79 @@ def test_the_current_docs_quote_each_removal_line_as_flowguard_prints_it(tmp_pat
         assert (code, capsys.readouterr().err) == (2, f'flowguard: {line}\n'), (name, line)
 
 
-def _publish_gate():
+def _publish_script():
     workflow = (ROOT / '.github/workflows/publish-release.yml').read_text(encoding='utf-8')
     script = workflow.split("python - <<'PY'\n", 1)[1].rsplit('\n          PY', 1)[0]
     script = '\n'.join(line[10:] if line.startswith('          ') else line for line in script.splitlines())
-    tree = ast.parse(script)
-    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'successful_ci')
+    return ast.parse(script).body
+
+
+def _publish_gate():
+    function = next(node for node in _publish_script()
+                    if isinstance(node, ast.FunctionDef) and node.name == 'successful_ci')
     import importlib.util
     spec = importlib.util.spec_from_file_location('flowguard_ci_coverage', ROOT / '.github/scripts/ci_coverage.py')
     coverage = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(coverage)
     return coverage.required_jobs(), function, coverage
+
+
+@pytest.mark.parametrize(('tag', 'annotated'), [('v6.2.0', False), ('v6.3.0', True)])
+def test_release_notes_use_the_checked_source_and_describe_lightweight_and_annotated_refs(tmp_path, tag, annotated):
+    repo = tmp_path / 'disposable Git remote'
+    repo.mkdir()
+    git(repo, 'init', '-q')
+    git(repo, 'commit', '-qm', tag, '--allow-empty', '--no-gpg-sign')
+    git(repo, '-c', 'tag.gpgSign=false', 'tag', *(['-a', '-m', 'fixture'] if annotated else []), tag)
+    git(repo, '-c', 'tag.gpgSign=false', 'tag', tag + '-rc1')
+    source_sha = git(repo, 'rev-parse', 'HEAD').decode().strip()
+    sha = git(repo, 'rev-parse', f'refs/tags/{tag}').decode().strip()
+
+    script = _publish_script()
+    renderer = next(node for node in script if isinstance(node, ast.FunctionDef) and node.name == 'release_notes')
+    publish = next(node for node in script if isinstance(node, ast.With))
+    assignments = {node.targets[0].id: node for node in publish.body if isinstance(node, ast.Assign)
+                   and isinstance(node.targets[0], ast.Name)}
+    write_notes = next(node for node in publish.body if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                       and ast.unparse(node.value.func) == 'notes_path.write_text')
+    module = ast.Module(body=[renderer, assignments['notes_path'], write_notes, assignments['command']], type_ignores=[])
+    repository = 'owner/FlowGuard'
+    url = 'https://github.com/owner/FlowGuard.git'
+    ci_url = 'https://github.com/owner/FlowGuard/actions/runs/42'
+    version = tag.removeprefix('v')
+    assets = [tmp_path / name for name in (f'flowguard-{version}-py3-none-any.whl',
+                                           f'flowguard-{version}.tar.gz', f'flowguard-skill-{version}.zip')]
+    outline = f'## {tag}\n\n- One tested change.'
+    scope = dict(repository=repository, source_sha=source_sha, tag=tag, ci_url=ci_url,
+                 work=tmp_path, notes=outline, assets=assets)
+    exec(compile(module, '<release notes and command arguments, without publication>', 'exec'), scope)
+    args = scope['command']
+    assert args[:4] == ['gh', 'release', 'create', tag] and args[4:7] == list(map(str, assets))
+    assert args[args.index('--target') + 1] == source_sha
+    notes_file = Path(args[args.index('--notes-file') + 1])
+    assert notes_file == tmp_path / 'release-notes.md'
+    notes = notes_file.read_text(encoding='utf-8')
+    assert notes.startswith(outline + f'\n\nSource commit: `{source_sha}`.\n')
+    assert notes.count('Source commit:') == 1
+    assert f'[Successful CI for this source]({ci_url})' in notes
+    install = f'python -m pip install "flowguard @ git+{url}@{source_sha}"'
+    assert [line for line in notes.splitlines() if line.startswith('python -m pip install ')] == [install]
+
+    [line] = [line for line in notes.splitlines() if line.startswith('git ls-remote ')]
+    ref = f'refs/tags/{tag}'
+    verify = shlex.split(line)
+    assert verify == ['git', 'ls-remote', '--exit-code', url, ref, ref + '^{}']
+    assert 'If Git prints a `^{}` line, use its first field.' in notes
+    assert 'Otherwise, use the first field of the tag line.' in notes
+    verify[3] = repo.as_uri()
+    found = subprocess.run(verify, capture_output=True, text=True, check=True, timeout=30)
+    refs = {name: object_id for object_id, name in map(str.split, found.stdout.splitlines())}
+    expected = {ref: sha, ref + '^{}': source_sha} if annotated else {ref: source_sha}
+    assert refs == expected and (sha != source_sha) == annotated
+    assert refs.get(ref + '^{}', refs[ref]) == source_sha
+    missing = f'{ref}-missing'
+    absent = subprocess.run([*verify[:4], missing, missing + '^{}'], capture_output=True, text=True, timeout=30)
+    assert absent.returncode == 2 and not absent.stdout, absent
 
 
 @pytest.mark.parametrize('defect', [None, 'sha', 'branch', 'event', 'path', 'incomplete', 'failed', 'missing_job', 'skipped_job'])

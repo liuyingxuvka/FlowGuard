@@ -18,6 +18,9 @@ description: Give a coding AI a read-only project check and guard agreements in 
    python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
    ```
 
+   To pin the source, see the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest).
+   Copy the pinned install command if available, or use the full source commit in place of the tag above.
+
 2. Make a disposable copy outside the project. Copy source, tests and relevant settings as ordinary files.
    Exclude `.git`, caches, dependencies, private data, symlinks and junctions. Keep settings and output paths
    inside the copy. Run the first command only if there is no ledger.

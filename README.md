@@ -131,6 +131,9 @@ python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard
 python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
 ```
 
+To pin the source, see the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest).
+Copy the pinned install command if available, or use the full source commit in place of the tag above.
+
 Before enabling, your AI uses the [skill](./.agents/skills/flowguard/SKILL.md) to show you what will change.
 The list covers development instructions (`AGENTS.md`, an existing FlowGuard block in `CLAUDE.md`), test setup
 and CI files, any npm test settings it needs to update, the fallback ledger and the local cache. If a custom
@@ -221,15 +224,15 @@ Start each task with `python -m flowguard new-task`, then read the closing block
 
 Run `python -m flowguard show "what it decides"` to inspect any symbol or rule, and `python -m flowguard show --last` for full details and phase timings.
 
-A small example of a clean FlowGuard 6.2 closing block. The timing is from a tiny project.
+A small example of a clean FlowGuard 6.3 closing block. The timing is from a tiny project.
 
 ```text
-FlowGuard 6.2 (since 99f025e): 0 red; 0.2 s
+FlowGuard 6.3 (since 99f025e): 0 red; 0.2 s
 ```
 
 **Published release and current source.** The install commands above use `v6.2.0`. In a project initialized by that release, pytest can stop before collecting tests if FlowGuard is missing.
 With `python -m pytest -p no:flowguard.intent.plugin`, that release's sentinel fails if collected while the project's ordinary tests can still pass.
-The current source has optional pytest integration. Rerun `python -m flowguard init` with that newer code to update the project's existing FlowGuard setup.
+The 6.3 development source has optional pytest integration. Rerun `python -m flowguard init` with that newer code to update the project's existing FlowGuard setup.
 With FlowGuard absent or explicitly disabled, ordinary tests on the optional setup still run and report their own results. The test run also reports that FlowGuard's checks did not run.
 
 To remove the integration, have your AI revert its setup changes first. Then uninstall FlowGuard if the environment's install was dedicated to this project.

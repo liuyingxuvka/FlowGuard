@@ -2,8 +2,22 @@
 
 ## Unreleased
 
+**Next minor release (v6.3.0).** Existing check families, command entry points and saved project records remain supported.
+
 - Rerun `python -m flowguard init` to migrate an older pytest setup.
   Ordinary tests keep their results when FlowGuard is unavailable or explicitly disabled, and pytest reports that its checks did not run.
+- Recording failures preserve the application's result or original exception. The guard reports what it could not record.
+  Map compaction checks available storage and keeps the previous complete cache if it cannot proceed.
+- `check` reuses verified test dependency facts, map comparisons and observations. It still follows dependent tests across files.
+  An unavailable dependency can expand the selection. Optional timing output identifies the time spent by each step.
+- Static review groups open historical findings and supports marking verified structure findings as reviewed.
+  A normal run without red uses at most three closing lines and names the verification gaps that need attention.
+- The ledger separates production, test and archived fallbacks. New records use `rule = "legacy"`.
+  Existing `rule = "旧账"` entries keep the same meaning.
+- Vitest reports inputs left out by its comparison limit and gives a focused rerun when it can identify the recording test file.
+  Missing Git history is reported as an unavailable comparison with instructions to recover it.
+- The skill guides a first source review in a disposable copy and lists setup changes before the owner enables the guard.
+  The release workflow records the complete source commit and instructions to verify a tag or install by that commit.
 
 ## v6.2.0 - 2026-12-05 - Report historical backlog without blocking current work
 

@@ -130,6 +130,25 @@ jobs:
                                        run_id=ci_run_id, run_attempt=ci_run_attempt)
               return current["html_url"]
 
+          def release_notes(changelog, *, repository, source_sha, tag, ci_url):
+              repo_url = f"https://github.com/{repository}.git"
+              notes = f"{changelog}\n\nSource commit: `{source_sha}`.\n"
+              if ci_url:
+                  notes += f"\n[Successful CI for this source]({ci_url}).\n"
+              return notes + (
+                  "\n### Verify the source or install by commit\n\n"
+                  "To install from this exact Git commit:\n\n"
+                  "```bash\n"
+                  f'python -m pip install "flowguard @ git+{repo_url}@{source_sha}"\n'
+                  "```\n\n"
+                  "To check where the tag points:\n\n"
+                  "```bash\n"
+                  f'git ls-remote --exit-code {repo_url} "refs/tags/{tag}" "refs/tags/{tag}^{{}}"\n'
+                  "```\n\n"
+                  "If Git prints a `^{}` line, use its first field. Otherwise, use the first field of the tag line. "
+                  "It must match the source commit above. A missing tag cannot be verified.\n"
+              )
+
           # The completed CI event supplies the run and attempt; never poll for or select another green run.
           ci_url = successful_ci(api(f'actions/runs/{ci_run_id}'))
 
@@ -174,11 +193,9 @@ jobs:
                       if path.is_file() and "__pycache__" not in path.parts:
                           package.write(path, "flowguard/" + path.relative_to(skill).as_posix())
               assets = [wheel, sdist, skill_zip]
-              notes += f"\n\nSource commit: `{source_sha}`.\n"
-              if ci_url:
-                  notes += f"\n[Successful CI for this source]({ci_url}).\n"
               notes_path = work / "release-notes.md"
-              notes_path.write_text(notes, encoding="utf-8")
+              notes_path.write_text(release_notes(notes, repository=repository, source_sha=source_sha,
+                                                  tag=tag, ci_url=ci_url), encoding="utf-8")
               # This is the sole publication action. gh creates a missing tag at --target.
               command = ["gh", "release", "create", tag, *map(str, assets), "--repo", repository,
                          "--target", source_sha, "--title", f"FlowGuard {tag}", "--notes-file", str(notes_path),

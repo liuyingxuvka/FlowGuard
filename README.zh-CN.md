@@ -98,7 +98,7 @@ not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> ru
 <details>
 <summary>想在本地亲自复现这个对比？（只建临时目录，不碰你的项目）</summary>
 
-演示脚本会在临时目录里新建一个一次性 Git 仓库，把原生 `pytest` 和 FlowGuard 6.2 的运行结果并排打印出来。
+演示脚本会在临时目录里新建一个一次性 Git 仓库，把原生 `pytest` 和 FlowGuard 的运行结果并排打印出来。
 
 ```bash
 git clone --depth 1 https://github.com/liuyingxuvka/FlowGuard.git
@@ -130,6 +130,9 @@ python examples/fee-drift-demo/run_demo.py
 python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
 python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.2.0"
 ```
+
+想固定到某个源码提交，请查看[发布说明](https://github.com/liuyingxuvka/FlowGuard/releases/latest)。
+如果页面提供了按提交号安装的命令，直接复制即可。如果页面只列出完整提交号，用它替换上面命令里的标签。
 
 启用前，AI 会按[技能说明](./.agents/skills/flowguard/SKILL.md)先给你看会改哪些文件。清单包括开发说明
 （`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、
@@ -218,15 +221,15 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 随时运行 `python -m flowguard show "what it decides"` 查询任意符号或规则，用 `python -m flowguard show --last` 查看完整详情与阶段耗时。
 
-这是 FlowGuard 6.2 一次没有问题的小项目结尾块。耗时来自该小项目的示例。
+这是 FlowGuard 6.3 一次没有问题的小项目结尾块。耗时来自该小项目的示例。
 
 ```text
-FlowGuard 6.2 (since 99f025e): 0 red; 0.2 s
+FlowGuard 6.3 (since 99f025e): 0 red; 0.2 s
 ```
 
 **已发布版和当前源码。** 上面的安装命令使用 `v6.2.0`。用该发行版接入的项目如果没有安装 FlowGuard，pytest 可能在运行普通测试前就停下来。
 用 `python -m pytest -p no:flowguard.intent.plugin` 禁用插件时，如果收集到该版的专用接入测试，该测试会失败。普通测试仍可能通过。
-当前源码提供可选的 pytest 接入。先使用含有这个改动的新代码，再运行 `python -m flowguard init` 更新项目现有的 FlowGuard 接入。
+6.3 开发源码提供可选的 pytest 接入。先使用含有这个改动的新代码，再运行 `python -m flowguard init` 更新项目现有的 FlowGuard 接入。
 可选接入下，缺少 FlowGuard 或显式禁用时，普通测试照常报告自己的结果，同时提示 FlowGuard 守卫没有运行。
 
 要退出接入，请先让 AI 撤回接入改动。如果环境里的 FlowGuard 专为该项目安装，再卸载它。
