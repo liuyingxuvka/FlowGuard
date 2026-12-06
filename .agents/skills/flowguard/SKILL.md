@@ -7,7 +7,8 @@ description: Give a coding AI a read-only project check and guard agreements in 
 
 ## First use
 
-1. Verify the installation comes from this repository or its releases. Run `python -m flowguard --version`
+1. [Verify the installation](reference.md#identify-the-installation) comes from this repository or its releases.
+   Run `python -m flowguard --version`
    outside the project. If missing, check Python 3.11+ and Git. Ask before a removable install in a virtual
    environment outside the project for development and tests. The base install reads Python, Prisma and SQL.
    Use `[languages]` for TS/JS or C, C++ and C#. The C, C++ and C# readers still await real-project validation.

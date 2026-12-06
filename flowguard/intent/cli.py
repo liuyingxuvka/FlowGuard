@@ -25,7 +25,7 @@ from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, r
 from flowguard.structure import build
 from flowguard.structure.query import may_share, tokens
 from . import cache
-from .config import INIT_MARK, RECORDED_PYTHON, find_root, load_config
+from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON, find_root, load_config
 from .run_report import (BASELINE_FAMILIES as BASELINE_FAMILIES, BRIEF_WIDTH as BRIEF_WIDTH, KNOWN_ORDER as KNOWN_ORDER, KNOWN_WORDS,
                          _brief_line, _brief_reds, _brief_selection, _catalog_result, _failed_tail, _finding_line,
                          _finding_state, _kept_lines, _known_brief, _known_line, _known_order, _last_reds,
@@ -2380,6 +2380,8 @@ def check(cfg, *, everything=False, deep=False, base=None):
         from . import signals
         from .differences import _source_index
         from .plugin import collect_signals
+        if base is not None and (problem := cache.base_problem(cfg, base)):
+            raise MapError(problem)
         start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
         own = _Own()
     with timed_step('check preparation and test results'), collect_signals(everything=everything) as reports:
@@ -2432,7 +2434,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
     # An explicit --base is named as it was given (`since --base release/task-start`), as check --static names it,
     # also where the pytest batch resolved it to its commit.
     heading = signals.title(lines, baseline=baseline if base is None else base, kind=kind, ahead=ahead, option='--base',
-                            seconds=seconds)
+                           seconds=seconds, baseline_context=cache.baseline_context(cfg, kind, ahead))
     function_tests = {}
     for part in reports:
         for target, tests in part.get('function_tests', {}).items():
@@ -2507,7 +2509,10 @@ def static_check(cfg, *, everything=False, base=None):
     recorded one stays, as in pytest (`cache.task_start`); the title names it as pytest does."""
     started, timing = time.time(), time.perf_counter()
     from . import anchors, health, ledger as fallbacks, owners, signals, sources
+    if base is not None and (problem := cache.base_problem(cfg, base)):
+        raise MapError(problem)
     start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
+    baseline_context = cache.baseline_context(cfg, start[1], start[2])
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         index = anchors.collect(graph)
         found = owners.static_findings(cfg, graph, index, base, everything=everything)
@@ -2540,7 +2545,7 @@ def static_check(cfg, *, everything=False, base=None):
                              for item in result.legacy_inventory)
         seconds = time.perf_counter() - timing
         parts = dict(baseline=start[0], kind=start[1], ahead=start[2], option='--base')
-        heading = signals.title(lines, **parts, seconds=seconds)
+        heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context)
         scope = cache.REPO if target else cache.STATIC
         payload = signals.last_run(lines, ignored, scope=scope, run='check --static', stamp=started, baseline=start[0],
                                    kind=start[1], title=heading, seconds=seconds)
@@ -2559,7 +2564,7 @@ def static_check(cfg, *, everything=False, base=None):
     else:
         if saved:
             lines = [*lines, *saved]
-            heading = signals.title(lines, **parts, seconds=seconds)
+            heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context)
         rendered = (signals.render_health_block(lines, title=heading, files=files, inventory=inventory) if everything else
                     signals.render_block(lines, title=heading, files=files))
         _show_signals(rendered, status)
@@ -2964,12 +2969,13 @@ NPM_CHECK = NPM_HEADER + '''
 //   1. the FLOWGUARD_PYTHON environment variable, when set (then only that one);
 //   2. the interpreter that ran `flowguard init` on this machine, recorded in @RECORDED@ (git-ignored);
 //   3. `python3`, `python` and, on Windows, `py -3` on PATH.
-// The first that can import flowguard runs the check. When none can, FlowGuard is not installed on this machine:
+// The first that finds the FlowGuard project package runs the check. When none can, the check is unavailable:
 // the test is skipped with that reason and the project's own tests run as they would without FlowGuard. With
 // FLOWGUARD_PYTHON set, that interpreter must import flowguard, or the test fails and says what was tried.
 @IMPORTS@
 const ROOT = @ROOT@;
 const RECORDED = path.join(ROOT, ...@RECORDED@.split('/'));
+const PACKAGE_PROBE = @PACKAGE_PROBE@;
 
 function interpreters() {
   if (process.env.FLOWGUARD_PYTHON) return [[process.env.FLOWGUARD_PYTHON]];
@@ -2982,7 +2988,9 @@ function interpreters() {
 function findPython() {
   const tried = [];
   for (const [command, ...prefix] of interpreters()) {
-    const probe = spawnSync(command, [...prefix, '-c', 'import flowguard'], { cwd: ROOT, encoding: 'utf8' });
+    const probe = spawnSync(command, [...prefix, '-c', PACKAGE_PROBE], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    });
     if (probe.status === 0) return { command, prefix, tried };
     const why = probe.error ? probe.error.message : ((probe.stderr || '').trim().split('\\n').pop() || 'exit ' + probe.status);
     tried.push([command, ...prefix].join(' ') + ': ' + why);
@@ -2997,8 +3005,10 @@ function stdoutReds(stdout) {
 
 const PYTHON = findPython();
 const ABSENT = PYTHON.command === null && !process.env.FLOWGUARD_PYTHON;
+const DIFFERENT_PACKAGE = PYTHON.tried.find(reason => reason.includes('a different package named flowguard was found'));
+const SKIP_REASON = DIFFERENT_PACKAGE || 'FlowGuard is not installed here: its map checks did not run';
 
-(ABSENT ? test.skip : test)(ABSENT ? 'FlowGuard check --static (FlowGuard is not installed here: its map checks did not run)'
+(ABSENT ? test.skip : test)(ABSENT ? `FlowGuard check --static (${SKIP_REASON})`
   : 'FlowGuard check --static', () => {
   const python = PYTHON;
   if (python.command === null) {
@@ -3446,6 +3456,7 @@ def _npm_check(cfg, package, *, write=Path.write_text):
         imports = "const { spawnSync } = require('node:child_process');\nconst fs = require('node:fs');\nconst path = require('node:path');"
         root = f'path.resolve(__dirname, {json.dumps(relative)})'
     text = (NPM_CHECK.replace('@IMPORTS@', imports).replace('@ROOT@', root)
+            .replace('@PACKAGE_PROBE@', json.dumps(NPM_PACKAGE_PROBE))
             .replace('@RECORDED@', json.dumps(RECORDED_PYTHON)))
     if target.exists() and not target.read_text(encoding='utf-8').startswith(NPM_HEADER):
         raise ValueError(f'{target}: an existing file has this name; rename it, then run init again')

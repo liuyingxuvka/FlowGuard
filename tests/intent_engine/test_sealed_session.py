@@ -69,6 +69,10 @@ def test_preexisting_copy_difference_is_before_and_not_a_test_failure(tmp_path):
     report = _report(tmp_path)
     assert not _lines(tmp_path, 'red') and any('ANSWER' in line for line in _lines(tmp_path, 'before')), report
     assert 'before: ' in _text(result)
+    shown = last(tmp_path)
+    assert '    this change touches a file in this agreement' in shown, shown
+    assert '    finding same:ANSWER' in shown and 'policy.py:answer' in shown and 'other.py:answer' in shown, shown
+    assert 'answer|' not in shown, shown
 
 
 def test_equal_exceptions_are_not_reported_as_unchanged(tmp_path):

@@ -107,6 +107,34 @@ def test_field_views_count_direct_test_imports_and_place_fixtures_last(tmp_path)
                'a command that names the file still runs it; named by .github/workflows/ci.yml' in line for line in lines)
 
 
+def test_field_views_keep_a_class_default_as_a_declaration_and_trace_real_writers(tmp_path):
+    root = _commit(tmp_path, {
+        'shop/__init__.py': '',
+        'shop/models.py': 'class Booking:\n    total: int = 0\n',
+        'shop/storage.py': 'from shop.models import Booking\n\ndef load_booking():\n    return Booking()\n',
+        'shop/checkout.py': '''
+            from shop.models import Booking
+
+            def finalize(booking: Booking):
+                booking.total = 6
+
+            def pay(booking: Booking):
+                finalize(booking)
+        ''',
+        'tests/test_storage.py': 'from shop.models import Booking\nfrom shop.storage import load_booking\n'
+                                 '\ndef test_reads_booking():\n    assert isinstance(load_booking(), Booking)\n',
+        'tests/test_checkout.py': 'from shop.checkout import pay\n\ndef test_can_pay():\n    assert callable(pay)\n',
+    })
+    for flags in ((), ('--full',)):
+        lines = show(root, 'Booking.total', *flags)
+        assert 'declares Booking.total shop/models.py:2 Booking (default 0)' in lines, lines
+        assert 'writes Booking.total shop/checkout.py:4 finalize (assign)' in lines, lines
+        assert 'caller of finalize: pay (shop/checkout.py:6)' in lines, lines
+        assert "test tests/test_checkout.py imports a writer's module (directly)" in lines, lines
+        assert not any(line.startswith(('caller of Booking:', "test tests/test_storage.py imports a writer's module"))
+                       for line in lines), lines
+
+
 def test_same_named_definitions_and_test_only_module_view(tmp_path):
     root = _commit(tmp_path, {
         'app/__init__.py': 'from app.spare import Editor\n',

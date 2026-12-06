@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from .config import INIT_MARK, RECORDED_PYTHON
+from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON
 
 ADAPTER = Path(__file__).resolve().parents[1] / 'adapters' / 'vitest'
 LIMIT = 64                                       # same-name inputs, after the real tests
@@ -1181,7 +1181,7 @@ MODULE = GENERATED + '''
 // flowguard.static.test.mjs is next to this file or there is no baseline commit: then it adds the block only.
 // Comparison runs after the tests, and FlowGuard's lines follow the test summary. Python is found as flowguard.static.test.mjs finds it: FLOWGUARD_PYTHON, then the
 // interpreter that ran `flowguard init` on this machine, recorded in @RECORDED@ (git-ignored), then `python3`,
-// `python` and, on Windows, `py -3`. When none imports flowguard, FlowGuard is not installed on this machine: the
+// `python` and, on Windows, `py -3`. When none finds the FlowGuard project package, the
 // run gets no plugin and one notice, and the tests run as they would without FlowGuard; with FLOWGUARD_PYTHON
 // set, that interpreter must import flowguard.
 import { spawnSync } from 'node:child_process';
@@ -1192,6 +1192,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, @ROOT@);
 const RECORDED = path.join(ROOT, ...@RECORDED@.split('/'));
+const PACKAGE_PROBE = @PACKAGE_PROBE@;
 
 function interpreters() {
   if (process.env.FLOWGUARD_PYTHON) return [[process.env.FLOWGUARD_PYTHON]];
@@ -1205,11 +1206,11 @@ export default async function flowguard() {
   if (!process.env.VITEST || process.env.VITEST_WORKER_ID) return null;
   const tried = [];
   for (const [command, ...prefix] of interpreters()) {
-    const run = spawnSync(command, [...prefix, '-m', 'flowguard.intent.vitest', 'prepare', '--root', ROOT, '--package', HERE], {
+    const run = spawnSync(command, [...prefix, '-c', PACKAGE_PROBE, 'flowguard.intent.vitest', 'prepare', '--root', ROOT, '--package', HERE], {
       cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
     });
     const output = ((run.stdout || '') + (run.stderr || '')).trimEnd();
-    if (run.error || /No module named '?flowguard/.test(output)) {
+    if (run.error || output.startsWith('FlowGuard interpreter lookup:') || /^ModuleNotFoundError: No module named '?flowguard'?$/.test(output)) {
       tried.push([command, ...prefix].join(' ') + ': ' + (run.error ? run.error.message : output.split('\\n').pop()));
       continue;
     }
@@ -1368,8 +1369,9 @@ def wire(cfg, package, *, write=Path.write_text):
     if target.exists() and not target.read_text(encoding='utf-8').startswith(GENERATED):
         raise ValueError(f'{target}: an existing file has this name; rename it, then run init again')
     relative = os.path.relpath(cfg.root, folder).replace(os.sep, '/')
-    write(target, MODULE.replace('@ROOT@', json.dumps(relative)).replace('@RECORDED@', json.dumps(RECORDED_PYTHON)),
-          encoding='utf-8', newline='\n')
+    text = (MODULE.replace('@ROOT@', json.dumps(relative)).replace('@RECORDED@', json.dumps(RECORDED_PYTHON))
+            .replace('@PACKAGE_PROBE@', json.dumps(NPM_PACKAGE_PROBE)))
+    write(target, text, encoding='utf-8', newline='\n')
     config = next((folder / name for name in CONFIGS if (folder / name).is_file()), None)
     if config is None:
         config = folder / 'vitest.config.mjs'

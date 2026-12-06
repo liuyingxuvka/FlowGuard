@@ -125,6 +125,39 @@ def base_commit(value):
     return value
 
 
+def _recover_base(cfg):
+    """Local ways to obtain the old object, selected without fetching or moving the task start."""
+    from flowguard.map.common import git_run
+    if git_run(cfg.root, 'rev-parse', '--is-shallow-repository').stdout.strip() == b'true':
+        return 'fetch more history (e.g. git fetch --deepen 1) or fetch the branch containing it'
+    return 'fetch the branch containing it'
+
+
+def base_problem(cfg, base):
+    """An explicit baseline must resolve to a commit. Keep Git's error and offer recovery for a missing ref."""
+    from flowguard.map.common import git_run
+    revision = base + '^{commit}'
+    found = git_run(cfg.root, 'rev-parse', '--verify', '--end-of-options', revision, allowed=(0, 128))
+    if not found.returncode:
+        return ''
+    reason = os.fsdecode(found.stderr).strip() or f'exit status {found.returncode}'
+    problem = f'cannot resolve baseline {base!r}: git rev-parse failed in {cfg.root}: {reason}'
+    # Quiet verification returns 1 for an unavailable revision, 128 for an unusable work tree or Git failure.
+    missing = git_run(cfg.root, 'rev-parse', '-q', '--verify', '--end-of-options', revision, allowed=(0, 1, 128))
+    if missing.returncode == 1 and not missing.stderr:
+        problem += f'; check the commit or ref name, or {_recover_base(cfg)}'
+    return problem
+
+
+def baseline_context(cfg, kind, ahead):
+    """Explain a missing or off-branch stored baseline without resolving Git again on normal checks."""
+    if kind == 'missing':
+        return f'{_recover_base(cfg)} to keep this comparison, or run python -m flowguard new-task to start at HEAD'
+    if kind == 'task' and ahead is None:
+        return 'available HEAD history does not contain the task start; its saved commit remains the baseline'
+    return ''
+
+
 def session_baseline(cfg, *, remember=False):
     """The comparison commit: `task_baseline`'s, recording nothing; None where nothing can be compared: outside
     Git, before the first commit, and for a recorded commit this repository lacks (kind 'missing', which pytest,
@@ -366,14 +399,21 @@ def remember_baseline(cfg, *, new_task=False, map_upgrade=None):
         map_upgrade.append(upgraded_from)
     known, ahead = _position(cfg, recorded) if recorded is not None else (False, None)
     if new_task:
-        _record_baseline(cfg, head, version)
         if recorded is None or recorded == head:
+            _record_baseline(cfg, head, version)
             return head, f'baseline: new task from HEAD {head[:12]}'
-        if not ahead:
-            return head, f'baseline: new task from HEAD {head[:12]} (was {recorded[:12]}' + ('' if known else ', not in this repository') + ')'
         from .deps import static_only       # a TS/JS project has no pytest run to compare with: its map checks do
-        once = (f'python -m flowguard check --static --base {recorded[:12]}' if static_only(cfg)
-                else f'python -m pytest --flowguard-base {recorded[:12]}')
+        compare = recorded if not known or ahead is None else recorded[:12]
+        once = (f'python -m flowguard check --static --base {compare}' if static_only(cfg)
+                else f'python -m pytest --flowguard-base {compare}')
+        recovery = _recover_base(cfg) if not known else ''
+        _record_baseline(cfg, head, version)
+        if not known:
+            return head, (f'baseline: new task from HEAD {head[:12]} (was {recorded[:12]}, not in this repository: '
+                          f'{recovery} and compare once with {once})')
+        if ahead is None:
+            return head, (f'baseline: new task from HEAD {head[:12]} (was {recorded[:12]}, outside the available history of HEAD: '
+                          f'compare the old start once with {once})')
         return head, (f'baseline: new task from HEAD {head[:12]} (was {recorded[:12]}, {_commits(ahead)} before HEAD: those changes '
                       f'are no longer compared; compare them once with {once})')
     if not _on_branch(cfg):

@@ -3557,9 +3557,12 @@ def field_lines(graph, name, written, marks=None, *, full=False):
     keep only a read's filter keys; for `table.column` each Prisma model `mapped_fields` resolves it to) or, in SQL,
     its table (`MapHandle.sql_reads`), the Python reads of a class's field (`MapHandle.field_reads`, one line per
     place: `reads Pane._hovered app/pane.py:11 Pane.highlighted (attribute)`), the callers one level up of each
-    function that writes it (an edge guessed by a name alone left out) and the test files whose imports reach a file that writes it (file-level facts), each
+    function that writes it (an edge guessed by a name alone left out) and the test files whose imports reach a file
+    that writes it (file-level facts). Class-body defaults declare a field. Each test is shown
     with what `marks(files)`, {file: words}, says of it (`cli._test_marks`: a test the project's test scope leaves
     out, or one in a folder its scripts run as a suite that reaches real databases and services)."""
+    from .health import class_default
+
     model = name.partition('.')[0]
     targets = sorted({f'{owner}.{field}' for owner, field in mapped_fields(graph, name).values()}) or [name]
     tables = {row.get('table') or model for row in written} or {model}
@@ -3574,12 +3577,13 @@ def field_lines(graph, name, written, marks=None, *, full=False):
     lines.extend(f'reads {model} {row["file"]}:{row["line"]} {row["function"]} ({row["method"]})'
                  for table in sorted(tables) for row in graph.sql_reads(table))
     lines.extend(dict.fromkeys(python_read_line(row, name) for row in graph.field_reads(name)))
-    for function in dict.fromkeys(row_function(row) for row in written if not row.get('unclear')):
+    writers = [row for row in written if not class_default(row)]
+    for function in dict.fromkeys(row_function(row) for row in writers if not row.get('unclear')):
         for caller in graph.callers(function, 1, guessed=False):
             node = graph.node(caller) or {}
             lines.append(f'caller of {function.partition(":")[2] or function}: {caller.partition(":")[2] or caller}'
                          + (f' ({node["file"]}:{node["line"]})' if node.get('file') else ''))
-    tests = graph._tests_for(sorted({row['file'] for row in written}), set())
+    tests = graph._tests_for(sorted({row['file'] for row in writers}), set())
     visible = {file: distance for file, distance in tests.items() if full or distance <= 1}
     said = marks(visible) if marks is not None and visible else {}
     for file, distance in visible.items():

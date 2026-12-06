@@ -270,6 +270,30 @@ def _slot(scope, stamp, lines=(), *, run='vitest', baseline='a' * 40, started=No
     return dict(payload, started=started) if started else payload
 
 
+def test_saved_copy_group_touches_keep_real_values_and_locations_without_the_storage_key(tmp_path, capsys):
+    left, right, spare = 'src/a|b.py:f', 'src/c.py:g', 'src/d.py:h'
+    member = f'{left}|{right};{left}|{spare}'
+    raw_touch = f'this change edits {member.partition(":")[2]}'
+    user_text = 'the recorded value was left | right'
+    lines = [('before', 'same:BILL', member, f'same BILL: {left} returns "left | right"', 'check the copies',
+              (left, right, spare), (raw_touch, user_text)),
+             ('before', 'same:ONE', 'src/one.py:write', 'same ONE: a single location record', 'check its rules',
+              ('src/one.py:write',), ('this change edits write',))]
+    cfg = load_config(tmp_path)
+    cache.keep_last(cfg, _slot('repo', 10.0, lines, run='pytest'))
+    original = cache.read_last(cfg)
+
+    for flags in ([], ['--full']):
+        assert cli.main(['--root', str(tmp_path), 'show', '--last', *flags]) == 0
+        output = capsys.readouterr().out.splitlines()
+        assert raw_touch not in '\n'.join(output), output
+        assert '    this change touches a file in this agreement' in output, output
+        assert '    finding same:BILL' in output and '    this change edits write' in output, output
+        assert '    ' + user_text in output and f'same BILL: {left} returns "left | right"' in '\n'.join(output), output
+        assert all(f'    at {place}' in output for place in (left, right, spare)), output
+        assert cache.read_last(cfg) == original
+
+
 RED = ('red', 'same:WEB_LIMIT', 'web/src/a.ts:over', 'same WEB_LIMIT: on x=3: web/src/a.ts:over returns False, web/src/b.ts:enough '
        'returns True', 'decide which copy is right, then make the other agree', ('web/src/a.ts:over', 'web/src/b.ts:enough'))
 

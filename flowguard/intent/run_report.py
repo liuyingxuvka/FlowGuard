@@ -298,14 +298,23 @@ def _timing_lines(timing):
 def _finding_line(line, *, locations=None, detail=None):
     """The same complete finding and details in both saved-run views."""
     from .signals import family_of, not_compared_details
+    family = family_of(line['name'])
     if detail is None:
         detail = not_compared_details(line['detail'])[2] if line['kind'] == 'not compared' else line['detail']
+    if line['kind'] == 'before' and family == 'same' and line['function'] not in line['places']:
+        # A compared copy group uses joined `path:function` pairs as its member identity. In the stored
+        # detail, deliver names that identity after the first colon even for a file-only touch.
+        member = line['function'].partition(':')[2]
+        _, separator, partner = member.partition('|')
+        if separator and ':' in partner:
+            leaked = f'this change edits {member}'
+            detail = ('this change touches a file in this agreement' if reason == leaked else reason for reason in detail)
     result = [f'{line["kind"]}: {line["text"]}' + (f' -> {line["step"]}' if line['step'] else '')]
     result.extend('    ' + reason for reason in detail)
     if locations is not None:
         places = line['places'] or [locations.get(line['function'])]
         result.extend(f'    at {place}' for place in dict.fromkeys(places) if place)
-    if family_of(line['name']) not in ('', 'input'):
+    if family not in ('', 'input'):
         result.append(f'    finding {line["name"]}')
     return result
 

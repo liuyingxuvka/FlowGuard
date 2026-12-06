@@ -9,6 +9,9 @@ description = "Find existing decisions and check necessary copies against one ex
 requires-python = ">=3.11"
 dependencies = ["pytest>=8.0"]
 
+[project.urls]
+Repository = "https://github.com/liuyingxuvka/FlowGuard"
+
 [project.optional-dependencies]
 dev = ["setuptools>=61", "wheel", "pytest-mock>=3.14"]
 languages = [

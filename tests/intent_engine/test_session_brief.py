@@ -563,7 +563,8 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
     for arguments, pytest_run in _RUNS:
         code, text = _run(root, *arguments, pytest_run=pytest_run)
         assert code == 0 and 'changed: ' not in text, (arguments, text)
-        _reported_title(text, f'since {gone[:7]}, not in this repository: nothing compared; run python -m flowguard new-task')
+        _reported_title(text, f'since {gone[:7]}, not in this repository: nothing compared; fetch the branch '
+                              'containing it to keep this comparison, or run python -m flowguard new-task to start at HEAD')
         assert cache.task_baseline(cfg) == (gone, 'missing') and cache.session_baseline(cfg) is None, arguments
     prepared = vitest.prepare(root)
     seconds = prepared.pop('seconds')
@@ -580,6 +581,87 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
     code, text = _run(root, pytest_run=True)
     assert code == 0 and 'changed: eligible (app.py:2): (days=4) was False, now True; 1/2 inputs differ -> if you meant it, say so' in text, text
     _reported_title(text, f'since {head[:7]}')
+
+
+def _fee_copies(tmp_path):
+    root, cfg = _plain(tmp_path)
+    (root / 'app.py').write_text('# flowguard: same LIMIT ref\ndef eligible(days: int):\n    return days <= 3\n')
+    (root / 'peer.py').write_text('# flowguard: same LIMIT\ndef preview(days: int):\n    return days <= 3\n')
+    git(root, 'add', '.')
+    git(root, 'commit', '-qm', 'matched limits')
+    return root, cfg
+
+
+def _edit_fee_drift(root):
+    (root / 'peer.py').write_text('# flowguard: same LIMIT\ndef preview(days: int):\n    return days <= 4\n')
+
+
+def test_missing_shallow_baseline_is_unverified_and_recoverable_without_resetting_task(tmp_path):
+    root, cfg = _fee_copies(tmp_path)
+    assert _run(root, 'new-task')[0] == 0
+    before = git(root, 'rev-parse', 'HEAD')
+    git(root, 'commit', '-qm', 'one later commit', '--allow-empty')
+    clone = tmp_path / 'shallow'
+    git(root, 'clone', '-q', '--depth', '1', root.as_uri(), str(clone))
+    local = load_config(clone)
+    local.cache.mkdir(parents=True)
+    with (closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as original,
+          closing(sqlite3.connect(local.cache / 'task.sqlite')) as restored):
+        original.backup(restored)
+    assert git(clone, 'rev-parse', '--is-shallow-repository') == 'true'
+    assert cache.task_baseline(local) == (before, 'missing')
+
+    for route in [('check',), ('check', '--static')]:
+        code, text = _run(clone, *route)
+        assert code == 0 and not any(line.startswith('red:') for line in text.splitlines()), text
+        assert 'nothing compared' in text and 'git fetch --deepen 1' in text and 'new-task to start at HEAD' in text, text
+        saved = cache.read_runs(local)
+        code, text = _run(clone, *route, '--base', before)
+        assert code == 2 and f'cannot resolve baseline {before!r}' in text and 'fatal:' in text, text
+        assert 'git fetch --deepen 1' in text and cache.read_runs(local) == saved, text
+    code, text = _run(clone, '--flowguard-base', before, pytest_run=True)
+    assert code == 4 and f'cannot resolve baseline {before!r}' in text and 'git fetch --deepen 1' in text, text
+    known = clone / '.flowguard/known.toml'
+    known.write_text('[known.invalid]\nsites=["app.py:eligible"]\nwhy="Fixture current setting."\nact="wrong-action"\n')
+    for route in [('check',), ('check', '--static')]:
+        code, text = _run(clone, *route)
+        reds = [line for line in text.splitlines() if line.startswith('red:')]
+        assert code == 1 and len(reds) == 1 and reds[0].startswith('red: known.invalid:'), text
+        assert 'nothing compared' in text and cache.task_baseline(local) == (before, 'missing'), text
+    known.unlink()
+
+    git(clone, 'fetch', '--deepen', '1')
+    assert cache.task_baseline(local) == (before, 'task')
+    code, text = _run(clone, 'show', '--last')
+    assert code == 0 and 'nothing compared' in text and 'git fetch --deepen 1' in text, text
+    _edit_fee_drift(clone)
+    code, text = _run(clone, 'check')
+    assert code == 1 and 'red: same LIMIT' in text and 'nothing compared' not in text, text
+    assert cache.task_baseline(local) == (before, 'task')
+
+
+def test_squash_keeps_an_available_old_baseline_until_new_task_and_can_recover_it_once(tmp_path):
+    root, cfg = _fee_copies(tmp_path)
+    git(root, 'switch', '-qc', 'feature')
+    git(root, 'commit', '-qm', 'feature start', '--allow-empty')
+    before = git(root, 'rev-parse', 'HEAD')
+    assert _run(root, 'new-task')[0] == 0
+    _edit_fee_drift(root)
+    git(root, 'commit', '-qam', 'only offline preview changed')
+    git(root, 'switch', '-q', 'main')
+    git(root, 'merge', '--squash', 'feature')
+    git(root, 'commit', '-qm', 'squash feature')
+    head = git(root, 'rev-parse', 'HEAD')
+    ancestry = subprocess.run(['git', 'merge-base', '--is-ancestor', before, head], cwd=root, capture_output=True)
+    assert ancestry.returncode == 1 and cache.task_baseline(cfg) == (before, 'task')
+    code, text = _run(root, 'check')
+    assert code == 1 and 'red: same LIMIT' in text and 'history does not contain the task start' in text, text
+    assert cache.task_baseline(cfg) == (before, 'task')
+    code, text = _run(root, 'new-task')
+    assert code == 0 and 'outside the available history of HEAD' in text, text
+    assert f'python -m pytest --flowguard-base {before}' in text and cache.task_baseline(cfg) == (head, 'task'), text
+    code, text = _run(root, 'check', '--base', before)
+    assert code == 1 and 'red: same LIMIT' in text and cache.task_baseline(cfg) == (head, 'task'), text
 
 
 def test_ledger_check_names_a_recorded_task_start_this_repository_lacks(tmp_path):

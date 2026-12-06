@@ -23,11 +23,8 @@ def check(cfg, base=None):
     """Compare Git's baseline, never a cache that might already have forgotten a deleted rule."""
     from .owners import baseline
     revision = baseline(cfg, base)
-    if base is not None:
-        git_run(cfg.root, 'rev-parse', '--verify', base + '^{commit}')
     if revision is None:
-        shallow = git_run(cfg.root, 'rev-parse', '--is-shallow-repository', allowed=(0, 128))
-        return ['anchor gone (no history: use fetch-depth 0)'] if shallow.stdout.strip() == b'true' else []
+        return []      # the report names the unavailable comparison; it cannot establish a history regression
     previous = scan(cfg, _texts(cfg, revision, cfg.rel(cfg.intent)))
     current = scan(cfg)
     red = []

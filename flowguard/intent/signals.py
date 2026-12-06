@@ -381,17 +381,17 @@ def version():
     return '.'.join(__version__.split('.')[:2])
 
 
-def baseline_label(baseline, kind, ahead=None, option='--flowguard-base'):
+def baseline_label(baseline, kind, ahead=None, option='--flowguard-base', context=''):
     """What the first line says a run compared with: the task start (`since 99f025e`, and how many commits HEAD
     lies after it), HEAD standing in (`since HEAD 99f025e`), an explicit baseline by the option that named it
     (`since --base release/task-start`), a recorded start this repository lacks, or none. A full commit id is
     shortened to its first seven characters; anything else (a branch, a tag, HEAD~1, an abbreviated id) is printed
-    as it was given."""
+    as it was given. A live run can include the recovery or comparison context it established."""
     if not baseline:
         return 'no baseline: nothing compared'
     short = baseline[:7] if SHA.fullmatch(baseline) else baseline
     if kind == 'missing':
-        return f'since {short}, not in this repository: nothing compared; run python -m flowguard new-task'
+        return f'since {short}, not in this repository: nothing compared; {context or "run python -m flowguard new-task"}'
     if kind == 'base':
         return f'since {option} {short}'
     if kind == 'recorded':
@@ -400,7 +400,7 @@ def baseline_label(baseline, kind, ahead=None, option='--flowguard-base'):
         return f'since HEAD {short}'
     if ahead:
         return f'since {short}, {ahead} commit{"" if ahead == 1 else "s"} before HEAD'
-    return f'since {short}'
+    return f'since {short}' + (f', {context}' if context else '')
 
 
 UNTOUCHED_COMPARISON = 'not touched by this change'
@@ -514,7 +514,7 @@ def saved_backlog(snapshot, shown):
             *(f'    {name}: {_unarrowed(short)}' for name, short in structure)]
 
 
-def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note=''):
+def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note='', baseline_context=''):
     """The first line of a run: `FlowGuard 4.3 (since 99f025e): 1 red, 2 known; 3.4 s`. Every kind is counted before
     the budget, red always, the others when there are any. Ordinary functions observed in project tests have their own
     background summary outside the headline's not compared count. The standing backlog is also outside the counts.
@@ -527,7 +527,7 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
     counts = Counter(line.kind for line in lines if line.name != STANDING_BACKLOG and not _untouched(line)
                      and (line.kind != 'not compared' or not_compared_details(line.detail)[0] != 'project_tests'))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
-    return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option)}): {", ".join(told)}'
+    return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option, baseline_context)}): {", ".join(told)}'
             + (f'; {_one_line(note)}' if note else '') + f'; {seconds:.1f} s')
 
 
@@ -575,7 +575,7 @@ def _guard_activity(lines, names, room):
         if len(decisions) == 1:
             parts.append(_said(decisions[0], names, cap=False))
         elif decisions:
-            names_here = ', '.join(dict.fromkeys(_unarrowed(line.name) for line in decisions))
+            names_here = ', '.join(dict.fromkeys(_unarrowed(line.name.removeprefix(f'{kind}:')) for line in decisions))
             step = f' -> {LOOSENED_STEP}' if kind == 'loosened' else ''
             parts.append(f'{kind}: {names_here}{step}')
     if not parts:

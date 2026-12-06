@@ -106,6 +106,17 @@ produce `refers` edges. JavaScript and TypeScript function arguments and literal
 These references keep their source locations and stay outside call counts, call trees and impact selection.
 The view lists up to five source locations and `show NAME --full` lists all of them.
 
+## Identify the installation
+
+There is an unrelated project called `flowguard` on PyPI. From outside the project, use
+`python -m pip show flowguard` with the interpreter you plan to use to check the package location. The name
+and version alone cannot establish provenance. If the origin is unclear, ask before installing from the
+GitHub source or a release listed in the [Skill](SKILL.md). Then run `python -m flowguard --version`.
+
+The generated npm checks identify the FlowGuard project modules before loading them. If they find the
+unrelated package, their diagnostic gives the interpreter, its selected package path and the GitHub project.
+If the interpreter was picked automatically, ordinary tests can still run when FlowGuard is unavailable.
+
 ## Executable two-copy example
 
 In this throwaway example, put this in `policy.txt`:

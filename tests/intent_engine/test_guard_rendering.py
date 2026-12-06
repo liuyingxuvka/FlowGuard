@@ -101,6 +101,18 @@ def test_guard_keeps_one_long_scope_diagnostic_without_counting_ordinary_tests_a
                          '-> sealed comparison unavailable')
 
 
+def test_grouped_loosened_decisions_show_their_ids_without_repeating_the_kind():
+    first = Line('loosened', 'loosened:rule.cancellable-long-steps', text='rule.cancellable-long-steps changed',
+                 step=signals.LOOSENED_STEP)
+    second = Line('loosened', 'loosened:known.calibration', text='known.calibration changed', step=signals.LOOSENED_STEP)
+    history = standing_backlog([('copies:old', 'old copies')])
+    output = _render([history, first, second])
+    assert len(output) == 3
+    assert output[1].startswith('loosened: rule.cancellable-long-steps, known.calibration | '), output
+    assert output[1].count('loosened:') == 1 and signals.LOOSENED_STEP in output[1], output
+    assert first.name == 'loosened:rule.cancellable-long-steps' and second.name == 'loosened:known.calibration'
+
+
 def test_unfinished_comparison_keeps_its_test_selector_and_other_named_gaps_within_three_lines():
     command = 'run npm test -- src/rare.test.ts flowguard.static.test.mjs'
     unfinished = signals.unfinished_copy_comparison(

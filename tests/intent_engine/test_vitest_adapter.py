@@ -3381,6 +3381,60 @@ def test_a_project_where_flowguard_is_not_installed_runs_its_tests_as_without_it
     assert not TITLE.search(text), text
 
 
+def test_vitest_names_an_unrelated_flowguard_package_without_running_it(vitest_home):
+    root = _commit(vitest_home / 'unrelated-package', {
+        'package.json': '{"name":"origin-fixture","private":true,"type":"module","scripts":{"test":"vitest run"},'
+                        '"devDependencies":{"vitest":"' + VITEST + '"}}',
+        'tests/ordinary.test.ts': "import {it,expect} from 'vitest'; it('ordinary', () => expect(2 + 2).toBe(4));\n",
+        'static-only.config.mjs': 'export default {};\n',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    assert (root / 'flowguard.static.test.mjs').is_file() and (root / 'flowguard.vitest.mjs').is_file()
+    _commit(root, message='enable project checks')
+    foreign = root.parent / 'unrelated-package-python'
+    marker = foreign / 'foreign-imported'
+    _write(foreign, {
+        'flowguard/__init__.py': '''
+            from pathlib import Path
+            from os import environ
+            Path(environ['FG_LOOKUP_TEST_MARKER']).write_text('the unrelated module ran')
+            __version__ = '6.2.0'
+        ''',
+        'flowguard/__main__.py': 'print("6.2.0")\n',
+    })
+    base = _environment()
+    env = dict(base, PYTHONPATH=os.pathsep.join((str(foreign), base['PYTHONPATH'])), FG_LOOKUP_TEST_MARKER=str(marker))
+    command = [_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run']
+
+    def run(arguments, environment):
+        result = subprocess.run([*command, *arguments], cwd=root, capture_output=True, encoding='utf-8',
+                                timeout=180, env=environment)
+        text = display_text(ANSI.sub('', result.stderr + result.stdout))
+        assert not marker.exists(), text
+        return result.returncode, text
+
+    def wrong_package(text):
+        assert 'a different package named flowguard was found' in text, text
+        assert 'unrelated-package-python' in text and 'https://github.com/liuyingxuvka/FlowGuard' in text, text
+
+    code, text = run([], env)
+    assert code == 1 and 'FLOWGUARD_PYTHON cannot import flowguard' in text, text
+    wrong_package(text)
+    code, text = run(['--config', 'static-only.config.mjs'], env)
+    assert code == 1 and re.search(r'Tests +1 failed \| 1 passed', text), text
+    wrong_package(text)
+
+    env.pop('FLOWGUARD_PYTHON')
+    code, text = run([], env)
+    assert code == 0 and re.search(r'Tests +1 passed \| 1 skipped \(2\)', text), text
+    assert not TITLE.search(text), text
+    wrong_package(text)
+
+    code, text = run(['--reporter', 'verbose'], base)
+    assert code == 0 and re.search(r'Tests +\d+ passed', text) and TITLE.search(text), text
+    assert 'ordinary' in text and 'FlowGuard check --static' in text and 'skipped' not in text, text
+
+
 ISO_WEEK = '''
     function isoWeek(date: Date): number {
       const day = date.getUTCDay() || 7;

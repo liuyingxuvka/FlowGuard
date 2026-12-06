@@ -743,10 +743,12 @@ class Observations:
         # lies after a recorded start, and names one this repository lacks (kind 'missing': nothing is compared).
         self.baseline_error = state.start_error
         task = kind = self.baseline_ahead = None
+        self.baseline_context = ''
         if self.baseline_error is None and not self.comparison_requested:
             try:
                 task, kind, self.baseline_ahead = cache.task_start(self.cfg, record=not state.mode,
                                                                   map_timer=partial(state.timed, 'map'))
+                self.baseline_context = cache.baseline_context(self.cfg, kind, self.baseline_ahead)
             except MapError as error:
                 self.baseline_error = error
         self.baseline_kind = 'base' if self.comparison_requested else kind or 'HEAD'
@@ -754,7 +756,10 @@ class Observations:
         baseline = None if self.baseline_error is not None else self.requested_base or task or 'HEAD'
         self.runtime = state.runtime = Runtime(self.cfg.root, baseline)
         if self.requested_base and self.runtime._baseline_error:
-            raise pytest.UsageError(self.runtime._baseline_error)
+            error = self.runtime._baseline_error
+            if error == 'baseline is unavailable':
+                error = cache.base_problem(self.cfg, self.requested_base) or error
+            raise pytest.UsageError(error)
         # The flowguard comments: the model's index, else read without the map (`differences._source_index`), which
         # names their modules by the map's import roots. Where those roots cannot be read (a pyproject.toml they read,
         # `roots.config_roots`), or the map the loader needed could not be built (`Model.map_error`), none is read:
@@ -1688,7 +1693,8 @@ class Observations:
         session did not cover when it ended early (`note`)."""
         from . import signals
         heading = signals.title(self.lines, baseline=self.missing or self.runtime.baseline, kind=self.baseline_kind,
-                                ahead=self.baseline_ahead, seconds=seconds, note=self.note)
+                                ahead=self.baseline_ahead, seconds=seconds, note=self.note,
+                                baseline_context=self.baseline_context)
         return signals.render_block(self.lines, title=heading, files=self.repository)
 
     def last(self, seconds):
