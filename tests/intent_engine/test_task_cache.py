@@ -1,11 +1,16 @@
 """Task receipts survive rebuilding their disposable source map."""
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
+from types import SimpleNamespace
+
+import pytest
 
 from flowguard.intent import cache
+from flowguard.intent.cli import screen
 from flowguard.intent.config import load_config
 from flowguard.intent.signals import last_run
 from flowguard.structure import store
@@ -213,8 +218,161 @@ def test_task_cache_format_refuses_old_receipts_then_records_a_new_start(tmp_pat
     assert cache.task_baseline(cfg)[1] == 'task'
 
 
+def _free_pages(path):
+    free, = rows(path, 'PRAGMA freelist_count')[0]
+    pages, = rows(path, 'PRAGMA page_count')[0]
+    return free, pages
+
+
+def _leave_free_pages(path, data_bytes=0):
+    with closing(sqlite3.connect(path)) as con, con:
+        con.execute('CREATE TABLE reclaimable(value BLOB)')
+        if data_bytes:
+            con.execute('INSERT INTO reclaimable VALUES(zeroblob(?))', (data_bytes,))
+        con.execute('DROP TABLE reclaimable')
+    return _free_pages(path)
+
+
+def test_vacuum_skips_a_healthy_map_and_reclaims_a_fragmented_map(tmp_path):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    cfg = load_config(tmp_path)
+    free, pages = _leave_free_pages(db)
+    assert 0 < free * 4 <= pages
+    before = db.read_bytes()
+    assert cache._vacuum_map(cfg) == ''
+    assert _free_pages(db) == (free, pages)
+    assert db.read_bytes() == before
+
+    free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
+    assert free * 4 > pages
+    source = rows(db, 'SELECT path, sha FROM file')
+    assert cache._vacuum_map(cfg) == ''
+    compacted, remaining = _free_pages(db)
+    assert compacted == 0 and remaining < pages
+    assert rows(db, 'SELECT path, sha FROM file') == source
+    assert rows(db, 'PRAGMA quick_check') == [('ok',)]
+
+
+def test_new_task_reports_short_disk_space_before_compacting(tmp_path, monkeypatch, capsys):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
+    assert free * 4 > pages
+    needed = 2 * db.stat().st_size
+    monkeypatch.setattr(cache.shutil, 'disk_usage', lambda location: SimpleNamespace(free=17))
+    cfg = load_config(tmp_path)
+    assert screen(cfg, new_task=True) == 0
+    assert (f'.flowguard/cache/map.sqlite compaction skipped: needs {needed} bytes free, '
+            f'17 bytes available on {db.resolve().parent}') in capsys.readouterr().err
+    assert _free_pages(db) == (free, pages)
+    assert cache.session_baseline(cfg) == git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+
+
+def test_new_task_reports_the_original_compaction_space_error(tmp_path, monkeypatch, capsys):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
+    assert free * 4 > pages
+
+    def unreadable(location):
+        raise PermissionError('workspace volume information unavailable')
+
+    monkeypatch.setattr(cache.shutil, 'disk_usage', unreadable)
+    cfg = load_config(tmp_path)
+    assert screen(cfg, new_task=True) == 0
+    assert 'compaction space could not be verified: workspace volume information unavailable' in capsys.readouterr().err
+    assert _free_pages(db) == (free, pages)
+    assert cache.session_baseline(cfg) == git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+
+
+@pytest.mark.parametrize('explicit_location', (False, True))
+def test_vacuum_checks_a_separate_sqlite_temp_volume(tmp_path, monkeypatch, explicit_location):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
+    assert free * 4 > pages
+    temporary = tmp_path / 'sqlite-temp'
+    temporary.mkdir()
+    if os.name == 'nt':
+        for name in ('TMP', 'TEMP', 'USERPROFILE'):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv('TMP' if explicit_location else 'SystemRoot', str(temporary))
+    else:
+        monkeypatch.delenv('SQLITE_TMPDIR', raising=False)
+        monkeypatch.delenv('TMPDIR', raising=False)
+        if explicit_location:
+            monkeypatch.setenv('SQLITE_TMPDIR', str(temporary))
+        else:
+            temporary = Path('/var/tmp')
+            actual_access = os.access
+            monkeypatch.setattr(os, 'access', lambda path, mode, **kwargs:
+                                Path(path) == temporary or actual_access(path, mode, **kwargs))
+    actual_stat = Path.stat
+
+    def stat(path, **options):
+        if path == temporary:
+            fields = list(actual_stat(tmp_path, **options))
+            fields[2] += 1  # st_dev, the volume id
+            return os.stat_result(fields)
+        return actual_stat(path, **options)
+
+    checked = []
+
+    def disk_usage(location):
+        checked.append(location)
+        return SimpleNamespace(free=42 if location == temporary else 2 * db.stat().st_size)
+
+    monkeypatch.setattr(Path, 'stat', stat)
+    monkeypatch.setattr(cache.shutil, 'disk_usage', disk_usage)
+    assert f'42 bytes available on {temporary}' in cache._vacuum_map(load_config(tmp_path))
+    assert checked == [db.resolve().parent, temporary]
+    assert _free_pages(db) == (free, pages)
+
+
+def test_vacuum_rechecks_free_pages_when_another_connection_reclaimed_them(tmp_path, monkeypatch):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
+    assert free * 4 > pages
+    estimate = cache._vacuum_bytes
+    seen = []
+
+    def reclaimed(con):
+        needed = estimate(con)
+        if not seen:
+            with closing(sqlite3.connect(db)) as other:
+                other.execute('VACUUM')
+        seen.append(needed)
+        return needed
+
+    def unexpected_space_check(location):
+        raise AssertionError('The map no longer needs compaction.')
+
+    monkeypatch.setattr(cache, '_vacuum_bytes', reclaimed)
+    monkeypatch.setattr(cache.shutil, 'disk_usage', unexpected_space_check)
+    assert cache._vacuum_map(load_config(tmp_path)) == ''
+    assert seen == [pages * 2 * rows(db, 'PRAGMA page_size')[0][0], 0]
+    assert rows(db, 'PRAGMA quick_check') == [('ok',)]
+
+
+def test_show_last_full_reports_both_cache_file_sizes(tmp_path, capsys):
+    db = repository(tmp_path)
+    assert cli.main(['new-task'], cwd=tmp_path) == 0
+    capsys.readouterr()
+    assert cli.main(['show', '--last'], cwd=tmp_path) == 0
+    assert 'cache map.sqlite:' not in capsys.readouterr().out
+    assert cli.main(['show', '--last', '--full'], cwd=tmp_path) == 0
+    report = capsys.readouterr().out
+    for path in (db, db.with_name('task.sqlite')):
+        assert f'cache {path.name}: {path.stat().st_size} bytes' in report
+
+
 def test_new_task_reports_failed_vacuum_after_recording_the_baseline(tmp_path, capsys):
     db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
+    assert free * 4 > pages
     before = disk_full('map.sqlite', 'VACUUM')
     assert cli.main(['new-task'], cwd=tmp_path, before_main=before) == 0
     assert '.flowguard/cache/map.sqlite could not be compacted: database or disk is full' in capsys.readouterr().err
@@ -227,8 +385,7 @@ def test_new_task_reports_failed_vacuum_after_recording_the_baseline(tmp_path, c
     assert 'could not be compacted' not in ordinary.stdout + ordinary.stderr
 
 
-def test_directory_link_relocates_one_worktree_cache_without_git_noise(tmp_path):
-    import os
+def test_directory_link_relocates_one_worktree_cache_without_git_noise(tmp_path, monkeypatch, capsys):
     import subprocess
     worktree, disk = tmp_path / 'worktree', tmp_path / 'other-filesystem'
     worktree.mkdir()
@@ -248,6 +405,19 @@ def test_directory_link_relocates_one_worktree_cache_without_git_noise(tmp_path)
     assert (disk / 'map.sqlite').samefile(db)
     assert (disk / 'task.sqlite').samefile(db.with_name('task.sqlite'))
     assert git(worktree, 'status', '--short') == b''
+    free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
+    assert free * 4 > pages
+    checked = []
+
+    def disk_usage(location):
+        checked.append(location)
+        return SimpleNamespace(free=31)
+
+    monkeypatch.setattr(cache.shutil, 'disk_usage', disk_usage)
+    assert screen(load_config(worktree), new_task=True) == 0
+    assert f'31 bytes available on {disk.resolve()}' in capsys.readouterr().err
+    assert checked == [disk.resolve()]
+    assert _free_pages(db) == (free, pages)
 
 
 def test_cache_writer_keys_and_tables_have_one_owner(tmp_path):

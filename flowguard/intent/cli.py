@@ -437,10 +437,15 @@ def show_last(cfg, full=False):
     prints it, then what the brief counts
     besides their lines (`_kept_lines`). Read from the cache (`cache.read_runs`, `cache.read`), without building the
     map."""
-    from ..structure.store import MapCacheError
+    from ..structure.store import MapCacheError, _cache_space
     from .differences import display
     runs, kept = cache.read_runs(cfg), _kept_lines(cfg, cache.read(cfg))
     notices = cache.cache_notices(cfg)
+    if full:
+        for name in ('map.sqlite', 'task.sqlite'):
+            path = cfg.cache / name
+            if path.is_file():
+                notices.append(f'cache {name}: {_cache_space(path)}')
     installation = [NO_RULES_BLOCK] if _partial_installation(cfg) else []
     if not runs and not kept and not notices and not installation:
         print('FlowGuard: no last run recorded')

@@ -4,8 +4,10 @@ from __future__ import annotations
 import ast
 from contextlib import closing, contextmanager, nullcontext
 import json
+import os
 import re
 from pathlib import Path
+import shutil
 import sqlite3
 import time
 
@@ -255,14 +257,57 @@ def _record_baseline(cfg, commit, map_version=None, *, replace=True):
     return commit, True
 
 
+def _vacuum_bytes(con):
+    """Free space for a VACUUM when more than a quarter of the map is unused."""
+    pages, = con.execute('PRAGMA page_count').fetchone()
+    free, = con.execute('PRAGMA freelist_count').fetchone()
+    if free * 4 <= pages:
+        return 0
+    page_size, = con.execute('PRAGMA page_size').fetchone()
+    # SQLite may need a temporary database and a rollback journal during the rewrite.
+    return 2 * pages * page_size
+
+
+def _vacuum_locations(path):
+    """The actual map directory and the SQLite temp volume if separate."""
+    target = path.resolve().parent
+    if os.name == 'nt':
+        names = ('TMP', 'TEMP', 'USERPROFILE', 'SystemRoot')
+        temporary = next((Path(folder) for name in names if (folder := os.environ.get(name))), None)
+    else:
+        folders = (os.environ.get('SQLITE_TMPDIR'), os.environ.get('TMPDIR'), '/var/tmp', '/usr/tmp', '/tmp', '.')
+        temporary = next((Path(folder) for folder in folders
+                          if folder and Path(folder).is_dir() and os.access(folder, os.W_OK | os.X_OK)), None)
+    if temporary is not None and temporary.stat().st_dev != target.stat().st_dev:
+        return target, temporary.resolve()
+    return (target,)
+
+
 def _vacuum_map(cfg):
-    """Try to reclaim disposable pages at explicit new-task, after committing the start."""
+    """Reclaim disposable pages at explicit new-task when the map and disk make it worthwhile."""
     path = cfg.cache / 'map.sqlite'
     try:
         with closing(sqlite3.connect(path, timeout=CACHE_TIMEOUT)) as con:
+            if not _vacuum_bytes(con):
+                return ''
+            # A second new-task may have compacted this map while this one waited. SQLite
+            # keeps the exclusive lock after this transaction until the connection closes.
+            con.execute('PRAGMA locking_mode=EXCLUSIVE')
+            with con:
+                con.execute('BEGIN EXCLUSIVE')
+                needed = _vacuum_bytes(con)
+            if not needed:
+                return ''
+            for location in _vacuum_locations(path):
+                available = shutil.disk_usage(location).free
+                if available < needed:
+                    return (f'.flowguard/cache/map.sqlite compaction skipped: needs {needed} bytes free, '
+                            f'{available} bytes available on {location}')
             con.execute('VACUUM')
     except sqlite3.OperationalError as error:
         return f'.flowguard/cache/map.sqlite could not be compacted: {error}'
+    except OSError as error:
+        return f'.flowguard/cache/map.sqlite compaction space could not be verified: {error}'
     return ''
 
 
