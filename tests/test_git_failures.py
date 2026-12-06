@@ -259,3 +259,27 @@ def test_a_folder_or_a_submodule_where_a_file_is_asked_is_no_file_there(tmp_path
         assert git_blob(root, revision, 'shelf/vendor') is None, revision
         assert git_blob(root, revision, 'shelf/loans.py') == b'def value(): return 1\n', revision
     assert git_blobs(root, 'HEAD', ['shelf/vendor', 'shelf/loans.py']) == {'shelf/loans.py': b'def value(): return 1\n'}
+
+
+def test_scoped_head_attachment_uses_the_same_git_launch_as_the_commit(tmp_path, monkeypatch):
+    from flowguard.map import common
+
+    root = _committed_shelf_project(tmp_path)
+    scope = root / 'shelf'
+    launches = []
+    run = common._run_git
+
+    def counted(path, args, **kwargs):
+        launches.append(args)
+        return run(path, args, **kwargs)
+
+    monkeypatch.setattr(common, '_run_git', counted)
+    for attached in (True, False):
+        if not attached:
+            _git(root, 'checkout', '--detach', '-q')
+        assert common.git_symbolic_head(scope) is attached
+        launches.clear()
+        with common.git_read_scope(scope):
+            assert common.git_head(scope)
+            assert common.git_symbolic_head(scope) is attached
+        assert len(launches) == 1 and launches[0][0] == 'rev-parse'

@@ -261,6 +261,7 @@ class _GitLocation:
     prefix: str
     head: str
     shallow: bytes
+    symbolic_head: bool | None
 
 
 @dataclass(frozen=True)
@@ -300,15 +301,21 @@ class _GitReads:
     def _location(self):
         result = _run_git(self.root, ('rev-parse', '--path-format=absolute', '--is-inside-work-tree',
                           '--is-inside-git-dir', '--git-common-dir', '--is-shallow-repository',
-                          '--git-path', 'index', '--show-toplevel', '--show-prefix', 'HEAD', 'HEAD^{commit}'),
-                          allowed=(0, 1, 128, 129))
+                          '--git-path', 'index', '--show-toplevel', '--show-prefix', 'HEAD', 'HEAD^{commit}',
+                          '--symbolic-full-name', 'HEAD'), allowed=(0, 1, 128, 129))
         rows = result.stdout.splitlines()
-        if result.returncode or len(rows) != 9 or rows[:2] != [b'true', b'false'] or rows[-1] != rows[-2]:
+        if result.returncode or len(rows) not in (9, 10) or rows[:2] != [b'true', b'false'] or rows[7] != rows[8]:
             return None
-        common, shallow, index, top, prefix, head = map(os.fsdecode, rows[2:-1])
+        common, shallow, index, top, prefix, head = map(os.fsdecode, rows[2:8])
         if not _GIT_REF.fullmatch(head) or shallow not in ('true', 'false'):
             return None
-        return _GitLocation(Path(common).resolve(), Path(index), Path(top).resolve(), prefix, head, rows[3])
+        symbolic = None
+        if len(rows) == 10 and not result.stderr:
+            if rows[9] == b'HEAD':
+                symbolic = False
+            elif rows[9].startswith(b'refs/'):
+                symbolic = True
+        return _GitLocation(Path(common).resolve(), Path(index), Path(top).resolve(), prefix, head, rows[3], symbolic)
 
     def matches(self, root):
         return self.location is not None and Path(root).resolve() in (self.root, self.location.top)
@@ -572,6 +579,14 @@ def git_head(root) -> str | None:
     git_run(root, "log", "-1", "--format=%H")  # raises with Git's diagnosis ("your current branch appears to be broken")
     raise MapError(f"HEAD in {root} names no commit and no new branch")
 
+
+
+def git_symbolic_head(root) -> bool:
+    """Whether HEAD is attached, from the same Git snapshot as its resolved commit in a static check."""
+    view = _git_reads(root)
+    if view is not None and view.location.symbolic_head is not None:
+        return view.location.symbolic_head
+    return git_run(root, 'symbolic-ref', '-q', 'HEAD', allowed=(0, 1)).returncode == 0
 
 
 def git_path_object(root, revision: str, relative: str) -> str | None:

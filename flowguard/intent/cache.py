@@ -194,8 +194,8 @@ def _position(cfg, recorded):
 
 def _on_branch(cfg):
     """Is HEAD a branch (not detached)?"""
-    from flowguard.map.common import git_run
-    return git_run(cfg.root, 'symbolic-ref', '-q', 'HEAD', allowed=(0, 1)).returncode == 0
+    from flowguard.map.common import git_symbolic_head
+    return git_symbolic_head(cfg.root)
 
 
 def _recorded_baseline(cfg):
