@@ -262,3 +262,64 @@ def test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_s
     assert outcome in shown.splitlines() and lines[1] in shown, shown
     assert '    Traceback (most recent call last):' in shown and "    KeyError: 'src/app/comparison_commands.py'" in shown, shown
     assert 'in broken' in shown, shown
+
+
+@pytest.mark.parametrize('storage_fault', ['ENOSPC', 'EACCES'])
+def test_observation_store_failure_keeps_pytests_application_outcomes(tmp_path, storage_fault):
+    root = tmp_path / 'observation-store'
+    write(root, 'pyproject.toml', '[tool.pytest.ini_options]\naddopts = "-p flowguard.intent.plugin"\n')
+    write(root, '.gitignore', '.flowguard/cache/\n__pycache__/\n')
+    write(root, 'clock_calc.py', '''
+original = ValueError('original application error')
+
+# flowguard: same DELAY
+def delay(days: int) -> int:
+    if days < 0:
+        raise original
+    return days + 10
+''')
+    write(root, 'test_clock_calc.py', '''
+import pytest
+from clock_calc import delay, original
+
+def test_result():
+    assert delay(7) == 17
+
+def test_error_identity():
+    with pytest.raises(ValueError) as found:
+        delay(-1)
+    assert found.value is original
+
+def test_application_failure():
+    delay(-1)
+''')
+    write(root, 'conftest.py', f'''
+import errno
+from flowguard.intent import cache
+
+original = cache.put_meta
+attempted = False
+
+def put_meta(con, key, value, **kw):
+    global attempted
+    if key == 'runtime_observations':
+        attempted = True
+        raise OSError(errno.{storage_fault}, 'original observation storage failure', 'task.sqlite')
+    if attempted and key.startswith('last_lines'):
+        raise OSError(errno.{storage_fault}, 'original receipt storage failure', 'task.sqlite')
+    return original(con, key, value, **kw)
+
+cache.put_meta = put_meta
+''')
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'healthy test sources')
+    ordinary = _pytest(root, '-p', 'no:flowguard.intent.plugin')
+    checked = _pytest(root)
+    assert ordinary.returncode == checked.returncode == 1
+    assert '1 failed, 2 passed' in ordinary.stdout and '1 failed, 2 passed' in checked.stdout, checked.stdout
+    assert 'ValueError: original application error' in checked.stdout, checked.stdout
+    lines = block(checked)
+    assert any(line.startswith('red: session: FlowGuard internal error:') and
+               'original observation storage failure' in line for line in lines), lines
+    assert 'original receipt storage failure' in checked.stderr, checked.stderr

@@ -4,8 +4,10 @@ import * as runner from 'vitest';
 const proc = globalThis.process;
 const builtin = typeof proc.getBuiltinModule === 'function' ? proc.getBuiltinModule.bind(proc) : null;
 const writeData = builtin?.('fs').writeFileSync;
-const join = builtin?.('path').join;
+const join = builtin?.('path').join, basename = builtin?.('path').basename;
 const thread = builtin?.('worker_threads').threadId;
+const uuid = builtin?.('crypto').randomUUID;
+const ticks = proc.hrtime.bigint;
 const clock = builtin?.('perf_hooks').performance;
 const now = clock?.now.bind(clock);
 const stringify = JSON.stringify.bind(JSON);
@@ -15,12 +17,14 @@ const source = Function.prototype.toString;
 const Wrapper = Proxy;
 const testState = runner.expect.getState;
 const dir = proc.env.FLOWGUARD_VITEST_OBS, pid = proc.pid;
+const enabled = builtin && !proc.env.FLOWGUARD_VITEST_OBS_UNWRITABLE;
 const KEY = '__flowguard_vitest_runtime__';
 const S = globalThis[KEY] ?? (globalThis[KEY] = { seen: new Map(), out: null, seconds: 0 });
 S.originals ??= new WeakMap();      // each recorder's function, whose source its toString gives
 S.hookSeconds ??= 0;
 S.observationSeconds ??= new Map();
-if (builtin && typeof runner.aroundEach === 'function') {
+S.faults ??= new Map();
+if (enabled && typeof runner.aroundEach === 'function') {
   const { AsyncLocalStorage } = builtin('async_hooks');
   S.testContext ??= new AsyncLocalStorage();
   S.pointTests ??= new Map();
@@ -81,12 +85,32 @@ function data(value, budget = { left: 200 }, depth = 0) {
   return encoded;
 }
 
-function write(record) {
-  if (!dir) throw new Error('flowguard: FLOWGUARD_VITEST_OBS is not set; globalSetup did not run');
-  // globalSetup owns this directory; the worker must neither create it nor use a project's fs mock.
-  S.out ??= join(dir, `obs-${pid}-${thread}.jsonl`);
-  // Node's native UTF-8 path writes directly; appendFileSync delegates through mutable fs exports.
-  writeData(S.out, stringify(assign(create(null), record)) + '\n', { encoding: 'utf8', flag: 'a' });
+function incomplete(phase, error, file = '') {
+  // Native errors carry the syscall's own text. Do not call a thrown object's getters or string conversion.
+  const native = types.isNativeError(error);
+  const message = native ? descriptorOf(error, 'message')?.value : undefined;
+  const code = native ? descriptorOf(error, 'code')?.value : undefined;
+  const text = typeof message === 'string' ? message : typeof error === 'string' ? error : 'an error without a message';
+  const original = typeof code === 'string' && !text.includes(code) ? `${code}: ${text}` : text;
+  // The recorder's envelope, like an encoded sample, has no project-supplied toJSON.
+  const notice = assign(create(null), { phase, message: original, file });
+  S.faults.set(stringify(notice), notice);
+}
+
+function write(record, phase) {
+  if (S.writeFailed) return;
+  try {
+    if (!dir) throw new Error('flowguard: FLOWGUARD_VITEST_OBS is not set; globalSetup did not run');
+    // globalSetup owns this directory; the worker must neither create it nor use a project's fs mock.
+    // The same worker can receive another isolated module with a new runtime.
+    S.out ??= join(dir, `obs-${pid}-${thread}-${ticks().toString().padStart(20, '0')}-${uuid()}.jsonl`);
+    // Node's native UTF-8 path writes directly; appendFileSync delegates through mutable fs exports.
+    writeData(S.out, stringify(assign(create(null), record)) + '\n', { encoding: 'utf8', flag: 'a' });
+  } catch (error) {
+    // An append can have written a fragment. Do not join later samples to that fragment.
+    S.writeFailed = true;
+    incomplete(phase, error, S.out ? basename(S.out) : '');
+  }
 }
 
 function testSite(id) {
@@ -107,20 +131,30 @@ S.observeTest = (id) => {
   if (tests) recordTest(tests);
 };
 
-if (builtin) runner.afterAll(() => {
-  const result = { record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] };
-  if (S.testsRan) {
-    const coverage = create(null);
-    for (const [site, tests] of S.pointTests) {
-      const byId = create(null);
-      for (const [id, location] of tests) byId[id] = location;
-      coverage[site] = byId;
-      tests.clear();
+if (enabled) runner.afterAll(function flush({}, suite) {
+  try {
+    const result = { record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] };
+    if (S.testsRan) {
+      const coverage = create(null);
+      for (const [site, tests] of S.pointTests) {
+        const byId = create(null);
+        for (const [id, location] of tests) byId[id] = location;
+        coverage[site] = byId;
+        tests.clear();
+      }
+      result.function_tests = coverage;
     }
-    result.function_tests = coverage;
-    S.testsRan = false;
+    write(result, 'write the observation summary');
+  } catch (error) {
+    incomplete('collect the observation summary', error);
   }
-  write(result);
+  if (S.faults.size) {
+    // Vitest 4.0 passes the suite first. Vitest 4.1 passes fixture context first.
+    const task = suite ?? arguments[0];
+    task.meta.flowguardObservationFaults = [...S.faults.values()];
+    S.faults.clear();
+  }
+  S.testsRan = false;
   S.seconds = 0;
   S.hookSeconds = 0;
   S.observationSeconds.clear();
@@ -131,7 +165,7 @@ if (builtin) runner.afterAll(() => {
 // after wrapping), its prototype, `new` and `instanceof` are the function's own, and `f.toString()`, `String(f)` and
 // `${f}` give its source (only Function.prototype.toString.call(f) says [native code], as for any Proxy).
 export function wrap(point, fn) {
-  if (!builtin) return fn;
+  if (!enabled) return fn;
   const hooking = now();
   if (typeof fn !== 'function') throw new Error(`flowguard: ${point.rel}:${point.line} ${point.fn} is not a function`);
   const seen = S.seen.get(point.id) ?? new Set();
@@ -140,34 +174,45 @@ export function wrap(point, fn) {
   S.seen.set(point.id, seen);
   let unsupported = false;
   const called = (target, self, args) => {
-    if (tests) recordTest(tests);
-    if (seen.size >= 20) return apply(fn, self, args);
-    const start = now();
-    const encoded = setPrototypeOf([], null);
-    let supported = true;
-    for (let index = 0; index < args.length; index++) {
-      const item = data(args[index]);
-      if (item === NO_DATA) { supported = false; break; }
-      encoded[index] = item;
+    let encoded, key, start, ready = false;
+    try {
+      if (tests) recordTest(tests);
+      if (!S.writeFailed && seen.size < 20) {
+        start = now();
+        encoded = setPrototypeOf([], null);
+        for (let index = 0; index < args.length; index++) {
+          const item = data(args[index]);
+          if (item === NO_DATA) { encoded = null; break; }
+          encoded[index] = item;
+        }
+        key = encoded === null ? null : stringify(encoded);
+        ready = true;
+      }
+    } catch (error) {
+      incomplete('encode observation arguments', error);
     }
-    const key = supported ? stringify(encoded) : null;
+    if (!ready) return apply(fn, self, args);
     const inputSeconds = (now() - start) / 1000;
     let result, threw = false, error;
     try { result = apply(fn, self, args); }
     catch (caught) { threw = true; error = caught; }
     const finish = now();
-    const answer = threw || !supported ? NO_DATA : data(result);
-    if (!supported || (!threw && answer === NO_DATA)) {
-      if (!unsupported) {
-        write({ id: point.id, reason: 'only JSON data arguments and results are recorded' });
-        unsupported = true;
+    try {
+      const answer = threw || encoded === null ? NO_DATA : data(result);
+      if (encoded === null || (!threw && answer === NO_DATA)) {
+        if (!unsupported) {
+          write({ id: point.id, reason: 'only JSON data arguments and results are recorded' }, 'write an observation');
+          unsupported = true;
+        }
+      } else if (seen.size < 20 && !seen.has(key)) {
+        seen.add(key);
+        const record = { id: point.id, test: testState().currentTestName ?? '', args: encoded };
+        if (threw) record.raised = true;
+        else record.result = answer;
+        write(record, 'write an observation');
       }
-    } else if (seen.size < 20 && !seen.has(key)) {
-      seen.add(key);
-      const record = { id: point.id, test: testState().currentTestName ?? '', args: encoded };
-      if (threw) record.raised = true;
-      else record.result = answer;
-      write(record);
+    } catch (failure) {
+      incomplete('encode an observation result', failure);
     }
     const elapsed = inputSeconds + (now() - finish) / 1000;
     S.seconds += elapsed;
@@ -191,6 +236,7 @@ S.wrap = wrap;
 
 // Keep the member's attributes and position among its holder's keys.
 export function member(point, holder, key) {
+  if (!enabled) return;
   const field = descriptorOf(holder, key);
   if (!field?.writable || typeof field.value !== 'function') {
     throw new Error(`flowguard: ${point.rel}:${point.line} ${point.fn} is not a function its object holds`);

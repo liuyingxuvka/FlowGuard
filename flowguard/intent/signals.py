@@ -359,6 +359,7 @@ NOT_COMPARED_STEP = 'not a failure'
 # filtered run): the map checks (every agreement, known entry and ledger entry) did not run, so the block prints it on
 # a line of its own (`render_block`), never summed up with the reasons of the other items.
 MAP_CHECKS_NOT_RUN = 'map checks did not report to this vitest run'
+VITEST_RECORDING_INCOMPLETE = 'vitest recording incomplete'
 CHANGED_STEP = 'if you meant it, say so'
 LEDGER_STEP = 'python -m flowguard ledger check prints what to change'
 
@@ -628,8 +629,16 @@ def _not_compared_block(lines, names, *, everything=False):
             unreadable_sources.append(replace(line, text=f'{line.text} ({fact})', step=step))
         else:
             groups[group].append(line)
-    scopes = (replace(line, text=_not_compared_subject(line)) for line in groups['scope'])
-    out = [_said(line, names, cap=False) if everything else _summary([line], names) for line in scopes]
+    out = []
+    for line in groups['scope']:
+        subject = _not_compared_subject(line)
+        if line.name == 'not compared:' + VITEST_RECORDING_INCOMPLETE:
+            reasons = not_compared_details(line.detail)[2]
+            text = f'{subject}: ' + '; '.join(_one_line(reason) for reason in reasons)
+            out.append(_said(replace(line, text=text), names, cap=False))
+        else:
+            line = replace(line, text=subject)
+            out.append(_said(line, names, cap=False) if everything else _summary([line], names))
     listed_sources = unreadable_sources if everything else unreadable_sources[:PLACES]
     out += [_said(line, names, cap=not everything) for line in listed_sources]
     if len(listed_sources) < len(unreadable_sources):

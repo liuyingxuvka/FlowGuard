@@ -131,8 +131,24 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
       // session test runs from the package's tool cache, node_modules/.cache/flowguard (git-ignored everywhere), so its
       // name is the same in every project and on every machine, never a path into FlowGuard's install
       const session = path.join(viteRoot, ...SESSION_FOLDER);
-      fs.mkdirSync(session, { recursive: true });
-      fs.copyFileSync(path.join(HERE, SESSION), path.join(session, SESSION));
+      const sessionFile = path.join(session, SESSION);
+      delete process.env.FLOWGUARD_VITEST_SESSION;
+      delete process.env.FLOWGUARD_VITEST_SESSION_UNAVAILABLE;
+      // Vitest runs its one-worker isolated default group after explicitly ordered projects.
+      // Keep that application schedule. Teardown can judge its results after the last project runs.
+      if (context.vitest.projects.some(({ config }) => config.maxWorkers === 1 && config.isolate
+          && config.sequence.groupOrder === 0)) return;
+      try {
+        fs.mkdirSync(session, { recursive: true });
+        fs.copyFileSync(path.join(HERE, SESSION), sessionFile);
+      } catch (error) {
+        if (!['EACCES', 'EPERM', 'EROFS', 'ENOSPC'].includes(error?.code)) throw error;
+        // The root teardown judges this run just as for one that filtered out the session test.
+        process.env.FLOWGUARD_VITEST_SESSION_UNAVAILABLE = error.message.includes(error.code)
+          ? error.message : `${error.code}: ${error.message}`;
+        return;
+      }
+      process.env.FLOWGUARD_VITEST_SESSION = sessionFile;
       return context.injectTestProjects?.({
         test: { name: 'flowguard', root: session, include: [SESSION], exclude: [], globals: true, environment: 'node', setupFiles: [],
           globalSetup: [], sequence: { groupOrder: LAST } },

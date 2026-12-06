@@ -2323,7 +2323,8 @@ def static_check(cfg, *, everything=False, base=None):
         # its first line (`signals.title`)
         target = Path(target)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(dict(payload, title_parts=parts), ensure_ascii=False, sort_keys=True), encoding='utf-8')
+        from ..map.common import atomic_write_text
+        atomic_write_text(target, json.dumps(dict(payload, title_parts=parts), ensure_ascii=False, sort_keys=True))
     else:
         if saved:
             lines = [*lines, *saved]

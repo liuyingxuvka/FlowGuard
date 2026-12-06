@@ -1302,14 +1302,14 @@ def _fees_project(home, name):
     return root
 
 
-def _vitest_project_outcomes(root, home, *, plain=False):
+def _vitest_project_outcomes(root, home, *arguments, plain=False):
     results = root / '.flowguard/cache/fixture-results.json'
     args = ['--reporter=default', '--reporter=json', f'--outputFile.json={results}']
     if plain:
         args += ['--config', 'vitest.plain.mjs']
     if results.exists():
         results.unlink()
-    code, text = _vitest(root, home, *args)
+    code, text = _vitest(root, home, *args, *arguments)
     if not results.is_file():
         return code, text, {}
     report = json.loads(results.read_text(encoding='utf-8'))
@@ -1317,6 +1317,190 @@ def _vitest_project_outcomes(root, home, *, plain=False):
              for suite in report['testResults'] if suite['name'].endswith('.test.ts')
              for case in suite['assertionResults']}
     return code, text, tests
+
+
+@pytest.mark.parametrize('pool', ['threads', 'forks'])
+def test_observation_write_failures_preserve_application_results_and_the_verdict(vitest_home, monkeypatch, pool):
+    root = vitest_home / f'observation-sink-{pool}'
+    preload = root / 'inject.cjs'
+    _commit(root, {
+        'package.json': '{"type":"module","scripts":{"test":"vitest run"},"devDependencies":{"vitest":"' + VITEST + '"}}',
+        'vitest.plain.mjs': '''
+            import {defineConfig} from 'vitest/config';
+            export default defineConfig({test: {include: ['tests/*.test.ts']}});
+        ''',
+        'src/clock.ts': '''
+            export const original = new RangeError('original application error');
+            // flowguard: same DELAY
+            export function delay(input: number): number {
+              if (input < 0) throw original;
+              return input + 10;
+            }
+        ''',
+        'tests/calls.test.ts': '''
+            import {expect, test} from 'vitest';
+            import {delay, original} from '../src/clock';
+            test('returns the original result', () => expect(delay(7)).toBe(17));
+            test('throws the same object', () => {
+              let thrown;
+              try { delay(-10); } catch (error) { thrown = error; }
+              expect(thrown).toBe(original);
+            });
+        ''',
+        'tests/untouched.test.ts': '''
+            import {expect, test} from 'vitest';
+            test('another suite passes without calling the recorder', () => expect(7).toBe(7));
+        ''',
+        'inject.cjs': '''
+            const fs = require('node:fs');
+            const { basename } = require('node:path');
+            const { writeFileSync, mkdirSync, copyFileSync } = fs;
+            const mode = process.env.FLOWGUARD_TEST_FAIL_OBSERVATION;
+            const code = process.env.FLOWGUARD_TEST_FAIL_ERRNO;
+            const fail = () => { throw Object.assign(new Error('Injected observer sink failure'), {code}); };
+            let attempts = 0;
+            fs.writeFileSync = function (file, data, options) {
+              if (code && typeof file === 'string' && /^obs-.*\\.jsonl$/.test(basename(file))) {
+                const summary = String(data).includes('"record_seconds"');
+                if (mode === 'all' || (mode === 'summary' && summary)) fail();
+                if (mode === 'partial' && !summary && ++attempts === 2) {
+                  writeFileSync(file, '{"id"', options);
+                  fail();
+                }
+              }
+              return Reflect.apply(writeFileSync, this, arguments);
+            };
+            fs.mkdirSync = function (file) {
+              if (mode === 'directory' && typeof file === 'string' && /^obs-\\d+-\\d+$/.test(basename(file))) fail();
+              return Reflect.apply(mkdirSync, this, arguments);
+            };
+            fs.copyFileSync = function (source, target) {
+              if (mode === 'session' && basename(target) === 'session.test.mjs') fail();
+              return Reflect.apply(copyFileSync, this, arguments);
+            };
+        ''',
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    code, text = _flowguard(root, 'ledger', 'init')
+    assert code == 0, text
+    _commit(root, message='healthy setup')
+    assert _flowguard(root, 'new-task')[0] == 0
+    code, text, ordinary = _vitest_project_outcomes(root, vitest_home, '--pool', pool, plain=True)
+    assert code == 0 and len(ordinary) == 3 and set(case[0] for case in ordinary.values()) == {'passed'}, text
+    code, text, guarded = _vitest_project_outcomes(root, vitest_home, '--pool', pool)
+    assert code == 0 and guarded == ordinary and 'vitest recording incomplete' not in text, text
+
+    monkeypatch.setenv('NODE_OPTIONS', f'--require "{preload.as_posix()}"')
+    for fault, mode in [('ENOSPC', 'all'), ('EACCES', 'all'), ('ENOSPC', 'directory'), ('EACCES', 'session')]:
+        monkeypatch.setenv('FLOWGUARD_TEST_FAIL_ERRNO', fault)
+        monkeypatch.setenv('FLOWGUARD_TEST_FAIL_OBSERVATION', mode)
+        code, text, guarded = _vitest_project_outcomes(root, vitest_home, '--pool', pool, '--maxWorkers', '2')
+        assert code == 0 and guarded == ordinary, (mode, text)
+        block = _block(text)
+        assert any(line.startswith('not compared: vitest recording incomplete:') and
+                   f'{fault}: Injected observer sink failure' in line for line in block), block
+        report = (root / '.flowguard/cache/fixture-results.json').read_text(encoding='utf-8')
+        assert 'flowguardSessionVerdict' not in report and 'flowguardObservationFaults' not in report, report
+
+    monkeypatch.setenv('FLOWGUARD_TEST_FAIL_OBSERVATION', 'summary')
+    code, text, selected = _vitest_project_outcomes(root, vitest_home, '--pool', pool, 'tests/untouched.test.ts')
+    assert code == 0 and selected == {key: value for key, value in ordinary.items() if key.startswith('another suite')}, text
+    assert 'write the observation summary: EACCES: Injected observer sink failure' in '\n'.join(_block(text)), text
+
+    # A preceding complete record and the static checker still have useful evidence when an append is shortened.
+    _write(root, {'src/read_amount.py': '''
+        def read_amount(raw):
+            try:
+                return int(raw)
+            except ValueError:
+                return 0
+    '''})
+    monkeypatch.setenv('FLOWGUARD_TEST_FAIL_OBSERVATION', 'partial')
+    monkeypatch.setenv('FLOWGUARD_TEST_FAIL_ERRNO', 'ENOSPC')
+    code, text, guarded = _vitest_project_outcomes(root, vitest_home, '--pool', pool, '--maxWorkers', '1')
+    assert code == 1 and guarded == ordinary, text
+    block = '\n'.join(_block(text))
+    assert 'red: ledger: New unregistered fallback:' in block and 'read_amount.py:4 except ValueError' in block, block
+    assert 'not compared: vitest recording incomplete: write an observation: ENOSPC: Injected observer sink failure' in block, block
+    assert 'FlowGuard report exit' not in text, text
+
+    _write(root, {'tests/fails.test.ts': '''
+        import {test} from 'vitest';
+        import {delay} from '../src/clock';
+        test('keeps an uncaught application failure', () => delay(-19));
+    '''})
+    code, text, failed = _vitest_project_outcomes(root, vitest_home, '--pool', pool, 'tests/fails.test.ts', plain=True)
+    assert code == 1 and len(failed) == 1 and next(iter(failed.values()))[0] == 'failed', text
+    monkeypatch.setenv('FLOWGUARD_TEST_FAIL_OBSERVATION', 'all')
+    code, text, guarded = _vitest_project_outcomes(root, vitest_home, '--pool', pool, 'tests/fails.test.ts')
+    assert code == 1 and guarded.keys() == failed.keys(), text
+    status, messages = next(iter(guarded.values()))
+    assert status == 'failed' and messages[0].splitlines()[0] == next(iter(failed.values()))[1][0].splitlines()[0], text
+    assert 'RangeError: original application error' in messages[0], messages
+    assert 'ENOSPC: Injected observer sink failure' in '\n'.join(_block(text)), text
+
+
+def test_observation_reader_keeps_complete_records_and_refuses_unrelated_corruption(tmp_path, monkeypatch):
+    from flowguard.intent.vitest import _observations
+
+    intact = tmp_path / 'obs-1-0.jsonl'
+    interrupted = tmp_path / 'obs-1-1-00000000000000000001-ffffffff-2222-4333-8444-555555555555.jsonl'
+    next_module = tmp_path / 'obs-1-1-00000000000000000002-11111111-2222-4333-8444-555555555555.jsonl'
+    original = {'test': 'soft line\u2028next\u0085test', 'id': 42}
+    subsequent = {'test': 'another file in the same worker', 'id': 43}
+    raw = json.dumps(original, ensure_ascii=False).encode('utf-8')
+    intact.write_bytes(raw + b'\n')
+    interrupted.write_bytes(raw + b'\n{"broken UTF-8":"\xf0')
+    next_module.write_bytes(json.dumps(subsequent).encode() + b'\n')
+    assert _observations(tmp_path, {interrupted.name}) == [original, original, subsequent]
+    with pytest.raises((json.JSONDecodeError, UnicodeDecodeError)):
+        _observations(tmp_path)
+
+    read_bytes = Path.read_bytes
+    def denied(path):
+        if path == interrupted:
+            raise PermissionError('original access denial')
+        return read_bytes(path)
+    monkeypatch.setattr(Path, 'read_bytes', denied)
+    unavailable = []
+    assert _observations(tmp_path, {interrupted.name}, unreadable=unavailable) == [original, subsequent]
+    assert len(unavailable) == 1 and 'original access denial' in unavailable[0]
+    with pytest.raises(PermissionError, match='original access denial'):
+        _observations(tmp_path)
+
+
+@pytest.mark.parametrize('storage_fault', ['ENOSPC', 'EACCES'])
+def test_worker_verdict_keeps_static_red_when_its_receipt_cannot_be_saved(tmp_path, monkeypatch, capsys, storage_fault):
+    import errno
+
+    from flowguard.intent import cache, vitest
+    from flowguard.intent.signals import Ignored, Line, last_run
+    from flowguard.structure.store import MapCacheError
+
+    _commit(tmp_path, {'src/fee.ts': '// flowguard: same FEE\nexport function fee(x: number) { return x * 2; }\n'})
+    prepared = _prepare(tmp_path)
+    observations = tmp_path / '.observations'
+    observations.mkdir()
+    finding = 'sample static ledger red from this run'
+    _write(observations, {'static.json': json.dumps(last_run(
+        [Line('red', 'ledger:sample', text=finding)], Ignored(0), scope=cache.STATIC, run='check --static', stamp=1.0,
+        baseline=None, kind='HEAD', title='sample check', seconds=1.0,
+    ))})
+
+    def disk_error(cfg, *args, **kwargs):
+        original = OSError(getattr(errno, storage_fault), 'original verdict storage failure')
+        raise MapCacheError(cfg.cache / 'task.sqlite', 'could not save the verdict', original) from original
+
+    monkeypatch.setattr(cache, 'keep_last', disk_error)
+    faults = [{'phase': 'write the observation', 'message': f'{storage_fault}: original recorder storage failure', 'file': ''}]
+    status = vitest.report(tmp_path, prepared['plan'], observations, worker_faults=faults)
+    verdict = json.loads(capsys.readouterr().out)
+    assert (status, verdict['status'], verdict['red']) == (1, 1, 0), verdict
+    assert 'red: ' + finding in verdict['text'], verdict
+    assert 'original verdict storage failure' in verdict['text'], verdict
+    assert 'original recorder storage failure' in verdict['text'], verdict
+    assert not (observations / 'report.json').exists()
 
 
 def test_vitest_replays_dates_without_serializing_project_objects(vitest_home):
@@ -3243,6 +3427,14 @@ def test_a_same_name_red_names_an_input_next_to_the_one_the_test_used_and_fails_
     assert cases['counts the weeks of this year']['status'] == 'passed', cases
     session = cases['FlowGuard execution side']             # the red is a failed test case in vitest's own results
     assert session['status'] == 'failed' and session['failureMessages'] == [failed], session
+    run = subprocess.run([_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=1',
+                          '--reporter=default', '--reporter=json', '--outputFile.json=serial.json'], cwd=root,
+                         capture_output=True, encoding='utf-8', timeout=600, env=_environment())
+    text = display_text(ANSI.sub('', run.stderr + run.stdout))
+    assert run.returncode == 1 and red in _block(text), text
+    results = json.loads((root / 'serial.json').read_text(encoding='utf-8'))
+    cases = {case['title']: case['status'] for result in results['testResults'] for case in result['assertionResults']}
+    assert cases['counts the weeks of this year'] == 'passed' and 'FlowGuard execution side' not in cases, cases
     run = subprocess.run([_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', 'tests'], cwd=root,
                          capture_output=True, encoding='utf-8', timeout=600, env=_environment())
     text = display_text(ANSI.sub('', run.stderr + run.stdout))     # a path filter leaves the session test out:

@@ -12,10 +12,35 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "旧账"
 reviewed = "A keyboard interrupt terminates the current command with a clear stderr message and shell status 130. It never turns an interrupted check into a success."
 
-["flowguard/adapters/vitest/runtime.mjs:wrap.called:any"]
+["flowguard/adapters/vitest/global-setup.mjs:setup:any"]
 count = 1
-reason = "测试自己的真实调用出错时先记下这次调用的结果，然后在同一个函数里原样重新抛出给测试，错误不会被吞掉"
-rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+reason = "An unwritable observation directory is reported with the original storage error. Vitest still runs the application tests and the recorder stays inactive."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/adapters/vitest/global-setup.mjs:teardown:any"]
+count = 1
+reason = "A storage refusal during disposable observation cleanup prints its original message after the completed verdict, without changing application outcomes."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/adapters/vitest/index.mjs:flowguardPlugin.configureVitest:any"]
+count = 1
+reason = "When a storage error prevents copying the optional guard test, the normal root report path keeps the project suite running and explains the missing guard test."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/adapters/vitest/runtime.mjs:flush:any"]
+count = 1
+reason = "Failure to assemble a worker observation summary reaches the root report through Vitest metadata instead of becoming a suite failure."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/adapters/vitest/runtime.mjs:wrap.called:any"]
+count = 3
+reason = "Original application exceptions are rethrown unchanged. Exceptions from encoding observations are reported independently and cannot change the call result."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/adapters/vitest/runtime.mjs:write:any"]
+count = 1
+reason = "A failed append stops writes to that worker observation file and sends the original error to the verdict without throwing into application code."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
 ["flowguard/intent/anchors.py:_accepts.union:ValueError"]
 count = 1
@@ -809,6 +834,16 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "An intent source this change kept that does not hold now, whose state at the baseline is not known because the baseline's document holds its words but the baseline's pyproject.toml cannot be read for its authority_docs, is grey with the file's text and what is wrong now, never red nor before: whether this change broke it is not known, as without a baseline, and pytest's outcome stays its own (R85)."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
+["flowguard/intent/vitest.py:_observations:(PermissionError, FileNotFoundError)"]
+count = 1
+reason = "An interrupted observation file that cannot be read is explicitly reported without dropping independent static or intact worker evidence."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
+
+["flowguard/intent/vitest.py:_report_once:MapCacheError"]
+count = 1
+reason = "A known storage failure when saving the verdict preserves the completed comparison and reports why show last cannot retain it."
+rule = { file = ".flowguard/requests/R85.md", text = "咱们得保证 FlowGuard 不会影响已有软件自身的功能" }
 
 ["flowguard/intent/vitest.py:_held_plan:FileNotFoundError"]
 count = 1

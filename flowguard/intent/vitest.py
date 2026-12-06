@@ -1485,10 +1485,23 @@ def case_class(point, inputs):
     return ', '.join(parts)
 
 
-def _observations(directory):
+def _observations(directory, interrupted=(), *, unreadable=None):
     records = []
     for path in sorted(Path(directory).glob('obs-*.jsonl')):
-        records.extend(json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip())
+        if path.name in interrupted:
+            try:
+                raw = path.read_bytes()
+            except (PermissionError, FileNotFoundError) as error:
+                if unreadable is None:
+                    raise
+                unreadable.append(f'read interrupted observations from {path}: {error}')
+                continue
+            # The worker reported a failed append to this file. Only a newline commits an observation.
+            raw = raw.rpartition(b'\n')[0]
+        else:
+            raw = path.read_bytes()
+        # JSON strings can contain Unicode line separators. Only the JSONL write's LF ends a record.
+        records.extend(json.loads(line) for line in raw.split(b'\n') if line.strip())
     return records
 
 
@@ -2071,11 +2084,16 @@ def _unreported_backlog(cfg):
         return signals.standing_backlog(inventory, ledger.unreviewed_production(cfg, graph))
 
 
-def report(root, plan_path, observations, package=None, *, in_test=False):
-    """Keep the run's verdict in its observation folder for retries and teardown, or print it in teardown."""
+def report(root, plan_path, observations, package=None, *, in_test=False, worker_faults=None):
+    """Judge one run. The adapter carries its verdict by Vitest's result channel, including a failed observation sink."""
     from .differences import display
     from ..map.common import atomic_write_text
 
+    if worker_faults is not None:
+        verdict = _report_once(root, plan_path, observations, package, worker_faults=worker_faults)
+        display(json.dumps(verdict, ensure_ascii=False))
+        return verdict['status']
+    # Preserve the older file receipt for direct callers of --in-test.
     saved = Path(observations) / SESSION
     if saved.is_file():
         verdict = json.loads(saved.read_text(encoding='utf-8'))
@@ -2089,7 +2107,32 @@ def report(root, plan_path, observations, package=None, *, in_test=False):
     return verdict['status']
 
 
-def _report_once(root, plan_path, observations, package):
+def _report_storage_failure(error):
+    """Only a full or unwritable cache can leave a completed verdict available without a saved receipt."""
+    import errno
+    import sqlite3
+    cause = error.__cause__
+    if isinstance(cause, OSError):
+        return cause.errno in {errno.ENOSPC, errno.EACCES, errno.EPERM, errno.EROFS}
+    code = getattr(cause, 'sqlite_errorcode', 0) or 0
+    return isinstance(cause, sqlite3.Error) and (code & 0xff) in {sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM}
+
+
+def _worker_faults(raw):
+    """The live recorder's narrow status message. It does not stand in for observed inputs or a saved verdict."""
+    items = json.loads(raw)
+    if not isinstance(items, list):
+        raise ValueError('Vitest observation faults must be a list')
+    for fault in items:
+        if not isinstance(fault, dict) or set(fault) != {'phase', 'message', 'file'} or not all(
+                isinstance(value, str) for value in fault.values()):
+            raise ValueError('Vitest observation fault needs its phase, message and observation file')
+        if fault['file'] and not re.fullmatch(r'obs-\d+-\d+(?:-\d{20}-[0-9a-f-]{36})?\.jsonl', fault['file']):
+            raise ValueError(f'not a Vitest observation file: {fault["file"]}')
+    return items
+
+
+def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     """Judge the run, store its lines for show --last and release its plan lease. A missing plan leaves the recorded
     calls unjudged and the static checks visible."""
     import os
@@ -2099,14 +2142,16 @@ def _report_once(root, plan_path, observations, package):
     started = time.perf_counter()
     cfg = load_config(root)
     data = _held_plan(Path(plan_path))
-    records = _observations(observations)
+    static = static_lines(observations)
+    faults = worker_faults or ()
+    reasons = [f'{fault["phase"]}: {fault["message"]}' for fault in faults]
+    records = _observations(observations, {fault['file'] for fault in faults if fault['file']}, unreadable=reasons)
     recorded = sum(record.get('record_seconds', 0) for record in records)
     hooked = sum(record.get('hook_seconds', 0) for record in records)
     sites = {}
     for record in records:
         for site, seconds in record.get('observation_seconds', ()):
             sites[site] = sites.get(site, 0.0) + seconds
-    static = static_lines(observations)
     # copies the map checks of this run name as taking different parameters: their line is the one red of the group
     named = {line.name.partition(':')[2] for line in static['lines']
              if line.name.startswith('same:') and line.function == signals.PARAMETERS} if static else frozenset()
@@ -2122,6 +2167,8 @@ def _report_once(root, plan_path, observations, package):
                        function_tests=_observed_tests(cfg, records))
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
+    if reasons:
+        own.append(signals.not_compared(signals.VITEST_RECORDING_INCOMPLETE, reasons, scope=True))
     if static is None and _wired(cfg, package):
         # D19: the static test is wired but did not report here (a filtered run, or one written by an init before 4.3);
         # the block prints this item on a line of its own (`signals.render_block`)
@@ -2147,20 +2194,29 @@ def _report_once(root, plan_path, observations, package):
     # the preparation's waits for the cache's write lock, which vitest did not show, as its start note keeps them in
     # this package's slot (`prepare`), read before this report replaces the note
     waits = cache.start_waits(cfg, cache.vitest_scope(cfg, package))
-    heading = signals.title(lines, baseline=result['baseline'], kind=result['baseline_kind'], ahead=result['baseline_ahead'],
-                            seconds=seconds, note=waited_note(waits))
-    text = signals.render_block(lines, title=heading, files=files)
+    def title(note):
+        return signals.title(lines, baseline=result['baseline'], kind=result['baseline_kind'], ahead=result['baseline_ahead'],
+                             seconds=seconds, note=note)
+
+    from ..structure.store import MapCacheError
+    wait = waited_note(waits)
+    heading = title(wait)
     if static:
         ignored = signals.Ignored(ignored + static['ignored'], ignored.entries | set(static.get('ignored_entries', ())))
-    # this package's slot (`cache.vitest_scope`): another package's run keeps its own, and this one replaces the start
-    # its preparation noted
-    cache.keep_last(cfg, signals.last_run(lines, ignored,
-                                          scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
-                                          baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
-                                          seconds=seconds, compared=result['comparisons'], timing=timing,
-                                          function_tests=result.get('function_tests')),
-                    release=Path(plan_path))
-    return dict(text=text, status=int(bool(red)), red=mine)
+    # This package's slot replaces its own preparation note. The verdict already exists if the receipt cannot be kept.
+    try:
+        cache.keep_last(cfg, signals.last_run(lines, ignored,
+                                              scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
+                                              baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
+                                              seconds=seconds, compared=result['comparisons'], timing=timing,
+                                              function_tests=result.get('function_tests')),
+                        release=Path(plan_path))
+    except MapCacheError as error:
+        if worker_faults is None or not _report_storage_failure(error):
+            raise
+        note = f'the verdict was not saved for show --last: {error}'
+        heading = title(f'{wait}; {note}' if wait else note)
+    return dict(text=signals.render_block(lines, title=heading, files=files), status=int(bool(red)), red=mine)
 
 
 def main(argv=None):
@@ -2170,7 +2226,9 @@ def main(argv=None):
     parser.add_argument('--plan')
     parser.add_argument('--observations')
     parser.add_argument('--package', help='The folder of the vitest run (its vite root); for prepare, of its vitest config')
-    parser.add_argument('--in-test', action='store_true', help='Run by the session test: keep the observations')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--in-test', action='store_true', help='Keep the observations and the file receipt')
+    mode.add_argument('--worker-verdict', action='store_true', help=argparse.SUPPRESS)
     options = parser.parse_args(argv)
     if options.step == 'report' and (not options.plan or not options.observations):
         parser.error('report needs --plan and --observations')
@@ -2178,7 +2236,9 @@ def main(argv=None):
         if options.step == 'prepare':
             print(json.dumps(prepare(options.root, options.package), ensure_ascii=False))
             return 0
-        return report(options.root, options.plan, options.observations, options.package, in_test=options.in_test)
+        faults = _worker_faults(sys.stdin.read()) if options.worker_verdict else None
+        return report(options.root, options.plan, options.observations, options.package, in_test=options.in_test,
+                      worker_faults=faults)
     except ValueError as error:
         # what FlowGuard refuses in its own words (the project's pyproject.toml: a TOML error, a [tool.flowguard] value
         # of another type), as `python -m flowguard` says it: the generated module and the adapter end the vitest run
