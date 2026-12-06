@@ -1547,7 +1547,10 @@ def test_show_of_a_function_or_file_lists_the_last_run_s_lines_placed_there(tmp_
               'at task start -> also write ProjectMember in create')
     move = ('before (last run): together PspElement.parentPspId at backend/src/services/psp-element.service.ts:move was '
             'broken at task start -> also write PspElement.hierarchyLevel in move')
-    assert leader.replace(' (last run)', '').replace('backend/src/services/', '') in block, block
+    assert any(line.strip().startswith('pair:Project.leaderId>ProjectMember.*') for line in block), block
+    current = shown('pair:Project.leaderId>ProjectMember.*')
+    assert current[0] == 'pair:Project.leaderId>ProjectMember.*: current structural finding', current
+    assert any('backend/src/services/project.service.ts:create' in row for row in current), current
     # After the agreements, one line each with its kind: the node, the object.method, the bare name and the file.
     lines = shown(node)
     assert lines[lines.index(MEMBERS_NOTICE) + 1:lines.index(MEMBERS_NOTICE) + 3] == [WRITERS, leader], lines

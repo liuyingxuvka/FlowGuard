@@ -851,7 +851,7 @@ def structure_context(cfg, *, baseline, build):
     inputs = [_bytes_at(cfg, None, name) for name in (KNOWN, 'pyproject.toml')]
     # An empty path list reads the parser versions without walking the project or reading source files.
     readers = context_digest(cfg.root, ())
-    return [__version__, python_version, baseline, str(build), readers,
+    return [__version__, python_version, baseline, str(build), readers, 'standing-v2',
             *(sha256_bytes(raw) if raw is not None else None for raw in inputs)]
 
 

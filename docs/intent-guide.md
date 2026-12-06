@@ -2,7 +2,17 @@
 
 ## Historical backlog
 
-In pytest, Vitest, `check` and `check --static`, `before: standing backlog` counts historical structure issues that the block has yet to name and unreviewed production legacy fallbacks. It does not contribute to the headline counts or the exit status. A clean project has no backlog line. Leave unrelated old files for a cleanup the owner requests. `check --static --all` lists the detailed static findings and reviews the legacy groups. `show --last` keeps the full legacy locations behind the compact terminal groups.
+In pytest, Vitest, `check` and `check --static`, `before: standing backlog` counts historical structure issues
+that the block has yet to name and unreviewed production legacy fallbacks. This includes a historically unowned
+field with several writers. The backlog does not contribute to the headline counts or the exit status.
+A clean project has no backlog line. Leave unrelated old files for a cleanup the owner requests.
+
+Use `python -m flowguard check --static --all` for the grouped health checklist. It puts the fields with the
+most writer files first and groups legacy handlers by how they handle errors. The checklist names each finding
+once and keeps all source locations and reasons in `python -m flowguard show --last --full`.
+`python -m flowguard show ID` reads the current evidence for a structural or legacy checklist ID such as
+`writers:Job.status` or `ledger:legacy:src/importer.py:read_amount:ValueError`, even before a run is saved.
+Reviewing a legacy handler still uses its `reviewed` field in `.flowguard/ledger.toml` and `ledger check`.
 
 The first `init` previews existing structure and high-risk exception sites. If an optional reader is missing, setup prints why the baseline preview is unavailable. `ledger init` records existing fallback handlers and shows representative production sites. `new-task` includes historical examples and the unreviewed ledger count in its brief. Old findings recorded at the baseline are nonblocking. New violations still fail.
 
@@ -10,9 +20,7 @@ For a historical structure finding you have checked and decided to keep,
 record the reason and the evidence you inspected. For example:
 
 ```bash
-python -m flowguard known add copies:total --act reviewed \
-  --why "The export and checkout serve different price ranges" \
-  --evidence "Checked both implementations against the two documented price ranges"
+python -m flowguard known add copies:total --act reviewed --why "The export and checkout serve different price ranges" --evidence "Checked both implementations against the two documented price ranges"
 python -m flowguard show copies:total
 ```
 

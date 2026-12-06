@@ -8,7 +8,7 @@ reports what the working tree adds, `--all` also what the baseline already had.
 """
 import pytest
 
-from tests.intent_engine.test_static_check import _commit, _flowguard, _lines, _static, _write
+from tests.intent_engine.test_static_check import _commit, _flowguard, _lines, _static, _static_details, _write
 
 SCHEMA = '''
     datasource db {
@@ -74,7 +74,7 @@ def test_a_typescript_true_holds_a_together_value_spelled_true_or_True(tmp_path,
     code, text = _static(tmp_path)
     assert code == 0 and not _lines(text, 'red: '), text
     # The seed creates that omit the field were already there: before, and the services' creates are not.
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert _lines(text, 'before: ') == [
         'before: together Employee.name at seed.ts:main was broken at task start '
         f'-> also write Employee.planningEnabled={spelled} in main'], text

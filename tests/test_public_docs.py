@@ -368,8 +368,13 @@ def test_skill_first_check_surfaces_existing_risks_without_touching_the_project(
         assert _tree_contents(source) == source_before
         assert _tree_contents(outside) == outside_before
     assert 'no baseline: nothing compared' in output
-    assert 'before: copies late_fee at billing.py:late_fee differed from preview.py:late_fee' in output
-    assert 'before: ledger legacy:' in output and 'load.py:6 parse' in output
+    assert 'copies:late_fee @billing.py:late_fee' in output
+    assert 'ledger:legacy:load.py:parse:Exception @load.py:6' in output
+    copy = _first_use_command(original, copied, 'show', 'copies:late_fee')
+    assert 'billing.py:late_fee' in copy and 'preview.py:late_fee' in copy, copy
+    assert _tree_contents(original) == project_before
+    assert _tree_contents(source) == source_before
+    assert _tree_contents(outside) == outside_before
     copied_after = _tree_contents(copied)
     assert {name: copied_after[name] for name in copied_before} == copied_before
     assert {name for name, contents in copied_after.items() if contents is not None and name not in copied_before} == {

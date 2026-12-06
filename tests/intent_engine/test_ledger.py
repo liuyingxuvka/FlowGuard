@@ -161,11 +161,12 @@ def test_legacy_production_previews_bound_terminal_and_keep_all_saved_locations(
 
     assert main(['check', '--static', '--all'], cwd=tmp_path) == 0
     output = capsys.readouterr().out
-    shown, = [line for line in output.splitlines() if line.startswith('before: ledger legacy:')]
-    assert '8 handlers' in shown and 'lookup4' in shown and 'lookup5' not in shown and '+3 more' in shown, shown
+    keys = [f'ledger:legacy:app.py:lookup{index}:Exception' for index in range(8)]
+    assert len(output.encode('utf-8')) <= 8000 and '8 unreviewed legacy' in output, output
+    assert all(output.count(key) == 1 for key in keys), output
     saved = last(tmp_path)
-    full = [line for line in saved.splitlines() if re.fullmatch(r'    app.py:\d+ lookup\d+', line)]
-    assert [line.rsplit(' ', 1)[-1] for line in full] == [f'lookup{index}' for index in range(8)], saved
+    assert all(f'    finding {key}' in saved for key in keys), saved
+    assert len(re.findall(r'^    at app\.py:\d+$', saved, re.MULTILINE)) == 8, saved
 
 
 def test_a_new_catch_all_handler_is_red_and_no_entry_makes_it_green(shop):
@@ -991,6 +992,95 @@ def told(work, show):
 '''
 
 
+def test_full_legacy_inventory_keeps_each_production_key_and_its_live_endings(tmp_path):
+    from flowguard.intent import cache
+
+    write(tmp_path, 'web/roles.ts', ENDINGS_TS)
+    write(tmp_path, 'src/stock.py', ENDINGS_PY + '''
+def mixed(load, log, optional):
+    if optional:
+        try:
+            return load()
+        except Exception:
+            return 0
+    try:
+        load()
+    except Exception:
+        log.error('load failed')
+''')
+    write(tmp_path, 'tests/example.test.ts', 'export function example() { try { run(); } catch { } }\n')
+    write(tmp_path, 'docs/archive/old.py', ENDINGS_PY)
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    init(tmp_path)
+    explanation = 'The maintainer checked that the deliberately shorter display keeps its labels understandable.'
+    reviewed(tmp_path, 'web/roles.ts:notify:any', explanation)
+    cfg = load_config(tmp_path)
+
+    with closing(build(tmp_path, workers=1)) as graph:
+        cold = ledger.evaluate(cfg, graph, inventory=True, memo=False)
+        warm = ledger.evaluate(cfg, graph, inventory=True)
+        assert warm == cold == ledger.evaluate(cfg, graph, inventory=True)
+        assert not cold.red and not cold.grey
+        assert cold.legacy_inventory == ledger.legacy_inventory(cfg, graph)
+        assert ledger.evaluate(cfg, graph).legacy_inventory == ()
+        assert 'legacy_inventory' not in cache.map_memo(graph, 'ledger_evaluation')['result']
+
+        inventory = {item.key: item for item in cold.legacy_inventory}
+        assert len(inventory) == len(cold.legacy_inventory) == 11
+        assert {item.ending for item in inventory.values()} == {'log', 'substitute', 'callback', 'empty', 'other'}
+        assert [item.name for item in cold.legacy_inventory[:3]] == [
+            'ledger:legacy:src/stock.py:mixed:Exception', 'ledger:legacy:src/stock.py:quiet:ValueError',
+            'ledger:legacy:web/roles.ts:notify:any']
+        mixed = inventory['src/stock.py:mixed:Exception']
+        assert mixed.broad and mixed.count == 2 and mixed.locations == ('src/stock.py:32', 'src/stock.py:36')
+        assert mixed.ending == 'log' and mixed.endings == ('substitute', 'log')
+        callback = inventory['web/roles.ts:maybe:any']
+        assert callback.ending == 'callback' and callback.endings == ('handed',) and callback.locations == ('web/roles.ts:14',)
+        notice = inventory['web/roles.ts:notify:any']
+        assert notice.reviewed == explanation and notice.reason == ledger.LEGACY_REASON
+        assert ledger.legacy_inventory(cfg, graph, key=notice.key) == (notice,)
+        assert ledger.legacy_inventory(cfg, graph, key='tests/example.test.ts:example:any') == ()
+        assert cold.production_legacy == dict(total=10, broad=1, substitute=4, log=1, empty=2)
+
+
+def test_legacy_inventory_keeps_uncertain_registrations_without_inventing_source_lines(tmp_path):
+    write(tmp_path, 'bad.py', LEGACY_CODE)
+    write(tmp_path, 'removed.py', LEGACY_CODE)
+    write(tmp_path, 'added.py', 'def use(): return 2\n')
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    init(tmp_path)
+    explanation = 'The maintainer accepts the former importer behavior for missing historical input records.'
+    bad_key = 'bad.py:old_reader:Exception'
+    reviewed(tmp_path, bad_key, explanation)
+    write(tmp_path, 'bad.py', 'def unreadable(\n')
+    (tmp_path / 'removed.py').unlink()
+    write(tmp_path, 'added.py', SWALLOW)
+    cfg = load_config(tmp_path)
+
+    with closing(build(tmp_path, workers=1)) as graph:
+        evaluated = ledger.evaluate(cfg, graph, inventory=True)
+        regular = ledger.evaluate(cfg, graph)
+        assert evaluated.red == regular.red and evaluated.grey == regular.grey
+        assert any('Code disappeared' in message and 'removed.py' in message for message in texts(evaluated))
+        assert any('Form cannot be registered' in message and 'added.py' in message for message in texts(evaluated))
+        bad, removed = ledger.legacy_inventory(cfg, graph)
+        assert evaluated.legacy_inventory == (bad, removed)
+        assert bad.key == bad_key and bad.ending == removed.ending == 'unclear'
+        assert bad.reviewed == explanation and removed.reviewed == ''
+        assert not bad.locations and not removed.locations and not bad.endings and not removed.endings
+        assert 'never closed' in bad.problem
+        assert removed.problem == 'no current non-propagating handler matches this recorded key'
+        assert ledger.legacy_inventory(cfg, graph, key=bad_key) == (bad,)
+        assert evaluated.production_legacy == dict(total=1, broad=0, substitute=0, log=0, empty=0)
+        assert ledger.open_legacy(cfg, graph, structured=True) == {}
+
+        broken = ledger.path(cfg)
+        broken.write_text('[bad\n', encoding='utf-8')
+        with pytest.raises(ValueError, match='Cannot read fallback ledger'):
+            ledger.legacy_inventory(cfg, graph, key=bad_key)
+        assert ledger.evaluate(cfg, graph).red[0].text.startswith('Cannot read fallback ledger')
+
+
 def test_check_all_lists_unreviewed_legacy_fallbacks_of_production_code_by_how_they_end(tmp_path):
     # Planning Tool 0.6.28 kept 232 legacy entries, all "旧账，未审", the permission read that falls back to the
     # code's default table among test-script catches, with nothing that told them apart.
@@ -1026,8 +1116,7 @@ def test_check_all_lists_unreviewed_legacy_fallbacks_of_production_code_by_how_t
     with closing(build(root, workers=1)) as graph:
         assert ledger.open_legacy(cfg, graph) == expected
         groups = ledger.open_legacy(cfg, graph, structured=True)
-    # check --all and check --static --all print them as before lines, one per kind of handler body; without --all
-    # none
+    # check --all still presents these early review groups. The grouped static checklist uses the complete inventory.
     from flowguard.intent.cli import _legacy_lines, _owner_findings
     legacy = lambda found: [line for line in found.lines if line.name.startswith('ledger:legacy:')]
     assert legacy(_owner_findings(cfg, everything=True)) == _legacy_lines(groups) and not legacy(_owner_findings(cfg))

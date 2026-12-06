@@ -621,7 +621,7 @@ def test_a_document_without_the_words_at_the_baseline_is_before_whatever_its_aut
     assert lines(_flowguard(root, 'check', '--static'), 'red: ', 'before: ', 'not compared: ') == mapping
     excluded = ['not compared: the files this change takes out of the map -> not a failure'] if mapped else []
     assert lines(_flowguard(root, 'check', '--static', '--all'), 'red: ', 'before: ', 'not compared: ') == [
-        entry, *excluded]
+        *excluded, entry]
     assert lines(_flowguard(root, 'check', '--all'), 'red: ', 'before: ', 'not compared: ') == [
         intent, entry, DOC_CHECK, *excluded]
 

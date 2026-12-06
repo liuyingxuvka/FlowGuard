@@ -61,6 +61,17 @@ class KnownRemoval(Line):
     finding: str = ''
 
 
+@dataclass(frozen=True)
+class HealthItem:
+    """One current inventory entry for displaying a full static review."""
+    name: str
+    category: str
+    places: tuple = ()
+    count: int | None = None
+    state: str = 'open'
+    can_review: bool = False
+
+
 # family: (can it be red, the kind of a member this change added when it cannot, may known.toml ignore it)
 FAMILIES = {
     'pair': (True, None, False), 'writer': (True, None, False), 'values': (True, None, False),
@@ -584,6 +595,182 @@ def render_block(lines, *, title, everything=False, files=()):
     return '\n'.join(out + older + rest)
 
 
+HEALTH_WIDTH = 8_000
+_HEALTH_GROUPS = {
+    'legacy-log': ('Legacy fallbacks that only log', 'A caller may carry on after a failure.'),
+    'legacy-substitute': ('Legacy fallbacks that substitute a value', 'An error can look like a valid result.'),
+    'legacy-callback': ('Legacy fallbacks with a handoff', 'Check that every caller receives the error.'),
+    'legacy-empty': ('Legacy fallbacks with an empty body', 'An error can disappear silently.'),
+    'legacy-other': ('Other legacy fallbacks', 'Check what the caller sees on failure.'),
+    'legacy-unclear': ('Legacy fallbacks with incomplete evidence', 'Check the registration against its source.'),
+    'writers': ('Fields without a writers agreement', 'Shared writes lack a rule. Number is writer files.'),
+    'values': ('Values outside the declared set', 'A written value might be rejected or handled incorrectly.'),
+    'pair': ('Changes with a missing partner', 'Fields that should move together were written separately.'),
+    'delete': ('Deletes with dependent rows', 'Dependent rows may remain.'),
+    'columns': ('Column differences', 'Schema column lists differ.'),
+    'ondelete': ('Deletion rule differences', 'Schema delete rules differ.'),
+    'declarations': ('Declaration differences', 'Same name, different values.'),
+    'copies': ('Similar copies', 'Separate implementations may disagree.'),
+    'uncreated': ('Rows without a mapped creator', 'Check where these rows come from.'),
+    'labels': ('Label differences', 'Shared labels differ.'),
+}
+_HEALTH_ORDER = {category: position for position, category in enumerate(_HEALTH_GROUPS)}
+_HEALTH_STATUS = {'reviewed': ' [reviewed]', 'unavailable': ' [evidence unavailable]'}
+
+
+def render_health_block(lines, *, title, files=(), inventory=()):
+    """The full static review: show each historical ID once and keep current reds and coverage gaps in full.
+
+    Owners supply current inventory facts and save complete lines before this view applies its terminal budget.
+    Required lines can exceed that budget by themselves. Whole remaining rows go to the existing full report.
+    """
+    items = {item.name: item for item in inventory}
+    lines = sorted(lines, key=lambda line: KINDS.index(line.kind))
+    paths = {_path_of(place) for line in lines for place in line.places if _path_of(place)}
+    for item in items.values():
+        paths.update(map(_path_of, filter(None, item.places)))
+    files = set(files)
+    names = _short_paths(paths, files)
+    locations = _short_paths(paths, files, rooted=True)
+    required = [title, *(_said(line, names, cap=False) for line in lines if line.kind in ('red', 'loosened'))]
+    compared = [line for line in lines if line.kind == 'not compared']
+    required.extend(_not_compared_block(compared, names, everything=True))
+    reviewed = {item.name for item in items.values() if item.state == 'reviewed'}
+    other = [line for line in lines if line.kind not in ('red', 'loosened', 'not compared') and
+             line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items) and
+             (line.kind != 'known' or line.name not in reviewed)]
+
+    guidance = []
+    review_step = ('Rows marked * support: python -m flowguard known add "<ID>" --act reviewed '
+                   '--why "<reason>" --evidence "<proof>".')
+    if items:
+        historical = [item for item in items.values() if item.state != 'reviewed']
+        legacy = sum(item.category.startswith('legacy-') for item in historical)
+        count = len(historical) - legacy
+        guidance.append(f'Historical findings (non-blocking): {count} open structure, {legacy} unreviewed legacy.')
+        guidance.append('Details: python -m flowguard show "<ID>".')
+        if any(item.can_review and item.state == 'open' for item in items.values()):
+            guidance.append(review_step)
+        if legacy:
+            guidance.append('Record a legacy review in .flowguard/ledger.toml and run python -m flowguard ledger check.')
+    elif snapshot := next((line for line in lines if line.name == STANDING_BACKLOG), None):
+        if remaining := _standing_line(snapshot, other):
+            guidance.append(remaining)
+
+    groups, shared = _health_groups(items.values(), locations)
+    header = required + guidance
+    optional = [_said(_health_advisory(line), names, cap=False) for line in other]
+    body, _, _ = _health_body(groups, shared, optional)
+    if _health_size(header) + _health_size(body) <= HEALTH_WIDTH:
+        return '\n'.join(header + body)
+
+    optional = [_health_advisory_id(line, locations) for line in other]
+    body, _, _ = _health_body(groups, shared, optional)
+    if _health_size(header) + _health_size(body) <= HEALTH_WIDTH:
+        return '\n'.join(header + body)
+
+    remaining = len(items) + len(other)
+    overflow = f'+{remaining} more: {MORE} --full'
+    available = HEALTH_WIDTH - _health_size(header) - _health_size((overflow,))
+    if available < 0:
+        return '\n'.join(required + ([overflow] if remaining else []))
+    body, omitted, reviewable = _health_body(groups, shared, optional, budget=available)
+    if not reviewable and review_step in header:
+        header.remove(review_step)
+    if omitted:
+        body.append(f'+{omitted} more: {MORE} --full')
+    return '\n'.join(header + body)
+
+
+def _health_advisory(line):
+    if line.step in (BEFORE_STEP, KNOWN_STEPS['leave']):
+        return replace(line, step='use the full report to review the recorded context')
+    return line
+
+
+def _health_position(places, names, identifier):
+    place = next(filter(None, places), '')
+    if not place:
+        return ''
+    location = identifier.partition(':')[2]
+    if location == place or location.startswith((place + ':', place + '~')):
+        return ''  # the displayed ID already names this full place
+    path, separator, symbol = place.partition(':')
+    return names.get(path, path) + separator + symbol
+
+
+def _health_advisory_id(line, names):
+    place = _health_position(line.places, names, line.name)
+    return f'{line.kind}: {line.name}' + (f' @{place}' if place else '')
+
+
+def _health_size(rows):
+    return sum(len(row.encode('utf-8', errors='backslashreplace')) + 1 for row in rows)
+
+
+def _health_groups(items, names):
+    counts = Counter()
+    groups = defaultdict(list)
+    def order(item):
+        return (item.state == 'reviewed', _HEALTH_ORDER.get(item.category, len(_HEALTH_ORDER)), item.category,
+                -(item.count or 0), item.name)
+    for item in sorted(items, key=order):
+        label = f'  {item.name}' + (f' {item.count}' if item.count is not None else '')
+        reviewable = item.can_review and item.state == 'open'
+        label += _HEALTH_STATUS.get(item.state, ' *' if reviewable else '')
+        place = _health_position(item.places, names, item.name)
+        if place:
+            counts[place] += 1
+        group = 'reviewed' if item.state == 'reviewed' else item.category
+        groups[group].append((label, place, reviewable))
+    shared = {}
+    for place, count in sorted(counts.items(), key=lambda entry: (-entry[1], entry[0])):
+        key = f'#{len(shared) + 1}'
+        footnote = f'  {key} {place}'
+        if _health_size((footnote,)) + count * _health_size((key,)) < count * _health_size((place,)):
+            shared[place] = key, footnote
+    headings = []
+    for category, rows in groups.items():
+        label, reason = (_HEALTH_GROUPS.get(category, (category, 'Review the current source evidence.')) if category != 'reviewed'
+                         else ('Reviewed historical findings', 'The full report keeps the recorded evidence.'))
+        headings.append((f'{label} ({len(rows)}): {reason}', rows))
+    return headings, shared
+
+
+def _health_body(groups, shared, optional, *, budget=None):
+    out, footnotes = [], {}
+    heading = 'Shared positions:'
+    room = float('inf') if budget is None else budget
+    omitted, reviewable = 0, False
+    for line in optional:
+        cost = _health_size((line,))
+        if cost <= room:
+            out.append(line)
+            room -= cost
+        else:
+            omitted += 1
+    for label, rows in groups:
+        started = False
+        for text, place, can_review in rows:
+            position, footnote = shared.get(place, (place, ''))
+            line = text + (f' @{position}' if position else '')
+            additions = [line] if started else [label, line]
+            notes = [] if not footnote or place in footnotes else [footnote] if footnotes else [heading, footnote]
+            cost = _health_size(additions) + _health_size(notes)
+            if cost > room:
+                omitted += 1
+                continue
+            out.extend(additions)
+            reviewable |= can_review
+            if notes:
+                footnotes[place] = footnote
+            started = True
+            room -= cost
+    if footnotes:
+        out.extend((heading, *footnotes.values()))
+    return out, omitted, reviewable
+
+
 def _old_block(by, names, snapshot, room):
     """Select known entries first; display in KINDS order, folding overflow and standing backlog together."""
     known = by['known'][:OLD]
@@ -797,11 +984,11 @@ def _ends(path):
     return ['/'.join(parts[-size:]) + folder for size in range(1, len(parts) + 1)]
 
 
-def _short_paths(paths, files=()):
+def _short_paths(paths, files=(), *, rooted=False):
     """{path: what the block prints}: its file name (a folder's name with its '/'), or the shortest end of it that no
     other path has, of the block or of the repository (`files`, its file list): an end that is another file's whole
     path, or that another file's path ends with, would name that file too. Without `files` only the block's own
-    paths count."""
+    paths count. A health location can mark a full path with `./` when every suffix is shared."""
     paths = sorted(set(paths))
     counts = dict.fromkeys((end for path in paths for end in _ends(path)), 0)
     for other in set(paths) | set(files):
@@ -811,7 +998,7 @@ def _short_paths(paths, files=()):
     shown = {}
     for path in paths:
         ends = _ends(path)
-        shown[path] = next((end for end in ends if counts[end] == 1), ends[-1])
+        shown[path] = next((end for end in ends if counts[end] == 1), f'./{ends[-1]}' if rooted else ends[-1])
     return shown
 
 

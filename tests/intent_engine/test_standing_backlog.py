@@ -172,6 +172,32 @@ def test_backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed
     assert not (root / '.flowguard/ledger.toml').exists()
 
 
+def test_health_lists_ledger_entries_and_exact_details_without_a_saved_run(backlog_project):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    root = backlog_project
+    cfg = load_config(root)
+    assert not cache.read_runs(cfg)
+    legacy_id = 'ledger:legacy:legacy.py:read_amount:Exception'
+    status, current = _flowguard(root, 'show', legacy_id)
+    assert status == 0 and f'finding {legacy_id}' in current, current
+    assert 'open' in current and 'substitute' in current and 'at legacy.py:4' in current, current
+    assert not cache.read_runs(cfg)
+
+    status, inspection = _flowguard(root, 'check', '--static', '--all')
+    assert status == 0 and len(inspection) <= 8000, inspection
+    assert 'yours to change if your task is about it' not in inspection, inspection
+    assert all(f'legacy.py:{name}' in inspection for name in ('read_amount', 'skip_old', 'tell_old')), inspection
+    detail_status, complete = _flowguard(root, 'show', '--last', '--full')
+    assert detail_status == 0 and f'finding {legacy_id}' in complete and 'at legacy.py:4' in complete, complete
+    reason = 'The first-run importer uses zero when the optional amount field cannot be read.'
+    reviewed(root, 'legacy.py:read_amount:Exception', reason)
+    status, current = _flowguard(root, 'show', legacy_id)
+    assert status == 0 and 'reviewed' in current and reason in current, current
+    assert 'open' not in current, current
+
+
 def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(tmp_path):
     import tomllib
 

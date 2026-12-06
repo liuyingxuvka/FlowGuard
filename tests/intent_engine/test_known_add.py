@@ -2,7 +2,7 @@
 of the last run's lines of a finding. Planning Tool's 4.3 upgrade wrote its entries by hand: sites that named nothing,
 a `finding` spelt as the line's subject, an id the file already had. Each was red in the next run.
 """
-from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _static, _write
+from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _static, _static_details, _write
 
 A = "export const STATUS = ['open', 'closed'] as const;\nexport function isOpen(s: string): boolean {\n  return s === 'open';\n}\n"
 B = "export const STATUS = ['open', 'done'] as const;\nexport function label(s: string): string {\n  return s.toUpperCase();\n}\n"
@@ -18,7 +18,7 @@ def _differing(root):
     """A project whose two STATUS declarations differ, and a last run that reported it."""
     _commit(root, {'src/a.ts': A, 'src/b.ts': B})
     code, text = _flowguard(root, 'check', '--static', '--all')
-    assert code == 0 and any('STATUS' in line for line in _block(text, everything=True)), text
+    assert code == 0 and FINDING in text, text
     code, text = _flowguard(root, 'show', '--last')
     assert f'    finding {FINDING}' in text.splitlines(), text
 
@@ -190,7 +190,7 @@ def test_a_sql_file_kept_in_the_repository_describes_the_tables_it_creates_and_a
     _commit(tmp_path, CENTRAL)
     old = ('before: columns migrations/ against prisma/schema.prisma at migrations/ was broken at task start '
            '-> add the missing columns and tables; if this description is obsolete, mark it unused or remove it (migrations/)')
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and _block(text, everything=True) == [old], text
     _write(tmp_path, {'db/central/install.sql': '''
         CREATE TABLE central_employees (
@@ -199,7 +199,7 @@ def test_a_sql_file_kept_in_the_repository_describes_the_tables_it_creates_and_a
           deleted_at DATETIME2 NULL
         );
     '''})
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and _block(text, everything=True) == [old, (
         'impact: columns install.sql against prisma/schema.prisma: install.sql lacks central_employees (install.sql:1) '
         'missing entry_date -> fix it, or say why in your report')], text
@@ -211,7 +211,7 @@ def test_a_sql_file_kept_in_the_repository_describes_the_tables_it_creates_and_a
     code, out = _flowguard(tmp_path, 'known', 'add', finding, '--act', 'leave', '--why', 'upgraded by the delivered package',
                            '--site', 'prisma/migrations/20240101_init/migration.sql:central_employees')
     assert code == 0, out
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and [line for line in _block(text, everything=True) if line.startswith(('before', 'known:'))] == [
         'known: known.columns-prisma-migrations-prisma-schema-prisma at migrations/ -> left as it is on purpose; yours to '
         'change only if your task is about it'], text

@@ -113,6 +113,7 @@ FORM_ENDS = {'suppress': 'empty', 'warning_filter': 'empty', 'exit_method': 'emp
 # The legacy entries `--all` lists, the most worrying first: production code that carries on with a substitute
 # value, only logs, or says nothing.
 OPEN_ENDS = {'substitute': 'returns or substitutes another value', 'log': 'only logs', 'empty': 'empty body'}
+LEGACY_ENDINGS = ('log', 'substitute', 'callback', 'empty', 'other', 'unclear')
 LEGACY_STEP = ('review each handler. If callers need the error, let it raise or propagate; otherwise make reason explain '
                'what it does, why it may remain, and point rule to a written rule')
 
@@ -123,6 +124,24 @@ class Finding:
     fix: tuple[str, ...] = ()
     file: str = ''
     step: str = ''
+
+
+@dataclass(frozen=True)
+class LegacyItem:
+    """One production legacy ledger key and the evidence currently found for its handlers."""
+    key: str
+    ending: str
+    locations: tuple[str, ...]
+    endings: tuple[str, ...]
+    broad: bool
+    count: int
+    reason: str
+    reviewed: str
+    problem: str = ''
+
+    @property
+    def name(self):
+        return f'ledger:legacy:{self.key}'
 
 
 @dataclass
@@ -141,6 +160,7 @@ class Result:
     sections: list[str] = field(default_factory=list)   # the REMOVED_SECTIONS the ledger still has, each one red line
     unchecked_files: dict[str, str] = field(default_factory=dict)
     production_legacy: dict[str, int] = field(default_factory=lambda: dict(total=0, broad=0, substitute=0, log=0, empty=0))
+    legacy_inventory: tuple[LegacyItem, ...] = ()  # full live inventory, requested only for a health check
 
     def unverified_source(self, file, subject, reason):
         note = f'{subject} is unverified: {reason}'
@@ -281,16 +301,58 @@ def _production_files(cfg):
     return cache(lambda file: not _is_test(file) and not is_archived(file, archives))
 
 
-def _unreviewed_keys(cfg, entries):
+def _production_entries(cfg, entries):
     if not entries:
         return []
     production, covered = _production_files(cfg), _scope(cfg)
-    keys = []
-    for key, entry in entries.items():
-        file = key.partition(':')[0]
-        if entry.legacy and not entry.reviewed and production(file) and covered(file):
-            keys.append(key)
-    return keys
+    return [entry for entry in entries.values() if entry.legacy
+            and production(file := entry.key.partition(':')[0]) and covered(file)]
+
+
+def _unreviewed_keys(cfg, entries):
+    return [entry.key for entry in _production_entries(cfg, entries) if not entry.reviewed]
+
+
+def _legacy_items(entries, found, unread):
+    """Produce one item per ledger key, keeping broad handlers as a risk annotation."""
+    priority = {ending: index for index, ending in enumerate(LEGACY_ENDINGS)}
+    result = []
+    for entry in entries:
+        rows = found.get(entry.key, ())
+        ends = tuple(item.ends for item in rows)
+        problem = unread.get(entry.key.partition(':')[0], '')
+        ending = 'unclear'
+        if not problem and rows:
+            ending = min(('callback' if kind == 'handed' else kind for kind in ends), key=priority.__getitem__)
+            if len(rows) != entry.count:
+                problem = f'ledger records {entry.count} handlers; found {len(rows)} with this key'
+        elif not problem:
+            problem = 'no current non-propagating handler matches this recorded key'
+        result.append(LegacyItem(entry.key, ending, tuple(f'{item.file}:{item.line}' for item in rows), ends,
+                                 any(item.kind == 'except' and item.refused for item in rows),
+                                 entry.count, entry.reason, entry.reviewed, problem))
+    return tuple(sorted(result, key=lambda item: (priority[item.ending], item.key)))
+
+
+@timed_step('ledger')
+def legacy_inventory(cfg, graph, *, key=None):
+    """Live production legacy inventory, optionally by exact ledger key, without a previous run receipt."""
+    ledger = path(cfg)
+    if not ledger.is_file():
+        return ()
+    entries, red, malformed, _ = parse(ledger.read_text(encoding='utf-8-sig'))
+    if malformed is None:
+        raise ValueError(red[0].text)
+    if key is not None:
+        if key in malformed:
+            problem = next(finding.text for finding in red if finding.text.startswith(f'Fallback ledger entry {_quote(key)}:'))
+            raise ValueError(problem)
+        entries = {key: entries[key]} if key in entries else {}
+    selected = _production_entries(cfg, entries)
+    if not selected:
+        return ()
+    found, unread, _ = _handler_projection(cfg, graph, memo=True)
+    return _legacy_items(selected, found, unread)
 
 
 def _legacy_groups(keys, found):
@@ -736,14 +798,14 @@ def _migration_entries(findings, entries, found, older, overfull):
     return covered
 
 
-def _read_evaluation(data):
+def _read_evaluation(data, inventory):
     for level in ('red', 'before', 'impacts'):
         data[level] = [Finding(**dict(finding, fix=tuple(finding['fix']))) for finding in data[level]]
-    return Result(**data)
+    return Result(**data, legacy_inventory=inventory)
 
 
 @timed_step('ledger')
-def evaluate(cfg, graph, *, baseline=None, memo=True) -> Result:
+def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result:
     """Compare the ledger with the code. `baseline` is the task's baseline commit (None outside Git)."""
     ledger = path(cfg)
     if not ledger.is_file():
@@ -764,7 +826,10 @@ def evaluate(cfg, graph, *, baseline=None, memo=True) -> Result:
     covered, texts = _scope(cfg), {}
     legacy = [entry for entry in entries.values() if entry.legacy]
     if legacy:
-        result.production_legacy = _production_legacy(_unreviewed_keys(cfg, entries), found)
+        production = _production_entries(cfg, entries)
+        result.production_legacy = _production_legacy([entry.key for entry in production if not entry.reviewed], found)
+        if inventory:
+            result.legacy_inventory = _legacy_items(production, found, unread)
     result.legacy_tests = sum(is_test_file(entry.key.partition(':')[0]) for entry in legacy)
     recorded = cache(lambda: _legacy_reference(cfg, result.notes))
     reference, provenance = recorded() if legacy else ({}, '')
@@ -790,7 +855,7 @@ def evaluate(cfg, graph, *, baseline=None, memo=True) -> Result:
         if saved and saved['evidence'] == evidence and all(
                 _sentence_problem(cfg, tuple(rule), texts) == expected for rule, expected in saved['rules']) \
                 and graph.con.execute('PRAGMA data_version').fetchone()[0] == version:
-            return _read_evaluation(saved['result'])
+            return _read_evaluation(saved['result'], result.legacy_inventory)
     files = {key.partition(':')[0] for key in entries.keys() | found.keys()}
     old = _old_fallbacks(change, files) if change is not None and entries else {}
     old_entries, old_problems, _, _ = (parse(before_bytes.decode('utf-8-sig')) if legacy and before_bytes is not None
@@ -910,7 +975,9 @@ def evaluate(cfg, graph, *, baseline=None, memo=True) -> Result:
         if file not in absent_from_partial or file in observed_files:
             result.unverified_source(file, file, reason)
     if evidence is not None and ledger.is_file() and ledger.read_text(encoding='utf-8-sig') == text:
-        memo_cache.save_ledger_evaluation(graph, generation, version, evidence, asdict(result), list(verified_rules.items()))
+        saved = asdict(result)
+        del saved['legacy_inventory']
+        memo_cache.save_ledger_evaluation(graph, generation, version, evidence, saved, list(verified_rules.items()))
     return result
 
 

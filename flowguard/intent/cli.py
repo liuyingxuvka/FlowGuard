@@ -1341,11 +1341,17 @@ def _choice_view(cfg, identifier, row):
 
 def _show_finding(cfg, query):
     from .differences import display
+    from .signals import FAMILIES, family_of
     from .sources import catalog
 
+    if query.startswith('ledger:legacy:') and query.removeprefix('ledger:legacy:').count(':') >= 2:
+        return _show_legacy_item(cfg, query)
     entries = [entry for entry in catalog(cfg).known.values() if entry.finding == query]
     if reviews := [entry for entry in entries if entry.act == 'reviewed']:
         return _show_review(cfg, query, reviews)
+    family = family_of(query)
+    if (FAMILIES[family][2] or family in ('pair', 'values')) and _show_current_structure(cfg, query, entries):
+        return 0
     runs = [run for run in cache.read_runs(cfg) if run['stamp'] is not None]
     lines = [text for run in runs for line in run['lines'] if line['name'] == query for text in _finding_line(line)]
     lines.extend(_known_line(entry) for entry in entries)
@@ -1353,6 +1359,48 @@ def _show_finding(cfg, query):
         last = f" ({runs[0]['run']} at {_when(runs[0]['stamp'])})" if runs else ' (no run recorded)'
         lines.append(f'finding {query}: not in the last run{last}; python -m flowguard check --static --all lists every finding')
     display('\n'.join(lines))
+    return 0
+
+
+def _show_current_structure(cfg, query, entries):
+    from . import anchors, health, owners
+    from .differences import display
+
+    with closing(build(cfg.root, roots=cfg.roots)) as graph:
+        start = owners.baseline(cfg)
+        found = owners.static_findings(cfg, graph, anchors.collect(graph), everything=not start)
+        issues = [issue for issue in found.issues if issue.name == query]
+        if not issues:
+            return False
+        proof, reason = health.review_proof(graph, issues) if start else ('', 'there is no recorded comparison base')
+    lines = [f'{query}: current structural finding']
+    for issue in issues:
+        places = dict.fromkeys((*issue.review_sites, *health.finding_places(issue)))
+        lines.extend((issue.text, *issue.detail, *(f'    site {site}' for site in places)))
+        if issue.step:
+            lines.append(f'    Next: {issue.step}')
+    lines.extend(_known_line(entry) for entry in entries)
+    if proof and not entries:
+        lines.append(f'python -m flowguard known add "{query}" --act reviewed --why TEXT --evidence TEXT records a review')
+    elif reason:
+        lines.append(f'Current review evidence: {reason}')
+    display('\n'.join(lines))
+    return True
+
+
+def _show_legacy_item(cfg, query):
+    from dataclasses import asdict
+    from . import ledger
+    from .differences import display
+
+    key = query.removeprefix('ledger:legacy:')
+    with closing(build(cfg.root, roots=cfg.roots)) as graph:
+        entries = ledger.legacy_inventory(cfg, graph, key=key)
+    if entries:
+        display('\n'.join(text for entry in entries
+                          for text in _finding_line(asdict(_legacy_item_line(entry)), locations={})))
+    else:
+        display(f'{query}: no matching legacy production entry in the current {ledger.LEDGER}')
     return 0
 
 
@@ -2023,6 +2071,23 @@ def _legacy_lines(groups):
     return lines
 
 
+def _legacy_item_line(item):
+    """One queryable legacy entry, retaining the current reader's uncertainty and recorded reason."""
+    from .ledger import LEDGER, LEGACY_STEP
+    from .signals import Line
+
+    state = 'reviewed' if item.reviewed else 'open'
+    detail = [f'ledger reason: {item.reason}']
+    if item.broad:
+        detail.append('broad catch')
+    if item.problem:
+        detail.append(item.problem)
+    if item.reviewed:
+        detail.append(f'review: {item.reviewed}')
+    return Line('known' if item.reviewed else 'before', item.name, '', f'ledger legacy {state}: {item.key} ({item.ending})',
+                '' if item.reviewed else LEGACY_STEP, item.locations or (LEDGER,), tuple(detail))
+
+
 def _declared_at(model, identifier):
     """`file:line` of the declaration `identifier` (as a pytest session names it), '' when the model has none."""
     declaration = model.rules.get(identifier) or model.states.get(identifier) or model.flows.get(identifier)
@@ -2419,8 +2484,8 @@ def static_check(cfg, *, everything=False, base=None):
     """`check --static`: the map checks alone, without pytest: the fallback ledger, owner writes and pairs,
     values outside declared sets, new spellings, unchanged copies, deletes that leave children, missing columns,
     the catalog and touched structure problems (`owners.static_findings`), with the flowguard comments, as the 4.3
-    block (`signals.collect`, `render_block`). Only what this change adds is red; `everything` (`--all`) lists every
-    old finding as before and has no budget. A standalone review with `--all` also shows relevant saved runtime
+    block (`signals.collect`, `render_block`). Only what this change adds is red. A standalone review with `--all`
+    groups the current inventory, saves its complete evidence and also shows relevant saved runtime
     refusals marked untouched. The first line always prints, with the whole command's seconds. This run's own
     lines are kept for `show --last`, and a place is named by the
     shortest end of its path that no other file of the repository has. With FLOWGUARD_LINES set (the static test
@@ -2431,17 +2496,17 @@ def static_check(cfg, *, everything=False, base=None):
     1 for a red line only. Without `base` the first run of a task records HEAD as its baseline when none is recorded; a
     recorded one stays, as in pytest (`cache.task_start`); the title names it as pytest does."""
     started, timing = time.time(), time.perf_counter()
-    from . import anchors, ledger as fallbacks, owners, signals
+    from . import anchors, health, ledger as fallbacks, owners, signals, sources
     start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         index = anchors.collect(graph)
         found = owners.static_findings(cfg, graph, index, base, everything=everything)
         baseline = owners.baseline(cfg, base)
-        result = fallbacks.evaluate(cfg, graph, baseline=baseline, memo=not everything) if fallbacks.path(cfg).is_file() \
+        result = fallbacks.evaluate(cfg, graph, baseline=baseline, memo=not everything, inventory=everything) if fallbacks.path(cfg).is_file() \
             else fallbacks.absent(cfg, baseline)
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
-        legacy = _legacy_lines(fallbacks.open_legacy(cfg, graph, structured=True)) if everything else []
+        legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []
         lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds],
                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
@@ -2451,6 +2516,18 @@ def static_check(cfg, *, everything=False, base=None):
         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
         saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
+        if everything and not target:
+            catalog = sources.catalog(cfg)
+            inventory = health.inventory_items(graph, found, catalog.known.values(), reviewable=bool(baseline) and base is None)
+            active = {entry.finding: entry for entry in catalog.known.values() if entry.act == 'reviewed'}
+            for item in inventory:
+                if item.state == 'reviewed':
+                    entry = active[item.name]
+                    lines.append(signals.Line('known', item.name, '', f'{item.name}: reviewed', places=entry.sites,
+                                              detail=(entry.why, entry.evidence, f'reviewed at {entry.reviewed_at}')))
+            inventory.extend(signals.HealthItem(item.name, 'legacy-' + item.ending, item.locations or (fallbacks.LEDGER,),
+                                                state='reviewed' if item.reviewed else 'open')
+                             for item in result.legacy_inventory)
         seconds = time.perf_counter() - timing
         parts = dict(baseline=start[0], kind=start[1], ahead=start[2], option='--base')
         heading = signals.title(lines, **parts, seconds=seconds)
@@ -2473,7 +2550,9 @@ def static_check(cfg, *, everything=False, base=None):
         if saved:
             lines = [*lines, *saved]
             heading = signals.title(lines, **parts, seconds=seconds)
-        _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files), status)
+        rendered = (signals.render_health_block(lines, title=heading, files=files, inventory=inventory) if everything else
+                    signals.render_block(lines, title=heading, files=files))
+        _show_signals(rendered, status)
     return status
 
 

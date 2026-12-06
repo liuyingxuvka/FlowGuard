@@ -1,5 +1,5 @@
 """Field changes, model read evidence, and nearby source facts shown by the ordinary CLI."""
-from tests.intent_engine.test_static_check import _commit, _flowguard, _static, _write
+from tests.intent_engine.test_static_check import _commit, _flowguard, _static, _static_details, _write
 
 
 def show(root, query, *flags):
@@ -203,5 +203,5 @@ def test_old_opaque_reader_is_only_before_on_a_full_check(tmp_path):
         source.write("function addTwo(client, text) { return client.memo.create({ data: { id: text, text } }); }\n")
     code, text = _static(root)
     assert code == 0 and '0 red' in text and 'uncreated Entry' not in text, text
-    code, text = _static(root, '--all')
+    code, text = _static_details(root)
     assert code == 0 and 'before: uncreated Entry at archive.ts:history was broken at task start' in text, text

@@ -10,7 +10,7 @@ import re
 from flowguard.intent import anchors, owners, signals
 from flowguard.intent.config import load_config
 from flowguard.structure import build
-from tests.intent_engine.test_static_check import _commit, _flowguard, _write
+from tests.intent_engine.test_static_check import _commit, _flowguard, _static_details, _write
 
 SCHEMA = '''
 model Entry {
@@ -982,7 +982,7 @@ END;
         'backend/prisma/migrations/20260317073846_init/migration.sql:1)',
         'table assignments: 3 columns (backend/prisma/postgres-setup.sql:1)']
     # The columns check reads the same: the migrations folder lacks the column only a string adds.
-    code, text = _flowguard(tmp_path, 'check', '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and text.splitlines()[1:] == [
         'before: columns migrations/ against backend/prisma/schema.prisma at migrations/ was broken at task start -> '
         'add the missing columns and tables; if this description is obsolete, mark it unused or remove it (migrations/)'], text
@@ -1467,7 +1467,7 @@ export async function renumberSapNumber(prisma: any, id: string, oldNumber: numb
         'writes Project.leaderId backend/src/services/project-member.service.ts:6 assignProjectManager (update)',
         'test fixture (not held): backend/tests/integration/project.routes.test.ts:2 ensureFixtures (create)'], text
     # the block's pair findings name the same writes
-    code, text = _flowguard(tmp_path, 'check', '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and [line.partition(' was ')[0] for line in text.splitlines() if ' together ' in line] == [
         'before: together Project.leaderId at migration.service.ts:importProjects',
         'before: together Project.leaderId at project.service.ts:create',
@@ -1636,9 +1636,9 @@ def test_show_of_a_label_table_prints_its_keys_and_the_finding_its_family_has(tm
     run, _, record = step.partition(', ')
     assert run == 'python -m flowguard check --static --all' and record.startswith('python -m flowguard known add '), step
     code, text = _flowguard(tmp_path, *run.split()[3:])
-    assert code == 0 and [line.partition(' was ')[0] for line in text.splitlines() if ' labels ' in line] == [
-        'before: labels ROLE_LABELS at PermissionMatrix.tsx:ROLE_LABELS',
-        'before: labels GRANULARITY_OPTIONS at UtilizationToolbar.tsx:GRANULARITY_OPTIONS'], text
+    assert code == 0 and [line.split()[0] for line in text.splitlines() if line.strip().startswith('labels:')] == [
+        'labels:frontend/src/components/admin/PermissionMatrix.tsx:ROLE_LABELS',
+        'labels:frontend/src/components/employee-utilization/UtilizationToolbar.tsx:GRANULARITY_OPTIONS'], text
     code, text = _flowguard(tmp_path, *record.replace('TEXT', 'abbreviations-for-the-matrix').split()[3:])
     assert code == 0 and 'labels:frontend/src/components/admin/PermissionMatrix.tsx:ROLE_LABELS' in (
         tmp_path / '.flowguard/known.toml').read_text(encoding='utf-8'), text
@@ -1686,7 +1686,7 @@ def test_an_old_label_disagreement_is_a_lead_only_when_the_change_edits_a_table_
         code, last = _flowguard(tmp_path, 'show', '--last')
         assert code == 0, last
         return sorted(line.partition(' was ')[0] for line in last.splitlines() if line.startswith('before: labels '))
-    code, text = _flowguard(tmp_path, 'check', '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and 'standing backlog: ' not in text, text
     assert sorted(line.partition(' was ')[0] for line in text.splitlines() if line.startswith('before: labels ')) == [
         'before: labels GRANULARITY_OPTIONS at UtilizationToolbar.tsx:GRANULARITY_OPTIONS',
@@ -1772,7 +1772,7 @@ def test_an_old_problem_of_a_sql_description_is_a_lead_only_when_the_change_edit
     _commit(tmp_path, {schema: PT_SQL_SCHEMA, setup: PT_SQL_SETUP})
 
     def leads(*options, remaining=None):
-        code, text = _flowguard(tmp_path, 'check', '--static', *options)
+        code, text = _static_details(tmp_path) if options == ('--all',) else _flowguard(tmp_path, 'check', '--static', *options)
         assert code == 0, text
         standing = [line for line in text.splitlines() if line.startswith('before: standing backlog: ')]
         if remaining is not None:
@@ -2036,7 +2036,7 @@ def test_a_structure_line_whose_finding_a_known_entry_names_gives_that_entry_s_s
     assert structure('CapacityCalendarEntry.value') == [
         'structure: CapacityCalendarEntry.value is written by 3 files in 3 places without a registered writer agreement '
         '(the writes lines below list them) -> known.calendar-writers: asked the owner on 2026-11-15; no answer yet']
-    code, text = _flowguard(tmp_path, 'check', '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and 'known: known.role-abbreviations at PermissionMatrix.tsx:ROLE_LABELS -> left as it is on purpose; ' \
         'yours to change only if your task is about it' in text.splitlines(), text
 
@@ -3017,7 +3017,7 @@ def test_the_count_show_gives_without_full_is_what_full_adds(tmp_path):
     assert lines[-1] == ('... 10 more lines, 2 of them only share a word with Employee.email: python -m flowguard show '
                          'Employee.email --full lists them all'), lines
     # the last run's count line cut away: --full adds its lines too
-    code, text = _flowguard(tmp_path, 'check', '--static', '--all')
+    code, text = _static_details(tmp_path)
     step = "which functions should write it may be the owner's decision; name it in your report"
     assert code == 0 and (
         'before: Employee.email has no writers agreement and 3 files write it (employee.service.ts, import.service.ts, '
@@ -4117,7 +4117,7 @@ export async function referenceCount(orgUnitId: number) {
         'impact', 'uncreated ProjectRequest: src/registry2.ts:referenceCount reads ProjectRequest; no creator found; '
         'ProjectRequest was already read so at task start (src/registry.ts:countRequests)', step), line
     # A model no code used at the task start has no such clause; the line is impact, the old reader's before.
-    code, text = _flowguard(tmp_path, 'check', '--static', '--all', '--base', 'HEAD')
+    code, text = _static_details(tmp_path, '--base', 'HEAD')
     assert code == 0 and ('before: uncreated ProjectRequest at registry.ts:countRequests was broken at task start -> '
                           f'{step}') in text, text
     assert f'-> {step}' in text and 'fix it, or say why' not in text, text

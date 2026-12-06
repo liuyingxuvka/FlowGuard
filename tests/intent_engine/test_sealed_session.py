@@ -832,8 +832,9 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     # a known entry naming it is honoured: --all lists the entry, a run that touches none of the copies says nothing
     assert flowguard(tmp_path, 'known', 'add', 'same:PROJECT_SCOPE', '--act', 'leave', '--why', 'two decisions')[0] == 0
     assert said(flowguard(tmp_path, 'check', '--static', '--all')[1]) == [
-        'known: known.same-project_scope at scope.py:can_view, scope.py:visible_projects -> left as it is on purpose; '
-        'yours to change only if your task is about it']
+        'known: known.same-project_scope at scope.py:can_view, scope.py:visible_projects '
+        '-> use the full report to review the recorded context']
+    assert 'left as it is on purpose; yours to change only if your task is about it' in last(tmp_path)
     assert runs(tmp_path) == [(0, [])] * 3
     code, brief = flowguard(tmp_path, 'new-task')
     assert 'known.same-project_scope: left as it is: two decisions' in brief and not [

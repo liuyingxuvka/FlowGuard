@@ -1162,15 +1162,49 @@ def summary(issues, regions, unwritable):
 def standing_inventory(issues, known):
     """Ordered identities and short labels of open findings with a member already present at the task start.
 
-    Declaration mismatches belong here even though their rank leaves them out of the older brief counts. Ownerless
-    writers and findings only for the run's ordinary lines are outside the standing inventory.
+    Declaration mismatches and fields with multiple writers belong here even though the task brief counts them
+    separately. A field that only reached the writer threshold in this change has no historical members here.
     """
     from .signals import ignore_covers
     standing = {issue.name: issue.short for issue in _order(issues)
-                if (issue.rank not in (LINES_ONLY, 6) or issue.family == 'declarations')
+                if (issue.rank != LINES_ONLY or issue.family == 'declarations')
                 and any(member not in issue.fresh for member, *_ in issue.parts)
                 and not ignore_covers(issue, known)}
     return [[name, short] for name, short in standing.items()]
+
+
+def inventory_items(graph, found, entries, *, reviewable):
+    """Locate the current rows of the shared inventory, including active reviews for full inspection."""
+    from .signals import HealthItem
+
+    current = {name: [] for name, _ in found.summary['backlog']}
+    for issue in found.issues:
+        if issue.name in current:
+            current[issue.name].append(issue)
+
+    claims = {}
+    for entry in entries:
+        claims.setdefault(entry.finding, []).append(entry)
+
+    def item(name, issues, state):
+        family = issues[0].family
+        places = tuple(dict.fromkeys(place for issue in issues for place in finding_places(issue)))
+        count = len(set().union(*(issue.files for issue in issues))) if family == 'writers' else None
+        named = claims.get(name, ())
+        can_review = (state == 'open' and reviewable and family in REVIEW_FAMILIES
+                      and (not named or len(named) == 1 and named[0].act == 'reviewed')
+                      and bool(review_proof(graph, issues)[0]))
+        return HealthItem(name, family, places, count, state, can_review)
+
+    opened = [item(name, issues, 'open') for name, issues in current.items() if issues]
+    reviewed = [item(name, issues, 'reviewed') for name, (reason, issues) in sorted(found.reviews.items()) if not reason]
+    return [*opened, *reviewed]
+
+
+def finding_places(issue):
+    """The locations attached to any current member, retaining order and the full repository path."""
+    return tuple(dict.fromkeys(place for _, site, _, _ in issue.parts
+                               for place in (site if isinstance(site, tuple) else (site,)) if place))
 
 
 REVIEW_VERSION = 'structure-v1:'

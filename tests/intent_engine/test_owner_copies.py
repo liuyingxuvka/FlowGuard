@@ -1081,7 +1081,7 @@ def test_a_typescript_data_owner_turns_a_new_prisma_write_outside_its_writers_re
         '// flowguard: writers Employee.organizationalUnitId transferEmployee\nexport function transferEmployee() {}\n', encoding='utf-8')
     (tmp_path / '.gitignore').write_text('.flowguard/cache/\n', encoding='utf-8')
     _commit(tmp_path)
-    standing = ('before: standing backlog: 3 open structure issues '
+    standing = ('before: standing backlog: 11 open structure issues '
                 '(declarations OrganizationNavigationLabel, missing columns init-azure-sql.sql) '
                 '-> not blocking; flowguard check --static --all')
     code, text = _check(tmp_path)
@@ -1333,6 +1333,8 @@ def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(t
 
 
 def test_a_copies_problem_lists_the_same_functions_after_a_file_is_mapped_again(tmp_path):
+    from tests.intent_engine.test_static_check import _static_details
+
     # Round 25 check: the problem compared its members with whichever function the map returned first, so a comment
     # added to src/a.ts (mapped again, now last) made it list src/b.ts, src/c.ts and src/a.ts instead of a and b.
     body = ("export function save(items: number[], rate: number): number {{\n  let sum = 0;\n"
@@ -1340,12 +1342,12 @@ def test_a_copies_problem_lists_the_same_functions_after_a_file_is_mapped_again(
             "  return Math.round(sum * 100) / 100;\n}}\n")
     _project(tmp_path, {'src/a.ts': body.format(limit=10), 'src/b.ts': body.format(limit=20), 'src/c.ts': body.format(limit=10)})
     listed = ['before: copies save at a.ts:save differed from b.ts:save at task start']
-    code, text = _check(tmp_path, '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert [line.partition(' -> ')[0] for line in _block(text)[1:]] == listed, text
     assert '    at src/a.ts:save' in _cli_fixture.last(tmp_path)
     assert '    at src/b.ts:save' in _cli_fixture.last(tmp_path)
     (tmp_path / 'src/a.ts').write_text('// rounded to cents\n' + body.format(limit=10), encoding='utf-8')
-    code, text = _check(tmp_path, '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert [line.partition(' -> ')[0] for line in _block(text)[1:]] == listed, text
 
 
@@ -1573,7 +1575,7 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
     # copy recorded that copy alone, and every brief said `1 open structure issues; highest severity: copy _literal`.
     from flowguard.intent.config import load_config
     from flowguard.intent.health import brief_lines
-    from tests.intent_engine.test_static_check import _flowguard
+    from tests.intent_engine.test_static_check import _flowguard, _static_details
     _project(tmp_path, {'src/app/__init__.py': '', 'src/app/model_source.py': LITERAL.format(missing='KeyError(name)'),
                         'packaging/build_runtime.py': LITERAL.format(missing='LookupError("missing " + name)'),
                         'tests/test_l.py': 'import ast\nfrom app.model_source import _literal\n\n\ndef test_l():\n'
@@ -1581,7 +1583,7 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
              pyproject='[tool.pytest.ini_options]\npythonpath = ["src", "."]\n')
     step = _decides('copies:_literal', 'they resemble (structural similarity 1.00)',
                     'keeping one implementation or marking each copy same LITERAL makes them agree')
-    code, text = _check(tmp_path, '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and _block(text)[1:] == [
         'before: copies _literal at build_runtime.py:_literal differed from model_source.py:_literal at task start -> '
         + step.replace('1.00', '0.89')], text

@@ -82,6 +82,20 @@ def _static(root, *options):
     return _flowguard(root, 'check', '--static', *options)
 
 
+def _static_details(root, *options):
+    """Use the fresh complete static receipt for assertions about individual findings and their old wording."""
+    from flowguard.intent import cache, signals
+    from flowguard.map.common import git_files
+
+    cfg = _config(root)
+    before = (cache.read_last(cfg, cache.STATIC) or {}).get('stamp')
+    code, terminal = _static(root, '--all', *options)
+    run = cache.read_last(cfg, cache.STATIC)
+    assert code in (0, 1) and run and run['stamp'] is not None and run['stamp'] != before, terminal
+    lines = [signals.Line(**line) for line in run['lines']]
+    return code, signals.render_block(lines, title=run['title'], everything=True, files=git_files(root))
+
+
 def _lines(text, prefix):
     return [line for line in text.splitlines() if line.startswith(prefix)]
 
@@ -144,7 +158,7 @@ def test_check_static_reports_only_new_values_outside_a_check_and_lists_old_ones
     [standing] = _block(text)
     assert standing.startswith('before: standing backlog: ') and 'open structure issue' in standing, text
     assert 'not blocking' in standing, text
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0, text
     old = next(line for line in _block(text, everything=True) if line.startswith('before: values '))
     assert old.startswith('before: values AuditEvent.severity at authority-integrity-repair.service.ts:repairOrganizationAuthority '
@@ -457,7 +471,7 @@ def test_a_value_set_problem_takes_the_name_4_1_gave_its_field_and_a_further_set
                                                            "ALTER TABLE accounts ADD CONSTRAINT ck_status CHECK (status IN ('open', 'closed'));\n"})
     _commit(tmp_path, message='declare the CHECK again')
     assert names() == ['values:Account.status', 'values:Note.tone'], names()
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     lines = ['before: values Account.status at a.ts:add was broken at task start',
              'before: values Note.tone at n.ts:2 was broken at task start']
     assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True)
@@ -857,7 +871,7 @@ def test_typescript_sets_of_one_name_from_aliases_of_one_file_keep_apart_names(t
         from flowguard.intent import health, owners
         names = sorted(issue.name for issue in health.values(owners.Change(_config(tmp_path), graph, None)).issues)
     assert names == ['values:Props.variant', 'values:Props.variant:src/Button.tsx', 'values:Props.variant:src/Link.tsx'], names
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     # each set is one problem and keeps its line
     assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True) if line.startswith('before: values ')] == [
         f'before: values Props.variant at {name}.tsx:3 was broken at task start' for name in ('Badge', 'Button', 'Link')], text
@@ -869,7 +883,7 @@ def test_typescript_sets_of_one_name_from_aliases_of_one_file_keep_apart_names(t
     code, text = _flowguard(tmp_path, 'known', 'add', 'values:Props.variant:src/Link.tsx', '--act', 'leave', '--why',
                             'the link component keeps the nope variant until the design review ends', '--site', 'src/Link.tsx:link')
     assert code == 0, text
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True)
                           if line.startswith(('before: values ', 'known: '))] == [
         'before: values Props.variant at Badge.tsx:3 was broken at task start',
@@ -898,7 +912,7 @@ def test_a_guessed_schemas_enum_keeps_the_plain_name_beside_a_check_as_4_1_named
         from flowguard.intent import health, owners
         names = sorted(issue.name for issue in health.values(owners.Change(_config(tmp_path), graph, None)).issues)
     assert names == ['values:Account.status', 'values:Account.status:prisma/migrations/'], names
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     # each set keeps its line (the enum's, the CHECK's, which 4.1 did not read beside it, and the declarations that differ)
     assert code == 0 and [line.partition(' -> ')[0] for line in _block(text, everything=True)[:2]] == [
         'before: values Account.status at a.ts:add was broken at task start'] * 2, text
@@ -1101,7 +1115,7 @@ def test_value_sets_come_from_the_schemas_in_use_keep_checks_and_keep_typescript
                         ('Gauge.level', 'Gauge.level', ('LOW', 'HIGH'), 'prisma-enum'),
                         ('Gauge.level', 'Gauge.level', ('LOW', 'HIGH', 'MID'), 'sql-check'),
                         ('Notice.kind', 'Notice.kind', ('CREATED', 'UPDATED'), 'sql-check')], sets
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     # 'UPDATED' is in the CHECK the database runs (the template enum lacks it); the archived description under
     # docs/ does not add 'ARCHIVED'; 'MID' passes the CHECK but not the enum of the schema in use; the frontend
     # Demand is judged by its own union only. Every one was there at the task start: before, with --all. The central
@@ -1926,7 +1940,7 @@ def test_a_table_the_code_reads_or_deletes_but_never_fills_is_a_structure_proble
             await prisma.request.create({ data: { id: 'r1', status: 'OPEN' } });
         ''',
     })
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     # Level rows come from a migration's INSERT, Note rows from code; a test fixture and an archived SQL file
     # under docs/ make no rows the application has.
     before = 'before: uncreated {} at deputies.ts:{} was broken at task start'
@@ -1973,7 +1987,7 @@ def test_a_prisma_view_the_code_reads_is_not_a_table_without_rows(tmp_path):
             }
         ''',
     })
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and _block(text, everything=True) == [
         'before: uncreated Audit at users.ts:add was broken at task start -> '
         'find where these rows come from (seeds, migrations, another system) and say so in your report; '
@@ -2100,14 +2114,14 @@ def test_an_ondelete_pair_keeps_its_name_and_its_known_entry_when_the_other_sche
     a = _rooms('sqlserver', [('Room', 'NoAction')], 'model Hall {\n  id String @id\n}\n')
     b = _rooms('sqlserver', [('Room', 'Cascade')])
     _commit(tmp_path, {'prisma/a.prisma': a, 'prisma/b.prisma': b})
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     step = _ondelete_step('prisma/a.prisma', 'prisma/b.prisma')
     assert ('before: onDelete b.prisma against prisma/a.prisma at b.prisma was broken at task start -> ' + step
             in _block(text, everything=True)), text
     assert 'ondelete:prisma/a.prisma~prisma/b.prisma' in _names(tmp_path), _names(tmp_path)
     _write(tmp_path, {'prisma/b.prisma': b + 'model Shed {\n  id String @id\n}\n\nmodel Barn {\n  id String @id\n}\n'})
     turned = 'before: onDelete a.prisma against prisma/b.prisma at a.prisma was broken at task start'
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert turned + ' -> ' + step in _block(text, everything=True), text
     assert 'ondelete:prisma/a.prisma~prisma/b.prisma' in _names(tmp_path), _names(tmp_path)
     code, text = _static(tmp_path)
@@ -2118,7 +2132,7 @@ def test_an_ondelete_pair_keeps_its_name_and_its_known_entry_when_the_other_sche
     code, text = _flowguard(tmp_path, 'known', 'add', 'ondelete:prisma/a.prisma~prisma/b.prisma', '--act', 'ignore', '--why',
                             'the second schema cascades on purpose, the owner keeps both', '--site', 'prisma/b.prisma:Room.unitId')
     assert code == 0, text
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and not [line for line in _block(text, everything=True) if 'onDelete ' in line], text
 
 
@@ -2296,8 +2310,9 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     code, text = _static(root)
     standing, differ = _block(text)
     assert code == 0 and differ.startswith('impact: declarations OrganizationNavigationLabel: '), text
-    assert standing == ('before: standing backlog: 2 open structure issues (missing columns init-azure-sql.sql, '
-                        'missing columns migrations) -> not blocking; flowguard check --static --all'), text
+    assert standing == ('before: standing backlog: 11 open structure issues (missing columns init-azure-sql.sql, '
+                        'missing columns migrations, write Employee.organizationalUnitId) -> not blocking; '
+                        'flowguard check --static --all'), text
     shown = _cli_fixture.last(root).splitlines()
     assert shown[0].startswith(f'FlowGuard {__version__} last run: check --static at ') and shown[1] == _cli_fixture.block(text)[0], shown
     assert 'deprecated leads (5.0):' not in shown and not any('label spellings differ' in line for line in shown), shown
@@ -2565,21 +2580,23 @@ def test_check_names_the_unverified_same_copies_not_seen_by_a_test_batch(tmp_pat
 
 def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path):
     _commit(tmp_path, WRITERS)
+    standing = ('before: standing backlog: 1 open structure issue (write Job.status) '
+                '-> not blocking; flowguard check --static --all')
     code, text = _pytest(tmp_path)
-    assert code == 0 and 'Open structure issue' not in text, text
+    assert code == 0 and _cli_fixture.block(text)[1:] == [standing], text
     code, text = _static(tmp_path)
-    assert code == 0 and _block(text) == [], text
+    assert code == 0 and _block(text) == [standing], text
     hold = tmp_path / 'shop/hold.py'
     hold.write_text(hold.read_text().replace("'held'", "'paused'"))
     # pytest and check --static print the 4.3 block: fields several files write without an agreement get no line of
     # their own (the impact line of a function whose written fields change names them); --all lists each writer.
     code, text = _pytest(tmp_path)
-    assert code == 0 and _cli_fixture.block(text)[1:] == [
+    assert code == 0 and _cli_fixture.block(text)[1:] == [standing,
         'not compared: hold (hold.py:4) (its calls were not observable in this run) -> not a failure',
     ], text
     code, text = _static(tmp_path)
-    assert code == 0 and _block(text) == [], text
-    code, text = _static(tmp_path, '--all')
+    assert code == 0 and _block(text) == [standing], text
+    code, text = _static_details(tmp_path)
     held = ('before: Job.status has no writers agreement and 3 files write it (close.py, hold.py, reopen.py); so at task start '
             "-> which functions should write it may be the owner's decision; name it in your report")
     assert code == 0 and _block(text, everything=True) == [held], text
@@ -2594,13 +2611,13 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
     '''})
     code, text = _static(tmp_path)
     # The mapped Job() constructor types the test's local alias, and test_close reads its status.
-    assert code == 0 and _block(text) == [
+    assert code == 0 and _block(text) == [standing,
         'impact: cancel now writes Job.status; 3 other writers (no writers agreement), 1 reader (untyped reads not counted) '
         '-> check them for this change only (python -m flowguard show Job.status)'], text
     code, text = _flowguard(tmp_path, 'show', 'Job.status', '--full')
     assert code == 0 and 'reads Job.status tests/test_shop.py:8 test_close (attribute)' in text.splitlines(), text
     # --all names the new writer as a member of the open problem, with who decides (R101) instead of a fix.
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert ('impact: no writers agreement for Job.status: cancel.py:cancel writes Job.status, which 4 files write without a '
             "writers agreement -> which functions should write it may be the owner's decision; name it in your report"
             in _block(text, everything=True)), text
@@ -2627,13 +2644,15 @@ def test_a_comment_above_a_function_with_callbacks_does_not_touch_its_structure_
             return sorted(owners.touched_functions(owners.Change(cfg, graph, owners.baseline(cfg))))
     # Fields several files write without an agreement get no line of their own (--all lists them): what this change
     # touches decides their impact and before lines, `owners.touched_functions`.
+    standing = ('before: standing backlog: 1 open structure issue (write Job.status) '
+                '-> not blocking; flowguard check --static --all')
     hold = tmp_path / 'src/hold.ts'
     hold.write_text('// flowguard: same HOLD_JOBS\n' + hold.read_text(encoding='utf-8'), encoding='utf-8')
     code, text = _static(tmp_path)
-    assert code == 0 and _block(text) == [] and touched() == [], text      # the callback only moved one line down
+    assert code == 0 and _block(text) == [standing] and touched() == [], text  # the callback only moved one line down
     hold.write_text(hold.read_text(encoding='utf-8').replace("'held'", "'paused'"), encoding='utf-8')
     code, text = _static(tmp_path)
-    assert code == 0 and _block(text) == [] and touched() == ['typescript/src/hold.ts:holdJobs'], text      # an edit inside it does
+    assert code == 0 and _block(text) == [standing] and touched() == ['typescript/src/hold.ts:holdJobs'], text
 
 
 def test_a_writers_agreement_on_an_open_writers_problem_leaves_the_writes_outside_it_before(tmp_path):
@@ -2646,11 +2665,11 @@ def test_a_writers_agreement_on_an_open_writers_problem_leaves_the_writes_outsid
     # pt-smoke-3: a field without a writers agreement broke none; its before line states what held at task start.
     writers = [('before: Job.status has no writers agreement and 3 files write it (close.py, hold.py, reopen.py); so at task start '
                 "-> which functions should write it may be the owner's decision; name it in your report")]
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and _block(text, everything=True) == writers, text
     close = tmp_path / 'shop/close.py'
     close.write_text('# flowguard: writers Job.status shop/close.py:close,shop/hold.py:hold\n' + close.read_text())
-    code, text = _static(tmp_path, '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and _block(text, everything=True) == [
         'before: writers Job.status at reopen.py:reopen already wrote Job.status outside this agreement at task start; '
         'this change added the agreement -> call close or shop/hold.py:hold instead'], text
@@ -2679,7 +2698,7 @@ def test_check_static_reports_a_new_typescript_fallback_and_a_write_outside_its_
     assert code == 0, text
     _commit(tmp_path, message='ledger')
     code, text = _static(tmp_path)
-    standing = ('before: standing backlog: 3 open structure issues (declarations OrganizationNavigationLabel), '
+    standing = ('before: standing backlog: 11 open structure issues (declarations OrganizationNavigationLabel), '
                 '1 unreviewed legacy fallback (1 substitute return) -> not blocking; flowguard check --static --all')
     assert code == 0 and _block(text) == [standing] and text.splitlines()[1:] == [standing], text
     _write(tmp_path, {'backend/src/services/rogue.ts': '''

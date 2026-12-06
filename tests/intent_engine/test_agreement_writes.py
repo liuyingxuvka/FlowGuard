@@ -4,7 +4,7 @@ from contextlib import closing
 
 from flowguard.structure import build
 from tests.intent_engine.test_class_writers import _plain_pytest, _reds
-from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _pytest, _static, _write
+from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _pytest, _static, _static_details, _write
 
 
 def test_python_keys_are_visible_but_do_not_write_a_class_field(tmp_path):
@@ -147,7 +147,7 @@ def test_typescript_local_properties_are_not_held_but_real_prisma_writes_are(tmp
           return await prisma.ticket.updateMany({ where: { stateId: 'NEW' }, data: { title: 'Updated' } });
         }
     '''})
-    code, text = _static(root, '--all')
+    code, text = _static_details(root)
     assert code == 0 and not [line for line in _block(text, everything=True) if 'writers Ticket.stateId' in line], text
     code, shown = _flowguard(root, 'show', 'Ticket.stateId')
     assert code == 0 and 'matched by field name only (not held)' in shown, shown

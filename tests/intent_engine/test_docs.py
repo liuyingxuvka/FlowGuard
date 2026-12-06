@@ -5,7 +5,7 @@ with a site that names nothing is red; a known.toml site may be a whole document
 Planning Tool's docs had 40 of 91 checkable claims out of date: they were true once, and nobody was told when the
 code they describe changed.
 """
-from tests.intent_engine.test_static_check import _block, _commit, _static, _write
+from tests.intent_engine.test_static_check import _block, _commit, _static, _static_details, _write
 
 # The block shortens a path to its file name when no other file of the repository has that name.
 
@@ -697,7 +697,7 @@ def test_a_values_region_writes_the_prisma_enum_in_use_and_reads_a_reordered_mir
     assert region('Granularity') == ''.join(f'- `{value}`\n' for value in first.partition(': ')[2].partition(' (')[0].split(' | ')), text
     # the written regions are up to date, the one no single set holds says so, and the mirror's extra member is the
     # declarations check's finding, not the region's
-    code, text = _flowguard(tmp_path, 'check', '--static', '--all')
+    code, text = _static_details(tmp_path)
     assert code == 0 and [line.partition(' was ')[0] for line in text.splitlines() if 'generate values' in line or 'Lending' in line] == [
         'before: declarations Lending.status at schema.prisma:12',
         'impact: FUNCTION_INVENTORY.md:20 generate values OrgUnitTab cannot be written -> correct its marker or remove the region'], text
