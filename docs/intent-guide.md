@@ -172,11 +172,16 @@ A supported Date has finite native time and only constructor keys on the instanc
 
 The generated static test prints a preview of its reds while other Vitest tests continue. The run's closing block is the result. Run `python -m flowguard init` to refresh an earlier generated static test.
 
+If the Vitest recorder cannot save a call or its summary, the application call keeps its original return value or exception.
+The closing block names the storage error under `not compared: vitest recording incomplete` and keeps any reds it could still verify.
+
 Matching exceptions from synthetic inputs produce no finding. Matching exceptions from recorded inputs remain visible as `not compared`.
 
 A module-level const object can hold a comparable synchronous method, arrow function or function expression. For example, `export const service = { label(active) { return active ? "On" : "Off"; } }` supplies `service.label`. The key must be a plain name, present once in its literal and protected from later spreads. Getters, setters, class members and objects created by a call such as `Object.freeze({...})` are reported with the reason they were unavailable when edited. Vitest filters the recorder frame out of printed stacks before invoking the project filter. Raw `error.stack` and reporter `failureMessages` retain the recorder frame, which can count toward `Error.stackTraceLimit`. The built-in `util.types.isProxy` sees the Proxy and `Function.prototype.toString.call` gives its native representation.
 
-The test case then fails with one line, `FlowGuard: 1 red, see the FlowGuard block at the end`, so the red is also in vitest's results (JSON `failureMessages`, junit) and not only in the exit status. A run whose path filters, `-t` or `--project` leave that test out is judged by the global setup's teardown: its red reaches the exit status and the block, but not vitest's JSON or junit results, which vitest writes before any teardown; vitest 4 offers no supported way to keep a test in a filtered run or to add a result after the last test.
+The test case then fails with one line, `FlowGuard: 1 red, see the FlowGuard block at the end`, so the red is also in vitest's results (JSON `failureMessages`, junit) and in the exit status.
+When filters leave that case out, or Vitest schedules an isolated single-worker group last, teardown judges the run.
+The red then appears in the closing block and exit status. Vitest writes its JSON and junit results before teardown.
 
 jest, CommonJS, class methods, default exports and promise results are not observed.
 
