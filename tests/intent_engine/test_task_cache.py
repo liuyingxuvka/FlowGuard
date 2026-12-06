@@ -3,6 +3,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 from types import SimpleNamespace
@@ -224,6 +225,22 @@ def _free_pages(path):
     return free, pages
 
 
+def test_new_task_times_the_direct_rebuild_of_an_old_map(tmp_path, monkeypatch, capsys):
+    db = repository(tmp_path)
+    store.build(tmp_path, workers=1)
+    set_format(db, 'an-older-map-format')
+    monkeypatch.setenv('FLOWGUARD_TIMING', '1')
+
+    code = cli.main(['new-task'], cwd=tmp_path)
+    result = capsys.readouterr()
+    assert code == 0, result.out + result.err
+    assert 'map cache rebuilt: .flowguard/cache/map.sqlite had format an-older-map-format' in result.out, result.out
+    assert re.findall(r'^  map build: [\d.]+ s \((\d+) call\)$', result.err, re.MULTILINE) == ['1'], result.err
+    assert store.cache_format(db) == store.FORMAT
+    cfg = load_config(tmp_path)
+    assert cache.session_baseline(cfg) == git(tmp_path, 'rev-parse', 'HEAD').decode().strip()
+
+
 def _leave_free_pages(path, data_bytes=0):
     with closing(sqlite3.connect(path)) as con, con:
         con.execute('CREATE TABLE reclaimable(value BLOB)')
@@ -233,7 +250,9 @@ def _leave_free_pages(path, data_bytes=0):
     return _free_pages(path)
 
 
-def test_vacuum_skips_a_healthy_map_and_reclaims_a_fragmented_map(tmp_path):
+def test_vacuum_skips_a_healthy_map_and_reclaims_a_fragmented_map(tmp_path, monkeypatch, capsys):
+    from flowguard.map.common import command_steps
+
     db = repository(tmp_path)
     store.build(tmp_path, workers=1)
     cfg = load_config(tmp_path)
@@ -247,7 +266,11 @@ def test_vacuum_skips_a_healthy_map_and_reclaims_a_fragmented_map(tmp_path):
     free, pages = _leave_free_pages(db, data_bytes=db.stat().st_size * 2)
     assert free * 4 > pages
     source = rows(db, 'SELECT path, sha FROM file')
-    assert cache._vacuum_map(cfg) == ''
+    monkeypatch.setenv('FLOWGUARD_TIMING', '1')
+    with command_steps('new-task'):
+        assert cache._vacuum_map(cfg) == ''
+    timing = capsys.readouterr().err
+    assert '  VACUUM: ' in timing and '  cache compaction decision: ' in timing, timing
     compacted, remaining = _free_pages(db)
     assert compacted == 0 and remaining < pages
     assert rows(db, 'SELECT path, sha FROM file') == source

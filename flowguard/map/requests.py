@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from .common import (MapError, decode_text, document_text, git_blob, git_common_directory, git_head, git_run,
-                     normalize_newlines, sha256_bytes)
+                     normalize_newlines, sha256_bytes, timed_step)
 from .records import (Unverifiable, archive_write_scope, first_committed_bytes, history_scope, inspect_integrity,
                       integrity_problem, prepare_directory, protected_paths, read_original_bytes, receipt_digests,
                       restore_advice, validate_new_files, write_once)
@@ -582,6 +582,7 @@ def _owner_row(root, identifier, retired, cited, common):
                 reply=item['reply'] if choice else '', offer_edited=offer_edited, **facts)
 
 
+@timed_step('request integrity')
 @history_scope()
 def owner_word(root: Path, identifier: str) -> dict | None:
     """One on-disk request's display facts; archive links remain in owner_words."""
@@ -599,6 +600,7 @@ def request_state(root: Path, identifier: str) -> dict | None:
     return request_states(root, [identifier])[identifier]
 
 
+@timed_step('request integrity')
 @history_scope()
 def request_states(root: Path, identifiers) -> dict:
     """`request_state` of each identifier ({id: row, or None when it is not stored}), the archive's listing, its
@@ -630,6 +632,7 @@ def request_states(root: Path, identifiers) -> dict:
     return states
 
 
+@timed_step('request integrity')
 @history_scope()
 def owner_words(root: Path) -> dict:
     """Stored owner words, newest first, with supersession, retirement and citations; never a to-do state.

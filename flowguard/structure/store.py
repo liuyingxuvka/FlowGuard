@@ -24,7 +24,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from flowguard.map.common import CACHE_RELDIR, CACHE_TIMEOUT, DEFAULT_IGNORE, MapError, begin_write, cache_dir, \
-    content_digest, is_test_file, matches_any, read_source
+    content_digest, is_test_file, matches_any, read_source, timed_step
 from flowguard.map.discover import _class_ref, _constructor_calls, _injected_classes, _resolve, _resolve_injected, _scope_imports
 from flowguard.map.inventory import list_files
 from . import analysis as fgs
@@ -625,6 +625,7 @@ def _is_test(rel: str) -> bool:
     return is_test_file(rel) or rel.endswith("conftest.py")
 
 
+@timed_step('map build')
 def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
     """Commit one complete map build, or leave the last complete build unchanged.
 

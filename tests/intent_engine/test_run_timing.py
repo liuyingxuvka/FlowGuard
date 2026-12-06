@@ -1,8 +1,12 @@
 """The last run's measured phases add up to the single total in its terminal block."""
 
 from contextlib import closing
+import os
 import re
+import shutil
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -10,7 +14,7 @@ from flowguard.intent import cache
 from flowguard.intent.config import load_config
 from tests.intent_engine import _cli_fixture
 from tests.intent_engine.test_plugin import run
-from tests.intent_engine.test_static_check import _commit, _flowguard, _write
+from tests.intent_engine.test_static_check import SOURCE, _commit, _flowguard, _write
 from tests.intent_engine.test_vitest_adapter import (
     VITEST, _block as vitest_block, _commit as commit_vitest, _vitest,
 )
@@ -34,6 +38,128 @@ def _timing(root, kind, block, labels):
 
 
 PYTEST_PHASES = ['setup', 'map', 'map checks', 'hooks', 'recording', 'baseline runs', 'current runs', 'verification', 'report']
+
+
+def _command_steps(stderr, command):
+    wall, measured, unassigned = re.search(
+        r'^FlowGuard steps \(' + re.escape(command) + r'\): wall ([\d.]+) s, measured ([\d.]+) s, unassigned ([\d.]+) s$',
+        stderr, re.MULTILINE,
+    ).groups()
+    steps = {name: (float(seconds), int(calls)) for name, seconds, calls in
+             re.findall(r'^  (.+): ([\d.]+) s \((\d+) calls?\)$', stderr, re.MULTILINE)}
+    assert sum(seconds for seconds, _ in steps.values()) == pytest.approx(float(measured), abs=len(steps) * 1e-6)
+    assert float(measured) + float(unassigned) == pytest.approx(float(wall), abs=2e-6)
+    return steps
+
+
+def test_command_step_timing_excludes_children_and_is_opt_in(monkeypatch, capsys):
+    from flowguard.map import common
+
+    clock = iter([0, 1, 2, 4, 5, 6, 7, 8, 9])
+    monkeypatch.setattr(common, 'perf_counter', lambda: next(clock))
+    monkeypatch.setenv('FLOWGUARD_TIMING', '1')
+    with common.command_steps('check'), common.timed_step('outer'):
+        with common.timed_step('inner'):
+            assert common.steps_active()
+    recorded = capsys.readouterr()
+    assert not recorded.out
+    assert _command_steps(recorded.err, 'check') == {'inner': (2.0, 1), 'outer': (2.0, 1)}
+
+    with pytest.raises(RuntimeError, match='original failure'):
+        with common.command_steps('new-task'), common.timed_step('interrupted'):
+            raise RuntimeError('original failure')
+    assert not common.steps_active() and not capsys.readouterr().err
+    monkeypatch.delenv('FLOWGUARD_TIMING')
+    with common.command_steps('check'), common.timed_step('disabled'):
+        assert not common.steps_active()
+    assert not capsys.readouterr().err
+
+
+def test_full_command_steps_leave_real_check_results_and_receipt_unchanged(tmp_path, monkeypatch):
+    from flowguard.map.requests import store_request
+
+    monkeypatch.delenv('FLOWGUARD_TIMING', raising=False)
+    root = _commit(tmp_path / 'project', {
+        'policy.py': '''
+            # flowguard: same LIMIT ref
+            def limit(days: int) -> bool:
+                return days <= 3
+        ''',
+        'export_limit.py': '''
+            # flowguard: same LIMIT
+            def export_limit(days: int) -> bool:
+                return days <= 3
+        ''',
+        'tests/test_policy.py': '''
+            from policy import limit
+            from export_limit import export_limit
+
+            def test_before_limit():
+                assert limit(2) is export_limit(2) is True
+        ''',
+        'tests/intent/limit.py': '''
+            from flowguard.intent import rule, row
+
+            @rule('LIMIT_RULE', decides='limit', fields={'days': int}, source='owner R1', anchor='LIMIT')
+            def LIMIT_RULE(days):
+                return days <= 3
+
+            LIMIT_RULE.rows(row(days=4, expect=False, why='the fourth day stays refused'))
+        ''',
+    })
+    store_request(root, b'The limit is three days.\n', identifier='R1')
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    code, text = _flowguard(root, 'ledger', 'init')
+    assert code == 0, text
+    _commit(root, message='wire check and record the agreement')
+
+    def command(*args, timing=True):
+        env = dict(os.environ, PYTHONPATH=SOURCE, PYTHONDONTWRITEBYTECODE='1', PYTHONIOENCODING='utf-8')
+        if timing:
+            env['FLOWGUARD_TIMING'] = '1'
+        return subprocess.run([sys.executable, '-m', 'flowguard', *args], cwd=root, env=env,
+                              capture_output=True, encoding='utf-8', timeout=60)
+
+    task = command('new-task')
+    assert task.returncode == 0 and 'FlowGuard steps' not in task.stdout, task.stdout + task.stderr
+    assert {'task baseline', 'task brief', 'cache compaction decision'} <= _command_steps(task.stderr, 'new-task').keys()
+    assert 'VACUUM' not in _command_steps(task.stderr, 'new-task')
+
+    static = command('check', '--static')
+    assert static.returncode == 0 and 'FlowGuard steps' not in static.stdout, static.stdout + static.stderr
+    steps = _command_steps(static.stderr, 'check --static')
+    assert {'map build', 'map copies', 'map owner writes', 'map owner pairs', 'map labels', 'ledger'} <= steps.keys()
+    assert 'pytest batch and project tests' not in steps
+
+    cfg = load_config(root)
+    seed = tmp_path / 'seed-cache'
+    shutil.copytree(cfg.cache, seed)
+    for edited in (False, True):
+        if edited:
+            path = root / 'export_limit.py'
+            path.write_text(path.read_text(encoding='utf-8').replace('days <= 3', 'days <= 4'), encoding='utf-8')
+        results, receipts = [], []
+        for enabled in (False, True):
+            shutil.rmtree(cfg.cache)
+            shutil.copytree(seed, cfg.cache)
+            result = command('check', timing=enabled)
+            assert result.returncode == int(edited), result.stdout + result.stderr
+            assert 'FlowGuard steps' not in result.stdout, result.stdout
+            results.append(re.sub(r'; [\d.]+ s\b', '; <seconds>', result.stdout))
+            receipt, = (run for run in cache.read_runs(cfg) if run['run'] == 'check')
+            assert 'timing' not in receipt
+            receipts.append((receipt['lines'], receipt['baseline'], receipt['baseline_kind']))
+            if enabled:
+                steps = _command_steps(result.stderr, 'check')
+                assert {'map build', 'ledger', 'test selection', 'test dependencies', 'same-name copies',
+                        'request integrity', 'pytest hooks', 'pytest batch and project tests'} <= steps.keys(), result.stderr
+            else:
+                assert 'FlowGuard steps' not in result.stderr, result.stderr
+        assert results[0] == results[1]
+        assert receipts[0] == receipts[1]
+        if edited:
+            assert 'red:' in results[0] and 'LIMIT' in results[0], results[0]
 
 
 def test_pytest_measures_baseline_and_current_work_without_more_block_lines(tmp_path):

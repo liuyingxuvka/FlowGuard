@@ -14,7 +14,7 @@ import time
 from .config import intent_files
 from .loader import api_aliases, api_call_name, is_literal, literal_problems
 from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, cache_dir, content_digest, git_common_directory, git_head, \
-    literal_value as _literal
+    literal_value as _literal, timed_step
 
 
 TASK_FORMAT = 'flowguard-task-1'
@@ -283,6 +283,7 @@ def _vacuum_locations(path):
     return (target,)
 
 
+@timed_step('cache compaction decision')
 def _vacuum_map(cfg):
     """Reclaim disposable pages at explicit new-task when the map and disk make it worthwhile."""
     path = cfg.cache / 'map.sqlite'
@@ -303,7 +304,8 @@ def _vacuum_map(cfg):
                 if available < needed:
                     return (f'.flowguard/cache/map.sqlite compaction skipped: needs {needed} bytes free, '
                             f'{available} bytes available on {location}')
-            con.execute('VACUUM')
+            with timed_step('VACUUM'):
+                con.execute('VACUUM')
     except sqlite3.OperationalError as error:
         return f'.flowguard/cache/map.sqlite could not be compacted: {error}'
     except OSError as error:

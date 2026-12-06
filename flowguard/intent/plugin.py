@@ -23,7 +23,7 @@ import time
 import pytest
 from _pytest.python import importtestmodule, path_matches_patterns
 
-from ..map.common import begin_write
+from ..map.common import begin_write, steps_active, timed_step
 from .config import load_config, project_code
 from .engine import Engine
 from .loader import load
@@ -34,6 +34,8 @@ FLOW_STEP = 'make the observed path follow flow {id}'
 NO_SKIP = 'this suite allows no skip, expected failure or early exit: a check that did not run is never reported as fine'
 _CURRENT = None
 _SIGNALS = ContextVar('flowguard_signals', default=None)
+_COMMAND_PHASES = {'hooks': 'pytest hooks', 'baseline runs': 'pytest baseline runs',
+                   'current runs': 'pytest current runs', 'verification': 'pytest verification'}
 # the finding family of a declaration's intent items by their kind (a rule's are `rule:`)
 ITEM_KINDS = {'flow': 'flow', 'states': 'states'}
 
@@ -132,6 +134,7 @@ class Session:
         self.finishing = None            # when the session's own judgement began (`pytest_sessionfinish`)
         self._timing = threading.local()
         self._timing_lock = threading.Lock()
+        self._command_steps = steps_active()
         self.phase_seconds = Counter()
         self.map_work = Counter()
         self.setup_seconds = 0.0
@@ -213,7 +216,12 @@ class Session:
         active = [phase, time.perf_counter(), 0.0]
         self._timing.active = active
         try:
-            yield
+            command_phase = _COMMAND_PHASES.get(phase) if self._command_steps else None
+            if command_phase is None:
+                yield
+            else:
+                with timed_step(command_phase):
+                    yield
         finally:
             elapsed = time.perf_counter() - active[1]
             self._timing.active = parent
@@ -1214,9 +1222,10 @@ class Observations:
                 if not any(point['target'] in reached for point in points):
                     continue
             recorded = [_declared(point, sample['inputs']) for point in points for sample in samples.get(point['target'], {}).values()]
-            found = compare_copies(name, points, recorded, source, run, self._place,
-                                   no_inputs='no recorded JSON inputs' if fresh else '', said=name in apart,
-                                   took=name in self._parameters_then())
+            with timed_step('same-name copies'):
+                found = compare_copies(name, points, recorded, source, run, self._place,
+                                       no_inputs='no recorded JSON inputs' if fresh else '', said=name in apart,
+                                       took=name in self._parameters_then())
             if fresh or found.ran:
                 self.checked_copies.add(name)
             if fresh and found.grey:

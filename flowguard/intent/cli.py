@@ -18,7 +18,7 @@ import tomllib
 import typing
 
 from flowguard import __version__
-from flowguard.map.common import ClosedOutputPipe, MapError, document_text, git_files
+from flowguard.map.common import ClosedOutputPipe, MapError, command_steps, document_text, git_files, timed_step
 from flowguard.map.records import NO_ORIGINAL_FACT
 from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines, retire_request,
                                     store_choice, store_request)
@@ -225,6 +225,7 @@ def _brief(cfg, data, baseline, note='', *, structure=(), notices=()):
     return [*head, *shown, *known, *fixed]
 
 
+@timed_step('baseline preview')
 def _baseline_preview(cfg, baseline):
     """Record source evidence for the brief and name a few sites without running application code."""
     from ..structure.extract import OptionalReaderUnavailable
@@ -283,18 +284,20 @@ def screen(cfg, *, new_task=False):
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
     from .health import brief_lines
     from ..structure.store import MapCacheError
-    try:
-        baseline, note = cache.remember_baseline(cfg, new_task=new_task)
-    except MapCacheError as error:
-        if new_task and error.corrupt and error.path.name == 'map.sqlite':
-            raise MapError(f'{error} -> delete .flowguard/cache/map.sqlite (rebuilt on the next run; '
-                           'the task start and last runs are in task.sqlite), then python -m flowguard new-task') from error
-        raise
+    with timed_step('task baseline'):
+        try:
+            baseline, note = cache.remember_baseline(cfg, new_task=new_task)
+        except MapCacheError as error:
+            if new_task and error.corrupt and error.path.name == 'map.sqlite':
+                raise MapError(f'{error} -> delete .flowguard/cache/map.sqlite (rebuilt on the next run; '
+                               'the task start and last runs are in task.sqlite), then python -m flowguard new-task') from error
+            raise
     vacuum = cache._vacuum_map(cfg) if new_task and baseline is not None else ''
-    data = cache.read(cfg)
-    from .differences import display
-    structure = [*(_task_backlog(cfg, baseline) if new_task else ()), *brief_lines(cfg)]
-    display('\n'.join(_brief(cfg, data, baseline, note, structure=structure, notices=cache.cache_notices(cfg))))
+    with timed_step('task brief'):
+        data = cache.read(cfg)
+        from .differences import display
+        structure = [*(_task_backlog(cfg, baseline) if new_task else ()), *brief_lines(cfg)]
+        display('\n'.join(_brief(cfg, data, baseline, note, structure=structure, notices=cache.cache_notices(cfg))))
     if vacuum:
         print(vacuum, file=sys.stderr)
     return int(bool(data['summary']['errors']))
@@ -2031,6 +2034,7 @@ def _judged_names(model, data):
     return judged
 
 
+@timed_step('same-name copies')
 def _same_name_findings(cfg, index, compared, touched, baseline, old):
     """D24 and design 4.5: the same-name copies check's pytest batch did not compare (`compared`: the names it did).
     Where their current code differs (`differences._compare_pairs`), the copies are compared as a pytest session
@@ -2156,6 +2160,7 @@ def _uncovered_alone(issues, deliveries, index):
     return kept
 
 
+@timed_step('check findings and report')
 def check(cfg, *, everything=False, deep=False, base=None):
     """Run the one ordinary pytest route; source validation executes no code. The 4.3 block at the end: the findings
     of its pytest batch (`plugin.collect_signals().deliveries`), its own (the intent results, the comments, the
@@ -2166,13 +2171,14 @@ def check(cfg, *, everything=False, deep=False, base=None):
     named by the shortest end of its path that no other file of the repository has. Exit 1 for a red line only.
     Without `base` the first check of a task records HEAD as its baseline when none is recorded; a recorded one
     stays, as in pytest (`cache.task_start`)."""
-    started, timing = time.time(), time.perf_counter()
-    from . import signals
-    from .differences import _source_index
-    from .plugin import collect_signals
-    start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
-    own = _Own()
-    with collect_signals(everything=everything) as reports:
+    with timed_step('check setup'):
+        started, timing = time.time(), time.perf_counter()
+        from . import signals
+        from .differences import _source_index
+        from .plugin import collect_signals
+        start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
+        own = _Own()
+    with timed_step('check preparation and test results'), collect_signals(everything=everything) as reports:
         _check(cfg, everything=everything, deep=deep, base=base, reports=reports, own=own)
     with ExitStack() as maps:       # the map is read only for a removed 4.2 spelling (`_source_index`)
         index = _source_index(cfg.root, lambda: maps.enter_context(closing(build(cfg.root, roots=cfg.roots))))
@@ -2276,6 +2282,7 @@ def _saved_untouched_refusals(cfg, graph, index, baseline, touched):
     return list(kept.values())
 
 
+@timed_step('static checks and report')
 def static_check(cfg, *, everything=False, base=None):
     """`check --static`: the map checks alone, without pytest: the fallback ledger, owner writes and pairs,
     values outside declared sets, new spellings, unchanged copies, deletes that leave children, missing columns,
@@ -2338,6 +2345,7 @@ def static_check(cfg, *, everything=False, base=None):
     return status
 
 
+@timed_step('check map and legacy summary')
 def _owner_findings(cfg, *, everything=False, base=None, static=None, production_legacy=None):
     """Owners, copies and static findings of this change; copy discovery runs only here, in check. `everything`
     (`--all`) adds the before lines of the ledger's open legacy handlers (`_legacy_lines`). Without a baseline
@@ -2371,6 +2379,7 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
         return found
 
 
+@timed_step('test selection')
 def _check_selection(cfg: Config, model: object, data: dict, everything: bool, sentinel: Path, base: str | None = None):
     from flowguard.map.common import git_run
     from . import deps
@@ -2385,7 +2394,8 @@ def _check_selection(cfg: Config, model: object, data: dict, everything: bool, s
         selected.update(identifier for identifier, rule in model.rules.items() if not {
             model.file_of[identifier] + '::' + name for name in model.items_of(rule)
         } <= data['results'].get(identifier, {}).get('items', {}).keys())
-        records = deps.test_dependencies(cfg, graph, now)
+        with timed_step('test dependencies'):
+            records = deps.test_dependencies(cfg, graph, now)
         test_scope = deps.test_scope(cfg)
         def ordinary_file(file):
             path = (cfg.root / file).resolve()
@@ -2522,7 +2532,8 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
             targets = {cfg.rel(cfg.intent), cfg.rel(sentinel), *ordinary}
             batch += ['--flowguard-rules=' + ','.join(sorted(selected | extras)), *sorted(targets)]
         started, timing = time.time(), time.perf_counter()
-        process = _run_check_pytest(batch, cfg.root, output, stream_all)
+        with timed_step('pytest batch and project tests'):
+            process = _run_check_pytest(batch, cfg.root, output, stream_all)
         own.seconds += time.perf_counter() - timing
         process_code = own.code = process.returncode
         own.output = cfg.rel(output)
@@ -4180,26 +4191,29 @@ def main(argv=None):
             _, release, replacement = EARLIER_COMMANDS[argv[0]]
             raise Removed(argv[0], replacement, release)
         options = parser.parse_args(argv)
-        cfg = load_config(root or find_root())
-        if options.command == 'show':
-            return show(cfg, options.query, full=options.full, last=options.last)
-        if options.command == 'check' and options.static:
-            if options.deep:
-                raise ValueError('check --static runs no tests: --deep needs the pytest check')
-            return static_check(cfg, everything=options.all, base=options.base)
-        if options.command == 'check':
-            return check(cfg, everything=options.all, deep=options.deep, base=options.base)
-        if options.command == 'init':
-            return init(cfg)
-        if options.command == 'docs':
-            return write_docs(cfg)
-        if options.command == 'known':
-            return add_known_entry(cfg, options)
-        if options.command == 'ledger':
-            return ledger(cfg, options.operation)
-        if options.command == 'req':
-            return requests(cfg, options)
-        return screen(cfg, new_task=options.command == 'new-task')
+        command = 'check --static' if options.command == 'check' and options.static else options.command
+        with command_steps(command):
+            with timed_step('configuration'):
+                cfg = load_config(root or find_root())
+            if options.command == 'show':
+                return show(cfg, options.query, full=options.full, last=options.last)
+            if options.command == 'check' and options.static:
+                if options.deep:
+                    raise ValueError('check --static runs no tests: --deep needs the pytest check')
+                return static_check(cfg, everything=options.all, base=options.base)
+            if options.command == 'check':
+                return check(cfg, everything=options.all, deep=options.deep, base=options.base)
+            if options.command == 'init':
+                return init(cfg)
+            if options.command == 'docs':
+                return write_docs(cfg)
+            if options.command == 'known':
+                return add_known_entry(cfg, options)
+            if options.command == 'ledger':
+                return ledger(cfg, options.operation)
+            if options.command == 'req':
+                return requests(cfg, options)
+            return screen(cfg, new_task=options.command == 'new-task')
     except ClosedOutputPipe:
         raise               # The command entry exits quietly when the consumer closes stdout.
     except (ValueError, MapError, OSError) as error:

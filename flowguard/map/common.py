@@ -11,9 +11,12 @@ import subprocess
 import sys
 import tempfile
 import tokenize
-from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import lru_cache, wraps
 from pathlib import Path
+from time import perf_counter
 
 CACHE_RELDIR = Path('.flowguard') / 'cache'
 CACHE_TIMEOUT = 30      # seconds every connection to the map cache waits for another process's lock: a reader as long
@@ -27,6 +30,68 @@ SOURCE_EXTS = {'.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.go', '.rs'
 DEFAULT_IGNORE = ['.flowguard/**', '.git/**', '**/__pycache__/**', 'node_modules/**',
                   'dist/**', 'build/**', '.venv/**', 'venv/**', '**/*.min.js']
 
+
+@dataclass
+class _StepTimes:
+    seconds: dict[str, float] = field(default_factory=dict)
+    calls: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class _StepFrame:
+    children: float = 0.0
+
+
+_COMMAND_STEPS = ContextVar('flowguard_command_steps', default=None)
+_STEP_FRAME = ContextVar('flowguard_step_frame', default=None)
+
+
+def steps_active():
+    return _COMMAND_STEPS.get() is not None
+
+
+@contextmanager
+def timed_step(name):
+    """Record wall time for a step, excluding its timed children."""
+    timing = _COMMAND_STEPS.get()
+    if timing is None:
+        yield
+        return
+    parent = _STEP_FRAME.get()
+    frame = _StepFrame()
+    token = _STEP_FRAME.set(frame)
+    started = perf_counter()
+    try:
+        yield
+    finally:
+        elapsed = perf_counter() - started
+        _STEP_FRAME.reset(token)
+        if parent is not None:
+            parent.children += elapsed
+        timing.seconds[name] = timing.seconds.get(name, 0.0) + elapsed - frame.children
+        timing.calls[name] = timing.calls.get(name, 0) + 1
+
+
+@contextmanager
+def command_steps(command):
+    """Print opt-in timings beside a completed command's ordinary result."""
+    if command not in ('check', 'check --static', 'new-task') or os.environ.get('FLOWGUARD_TIMING') != '1' or steps_active():
+        yield
+        return
+    timing = _StepTimes()
+    token = _COMMAND_STEPS.set(timing)
+    started = perf_counter()
+    try:
+        yield
+    finally:
+        _COMMAND_STEPS.reset(token)
+    wall = perf_counter() - started
+    measured = sum(timing.seconds.values())
+    print(f'FlowGuard steps ({command}): wall {wall:.6f} s, measured {measured:.6f} s, unassigned {wall - measured:.6f} s',
+          file=sys.stderr)
+    for name, seconds in timing.seconds.items():
+        calls = timing.calls[name]
+        print(f'  {name}: {seconds:.6f} s ({calls} call{"s" if calls != 1 else ""})', file=sys.stderr)
 
 
 

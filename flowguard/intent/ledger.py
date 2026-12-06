@@ -47,7 +47,7 @@ from pathlib import Path
 import re
 import tomllib
 
-from flowguard.map.common import MapError, document_text, git_blob, glob_match
+from flowguard.map.common import MapError, document_text, git_blob, glob_match, timed_step
 from flowguard.structure.readers.registry import ECMA, language_for
 
 LEDGER = '.flowguard/ledger.toml'
@@ -290,6 +290,7 @@ def _preview_entries(cfg):
     return entries if malformed is not None else None
 
 
+@timed_step('ledger')
 def unreviewed_production(cfg, graph=None):
     """Current ledger inventory, with measured risks from an available map or a registered example for a brief."""
     entries = _preview_entries(cfg) or {}
@@ -312,6 +313,7 @@ def legacy_location(items):
     return f'{_where(items)} {items[0].function}'
 
 
+@timed_step('ledger')
 def open_legacy(cfg, graph, *, structured=False):
     """Unreviewed production legacy entries with a non-propagating body, once per key, by worst ending."""
     ledger = path(cfg)
@@ -331,6 +333,7 @@ def open_legacy(cfg, graph, *, structured=False):
             f'   Next: {LEGACY_STEP}']
 
 
+@timed_step('ledger')
 def fallback_preview(cfg, graph, found=None, *, limit=3, unregistered=False, include_empty=True):
     """Bounded production examples, ordered by refused form, substitution, then empty body."""
     entries = _preview_entries(cfg) if unregistered else {}
@@ -487,6 +490,7 @@ def _baseline_ledger(cfg, baseline):
         return None, f'Cannot read baseline commit {baseline[:12]}: {error}'
 
 
+@timed_step('ledger')
 def absent(cfg, baseline) -> Result:
     """No ledger now: red for a proven deletion, unverified if the baseline could not be read."""
     before, reason = _baseline_ledger(cfg, baseline)
@@ -701,6 +705,7 @@ def _migration_entries(findings, entries, found, older, overfull):
     return covered
 
 
+@timed_step('ledger')
 def evaluate(cfg, graph, *, baseline=None) -> Result:
     """Compare the ledger with the code. `baseline` is the task's baseline commit (None outside Git)."""
     ledger = path(cfg)

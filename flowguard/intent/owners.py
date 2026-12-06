@@ -21,7 +21,7 @@ import threading
 import time
 from itertools import combinations
 
-from flowguard.map.common import git_blob, git_renames, git_run, is_test_file, read_source
+from flowguard.map.common import git_blob, git_renames, git_run, is_test_file, read_source, timed_step
 
 # These model queries and report helpers are also available through their original import paths.
 from .model_views import (
@@ -2394,6 +2394,7 @@ class _Paths:
         return min(reached, default=None)
 
 
+@timed_step('map checks setup and summary')
 def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False):
     """The one assembly of owner and structure findings. Without replay (pytest, `check --static`): owner
     writes and pairs, values outside declared sets, declarations of one name that differ, deletes that leave
@@ -2407,28 +2408,40 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     from . import cache, health, sources
     change = Change(cfg, graph, baseline(cfg, base))
     context = cache.structure_context(cfg, baseline=change.baseline, build=graph.stats['build'])
-    copies = health.copies(change, index)
-    found = owner_writes(change, index).extend(owner_pairs(change, index))
-    found.extend(sources.findings(cfg, graph, change))
-    found.extend(loosened(change, index))
-    found.extend(literal_findings(change, index))
+    with timed_step('map copies'):
+        copies = health.copies(change, index)
+    with timed_step('map owner writes'):
+        found = owner_writes(change, index)
+    with timed_step('map owner pairs'):
+        found.extend(owner_pairs(change, index))
+    with timed_step('map rule sources'):
+        found.extend(sources.findings(cfg, graph, change))
+        found.extend(loosened(change, index))
+    with timed_step('map values and declarations'):
+        found.extend(literal_findings(change, index))
     if everything:
-        found.lines.extend(site_copy_lines(graph))
-    found.extend(field_impact(change, index))
-    found.extend(_removed_calls(change))
-    from . import docs                  # a document's text that describes code this change edits
-    found.extend(docs.findings(change, touched_functions(change), everything=everything))
-    found.extend(health.values(change))
-    declarations = declarations_differ(change)
+        with timed_step('map copies'):
+            found.lines.extend(site_copy_lines(graph))
+    with timed_step('map field, call and document impacts'):
+        found.extend(field_impact(change, index))
+        found.extend(_removed_calls(change))
+        from . import docs               # a document's text that describes code this change edits
+        found.extend(docs.findings(change, touched_functions(change), everything=everything))
+    with timed_step('map values and declarations'):
+        found.extend(health.values(change))
+        declarations = declarations_differ(change)
     inventory_only = ()
     if change.baseline or everything:
         found.extend(declarations)
     else:
         inventory_only = declarations.issues
-    found.extend(health.deletes(change)).extend(health.columns(change))
-    found.extend(health.delete_rules(change))
-    found.extend(copies).extend(health.writers(change, index)).extend(health.uncreated(change))
-    found.extend(health.labels(change))
+    with timed_step('map deletes and columns'):
+        found.extend(health.deletes(change)).extend(health.columns(change))
+        found.extend(health.delete_rules(change))
+    with timed_step('map writers and creation'):
+        found.extend(copies).extend(health.writers(change, index)).extend(health.uncreated(change))
+    with timed_step('map labels'):
+        found.extend(health.labels(change))
     backlog = health.standing_inventory([*found.issues, *inventory_only], found.known)
     if replay:
         found.extend(discover(cfg, graph, index, change, everything=everything))
@@ -2801,6 +2814,7 @@ def _category(same, total, shape):
     return None
 
 
+@timed_step('copy discovery')
 def discover(cfg, graph, index, change, *, everything=False):
     """Unregistered look-alikes of each reference (`same NAME ref`), grouped by their results on its classes: a `copies:` finding
     of each diverged copy and each copy this change adds beside a reference the baseline had. A reference whose
@@ -2984,6 +2998,7 @@ def _owner_at_baseline(change, owner):
 
 # ---- one changed, its former twins not (unregistered too) ---------------------------------------------
 
+@timed_step('copy discovery')
 def changed_alone(cfg, graph, index, change):
     """A changed function whose old version agreed with unchanged look-alikes on every representative
     value, while the new one differs: those copies probably needed the same change. When one of the changed
