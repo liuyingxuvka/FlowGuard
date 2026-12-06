@@ -25,7 +25,8 @@ CACHE_LAYOUT = {
     'map.sqlite': dict(keys={'brief_counts', 'build', 'built_at', 'reader_digest'}, prefixes=('baseline_facts:',),
                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part'}),
     'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
-                             'ordinary_collection', 'runtime_observations', LEASES, 'task_start_notice',
+                             'ordinary_collection', 'ordinary_input_snapshot', 'ordinary_syntax_facts',
+                             'runtime_observations', LEASES, 'task_start_notice',
                              'previous_task_format', 'map_rebuild_notice', 'site_history_build'}, prefixes=('last_lines:',),
                         tables={'reading', 'result', 'test_dependency', 'site_history'}),
 }
@@ -612,21 +613,29 @@ def observations(cfg):
         raise MapError('historical observations could not be read; run tests to rebuild them') from error
 
 
-def read(cfg: Config):
+def read(cfg: Config, *, test_inputs=False):
     """One SQLite source; a latest failed attempt stays separate from the last full collection."""
+    from ..structure.store import unpack
     summary = scan(cfg)
     output = dict(summary=summary, results={}, deps={}, attempt=None, collection=None, tests={}, retired_tests={},
                   test_deps={}, traces={}, test_collection={})
+    if test_inputs:
+        output.update(test_inputs=None, test_syntax=None)
     path = cfg.cache / 'task.sqlite'
     with task_reader(path) as con:
         if con is None:
             return output
         con.execute('BEGIN')
-        names = ('intent_attempt', 'intent_collection', 'intent_dependencies', 'ordinary_collection')
-        metadata = dict(con.execute('SELECT k,v FROM meta WHERE k IN (?,?,?,?)', names))
-        for key, name in [('attempt', 'intent_attempt'), ('collection', 'intent_collection'), ('deps', 'intent_dependencies'), ('test_collection', 'ordinary_collection')]:
+        names = {'attempt': 'intent_attempt', 'collection': 'intent_collection', 'deps': 'intent_dependencies',
+                 'test_collection': 'ordinary_collection'}
+        if test_inputs:
+            names.update(test_inputs='ordinary_input_snapshot', test_syntax='ordinary_syntax_facts')
+        placeholders = ','.join('?' for _ in names)
+        metadata = dict(con.execute(f'SELECT k,v FROM meta WHERE k IN ({placeholders})', tuple(names.values())))
+        for key, name in names.items():
             if name in metadata:
-                output[key] = _dependency_records(metadata[name]) if key == 'deps' else json.loads(metadata[name])
+                decode = _dependency_records if key == 'deps' else unpack if key in {'test_inputs', 'test_syntax'} else json.loads
+                output[key] = decode(metadata[name])
         output['test_deps'] = {file: dict(group=group, unknown=bool(unknown))
                                for file, group, unknown in con.execute('SELECT * FROM test_dependency')}
         for nodeid, rid, verdict, payload, stamp in con.execute('SELECT item,rule,verdict,payload,stamp FROM result'):
@@ -958,12 +967,17 @@ def test_signature(record):
     return dict(group=_group_identity(standard_dependencies(record)), unknown='<unresolved>' in record)
 
 
-def save_test_dependencies(con, records):
+def save_test_dependencies(con, records, *, inputs=None, syntax=None):
     """Store the existing file digest directly, without per-test trace ledgers."""
+    from ..structure.store import pack
     _write_transaction(con)
     con.executemany('INSERT OR REPLACE INTO test_dependency VALUES(?,?,?)',
                     [(file, test_signature(record)['group'], '<unresolved>' in record)
                      for file, record in records.items()])
+    if inputs is not None:
+        put_meta(con, 'ordinary_input_snapshot', pack(inputs))
+    if syntax is not None:
+        put_meta(con, 'ordinary_syntax_facts', pack(syntax))
 
 
 def save_proven(con, rule, proofs):

@@ -27,6 +27,27 @@ def record(cfg):
         return deps.test_dependencies(cfg, graph)['tests/test_ordinary.py']
 
 
+def test_only_exact_optional_registration_has_closed_project_inputs(tmp_path):
+    root, cfg = sample(tmp_path, 'def value(): return "old"\n')
+    from flowguard.intent.pytest_bootstrap import MARKER
+    generated = root / 'conftest.py'
+    expected = generated.read_bytes()
+    initial = record(cfg)
+    assert '<unresolved>' not in initial and 'conftest.py' in initial and MARKER in initial
+    marker = root / MARKER
+    original_marker = marker.read_bytes()
+    marker.unlink()
+    assert '<unresolved>' in record(cfg)
+    marker.write_bytes(original_marker)
+    shadow = root / 'pathlib.py'
+    shadow.write_text('note = "not the standard library"\n')
+    assert '<unresolved>' in record(cfg)
+    shadow.unlink()
+    generated.write_bytes(expected + b'\nimport os\nUSER_TEST_INPUT = os.getenv("FG28_CUSTOM_TEST_INPUT")\n')
+    custom = record(cfg)
+    assert 'unverified external call os.getenv in conftest.py' in custom['<unresolved>']
+
+
 def test_default_inventory_and_old_red_do_not_promote_a_production_testfile_api(tmp_path, monkeypatch, capsys):
     root, cfg = project(tmp_path)
     config = root / 'pyproject.toml'

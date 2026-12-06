@@ -133,7 +133,8 @@ class MapHandle:
         if row:
             self._mark_query('nodes', files=[row[1]])
         else:
-            files = [item[0] for item in self.con.execute('SELECT path FROM file WHERE module=?',(ident.partition(':')[0],))]
+            files = [item[0] for item in self.con.execute('SELECT path FROM file WHERE module=? ORDER BY rowid',
+                                                        (ident.partition(':')[0],))]
             self._mark_query('nodes', files=files)
         return self._details(dict(zip(NODE_COLS, row))) if row else None
 
@@ -181,7 +182,8 @@ class MapHandle:
         return held[ident]
 
     def nodes(self, kind: str | None = None, module: str | None = None, file: str | None = None, *, language=None) -> list[dict]:
-        scoped = [file] if file else [row[0] for row in self.con.execute("SELECT path FROM file WHERE module=?",(module,))] if module else None
+        scoped = [file] if file else [row[0] for row in self.con.execute(
+            "SELECT path FROM file WHERE module=? ORDER BY rowid", (module,))] if module else None
         self._mark_query("nodes",language,scoped)
         where, args = [], []
         for col, value in (("kind", kind), ("module", module), ("file", file)):
@@ -358,7 +360,7 @@ class MapHandle:
 
     def _module_imports(self, module):
         """The `imports` of the module's Python facts ({} without them)."""
-        stored = self.con.execute('SELECT path FROM file WHERE module=? LIMIT 1', (module,)).fetchone()
+        stored = self.con.execute('SELECT path FROM file WHERE module=? ORDER BY rowid LIMIT 1', (module,)).fetchone()
         stored = stored and self.con.execute("SELECT data FROM part WHERE kind='facts.imports' AND path=?", stored).fetchone()
         return store.unpack(stored[0]) if stored else {}
 
@@ -777,7 +779,7 @@ class MapHandle:
         found = imports[file].get(name)
         if found is None or found[1] in ('default', '*'):
             return None
-        target = self.con.execute('SELECT path FROM file WHERE module=?', (found[0],)).fetchone()
+        target = self.con.execute('SELECT path FROM file WHERE module=? ORDER BY rowid LIMIT 1', (found[0],)).fetchone()
         return (target[0], found[1]) if target else None
 
     def _resolved(self, row, sets=None):
@@ -1800,7 +1802,7 @@ class MapHandle:
             return (isinstance(value, dict) and value.get(member) is not None), value.get(member) if isinstance(value, dict) else None
         if head in imports and depth < 3:
             module, imported = imports[head]
-            target = self.con.execute('SELECT path FROM file WHERE module=?', (module,)).fetchone()
+            target = self.con.execute('SELECT path FROM file WHERE module=? ORDER BY rowid LIMIT 1', (module,)).fetchone()
             if target is None or imported == 'default':
                 return False, None
             return self._ts_constant(target[0], member if imported == '*' else imported + ('.' + member if member else ''),

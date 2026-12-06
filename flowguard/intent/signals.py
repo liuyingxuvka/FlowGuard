@@ -397,6 +397,7 @@ NO_OBSERVED_CALL = 'ran in no test of this run'
 NOT_COMPARED_REVIEW = 'flowguard:not-compared:review'
 NOT_COMPARED_SCOPE = 'flowguard:not-compared:scope'
 NOT_COMPARED_TESTS = 'flowguard:not-compared:tests='
+TEST_SELECTION_ALL = 'check:test selection used the full scope'
 
 
 def not_compared_details(detail):
@@ -632,7 +633,9 @@ def _not_compared_block(lines, names, *, everything=False):
     out = []
     for line in groups['scope']:
         subject = _not_compared_subject(line)
-        if line.name == 'not compared:' + VITEST_RECORDING_INCOMPLETE:
+        if line.name == TEST_SELECTION_ALL:
+            out.append(_said(line, names, cap=not everything))
+        elif line.name == 'not compared:' + VITEST_RECORDING_INCOMPLETE:
             reasons = not_compared_details(line.detail)[2]
             text = f'{subject}: ' + '; '.join(_one_line(reason) for reason in reasons)
             out.append(_said(replace(line, text=text), names, cap=False))

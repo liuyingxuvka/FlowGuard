@@ -107,3 +107,46 @@ def test_cached_literal_path_rechecks_a_retargeted_symlink(tmp_path):
     assert 'second.txt' in before and '<unresolved>' not in before
     assert 'second.txt' not in after and '<unresolved>' in after
     assert any('dynamic or external data read' in reason for reason in after['<unresolved>'])
+
+
+def test_saved_source_facts_reuse_unchanged_files_without_reusing_live_inputs(tmp_path, monkeypatch):
+    root, cfg = project(tmp_path)
+    with closing(build(root, workers=1)) as graph:
+        analysis = {}
+        before = deps.test_dependencies(cfg, graph, analysis=analysis)
+        with cache.task_writer(cfg) as con:
+            cache.save_test_dependencies(con, {}, syntax=analysis['syntax'])
+        assert 'test_syntax' not in cache.read(cfg)
+        saved = cache.read(cfg, test_inputs=True)['test_syntax']
+        compile_facts = deps._source_dependency_facts
+        compiled = []
+
+        def capture(tree, relative, nodes):
+            compiled.append(relative)
+            return compile_facts(tree, relative, nodes)
+
+        monkeypatch.setattr(deps, '_source_dependency_facts', capture)
+        (root / 'first.txt').write_text('new data')
+        changed = deps.test_dependencies(cfg, graph, previous_syntax=saved)
+        assert not compiled
+        assert all(changed[file]['first.txt'] != record['first.txt'] for file, record in before.items())
+        (root / 'owner.py').write_text(SOURCE.replace('first.txt', 'second.txt'))
+        edited = deps.test_dependencies(cfg, graph, previous_syntax=saved)
+        assert compiled == ['owner.py']
+        assert all('second.txt' in record and 'first.txt' not in record for record in edited.values())
+        compiled.clear()
+        deps.test_dependencies(cfg, graph, previous_syntax=dict(saved, engine='a different engine'))
+        assert {'owner.py', 'tests/test_first.py', 'tests/test_second.py'} <= set(compiled)
+
+
+def test_reverse_selection_follows_removed_paths_and_cycles_to_test_roots():
+    before = dict(engine='same', listing='same',
+                  seeds={'test_a.py': ['test_a.py'], 'test_b.py': ['test_b.py']},
+                  files={'test_a.py': ['a', ['parent.py']], 'parent.py': ['p', ['helper.py']],
+                         'helper.py': ['h', ['leaf.py', 'parent.py']], 'leaf.py': ['original', []],
+                         'test_b.py': ['b', []]})
+    edited = dict(before, files=dict(before['files'], **{'leaf.py': ['edited', []]}))
+    assert deps.changed_tests(before, edited) == {'test_a.py'}
+    removed = dict(before, files={file: facts for file, facts in before['files'].items() if file != 'leaf.py'})
+    assert deps.changed_tests(before, removed) == {'test_a.py'}
+    assert deps.changed_tests(before, dict(before, listing='different')) == {'test_a.py', 'test_b.py'}

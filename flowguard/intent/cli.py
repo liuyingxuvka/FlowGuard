@@ -2380,9 +2380,11 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
 
 
 @timed_step('test selection')
-def _check_selection(cfg: Config, model: object, data: dict, everything: bool, sentinel: Path, base: str | None = None):
+def _check_selection(cfg: Config, model: object, data: dict, everything: bool, sentinel: Path, base: str | None = None,
+                     *, analysis=None):
     from flowguard.map.common import git_run
     from . import deps
+    analysis = {} if analysis is None else analysis
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         # The commit pytest compares with (its Runtime resolves --flowguard-base the same way), else the task
         # baseline: a source judged against another commit (`baseline:<commit>` of deps.record) is judged again.
@@ -2395,33 +2397,50 @@ def _check_selection(cfg: Config, model: object, data: dict, everything: bool, s
             model.file_of[identifier] + '::' + name for name in model.items_of(rule)
         } <= data['results'].get(identifier, {}).get('items', {}).keys())
         with timed_step('test dependencies'):
-            records = deps.test_dependencies(cfg, graph, now)
+            records = deps.test_dependencies(cfg, graph, now, analysis=analysis, previous_syntax=data.get('test_syntax'))
         test_scope = deps.test_scope(cfg)
         def ordinary_file(file):
             path = (cfg.root / file).resolve()
             return test_scope(file) and not path.is_relative_to(cfg.intent) and path != sentinel
-        ordinary = set()
-        for file, record in records.items():
-            if not ordinary_file(file):
-                continue
-            readings = {nodeid: reading for nodeid, reading in data['tests'].items() if nodeid.partition('::')[0] == file}
-            full = data['test_collection'].get(file, {})
-            if (everything or '<unresolved>' in record or cache.test_signature(record) != data['test_deps'].get(file)
-                    or not full or not full['tests'] or not set(full['tests']) <= readings.keys()
-                    or any(reading['outcome'] != 'passed' for reading in readings.values())):
-                ordinary.add(file)
+        candidates = [file for file in records if ordinary_file(file)]
+        opaque = [file for file in candidates if '<unresolved>' in records[file]]
         # An opaque test may change shared inputs for another test or rule.
-        if any('<unresolved>' in record for file, record in records.items() if ordinary_file(file)):
-            ordinary.update(file for file in records if ordinary_file(file))
+        if opaque:
+            ordinary = set(candidates)
             selected.update(model.rules)
             flows.update([*model.flows, *model.states])
+            if not everything:
+                implicated = set().union(*(analysis['unresolved'][file] for file in opaque))
+                analysis['opaque'] = {file: sorted(set(analysis['contributions'][file][2])) for file in sorted(implicated)}
+        else:
+            ordinary = set()
+            if candidates:
+                inputs = deps.test_input_snapshot(analysis)
+                previous = data.get('test_inputs') if inputs is not None else None
+                changed = deps.changed_tests(previous, inputs) if inputs is not None else set(candidates)
+                old_signatures = previous['signatures'] if previous else {}
+                signatures, readings_by_file = {}, {}
+                for nodeid, reading in data['tests'].items():
+                    readings_by_file.setdefault(nodeid.partition('::')[0], {})[nodeid] = reading
+                for file in candidates:
+                    prior = old_signatures.get(file) if file not in changed else None
+                    signatures[file] = prior if prior is not None else cache.test_signature(records[file])
+                    readings = readings_by_file.get(file, {})
+                    full = data['test_collection'].get(file, {})
+                    if (everything or signatures[file] != data['test_deps'].get(file)
+                            or not full or not full['tests'] or not set(full['tests']) <= readings.keys()
+                            or any(reading['outcome'] != 'passed' for reading in readings.values())):
+                        ordinary.add(file)
+                if inputs is not None:
+                    inputs['signatures'] = signatures
+                    analysis['inputs'] = inputs
         # A `fields` anchor's rule is checked on the calls its tests reach: rerun the tests that reached
         # it last time, every test while that is unknown.
         for identifier in selected:
             if any(getattr(home, 'anchor', None) and home.anchor.fields for home in model.rules[identifier].homes):
                 reached = {test.partition('::')[0] for value in data['results'].get(identifier, {}).get('items', {}).values()
                            for test in value.get('tests', ())}
-                ordinary.update(file for file in records if ordinary_file(file) and (file in reached or not reached))
+                ordinary.update(file for file in candidates if file in reached or not reached)
     return selected, flows, ordinary, records
 
 
@@ -2483,7 +2502,7 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     model = load(cfg)
     model.deep = deep
     historical = history.check(cfg, base)
-    data = cache.read(cfg)
+    data = cache.read(cfg, test_inputs=True)
     retry_incomplete = bool((data.get('attempt') or {}).get('errors'))
     if not model.declared_items() and not everything and not retry_incomplete:
         # No intent item runs, so the ledger the plugin would report is compared here without pytest.
@@ -2514,7 +2533,21 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     declared = set(model.declared_items())
     if stream_all:
         print('FlowGuard check --all: preparing source dependencies before pytest.', flush=True)
-    selected, flows, ordinary, test_records = _check_selection(cfg, model, data, everything, sentinel, base)
+    analysis = {}
+    previous_inputs, previous_syntax = data['test_inputs'], data['test_syntax']
+    selected, flows, ordinary, test_records = _check_selection(cfg, model, data, everything, sentinel, base,
+                                                              analysis=analysis)
+    if opaque := analysis.get('opaque'):
+        from .signals import Line, NOT_COMPARED_SCOPE, TEST_SELECTION_ALL
+        first = next(iter(opaque))
+        more = f' (+{len(opaque) - 1} more; show --last)' if len(opaque) > 1 else ''
+        own.lines.append(Line('not compared', TEST_SELECTION_ALL,
+                              text=f'test dependencies in {first}{more}',
+                              step='selected all configured test files and intent checks',
+                              places=(first,),
+                              detail=(NOT_COMPARED_SCOPE, *(f'{file}: {reasons[0]}'
+                                                           + (f' (+{len(reasons) - 1} more recorded reasons)' if len(reasons) > 1 else '')
+                                                           for file, reasons in opaque.items()))))
     extras = flows
     attempt = data.get('attempt') or {}
     failed_collection = (attempt.get('sentinel') is not None or attempt.get('collected')) and (
@@ -2531,6 +2564,7 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
         if not everything:
             targets = {cfg.rel(cfg.intent), cfg.rel(sentinel), *ordinary}
             batch += ['--flowguard-rules=' + ','.join(sorted(selected | extras)), *sorted(targets)]
+            reports.ordinary_targets = {cfg.root / file for file in ordinary}
         started, timing = time.time(), time.perf_counter()
         with timed_step('pytest batch and project tests'):
             process = _run_check_pytest(batch, cfg.root, output, stream_all)
@@ -2557,7 +2591,9 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
                              and all(data['tests'].get(nodeid, {}).get('outcome') == 'passed'
                                      for nodeid in data['test_collection'][file]['tests']))}
             with cache.task_writer(cfg) as con:
-                cache.save_test_dependencies(con, completed)
+                inputs, syntax = analysis.get('inputs'), analysis.get('syntax')
+                cache.save_test_dependencies(con, completed, inputs=inputs if inputs != previous_inputs else None,
+                                             syntax=syntax if syntax != previous_syntax else None)
     from .owners import baseline as owner_baseline
     revision = owner_baseline(cfg, base)
     if revision is not None and executed:
@@ -3506,6 +3542,57 @@ def _remove_conftest_registration(path, text):
     return text[:bom] + (source[:start] + replacement + source[end:]).decode('utf-8')
 
 
+_PYTEST_MARKER_TEXT = 'Created by FlowGuard init to enable optional pytest checks.\n'
+
+
+def _optional_conftest(cfg):
+    return CONFTEST_OPTIONAL.replace('__FLOWGUARD_INTENT__', ascii(cfg.rel(cfg.intent)))
+
+
+def _generated_pytest_conftest(cfg, path: Path, source: bytes, *, modules):
+    """Recognize the complete init-owned root glue with its current opt-in and import bindings."""
+    from importlib.machinery import all_suffixes
+    from flowguard.map.common import normalize_newlines
+    from .config import search_paths
+    from .pytest_bootstrap import MARKER
+
+    if (path != cfg.root / 'conftest.py' or path.is_symlink() or cfg.intent is None
+            or not cfg.intent.resolve().is_relative_to(cfg.root)):
+        return False
+    if normalize_newlines(source) != _optional_conftest(cfg).encode('utf-8'):
+        return False
+    marker = cfg.root / MARKER
+    if (marker.is_symlink() or not marker.resolve().is_relative_to(cfg.root) or not marker.is_file()
+            or normalize_newlines(marker.read_bytes()) != _PYTEST_MARKER_TEXT.encode('utf-8')):
+        return False
+    blocked = sys.stdlib_module_names | {'_pytest', 'pytest', 'flowguard'}
+    if any(module.partition('.')[0] in blocked for module in modules):
+        return False
+    pyproject = cfg.root / 'pyproject.toml'
+    config_text = pyproject.read_text(encoding='utf-8-sig') if pyproject.is_file() else ''
+    if _pytest_config(cfg.root, config_text) is not None:
+        return False  # The stand-alone recognizer only knows pyproject's import paths.
+    configured = {folder.resolve() for folder in search_paths(cfg)}
+    options = _pytest_toml_options(config_text)
+    if options.get('addopts') or os.environ.get('PYTEST_ADDOPTS') or os.environ.get('PYTEST_PLUGINS'):
+        return False  # These can change pytest's config source, paths or plugins before registration.
+    extras = options.get('pythonpath', [])
+    for extra in extras.split() if isinstance(extras, str) else extras:
+        configured.add((cfg.root / extra).resolve())
+    if any(not folder.is_relative_to(cfg.root) for folder in configured):
+        return False
+    active = {Path(folder).resolve() for folder in sys.path if isinstance(folder, str)}
+    candidates = configured | {folder for folder in active if folder.is_relative_to(cfg.root)}
+    suffixes = all_suffixes()
+    for folder in candidates:
+        if folder.is_file():
+            return False  # A zip on the import path may define any of these names.
+        if folder.is_dir() and any(entry.name in blocked or any(
+                entry.name.removesuffix(suffix) in blocked for suffix in suffixes) for entry in folder.iterdir()):
+            return False
+    return True
+
+
 def _register_plugin(cfg, text, *, write=Path.write_text, remove=Path.unlink):
     """Migrate hard registrations and write the root's optional pytest integration."""
     from .pytest_bootstrap import MARKER
@@ -3540,7 +3627,7 @@ def _register_plugin(cfg, text, *, write=Path.write_text, remove=Path.unlink):
     content = conftest.read_bytes().decode('utf-8') if conftest.is_file() else ''
     kept = _remove_conftest_registration(conftest, content)
     ending = '\r\n' if '\r\n' in content else '\n'
-    optional = CONFTEST_OPTIONAL.replace('__FLOWGUARD_INTENT__', ascii(cfg.rel(cfg.intent))).replace('\n', ending)
+    optional = _optional_conftest(cfg).replace('\n', ending)
     if CONFTEST_START in kept or CONFTEST_END in kept:
         if kept.count(CONFTEST_START) != 1 or kept.count(CONFTEST_END) != 1 or kept.index(CONFTEST_END) < kept.index(CONFTEST_START):
             raise ValueError(f'{conftest}: cannot update the optional FlowGuard pytest block; check its markers')
@@ -3554,7 +3641,7 @@ def _register_plugin(cfg, text, *, write=Path.write_text, remove=Path.unlink):
     if updated != content:
         write(conftest, updated, encoding='utf-8', newline='')
     if not marker.is_file():
-        write(marker, 'Created by FlowGuard init to enable optional pytest checks.\n', encoding='utf-8')
+        write(marker, _PYTEST_MARKER_TEXT, encoding='utf-8')
     if kept_legacy != held_legacy:
         if kept_legacy.lstrip('\ufeff').strip():
             write(legacy, kept_legacy, encoding='utf-8', newline='')

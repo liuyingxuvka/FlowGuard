@@ -11,6 +11,7 @@ from functools import cache, partial
 import gc
 from contextlib import closing, ExitStack, contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 import json
 import math
 import os
@@ -48,6 +49,7 @@ class SignalReports(list):
         self.everything = everything
         self.static = {}
         self.deliveries = []
+        self.ordinary_targets = ()
 
 
 @contextmanager
@@ -2431,9 +2433,91 @@ def pytest_runtest_makereport(item, call):
         state.readings[item.nodeid]['seconds'] = state.durations[item.nodeid]
 
 
+def _check_collection_targets(session, ordinary):
+    """Group contiguous explicit files only where stock pytest will collect exactly those files.
+
+    Leave pytest's logical arguments and initial-path predicates intact. This changes only the
+    native collector's walk through a flat directory of ordinary test modules.
+    """
+    initial = session._initial_parts
+    if pytest.__version__.partition('.')[0] not in {'8', '9'} or len(ordinary) < 2:
+        return initial
+    config = session.config
+    hooks = ('pytest_collection', 'pytest_collectstart', 'pytest_collectreport', 'pytest_collect_file',
+             'pytest_collect_directory', 'pytest_ignore_collect', 'pytest_make_collect_report',
+             'pytest_pycollect_makemodule', 'pytest_pycollect_makeitem')
+    owners = {getattr(impl.function, '__module__', '') or ''
+              for hook in hooks for impl in getattr(config.pluginmanager.hook, hook).get_hookimpls()}
+    if any(not owner.startswith('_pytest.') and owner != __name__ for owner in owners):
+        return initial
+    if any(config.getoption(option, False) for option in
+           ('pyargs', 'keepduplicates', 'doctestmodules', 'collectonly', 'ignore', 'ignore_glob')):
+        return initial
+    paths = []
+    for argument in initial:
+        if isinstance(argument, tuple) and len(argument) == 2:
+            path, names = argument
+        elif type(argument).__module__ == '_pytest.main' and type(argument).__name__ == 'CollectionArgument':
+            path, names = argument.path, argument.parts
+            if getattr(argument, 'module_name', None) is not None or getattr(argument, 'parametrization', None) is not None:
+                return initial
+        else:
+            return initial
+        if names or not isinstance(path, Path):
+            return initial
+        paths.append(path)
+    if len(set(paths)) != len(paths):
+        return initial
+    groups = {}
+    for index, path in enumerate(paths):
+        if path in ordinary:
+            groups.setdefault(path.parent, []).append(index)
+    replacements, covered = {}, set()
+    for directory, indices in groups.items():
+        if len(indices) < 2 or indices != list(range(indices[0], indices[-1] + 1)):
+            continue
+        files = [paths[index] for index in indices]
+        if any(path not in files and (path.is_relative_to(directory) or directory.is_relative_to(path)) for path in paths):
+            continue
+        if directory.resolve() != directory or not _flat_test_directory(directory, files):
+            continue
+        argument = initial[indices[0]]
+        replacements[indices[0]] = (directory, []) if isinstance(argument, tuple) else replace(argument, path=directory)
+        covered.update(indices[1:])
+    if not covered:
+        return initial
+    if steps_active():
+        print(f'FlowGuard pytest collection paths: {len(initial)} -> {len(initial) - len(covered)}', file=sys.stderr)
+    return [replacements.get(index, argument) for index, argument in enumerate(initial) if index not in covered]
+
+
+def _flat_test_directory(directory, files):
+    """Prove the contents and order of a directory before using native directory collection."""
+    try:
+        with os.scandir(directory) as scan:
+            entries = sorted((entry for entry in scan
+                              if not (entry.name == '__pycache__' and entry.is_dir(follow_symlinks=False))),
+                             key=lambda entry: entry.name)
+            return files == [Path(entry.path) for entry in entries] and all(
+                entry.is_file(follow_symlinks=False) for entry in entries)
+    except OSError:
+        # Native collection owns an unreadable directory and reports its original error.
+        return False
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_make_collect_report(collector):
-    outcome = yield
+    reports = _SIGNALS.get()
+    original = None
+    if reports is not None and reports.ordinary_targets and isinstance(collector, pytest.Session):
+        original = getattr(collector, '_initial_parts', None)
+        if original is not None:
+            collector._initial_parts = _check_collection_targets(collector, reports.ordinary_targets)
+    try:
+        outcome = yield
+    finally:
+        if original is not None:
+            collector._initial_parts = original
     report = outcome.get_result()
     if report.passed and isinstance(collector, pytest.Module) and collector.path.name != SENTINEL + '.py':
         collector.config._flowguard_intent.ordinary_files.add(collector.config._flowguard_intent.cfg.rel(collector.path))

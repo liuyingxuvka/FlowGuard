@@ -261,15 +261,13 @@ rule = { file = "README.md", text = "in a project whose tests npm runs and pytes
 
 ["flowguard/intent/deps.py:_file_dependencies:(OSError, SyntaxError)"]
 count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "A mapped file that can no longer be read or parsed leaves its original error text in the unresolved reasons. The saved result cannot be reused. Other files are still checked, and the ordinary test inventory still selects a broken test file."
+reason = "If a mapped file can no longer be read or parsed, return the facts already obtained for that file together with the original error text. Its unresolved dependency prevents reuse. Other source files and the ordinary test inventory still receive the usual checks."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "A source file that cannot be read or parsed keeps its original error as an unresolved dependency." }
 
-["flowguard/intent/deps.py:_file_dependencies:(TypeError, ValueError)"]
+["flowguard/intent/deps.py:_source_dependency_facts:(TypeError, ValueError)"]
 count = 2
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "旧账"
-reviewed = "A computed pytest plugin list makes plugin inputs unverified. A computed fixture decorator argument keeps the decorator out of the verified framework declarations and makes pytest runtime use unverified. Both paths prevent proof reuse without executing project declarations to guess the inputs."
+reason = "A computed pytest plugin list makes plugin inputs unverified. A computed fixture decorator argument keeps the decorator out of the verified framework declarations and makes pytest runtime use unverified. Both paths prevent proof reuse without executing project declarations to guess the inputs."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "Computed pytest declarations remain unverified instead of being executed to obtain dependency facts." }
 
 ["flowguard/intent/deps.py:_file_dependencies:ValueError"]
 count = 1
@@ -747,6 +745,11 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "When recording display_unavailable fails after the block could not be shown, it prints that SQLite error's text to stderr; the committed verdict and exit code stay as they are."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
+["flowguard/intent/plugin.py:_flat_test_directory:OSError"]
+count = 1
+reason = "An unreadable directory cannot be verified for path grouping. Pytest still receives the original explicit paths and its native collector reports the original directory failure."
+rule = { file = ".agents/skills/flowguard/reference.md", text = "If that path set cannot be verified, pytest collects the original explicit files." }
 
 ["flowguard/intent/plugin.py:_internal_error:MapCacheError"]
 count = 1

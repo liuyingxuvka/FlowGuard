@@ -472,3 +472,36 @@ def test_cache_writer_keys_and_tables_have_one_owner(tmp_path):
                 if owners(k) != [database.name]} == set()
         assert {n for (n,) in rows(database, "SELECT name FROM sqlite_master WHERE type='table' AND name<>'meta'")} \
             == cache.CACHE_LAYOUT[database.name]['tables']
+
+
+def test_module_index_upgrades_warm_map_and_keeps_duplicate_provider_order(tmp_path):
+    first, other = tmp_path / 'a/provider.py', tmp_path / 'provider.py'
+    first.parent.mkdir()
+    first.write_text('from left import PIN\n\ndef amount(): return PIN\n')
+    other.write_text('from right import PIN\n\ndef amount(): return PIN\n')
+    (tmp_path / 'left.py').write_text('PIN = 5\n')
+    (tmp_path / 'right.py').write_text('PIN = 7\n')
+    from flowguard.structure import build
+
+    def graph():
+        return closing(build(tmp_path, roots=['a'], workers=1))
+
+    with graph() as current:
+        assert current._module_imports('provider') == {'PIN': 'left:PIN'}
+        epoch = current.stats['build']
+        with current.con:
+            current.con.execute('DROP INDEX file_module')
+    with graph() as current:
+        index = {name: unique for _, name, unique, *_ in current.con.execute("PRAGMA index_list('file')")}
+        assert index['file_module'] == 0
+        assert current.stats['build'] == epoch and current.stats['parsed'] == current.stats['linked'] == 0
+        assert current._module_imports('provider') == {'PIN': 'left:PIN'}
+        search = current.con.execute('EXPLAIN QUERY PLAN SELECT path FROM file WHERE module=? ORDER BY rowid LIMIT 1',
+                                     ('provider',)).fetchall()
+        assert any('USING INDEX file_module' in row[-1] for row in search), search
+    first.write_text('from left import PIN\n\ndef amount(): return PIN + 1\n')
+    with graph() as current:
+        assert current._module_imports('provider') == {'PIN': 'right:PIN'}
+    other.unlink()
+    with graph() as current:
+        assert current._module_imports('provider') == {'PIN': 'left:PIN'}

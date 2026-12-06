@@ -172,7 +172,7 @@ def test_static_transitive_helper_and_conftest_content_are_test_dependencies(tmp
     assert cache.read(cfg)['tests']['tests/test_ordinary.py::test_actual']['outcome'] == 'failed'
 
 
-def test_unresolved_import_rechecks_shared_scope_in_one_session(tmp_path, monkeypatch):
+def test_unresolved_import_rechecks_shared_scope_in_one_session(tmp_path, monkeypatch, capsys):
     root, cfg = project(tmp_path)
     cli.init(cfg)
     (root / 'tests/test_static.py').write_text('def test_static(): assert True\n')
@@ -184,6 +184,42 @@ def test_unresolved_import_rechecks_shared_scope_in_one_session(tmp_path, monkey
     assert 'tests/test_dynamic.py' in observed[0]
     assert 'tests/test_static.py' in observed[0], 'opaque input may affect another test in the shared Session'
     assert '--flowguard-rules=LIMIT' in observed[0]
+    shown = capsys.readouterr().out
+    assert 'selected all configured test files and intent checks' in shown
+    assert 'tests/test_dynamic.py: unverified external' in cli_fixture.last(root)
+
+
+@pytest.mark.parametrize('variation', ['plain', 'other_test', 'custom_collector'])
+def test_incremental_paths_group_only_complete_flat_directories(tmp_path, monkeypatch, variation):
+    root, cfg = project(tmp_path)
+    (root / 'tests/test_flowguard_intent.py').write_text(cli.SENTINEL)
+    folder = root / 'tests/cases'
+    folder.mkdir()
+    shared = root / 'shared.py'
+    shared.write_text('def value(): return 17\n')
+    for label in ('first', 'second'):
+        (folder / f'test_{label}.py').write_text(f'from shared import value\ndef test_{label}(): assert value() == 17\n')
+    if variation == 'other_test':
+        (folder / 'test_other.py').write_text('def test_other(): assert True\n')
+    if variation == 'custom_collector':
+        (root / 'conftest.py').write_text('def pytest_pycollect_makemodule(module_path, parent): return None\n')
+    assert cli_fixture.check(cfg, everything=True) == 0
+    prior = cache.read(cfg)
+    monkeypatch.setenv('FLOWGUARD_TIMING', '1')
+    shared.write_text('def value(): return 111\n')
+    launched = calls(monkeypatch)
+    assert cli_fixture.check(cfg) == 1
+    native_output = (cfg.cache / 'check-output.txt').read_text(encoding='utf-8')
+    assert len(launched) == 1
+    assert all(f'tests/cases/test_{label}.py' in launched[0] for label in ('first', 'second'))
+    assert ('FlowGuard pytest collection paths: 4 -> 3' in native_output) is (variation == 'plain'), native_output
+    readings = cache.read(cfg)['tests']
+    first, second = ('tests/cases/test_first.py::test_first', 'tests/cases/test_second.py::test_second')
+    assert readings[first]['outcome'] == readings[second]['outcome'] == 'failed'
+    assert native_output.index(first) < native_output.index(second)
+    assert '2 failed, 1 passed' in native_output
+    if variation == 'other_test':
+        assert readings['tests/cases/test_other.py::test_other'] == prior['tests']['tests/cases/test_other.py::test_other']
 
 
 def test_child_only_source_change_is_rechecked_without_global_footprints(tmp_path):

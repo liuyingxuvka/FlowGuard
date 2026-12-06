@@ -36,6 +36,7 @@ from .paths import project_files
 from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
 
 FORMAT = "flowguard-map-6"
+FILE_MODULE_INDEX = 'CREATE INDEX IF NOT EXISTS file_module ON file(module)'
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS root(path TEXT PRIMARY KEY, how TEXT, rank INT);
@@ -643,7 +644,16 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
     try:
         from ..intent import cache
         memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0, phase='plan build')
-        stats = _prepare(con, root, roots, force, workers, memo, ready, clock) if _ready(con) else None
+        stats = None
+        if _ready(con):
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='file_module'").fetchone():
+                # This additive index requires neither a new format nor a reset of existing source facts.
+                clock['phase'] = 'index existing module names'
+                with con:
+                    begin_write(con)
+                    con.execute(FILE_MODULE_INDEX)
+            clock['phase'] = 'plan build'
+            stats = _prepare(con, root, roots, force, workers, memo, ready, clock)
         if stats is None:
             with con:
                 clock['phase'] = 'acquire build write lock'
@@ -657,6 +667,7 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
                     clock['phase'] = f'rebuild schema from {before}'
                     reset_schema(con, SCHEMA, FORMAT)
                     cache.put_meta(con, 'map_rebuild_notice', before, database='task')
+                con.execute(FILE_MODULE_INDEX)
                 if 'workers' not in clock:
                     clock.update(workers=0, planned=clock['locked'], parsed=clock['locked'])
                 stats = _build(con, root, roots, force, workers, memo, ready, clock)

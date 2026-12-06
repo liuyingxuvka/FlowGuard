@@ -271,6 +271,7 @@ class Now:
     def __init__(self, cfg, graph, *, baseline=None):
         self.cfg, self.graph, self.memo = cfg, graph, {}
         self.sources = {}
+        self.source_inputs = {}
         self._baseline = baseline
 
     def catalog(self):
@@ -291,8 +292,15 @@ class Now:
         """Rebuildable syntax facts for the current source bytes, never a comparison result."""
         if relative not in self.sources or self.sources[relative][0] != identity:
             tree = ast.parse(read_source(self.cfg.root / relative))
-            self.sources[relative] = identity, tree, tuple(ast.walk(tree)), {}
+            self.sources[relative] = identity, tree, tuple(ast.walk(tree))
         return self.sources[relative][1:]
+
+    def dependency_syntax(self, relative, identity):
+        found = self.source_inputs.get(relative)
+        if found is None or found[0] != identity:
+            tree, nodes = self.source(relative, identity)
+            found = self.source_inputs[relative] = [identity, _source_dependency_facts(tree, relative, nodes)]
+        return found[1]
 
     def __call__(self, key):
         if key not in self.memo:
@@ -442,7 +450,8 @@ def _literal_reads(tree, relative, cfg, modules, *, paths=None):
 def _dependency_index(graph):
     """Read the unchanged Map once per dependency analysis, never across calls."""
     from flowguard.structure.store import unpack
-    facts = {path: (module, unpack(data), sha) for path, module, data, sha in graph.con.execute('SELECT path,module,data,sha FROM file')}
+    facts = {path: (module, unpack(data), sha) for path, module, data, sha in graph.con.execute(
+        'SELECT path,module,data,sha FROM file ORDER BY rowid')}
     by_id, targets_by_file, first_by_name = {}, {}, {}
     for node in graph.nodes():
         identifier, file = node['id'], node['file']
@@ -461,6 +470,11 @@ def _dependency_index(graph):
                 unknown.setdefault(edge['file'], []).append('unverified external import ' + name)
     modules = {module: data for module, data, _ in facts.values()}
     declarations = graph.imports(declarations=True)
+    declarations_by_file, exports = {}, {}
+    for row in declarations:
+        declarations_by_file.setdefault(row['file'], []).append(row)
+        if not row.get('typing') and row.get('name'):
+            exports.setdefault((row['src'], row['name']), set()).add((row.get('module', ''), row['name']))
     def known_export(module, name, seen=frozenset()):
         entry = by_id.get(module)
         module = entry['module'] if entry and entry['file'] else module
@@ -480,8 +494,7 @@ def _dependency_index(graph):
         elif binding in modules:
             return True
         if name in raw.get('bound', ()):
-            links.update((row.get('module', ''), name) for row in declarations
-                         if row['src'] == module and row.get('name') == name and not row.get('typing'))
+            links.update(exports.get((module, name), ()))
         return bool(links) and all(known_export(origin, member, seen | {pair}) for origin, member in links)
     for declaration in declarations:
         if declaration.get('typing'):
@@ -492,17 +505,166 @@ def _dependency_index(graph):
         name = declaration.get('name', '')
         if module in modules and name and name != '*' and not known_export(module, name):
             unknown.setdefault(declaration['file'], []).append('unresolved import ' + module + ':' + name)
-    return facts, targets_by_file, first_by_name, imports, unknown, modules, declarations
+    return facts, targets_by_file, first_by_name, imports, unknown, modules, declarations_by_file
 
 
-def _file_dependencies(cfg, graph, seeds, now, *, index=None):
-    """Conservative file closure shared by intent and ordinary test selection.
+def _source_dependency_facts(tree, relative, syntax):
+    """Compile only source syntax. Module providers, actual paths and values are still checked on every analysis."""
+    definitions = {node.name for node in syntax if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    from .loader import api_aliases, api_call_name
+    aliases = api_aliases(tree)
+    rules = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and any(isinstance(decorator, ast.Call) and api_call_name(decorator, aliases) == 'rule'
+                     for decorator in node.decorator_list)}
+    project_names, bindings, resources, warnings = set(), {}, [], set()
+    for node in syntax:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
+        if isinstance(node, (ast.Global, ast.Nonlocal)) or any(isinstance(target, (ast.Attribute, ast.Subscript)) for target in targets):
+            warnings.add('unverified shared-state writes')
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(target, ast.Name) and target.id == 'pytest_plugins' for target in targets):
+                try:
+                    plugins = ast.literal_eval(node.value)
+                    plugins = [plugins] if isinstance(plugins, str) else plugins
+                except (TypeError, ValueError):
+                    plugins = None
+                if type(plugins) not in (list, tuple, set) or any(plugin != 'flowguard.intent.plugin' for plugin in plugins):
+                    warnings.add('unverified pytest plugin inputs')
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split('.')[0]
+                project_names.add(bound)
+                bindings[bound] = alias.name if isinstance(node, ast.Import) else (node.module or '') + '.' + alias.name
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and Path(node.value).suffix in {'.json', '.yaml', '.yml', '.csv', '.toml', '.txt', '.md'}:
+            resources.append(node.value)
+    # Only actual fixture decorators are framework declarations. Runtime
+    # pytest calls and aliases escaping that declaration remain opaque.
+    framework_nodes, framework_calls = set(), set()
+    for function in (node for node in syntax if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        for decorator in function.decorator_list:
+            target = decorator.func if isinstance(decorator, ast.Call) else decorator
+            name = ast.unparse(target)
+            first, _, rest = name.partition('.')
+            qualified = bindings.get(first, first) + ('.' + rest if rest else '')
+            if qualified != 'pytest.fixture':
+                continue
+            if isinstance(decorator, ast.Call):
+                try:
+                    for argument in [*decorator.args, *(keyword.value for keyword in decorator.keywords)]:
+                        ast.literal_eval(argument)
+                except (TypeError, ValueError):
+                    continue
+                if any(keyword.arg is None for keyword in decorator.keywords):
+                    continue
+                framework_calls.add(id(decorator))
+            framework_nodes.update(id(part) for part in ast.walk(decorator))
+    pytest_names = {name for name, value in bindings.items() if value == 'pytest' or value.startswith('pytest.')}
+    pytest_loads = {id(node) for node in syntax if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+                    and node.id in pytest_names}
+    positions = {id(node): position for position, node in enumerate(syntax) if isinstance(node, ast.Call)}
+    calls = []
+    for call in (node for node in syntax if isinstance(node, ast.Call)):
+        name = ast.unparse(call.func)
+        first, _, rest = name.partition('.')
+        module, external = '', ''
+        if first in bindings:
+            qualified = bindings[first] + ('.' + rest if rest else '')
+            owner = bindings[first].split('.')[0]
+            if owner not in {'flowguard', '__future__'}:
+                module = qualified.rpartition('.')[0]
+                external = 'dynamic or external data read' if owner == 'pathlib' else 'unverified external call ' + qualified
+        local = isinstance(call.func, ast.Name) and (name in definitions or name in _PURE or name in project_names
+                or name in {'rule', 'row', 'flow', 'node', 'relation', 'transition', 'state', 'read'})
+        literal_type = isinstance(call.func, ast.Name) and name == 'type' and len(call.args) == 1 and not call.keywords
+        declared_rows = (isinstance(call.func, ast.Attribute) and call.func.attr == 'rows'
+                         and isinstance(call.func.value, ast.Name) and call.func.value.id in rules)
+        imported_member = isinstance(call.func, ast.Attribute) and first in project_names
+        unknown = '' if local or literal_type or declared_rows or imported_member else name
+        if external or unknown:
+            calls.append([positions[id(call)], module, external, unknown, id(call) in framework_calls])
+    candidates, trusted = _literal_paths(tree, relative, {}, syntax)
+    return dict(resources=resources, warnings=sorted(warnings), calls=calls, trusted=trusted,
+                literal_paths=[[sorted(positions[call] for call in covered), value] for covered, value in candidates],
+                pytest_loads=[bool(pytest_loads), bool(pytest_loads - framework_nodes)])
 
-    A whole imported file is one unit: unused dynamic siblings also stay opaque.
-    No project/external initializer is imported to discover an origin.
-    """
-    facts, targets_by_file, first_by_name, imports, unknown, modules, declarations = _dependency_index(graph) if index is None else index
-    source_scope = frozenset(modules)
+
+def _file_dependencies(cfg, graph, relative, now, index):
+    """The current contents, outgoing file dependencies and unresolved reasons for one file."""
+    facts, targets_by_file, first_by_name, imports, unknown, modules, declarations = index
+    result, pending, reasons = {}, [], []
+    path = (cfg.root / relative).resolve()
+    if not path.is_relative_to(cfg.root):
+        reasons.append('dependency is outside the project: ' + relative)
+        return result, pending, reasons
+    result[relative] = file_digest(path)
+    if path.suffix != '.py':
+        return result, pending, reasons
+    if not path.is_file():
+        if relative in facts:
+            reasons.append('Map source identity changed: ' + relative + '; rebuild map before reuse')
+        return result, pending, reasons
+    if relative not in facts:
+        reasons.append('source is not mapped: ' + relative)
+        return result, pending, reasons
+    module, raw, mapped_digest = facts[relative]
+    if result[relative] != mapped_digest:
+        reasons.append('Map source identity changed: ' + relative + '; rebuild map before reuse')
+    parent = path.parent
+    while parent.is_relative_to(cfg.root):
+        initializer = parent / '__init__.py'
+        if initializer.is_file():
+            pending.append(cfg.rel(initializer))
+        if parent == cfg.root:
+            break
+        parent = parent.parent
+    if relative == 'conftest.py':
+        from .cli import _generated_pytest_conftest
+        from .pytest_bootstrap import MARKER
+        if _generated_pytest_conftest(cfg, cfg.root / relative, path.read_bytes(), modules=modules):
+            # The exact optional registration is part of the engine, but its source and opt-in are project inputs.
+            pending.append(MARKER)
+            return result, pending, reasons
+    pending.extend(imports.get(relative, ()))
+    reasons.extend(unknown.get(relative, ()))
+    if raw.get('parse_error') or raw.get('unknown_dynamic_imports') or raw.get('star') or raw.get('getattr') or raw.get('syspath'):
+        reasons.append('dynamic source boundary in ' + relative)
+    try:
+        for file, definitions in function_fingerprints(graph, targets_by_file.get(relative, ())).items():
+            pending.append(file)
+            for qual in definitions:
+                if target := first_by_name.get((file, qual)):
+                    result['node:' + target['id']] = target['fp']
+    except ValueError as error:
+        reasons.append(str(error))
+    try:
+        syntax = now.dependency_syntax(relative, result[relative])
+    except (OSError, SyntaxError) as error:
+        reasons.append(str(error))
+        return result, pending, reasons
+    literal_paths = ([], False) if 'pathlib' in modules else (syntax['literal_paths'], syntax['trusted'])
+    literal_calls, literal_files, trusted_pathlib = _literal_reads(None, relative, cfg, modules, paths=literal_paths)
+    pending.extend(literal_files)
+    if not trusted_pathlib and any(row.get('module') == 'pathlib' for row in declarations.get(relative, ())):
+        reasons.append('unverified pathlib binding in ' + relative)
+    for resource in syntax['resources']:
+        pending.extend(cfg.rel(candidate) for candidate in (cfg.root / resource, path.parent / resource)
+                       if candidate.resolve().is_relative_to(cfg.root) and candidate.is_file())
+    reasons.extend(warning + ' in ' + relative for warning in syntax['warnings'])
+    standard_pytest = 'pytest' not in modules
+    if syntax['pytest_loads'][standard_pytest]:
+        reasons.append('unverified pytest runtime use in ' + relative)
+    for position, module, external, unknown_call, fixture in syntax['calls']:
+        if position in literal_calls or standard_pytest and fixture:
+            continue
+        if external and module not in modules:
+            reasons.append(external + ' in ' + relative)
+        if unknown_call:
+            reasons.append('unverified call ' + unknown_call + ' in ' + relative)
+    return result, pending, reasons
+
+
+def _dependency_seeds(cfg, seeds):
     seeds = {cfg.rel(cfg.root / seed) for seed in seeds}
     pending = list(seeds) + ['pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini']
     for seed in seeds:
@@ -512,135 +674,26 @@ def _file_dependencies(cfg, graph, seeds, now, *, index=None):
             if parent == cfg.root:
                 break
             parent = parent.parent
+    return pending
+
+
+def _dependency_closure(cfg, graph, pending, now, index, contributions, *, unresolved=None):
+    """Revisit every reachable file, sharing each contribution only within this analysis."""
+    pending = list(pending)
     result, reasons, seen = {'<engine>': now('engine:'), '<listing>': now('listing:')}, [], set()
     while pending:
         relative = pending.pop()
         if relative in seen:
             continue
         seen.add(relative)
-        path = (cfg.root / relative).resolve()
-        if not path.is_relative_to(cfg.root):
-            reasons.append('dependency is outside the project: ' + relative)
-            continue
-        result[relative] = file_digest(path)
-        if path.suffix != '.py':
-            continue
-        if not path.is_file():
-            if relative in facts:
-                reasons.append('Map source identity changed: ' + relative + '; rebuild map before reuse')
-            continue
-        if relative not in facts:
-            reasons.append('source is not mapped: ' + relative)
-            continue
-        module, raw, mapped_digest = facts[relative]
-        if result[relative] != mapped_digest:
-            reasons.append('Map source identity changed: ' + relative + '; rebuild map before reuse')
-        parent = path.parent
-        while parent.is_relative_to(cfg.root):
-            initializer = parent / '__init__.py'
-            if initializer.is_file():
-                pending.append(cfg.rel(initializer))
-            if parent == cfg.root:
-                break
-            parent = parent.parent
-        pending.extend(imports.get(relative, ()))
-        reasons.extend(unknown.get(relative, ()))
-        if raw.get('parse_error') or raw.get('unknown_dynamic_imports') or raw.get('star') or raw.get('getattr') or raw.get('syspath'):
-            reasons.append('dynamic source boundary in ' + relative)
-        try:
-            for file, definitions in function_fingerprints(graph, targets_by_file.get(relative, ())).items():
-                pending.append(file)
-                for qual in definitions:
-                    if target := first_by_name.get((file, qual)):
-                        result['node:' + target['id']] = target['fp']
-        except ValueError as error:
-            reasons.append(str(error))
-        try:
-            tree, syntax, paths = now.source(relative, result[relative])
-        except (OSError, SyntaxError) as error:
-            reasons.append(str(error))
-            continue
-        if source_scope not in paths:
-            paths[source_scope] = _literal_paths(tree, relative, modules, syntax)
-        literal_calls, literal_files, trusted_pathlib = _literal_reads(tree, relative, cfg, modules, paths=paths[source_scope])
-        pending.extend(literal_files)
-        if not trusted_pathlib and any(row.get('module') == 'pathlib' for row in declarations if row['file'] == relative):
-            reasons.append('unverified pathlib binding in ' + relative)
-        definitions = {node.name for node in syntax if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
-        from .loader import api_aliases, api_call_name
-        aliases = api_aliases(tree)
-        rules = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                 and any(isinstance(decorator, ast.Call) and api_call_name(decorator, aliases) == 'rule'
-                         for decorator in node.decorator_list)}
-        project_names, bindings = set(), {}
-        for node in syntax:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
-            if isinstance(node, (ast.Global, ast.Nonlocal)) or any(isinstance(target, (ast.Attribute, ast.Subscript)) for target in targets):
-                reasons.append('unverified shared-state writes in ' + relative)
-            if isinstance(node, (ast.Assign, ast.AnnAssign)):
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                if any(isinstance(target, ast.Name) and target.id == 'pytest_plugins' for target in targets):
-                    try:
-                        plugins = ast.literal_eval(node.value)
-                        plugins = [plugins] if isinstance(plugins, str) else plugins
-                    except (TypeError, ValueError):
-                        plugins = None
-                    if type(plugins) not in (list, tuple, set) or any(plugin != 'flowguard.intent.plugin' for plugin in plugins):
-                        reasons.append('unverified pytest plugin inputs in ' + relative)
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                for alias in node.names:
-                    bound = alias.asname or alias.name.split('.')[0]
-                    project_names.add(bound)
-                    bindings[bound] = alias.name if isinstance(node, ast.Import) else (node.module or '') + '.' + alias.name
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and Path(node.value).suffix in {'.json', '.yaml', '.yml', '.csv', '.toml', '.txt', '.md'}:
-                pending.extend(cfg.rel(candidate) for candidate in (cfg.root / node.value, path.parent / node.value)
-                               if candidate.resolve().is_relative_to(cfg.root) and candidate.is_file())
-        # Only actual fixture decorators are framework declarations. Runtime
-        # pytest calls and aliases escaping that declaration remain opaque.
-        framework_nodes, framework_calls = set(), set()
-        if 'pytest' not in modules:
-            for function in (node for node in syntax if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
-                for decorator in function.decorator_list:
-                    target = decorator.func if isinstance(decorator, ast.Call) else decorator
-                    name = ast.unparse(target)
-                    first, _, rest = name.partition('.')
-                    qualified = bindings.get(first, first) + ('.' + rest if rest else '')
-                    if qualified != 'pytest.fixture':
-                        continue
-                    if isinstance(decorator, ast.Call):
-                        try:
-                            for argument in [*decorator.args, *(keyword.value for keyword in decorator.keywords)]:
-                                ast.literal_eval(argument)
-                        except (TypeError, ValueError):
-                            continue
-                        if any(keyword.arg is None for keyword in decorator.keywords):
-                            continue
-                        framework_calls.add(id(decorator))
-                    framework_nodes.update(id(part) for part in ast.walk(decorator))
-        pytest_names = {name for name, value in bindings.items() if value == 'pytest' or value.startswith('pytest.')}
-        if any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in pytest_names
-               and id(node) not in framework_nodes for node in syntax):
-            reasons.append('unverified pytest runtime use in ' + relative)
-        for call in (node for node in syntax if isinstance(node, ast.Call)):
-            if id(call) in literal_calls or id(call) in framework_calls:
-                continue
-            name = ast.unparse(call.func)
-            first, _, rest = name.partition('.')
-            if first in bindings:
-                qualified = bindings[first] + ('.' + rest if rest else '')
-                module = qualified.rpartition('.')[0]
-                if module not in modules and bindings[first].split('.')[0] not in {'flowguard', '__future__'}:
-                    reasons.append(('dynamic or external data read' if bindings[first].split('.')[0] == 'pathlib' else 'unverified external call ' + qualified) + ' in ' + relative)
-            if isinstance(call.func, ast.Name) and name == 'type' and len(call.args) == 1 and not call.keywords:
-                continue
-            if isinstance(call.func, ast.Attribute) and call.func.attr == 'rows' and isinstance(call.func.value, ast.Name) and call.func.value.id in rules:
-                continue
-            if isinstance(call.func, ast.Name) and (name in definitions or name in {'bool','int','float','str','len','sum','min','max','all','any','range','enumerate','zip','sorted','tuple','list','dict','set','frozenset','abs','round','rule','row','flow','node','relation','transition','state','read'} or name in project_names):
-                continue
-            if isinstance(call.func, ast.Attribute) and name.partition('.')[0] in project_names:
-                # External imports already keep this whole file unverified.
-                continue
-            reasons.append('unverified call ' + name + ' in ' + relative)
+        if relative not in contributions:
+            contributions[relative] = _file_dependencies(cfg, graph, relative, now, index)
+        values, outgoing, problems = contributions[relative]
+        result.update(values)
+        pending.extend(outgoing)
+        reasons.extend(problems)
+        if problems and unresolved is not None:
+            unresolved.add(relative)
     if reasons:
         result['<unresolved>'] = sorted(set(reasons))
     return result
@@ -692,7 +745,8 @@ def record(cfg, model, rule, results, graph, now=None, found=None):
                 seeds.add(node['file'])
     found = {} if found is None else found
     if frozenset(seeds) not in found:
-        found[frozenset(seeds)] = _file_dependencies(cfg, graph, seeds, now)
+        found[frozenset(seeds)] = _dependency_closure(cfg, graph, _dependency_seeds(cfg, seeds), now,
+                                                      _dependency_index(graph), {})
     dependencies = found[frozenset(seeds)]
     keys = standard_keys(dependencies)
     keys['listing:'] = now('listing:')
@@ -727,10 +781,64 @@ def affected(data, model, now):
             return sorted(chosen)
 
 
-def test_dependencies(cfg, graph, now=None):
+def test_dependencies(cfg, graph, now=None, *, analysis=None, previous_syntax=None):
     now = now or Now(cfg, graph)
     files = sorted(test_files(cfg, graph, now=now))
     if not files:
         return {}
+    engine = now('engine:')
+    if previous_syntax and previous_syntax['engine'] == engine:
+        now.source_inputs.update(previous_syntax['files'])
     index = _dependency_index(graph)
-    return {file: _file_dependencies(cfg, graph, {file}, now, index=index) for file in files}
+    contributions, seeds, unresolved, records = {}, {}, {}, {}
+    for file in files:
+        seeds[file] = _dependency_seeds(cfg, {file})
+        unresolved[file] = set()
+        records[file] = _dependency_closure(cfg, graph, seeds[file], now, index, contributions,
+                                            unresolved=unresolved[file])
+    if analysis is not None:
+        analysis.update(contributions=contributions, seeds=seeds, unresolved=unresolved,
+                        engine=engine, listing=now('listing:'),
+                        syntax=dict(engine=engine, files={file: now.source_inputs[file] for file in contributions
+                                                          if file in now.source_inputs}))
+    return records
+
+
+def test_input_snapshot(analysis):
+    """Keep content-addressed file contributions and edges once, for the next selection."""
+    if any(file.startswith('node:') or file in {'<engine>', '<listing>', '<unresolved>'}
+           for file in analysis['contributions']):
+        # These unusual literal paths share the legacy record's reserved keys.
+        return None
+    return dict(engine=analysis['engine'], listing=analysis['listing'],
+                seeds={test: sorted(set(seeds)) for test, seeds in analysis['seeds'].items()},
+                files={file: [digest((sorted(values.items()), sorted(set(problems)))), sorted(set(outgoing))]
+                       for file, (values, outgoing, problems) in analysis['contributions'].items()})
+
+
+def changed_tests(before, after):
+    """Find affected test roots through every incoming edge, including links since removed."""
+    if not before or any(before[key] != after[key] for key in ('engine', 'listing')):
+        return set(after['seeds'])
+    old, new = before['files'], after['files']
+    pending = [file for file in old.keys() | new.keys() if old.get(file) != new.get(file)]
+    changed = {test for test, seeds in after['seeds'].items() if before['seeds'].get(test) != seeds}
+    if not pending:
+        return changed
+    reverse, roots = {}, {}
+    for graph in (old, new):
+        for parent, (_, children) in graph.items():
+            for child in children:
+                reverse.setdefault(child, set()).add(parent)
+    for test, seeds in after['seeds'].items():
+        for seed in seeds:
+            roots.setdefault(seed, set()).add(test)
+    seen = set()
+    while pending:
+        file = pending.pop()
+        if file in seen:
+            continue
+        seen.add(file)
+        changed.update(roots.get(file, ()))
+        pending.extend(reverse.get(file, ()))
+    return changed
