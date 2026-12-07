@@ -76,3 +76,7 @@ source = 'R20261207-e7ec "因为我是咱们还是还是希望所有的所有的
 [rule.release-6-4-without-asking]
 text = "When the 6.4 round is finished and its release checks pass, the implementing AI publishes 6.4.0 and merges it to main without asking the owner again."
 source = 'R20261207-e7ec "我是希望到时候那个 Codex 做完就直接发六点四，然后也不需要我同意，直接合并到主分支等等。"'
+
+[rule.unique-value]
+text = "FlowGuard is a tool, not an AI; its work goes to what an AI cannot do even when it reviews alone, such as consistency before and after a change and across conversations, so that its value is unique and cannot be replaced."
+source = 'R20261207-8ef7 "但是有些东西是 AI 即使单独复查也没有办法的，比如说前后的一致性啊，跨聊天的一致性啊等等，就是。我们要的是它有独特价值，而且确实是无可替代的价值，应该是这种，对吧？应该往这上面工作。"'
