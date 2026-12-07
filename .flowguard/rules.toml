@@ -60,3 +60,11 @@ source = 'R126 "在首次执行 `flowguard init` 和 `flowguard ledger init`（�
 [rule.ai-skill-first]
 text = "Present FlowGuard as a skill anyone can hand to an AI. The AI handles installation, the first check, annotations and test guards, with advanced details available for manual configuration or review."
 source = 'R129 "核心产品定位调整为「小白也能直接丢给 AI 用的技能（AI Skill）」"'
+
+[rule.practice-pool]
+text = "Planning Tool and the electrolyser software serve FlowGuard work only as a practice pool on copies; a FlowGuard round does not maintain or upgrade them, and the owner asks another AI to do that when needed."
+source = 'R20261207-6d65 "那两个项目你不管，那两个项目你不管，他们俩只是现在你可以用来练手啊，或者怎么样看一看，作为一个池子没你没关系。那两个在我需要的时候会告诉另一个 AI 用新的 FlowGuard 进行，呃，进行那个维护啊什么的没关系。"'
+
+[rule.close-fixed-issues]
+text = "Close an issue once its fix is verified."
+source = 'R20261207-6d65 "然后当然，问题单需要关掉，当然是修好了就关啊什么的都没问题。"'
