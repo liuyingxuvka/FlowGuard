@@ -68,3 +68,11 @@ source = 'R20261207-6d65 "那两个项目你不管，那两个项目你不管，
 [rule.close-fixed-issues]
 text = "Close an issue once its fix is verified."
 source = 'R20261207-6d65 "然后当然，问题单需要关掉，当然是修好了就关啊什么的都没问题。"'
+
+[rule.evidence-before-deference]
+text = "Each FlowGuard strategy or optimisation rests on measured evidence or, where none exists yet, on a stated reason from FlowGuard's own logic; the owner's words alone are not its justification, and a plan is never shaped to please the owner."
+source = 'R20261207-e7ec "因为我是咱们还是还是希望所有的所有的策略或者优化是一是比较有意义、有证据，而且有可能有些地方暂时我们没有证据，有可能，但是也是应该有理由的。"'
+
+[rule.release-6-4-without-asking]
+text = "When the 6.4 round is finished and its release checks pass, the implementing AI publishes 6.4.0 and merges it to main without asking the owner again."
+source = 'R20261207-e7ec "我是希望到时候那个 Codex 做完就直接发六点四，然后也不需要我同意，直接合并到主分支等等。"'
