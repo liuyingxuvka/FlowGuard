@@ -1713,18 +1713,21 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
                                                         'chinese-conversation', 'no-harm', 'report-open-matters',
                                                         'upgrade-consent', 'offered-choice', 'session-finish-error',
                                                         'reviewed-legacy-handler', 'named-suppress',
-                                                        'standing-backlog', 'onboarding-risk-preview', 'ai-skill-first']
+                                                        'standing-backlog', 'onboarding-risk-preview', 'ai-skill-first',
+                                                        'practice-pool', 'close-fixed-issues', 'evidence-before-deference',
+                                                        'release-6-4-without-asking']
     assert [found.rules[name].source.partition(' ')[0] for name in found.rules] == [
         'R68', 'R80', 'R75', 'R74', 'R58', 'R85', 'R95', 'R95', 'R105', 'R106', 'R106', 'R106', 'R126', 'R126', 'R129',
+        'R20261207-6d65', 'R20261207-6d65', 'R20261207-e7ec', 'R20261207-e7ec',
     ]
     for rule in found.rules.values():
         assert rule.text.isascii() and sources.catalog_authority(sources.parse(rule.source, strict=True), cfg, None)[0], rule
     assert cli.show(cfg, 'rules') == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == 'FlowGuard rules: 15 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+    assert lines[0] == 'FlowGuard rules: 19 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
     # the owner's pick of an option the agent offered holds as his pick, never as his words (R105)
-    assert sum(line.startswith('rule.') for line in lines) == 15
-    assert sum('(quote found in R' in line for line in lines) == 12
+    assert sum(line.startswith('rule.') for line in lines) == 19
+    assert sum('(quote found in R' in line for line in lines) == 16
     assert sum(line.endswith("picked: the agent's option, the owner's pick)") for line in lines) == 3, lines
 
 
