@@ -98,5 +98,5 @@ text = "FlowGuard is judged by whether it is a genuinely useful tool that makes 
 source = 'R20261208-447e "就是它是不是一个非常好用的工具，交给 AI 能帮助 AI 去补足它自己的缺点等等，甚至是更方便、更快的使用等等，是我是这意思。"'
 
 [rule.hard-to-check-focus]
-text = "FlowGuard concentrates on what an AI cannot easily check by itself, such as whether what it built is what the owner wanted, whether a decision was forgotten, whether a change of direction reached every connected place and whether linked code stayed in step, and makes those things checkable; what an ordinary test run already checks easily is left to the AI and its tests, and FlowGuard is not a bug finder."
+text = "FlowGuard takes responsibility for what an AI finds very hard or time-consuming to check by itself, not only what it cannot check at all, such as whether what it built is what the owner wanted, whether a decision was forgotten, whether a change of direction reached every connected place and whether linked code stayed in step, and makes those things checkable; what an ordinary test run already checks easily is left to the AI and its tests, and FlowGuard is not a bug finder."
 source = 'R20261208-b679 "到底什么东西 AI 自己检查不到、检查不了？然后我们用 Flowcard 就让它能检查，因为毕竟 Flowcard 确实不是一个找 bug 的工具。"'
