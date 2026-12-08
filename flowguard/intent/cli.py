@@ -2487,6 +2487,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
             function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds,
+                                          compared=tuple(dict.fromkeys(reports.copy_comparisons)),
                                           timing=_agreement_timing(coverage_seconds, seconds, 'check', found),
                                           function_tests={target: sorted(tests) for target, tests in function_tests.items()}),
                     sealed_copies=copy_updates)
@@ -2514,7 +2515,9 @@ def _cached_agreement_results(model, data, candidates):
 def _agreement_timing(coverage, total, other, found):
     from . import anchors, signals
 
-    return signals.run_timing({anchors.COVERAGE_PHASE: coverage, other: max(0.0, total - coverage)}, jobs={},
+    measured = {anchors.COVERAGE_PHASE: coverage, **found.phase_seconds}
+    measured[other] = max(0.0, total - sum(measured.values()))
+    return signals.run_timing(measured, jobs={},
                               changed=len(found.touched_functions), files=len(found.touched_files), observations={})
 
 

@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from flowguard.intent import cache
+from flowguard.intent import cache, health
 from flowguard.intent.config import load_config
 from tests.intent_engine import _cli_fixture
 from tests.intent_engine.test_plugin import run
@@ -20,6 +20,13 @@ from tests.intent_engine.test_vitest_adapter import (
 )
 
 
+def _phase_names(phases):
+    names = [phase['name'] for phase in phases]
+    assert len(names) == len(set(names))
+    map_details = {health.COPY_PEER_PHASE}
+    return [name for name in names if name not in map_details]
+
+
 def _timing(root, kind, block, labels):
     shown = _cli_fixture.last(root)
     timing_line, = [line for line in shown.splitlines() if line.startswith('time: ')]
@@ -27,7 +34,7 @@ def _timing(root, kind, block, labels):
     assert last['title'] == block[0], shown
     assert not any(line.startswith(('time: ', 'slowest observations: ')) for line in block), block
     phases = last['timing']['phases']
-    assert [phase['name'] for phase in phases] == labels
+    assert _phase_names(phases) == labels
     assert all(phase['seconds'] >= 0 for phase in phases)
     assert sum(phase['seconds'] for phase in phases) == pytest.approx(last['seconds'], abs=1e-8)
     total = float(block[0].rsplit('; ', 1)[1].removesuffix(' s'))
@@ -150,7 +157,7 @@ def test_full_command_steps_leave_real_check_results_and_receipt_unchanged(tmp_p
             results.append(re.sub(r'; [\d.]+ s\b', '; <seconds>', result.stdout))
             receipt, = (run for run in cache.read_runs(cfg) if run['run'] == 'check')
             phases = receipt['timing']['phases']
-            assert [phase['name'] for phase in phases] == ['agreement coverage', 'check']
+            assert _phase_names(phases) == ['agreement coverage', 'check']
             assert sum(phase['seconds'] for phase in phases) == pytest.approx(receipt['seconds'])
             receipts.append((receipt['lines'], receipt['baseline'], receipt['baseline_kind']))
             if enabled:
@@ -265,11 +272,12 @@ def test_pytest_assigns_intent_evaluation_and_result_storage_to_verification(tmp
             from types import SimpleNamespace
             import time
 
-            from flowguard.intent import cache, deps, plugin
+            from flowguard.intent import cache, deps, owners, plugin
 
             clock = SimpleNamespace(now=0.0, time=time.time)
             clock.perf_counter = lambda: clock.now
             plugin.time = clock
+            owners.time = clock
 
             def charge(function, seconds):
                 def call(*args, **kwargs):
@@ -301,6 +309,7 @@ def test_pytest_assigns_intent_evaluation_and_result_storage_to_verification(tmp
     shown, _, _ = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(outcome)), PYTEST_PHASES)
     last, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'pytest']
     phases = {phase['name']: phase['seconds'] for phase in last['timing']['phases']}
+    assert phases[health.COPY_PEER_PHASE] == 0.0, shown
     assert phases['verification'] == pytest.approx(1500.0), shown
     assert phases['setup'] == pytest.approx(10.0, abs=1.0), shown
     assert phases['report'] == pytest.approx(0.0, abs=1e-8), shown

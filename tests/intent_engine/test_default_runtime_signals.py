@@ -458,6 +458,87 @@ def test_fixed_6_same_name_copies_disagree_on_a_real_shared_input(tmp_path):
         '-> decide which copy is right, then make the other agree'], text
 
 
+def _argument_refusal_project(root, test, *, new_expression="'late' == value"):
+    policy = _project(root, '''
+        # flowguard: same DELIVERY_WINDOW
+        def due(value, passthrough=False):
+            return value if passthrough else value == 'late'
+
+        # flowguard: same DELIVERY_WINDOW
+        def preview(value, passthrough=False):
+            return value if passthrough else value == 'late'
+    ''', test)
+    policy.write_text(policy.read_text(encoding='utf-8').replace("value == 'late'", new_expression, 1),
+                      encoding='utf-8')
+
+
+@pytest.mark.parametrize('entry', ('pytest', 'check'))
+def test_compared_copies_keep_argument_only_refusals_in_show_last(tmp_path, capsys, entry):
+    _argument_refusal_project(tmp_path, '''
+        from policy import due, preview
+
+        def test_delivery_window():
+            assert due('late') is preview('late') is True
+            assert due('early') is preview('early') is False
+            opaque = object()
+            assert due(opaque) is False
+            assert due(opaque) is False
+            assert preview(object()) is False
+    ''')
+    if entry == 'pytest':
+        result = _run(tmp_path)
+        text = _text(result)
+        assert result.returncode == 0 and '1 passed' in result.stdout, text
+    else:
+        status = _flowguard(['check', '--all'], cwd=tmp_path)
+        text = _text(capsys.readouterr().out)
+        assert status == 0, text
+    assert 'not compared: due (policy.py:2)' not in text, text
+    assert 'not compared: DELIVERY_WINDOW' not in text, text
+    assert 'compared on 2 inputs' not in text, text
+    assert _flowguard(['show', '--last', '--full'], cwd=tmp_path) == 0
+    saved = _text(capsys.readouterr().out)
+    assert saved.count('DELIVERY_WINDOW: compared on 2 inputs: agree; 3 calls not recorded (non-JSON arguments)') == 1, saved
+    assert 'argument value: object is not JSON data' not in saved, saved
+
+
+def test_compared_copies_keep_a_mixed_arguments_and_result_refusal_visible(tmp_path):
+    _argument_refusal_project(tmp_path, '''
+        from policy import due, preview
+
+        def test_delivery_window():
+            assert due('late') is preview('late') is True
+            opaque = object()
+            assert due(opaque) is False
+            assert due(opaque, True) is opaque
+    ''')
+    result = _run(tmp_path)
+    text = _text(result)
+    assert result.returncode == 0 and '1 passed' in result.stdout, text
+    assert 'not compared: due (policy.py:2)' in text, text
+    saved = _last(tmp_path)
+    assert 'argument value: object is not JSON data' in saved, saved
+    assert 'result: object is not JSON data' in saved, saved
+    assert 'DELIVERY_WINDOW: compared on' not in saved, saved
+
+
+def test_compared_copies_with_a_drift_keep_the_red_and_arguments_refusal(tmp_path):
+    _argument_refusal_project(tmp_path, '''
+        from policy import due, preview
+
+        def test_delivery_window():
+            assert due('late') is False
+            assert preview('late') is True
+            assert due(object()) is False
+    ''', new_expression="value == 'other'")
+    result = _run(tmp_path)
+    text = _text(result)
+    assert result.returncode == 1 and '1 passed' in result.stdout, text
+    assert 'red: same DELIVERY_WINDOW:' in text, text
+    assert 'not compared: due (policy.py:2)' in text, text
+    assert 'DELIVERY_WINDOW: compared on' not in _last(tmp_path)
+
+
 def test_same_name_copies_try_zero_and_keep_the_existing_baseline_partition(tmp_path):
     source = '''
         # flowguard: same IS_ROOT

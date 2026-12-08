@@ -97,6 +97,7 @@ IMPACT_STEP = 'fix it, or say why in your report'
 # BEFORE_STEP, keeps it in its detail. A member's line also holds the places of the finding's other members, which its
 # text need not name, so that `known add` records every copy's site (PEMEL23-15a).
 COPIES = 'copies'
+COPY_PEER_NOTICE = 'copy-peers:'
 # The families whose impact line states its finding's own step in place of IMPACT_STEP: a new writer has nothing to
 # fix, only a design matter; copies say how they resemble and who decides (COPIES); a table no code FlowGuard reads
 # creates rows of may be filled elsewhere, and `fix it` would ask for a creation path no one asked for (PTWF-V116a).
@@ -559,6 +560,9 @@ def render_block(lines, *, title, everything=False, files=()):
     groups = defaultdict(list)
     for line in lines:
         groups[line.kind].append(line)
+    if impacts := groups.get('impact'):
+        # Keep the locations that may need the same edit visible before longer structural explanations.
+        impacts.sort(key=lambda line: not line.name.startswith(COPY_PEER_NOTICE))
     for kind in _COMPACT_ORDER:
         if kind == 'not compared':
             sections = _not_compared_block(groups[kind], names, with_sources=True)
@@ -2138,6 +2142,12 @@ def copy_cut(name, limit, left):
     parts = ([f'{recorded} recorded input{"s" if recorded != 1 else ""}'] if recorded else []) + (
         [f'{numbers} number{"s" if numbers != 1 else ""} the copies use'] if numbers else [])
     return f'{name}: compared on {limit} inputs; {" and ".join(parts)} left out' if parts else None
+
+
+def copy_recording_summary(name, compared_count, rejected_count):
+    inputs = f'{compared_count} input{"s" if compared_count != 1 else ""}'
+    calls = f'{rejected_count} call{"s" if rejected_count != 1 else ""}'
+    return f'{name}: compared on {inputs}: agree; {calls} not recorded (non-JSON arguments)'
 
 
 # The two routes of rule 7 of the FlowGuard rules block by which the owner's decision is stored before a rule changes.
