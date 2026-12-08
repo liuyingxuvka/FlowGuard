@@ -68,6 +68,20 @@ def _flowguard(root, *arguments):
     return _run(root, FLOWGUARD, *arguments)
 
 
+def _last_loosened(root, kind):
+    result = _flowguard(root, 'show', '--last')
+    shown = display_text(result).splitlines()
+    assert result.returncode == 0, shown
+    start = next(index for index, line in enumerate(shown) if f' last run: {kind} at ' in line)
+    changes = []
+    for line in shown[start + 1:]:
+        if line.startswith('FlowGuard ') and ' last run: ' in line:
+            break
+        if line.startswith('loosened: '):
+            changes.append(line)
+    return changes
+
+
 def test_the_absent_extra_is_absent_in_the_child():
     probe = ABSENT + '''
 import importlib.metadata
@@ -284,13 +298,19 @@ def test_a_newly_excluded_same_copy_is_loosened_in_pytest_and_check(tmp_path):
     (root / 'pyproject.toml').write_text(PYPROJECT.format(flowguard='[tool.flowguard]\nexclude = ["app/b.py"]\n'),
                                          encoding='utf-8')
     remaining = '; same RATE still marks 1 function: app/a.py:rate (ref)'
-    line = f'loosened: same RATE removed from b.py:rate{EXCLUDED}{remaining} -> {signals.LOOSENED_STEP}'
+    compact = (f'loosened: same RATE removed from b.py:rate{EXCLUDED}{remaining}'
+               ' +1 more: python -m flowguard show --last')
+    saved = f'loosened: same RATE removed from app/b.py:rate{EXCLUDED}{remaining} -> {signals.LOOSENED_STEP}'
     result = _pytest(root)
     text = display_text(result)
     assert result.returncode == 0 and '1 passed' in text and ': 0 red, 1 loosened;' in text, text
-    assert line in text.splitlines(), text
+    assert [line for line in text.splitlines() if line.startswith('loosened: ')] == [compact], text
+    assert _last_loosened(root, 'pytest') == [saved]
     static = _flowguard(root, 'check', '--static')
-    assert static.returncode == 0 and line in display_text(static).splitlines(), static.stdout + static.stderr
+    text = display_text(static)
+    assert static.returncode == 0 and ': 0 red, 1 loosened;' in text, text
+    assert [line for line in text.splitlines() if line.startswith('loosened: ')] == [compact], text
+    assert _last_loosened(root, 'check --static') == [saved]
     assert _loosened(root) == ['same RATE removed from app/b.py:rate' + EXCLUDED + remaining]
 
 
@@ -436,14 +456,18 @@ def test_a_wrong_baseline_key_that_exclude_s_reader_does_not_read_keeps_the_exac
     (root / 'pyproject.toml').write_bytes(PROJECT + b'\n[tool.flowguard]\nexclude = ["app/b.py"]\n')
     assert _flowguard(root, 'new-task').returncode == 0
     (root / 'app/b.py').write_text('# flowguard: same RATE\ndef rate(x):\n    return x * 3\n', encoding='utf-8')
-    loosened = (f'loosened: same RATE removed from b.py:rate{EXCLUDED}; same RATE still marks 1 function: app/a.py:rate '
-                f'-> {signals.LOOSENED_STEP}')
-    for run in (_pytest(root), _flowguard(root, 'check', '--static')):
+    evidence = f'{EXCLUDED}; same RATE still marks 1 function: app/a.py:rate'
+    compact = f'loosened: same RATE removed from b.py:rate{evidence} +1 more: python -m flowguard show --last'
+    saved = f'loosened: same RATE removed from app/b.py:rate{evidence} -> {signals.LOOSENED_STEP}'
+    for runner, arguments, kind in ((_pytest, (), 'pytest'), (_flowguard, ('check', '--static'), 'check --static')):
+        run = runner(root, *arguments)
         shown = display_text(run).splitlines()
         assert run.returncode == 0 and 'Traceback' not in run.stdout + run.stderr, run.stdout + run.stderr
         title = next(line for line in shown if line.startswith('FlowGuard '))
-        assert title.startswith(f'FlowGuard {signals.version()} (since {sha}): 0 red, 1 loosened;') and loosened in shown, shown
+        assert title.startswith(f'FlowGuard {signals.version()} (since {sha}): 0 red, 1 loosened;'), shown
+        assert [line for line in shown if line.startswith('loosened: ')] == [compact], shown
         assert not [line for line in shown if line.startswith(('red: ', 'not compared: '))], shown
+        assert _last_loosened(root, kind) == [saved]
 
 
 @pytest.mark.parametrize('broken, words', [
@@ -561,9 +585,19 @@ def test_a_baseline_authority_docs_that_cannot_be_read_leaves_a_document_source_
     assert not [line for line in shown if line.startswith(('red: ', 'before: '))], text
     source = ('2 items: source rule.exact-add and the files this change takes out of the map'
               if kind in ('tool', 'toml') else 'source rule.exact-add')
-    assert [line for line in shown if line.startswith('not compared: ')] == [
-        DOC_CHECK, f'not compared: {source} ({_head(CAUSE[kind])}) -> not a failure'], text
+    count = 3 if kind in ('tool', 'toml') else 2
+    title = next(line for line in shown if line.startswith('FlowGuard '))
+    assert f': 0 red, {count} not compared;' in title, title
+    compact, = [line for line in shown if line.startswith('not compared: ')]
+    assert compact.startswith(DOC_CHECK.partition(' -> ')[0]), compact
+    assert f'{source} ({_head(CAUSE[kind])})' in compact or compact.endswith('more: python -m flowguard show --last'), compact
     last = _flowguard(root, 'show', '--last').stdout.splitlines()
+    full = ['not compared: DOC[rules] -> not a failure', 'not compared: source rule.exact-add -> not a failure']
+    if kind in ('tool', 'toml'):
+        mapping = 'not compared: the files this change takes out of the map -> not a failure'
+        full.append(mapping)
+        assert last[last.index(mapping) + 1] == '    ' + CAUSE[kind], last
+    assert [line for line in last if line.startswith('not compared: ')] == full, last
     for item in ('source rule.exact-add', 'DOC[rules]'):
         detail = last[last.index(f'not compared: {item} -> not a failure') + 1]
         assert detail.startswith(f'    {CAUSE[kind]}; whether this change broke it is not known: '), last
@@ -615,8 +649,20 @@ def test_a_document_without_the_words_at_the_baseline_is_before_whatever_its_aut
     result = _pytest(root)
     assert '2 passed, 1 unverified' in result.stdout, result.stdout
     mapping = [f'not compared: the files this change takes out of the map ({_head(CAUSE[kind])}) -> not a failure'] if mapped else []
-    assert lines(result, 'red: ', 'before: ', 'not compared: ') == [DOC_CHECK, *mapping]
+    compact, = lines(result, 'red: ', 'before: ', 'not compared: ')
+    if mapped:
+        assert compact.startswith(DOC_CHECK.partition(' -> ')[0]), compact
+        assert mapping[0].removeprefix('not compared: ').partition(' -> ')[0] in compact or (
+            compact.endswith('more: python -m flowguard show --last')), compact
+    else:
+        assert compact == DOC_CHECK, compact
     last = _flowguard(root, 'show', '--last').stdout.splitlines()
+    full = ['not compared: DOC[rules] -> not a failure']
+    if mapped:
+        mapping_row = 'not compared: the files this change takes out of the map -> not a failure'
+        full.append(mapping_row)
+        assert last[last.index(mapping_row) + 1] == '    ' + CAUSE[kind], last
+    assert [line for line in last if line.startswith('not compared: ')] == full, last
     assert '    model only -> bind the actual code home' in last, last
     assert lines(_flowguard(root, 'check', '--static'), 'red: ', 'before: ', 'not compared: ') == mapping
     excluded = ['not compared: the files this change takes out of the map -> not a failure'] if mapped else []

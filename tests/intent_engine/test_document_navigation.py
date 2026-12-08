@@ -4,7 +4,9 @@ from contextlib import closing
 from flowguard.intent import anchors, ledger, sources
 from flowguard.intent.config import load_config
 from flowguard.structure import build
-from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _git, _static, _write
+from tests.intent_engine.test_static_check import (
+    _block, _commit, _compact_red_receipt, _flowguard, _git, _last, _static, _write,
+)
 
 
 def test_document_show_lists_exact_unbound_names_and_marked_headings_only(tmp_path):
@@ -57,13 +59,20 @@ def test_document_neighbours_follow_direct_edits_and_retain_the_resolved_callee(
     })
     _write(tmp_path, {callee: original.replace('return 1', 'return 2')})
     code, text = _static(tmp_path)
-    named = [line for line in _block(text) if line.startswith('impact: ') and '.md:3' in line]
-    assert code == 0 and len(named) == 2, text
-    direct, neighbour = named
-    assert 'z_lookup.md:3 describes' in direct and 'a_adapter.md:3 describes' in neighbour, text
-    assert f'calls {function} (edited)' in neighbour, text
+    assert code == 0 and ': 0 red, 2 impact;' in text, text
+    compact, = [line for line in _block(text) if line.startswith('impact: ')]
+    assert compact.startswith('impact: z_lookup.md:3 describes') and compact.endswith(
+        '+1 more: python -m flowguard show --last'), compact
+    (direct, _), (neighbour, detail) = _last(tmp_path, 'impact: ')
+    assert direct == (f'impact: docs/z_lookup.md:3 describes {callee}, which this change edits -> '
+                      'reread that text and correct it if it no longer holds'), direct
+    assert neighbour == (f'impact: run_adapter of {caller}, which docs/a_adapter.md:3 describes, '
+                         f'calls {function} (edited) -> reread that text and correct it if it no longer holds'), neighbour
+    assert f'{caller}:run_adapter calls {callee}:{function} (edited)' in detail, detail
     _write(tmp_path, {callee: original, caller: (tmp_path / caller).read_text().replace('return ', 'return 1 + ')})
-    assert not any('z_lookup.md:3' in line for line in _block(_static(tmp_path)[1]))
+    code, text = _static(tmp_path)
+    assert code == 0, text
+    assert not any('z_lookup.md:3' in line for line, _ in _last(tmp_path, 'impact: '))
 
 
 def test_one_tool_pragma_does_not_change_the_source_agreement(tmp_path):
@@ -130,4 +139,13 @@ def test_same_worktree_outer_document_backs_rules_and_ledger_at_their_boundaries
     assert 'lies outside this Git working tree' in sources.catalog_authority(other, cfg, None)[1]
     _write(project, {'docs/escape.md': '<!-- flowguard: about ../AGENTS.md -->\nA nearby note.\n'})
     status, text = _static(project, '--base', baseline)
-    assert status == 1 and 'about ../AGENTS.md' in text, text
+    assert status == 1, text
+    (lost_authority, _), (outside, detail) = _compact_red_receipt(project, text, 2)
+    assert lost_authority.startswith('red: ledger: Fallback ledger entry ') and 'is missing from ../AGENTS.md' in lost_authority
+    assert outside == ('red: about ../AGENTS.md: site ../AGENTS.md: no such file in this repository -> '
+                       'name one function, constant or Model.field, a file or a folder (path/), in the marker at '
+                       'docs/escape.md:1'), outside
+    assert 'site ../AGENTS.md: no such file in this repository' in detail, detail
+    compact, = [line for line in _block(text) if line.startswith('red: ')]
+    assert 'is missing from ../AGENTS.md' in compact and compact.endswith(
+        '+1 more: python -m flowguard show --last'), compact

@@ -167,7 +167,11 @@ def test_known_fixed_needs_a_finding_whose_family_ran_and_that_is_gone(act, step
     assert untouched.step == (step if act == 'ask' else 'whether it still applies is yours to judge; known.k can then be removed')
     older_entry = entry('default-flag-from-an-earlier-version-of-the-project', act, 'same:ISO_WEEKS', nodes={'m:f'})
     [receipt], _ = deliver([], touched_functions=(), touched_files=(), known=[older_entry], ran={'same'})
-    assert signals.render_block([receipt], title='check result').splitlines()[1] == f'known fixed?: {receipt.text} -> {receipt.step}'
+    evidence = f'known fixed?: {receipt.text}'
+    assert signals.render_block([receipt], title='check result').splitlines() == [
+        'check result', evidence + ' +1 more: python -m flowguard show --last']
+    assert signals.render_block([receipt], title='check result', everything=True).splitlines()[1] == (
+        f'{evidence} -> {receipt.step}')
     rule = [entry('r', act, 'rule:GRACE')]
     assert [(line.kind, line.text) for line in deliver([], touched_functions=(), touched_files=(), known=rule, ran={'rule:GRACE'})[0]] == [
         ('known fixed?', 'known.r: rule:GRACE no longer found; this change touches none of its sites')]
@@ -228,9 +232,12 @@ def test_a_known_line_names_the_sites_this_change_touches_and_an_ask_entry_s_que
     assert (lines[0].text, lines[0].places) == (
         'known.percent-scale at backend/src/services/capacity.service.ts:capacityService.updateCalendarEntry (1 of 12 places): '
         'Which scale does the database store for PERCENT rows, 0..1 or 0..100?', (PERCENT_SITES[4],))
-    assert signals.render_block(lines, title='FlowGuard').splitlines()[1] == (
-        'known: known.percent-scale at capacity.service.ts:capacityService.updateCalendarEntry (1 of 12 places): Which scale '
-        'does the database store for PERCENT rows, 0..1 or 0..100? -> asked the owner on 2026-11-15; no answer yet')
+    question = ('known: known.percent-scale at capacity.service.ts:capacityService.updateCalendarEntry (1 of 12 places): '
+                'Which scale does the database store for PERCENT rows, 0..1 or 0..100?')
+    assert signals.render_block(lines, title='FlowGuard').splitlines() == [
+        'FlowGuard', question + ' +1 more: python -m flowguard show --last']
+    assert signals.render_block(lines, title='FlowGuard', everything=True).splitlines()[1] == (
+        question + ' -> asked the owner on 2026-11-15; no answer yet')
     # A site whose file the change touches (a Model.field's schema), two touched sites, and --all, which touches none.
     field = Known('scale', ('prisma/schema.prisma:Entry.value', 'src/a.ts:read', 'src/b.ts:write'), 'why', 'leave',
                   nodes=frozenset({'a', 'b'}), files=frozenset({'prisma/schema.prisma'}),

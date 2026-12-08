@@ -87,10 +87,11 @@ Offline CSV row for the same invoice: INV-42,6
 开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致、异常捕获过宽，以及一个没有测试覆盖的函数。
 
 ```console
-red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
-red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
+red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together +1 more: python -m flowguard show --last
 not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
+
+演示还会用 `show --last` 打印两条红灯的完整说明。
 
 > **AI 可以这样用大白话汇报**
 > *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0，而且两个测试都没跑到它。”*
@@ -263,7 +264,7 @@ flowchart LR
 
 - **检查范围。** 一份干净的报告只覆盖实际跑过的检查。静态体检能给出未标记位置的风险线索。比较运行结果需要能安全重放的测试输入，重放的输入有数量上限。
 - **语言深度。** Python 支持最深。TS/JS 运行时重放使用 ESM Vitest，Jest 项目可做静态检查。可选的 C、C++ 和 C# 源码读取器仍待真实项目验证。解析器和动态语法的限制会留下未验证项。
-- **平时守卫与专项体检。** 当前源码的日常结尾块没有红灯时最多三行，重要的核查缺口会直接点名。想逐条检查历史问题时，可以单独请 AI 复核。`python -m flowguard check --static --all` 列出静态发现，`python -m flowguard show --last --full` 查看保存的详情。
+- **平时守卫与专项体检。** 日常结尾块每类发现占一行，重要的核查缺口会直接点名。想逐条检查历史问题时，可以单独请 AI 复核。`python -m flowguard check --static --all` 列出静态发现，`python -m flowguard show --last --full` 查看保存的详情。
 - **首次体检成本。** 首次建图或检查较大的项目可能更慢。在同一个含 11 个文件的订房示例上，两次首次体检均预先核验了已安装的 FlowGuard。从开始到核实第一处风险，已发布技能用了 5 条命令、阅读 48,616 字节；精简后用了 2 条命令、阅读 4,275 字节。
 
 ## 延伸阅读

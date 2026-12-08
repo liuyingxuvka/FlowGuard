@@ -1,4 +1,4 @@
-"""The routine guard keeps every required identity without opening an extra report line."""
+"""The compact guard keeps one line for each kind and full findings in the receipt."""
 
 from flowguard.intent import signals
 from flowguard.intent.signals import Line, not_compared, render_block, standing_backlog
@@ -26,7 +26,28 @@ def test_guard_keeps_single_findings_and_an_independent_full_backlog():
                                '(map checks did not report to this vitest run) -> not a failure']
     assert _render([history, change]) == [TITLE, 'changed: total (fee.py:2): was 4, now 6 -> if you meant it, say so', backlog]
     historical_detail = Line('before', 'copies:bill', text='the copies differed', step=signals.BEFORE_STEP)
-    assert _render([historical_detail, history])[-1] == backlog
+    [_, combined] = _render([historical_detail, history])
+    assert combined.startswith("before: standing backlog: 1 open structure issue")
+    assert combined.count("before:") == 1 and "1 unreviewed legacy fallback" in combined
+    assert "the copies differed" in combined or signals.MORE in combined
+
+
+def test_compact_comparison_keeps_one_action_for_named_unverified_agreements():
+    scope = not_compared(MAP_FILE, [signals.MAP_CHECKS_NOT_RUN], places=(MAP_FILE,), scope=True)
+    agreements = [not_compared(name, ['no result'], places=(f'policy/rules.py:{index + 2}',), needs_review=True)
+                  for index, name in enumerate(('FEE', 'TAX'))]
+
+    _, compact = _render([scope, *agreements])
+    assert compact.count('not compared:') == 1
+    assert signals.MAP_CHECKS_NOT_RUN in compact
+    assert 'FEE (rules.py:2)' in compact and 'TAX (rules.py:3)' in compact
+    assert compact.endswith(' -> run their tests or check these items')
+    assert signals._width(compact, ('flowguard.static.test.mjs', 'rules.py')) <= signals.WIDTH
+
+    _, map_row, fee, tax = _render([scope, *agreements], everything=True)
+    assert map_row.endswith(' -> not a failure')
+    assert fee.endswith(' -> run their tests or check these items')
+    assert tax.endswith(' -> run their tests or check these items')
 
 
 def test_many_guard_items_keep_all_required_names_and_keep_tested_background_separate():
@@ -57,26 +78,24 @@ def test_many_guard_items_keep_all_required_names_and_keep_tested_background_sep
     headline = signals.title(lines, baseline='a' * 40, kind='task', seconds=1.2)
     output = render_block(lines, title=headline, files=[*map(signals._path_of, write_places), 'actions.py']).splitlines()
 
-    assert len(output) == 3 and '29 not compared' in output[0]
-    activity = output[1]
-    assert activity.startswith('not compared: ') and activity.endswith(' -> python -m flowguard show --last')
-    assert activity.count(' -> ') == 1 and 'more (show --last)' not in activity
-    assert all(name in activity for name in rule_names)
-    assert all(f'ledger {path.rsplit("/", 1)[1]}' in activity for path in ledger_files)
-    assert all(f'auth_{index}' in activity for index in range(4))
-    assert all(f'save ({place})' in activity for place in write_places)
-    assert activity.index(signals.MAP_CHECKS_NOT_RUN) < activity.index('unverified agreements or checks')
-    assert 'I/O failed for output: unclosed dataset' in activity and 'report.json' in activity
-    assert activity.count('run tests or inspect the named items') == 1
-    assert 'changed, ran in 0 tests' in activity and '4 functions ran in project tests' in activity
+    assert len(output) == 5 and '29 not compared' in output[0]
+    assert output[1] == 'changed: fee (batch.py:2): was 4, now 6 -> if you meant it, say so'
+    assert output[2].startswith('loosened: same LATE_FEE removed')
+    activity = output[3]
+    assert activity.startswith('not compared: flowguard.static.test.mjs')
+    assert signals.MAP_CHECKS_NOT_RUN in activity and activity.endswith(signals.MORE), activity
+    assert '+29 more:' not in activity
     assert not any(f'background_{index}' in activity for index in range(4))
-    assert 'changed: fee (batch.py:2): was 4, now 6' in activity
-    assert 'LATE_FEE' in activity and "loosening an agreement is the owner's decision" in activity
-    assert output[2].startswith('before: standing backlog: 1 open structure issue')
+    assert output[4].startswith('before: standing backlog: 1 open structure issue')
     assert signals.title(lines, baseline='a' * 40, kind='task', seconds=1.2) == headline
 
+    complete = _render(lines, everything=True)
+    assert all(any(name in line for line in complete) for name in rule_names)
+    assert all(any(place in line for line in complete) for place in write_places)
+    assert all(any(f'auth_{index}' in line for line in complete) for index in range(4))
 
-def test_guard_red_text_and_steps_keep_all_locations_and_long_evidence():
+
+def test_guard_caps_long_red_text_but_full_report_keeps_every_location_and_step():
     files = [f'path{index}/same.py' for index in range(6)]
     places = tuple(f'{file}:answer' for file in files)
     evidence = 'changes for input ' * 45 + ', '.join(places)
@@ -84,7 +103,10 @@ def test_guard_red_text_and_steps_keep_all_locations_and_long_evidence():
     zero = not_compared('save', ['no observed calls'], places=('storage/save.py:2',), function='storage:save', tests=0)
     history = standing_backlog([('copies:factor', 'copy factor')])
     output = _render([red, zero, history], files=files)
-    assert output[1] == f'red: {evidence} -> restore ' + ', '.join(places)
+    assert signals._width(output[1], files) <= 200 and output[1].startswith("red: changes for input")
+    assert all(place in output[1] for place in places), output[1]
+    assert output[1].endswith("+1 more: " + signals.MORE)
+    assert _render([red], files=files, everything=True)[1] == f'red: {evidence} -> restore ' + ', '.join(places)
     assert 'save (save.py:2)' in output[2]
     assert output[3].startswith('before: standing backlog: 1 open structure issue')
 
@@ -94,11 +116,10 @@ def test_guard_keeps_one_long_scope_diagnostic_without_counting_ordinary_tests_a
     scope = not_compared('selection could not be verified', [reason], places=('tools/select.py:45',), scope=True)
     current = not_compared('display', ['holds a UI value'], function='app:display', tests=2)
     output = _render([scope, current])
-    assert len(output) == 3
-    assert output[1].startswith('not compared: selection could not be verified (select.py:45)')
-    assert reason in output[1]
-    assert output[2] == ('not compared: 1 function ran in project tests (holds a UI value) '
-                         '-> sealed comparison unavailable')
+    assert len(output) == 2
+    assert output[1].startswith("not compared: selection could not be verified (select.py:45)")
+    assert "selector script did not finish" in output[1]
+    assert signals._width(output[1], ("select.py",)) <= 200 and output[1].endswith(signals.MORE)
 
 
 def test_grouped_loosened_decisions_show_their_ids_without_repeating_the_kind():
@@ -108,7 +129,8 @@ def test_grouped_loosened_decisions_show_their_ids_without_repeating_the_kind():
     history = standing_backlog([('copies:old', 'old copies')])
     output = _render([history, first, second])
     assert len(output) == 3
-    assert output[1].startswith('loosened: rule.cancellable-long-steps, known.calibration | '), output
+    assert output[1].startswith('loosened: rule.cancellable-long-steps changed'), output
+    assert 'known.calibration changed' in output[1], output
     assert output[1].count('loosened:') == 1 and signals.LOOSENED_STEP in output[1], output
     assert first.name == 'loosened:rule.cancellable-long-steps' and second.name == 'loosened:known.calibration'
 
@@ -125,3 +147,62 @@ def test_unfinished_comparison_keeps_its_test_selector_and_other_named_gaps_with
     assert 'SAMPLE_LIMIT: comparison unfinished' in output[1] and 'OTHER (copies.ts:6)' in output[1]
     assert command in output[1]
     assert output[2].startswith('before: standing backlog: ')
+
+
+def test_copy_impact_keeps_four_existing_locations_under_the_compact_width():
+    places = tuple(f'src/module{index}/copy{index}.ts:calculate' for index in range(4))
+    body = 'copies calculate: ' + ', '.join(places) + ' differ'
+    action = ('they resemble (structural similarity 1.00); ' + 'why they may need to stay separate ' * 8)
+    copy = Line('impact', 'copies:calculate', text=body, step=action, places=places)
+    document = Line('impact', 'docs:neighbour:policy', text='policy documentation can be reviewed')
+    [_, impact] = _render([copy, document])
+    assert impact.count('impact: ') == 1 and impact.endswith(signals.MORE)
+    assert all(f'copy{index}.ts:calculate' in impact for index in range(4)), impact
+    assert signals._width(impact, [f'copy{index}.ts' for index in range(4)]) <= signals.WIDTH, impact
+    [_, full_copy, full_document] = _render([copy, document], everything=True)
+    assert full_copy.endswith(action) and full_document.endswith(document.text)
+
+
+def test_compact_writer_impact_keeps_the_caller_and_fields_of_a_conditional_write():
+    path = 'backend/src/utils/project-membership.ts'
+    first = 'assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId'
+    helper = (f'it calls reactivateOrCreateMember ({path}:3), which writes them where FlowGuard '
+              'did not see the writes run every time')
+    details = ('ProjectMember.projectId: 1 other writer, 2 readers of ProjectMember; '
+               'ProjectMember.userId: 1 other writer, 2 readers of ProjectMember')
+    step = 'check them for this change only (python -m flowguard show ProjectMember.projectId)'
+    finding = Line('impact', 'writer:assignProjectManager', text='; '.join((first, helper, details)),
+                   step=step, places=(f'{path}:3',))
+
+    _, compact = _render([finding])
+    assert compact.startswith(f'impact: {first}')
+    assert compact.endswith(signals.MORE)
+    assert signals._width(compact, (path, 'project-membership.ts')) <= signals.WIDTH
+
+    _, full = _render([finding], everything=True)
+    assert first in full and 'reactivateOrCreateMember' in full and details in full
+    assert full.endswith(f' -> {step}')
+
+
+def test_compact_writer_impact_keeps_the_caller_for_a_dependent_move():
+    helper = 'src/member-helpers.ts'
+    first = 'assignProjectManager now writes ProjectMember.role'
+    move = ('its writes of ProjectMember.projectId, ProjectMember.userId moved to reactivateOrCreateMember, '
+            f'which it calls ({helper}:1)')
+    details = ('other callers of reactivateOrCreateMember: inviteMember; no longer writes ProjectMember.active; '
+               'now deletes ProjectMember (src/members.ts:6); ProjectMember.role: 0 other writers, '
+               '1 reader of ProjectMember; ProjectMember.projectId: 0 other writers, 1 reader of ProjectMember; '
+               'ProjectMember.userId: 0 other writers, 1 reader of ProjectMember; '
+               'ProjectMember.active: 0 other writers, 1 reader of ProjectMember')
+    step = 'check them for this change only (python -m flowguard show ProjectMember.role)'
+    finding = Line('impact', 'writer:assignProjectManager', text='; '.join((first, move, details)),
+                   step=step, places=(f'{helper}:1', 'src/members.ts:6'))
+
+    _, compact = _render([finding])
+    assert compact.startswith(f'impact: {first}')
+    assert compact.endswith(signals.MORE)
+    assert signals._width(compact, (helper, 'member-helpers.ts', 'src/members.ts', 'members.ts')) <= signals.WIDTH
+
+    _, full = _render([finding], everything=True)
+    assert first in full and 'reactivateOrCreateMember' in full
+    assert 'now deletes ProjectMember' in full and full.endswith(f' -> {step}')

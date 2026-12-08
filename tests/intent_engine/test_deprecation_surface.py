@@ -73,9 +73,12 @@ def test_a_pytest_session_says_each_removed_spelling_red_at_its_line_with_its_re
                    check=True, capture_output=True)
     done = run('-q', '-p', 'no:cacheprovider', pytest_run=True)
     assert done.returncode == 1 and ' passed' in done.stdout and 'failed' not in done.stdout, done.stdout + done.stderr
-    assert [line for line in _cli_fixture.block(done)[1:] if line.startswith('red: ')] == [
+    headline, red = _cli_fixture.block(done)
+    assert ': 2 red;' in headline and red.startswith('red: comment app.py:1: sensor was removed in 5.0'), done.stdout
+    saved = _cli_fixture.last(root)
+    assert [line for line in saved.splitlines() if line.startswith('red: ')] == [
         'red: comment app.py:1: sensor was removed in 5.0 -> write # flowguard: same LIMIT',
-        'red: comment grace.py:1: owner NAME above a function was removed in 5.0 -> write # flowguard: same GRACE ref'], done.stdout
+        'red: comment grace.py:1: owner NAME above a function was removed in 5.0 -> write # flowguard: same GRACE ref'], saved
     assert 'deprecated' not in done.stdout + done.stderr, done.stdout + done.stderr
 
 
@@ -85,8 +88,8 @@ def test_each_entry_point_rewrites_a_removed_spelling_with_every_file_and_the_re
     `save,app/b.py:close`, `except=fees.py:relocate(...)` for `except=svc/other.py:relocate(...)`), and a JS/TS 4.2
     spelling, which only the map's reader reads, was red in check --static alone. The block also shortened the path
     inside the except= it told the user to write (`except=fees.py:move(...)`), which resolves to no function. Each
-    entry point now prints check --static's line, and the comments written as the block prints them are red nowhere."""
-    from tests.intent_engine._cli_fixture import block
+    entry point preserves check --static's exact rewrites in its full receipt. Comments written as printed are red nowhere."""
+    from tests.intent_engine._cli_fixture import block, last
     from tests.intent_engine.test_unverified_outcome import _cli, _pytest, _project
     root = _project(tmp_path / 'p', {
         'app/__init__.py': '',
@@ -133,23 +136,28 @@ def test_each_entry_point_rewrites_a_removed_spelling_with_every_file_and_the_re
                 assert order.status == "saved"
         ''',
     })
-    # (place, step) of each red line: the block keeps a line's step whole and may shorten its text
+    # (place, step) of each red in the complete receipt
     wanted = [
-        ('a.py:1', 'write # flowguard: writers Order.status save,app/b.py:close'),
-        ('fees.py:1', 'write # flowguard: together Booking.unit_id Booking.employee_id on=update '
+        ('app/a.py:1', 'write # flowguard: writers Order.status save,app/b.py:close'),
+        ('pkg/fees.py:1', 'write # flowguard: together Booking.unit_id Booking.employee_id on=update '
                       'except=pkg/fees.py:move(moves keep the employee),svc/other.py:relocate(bulk)'),
-        ('one.ts:1', 'write // flowguard: together Item.state Item.note')]
+        ('web/one.ts:1', 'write // flowguard: together Item.state Item.note')]
     runs = (('pytest', lambda: _pytest(root, '-q')), ('check', lambda: _cli(root, 'check')),
             ('check --static', lambda: _cli(root, 'check', '--static')))
     for run, call in runs:
         result, text = call()
+        headline, *rows = block(result)
+        compact = [line for line in rows if line.startswith('red: ')]
+        assert result.returncode == 1 and ': 3 red;' in headline and len(compact) == 1, (run, text)
+        assert 'python -m flowguard show --last' in compact[0], (run, text)
+        saved = last(root)
+        _, current, *_ = saved.split(' last run: ')
         reds = sorted((line.removeprefix('red: comment ').partition(': ')[0], line.rpartition(' -> ')[2])
-                      for line in block(result)[1:] if line.startswith('red: '))
-        assert result.returncode == 1 and reds == wanted, (run, text)
-        assert 'owner writers= was removed in 5.0 -> ' in text and 'owner with= was removed in 5.0 -> ' in text, (run, text)
-    places = {'a.py:1': 'app/a.py', 'fees.py:1': 'pkg/fees.py', 'one.ts:1': 'web/one.ts'}
-    for where, step in wanted:          # each comment written as the block printed it
-        path = root / places[where]
+                      for line in current.splitlines() if line.startswith('red: '))
+        assert reds == wanted, (run, saved)
+        assert 'owner writers= was removed in 5.0 -> ' in current and 'owner with= was removed in 5.0 -> ' in current, (run, saved)
+    for where, step in wanted:          # each comment written as the receipt printed it
+        path = root / where.removesuffix(':1')
         lines = path.read_text(encoding='utf-8').split('\n')
         lines[0] = '\n'.join(step.removeprefix('write ').split(' and, on its own line, '))
         path.write_text('\n'.join(lines), encoding='utf-8')

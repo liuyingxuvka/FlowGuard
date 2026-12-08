@@ -5,7 +5,9 @@ with a site that names nothing is red; a known.toml site may be a whole document
 Planning Tool's docs had 40 of 91 checkable claims out of date: they were true once, and nobody was told when the
 code they describe changed.
 """
-from tests.intent_engine.test_static_check import _block, _commit, _static, _static_details, _write
+from tests.intent_engine.test_static_check import (
+    _block, _commit, _compact_red_receipt, _last, _static, _static_details, _write,
+)
 
 # The block shortens a path to its file name when no other file of the repository has that name.
 
@@ -28,6 +30,15 @@ LINE = ('impact: rates.md:3 describes app/a.ts:rate, which this change edits -> 
 def _said(root):
     code, text = _static(root)
     return code, [line for line in _block(text) if 'rates.md' in line or 'about ' in line], text
+
+
+def _region_impacts(root, text):
+    regions = [line for line, _ in _last(root, 'impact: ') if ' generate ' in line]
+    if regions:
+        compact, = [line for line in _block(text) if line.startswith('impact: ')]
+        if any(line.split(' generate ', 1)[1].partition(' -> ')[0] not in compact for line in regions):
+            assert compact.endswith('more: python -m flowguard show --last'), compact
+    return regions
 
 
 def test_a_change_to_the_described_code_names_the_text_and_never_fails(tmp_path):
@@ -587,16 +598,20 @@ def test_each_name_a_functions_region_writes_resolves_in_show_also_beside_a_modu
 
 
 def test_a_region_this_change_writes_that_cannot_be_generated_is_red(tmp_path):
+    from tests.intent_engine.test_static_check import _flowguard
+
     _commit(tmp_path, {'prisma/schema.prisma': SCHEMA, 'app/jobs.ts': SOURCE, 'docs/jobs.md': '# Jobs\n'})
     _write(tmp_path, {'docs/jobs.md': '# Jobs\n\n<!-- flowguard: generate fields Missing -->\n<!-- flowguard: end -->\n\n'
                                       '<!-- flowguard: generate routes app -->\n<!-- flowguard: end -->\n\n'
                                       '<!-- flowguard: generate values JobKind -->\nno end\n'})
     code, text = _static(tmp_path)
     reds = [line for line in _block(text) if line.startswith('red:')]
-    assert code == 1 and reds == [
-        'red: generate fields Missing: no Prisma model Missing -> correct the marker at jobs.md:3',
-        'red: generate routes app: the kinds are fields, values, functions, constants -> correct the marker at jobs.md:6',
-        'red: generate values JobKind: no <!-- flowguard: end --> marker ends it -> correct the marker at jobs.md:9'], text
+    assert code == 1 and ': 3 red' in text and len(reds) == 1, text
+    status, shown = _flowguard(tmp_path, 'show', '--last')
+    assert status == 0 and [line for line in shown.splitlines() if line.startswith('red:')] == [
+        'red: generate fields Missing: no Prisma model Missing -> correct the marker at docs/jobs.md:3',
+        'red: generate routes app: the kinds are fields, values, functions, constants -> correct the marker at docs/jobs.md:6',
+        'red: generate values JobKind: no <!-- flowguard: end --> marker ends it -> correct the marker at docs/jobs.md:9'], shown
 
 
 def test_a_values_region_reads_the_sets_show_lists_and_leaves_out_what_only_tests_or_unused_schemas_declare(tmp_path):
@@ -905,9 +920,16 @@ def test_show_says_a_text_describes_a_name_only_through_a_marker_check_accepts_o
                        'backend/prisma/schema.prisma': PT_RELATIONS, 'docs/FUNCTION_INVENTORY.md': '# Function Inventory\n'})
     _write(tmp_path, {'docs/FUNCTION_INVENTORY.md': PT_GATE_INVENTORY, 'docs/schema.md': PT_GATE_SCHEMA_DOC})
     code, text = _static(tmp_path)
-    reds = [line for line in _block(text) if line.startswith('red:')]
-    assert code == 1 and len(reds) == 1 and reds[0].startswith(f'red: about {capacity}:getHolidayOverlap: site ') \
-        and reds[0].endswith('the marker at FUNCTION_INVENTORY.md:5 needs an exact member name'), text
+    assert code == 1, text
+    [(red, _)] = _compact_red_receipt(tmp_path, text, 1)
+    site = f'{capacity}:getHolidayOverlap'
+    member = f'{capacity}:capacityService.getHolidayOverlap'
+    assert red == (f'red: about {site}: site {site} names nothing in {capacity}; '
+                   f'{member} is the one member of that name -> '
+                   'the marker at docs/FUNCTION_INVENTORY.md:5 needs an exact member name'), red
+    compact, = [line for line in _block(text) if line.startswith('red: ')]
+    assert compact.startswith(f'red: about {site}: site ') and compact.endswith(
+        '+1 more: python -m flowguard show --last'), compact
 
     def described(query):
         code, out = _flowguard(tmp_path, 'show', query)
@@ -1390,13 +1412,13 @@ def test_an_old_values_region_is_named_by_a_file_that_declares_its_set_then_or_n
              schema: PT_SQL_SCHEMA, check: PT_CHECK, health: PT_HEALTH, alert: PT_ALERT, granularity: PT_GRANULARITY,
              week: PT_WEEK, month: PT_MONTH, 'docs/data.md': PT_DATA}
     _commit(tmp_path, files)
-    status, granularities = (f'impact: data.md:{line} generate values {name} {what}' for line, name, what in (
+    status, granularities = (f'impact: docs/data.md:{line} generate values {name} {what}' for line, name, what in (
         (3, 'Assignment.status', 'is out of date -> python -m flowguard docs rewrites it'),
         (8, 'GRANULARITIES', 'cannot be written -> correct its marker or remove the region')))
-    def said(*options):
-        code, text = _static(tmp_path, *options)
+    def said():
+        code, text = _static(tmp_path)
         assert code == 0, text
-        return [line for line in _block(text, everything=bool(options)) if 'generate ' in line]
+        return _region_impacts(tmp_path, text)
     def brief(*arguments):
         code, text = _flowguard(tmp_path, *arguments)
         assert code == 0, text
@@ -1424,7 +1446,10 @@ def test_an_old_values_region_is_named_by_a_file_that_declares_its_set_then_or_n
     assert said() == [status.replace('is out of date -> python -m flowguard docs rewrites it',
                                      'cannot be written -> correct its marker or remove the region')]
     _write(tmp_path, {schema: PT_SQL_SCHEMA})
-    assert said('--all') == [status, granularities]
+    code, text = _static(tmp_path, '--all')
+    assert code == 0, text
+    assert [line for line in _block(text, everything=True) if 'generate ' in line] == [
+        line.replace('docs/data.md:', 'data.md:') for line in (status, granularities)], text
     # docs rewrites what it can; the brief and new-task count what is left, without a check in between.
     code, out = _flowguard(tmp_path, 'docs')
     assert code == 1 and out.splitlines() == [
@@ -1434,7 +1459,8 @@ def test_an_old_values_region_is_named_by_a_file_that_declares_its_set_then_or_n
     assert brief('new-task') == ['1 generated region cannot be written (last check or docs run): python -m flowguard docs says why']
     # One region out of date is counted alone (the first region now lists five values); after docs none is.
     _write(tmp_path, {month: 'export function monthly(): number { return 4; }\n'})
-    assert said() == ['impact: data.md:11 generate values GRANULARITIES is out of date -> python -m flowguard docs rewrites it']
+    assert said() == ['impact: docs/data.md:11 generate values GRANULARITIES is out of date '
+                      '-> python -m flowguard docs rewrites it']
     assert brief() == ['1 generated region is out of date (last check or docs run): python -m flowguard docs rewrites it']
     code, out = _flowguard(tmp_path, 'docs')
     assert code == 0 and out.splitlines() == ['docs/data.md:11 generate values GRANULARITIES: rewritten'], out
@@ -1453,13 +1479,13 @@ def test_an_old_region_is_named_only_when_the_declaration_it_is_written_from_cha
            '<!-- flowguard: generate fields Assignment -->\n<!-- flowguard: end -->\n')
     _commit(tmp_path, {'backend/package.json': '{"name": "backend"}\n', schema: PT_SQL_SCHEMA, check: PT_CHECK,
                        'docs/data.md': doc})
-    values, fields = (f'impact: data.md:{line} generate {what} is out of date -> python -m flowguard docs rewrites it'
+    values, fields = (f'impact: docs/data.md:{line} generate {what} is out of date -> python -m flowguard docs rewrites it'
                       for line, what in ((3, 'values Assignment.status'), (7, 'fields Assignment')))
     def said(files):
         _write(tmp_path, {schema: PT_SQL_SCHEMA, check: PT_CHECK, **files})
         code, text = _static(tmp_path)
         assert code == 0, text
-        return [line for line in _block(text) if 'generate ' in line]
+        return _region_impacts(tmp_path, text)
     note = 'model Note {\n  id String @id\n\n  @@map("notes")\n}\n'
     assert said({}) == []
     assert said({schema: '// Main schema of the application database.\n' + PT_SQL_SCHEMA + '\n' + note}) == []

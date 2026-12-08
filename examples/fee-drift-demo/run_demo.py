@@ -96,23 +96,27 @@ def main() -> int:
 
         native = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", "test_fees.py", check=False)
         guarded = run(py, "-m", "pytest", "-q", "test_fees.py", check=False)
+        receipt = run(py, "-m", "flowguard", "show", "--last", check=False)
 
         print("Checkout total for a subtotal of 100 at 5 days:", checkout.stdout.strip())
         print("Offline CSV row for the same invoice:", batch.stdout.strip())
         for label, result in (("Unchanged baseline with FlowGuard", baseline),
                               ("Native pytest after the edit", native),
-                              ("Same tests with FlowGuard after the edit", guarded)):
+                              ("Same tests with FlowGuard after the edit", guarded),
+                              ("Full FlowGuard receipt after the edit", receipt)):
             print(f"\n=== {label} (exit {result.returncode}) ===")
             print(result.stdout.strip())
-        expected = ("2 passed", "red: ledger:", "red: same LATE_FEE: on days=5:",
-                    "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6",
-                    "safe_parse_days (batch/fees.py:", "ran in 0 tests")
+        compact = ("2 passed", "red: ledger:", "more: python -m flowguard show --last",
+                   "safe_parse_days (batch/fees.py:", "ran in 0 tests")
+        full = ("red: ledger:", "red: same LATE_FEE: on days=5:",
+                "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6")
         if (checkout.stdout.strip() == "104" and batch.stdout.strip() == "INV-42,6"
                 and baseline.returncode == 0 and "2 passed" in baseline.stdout and "0 red" in baseline.stdout
                 and native.returncode == 0 and "2 passed" in native.stdout and guarded.returncode == 1
-                and all(part in guarded.stdout for part in expected)):
+                and all(part in guarded.stdout for part in compact)
+                and receipt.returncode == 0 and all(part in receipt.stdout for part in full)):
             return 0
-        print(baseline.stderr + native.stderr + guarded.stderr, end="", file=sys.stderr)
+        print(baseline.stderr + native.stderr + guarded.stderr + receipt.stderr, end="", file=sys.stderr)
         print("The demo did not reproduce the expected test results and FlowGuard findings.", file=sys.stderr)
         return 1
 

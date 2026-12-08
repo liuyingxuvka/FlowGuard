@@ -373,7 +373,18 @@ def test_the_sentinel_counts_the_ledger_reds_it_lists_and_leaves_a_removed_secti
     assert lines[start] == ('FlowGuard fallback ledger: 1 entry (1 legacy), 2 code handlers; 1 red, 0 unverified -> run '
                             'python -m flowguard ledger check for all differences and entries to copy'), output
     assert len(listed) == 1 and listed[0].startswith('red: New unregistered fallback: '), output
-    assert 'red: ' + line in failed.stdout.splitlines(), output       # the section's own line, in the block
+    from tests.intent_engine._cli_fixture import block
+
+    title, *rows = block(failed)
+    assert ': 2 red,' in title, title
+    compact, = [said for said in rows if said.startswith('red: ')]
+    step = 'python -m flowguard ledger check prints what to change'
+    assert compact.startswith('red: ledger: New unregistered fallback:'), compact
+    assert compact.endswith(f' -> {step} +1 more: python -m flowguard show --last'), compact
+    report = last(shop)
+    assert [said for said in report.splitlines() if said.startswith('red: ')] == [
+        f'red: ledger: {listed[0].removeprefix("red: ")} -> {step}',
+        'red: .flowguard/' + line], report
 
 
 def test_word_count_reads_latin_words_and_cjk_characters():

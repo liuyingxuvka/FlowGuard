@@ -18,7 +18,7 @@ from flowguard.structure import store
 from tests._pure_helpers import git, write
 from tests.intent_engine import _cli_fixture as cli
 from tests.intent_engine.test_last_run import _at, _tail, _window
-from tests.intent_engine.test_map_cache_errors import disk_full, repository
+from tests.intent_engine.test_map_cache_errors import disk_full, map_red, repository
 from tests.intent_engine.test_plugin import run
 
 
@@ -237,11 +237,11 @@ def test_rebuild_rollback_does_not_accept_the_new_format(tmp_path):
     store.build(tmp_path, workers=1)
     set_format(db, 'obsolete-fixture')
     before = rows(db, 'SELECT id, fp FROM node ORDER BY id')
+    size = db.stat().st_size
     write(tmp_path, 'conftest.py', disk_full('map.sqlite', 'INSERT OR REPLACE INTO node'))
     failed = run(tmp_path)
-    assert failed.returncode == 1 and '1 passed' in failed.stdout, failed.stdout + failed.stderr
-    assert [line.partition(':')[0] for line in cli.block(failed) if line.startswith('red: ')] == ['red']
-    assert 'database or disk is full' in failed.stdout
+    assert '1 passed' in failed.stdout, failed.stdout + failed.stderr
+    map_red(tmp_path, failed, message='SQLite cache build failed at store app/m0.py: database or disk is full', size=size)
     assert rows(db, "SELECT v FROM meta WHERE k='format'") == [('obsolete-fixture',)]
     assert rows(db, 'SELECT id, fp FROM node ORDER BY id') == before
     (tmp_path / 'conftest.py').unlink()

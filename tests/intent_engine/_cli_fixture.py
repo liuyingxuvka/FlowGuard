@@ -85,13 +85,13 @@ def last(root, *, timeout=60):
     return display_text(result.stdout)
 
 
-SHAPE = re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|changed|impact|loosened|not compared): |\+\d+ more: )')
-KINDS = ('red', 'before', 'known', 'known fixed?', 'changed', 'impact', 'loosened', 'not compared', '+')
+SHAPE = re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|not compared): |\+\d+ more: )')
+KINDS = ('red', 'changed', 'loosened', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', 'before')
 
 
 def block(output):
     """The FlowGuard block a pytest run printed last on stdout (`output` the run, its stdout, or its stdout followed by
-    its stderr). An ordinary green closing block has at most three lines, with a separate historical total last."""
+    its stderr). The compact rows follow the order of the finding kinds, each printed at most once."""
     text = output.stdout if hasattr(output, 'stdout') else output
     lines = display_text(text).splitlines()
     start = next(index for index, line in enumerate(lines) if re.match(r'FlowGuard \d+\.\d+ \(', line))
@@ -99,10 +99,8 @@ def block(output):
     assert all(SHAPE.match(line) for line in lines), lines
     history = [line for line in lines[1:] if line.startswith('before: standing backlog: ')]
     assert not history or history == lines[-1:], lines
-    current = lines[1:-1] if history else lines[1:]
-    order = [next(KINDS.index(kind) for kind in sorted(KINDS, key=len, reverse=True) if line.startswith(kind)) for line in current]
-    assert order == sorted(order), lines
-    assert any(line.startswith('red: ') for line in current) or len(lines) <= 3, lines
+    kinds = [line.partition(': ')[0] for line in lines[1:]]
+    assert kinds == [kind for kind in KINDS if kind in kinds], lines
     return lines
 
 

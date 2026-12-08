@@ -3,8 +3,8 @@
 from contextlib import closing
 
 from flowguard.structure import build
-from tests.intent_engine.test_class_writers import _plain_pytest, _reds
-from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _pytest, _static, _static_details, _write
+from tests.intent_engine.test_class_writers import _compact_red, _plain_pytest, _reds
+from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _last, _pytest, _static, _static_details, _write
 
 
 def test_python_keys_are_visible_but_do_not_write_a_class_field(tmp_path):
@@ -80,9 +80,11 @@ def test_python_keys_are_visible_but_do_not_write_a_class_field(tmp_path):
             c.selection = item
     '''})
     code, text = _static(root)
-    assert code == 1 and len(_reds(text)) == 2, text
-    assert any('dispatch.py:choose' in line and '(matched by field name only)' in line for line in _reds(text)), text
-    assert any('dispatch.py:typed' in line and '(matched by field name only)' not in line for line in _reds(text)), text
+    assert code == 1 and _compact_red(text, 2).endswith('+1 more: python -m flowguard show --last'), text
+    reds = [line for line, _ in _last(root, 'red: ')]
+    assert len(reds) == 2, reds
+    assert any('dispatch.py:choose' in line and '(matched by field name only)' in line for line in reds), reds
+    assert any('dispatch.py:typed' in line and '(matched by field name only)' not in line for line in reds), reds
     code, shown = _flowguard(root, 'show', 'Controller.selection')
     assert code == 0 and 'outside writers: dispatch.py:5 choose (assign) (matched by field name only)' in shown, shown
     _commit(root, message='the same writes at task start')
@@ -166,9 +168,10 @@ def test_typescript_local_properties_are_not_held_but_real_prisma_writes_are(tmp
         }
     '''})
     code, text = _static(root)
-    assert code == 1 and len(_reds(text)) == 2, text
-    assert all('(matched by field name only)' not in line for line in _reds(text)), text
-    assert sorted(line.split(' writes ', 1)[0].rsplit(':', 1)[1] for line in _reds(text)) == ['assembled', 'direct'], text
+    assert code == 1 and _compact_red(text, 2).endswith('+1 more: python -m flowguard show --last'), text
+    reds = [line for line, _ in _last(root, 'red: ')]
+    assert all('(matched by field name only)' not in line for line in reds), reds
+    assert sorted(line.split(' writes ', 1)[0].rsplit(':', 1)[1] for line in reds) == ['assembled', 'direct'], reds
     code, shown = _flowguard(root, 'show', 'Ticket.stateId')
     assert code == 0 and shown.count(' assembled (') == 1, shown
     assert 'outside writers: src/admin.ts:7 assembled (update)' in shown, shown
@@ -203,7 +206,11 @@ def test_augmented_assignment_and_attribute_deletion_are_writes(tmp_path):
             del box.total
     '''})
     code, text = _static(root)
-    assert code == 1 and sorted(line.split(' writes ', 1)[0].rsplit(':', 1)[1] for line in _reds(text)) == ['increase', 'remove'], text
+    assert code == 1, text
+    compact = _compact_red(text, 2)
+    assert 'actions.py:increase writes' in compact and 'actions.py:remove writes' in compact, text
+    reds = [line for line, _ in _last(root, 'red: ')]
+    assert sorted(line.split(' writes ', 1)[0].rsplit(':', 1)[1] for line in reds) == ['increase', 'remove'], reds
     with closing(build(root)) as graph:
         reads = graph.field_reads('Box.total')
         assert sorted((row['function'], row['line']) for row in reads) == [('increase', 4)]

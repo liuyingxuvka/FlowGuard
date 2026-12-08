@@ -8,9 +8,9 @@ The count covers the current inventory, including old findings named elsewhere i
 contribute to the headline counts or the exit status. A clean project has no backlog line. Leave unrelated old files
 for a cleanup the owner requests.
 
-A run without red uses at most three lines in its ordinary closing block. Unverified agreements, unchecked ledger
-files and changed functions that ran in zero tests are named. A long line of names may wrap in the terminal.
-FlowGuard prints every red verdict in full and keeps the complete report in `python -m flowguard show --last`.
+The ordinary closing block has one line per finding kind, with up to 200 characters apart from paths.
+It names verification gaps, including unverified agreements, unchecked ledger files and changed functions
+that ran in zero tests. Open `python -m flowguard show --last` for the full findings, including every red.
 
 Use `python -m flowguard check --static --all` for the grouped health checklist. It puts the fields with the
 most writer files first and groups legacy handlers by how they handle errors. The checklist names each finding

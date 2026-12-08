@@ -99,11 +99,15 @@ def test_without_a_change_the_run_passes_quietly(shop):
     title, *rest = block(text)
     assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\): 0 red, 22 not compared; \d+\.\d s', title), title
     review, = rest
-    assert review.startswith('not compared: ADULT_RULE[rules] (rules.py:70), BOOKING_RULE[rules] (rules.py:19), '
-                             'FREE_SHIPPING_RULE[rules] (rules.py:35), '), review
-    assert review.count('(rules.py:') == 22 and 'ROUND_RULE[shop.report_money.report_round:cells]' in review, review
-    assert review.endswith('(unverified agreements or checks) -> run their tests or check these items'), review
+    assert review.startswith('not compared: ADULT_RULE[rules] (rules.py:70)'), review
+    assert review.endswith('+21 more: python -m flowguard show --last'), review
+    assert len(review.replace('rules.py', '')) <= 200, review
     shown = last(shop)
+    saved_reviews = [line for line in shown.splitlines() if line.startswith('not compared: ')]
+    assert len(saved_reviews) == 22, shown
+    for name in ('ADULT_RULE[rules]', 'BOOKING_RULE[rules]', 'FREE_SHIPPING_RULE[rules]',
+                 'ROUND_RULE[shop.report_money.report_round:cells]'):
+        assert any(name in line for line in saved_reviews), shown
     assert 'not compared: DEPOSIT_REVIEW' not in shown
     assert 'assumed -> confirm against actual owner words' in shown
     assert 'not exhaustively checked (grid 10 of 10)' in shown
@@ -136,9 +140,13 @@ def test_a_copy_that_drifts_from_its_owner_is_red_at_both_places(shop):
     assert result.returncode == 1, text
     # The owner reads GRACE_DAYS from shop.settings, a literal read from its source: all three copies run
     # sealed, and the owner is the reference the drifting copy must agree with.
-    assert ('red: same STANDING: on days_after_expiry=4, suspended=False, owed=0: kiosk.py:kiosk_allows and the reference '
-            'policy.py:standing_allows return False, preview.py:preview_allows returns True '
-            '-> make preview.py:preview_allows agree with the reference') in block(text), text
+    headline, red, _ = block(text)
+    assert ': 2 red, 22 not compared;' in headline and red.startswith('red: rule STANDING_RULE: '), text
+    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    saved = last(shop)
+    assert ('red: same STANDING: on days_after_expiry=4, suspended=False, owed=0: shop/kiosk.py:kiosk_allows and the reference '
+            'shop/policy.py:standing_allows return False, shop/preview.py:preview_allows returns True '
+            '-> make shop/preview.py:preview_allows agree with the reference') in saved.splitlines(), saved
     with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         items = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['items']['items']
     assert not any('uses unavailable binding' in reason for item in items for reason in item.get('reasons', ())), items

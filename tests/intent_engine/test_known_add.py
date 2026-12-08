@@ -38,15 +38,17 @@ def test_known_add_writes_an_entry_from_the_findings_places_that_the_next_run_re
     _commit(tmp_path, {}, message='recorded')
     _write(tmp_path, {'src/a.ts': A.replace("['open', 'closed']", "[\n  'open', 'closed',\n]")})
     code, text = _static(tmp_path)
-    brief = _block(text)
-    assert code == 0 and len(brief) == 2, text
-    assert 'known: known.declarations-status at a.ts:1' in brief[0], text
-    assert brief[-1] == ('before: standing backlog: 1 open structure issue (declarations STATUS) '
-                         '-> not blocking; flowguard check --static --all'), text
+    assert code == 0 and ': 0 red, 1 known, 1 loosened;' in text.splitlines()[0], text
+    loosened = ('loosened: known.declarations-status added with act = "leave" -> name it in your report; '
+                "loosening an agreement is the owner's decision")
+    known = ('known: known.declarations-status at src/a.ts:1 '
+             '-> left as it is on purpose; yours to change only if your task is about it')
+    assert _block(text) == [loosened, known.replace('src/a.ts:', 'a.ts:'),
+                            'before: standing backlog: 1 open structure issue (declarations STATUS) '
+                            '-> not blocking; flowguard check --static --all'], text
     code, saved = _flowguard(tmp_path, 'show', '--last', '--full')
-    kinds = ('known: ', 'red: ', 'before: ')
-    assert code == 0 and [line for line in saved.splitlines() if line.startswith(kinds)] == [
-        'known: known.declarations-status at src/a.ts:1 -> left as it is on purpose; yours to change only if your task is about it'], saved
+    kinds = ('known: ', 'loosened: ', 'red: ', 'before: ')
+    assert code == 0 and [line for line in saved.splitlines() if line.startswith(kinds)] == [known, loosened], saved
     # That run printed the entry's line, not the finding's: known add names the run that lists every finding, copy
     # discovery's included, which check --static leaves out.
     code, out = _flowguard(tmp_path, 'known', 'add', FINDING, '--act', 'leave', '--why', 'x')
@@ -145,8 +147,14 @@ def test_a_site_on_a_sql_file_is_written_read_and_refused_as_a_site_of_any_other
     _write(tmp_path, {'.flowguard/known.toml': written + '\n[known.by-hand]\nsites = ["prisma/constraints.sql:Assignment.fteShare"]\n'
                       'why = "x"\nact = "ask"\nask = "y?"\n'})
     code, text = _static(tmp_path)
-    assert code == 1 and 'Traceback' not in text and any(line.startswith('red: known.by-hand: site prisma/constraints.sql')
-                                                         for line in _block(text)), text
+    assert code == 1 and 'Traceback' not in text and ': 1 red,' in text.splitlines()[0], text
+    red, = [line for line in _block(text) if line.startswith('red: ')]
+    assert red.startswith('red: known.by-hand: '), red
+    assert red.endswith(' -> correct the sites of [known.by-hand] in known.toml '
+                        '+1 more: python -m flowguard show --last'), red
+    code, saved = _flowguard(tmp_path, 'show', '--last', '--full')
+    assert code == 0 and [line for line in saved.splitlines() if line.startswith('red: ')] == [
+        f'red: known.by-hand: {nothing} -> correct the sites of [known.by-hand] in .flowguard/known.toml'], saved
     # An about marker on a .sql file reads the site as known.toml does.
     _write(tmp_path, {'.flowguard/known.toml': written,
                       'docs/limits.md': '# Limits\n\n<!-- flowguard: about prisma/azure-sql-setup.sql:assignments.fte_share -->\n'

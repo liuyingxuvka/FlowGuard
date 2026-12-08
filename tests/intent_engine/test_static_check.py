@@ -134,6 +134,14 @@ def _last(root, prefix):
             for index, line in enumerate(shown) if line.startswith(prefix)]
 
 
+def _compact_red_receipt(root, text, count):
+    headline, *lines = _cli_fixture.block(text)
+    assert f': {count} red' in headline and sum(line.startswith('red: ') for line in lines) == 1, text
+    found = _last(root, 'red: ')
+    assert len(found) == count, found
+    return found
+
+
 def _names(root):
     """The finding names of the last run's lines in `root` (`cache.read_last`)."""
     return [line['name'] for line in cache.read_last(_config(root), cache.STATIC)['lines']]
@@ -408,9 +416,9 @@ def test_a_guessed_schema_fills_only_models_no_schema_in_use_defines_and_each_of
     code, text = _static(tmp_path)
     guessed = ', generator schema not found; checked against all schemas in this package'
     postgres, sqlite = (f'enum Tone (admin/prisma/schema.{name}.prisma:11{guessed})' for name in ('postgres', 'sqlite'))
-    assert code == 1 and _reds(tmp_path, text) == [
-        ("red: values Note.tone: notes.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {postgres}']),
-        ("red: values Note.tone: notes.ts:note writes 'Y', 'Z' outside 'X' -> use a declared value", [f'declared at {sqlite}'])], text
+    assert code == 1 and _compact_red_receipt(tmp_path, text, 2) == [
+        ("red: values Note.tone: admin/src/notes.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {postgres}']),
+        ("red: values Note.tone: admin/src/notes.ts:note writes 'Y', 'Z' outside 'X' -> use a declared value", [f'declared at {sqlite}'])], text
     # A further set keeps its name when it is the only one broken and when its lines move.
     _write(tmp_path, {'admin/src/notes.ts': """
         export async function note(prisma: any, id: string) {
@@ -476,10 +484,10 @@ def test_a_guessed_schema_judges_the_writes_of_its_own_package_and_of_a_package_
     code, text = _static(tmp_path)
     guessed = ', generator schema not found; checked against all schemas in this package'
     admin, web = f'enum Tone (admin/prisma/schema.postgres.prisma:1{guessed})', f'enum Tone (web/prisma/schema.sqlite.prisma:1{guessed})'
-    assert code == 1 and _reds(tmp_path, text) == [
-        ("red: values Note.tone: a.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {admin}']),
-        ("red: values Note.tone: seed.ts:note writes 'W' outside 'X'|'Y' -> use a declared value", [f'declared at {admin}']),
-        ("red: values Note.tone: seed.ts:note writes 'W' outside 'X'|'Z' -> use a declared value", [f'declared at {web}'])], text
+    assert code == 1 and _compact_red_receipt(tmp_path, text, 3) == [
+        ("red: values Note.tone: admin/src/a.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {admin}']),
+        ("red: values Note.tone: scripts/seed.ts:note writes 'W' outside 'X'|'Y' -> use a declared value", [f'declared at {admin}']),
+        ("red: values Note.tone: scripts/seed.ts:note writes 'W' outside 'X'|'Z' -> use a declared value", [f'declared at {web}'])], text
 
 
 def test_guessed_templates_with_the_same_enum_share_one_set_that_names_every_file(tmp_path):
@@ -492,9 +500,9 @@ def test_guessed_templates_with_the_same_enum_share_one_set_that_names_every_fil
     guessed = ', generator schema not found; checked against all schemas in this package'
     one = f'enum Tone (prisma/schema.mysql.prisma:1{guessed})'
     three = f'enum Tone (prisma/schema.postgres.prisma:1, prisma/schema.sqlite.prisma:1, prisma/schema.sqlserver.prisma:1{guessed})'
-    assert code == 1 and _reds(tmp_path, text) == [
-        ("red: values Note.tone: notes.ts:note writes 'Y', 'Z' outside 'X' -> use a declared value", [f'declared at {one}']),
-        ("red: values Note.tone: notes.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {three}'])], text
+    assert code == 1 and _compact_red_receipt(tmp_path, text, 2) == [
+        ("red: values Note.tone: src/notes.ts:note writes 'Y', 'Z' outside 'X' -> use a declared value", [f'declared at {one}']),
+        ("red: values Note.tone: src/notes.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {three}'])], text
     with closing(build(tmp_path)) as graph:
         sets = [(row['values'], row['files']) for row in graph.value_sets()]
         from flowguard.intent import health, owners
@@ -579,10 +587,10 @@ def test_a_generator_output_under_node_modules_is_the_client_by_its_package_name
     })
     code, text = _static(tmp_path)
     role, tier = 'enum Role (backend/prisma/schema.prisma:6)', 'enum Tier (backend/prisma/central/schema.prisma:6)'
-    assert code == 1 and _reds(tmp_path, text) == [
-        ("red: values Person.role: b.ts:2 writes 'N2' outside 'X'|'Y' -> use a declared value", [f'declared at {tier}']),
-        ("red: values User.role: a.ts:2 writes 'N1' outside 'A'|'B' -> use a declared value", [f'declared at {role}']),
-        ("red: values User.role: c.ts:2 writes 'N3' outside 'A'|'B' -> use a declared value", [f'declared at {role}'])], text
+    assert code == 1 and _compact_red_receipt(tmp_path, text, 3) == [
+        ("red: values Person.role: backend/src/b.ts:2 writes 'N2' outside 'X'|'Y' -> use a declared value", [f'declared at {tier}']),
+        ("red: values User.role: backend/src/a.ts:2 writes 'N1' outside 'A'|'B' -> use a declared value", [f'declared at {role}']),
+        ("red: values User.role: backend/src/c.ts:2 writes 'N3' outside 'A'|'B' -> use a declared value", [f'declared at {role}'])], text
 
 
 def test_a_package_json_that_is_not_json_names_its_file(tmp_path):
@@ -644,11 +652,14 @@ def test_a_type_from_one_schemas_client_output_is_judged_by_that_schema_and_a_gu
     """})
     code, text = _static(root)
     # 'C' at a.ts:3 is db2's own value
-    assert code == 1 and _reds(root, text) == [
-        ("red: values User.role: a.ts:5 writes 'C' outside 'A'|'B' -> use a declared value",
+    assert code == 1 and _compact_red_receipt(root, text, 2) == [
+        ("red: values User.role: backend/src/a.ts:5 writes 'C' outside 'A'|'B' -> use a declared value",
          ['declared at enum Role (backend/prisma/db1/schema.prisma:6)']),
-        ("red: values User.role: a.ts:4 writes 'B' outside 'A'|'C' -> use a declared value",
+        ("red: values User.role: backend/src/a.ts:4 writes 'B' outside 'A'|'C' -> use a declared value",
          ['declared at enum Role (backend/prisma/db2/schema.prisma:6)'])], text
+    assert _lines(text, 'red: values ') == [
+        "red: values User.role: a.ts:5 writes 'C' outside 'A'|'B' | values User.role: a.ts:4 writes 'B' outside 'A'|'C' "
+        '-> use a declared value'], text
     root = tmp_path / 'guess'
     note = 'enum Tone {\n  X\n  Y\n}\n\nmodel Note {\n  id   String @id\n  tone Tone\n}\n'
     _commit(root, {
@@ -677,14 +688,20 @@ def _role_schema(values, output=None, source=None):
 
 def _red_values(root, text):
     """Each value red of the last run in `root` as `show --last` prints it, paths in full: `Model.field: place writes
-    values outside allowed (where they are declared)`, without its step; the block in `text` has as many."""
+    values outside allowed (where they are declared)`, without its step. The compact block counts them on one row."""
     shown, step, out = _cli_fixture.last(root).splitlines(), ' -> use a declared value', []
     for index, line in enumerate(shown):
         if line.startswith('red: values '):
             assert line.endswith(step), line
             declared = [said.strip().removeprefix('declared at ') for said in shown[index + 1:index + 2] if said.startswith('    declared at ')]
             out.append(line[len('red: values '):-len(step)] + ''.join(f' ({where})' for where in declared))
-    assert len(out) == len(_lines(text, 'red: values ')), (out, text)
+    headline = _cli_fixture.block(text)[0]
+    assert f': {len(out)} red' in headline, headline
+    compact, = _lines(text, 'red: ')
+    assert compact.startswith('red: values '), compact
+    omitted = len(out) - (1 + compact.count(' | values '))
+    if omitted:
+        assert compact.endswith(f' +{omitted} more: python -m flowguard show --last'), compact
     return out
 
 
@@ -1019,10 +1036,12 @@ def test_archived_prisma_files_take_no_part_in_two_declarations_differ(tmp_path)
     _write(tmp_path, {'prisma/schema.prisma': item % '  A\n  B\n  C\n  D\n'})
     code, text = _flowguard(tmp_path, 'check', '--static')
     # the release snapshot keeps prisma/ in the live path
-    assert code == 0 and _block(text) == [
-        "impact: declarations Item.kind: prisma/schema.prisma:1 declares 'A' | 'B' | 'C' | 'D'; src/kinds.ts:2 declares 'A' | 'B' | 'C' "
-        "-> these declarations differ in their values; whether they must differ is the owner's decision; "
-        'python -m flowguard known add declarations:Item.kind --act leave --why TEXT records that'], text
+    impact = ("impact: declarations Item.kind: prisma/schema.prisma:1 declares 'A' | 'B' | 'C' | 'D'; "
+              "src/kinds.ts:2 declares 'A' | 'B' | 'C' -> these declarations differ in their values")
+    step = ("whether they must differ is the owner's decision; "
+            'python -m flowguard known add declarations:Item.kind --act leave --why TEXT records that')
+    assert code == 0 and _block(text) == [impact + ' +1 more: python -m flowguard show --last'], text
+    assert [line for line, _ in _last(tmp_path, 'impact: ')] == [f'{impact}; {step}']
 
 
 def test_a_prisma_client_type_under_an_alias_a_namespace_or_a_generator_output_is_gated_by_its_model(tmp_path):
@@ -1385,9 +1404,9 @@ def test_the_pair_reds_of_two_owners_are_two_lines(tmp_path):
         }
     '''})
     code, text = _static(tmp_path)
-    assert code == 1 and _lines(text, 'red: ') == [
-        'red: together Central.orgUnitId: admin.ts:editCentral writes Central.orgUnitId without Local.unitId -> also write Local.unitId in editCentral',
-        'red: together Project.leaderId: admin.ts:lead writes Project.leaderId without Member.* -> also write Member in lead'], text
+    assert code == 1 and [line for line, _ in _compact_red_receipt(tmp_path, text, 2)] == [
+        'red: together Central.orgUnitId: src/admin.ts:editCentral writes Central.orgUnitId without Local.unitId -> also write Local.unitId in editCentral',
+        'red: together Project.leaderId: src/admin.ts:lead writes Project.leaderId without Member.* -> also write Member in lead'], text
 
 
 def test_pytest_reports_a_pair_that_a_typescript_change_breaks(tmp_path):
@@ -1647,9 +1666,12 @@ def test_a_pair_operation_stays_in_production_code_and_in_its_own_package(tmp_pa
     assert code == 1, text
     # moveManager reaches mirrorSap through `this` in its own package; the page's calls are the frontend's own
     # names, and the test that calls dropManager is not part of its operation; the test's fixture is no write to hold.
-    assert _lines(text, 'red: ') == [
-        f'red: together Unit.managerId: unit.service.ts:{name} writes Unit.managerId without Unit.managerSap -> also write Unit.managerSap in {name}'
-        for name in ('removeManager', 'dropManager')], text
+    expected = [
+        f'red: together Unit.managerId: backend/src/unit.service.ts:{name} writes Unit.managerId without Unit.managerSap '
+        f'-> also write Unit.managerSap in {name}' for name in ('removeManager', 'dropManager')]
+    assert [line for line, _ in _compact_red_receipt(tmp_path, text, 2)] == expected, text
+    assert _lines(text, 'red: ') == [expected[0].replace('backend/src/', '') +
+                                   ' +1 more: python -m flowguard show --last'], text
 
 
 def test_show_of_a_field_names_the_fields_its_writers_also_write_as_with_candidates(tmp_path):
@@ -1971,9 +1993,14 @@ def test_an_optional_relation_over_a_required_key_restricts_the_delete(tmp_path)
         }
     '''})
     code, text = _static(tmp_path)
+    headline = _cli_fixture.block(text)[0]
+    assert ': 0 red, 2 impact;' in headline, headline
     assert code == 0 and _lines(text, 'impact: delete ') == [
         'impact: delete Unit: remove.ts:removeUnit deletes Unit; Restrict child tables Room are not deleted, cleared or counted in the same '
-        'operation -> fix it, or say why in your report'], text
+        'operation +1 more: python -m flowguard show --last'], text
+    assert [line for line, _ in _last(tmp_path, 'impact: delete ')] == [
+        'impact: delete Unit: src/remove.ts:removeUnit deletes Unit; Restrict child tables Room are not deleted, cleared or '
+        'counted in the same operation -> fix it, or say why in your report'], text
     assert _detail(tmp_path, 'impact: delete Unit: ') == [
         'delete at src/remove.ts:2', 'none in the operation: callers 3 up / 3 down', 'Room (unitId, Restrict)']
 
@@ -2138,8 +2165,13 @@ def test_a_table_the_code_reads_or_deletes_but_never_fills_is_a_structure_proble
     code, text = _static(tmp_path)
     # the change touches deputiesOf, which reads Deputy: the problem was there before
     assert code == 0 and _block(text) == [
-        before.format('Deputy', 'deputiesOf') + ' -> there at task start; yours to change if your task is about it',
         'before: standing backlog: 2 open structure issues (row creation Deputy, row creation Request) '
+        '-> not blocking; flowguard check --static --all +1 more: python -m flowguard show --last',
+    ], text
+    assert [line for line, _ in _last(tmp_path, 'before: ')] == [
+        'before: uncreated Deputy at src/deputies.ts:deputiesOf was broken at task start '
+        '-> there at task start; yours to change if your task is about it',
+        'before: standing backlog: 1 open structure issue (row creation Request) '
         '-> not blocking; flowguard check --static --all',
     ], text
 
@@ -2231,7 +2263,13 @@ def test_delete_rules_that_differ_between_two_schemas_are_one_structure_problem_
     impact = ('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma: schema.sqlite.prisma differs on 1 relation from '
               'prisma/schema.prisma, 1 added in this change: Room.unit (NoAction/Restrict / Cascade)'
               ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
-    assert code == 0 and _block(text) == [impact], text
+    compact, = _block(text)
+    assert code == 0 and compact.startswith('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma'), text
+    assert 'Room.unit (NoAction/Restrict / Cascade)' in compact and compact.endswith(
+        ' +1 more: python -m flowguard show --last'), compact
+    shown, = _last(tmp_path, 'impact: onDelete ')
+    assert shown[0] == impact.replace('schema.sqlite.prisma against', 'prisma/schema.sqlite.prisma against', 1).replace(
+        ': schema.sqlite.prisma differs', ': prisma/schema.sqlite.prisma differs', 1), shown
     assert _detail(tmp_path, 'impact: onDelete ') == [
         'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma',
         'prisma/schema.prisma (sqlserver): Room.unit room(unitid)->unit: NoAction/Restrict',
@@ -2285,7 +2323,13 @@ def test_the_ondelete_lead_names_the_relations_the_change_added_and_the_listing_
     impact = ('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma: schema.sqlite.prisma differs on 8 relations from '
               'prisma/schema.prisma, 1 added in this change: Zulu.unit (NoAction/Restrict / SetNull)'
               ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
-    assert code == 0 and _block(text) == [impact], text
+    compact, = _block(text)
+    assert code == 0 and compact.startswith('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma'), text
+    assert 'Zulu.unit (NoAction/Restrict / SetNull)' in compact and compact.endswith(
+        ' +1 more: python -m flowguard show --last'), compact
+    shown, = _last(tmp_path, 'impact: onDelete ')
+    assert shown[0] == impact.replace('schema.sqlite.prisma against', 'prisma/schema.sqlite.prisma against', 1).replace(
+        ': schema.sqlite.prisma differs', ': prisma/schema.sqlite.prisma differs', 1), shown
     # --all lists the same finding: the change added it, so it is impact, not before
     code, text = _static(tmp_path, '--all')
     assert code == 0 and _block(text, everything=True) == [impact], text
@@ -2309,10 +2353,10 @@ def test_an_ondelete_pair_keeps_its_name_and_its_known_entry_when_the_other_sche
     assert 'ondelete:prisma/a.prisma~prisma/b.prisma' in _names(tmp_path), _names(tmp_path)
     code, text = _static(tmp_path)
     # the change added no difference: the pair is before, as the change touches one of its schemas
-    assert code == 0 and _block(text) == [
-        turned + ' | there at task start; yours to change if your task is about it -> python -m flowguard show --last',
-        'before: standing backlog: 1 open structure issue (onDelete a.prisma) -> not blocking; flowguard check --static --all',
-    ], text
+    [impact, before] = _block(text)
+    assert code == 0 and impact.startswith('impact: columns '), text
+    assert before.startswith('before: standing backlog: 1 open structure issue (onDelete a.prisma)'), text
+    assert 'not blocking; flowguard check --static --all' in before, text
     assert [line for line, _ in _last(tmp_path, 'impact: ')] == [
         'impact: columns prisma/a.prisma against prisma/b.prisma: prisma/a.prisma lacks missing table Barn; missing table Shed '
         '-> fix it, or say why in your report',
@@ -2332,12 +2376,9 @@ def test_a_change_to_either_schema_of_an_open_ondelete_pair_gets_the_touched_lea
         saved = path.read_text(encoding='utf-8')
         path.write_text(saved + '// reviewed\n', encoding='utf-8')
         code, text = _static(tmp_path)
-        assert code == 0 and _block(text) == [
-            'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start '
-            '-> there at task start; yours to change if your task is about it',
-            'before: standing backlog: 1 open structure issue (onDelete schema.sqlite.prisma) '
-            '-> not blocking; flowguard check --static --all',
-        ], (file, text)
+        [before] = _block(text)
+        assert code == 0 and before.startswith(
+            'before: standing backlog: 1 open structure issue (onDelete schema.sqlite.prisma)'), (file, text)
         assert _detail(tmp_path, 'before: onDelete ') == [
             'parentheses show the rule of prisma/schema.prisma first, then that of prisma/schema.sqlite.prisma',
             'prisma/schema.prisma (sqlserver): Room.unit room(unitid)->unit: NoAction/Restrict',
@@ -2362,12 +2403,11 @@ def test_a_mapping_added_to_both_schemas_adds_no_ondelete_difference(tmp_path, h
     _write(tmp_path, {'prisma/schema.prisma': _mapped(old, how), 'prisma/schema.sqlite.prisma': _mapped(template, how)})
     assert _mapped(old, how) != old and _mapped(template, how) != template
     code, text = _static(tmp_path)
-    assert code == 0 and _block(text) == [
-        'before: onDelete schema.sqlite.prisma against prisma/schema.prisma at schema.sqlite.prisma was broken at task start '
-        '-> there at task start; yours to change if your task is about it',
-        'before: standing backlog: 1 open structure issue (onDelete schema.sqlite.prisma) '
-        '-> not blocking; flowguard check --static --all',
-    ], text
+    [before] = _block(text)
+    assert code == 0 and before.startswith(
+        'before: standing backlog: 1 open structure issue (onDelete schema.sqlite.prisma)'), text
+    assert any(line.startswith('before: onDelete ') for line, _ in _last(tmp_path, 'before: onDelete ')), text
+
 
 
 def test_a_schema_that_drops_a_relation_but_keeps_its_key_column_has_no_foreign_key(tmp_path):
@@ -2528,10 +2568,10 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     _planning(root, 'planning_tool_static')
     run = _run_generated(root, generated)
     output = _text(run.stdout + run.stderr)
-    red = "red: values AuditEvent.severity: notice.service.ts:notice writes 'WARN' outside 'INFO'|'WARNING'|'ERROR'|'CRITICAL' -> use a declared value"
     # the planning_tool_static files are new in this change as well: their own 'WARN' is red too
     assert run.returncode == 1 and 'FAIL FlowGuard check --static: FlowGuard: 2 red, see the FlowGuard block at the end' in output, output
-    assert red in output.splitlines(), output
+    assert len(_lines(output, 'red: ')) == 1, output
+    assert any("notice writes 'WARN' outside" in line for line, _ in _last(root, 'red: ')), output
     assert _lines(output, 'before: standing backlog:') == [standing], output
     assert not run.stderr, run
     details = [
@@ -2628,7 +2668,9 @@ def test_check_static_says_known_fixed_for_a_ledger_finding_once_a_ledger_judges
              'known.old-handler can then be removed')
     for command in (('check', '--static'), ('check',)):     # check compares the ledger itself where no intent item runs
         code, text = _flowguard(tmp_path, *command)
-        assert code == 0 and _block(text) == [fixed], (command, text)
+        assert code == 0 and _block(text) == [
+            fixed.partition(' -> ')[0] + ' +1 more: python -m flowguard show --last'], (command, text)
+        assert [line for line, _ in _last(tmp_path, 'known fixed?: ')] == [fixed], (command, text)
 
 
 def test_check_static_all_names_none_of_the_files_init_writes(tmp_path):
@@ -2929,9 +2971,9 @@ def test_check_static_reports_a_new_typescript_fallback_and_a_write_outside_its_
     '''})
     code, text = _static(tmp_path)
     # the handler that hands its error to next() is no fallback; the entry to copy is the red's detail
-    assert code == 1 and _lines(text, 'red: ') == [
-        'red: ledger: New unregistered fallback: rogue.ts:9 catch any can end without raising -> python -m flowguard ledger check prints what to change',
-        'red: writers Employee.organizationalUnitId: rogue.ts:moveEmployee writes Employee.organizationalUnitId outside transferEmployee '
+    assert code == 1 and [line for line, _ in _compact_red_receipt(tmp_path, text, 2)] == [
+        'red: ledger: New unregistered fallback: backend/src/services/rogue.ts:9 catch any can end without raising -> python -m flowguard ledger check prints what to change',
+        'red: writers Employee.organizationalUnitId: backend/src/services/rogue.ts:moveEmployee writes Employee.organizationalUnitId outside transferEmployee '
         '-> call transferEmployee instead'], text
     assert _lines(text, 'before: standing backlog:') == [standing], text
     assert '["backend/src/services/rogue.ts:moveEmployee:any"]' in _detail(tmp_path, 'red: ledger: New unregistered fallback: ')

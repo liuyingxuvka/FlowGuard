@@ -130,7 +130,6 @@ def test_changed_code_leaves_ordinary_tests_as_their_real_calls_leave_them(tmp_p
     first, *rest = block(runs['plugin'])
     assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}, recorded by this run\): '
                         r'0 red, 1 not compared; \d+\.\d s', first), outputs['plugin']
-    assert [line for line in rest if line.startswith('not compared: ')] == [
-        'not compared: first (gen.py:2) (argument items: generator is not JSON data) -> not a failure',
-        'not compared: 6 functions ran in project tests (argument db: Connection is not JSON data, uses attribute randint, '
-        'or 3 other reasons) -> sealed comparison unavailable'], rest
+    [summary] = [line for line in rest if line.startswith('not compared: ')]
+    assert summary.startswith('not compared: first (gen.py:2) (argument items: generator is not JSON data)'), rest
+    assert '6 functions ran in project tests (argument db: Connection is not JSON data, uses attribute randint, '            'or 3 other reasons)' in summary, rest

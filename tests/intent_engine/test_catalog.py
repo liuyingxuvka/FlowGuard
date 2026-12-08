@@ -157,7 +157,7 @@ def test_bytes_that_are_not_utf8_are_an_input_finding_too(tmp_path):
 
 def test_the_red_of_an_invalid_entry_or_file_names_it_once(tmp_path, capsys):
     """The entry (or file) is the line's subject; the line does not name it a second time as its place."""
-    _project(tmp_path, rules='rule = 1\n', known=KNOWN + '''
+    cfg = _project(tmp_path, rules='rule = 1\n', known=KNOWN + '''
         [known.night-transfer]
         sites = ["src/fees.py:fee"]
         why = "transfers after midnight"
@@ -165,10 +165,16 @@ def test_the_red_of_an_invalid_entry_or_file_names_it_once(tmp_path, capsys):
     ''')
     _commit(tmp_path)
     assert cli.main(['--root', str(tmp_path), 'check', '--static']) == 1
-    assert capsys.readouterr().out.splitlines()[1:] == [
-        "red: rules.toml: holds only [rule.<id>] tables, not 1 -> move each entry under [rule.<id>] in rules.toml",
+    headline, red = capsys.readouterr().out.splitlines()
+    assert ': 2 red;' in headline and red.startswith('red: rules.toml:'), (headline, red)
+    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    assert cli.show_last(cfg) == 0
+    findings = [line for line in capsys.readouterr().out.splitlines() if line.startswith('red: ')]
+    assert findings == [
+        'red: .flowguard/rules.toml: holds only [rule.<id>] tables, not 1 '
+        '-> move each entry under [rule.<id>] in .flowguard/rules.toml',
         "red: known.night-transfer: act is one of leave, ask, fix, ignore, reviewed, not 'later' "
-        '-> correct [known.night-transfer] in known.toml']
+        '-> correct [known.night-transfer] in .flowguard/known.toml']
 
 BASE = 'sites = ["src/fees.py:fee"]\nwhy = "w"\nact = "leave"\n'
 
@@ -856,6 +862,11 @@ def test_untouched_known_result_and_changed_catalog_wording_are_explicit(tmp_pat
     _commit(tmp_path)
     assert cli.static_check(cfg) == 0
     text = capsys.readouterr().out
+    headline, fixed = text.splitlines()
+    assert '2 known fixed?' in headline and fixed.startswith('known fixed?: known.reset:'), text
+    assert fixed.endswith('+1 more: python -m flowguard show --last'), fixed
+    assert cli.show_last(cfg) == 0
+    text = capsys.readouterr().out
     assert ('known fixed?: known.reset: writer:Record.flag no longer found; this change touches none of its sites '
             '-> whether it still applies is yours to judge; known.reset can then be removed') in text, text
     for view in (lambda: cli.screen(cfg), lambda: cli.show(cfg, 'src/fees.py:reset')):
@@ -868,9 +879,9 @@ def test_untouched_known_result_and_changed_catalog_wording_are_explicit(tmp_pat
                                                             'finding = "copies:flag"\n        act = "ignore"')})
     assert cli.static_check(cfg) == 0
     brief = capsys.readouterr().out
-    assert len(brief.splitlines()) <= 3 and 'loosened: known.preview changed' in brief, brief
-    assert 'known.reset' in brief and "loosening an agreement is the owner's decision" in brief, brief
-    assert 'python -m flowguard show --last' in brief, brief
+    assert len([line for line in brief.splitlines() if line.startswith('loosened: ')]) == 1, brief
+    assert 'loosened: known.preview changed' in brief and 'known.reset' in brief, brief
+    assert "loosening an agreement is the owner's decision" in brief, brief
     assert cli.show_last(cfg) == 0
     shown = capsys.readouterr().out
     assert 'impact: rules: rule.flag text changed since task start (source R73 unchanged)' in shown, shown
@@ -878,7 +889,8 @@ def test_untouched_known_result_and_changed_catalog_wording_are_explicit(tmp_pat
     _write(tmp_path, {'.flowguard/rules.toml': rules.replace('use the setter', 'for flags')})
     assert cli.static_check(cfg) == 0
     brief = capsys.readouterr().out
-    assert len(brief.splitlines()) <= 3 and 'loosened:' in brief and 'rule.flag' in brief, brief
+    assert len([line for line in brief.splitlines() if line.startswith('loosened: ')]) == 1, brief
+    assert 'loosened: rule.flag changed source' in brief, brief
     assert "loosening an agreement is the owner's decision" in brief, brief
     assert cli.show_last(cfg) == 0
     shown = capsys.readouterr().out
@@ -1800,9 +1812,9 @@ BROKEN_KNOWN = '''
     act = "leave"
 '''
 BROKEN_REDS = [
-    'red: known.bad: missing why; missing act; sites is a non-empty list of path:symbol -> correct [known.bad] in known.toml',
+    'red: known.bad: missing why; missing act; sites is a non-empty list of path:symbol -> correct [known.bad] in .flowguard/known.toml',
     'red: known.ghost: site src/app.py:nosuch names nothing in src/app.py: name one function, object.method, constant or '
-    'Model.field of that file -> correct the sites of [known.ghost] in known.toml']
+    'Model.field of that file -> correct the sites of [known.ghost] in .flowguard/known.toml']
 PLAIN = {
     'src/__init__.py': '',
     'src/app.py': 'def fee(days):\n    return days * 2\n',
@@ -1834,6 +1846,19 @@ def _without_baseline(root, state):
     return root
 
 
+def _assert_broken_known_reports(root, block):
+    from tests.intent_engine._cli_fixture import last
+
+    headline, red = block
+    assert red == (BROKEN_REDS[0].replace('.flowguard/known.toml', 'known.toml')
+                   + ' +1 more: python -m flowguard show --last'), red
+    receipt = last(root).splitlines()
+    starts = [index for index, line in enumerate(receipt) if line.startswith('FlowGuard ') and ' last run: ' in line]
+    newest = receipt[starts[0] + 1:starts[1] if len(starts) > 1 else len(receipt)]
+    assert headline in newest, newest
+    assert [line for line in newest if line.startswith('red: ')] == BROKEN_REDS, newest
+
+
 @pytest.mark.parametrize('state', list(NO_BASELINE))
 def test_check_reports_an_invalid_or_unresolvable_known_entry_without_a_baseline_as_check_static_does(tmp_path, state):
     """With nothing to compare (no baseline), nothing is new, but an entry of known.toml that is invalid or names
@@ -1846,7 +1871,7 @@ def test_check_reports_an_invalid_or_unresolvable_known_entry_without_a_baseline
         shown = block(result)
         assert result.returncode == 1 and shown[0].startswith(f'FlowGuard {signals.version()} ({NO_BASELINE[state]}): 2 red; '), (
             arguments, result.stdout + result.stderr)
-        assert shown[1:] == BROKEN_REDS, (arguments, result.stdout)
+        _assert_broken_known_reports(root, shown)
 
 
 @pytest.mark.parametrize('state', ['no source change', *NO_BASELINE])
@@ -1857,11 +1882,12 @@ def test_pytest_without_a_source_change_reports_a_known_site_that_names_nothing_
     from tests.intent_engine.test_unverified_outcome import _cli, _pytest
     from tests.intent_engine._cli_fixture import block
     root = _without_baseline(tmp_path / 'p', state)
-    for run, (result, _) in (('pytest', _pytest(root, '-q')), ('check', _cli(root, 'check')),
-                             ('check --static', _cli(root, 'check', '--static'))):
+    for run, command, arguments in (('pytest', _pytest, ('-q',)), ('check', _cli, ('check',)),
+                                    ('check --static', _cli, ('check', '--static'))):
+        result, _ = command(root, *arguments)
         shown = block(result)
         assert result.returncode == 1 and ': 2 red; ' in shown[0], (run, result.stdout + result.stderr)
-        assert shown[1:] == BROKEN_REDS, (run, result.stdout)
+        _assert_broken_known_reports(root, shown)
 
 
 def test_copies_that_agree_again_make_their_known_entry_known_fixed_in_pytest_and_check(tmp_path):

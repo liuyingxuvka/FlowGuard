@@ -116,15 +116,23 @@ sqlite3.connect = limited
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
 
 
-def map_red(result, *, message, size, database='map.sqlite'):
+def map_red(root, result, *, message, size, database='map.sqlite'):
     assert result.returncode == 1, result.stdout + result.stderr
     assert 'INTERNALERROR' not in result.stdout, result.stdout + result.stderr
-    reds = [line for line in cli.block(result) if line.startswith('red: ')]
-    assert len(reds) == 1 and reds[0].startswith(f'red: map checks: .flowguard/cache/{database}:'), reds
-    assert message in reds[0]
-    assert f'{size} bytes' in reds[0]
-    assert re.search(r'\b\d+ bytes free on its filesystem', reds[0])
-    return reds[0]
+    title, *rows = cli.block(result)
+    prefix = f'red: map checks: .flowguard/cache/{database}:'
+    red, = [line for line in rows if line.startswith('red: ')]
+    assert re.search(r': 1 red(?:;|,)', title) and red.startswith(prefix), (title, rows)
+    overflow = ' +1 more: python -m flowguard show --last'
+    assert red.removesuffix(overflow).endswith(' -> rerun after correction'), red
+    if red.endswith(overflow):
+        receipt = cli.last(root)
+        assert title in receipt, receipt
+        red, = [line for line in receipt.splitlines() if line.startswith('red: ')]
+        assert red.startswith(prefix) and red.endswith(' -> rerun after correction'), red
+    assert message in red and f'{size} bytes' in red, red
+    assert re.search(r'\b\d+ bytes free on its filesystem', red), red
+    return red
 
 
 @pytest.mark.parametrize('broken', ['corrupt', 'first-write', 'task-start'])
@@ -141,7 +149,7 @@ def test_bad_cache_does_not_replace_the_projects_test_outcomes(tmp_path, broken)
         message = 'database or disk is full'
     one_test = run(tmp_path)
     assert '1 passed' in one_test.stdout, one_test.stdout + one_test.stderr
-    map_red(one_test, message=message, size=4096 if broken == 'corrupt' else 0, database=database)
+    map_red(tmp_path, one_test, message=message, size=4096 if broken == 'corrupt' else 0, database=database)
 
     write(tmp_path, 'test_secondary.py', """\
 from pathlib import Path
@@ -198,7 +206,7 @@ def test_failed_incremental_map_keeps_the_last_snapshot_and_one_diagnostic(tmp_p
     write(tmp_path, 'conftest.py', fail)
     result = run(tmp_path)
     assert '1 passed' in result.stdout, result.stdout + result.stderr
-    line = map_red(result, message='database or disk is full', size=size)
+    line = map_red(tmp_path, result, message='database or disk is full', size=size)
     assert 'store app/m0.py' in line
     assert 'no partial build was accepted' in cli.last(tmp_path)
     assert 'not run: changed-function comparison, writers agreements' in cli.last(tmp_path)

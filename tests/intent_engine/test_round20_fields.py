@@ -140,10 +140,9 @@ def test_sample_13_a_partial_run_without_the_rule_items_names_the_unread_field(s
     result, text = _pytest(shop, 'tests/test_hires.py')
     assert result.returncode == 0 and '1 passed' in result.stdout, text
     block = _block(result)
-    assert block == [
-        'not compared: BORROW (borrow.py:4) (unverified agreements or checks) -> run their tests or check these items',
-        'not compared: may_borrow (hires.py:25) (not JSON data) -> not a failure',
-    ], block
+    [summary] = block
+    assert summary.startswith('not compared: BORROW (borrow.py:4) (unverified agreements or checks)'), block
+    assert 'may_borrow (hires.py:25) (not JSON data)' in summary, block
     shown = last(shop).splitlines()
     rule = shown.index('not compared: BORROW -> not a failure')
     assert shown[rule + 1:rule + 4] == ['    field days: uses attribute due', '    no verified current reading in this test context',
@@ -173,9 +172,17 @@ def test_the_scenario_route_with_a_calibrated_event_anchor_still_checks_its_rule
     result, text = _pytest(shop)
     assert result.returncode == 1, text
     assert 'FAILED tests/intent/notices.py::NOTICE[shop.notices.send_notice:rows]' in text, text
-    assert ('red: rule NOTICE: days=4: rule True, code False at shop/notices.py:send_notice (1 of 6 cells disagree) (+1 more) '
-            '-> change the code so shop/notices.py:send_notice follows rule NOTICE') in _block(result), text
-    assert '    days=4: rule True, code False at shop/notices.py:send_notice (1 of 1 rows disagree, row L10)' in last(shop).splitlines()
+    notice = ('red: rule NOTICE: days=4: rule True, code False at shop/notices.py:send_notice (1 of 6 cells disagree) (+1 more) '
+              '-> change the code so shop/notices.py:send_notice follows rule NOTICE')
+    title, *summary = block(result)
+    assert ': 2 red,' in title, title
+    assert [line for line in summary if line.startswith('red: ')] == [
+        notice + ' +1 more: python -m flowguard show --last'], summary
+    shown = last(shop).splitlines()
+    assert notice in shown, shown
+    assert '    days=4: rule True, code False at shop/notices.py:send_notice (1 of 1 rows disagree, row L10)' in shown, shown
+    assert ('red: flow NOTICE_SENT: tests/test_notices.py::test_notice/NOTICE_CASE#1: relation NOTICE disagrees at answer: '
+            'expected True, actual False -> make the observed path follow flow NOTICE_SENT') in shown, shown
 
 
 # ---- the comment syntax ------------------------------------------------------------------------------

@@ -756,7 +756,9 @@ def test_a_rule_citing_a_request_that_is_no_text_keeps_the_conflict_of_the_other
     assert [line[:len('FAILED tests/intent/days.py::THREE[rules] - conflict THREE vs FOUR at days=4:')] for line in failed] \
         == ['FAILED tests/intent/days.py::FOUR[rules] - conflict THREE vs FOUR at days=4: ',
             'FAILED tests/intent/days.py::THREE[rules] - conflict THREE vs FOUR at days=4:'], output
-    assert [line[:22] for line in cli_fixture.block(ran)[1:]] == ['red: rule FOUR: confli', 'red: rule THREE: confl'], output
+    headline, red = cli_fixture.block(ran)
+    assert ': 2 red;' in headline and red.startswith('red: rule FOUR: conflict'), output
+    assert red.endswith('+1 more: python -m flowguard show --last'), red
     shown = cli_fixture.last(root)
     assert f'    FOUR: {conflict}' in shown.splitlines() and f'    THREE: {conflict}' in shown.splitlines(), shown
     assert (f'    THREE: {unreadable}' in shown.splitlines()) is three.startswith('R1'), shown   # red; owner R1 grey
@@ -764,7 +766,9 @@ def test_a_rule_citing_a_request_that_is_no_text_keeps_the_conflict_of_the_other
     assert cli_fixture.block(capsys.readouterr().out)[1:] == []      # intent rules run in pytest, not in the static check
     assert cli_fixture.check(cfg) == 1
     text = capsys.readouterr().out
-    assert [line[:22] for line in cli_fixture.block(text)[1:]] == ['red: rule THREE: confl', 'red: rule FOUR: confli'], text
+    headline, red = cli_fixture.block(text)
+    assert ': 2 red;' in headline and red.startswith('red: rule THREE: conflict'), text
+    assert red.endswith('+1 more: python -m flowguard show --last'), red
     for rule_id in ('FOUR', 'THREE'):
         assert cli_fixture.main(['--root', root, 'show', rule_id], cwd=root) == 0
         lines = capsys.readouterr().out.splitlines()
@@ -829,11 +833,19 @@ def test_a_record_that_is_no_text_keeps_its_fact_on_the_block_line_and_its_own_s
     ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q', '-p', 'no:cacheprovider'],
                          cwd=root, capture_output=True, text=True, timeout=120)
     assert ran.returncode == 1, ran.stdout + ran.stderr
-    for lines in (cli_fixture.block(ran), (cli_fixture.check(cfg), cli_fixture.block(capsys.readouterr().out))[1]):
+    def verify(lines):
+        assert ': 1 red, 1 not compared;' in lines[0], lines
         three = next(line for line in lines if line.startswith('red: rule THREE: '))
-        assert three == f"red: rule THREE: {reply} -> {REREAD_CHOICE.format(rid='R2')}", lines
+        assert 'R2.md is no UTF-8 or UTF-16 text' in three, lines
+        assert three.endswith('+1 more: python -m flowguard show --last'), lines
         assert any(line.startswith('not compared: WEEKS[rules] (R1: .flowguard/requests/R1.md is no UTF-8 or UTF-16 text')
                    for line in lines), lines
+        shown = cli_fixture.last(root)
+        assert f"red: rule THREE: {reply} -> {REREAD_CHOICE.format(rid='R2')}" in shown.splitlines(), shown
+
+    verify(cli_fixture.block(ran))
+    assert cli_fixture.check(cfg) == 1
+    verify(cli_fixture.block(capsys.readouterr().out))
     assert f'    THREE: {reply} -> {REREAD_CHOICE.format(rid="R2")}' in cli_fixture.last(root).splitlines()
     assert cli_fixture.check(cfg, everything=True) == 1
     lines = capsys.readouterr().out.splitlines()

@@ -128,8 +128,15 @@ def test_legacy_rename_is_one_red_and_committing_cannot_authorize_the_new_key(tm
     assert 'legacy entry "policy.py:dispatch:Exception" matches policy.py:run_command:Exception' in moved.red[0].text
     assert 'R106' in moved.red[0].text
     assert cli.main(['check', '--static', '--base', original], cwd=tmp_path) == 1
-    line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith('red: ledger:')]
-    assert 'policy.py:dispatch:Exception' in line and 'policy.py:run_command:Exception' in line and 'R106' in line
+    title, *rows = cli.block(capsys.readouterr().out)
+    assert ': 1 red;' in title, title
+    compact, = [line for line in rows if line.startswith('red: ')]
+    step = 'keep it in dispatch, catch named types and list them with their reason and rule, or let the error propagate'
+    assert compact.startswith('red: ledger: legacy entry'), compact
+    assert compact.endswith(f' -> {step} +1 more: python -m flowguard show --last'), compact
+    receipt = cli.last(tmp_path)
+    assert [line for line in receipt.splitlines() if line.startswith('red: ')] == [
+        f'red: ledger: {moved.red[0].text} -> {step}'], receipt
     path = ledger.path(cfg)
     path.write_text(path.read_text(encoding='utf-8').replace('policy.py:dispatch:', 'policy.py:run_command:'), encoding='utf-8')
     refused = evaluate(cfg, original)

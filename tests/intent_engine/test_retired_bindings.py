@@ -111,20 +111,20 @@ def test_a_removed_name_and_a_rule_marker_are_red_lines_of_the_block_in_pytest_a
             from flowguard.intent import api
             api.distinct('A', 'B')
         '''})
-    lines = ['red: load order_rules.py:1: precedes was removed in 5.0 -> ' + FLOW_ORDER
+    lines = ['red: load tests/intent/order_rules.py:1: precedes was removed in 5.0 -> ' + FLOW_ORDER
              + '; until then none of its file is checked',
-             'red: marker test_orders.py:4: pytest.mark.rule was removed in 5.0 -> delete the marker; a rule is checked at '
+             'red: load tests/intent/same_rules.py:2: ' + REMOVED['distinct'] + '; until then none of its file is checked',
+             'red: marker tests/test_orders.py:4: pytest.mark.rule was removed in 5.0 -> delete the marker; a rule is checked at '
              'its anchors, not through marked tests']
-    # the block shortens this line's words to its width; the step stays whole and show --last gives the whole line
-    distinct = 'red: load tests/intent/same_rules.py:2: ' + REMOVED['distinct'] + '; until then none of its file is checked'
-    step = ' -> ' + distinct.partition(' -> ')[2]
     for command in (_pytest, _cli):
         result, text = command(root, '-q') if command is _pytest else command(root, 'check', '--all')
-        reds = [line for line in (block(result) if command is _pytest else text.splitlines()) if line.startswith('red: ')]
-        assert result.returncode == 1 and [line for line in reds if 'same_rules' not in line] == lines, text
-        assert [line.startswith('red: load same_rules.py:2: ') and line.endswith(step) for line in reds
-                if 'same_rules' in line] == [True], text
-        assert distinct in last(root).splitlines(), last(root)
+        assert result.returncode == 1, text
+        if command is _pytest:
+            headline, red = block(result)
+            assert ': 3 red;' in headline and red.startswith('red: load order_rules.py:1: '), text
+            assert red.endswith('python -m flowguard show --last'), text
+        saved = last(root)
+        assert sorted(line for line in saved.splitlines() if line.startswith('red: ')) == lines, saved
         assert 'deprecated' not in result.stderr and 'PytestUnknownMarkWarning' not in text, text
 
 

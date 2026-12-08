@@ -18,7 +18,7 @@ import sys
 import pytest
 
 from flowguard import __version__
-from tests.intent_engine._cli_fixture import block, display_text, last, unchecked
+from tests.intent_engine._cli_fixture import block, display_text, last
 
 SOURCE = str(Path(__file__).resolve().parents[2])
 FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/round20_samples'
@@ -92,6 +92,20 @@ def _block(result):
     return title, lines
 
 
+def _assert_database_refusal(shop, result, function, anchor, path):
+    title, summary = _block(result)
+    assert ': 0 red, 2 not compared; ' in title, title
+    broken = BROKEN_LINE.removesuffix(' -> not a failure')
+    assert summary == [f'{broken} | {function} ({path.rsplit("/", 1)[-1]}) ({CONNECTION_REASON})'], summary
+    shown = last(shop).splitlines()
+    syntax = shown.index('not compared: _tmp_x.py -> not a failure')
+    assert shown[syntax + 1:syntax + 3] == ['    cannot be parsed: SyntaxError: invalid syntax line 3',
+                                            '    at _tmp_x.py'], shown
+    start = shown.index(f'not compared: {anchor} ({path}) -> not a failure')
+    assert shown[start + 1:start + 4] == [f'    {CONNECTION_REASON}', f'    at {path}', '    ran in 1 test'], shown
+    return title
+
+
 def _observations(root):
     with sqlite3.connect(root / '.flowguard/cache/task.sqlite') as connection:
         return json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['items']
@@ -111,15 +125,10 @@ def test_sample_1_a_database_decision_is_not_compared_and_names_itself(shop):
     _edit(shop, 'shop/store.py', 'return stock > reserved', 'return stock >= reserved')
     result, text = _pytest(shop)
     assert result.returncode == 0 and '12 passed' in result.stdout, text
-    title, block = _block(result)
+    # The connection argument is not JSON: no change is claimed for it either way (4.5, 6.4).
+    title = _assert_database_refusal(shop, result, 'can_hire', 'AVAILABLE', 'shop/store.py:12')
     head = _git(shop, 'rev-parse', 'HEAD').strip()
     assert title.startswith(f'FlowGuard {VERSION} (since {head[:7]}): 0 red, 2 not compared; '), title
-    # The connection argument is not JSON: no change is claimed for it either way (4.5, 6.4).
-    assert block == [BROKEN_LINE, f'not compared: can_hire (store.py:12) ({CONNECTION_REASON}) -> not a failure'], block
-    shown = last(shop).splitlines()
-    start = shown.index('not compared: AVAILABLE (shop/store.py:12) -> not a failure')
-    assert shown[start + 1:start + 4] == [f'    {CONNECTION_REASON}', '    at shop/store.py:12', '    ran in 1 test'], shown
-    assert not any(line.startswith('changed: can_hire') for line in block), block
 
 
 def test_sample_2_a_database_write_is_not_compared_and_the_table_has_one_row(shop, tmp_path):
@@ -133,14 +142,13 @@ def test_sample_2_a_database_write_is_not_compared_and_the_table_has_one_row(sho
         if label == 'plugin':
             # the STANDING copies, which no test of tests/test_store.py reaches and this change leaves as they were, are
             # an old matter and say nothing (R99)
-            assert _block(result)[1] == [BROKEN_LINE,
-                                         f'not compared: hire_count (store.py:18) ({CONNECTION_REASON}) -> not a failure'], text
+            _assert_database_refusal(shop, result, 'hire_count', 'HIRES', 'shop/store.py:18')
             assert any('HIRES (shop/store.py:18): argument db: Connection is not JSON data' in reason for item in _observations(shop)['items']
                        for reason in item.get('reasons', ())), text
     assert rows == {'plugin': 1, 'without': 1}
     result, text = _pytest(shop)                         # the full suite shows the same line, with HIRES's reason
-    assert result.returncode == 0 and 'hire_count (store.py:18)' in _block(result)[1][-1], text
-    assert 'argument db: Connection is not JSON data' in unchecked(shop)['HIRES (shop/store.py:18)'], last(shop)
+    assert result.returncode == 0, text
+    _assert_database_refusal(shop, result, 'hire_count', 'HIRES', 'shop/store.py:18')
 
 
 def test_sample_3_a_helper_constant_makes_the_copies_disagree_at_its_own_value(shop):
@@ -220,8 +228,7 @@ def test_sample_9_both_database_calls_run_once_and_are_not_compared(shop):
     _edit(shop, 'shop/members.py', '    return days_after_expiry <= 3\n', '    return days_after_expiry <= 7\n')
     result, text = _pytest(shop)
     assert result.returncode == 0 and '12 passed' in result.stdout, text       # one debt row, as the test asserts
-    assert _block(result)[1] == [BROKEN_LINE,
-                                 f'not compared: may_borrow (members.py:11) ({CONNECTION_REASON}) -> not a failure'], text
+    _assert_database_refusal(shop, result, 'may_borrow', 'BORROW', 'shop/members.py:11')
     assert not [item for item in _observations(shop)['items'] if item.get('name') == 'BORROW'], _observations(shop)
 
 

@@ -601,8 +601,7 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
         policy.write_text(policy.read_text() + FOURTH)
         code = root / (root.name + '.py')
         code.write_text(code.read_text().replace('return days <= 3', 'return days <= 3 or days == 4'))
-    # pytest and every check print the 4.3 block: one red line for the rule, its first step after ' -> ', every step
-    # in its detail (show --last).
+    # Ordinary runs print one compact red row, with the first action. The receipt keeps each exact red and action.
     steps = {'code': [f'change the code so {root.name}.py:accept follows rule LIMIT', REQ_ADD.strip()],
              'own row': ['correct regression rows or rule tests/intent/policy.py:2 so the rule and its regression rows agree', REQ_ADD.strip()],
              # R101, R105: who decides, and both routes of storing his decision (rule 7 of the rules block).
@@ -614,38 +613,49 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
              'decision of': ['correct regression rows or rule tests/intent/policy.py:2 so the rule and its regression rows agree', REQ_ADD.strip()]}[kind]
     cli.init(cfg)
     capsys.readouterr()
-    def detail(root):
+    red_count = 2 if kind == 'conflict' else 1
+
+    def detail():
         shown = cli_fixture.last(root).splitlines()
-        full = next(line for line in shown if line.startswith('red: rule LIMIT: '))
-        after = shown[shown.index(full) + 1:]
-        assert ['    ' + step for step in steps] in [after[index:index + 2] for index in range(len(after))], shown
-        return full
+        full = [line for line in shown if line.startswith('red: ')]
+        assert len(full) == red_count and full[0].startswith('red: rule LIMIT: '), shown
+        if kind == 'conflict':
+            assert full[1] == full[0].replace('red: rule LIMIT: ', 'red: rule LONGER: ', 1), shown
+        for index, line in enumerate(full):
+            at = shown.index(line)
+            actions = steps if index == 0 else [steps[0], steps[1].replace('tests/intent/policy.py:2', 'tests/intent/policy.py:7')]
+            after = shown[at + 1:shown.index(full[index + 1]) if index + 1 < len(full) else len(shown)]
+            assert any(after[offset:offset + 2] == ['    ' + step for step in actions]
+                       for offset in range(len(after))), shown
+        return shown[0:2], full
+
     bootstrap = 'import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))'
     ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q'], cwd=root, capture_output=True, text=True, timeout=120)
     assert ran.returncode == 1, ran.stdout + ran.stderr
-    every = [line for line in cli_fixture.block(ran) if line.startswith('red: ')]
-    reds = [line for line in every if line.startswith('red: rule LIMIT: ')]
-    assert len(reds) == 1 and 'show the rule' not in ran.stdout and 'correct its source' not in ran.stdout, ran.stdout
-    assert reds[0].endswith(' -> ' + steps[0].replace('tests/intent/policy.py', 'policy.py')), reds
-    full = detail(root)
+    headline, *rows = cli_fixture.block(ran)
+    red, = [line for line in rows if line.startswith('red: ')]
+    assert re.search(rf'\): {red_count} red(?:,|;)', headline), headline
+    assert red.startswith('red: rule LIMIT: ') and 'show the rule' not in ran.stdout and 'correct its source' not in ran.stdout, ran.stdout
+    suffix = ' +1 more: python -m flowguard show --last' if kind in ('conflict', 'decision of') else ''
+    assert red.endswith(' -> ' + steps[0].replace('tests/intent/policy.py', 'policy.py') + suffix), red
+    _, full = detail()
     assert kind not in ('gap', 'decision of') or ('gap in acceptance (total=True)' if kind == 'gap' else
-                                                  'the decision of an overriding rule is T') in full, full
+                                                  'the decision of an overriding rule is T') in full[0], full
     for run in ('check reuses the result pytest saved', 'check again', 'check --all reruns the rule'):
-        assert cli_fixture.check(cfg, everything=run.startswith('check --all')) == 1
+        everything = run.startswith('check --all')
+        assert cli_fixture.check(cfg, everything=everything) == 1
         text = capsys.readouterr().out
-        # pytest's finding, once, in pytest's words and with its step, whether check reused the result or reran it;
-        # --all cuts no line (its middle stays where pytest's 200 characters left `...`)
-        shown = [line for line in cli_fixture.block(text) if line.startswith('red: ')]
-        if run.startswith('check --all'):
-            assert len(shown) == len(every) and all(line.startswith(cut.split('...')[0]) and line.endswith(cut.split('...')[-1])
-                                                    for line, cut in zip(shown, every)), (run, text)
-        else:
-            assert shown == every, (run, text)
         assert 'show the rule' not in text and 'correct its source' not in text, (run, text)
-        assert detail(root) == full, run
-        # check keeps its own lines for show --last, which names the run and prints the first line check printed
-        shown = cli_fixture.last(root).splitlines()
-        assert shown[0].startswith(f'FlowGuard {__version__} last run: check at ') and shown[1] == cli_fixture.block(text)[0], (run, shown)
+        header, actual = detail()
+        assert actual == full and header[0].startswith(f'FlowGuard {__version__} last run: check at '), (run, actual)
+        if everything:
+            lines = text.splitlines()
+            console = [line.replace('tests/intent/policy.py:2', 'policy.py:2') for line in full]
+            assert header[1] in lines and [line for line in lines if line.startswith('red: ')] == console, (run, text)
+        else:
+            headline, *rows = cli_fixture.block(text)
+            assert headline == header[1] and re.search(rf'\): {red_count} red(?:,|;)', headline), (run, text)
+            assert [line for line in rows if line.startswith('red: ')] == [red], (run, text)
 
 
 def test_check_says_known_fixed_for_a_rule_whose_results_pass_also_when_it_reuses_them(tmp_path, capsys, monkeypatch):
@@ -688,12 +698,25 @@ def test_a_red_that_is_no_rule_keeps_a_next_step_in_pytest_and_check(tmp_path, c
     cli.init(cfg)
     capsys.readouterr()
     bootstrap = 'import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))'
-    ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q'], cwd=tmp_path, capture_output=True, text=True, timeout=120)
-    assert cli_fixture.check(cfg) == 1
-    for text in (ran.stdout, capsys.readouterr().out):
-        lines = text.splitlines()
-        index = next(index for index, line in enumerate(lines) if 'red: states states:decision:Hire.status' in line and "'held'" in line)
-        assert ' -> ' in lines[index] or lines[index + 1:index + 2] and lines[index + 1].startswith('    '), text
+    for run in ('pytest', 'check'):
+        if run == 'pytest':
+            ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q'], cwd=tmp_path,
+                                 capture_output=True, text=True, timeout=120)
+            assert ran.returncode == 1, ran.stdout + ran.stderr
+            text = ran.stdout
+        else:
+            assert cli_fixture.check(cfg) == 1
+            text = capsys.readouterr().out
+        headline, red = cli_fixture.block(text)
+        assert ': 1 red; ' in headline and red.startswith('red: states states:decision:Hire.status: '), text
+        assert red.endswith(' -> correct the code or states states:decision:Hire.status at policies.py:2 '
+                            '+1 more: python -m flowguard show --last'), red
+        receipt = cli_fixture.last(tmp_path).splitlines()
+        assert headline in receipt, receipt
+        assert [line for line in receipt if line.startswith('red: ')] == [
+            "red: states states:decision:Hire.status: code writes decision:Hire.status='held'; allowed: 'open' | 'returned' "
+            '(decision.py:3): write a declared value; to add one, change the declaration first (states() tests/intent/policies.py:2) '
+            '-> correct the code or states states:decision:Hire.status at tests/intent/policies.py:2'], receipt
 
 
 def test_check_uses_real_pytest_items_and_finds_the_regression(tmp_path, capsys):

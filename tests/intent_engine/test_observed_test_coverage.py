@@ -109,11 +109,11 @@ def test_repeat():
     sections = activity.split(' | ')
     review, = [section for section in sections if section.endswith('(unverified agreements or checks)')]
     assert 'FEE' in review and 'policy.py:' in review
-    zero, = [section for section in sections if section.endswith('(changed, ran in 0 tests)')]
+    zero, = [section for section in sections if '(changed, ran in 0 tests)' in section]
     assert 'orphan_edit (policy.py:32)' in zero and 'only_created' not in zero and 'unseen' not in zero
-    background, = [section for section in sections if section.startswith('5 functions ran in project tests')]
-    assert sections.index(review) < sections.index(zero) < sections.index(background)
-    assert activity.endswith('-> python -m flowguard show --last'), activity
+    assert sections.index(review) < sections.index(zero)
+    assert 'ran in project tests' not in activity and activity.endswith('+7 more: python -m flowguard show --last'), activity
+    assert signals._width(activity, ('policy.py',)) <= signals.WIDTH, activity
 
     saved = cache.read_last(load_config(tmp_path))
     refused = {line['function']: signals.not_compared_details(line['detail']) for line in saved['lines'] if line['function']

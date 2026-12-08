@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from tests.intent_engine import _cli_fixture
-from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _pytest, _static, _write
+from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _last, _pytest, _static, _write
 
 DOMAIN = '''
     from dataclasses import dataclass, field
@@ -62,6 +62,13 @@ def _reds(text):
     return [line for line in _block(text) if line.startswith('red: ')]
 
 
+def _compact_red(text, count):
+    report = _cli_fixture.block(text)
+    reds = [line for line in report[1:] if line.startswith('red: ')]
+    assert f'): {count} red' in report[0] and len(reds) == 1, text
+    return reds[0]
+
+
 def test_a_class_body_default_is_no_write_outside_a_writers_agreement(tmp_path):
     # dc2: the change adds the field with its default, the agreement and its two writers; every test passes
     for spelled in ('dirty: bool = False', 'dirty: bool = field(default=False)'):
@@ -90,11 +97,13 @@ def test_a_method_that_writes_the_field_outside_the_agreement_stays_red(tmp_path
                             '        def rename(self, name):\n            self.name = name\n            self.dirty = True')
     _write(root, {'app/domain.py': writes, 'tests/test_domain.py': TEST})
     code, text = _static(root)
-    assert code == 1 and _reds(text) == [
-        'red: writers Project.dirty: domain.py:Project.__post_init__ writes Project.dirty outside Project.mark_changed, '
+    assert code == 1 and _compact_red(text, 2).endswith('+1 more: python -m flowguard show --last'), text
+    reds = [line for line, _ in _last(root, 'red: ')]
+    assert reds == [
+        'red: writers Project.dirty: app/domain.py:Project.__post_init__ writes Project.dirty outside Project.mark_changed, '
         'Project.mark_saved -> call Project.mark_changed or Project.mark_saved instead',
-        'red: writers Project.dirty: domain.py:Project.rename writes Project.dirty outside Project.mark_changed, '
-        'Project.mark_saved -> call Project.mark_changed or Project.mark_saved instead'], text
+        'red: writers Project.dirty: app/domain.py:Project.rename writes Project.dirty outside Project.mark_changed, '
+        'Project.mark_saved -> call Project.mark_changed or Project.mark_saved instead'], reds
 
 
 def test_an_agreement_holds_only_the_writes_of_its_own_class(tmp_path):
@@ -127,8 +136,10 @@ def test_an_agreement_holds_only_the_writes_of_its_own_class(tmp_path):
             project.dirty = True
     '''})
     code, text = _static(root)
-    assert code == 1 and [line.partition(' writes ')[0] for line in _reds(text)] == [
-        'red: writers Project.dirty: work.py:exported', 'red: writers Project.dirty: work.py:untyped'], text
+    assert code == 1 and _compact_red(text, 2).endswith('+1 more: python -m flowguard show --last'), text
+    reds = [line for line, _ in _last(root, 'red: ')]
+    assert [line.partition(' writes ')[0] for line in reds] == [
+        'red: writers Project.dirty: app/work.py:exported', 'red: writers Project.dirty: app/work.py:untyped'], reds
 
 
 def test_the_view_of_a_field_no_agreement_names_marks_a_test_double_as_a_fixture(tmp_path):
@@ -248,14 +259,14 @@ READERS = '''
 def test_type_checking_imports_and_any_type_writes_and_reads_as_the_class_they_name(tmp_path):
     root = _commit(tmp_path, {**BASE, 'app/domain.py': DOMAIN, 'tests/test_domain.py': TEST, 'app/readers.py': READERS})
     _write(root, {'app/work.py': WORK})
-    code, text = _static(root)
     functions = ['any_typed', 'builtin_typed', 'checking_typed', 'object_typed', 'optional_typed', 'quoted_typed',
                  'runtime_typed']
-    assert code == 1 and [line.partition(' writes ')[0] for line in _reds(text)] == [
-        f'red: writers Project.dirty: work.py:{function}' for function in functions], text
-    code, text = _pytest(root)
-    assert code == 1 and [line.partition(' writes ')[0] for line in _reds(text)] == [
-        f'red: writers Project.dirty: work.py:{function}' for function in functions], text
+    for run in (_static, _pytest):
+        code, text = run(root)
+        assert code == 1 and _compact_red(text, 7).endswith('+6 more: python -m flowguard show --last'), text
+        reds = [line for line, _ in _last(root, 'red: ')]
+        assert [line.partition(' writes ')[0] for line in reds] == [
+            f'red: writers Project.dirty: app/work.py:{function}' for function in functions], reds
     code, shown = _flowguard(root, 'show', '--last')
     impact = [line for line in shown.splitlines() if line.startswith('impact: ')]
     assert not [line for line in impact if 'Any.' in line or 'object.' in line], impact

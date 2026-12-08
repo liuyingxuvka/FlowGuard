@@ -87,10 +87,11 @@ Offline CSV row for the same invoice: INV-42,6
 With FlowGuard enabled, the same two tests run and the command exits `1`. The report shows the fee mismatch, the broad fallback, and the helper that no test ran.
 
 ```console
-red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
-red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
+red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together +1 more: python -m flowguard show --last
 not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
+
+The demo also prints both red findings in full with `show --last`.
 
 > **An example of how your AI could explain it**
 > *“The two tests passed. For a bill five days overdue, checkout adds 4 and the CSV job adds 6. The new helper can hide an error by returning 0, and neither test runs it.”*
@@ -266,7 +267,7 @@ flowchart LR
 
 - **Coverage.** A clean result covers the checks that ran. Source checks can surface unmarked risks for review. Runtime agreement checks need test inputs they can replay safely. The replay input set is bounded.
 - **Language depth.** Python has the deepest support. TS/JS runtime replay uses ESM Vitest. Use static checks for Jest. The optional C, C++ and C# source readers still await real-project validation. Parser and dynamic-language limits can leave evidence unverified.
-- **Daily guard and deliberate review.** On the current source, a routine closing block without a red finding stays within three lines and names the important verification gaps. Ask your AI for a separate historical review when you want it to work through the backlog. `python -m flowguard check --static --all` lists the static findings and `python -m flowguard show --last --full` shows the saved detail.
+- **Daily guard and deliberate review.** The closing block uses one line per finding kind and names important verification gaps. Ask your AI for a separate historical review when you want it to work through the backlog. `python -m flowguard check --static --all` lists the static findings and `python -m flowguard show --last --full` shows the saved detail.
 - **First-check cost.** Cold map creation and larger projects can take longer. In two first-check sessions on the same 11-file booking example with the FlowGuard installations already verified, reaching the first verified finding took 5 commands and 48,616 bytes read with the published skill, and 2 commands and 4,275 bytes read with the revised skill.
 
 ## Further reading

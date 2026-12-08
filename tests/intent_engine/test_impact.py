@@ -65,6 +65,13 @@ def _impact_fact(text):
     return re.split(r'; (?:\S+: )?\d+ other writers?\b', text, maxsplit=1)[0]
 
 
+def _bounded_impact(text, *paths):
+    [line] = [line for line in text.splitlines() if line.startswith('impact: ')]
+    assert line.endswith(' +1 more: python -m flowguard show --last'), text
+    assert signals._width(line, paths) <= 200, text
+    return line
+
+
 def test_a_changed_function_whose_written_fields_changed_gets_one_impact_line_with_counts_and_one_name(tmp_path):
     _commit(tmp_path, BASE)
     _write(tmp_path, CHANGED)
@@ -1681,12 +1688,12 @@ def test_an_old_label_disagreement_is_a_lead_only_when_the_change_edits_a_table_
         code, text = _flowguard(tmp_path, 'check', '--static')
         assert code == 0, text
         displayed = text.splitlines()
-        assert len(displayed) <= 3 and displayed[-1] == (
+        assert len(displayed) == 2 and displayed[-1].startswith(
             'before: standing backlog: 2 open structure issues (labels GRANULARITY_OPTIONS, '
             'labels HEADER_SCALE_LABELS) -> not blocking; flowguard check --static --all'), text
-        assert [line.split()[2] for line in displayed if line.startswith('before: labels ')] == list(named), text
         code, full = _flowguard(tmp_path, 'show', '--last', '--full')
         assert code == 0, full
+        assert [line.split()[2] for line in full.splitlines() if line.startswith('before: labels ')] == list(named), full
         return sorted(line.partition(' was ')[0] for line in full.splitlines() if line.startswith('before: labels '))
     code, text = _static_details(tmp_path)
     assert code == 0 and 'standing backlog: ' not in text, text
@@ -1773,7 +1780,7 @@ def test_an_old_problem_of_a_sql_description_is_a_lead_only_when_the_change_edit
     setup, schema = 'backend/prisma/azure-sql-setup.sql', 'backend/prisma/schema.prisma'
     _commit(tmp_path, {schema: PT_SQL_SCHEMA, setup: PT_SQL_SETUP})
 
-    def leads(*options, named=None):
+    def leads(*options, overflow=0):
         code, text = _static_details(tmp_path) if options == ('--all',) else _flowguard(tmp_path, 'check', '--static', *options)
         assert code == 0, text
         displayed = text.splitlines()
@@ -1781,11 +1788,13 @@ def test_an_old_problem_of_a_sql_description_is_a_lead_only_when_the_change_edit
         if options:
             assert not standing, text
         else:
-            assert len(displayed) <= 3 and standing == [displayed[-1]], text
-            assert standing[0].startswith('before: standing backlog: 3 open structure issues ('), text
-            assert standing[0].endswith(' -> not blocking; flowguard check --static --all'), text
-            if named:
-                assert any(line.startswith(f'before: declarations {named} at ') for line in displayed[1:-1]), text
+            assert standing == displayed[1:], text
+            [summary] = standing
+            assert summary.startswith('before: standing backlog: 3 open structure issues ('), text
+            suffix = ' -> not blocking; flowguard check --static --all'
+            if overflow:
+                suffix += f' +{overflow} more: python -m flowguard show --last'
+            assert summary.endswith(suffix) and len(summary) <= 200, text
             code, text = _flowguard(tmp_path, 'show', '--last', '--full')
             assert code == 0, text
         return sorted(line.partition(' was ')[0].replace(setup, 'azure-sql-setup.sql') for line in text.splitlines()
@@ -1801,10 +1810,10 @@ def test_an_old_problem_of_a_sql_description_is_a_lead_only_when_the_change_edit
     # An edit of the user_roles statement, a comment inside it too, touches that table's findings only.
     _write(tmp_path, {setup: PT_SQL_SETUP.replace("[role] NVARCHAR(20) NOT NULL,\n    CONSTRAINT [CK_user_roles",
                                                   "[role] NVARCHAR(20) NOT NULL, -- the app role\n    CONSTRAINT [CK_user_roles")})
-    assert leads(named='UserRole.role') == [every[0], every[2]]
+    assert leads(overflow=2) == [every[0], every[2]]
     # An edit of the Prisma schema touches the findings as before.
     _write(tmp_path, {setup: PT_SQL_SETUP, schema: PT_SQL_SCHEMA.replace('  VIEWER\n', '  VIEWER\n  // read only\n')})
-    assert leads() == every
+    assert leads(overflow=3) == every
 
 
 def test_show_of_a_ts_function_or_anchor_says_once_that_the_map_reads_no_decision_sites_there(tmp_path):
@@ -2205,9 +2214,16 @@ export async function renumberSapNumber(prisma: any, id: string, oldNumber: numb
 }
 """})
     code, text = _flowguard(tmp_path, 'check', '--static')
-    assert 'red: writers Project.lifecycleStatusId: proposal.service.ts:finalizeProposal writes Project.lifecycleStatusId outside ' \
-        'projectService.create, projectService.update -> call projectService.create or projectService.update instead' \
-        in text.splitlines(), text
+    red, = [line for line in text.splitlines() if line.startswith('red: ')]
+    compact = ('red: writers Project.lifecycleStatusId: proposal.service.ts:finalizeProposal writes Project.lifecycleStatusId outside '
+               'projectService.create, projectService.update +1 more: python -m flowguard show --last')
+    assert code == 1 and red == compact and signals._width(red, ('proposal.service.ts',)) <= 200, text
+    code, receipt = _flowguard(tmp_path, 'show', '--last')
+    assert code == 0 and (
+        'red: writers Project.lifecycleStatusId: backend/src/services/proposal.service.ts:finalizeProposal writes '
+        'Project.lifecycleStatusId outside projectService.create, projectService.update -> call projectService.create '
+        'or projectService.update instead'
+    ) in receipt.splitlines(), receipt
     # a bound Python anchor without decision sites: no binding step, in its ANCHOR view and in its function's view
     code, text = _flowguard(tmp_path, 'show', 'LATE_FEE')
     lines = text.splitlines()
@@ -3430,11 +3446,7 @@ def test_the_block_line_of_writes_moved_to_a_helper_keeps_what_moved_where_with_
     """PTWF-V125 (5.1 review): with Planning Tool's names the block cut the moved line's middle to 200 characters,
     `impact: assignProjectManager's wr...eMember, which it calls (member-helpers.ts:1); other callers of react...1
     reader of ProjectMember -> ...`, so the line agents read no longer said what moved where. That clause stays whole;
-    the other callers and the counts give way first, then the fields are counted, the step's field kept by name
-    (the first fix printed `writes of 2 ProjectMember fields`, while the step named ProjectMember.projectId). With
-    these names no count brings the line within 200 characters, so its names and the callers count stay and only the
-    counts go (FM2 open 1: the second fix printed `writes of ProjectMember.projectId and 1 more` for nothing). `show
-    --last` keeps every word."""
+    the full step and the other callers remain available through `show --last` when they exceed the line budget."""
     helper = {'src/member-helpers.ts': MEMBER_HELPER,
               'src/invite.ts': "import { reactivateOrCreateMember } from './member-helpers';\nimport { prisma } from './db';\n\n"
                                'export async function inviteMember(projectId: number, userId: number) {\n'
@@ -3444,14 +3456,18 @@ def test_the_block_line_of_writes_moved_to_a_helper_keeps_what_moved_where_with_
     _write(tmp_path, {'src/members.ts': _members_ts('await reactivateOrCreateMember(tx, projectId, userId);',
                                                     "import { reactivateOrCreateMember } from './member-helpers';\n")})
     code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-    assert code == 0 and "impact: assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId moved to " \
-        'reactivateOrCreateMember, which it calls (member-helpers.ts:1); other callers of reactivateOrCreateMember: 1; ... ' \
-        '-> check them for this change only (python -m flowguard show ProjectMember.projectId)' in text.splitlines(), text
-    code, text = _flowguard(tmp_path, 'show', '--last')
-    assert ("impact: assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId moved to "
+    assert code == 0, text
+    compact = _bounded_impact(text, 'member-helpers.ts')
+    assert compact.startswith("impact: assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId "
+                              'moved to reactivateOrCreateMember, which it calls (member-helpers.ts:1)'), text
+    code, receipt = _flowguard(tmp_path, 'show', '--last')
+    assert code == 0 and (
+            "impact: assignProjectManager's writes of ProjectMember.projectId, ProjectMember.userId moved to "
             'reactivateOrCreateMember, which it calls (src/member-helpers.ts:1); other callers of reactivateOrCreateMember: '
             'inviteMember; ProjectMember.projectId: 0 other writers, 1 reader of ProjectMember; '
-            'ProjectMember.userId: 0 other writers, 1 reader of ProjectMember') in text, text
+            'ProjectMember.userId: 0 other writers, 1 reader of ProjectMember -> check them for this change only '
+            '(python -m flowguard show ProjectMember.projectId)'
+    ) in receipt.splitlines(), receipt
 
 
 PEMEL_PREFERENCES = '''from dataclasses import dataclass
@@ -3514,10 +3530,19 @@ def test_writes_moved_to_a_helper_called_only_under_a_condition_keep_a_line_for_
         assert [_impact_fact(line.text) for line in _impact(tmp_path)[0].lines] == [_impact_fact(moved)], call
     _write(tmp_path, {path: _pemel_moved('    _apply_default_model(preferences, model, source)')})
     code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-    assert code == 0 and "impact: set_default_model's writes of ModelPreferences.default_model, " \
-        'ModelPreferences.default_source moved to _apply_default_model, which it calls (model_preferences.py:10); other ' \
-        'callers of _apply_default_model: 1; ... -> check them for this change only (python -m flowguard show ' \
-        'ModelPreferences.default_model)' in text.splitlines(), text
+    assert code == 0, text
+    compact = _bounded_impact(text, 'model_preferences.py')
+    assert compact.startswith("impact: set_default_model's writes of ModelPreferences.default_model, "
+                              'ModelPreferences.default_source moved to _apply_default_model, '
+                              'which it calls (model_preferences.py:10)'), text
+    code, receipt = _flowguard(tmp_path, 'show', '--last')
+    [finding] = [line for line in receipt.splitlines() if line.startswith('impact: ')]
+    assert code == 0 and finding.startswith(
+        "impact: set_default_model's writes of ModelPreferences.default_model, ModelPreferences.default_source "
+        f'moved to _apply_default_model, which it calls ({path}:10); other callers of _apply_default_model: import_default_model; '
+    ) and finding.endswith(
+        ' -> check them for this change only (python -m flowguard show ModelPreferences.default_model)'
+    ), receipt
     apart = ['_apply_default_model now writes ModelPreferences.default_model, ModelPreferences.default_source; 0 other '
              'writers, 1 reader (untyped reads not counted)',
              'set_default_model no longer writes ModelPreferences.default_model, ModelPreferences.default_source; '
@@ -3603,10 +3628,8 @@ def test_the_moved_line_of_planning_tool_keeps_a_dropped_field_a_new_write_and_a
     """5.1 review (FM open 0, 1): the first fix kept `assignProjectManager's writes of ... moved to
     reactivateOrCreateMember` whole but printed each other clause of the line as `...`: `no longer writes
     ProjectMember.active`, `now writes ProjectMember.role` and `now deletes ProjectMember (members.ts:6)` were gone, a
-    delete left a bare place, and the step named a field the line no longer named. Each clause stays; only the other
-    callers and the counts give way; the line is longer than 200 characters where these names leave no room, and as no
-    count would bring it within them, its names and the callers count stay (FM2 open 1: the second fix printed `no
-    longer writes 1 field` and `writes of 2 fields` there). `show --last` keeps every word."""
+    delete left a bare place, and the step named a field the line no longer named. The summary names the caller and a visible
+    change. Every write, deletion and corrective step remains in the full receipt when the clauses cannot fit."""
     helper = 'export async function reactivateOrCreateMember(tx: any, projectId: number, userId: number) {\n' \
              '  await tx.projectMember.create({ data: { projectId, userId } });\n}\n'
     _commit(tmp_path, {'prisma/schema.prisma': PT_MEMBER_SCHEMA, 'src/db.ts': 'export const prisma: any = {};\n',
@@ -3619,18 +3642,25 @@ def test_the_moved_line_of_planning_tool_keeps_a_dropped_field_a_new_write_and_a
     manager = "await tx.projectMember.updateMany({ where: { projectId }, data: { active: true, role: 'MANAGER' } });"
     step = ' -> check them for this change only (python -m flowguard show ProjectMember.{})'
     moved = ('writes of ProjectMember.projectId, ProjectMember.userId moved to reactivateOrCreateMember, which it calls '
-             '(member-helpers.ts:1); other callers of reactivateOrCreateMember: 1')
-    for body, shown, field in (
-            (call, f"assignProjectManager's {moved}; no longer writes ProjectMember.active; ...", 'projectId'),
-            (f'{call}\n    {manager}', f"assignProjectManager now writes ProjectMember.role; its {moved}; ...", 'role'),
+             '(src/member-helpers.ts:1); other callers of reactivateOrCreateMember: inviteMember')
+    for body, evidence, field in (
+            (call, f"assignProjectManager's {moved}; no longer writes ProjectMember.active", 'projectId'),
+            (f'{call}\n    {manager}', f"assignProjectManager now writes ProjectMember.role; its {moved}", 'role'),
             (f'{delete}\n    {call}', f"assignProjectManager's {moved}; no longer writes ProjectMember.active; now deletes "
-                                     'ProjectMember (members.ts:6); ...', 'projectId'),
+                                     'ProjectMember (src/members.ts:6)', 'projectId'),
             (f'{delete}\n    {call}\n    {role}', f"assignProjectManager now writes ProjectMember.role; its {moved}; no longer "
-                                                 'writes ProjectMember.active; now deletes ProjectMember (members.ts:6); ...',
+                                                 'writes ProjectMember.active; now deletes ProjectMember (src/members.ts:6)',
              'role')):
         _write(tmp_path, {'src/members.ts': _pt_members(body, imports)})
         code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-        assert code == 0 and f'impact: {shown}{step.format(field)}' in text.splitlines(), text
+        assert code == 0, text
+        compact = _bounded_impact(text, 'member-helpers.ts', 'members.ts')
+        assert compact.startswith('impact: assignProjectManager'), text
+        assert ('moved to reactivateOrCreateMember, which it calls (member-helpers.ts:1)' in compact
+                or 'now writes ProjectMember.role' in compact), text
+        code, receipt = _flowguard(tmp_path, 'show', '--last')
+        [finding] = [line for line in receipt.splitlines() if line.startswith('impact: ')]
+        assert code == 0 and finding.startswith(f'impact: {evidence}; ') and finding.endswith(step.format(field)), receipt
     code, text = _flowguard(tmp_path, 'show', '--last')
     assert "impact: assignProjectManager now writes ProjectMember.role; its writes of ProjectMember.projectId, " \
         'ProjectMember.userId moved to reactivateOrCreateMember, which it calls (src/member-helpers.ts:1); other callers ' \
@@ -3641,8 +3671,8 @@ def test_the_moved_line_of_planning_tool_keeps_a_dropped_field_a_new_write_and_a
 def test_the_moved_line_of_pemel_studio_keeps_a_dropped_field_and_a_new_write_in_the_block(tmp_path):
     """5.1 review (FM open 0): with PEMEL Studio's names the block line of set_default_model's moved writes printed
     `no longer writes ModelPreferences.revision_note` as `...`, and a new write as `set_default_model ...`, whose step
-    still named ModelPreferences.revision_note. Both clauses stay, the step's field by name, and as no count would bring
-    the line within 200 characters, every name (FM2 open 1: the second fix printed `no longer writes 1 field`)."""
+    still named ModelPreferences.revision_note. The short line identifies the move, and the full receipt names
+    the field and preserves its corrective step."""
     path = 'src/pemel_service/library/model_preferences.py'
     noted = PEMEL_PREFERENCES.replace('    default_source: str = ""\n', '    default_source: str = ""\n    revision_note: str = ""\n')
     _commit(tmp_path, {'pyproject.toml': '[project]\nname = "pemel"\nversion = "0"\n',
@@ -3652,25 +3682,32 @@ def test_the_moved_line_of_pemel_studio_keeps_a_dropped_field_and_a_new_write_in
         '    default_source: str = ""\n', '    default_source: str = ""\n    revision_note: str = ""\n')
     _write(tmp_path, {path: moved})
     code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-    assert code == 0 and "impact: set_default_model's writes of ModelPreferences.default_model, " \
-        'ModelPreferences.default_source moved to _apply_default_model, which it calls (model_preferences.py:11); other ' \
-        'callers of _apply_default_model: 1; no longer writes ModelPreferences.revision_note; ... -> check them for this ' \
-        'change only (python -m flowguard show ModelPreferences.default_model)' in text.splitlines(), text
+    assert code == 0, text
+    compact = _bounded_impact(text, 'model_preferences.py')
+    assert "set_default_model's writes" in compact and 'moved to _apply_default_model, which it calls (model_preferences.py:11)' in compact, text
+    move = ('writes of ModelPreferences.default_model, ModelPreferences.default_source moved to _apply_default_model, '
+            f'which it calls ({path}:11); other callers of _apply_default_model: import_default_model')
+    step = ' -> check them for this change only (python -m flowguard show ModelPreferences.{})'
+    code, receipt = _flowguard(tmp_path, 'show', '--last')
+    [finding] = [line for line in receipt.splitlines() if line.startswith('impact: ')]
+    assert code == 0 and finding.startswith(f"impact: set_default_model's {move}; no longer writes ModelPreferences.revision_note; ") \
+        and finding.endswith(step.format('default_model')), receipt
     _commit(tmp_path, {path: noted})
     _write(tmp_path, {path: moved.replace('    _apply_default_model(preferences, model, source)\n',
                                           '    _apply_default_model(preferences, model, source)\n'
                                           '    preferences.revision_note = "set"\n')})
     code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-    assert code == 0 and 'impact: set_default_model now writes ModelPreferences.revision_note; its writes of ' \
-        'ModelPreferences.default_model, ModelPreferences.default_source moved to _apply_default_model, which it calls ' \
-        '(model_preferences.py:11); other callers of _apply_default_model: 1; ... -> check them for this change only ' \
-        '(python -m flowguard show ModelPreferences.revision_note)' in text.splitlines(), text
+    assert code == 0, text
+    compact = _bounded_impact(text, 'model_preferences.py')
+    assert 'set_default_model' in compact and 'moved to _apply_default_model, which it calls (model_preferences.py:11)' in compact, text
+    code, receipt = _flowguard(tmp_path, 'show', '--last')
+    [finding] = [line for line in receipt.splitlines() if line.startswith('impact: ')]
+    assert code == 0 and finding.startswith(f'impact: set_default_model now writes ModelPreferences.revision_note; its {move}; ') \
+        and finding.endswith(step.format('revision_note')), receipt
 
 
 def test_the_block_line_of_writes_moved_to_two_helpers_keeps_both_moved_clauses(tmp_path):
-    """5.1 review (FM2 open 2): no test pinned a block line with two `moved to` clauses once the second fix rewrote the
-    cut. With PEMEL's names set_default_model's writes moved into two helpers: both clauses stay whole, each with its
-    place, the callers list becomes a count, and only the counts go."""
+    """The bounded impact identifies the move; the receipt retains both helpers, their places and the caller."""
     path = 'src/pemel_service/library/model_preferences.py'
     _commit(tmp_path, {'pyproject.toml': '[project]\nname = "pemel"\nversion = "0"\n', path: PEMEL_PREFERENCES})
     _write(tmp_path, {path: PEMEL_PREFERENCES.replace(
@@ -3682,11 +3719,19 @@ def test_the_block_line_of_writes_moved_to_two_helpers_keeps_both_moved_clauses(
         '    _apply_default_model(preferences, model)\n    _apply_default_source(preferences, source)\n\n\n'
         'def import_default_model(preferences: ModelPreferences, model: str):\n    _apply_default_model(preferences, model)\n')})
     code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-    assert code == 0 and text.splitlines()[1:] == [
+    compact = _bounded_impact(text, 'model_preferences.py')
+    assert code == 0 and text.splitlines()[1:] == [compact], text
+    assert compact.startswith("impact: set_default_model's writes of ModelPreferences.default_model moved to "
+                              '_apply_default_model, which it calls (model_preferences.py:10)'), text
+    code, receipt = _flowguard(tmp_path, 'show', '--last')
+    [finding] = [line for line in receipt.splitlines() if line.startswith('impact: ')]
+    assert code == 0 and finding.startswith(
         "impact: set_default_model's writes of ModelPreferences.default_model moved to _apply_default_model, which it "
-        'calls (model_preferences.py:10); other callers of _apply_default_model: 1; its writes of '
-        'ModelPreferences.default_source moved to _apply_default_source, which it calls (model_preferences.py:14); ... -> '
-        'check them for this change only (python -m flowguard show ModelPreferences.default_model)'], text
+        f'calls ({path}:10); other callers of _apply_default_model: import_default_model; its writes of '
+        f'ModelPreferences.default_source moved to _apply_default_source, which it calls ({path}:14); '
+    ) and finding.endswith(
+        ' -> check them for this change only (python -m flowguard show ModelPreferences.default_model)'
+    ), receipt
 
 
 def test_writes_moved_into_a_helper_that_writes_them_only_on_some_paths_keep_a_line_for_each_function(tmp_path):
@@ -3806,8 +3851,8 @@ def test_a_kept_writer_line_names_the_helper_that_writes_its_fields_only_under_a
     place, and what the path queries found: `it calls G (place), which writes them where FlowGuard did not see the
     writes run every time`, or `G (place), which it calls where FlowGuard did not see the call run every time, writes
     them` when the call is the part not seen on every path (FM3 open 0: the third fix said `only under a condition`,
-    which the reader had not seen). In the block that clause stays as the
-    moved one does; `show --last` keeps the counts too. A helper whose write names no field (a spread of a
+    which the reader had not seen). The bounded block names the caller and changed fields; `show --last`
+    preserves the exact helper clause and counts. A helper whose write names no field (a spread of a
     parameter: `ProjectMember.?`) is not one that writes them, and the line stays as in 5.0.1."""
     helper = 'backend/src/utils/project-membership.ts'
     imports = "import { reactivateOrCreateMember } from '../utils/project-membership';\n"
@@ -3828,10 +3873,12 @@ def test_a_kept_writer_line_names_the_helper_that_writes_its_fields_only_under_a
         assert line.places[1:] == (f'{helper}:3',) and 'moved to' not in line.text, line.places
         assert f'assignProjectManager calls reactivateOrCreateMember at backend/src/services/members.ts:{at}' in line.detail
         code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-        assert code == 0 and 'impact: assignProjectManager no longer writes ProjectMember.projectId, ' \
-            f'ProjectMember.userId; {said.format("project-membership.ts")}; ...{step}' in text.splitlines(), text
-        code, text = _flowguard(tmp_path, 'show', '--last')
-        assert f'impact: {line.text}{step}' in text, text
+        compact = _bounded_impact(text, 'project-membership.ts')
+        assert code == 0 and compact.startswith(
+            'impact: assignProjectManager no longer writes ProjectMember.projectId, ProjectMember.userId'
+        ), text
+        code, receipt = _flowguard(tmp_path, 'show', '--last')
+        assert code == 0 and f'impact: {line.text}{step}' in receipt.splitlines(), receipt
     # the helper's create spreads its parameter: it writes ProjectMember.? (fields not visible), none of the fields
     _commit(tmp_path, {helper: _pt_membership('identity'), 'backend/src/services/members.ts': own})
     _write(tmp_path, {'backend/src/services/members.ts': _pt_assign(call, imports)})
@@ -3852,10 +3899,18 @@ def test_a_kept_writer_line_names_the_helper_that_writes_its_fields_only_under_a
              f'it calls _apply_default_model ({{}}:10), which writes them {WRITES_UNSEEN}')):
         _write(tmp_path, {path: _pemel_moved(call).replace(writes, helper_body, 1)})
         code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-        assert code == 0 and 'impact: set_default_model no longer writes ModelPreferences.default_model, ' \
-            f'ModelPreferences.default_source; {said.format("model_preferences.py")}; ... -> check them for this change ' \
-            'only (python -m flowguard show ModelPreferences.default_model)' in text.splitlines(), text
-        assert text.count('impact: ') == 2 and 'impact: _apply_default_model now writes ModelPreferences.' in text, text
+        compact = _bounded_impact(text, 'model_preferences.py')
+        assert code == 0 and '2 impact;' in text.splitlines()[0] and 'ModelPreferences.default_model' in compact, text
+        code, receipt = _flowguard(tmp_path, 'show', '--last')
+        findings = [line for line in receipt.splitlines() if line.startswith('impact: ')]
+        caller, = [line for line in findings if line.startswith('impact: set_default_model ')]
+        added, = [line for line in findings if line.startswith('impact: _apply_default_model ')]
+        assert code == 0 and len(findings) == 2, receipt
+        assert caller.startswith('impact: set_default_model no longer writes ModelPreferences.default_model, '
+                                 f'ModelPreferences.default_source; {said.format(path)}; '), receipt
+        assert caller.endswith(' -> check them for this change only (python -m flowguard show ModelPreferences.default_model)'), receipt
+        assert added.startswith('impact: _apply_default_model now writes ModelPreferences.default_model, '
+                                'ModelPreferences.default_source; '), receipt
     # Review of 5.1 (FM4 nit 3): one field is `it`, never `them` (`which writes them where FlowGuard did not see the
     # write run every time`)
     one = PEMEL_PREFERENCES.replace('    default_source: str = ""\n', '').replace(

@@ -136,7 +136,9 @@ def test_touched_structure_is_listed_once_and_counts_shrink_after_repair_or_revi
     assert code == 0, output
     lines, summary = _standing(output, structure=2, fallbacks=3)
     assert ': 0 red, 1 before;' in lines[0], output
-    assert 'labels TYPE_LABELS' in lines[1] and lines[2:] == [summary], lines
+    assert lines[1:] == [summary], lines
+    code, saved = _flowguard(root, 'show', '--last')
+    assert code == 0 and any(line.startswith('before: labels TYPE_LABELS') for line in saved.splitlines()), saved
     assert 'missing columns' in summary, summary
 
     _write(root, {'src/b.ts': LABELS % ('KIND_LABELS', 'Area')})

@@ -291,11 +291,18 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
     plan = _prepare(tmp_path)['plan']
     records = [dict(id='typescript/web/src/a.ts:over', args=[4], result=True)]
     red = 'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true -> decide which copy is right, then make the other agree'
+    full_red = red.replace('a.ts:over', 'web/src/a.ts:over').replace('b.ts:enough', 'web/src/b.ts:enough')
     entry = 'red: known.gone: site web/src/a.ts:missing names nothing in web/src/a.ts: '
     code, text = _report(tmp_path, plan, package='web', records=records)
     block = _cli_fixture.block(text)
-    assert code == 1 and block[1] == red and block[2].startswith(entry) and block[3:] == [
+    assert code == 1 and ': 2 red,' in block[0], text
+    assert block[1].startswith(red.partition(' -> ')[0]) and block[1].endswith(
+        '+1 more: python -m flowguard show --last'), text
+    assert block[2:] == [
         'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure'], text
+    shown = _cli_fixture.last(tmp_path)
+    assert full_red in shown.splitlines(), shown
+    assert any(line.startswith(entry) for line in shown.splitlines()), shown
     # the static test's map checks: a red of their own, and the input red of known.toml this run found too
     static = last_run([Line('red', 'known-entry:known.gone', '', 'known.gone: the map checks found it too', 'correct it'),
                        Line('red', 'pair:Order.total>Order.tax', 'shop/orders.ts:save',
@@ -311,10 +318,14 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
     assert sorted(saved) == ['red', 'status', 'text'], saved          # what the teardown reads
     title = re.fullmatch(rf'FlowGuard {re.escape(signals.version())} \(since HEAD {head[:7]}\): 3 red, 1 not compared; ([0-9.]+) s', block[0])
     assert title and float(title[1]) >= 2.5, block                               # the static test's time counts
-    assert block[1] == red and block[2].startswith(entry) and block[3:] == [
-        'red: together Order.total: orders.ts:save writes Order.total without Order.tax -> also write Order.tax in save',
-        'not compared: legacy.ts (cannot be parsed: line 3) -> not a failure'], block
+    assert block[1].startswith(red.partition(' -> ')[0]) and block[1].endswith(
+        '+2 more: python -m flowguard show --last'), block
+    assert block[2:] == ['not compared: legacy.ts (cannot be parsed: line 3) -> not a failure'], block
     shown = _cli_fixture.last(tmp_path)
+    assert full_red in shown.splitlines(), shown
+    assert any(line.startswith(entry) for line in shown.splitlines()), shown
+    assert ('red: together Order.total: shop/orders.ts:save writes Order.total without Order.tax '
+            '-> also write Order.tax in save') in shown.splitlines(), shown
     # the package's own slot, with the full version (5.0: `FlowGuard last run: vitest at`)
     assert shown.splitlines()[0].startswith(f'FlowGuard {__version__} last run: vitest web/ at ') and shown.splitlines()[1] == block[0], shown
     assert 'ignored: 1 entry (2 members) (act = "ignore")' in shown, shown
@@ -510,6 +521,9 @@ def test_an_unreached_copy_is_this_changes_when_it_edits_the_binding_its_reason_
     edited that `let` (`let firstWeekDay = 4` to 5), although the copy's result changes and its own reason names the
     binding. An edit of the binding, its declaration or an assignment of it, in the copy's file or in the project file
     it is imported from, brings the reason back; a comment on it does not."""
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
     chart, controls, locale = ('frontend/src/components/shared/ChartControlCard.tsx',
                                'frontend/src/components/shared/PlanningTimeControls.tsx', 'frontend/src/utils/locale.ts')
     imported = PT_LOCALE_CONTROLS.replace('let firstWeekDay = 4;\n', "import { firstWeekDay } from '../../utils/locale';\n") \
@@ -518,24 +532,37 @@ def test_an_unreached_copy_is_this_changes_when_it_edits_the_binding_its_reason_
     _commit(tmp_path, {'frontend/package.json': '{"name": "frontend", "private": true, "type": "module"}\n', chart: PT_CHART,
                        controls: PT_LOCALE_CONTROLS, other: imported, locale: PT_LOCALE})
     line = PT_LOCALE_CONTROLS.splitlines().index('function getIsoWeeksInYear(year: number): number {') + 1
-    said_line = (f'not compared: ISO_WEEKS_IN_YEAR (PlanningTimeControls.tsx:{line}) '
-                 '(unverified agreements or checks) -> run their tests or check these items')
+    action = ' -> run their tests or check these items'
+    said_line = f'not compared: ISO_WEEKS_IN_YEAR (PlanningTimeControls.tsx:{line}) (unverified agreements or checks){action}'
     other_line = said_line.replace(f'PlanningTimeControls.tsx:{line}', f'WeekPicker.tsx:{imported.splitlines().index("function getIsoWeeksInYear(year: number): number {") + 1}')
-    def said(path, text):
+    def said(path, text, count=0):
         (tmp_path / path).write_text(text, encoding='utf-8')
         code, out = _report(tmp_path, _prepare(tmp_path)['plan'], package='frontend')
         (tmp_path / path).write_text({controls: PT_LOCALE_CONTROLS, locale: PT_LOCALE}[path], encoding='utf-8')
         assert code == 0, out
-        return _cli_fixture.block(out)[1:]
+        heading, *rows = _cli_fixture.block(out)
+        counts = f', {count} not compared' if count else ''
+        assert f': 0 red{counts};' in heading, out
+        return rows
     assert said(controls, PT_LOCALE_CONTROLS.replace('let firstWeekDay = 4;', 'let firstWeekDay = 4; // Thursday')) == []
-    assert said(controls, PT_LOCALE_CONTROLS.replace('let firstWeekDay = 4;', 'let firstWeekDay = 5;')) == [said_line]
+    assert said(controls, PT_LOCALE_CONTROLS.replace('let firstWeekDay = 4;', 'let firstWeekDay = 5;'), 1) == [said_line]
     setter = PT_LOCALE_CONTROLS.splitlines().index('export function setFirstWeekDay(day: number): void {') + 1
-    assert said(controls, PT_LOCALE_CONTROLS.replace('  firstWeekDay = day;', '  firstWeekDay = day % 7;')) == [
-        said_line, f'not compared: setFirstWeekDay (PlanningTimeControls.tsx:{setter}) '
-        '(uses imported or mutable binding firstWeekDay) -> not a failure']   # an ordinary edit is separate
+    assert said(controls, PT_LOCALE_CONTROLS.replace('  firstWeekDay = day;', '  firstWeekDay = day % 7;'), 2) == [
+        said_line.removesuffix(action) + f' | setFirstWeekDay (PlanningTimeControls.tsx:{setter}) '
+        f'(uses imported or mutable binding firstWeekDay){action}']
+    # This package only has package.json, so show --last does not list its scope. Examine its two saved findings.
+    cfg = load_config(tmp_path)
+    with cache.task_reader(cfg.cache / 'task.sqlite') as con:
+        saved = cache._stored_run(con, cache.vitest_scope(cfg, tmp_path / 'frontend'))
+    assert [(row['kind'], row['text'], row['step'], signals.not_compared_details(row['detail'])) for row in saved['lines']] == [
+        ('not compared', f'ISO_WEEKS_IN_YEAR ({controls}:{line})', 'not a failure',
+         ('needs_review', None, ('uses imported or mutable binding firstWeekDay',))),
+        ('not compared', f'setFirstWeekDay ({controls}:{setter})', 'not a failure',
+         ('unknown', None, ('uses imported or mutable binding firstWeekDay',))),
+    ]
     # The binding a copy imports from a project file is that file's.
     assert said(locale, PT_LOCALE.replace('= 4;', '= 4; // Thursday')) == []
-    assert said(locale, PT_LOCALE.replace('= 4;', '= 5;')) == [other_line]
+    assert said(locale, PT_LOCALE.replace('= 4;', '= 5;'), 1) == [other_line]
 
 def test_a_function_reading_a_changed_constant_or_table_is_planned_as_changed(tmp_path):
     _commit(tmp_path, {
@@ -1936,15 +1963,15 @@ def test_vitest_wraps_members_where_they_appear_without_changing_project_observa
     code, text, tests = _vitest_project_outcomes(root, vitest_home)
     assert code == plain_code and tests == plain_tests, text
     assert json.loads(observation.read_text(encoding='utf-8')) == plain_data, text
-    brief = _block(text)
-    activity = '\n'.join(brief[1:])
-    assert len(brief) <= 3 and 'not compared: 11 functions' in activity, text
-    assert "changed: service.label (service.ts:2): (active=false) was 'Inactive', now 'Off'; 1/2 inputs differ" in activity, activity
-    assert activity.endswith(' -> python -m flowguard show --last'), activity
+    heading, changed, not_compared = _block(text)
+    assert ': 0 red, 2 changed, 11 not compared;' in heading, text
+    assert changed == ("changed: service.label (service.ts:2): (active=false) was 'Inactive', now 'Off'; 1/2 inputs differ "
+                       '-> if you meant it, say so +1 more: python -m flowguard show --last'), changed
+    assert not_compared.startswith('not compared: 11 functions (') and not_compared.endswith(' -> not a failure'), not_compared
     shown = _cli_fixture.last(root)
     assert "changed: service.label (src/service.ts:2): (active=false) was 'Inactive', now 'Off'" in shown, shown
     assert 'changed: service.arrow (src/service.ts:6): (n=1) was 2, now 3' in shown, shown
-    assert 'service.double' not in activity and 'service.double' not in shown, shown
+    assert 'service.double' not in changed + not_compared and 'service.double' not in shown, shown
     for reason in ('is async', 'reads this', 'a getter or setter is not wrapped',
                    'a spread after it in its object can replace it', 'its key is written twice in its object',
                    'its object shares its const declaration with other names', 'its key is not a plain name',
@@ -2285,16 +2312,21 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
     assert code == 1, text
     assert 'changed: lateFee (late-fee.ts:4): (days=3, member=false) was 0, now 5; 1/3 inputs differ -> if you meant it, say so' \
         in block, block
-    # one line per rule: the changed copy's red first, the preview's still in its detail
-    assert ('red: rule FEE_WINDOW: days=3 member=false: rule 0, code 5 at late-fee.ts:lateFee (+1 more) -> change the code so '
-            'late-fee.ts:lateFee and fee-preview.ts:lateFee follow rule FEE_WINDOW') in block, block
     # the copies agreed at 3 at the baseline and differ there now: the pair is red (its old difference at 4 is no line)
-    assert [line for line in block if 'same LATE_FEE' in line] == [
-        'red: same LATE_FEE: on days=3, member=false: late-fee.ts:lateFee returns 5, fee-preview.ts:lateFee returns 0 '
-        '-> decide which copy is right, then make the other agree'], block
+    assert ': 2 red, 1 changed;' in block[0], block
+    assert block[1] == ('red: same LATE_FEE: on days=3, member=false: late-fee.ts:lateFee returns 5, fee-preview.ts:lateFee returns 0 '
+                        '-> decide which copy is right, then make the other agree +1 more: python -m flowguard show --last'), block
     assert 'Error: FlowGuard: 2 red, see the FlowGuard block at the end' in text, text
+    shown = _cli_fixture.last(root)
+    assert 'before: same LATE_FEE' not in shown, shown
+    assert ('red: same LATE_FEE: on days=3, member=false: src/fees/late-fee.ts:lateFee returns 5, src/preview/fee-preview.ts:lateFee '
+            'returns 0 -> decide which copy is right, then make the other agree') in shown, shown
+    # One finding per rule: the changed copy's red first and the preview still named in the detail.
+    assert ('red: rule FEE_WINDOW: days=3 member=false: rule 0, code 5 at src/fees/late-fee.ts:lateFee (+1 more) -> change the code so '
+            'src/fees/late-fee.ts:lateFee and src/preview/fee-preview.ts:lateFee follow rule FEE_WINDOW\n'
+            '    days=5 member=true: rule 7, code 9 at src/preview/fee-preview.ts:lateFee') in shown, shown
     # the unchanged copy compared on every replayed class says nothing of its own
-    assert not [what for what in _cli_fixture.unchecked(root) if 'fee-preview.ts' in what], _cli_fixture.last(root)
+    assert not [what for what in _cli_fixture.unchecked(root) if 'fee-preview.ts' in what], shown
 
 
 def test_a_careless_change_of_a_function_reading_a_folded_constant_is_changed(vitest_home):
@@ -2386,10 +2418,11 @@ def test_a_changed_object_result_names_its_keys_and_each_input_is_printed_once(v
                                                              "'2026-01-31'), '2026-02-01')).toBe(false);\n"), encoding='utf-8')
     code, text = _vitest(root, vitest_home)
     assert code == 0, text
-    block = _block(text)
-    snapshot_line = ("changed: parseSnapshotConfig (snapshot.ts:1): (text='{\"baseline\":\"b1\"...rsion\":2,\"version\":3}') now adds "
-                     "demandPeriodConvention='legacy-half-open' (3 other keys equal); 3/3 inputs differ -> if you meant it, say so")
-    assert snapshot_line in block, block
+    heading, changed = _block(text)
+    assert ': 0 red, 2 changed;' in heading, text
+    assert changed.startswith('changed: isEmploymentActive (active.ts:2): '), changed
+    assert changed.endswith('differ; 2 of them raised before and return now -> if you meant it, say so '
+                            '+1 more: python -m flowguard show --last'), changed
     shown = _cli_fixture.last(root).splitlines()
     full = shown.index("changed: parseSnapshotConfig (src/snapshot.ts:1): (text='{\"baseline\":\"b1\",\"reportVersion\":2,\"version\":3}') "
                        "now adds demandPeriodConvention='legacy-half-open' (3 other keys equal); 3/3 inputs differ -> if you meant it, say so")
@@ -2536,11 +2569,11 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
     assert code == 0 and 'directory unavailable' not in text.split('Test Files')[-1], text
     # The green terminal block keeps both named gaps. The receipt still verifies both complete comparison results.
     brief = _block(text)
-    activity = '\n'.join(brief[1:])
-    assert len(brief) <= 3 and ('not compared: 2 functions: businessPersonLabel (labels.ts:1) and '
-                                'createBusinessDraft (labels.ts:5) (parameters differ from the baseline)') in activity, text
-    assert 'changed: over (labels.ts:9): (x=3) was false, now true' in activity, text
-    assert activity.endswith(' -> python -m flowguard show --last'), text
+    assert len(brief) == 3 and ': 0 red, 2 changed, 2 not compared;' in brief[0], text
+    assert brief[1].startswith('changed: over (labels.ts:9): (x=3) was false, now true'), text
+    assert 'ratio (labels.ts:11): (x=2) was 4, now 6' in brief[1], text
+    assert brief[2] == ('not compared: 2 functions: businessPersonLabel (labels.ts:1) and '
+                        'createBusinessDraft (labels.ts:5) (parameters differ from the baseline) -> not a failure'), text
     receipt = _cli_fixture.last(root)
     assert [line for line in receipt.splitlines() if line.startswith('changed: ')] == [
         'changed: over (src/labels.ts:9): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so',
@@ -2590,18 +2623,17 @@ def test_same_name_copies_whose_parameters_differ_where_an_input_fills_them_are_
     code, text = _vitest(root, vitest_home)
     block = _block(text)
     assert code == 1 and 'TypeError' not in '\n'.join(block), text
-    # The map checks give the group one red with both declared return types in full.
-    assert [line for line in block if 'same PROJECT_SCOPE:' in line] == [
-        'red: same PROJECT_SCOPE: scope.ts:canView(user, project): boolean and scope.ts:visibleProjects(user, projects): '
-        '{ org: number }[] take different parameters -> check whether these are copies of one decision, then correct '
-        'the code or the marks'], block
+    assert ': 2 red;' in block[0], block
+    [red] = [line for line in block[1:] if line.startswith('red: ')]
+    assert 'same LATE: on days=3: late.ts:late returns false, late.ts:overdueLate returns true' in red, block
+    assert red.endswith('+1 more: ' + signals.MORE), block
+    # The receipt preserves both map signatures and the exact replay, with their corrective steps.
+    saved = _cli_fixture.last(root)
     assert 'red: same PROJECT_SCOPE: src/scope.ts:canView(user, project): boolean and src/scope.ts:visibleProjects(user, ' \
            'projects): { org: number }[] take different parameters -> check whether these are copies of one decision, ' \
-           'then correct the code or the marks' in _cli_fixture.last(root).splitlines(), _cli_fixture.last(root)
-    # copies of the same parameter names that disagree keep the words of what each returned
-    assert [line for line in block if 'same LATE:' in line] == [
-        'red: same LATE: on days=3: late.ts:late returns false, late.ts:overdueLate returns true -> decide which copy is right, '
-        'then make the other agree'], block
+           'then correct the code or the marks' in saved.splitlines(), saved
+    assert 'red: same LATE: on days=3: src/late.ts:late returns false, src/late.ts:overdueLate returns true -> ' \
+           'decide which copy is right, then make the other agree' in saved.splitlines(), saved
     assert not [line for line in block if line.startswith('not compared: ')], block
     assert not _cli_fixture.unchecked(root), _cli_fixture.last(root)
 
@@ -2623,6 +2655,16 @@ PT_SCOPE = """
 PT_SCOPE_RED = ('red: same PROJECT_SCOPE: scope.ts:canView(user, project): boolean and scope.ts:visibleProjects(user, projects): '
                 'Project[] take different parameters -> check whether these are copies of one decision, then correct the code '
                 'or the marks')
+
+
+def _assert_project_scope_finding(root, shown, expected):
+    kind = expected.partition(': ')[0]
+    [row] = [line for line in shown if line.startswith(kind + ': ')]
+    assert all(word in row for word in ('PROJECT_SCOPE', 'canView', 'visibleProjects', 'take different parameters')), row
+    if row != expected:
+        assert row.endswith('+1 more: ' + signals.MORE), row
+    saved = _cli_fixture.last(root).splitlines()
+    assert expected.replace('scope.ts:', 'api/src/scope.ts:') in saved, saved
 
 
 def test_typescript_copies_that_take_different_parameters_are_one_red_in_check_static_and_vitest(vitest_home):
@@ -2653,13 +2695,15 @@ def test_typescript_copies_that_take_different_parameters_are_one_red_in_check_s
         });
     """})
     code, text = _flowguard(root, 'check', '--static')
-    assert code == 1 and [line for line in text.splitlines() if line.startswith('red: ')] == [PT_SCOPE_RED], text
+    assert code == 1 and re.search(r': 1 red[,;]', text), text
+    _assert_project_scope_finding(root, text.splitlines(), PT_SCOPE_RED)
     shown = _cli_fixture.last(root)
     # what is true of JS/TS copies, and no `#` comment for a .ts file
     assert '    ' + signals.FOREIGN_PARAMETERS in shown.splitlines() and '# flowguard' not in shown, shown
     code, text = _vitest(root / 'api', vitest_home)
     block = _block(text)
-    assert code == 1 and [line for line in block if line.startswith('red: ')] == [PT_SCOPE_RED], text
+    assert code == 1 and re.search(r': 1 red[,;]', block[0]), text
+    _assert_project_scope_finding(root, block, PT_SCOPE_RED)
     # the parameter mapping a Python copy writes is no JS/TS comment: the reader refuses it, as before
     (root / 'api/src/scope.ts').write_text(textwrap.dedent(PT_SCOPE).lstrip().replace(
         '// flowguard: same PROJECT_SCOPE\nexport function visibleProjects',
@@ -2674,10 +2718,14 @@ def test_typescript_copies_that_take_different_parameters_are_one_red_in_check_s
         .replace('return projects.filter((project) => project.org === user.org);', 'return project.org === user.org;'),
         encoding='utf-8')
     code, text = _flowguard(root, 'check', '--static')
-    assert code == 1 and [line for line in text.splitlines() if line.startswith('red: ')] == [
-        f'red: comment scope.ts:{line}: PROJECT_SCOPE has 2 references (scope.ts:4, scope.ts:9): '
-        'keep one reference; mark the copies // flowguard: same PROJECT_SCOPE -> correct this flowguard comment'
-        for line in (4, 9)], text
+    assert code == 1 and ': 2 red;' in text, text
+    [references] = [line for line in text.splitlines() if line.startswith('red: ')]
+    assert 'PROJECT_SCOPE has 2 references (scope.ts:4, scope.ts:9)' in references, text
+    saved = _cli_fixture.last(root).splitlines()
+    assert [line for line in saved if line.startswith('red: comment ')] == [
+        f'red: comment api/src/scope.ts:{line}: PROJECT_SCOPE has 2 references '
+        '(api/src/scope.ts:4, api/src/scope.ts:9): keep one reference; mark the copies '
+        '// flowguard: same PROJECT_SCOPE -> correct this flowguard comment' for line in (4, 9)], saved
 
 
 def test_typescript_copies_that_take_different_parameters_are_judged_against_the_task_start(vitest_home):
@@ -2708,13 +2756,16 @@ def test_typescript_copies_that_take_different_parameters_are_judged_against_the
         });
     """})
     code, text = _vitest(root / 'api', vitest_home)
-    assert code == 1 and [line for line in _block(text) if line.startswith('red: ')] == [PT_SCOPE_RED], text
+    assert code == 1 and re.search(r': 1 red[,;]', _block(text)[0]), text
+    _assert_project_scope_finding(root, _block(text), PT_SCOPE_RED)
     # Review of 5.1 (FT2 open 5a): a known entry naming the new copies is in the red's detail; the vitest run printed
     # its own `known: known.same-project_scope at scope.ts:canView, scope.ts:visibleProjects -> left as it is ...`
     # beside it, where check --static gave the red alone
     assert _flowguard(root, 'known', 'add', 'same:PROJECT_SCOPE', '--act', 'leave', '--why', 'two decisions')[0] == 0
     code, text = _vitest(root / 'api', vitest_home)
-    assert code == 1 and [line for line in _block(text) if line.startswith(('red: ', 'known: '))] == [PT_SCOPE_RED], text
+    assert code == 1 and re.search(r': 1 red[,;]', _block(text)[0]), text
+    assert not any(line.startswith('known: ') for line in _block(text)), text
+    _assert_project_scope_finding(root, _block(text), PT_SCOPE_RED)
     code, text = _flowguard(root, 'show', '--last')
     assert '    known.same-project_scope names this finding; this change added it, so it stays red' in text.splitlines(), text
     (root / '.flowguard/known.toml').unlink()
@@ -2737,15 +2788,18 @@ def test_typescript_copies_that_take_different_parameters_are_judged_against_the
         'check whether these are copies of one decision, then correct the code or the marks', 'there at task start; yours to change if your task is about it')
     for filtered in ((), ('tests/scope.test.ts',)):
         code, text = _vitest(root / 'api', vitest_home, *filtered)
-        assert code == 0 and [line for line in _block(text) if line.startswith(('red: ', 'before: '))] == [before], text
+        assert code == 0 and re.search(r': 0 red, 1 before[,;]', _block(text)[0]), text
+        _assert_project_scope_finding(root, _block(text), before)
     code, text = _flowguard(root, 'check', '--static')
-    assert code == 0 and [line for line in text.splitlines() if 'PROJECT_SCOPE' in line] == [before], text
+    assert code == 0 and re.search(r': 0 red, 1 before[,;]', text), text
+    _assert_project_scope_finding(root, text.splitlines(), before)
     # a parameter this change renames makes it this change's
     (root / 'api/src/scope.ts').write_text(textwrap.dedent(PT_SCOPE).lstrip().replace('projects: Project[]', 'items: Project[]')
                                            .replace('return projects.filter', 'return items.filter'), encoding='utf-8')
     code, text = _vitest(root / 'api', vitest_home)
-    assert code == 1 and [line for line in _block(text) if line.startswith('red: ')] == [
-        PT_SCOPE_RED.replace('visibleProjects(user, projects)', 'visibleProjects(user, items)')], text
+    assert code == 1 and re.search(r': 1 red[,;]', _block(text)[0]), text
+    expected = PT_SCOPE_RED.replace('visibleProjects(user, projects)', 'visibleProjects(user, items)')
+    _assert_project_scope_finding(root, _block(text), expected)
 
 
 def test_a_known_fixed_of_the_map_checks_is_listed_in_a_vitest_run_that_touches_the_entrys_sites(vitest_home):
@@ -2925,17 +2979,26 @@ def test_a_vitest_run_says_each_removed_spelling_red_at_its_line_with_its_rewrit
         done = subprocess.run([_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', *arguments], cwd=root,
                               capture_output=True, encoding='utf-8', timeout=600, env=_environment())
         out, err = ANSI.sub('', done.stdout), ANSI.sub('', done.stderr)
-        assert done.returncode == code and [line for line in _block(out) if line.startswith('red: ')] == wanted, (arguments, out, err)
+        block = _block(out)
+        red_rows = [line for line in block[1:] if line.startswith('red: ')]
+        assert done.returncode == code and f': {len(wanted)} red' in block[0], (arguments, out, err)
+        if wanted:
+            assert len(red_rows) == 1 and all(step.partition(' -> ')[-1] in red_rows[0] for step in wanted), block
+        else:
+            assert not red_rows, block
+        saved = _cli_fixture.last(root)
+        assert [line for line in saved.splitlines() if line.startswith('red: comment ')] == [
+            line.replace('red: comment ', 'red: comment src/') for line in wanted], saved
         assert 'deprecated: ' not in out + err, (arguments, out, err)
     assert _block(out)[-1] == 'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure', out
 
 
-def test_a_filtered_vitest_run_says_on_a_line_of_its_own_that_the_map_checks_did_not_report(vitest_home):
+def test_a_filtered_vitest_run_keeps_the_missing_map_check_visible_alongside_tested_functions(vitest_home):
     """Planning Tool (V1-27, PTWF-3e): `vitest run tests/more.test.ts` after an edit of four functions printed
     `not compared: 4 items (only JSON data arguments and results are recorded, uses imported or mutable binding counter,
     or 1 other reason)`, the other reason being that the map checks did not report, which only show --last listed.
-    The map line is the block's own, before the three functions the project tests exercised. A full run still
-    lists the exercised functions and has no separate map warning."""
+    The combined compact row names the missing map report before the three functions the project tests exercised.
+    A full run still lists the exercised functions and has no map warning."""
     root = vitest_home / 'more-filtered'
     more = ("import { tax } from './rates';\nlet counter = 0;\nexport function withTax(x: number): number { return x * tax; }\n"
             "export function next(): number { counter += 1; return counter; }\n"
@@ -2961,9 +3024,14 @@ def test_a_filtered_vitest_run_says_on_a_line_of_its_own_that_the_map_checks_did
                  'or uses imported or mutable binding counter) -> sealed comparison unavailable')
     code, text = _vitest(root, vitest_home, 'tests/more.test.ts')
     shown = _block(text)
-    assert code == 0 and ': 0 red, 1 not compared; ' in shown[0] and shown[1:] == [
-        'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure',
-        functions], text
+    scope = 'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run)'
+    tested = functions.removeprefix('not compared: ').removesuffix(' -> sealed comparison unavailable')
+    assert code == 0 and ': 0 red, 1 not compared; ' in shown[0] and shown[1:] == [f'{scope} | {tested}'], text
+    saved = _cli_fixture.last(root)
+    assert 'not compared: flowguard.static.test.mjs -> not a failure' in saved.splitlines()
+    assert f'    {signals.MAP_CHECKS_NOT_RUN}' in saved.splitlines()
+    assert saved.count('    only JSON data arguments and results are recorded') == 2
+    assert '    uses imported or mutable binding counter' in saved.splitlines()
     code, text = _vitest(root, vitest_home)
     shown = _block(text)
     assert code == 0 and ': 0 red; ' in shown[0] and shown[1:] == [functions], text
@@ -3030,7 +3098,7 @@ def test_vitest_counts_test_identities_for_changed_async_functions_and_names_unr
     block = '\n'.join(_block(text))
     assert 'map checks did not report to this vitest run' in block, block
     assert re.search(r'orphan_edit \(amount.ts:\d+\).*ran in 0 tests', block), block
-    assert 'ran in project tests' in block and re.search(r'not compared: .*FEE', block), block
+    assert re.search(r'not compared: .*FEE', block) and block.endswith('+2 more: ' + signals.MORE), block
     assert 'unchanged' not in block and 'uninstrumented' not in block, block
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
@@ -3043,6 +3111,7 @@ def test_vitest_counts_test_identities_for_changed_async_functions_and_names_unr
     assert saved.index('not compared: FEE') < saved.index('not compared: active'), saved
     assert saved.index('not compared: orphan_edit') < saved.index('not compared: active'), saved
     assert re.search(r'not compared: active [^\n]*\n(?:    [^\n]*\n)*?    ran in 3 tests\n', saved), saved
+    assert re.search(r'not compared: nested [^\n]*\n(?:    [^\n]*\n)*?    ran in 1 test\n', saved), saved
 
 
 def test_vitest_test_evidence_stays_in_the_selected_package(tmp_path):
@@ -3233,9 +3302,13 @@ def test_the_observations_folder_reaches_every_worker_and_its_map_checks_join_th
     other.write_text(other.read_text().replace('x > 3', 'x >= 3'))
     code, text = _vitest(root, vitest_home, f'--pool={pool}')
     assert code == 1 and re.search(r'Tests +1 failed \| 2 passed \(3\)', text), text      # only the session test fails
-    assert _block(text)[1:] == [
-        'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true -> decide which copy is right, then make the other agree',
-        'red: together Order.total: orders.ts:save writes Order.total without Order.tax -> also write Order.tax in save'], text
+    headline, red = _block(text)
+    assert ': 2 red;' in headline and red.startswith(
+        'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true'), text
+    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    shown = _cli_fixture.last(root)
+    assert ('red: together Order.total: shop/orders.ts:save writes Order.total without Order.tax '
+            '-> also write Order.tax in save') in shown.splitlines(), shown
     assert 'Error: FlowGuard: 1 red, see the FlowGuard block at the end' in text, text
 
 

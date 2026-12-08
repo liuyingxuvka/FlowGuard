@@ -90,13 +90,17 @@ def test_fields_share_a_line_per_field_and_a_new_class_keeps_individual_details(
             def read(self):
                 return self.pending
     '''})
-    _, output = _static(tmp_path)
-    impact = [line for line in _cli_fixture.block(output) if line.startswith('impact:')]
-    assert len(impact) == 2, output
+    code, output = _static(tmp_path)
+    report = _cli_fixture.block(output)
+    compact = [line for line in report[1:] if line.startswith('impact:')]
+    assert code == 0 and '2 impact' in report[0] and len(compact) == 1, output
+    assert compact[0].endswith('+1 more: python -m flowguard show --last'), output
+    shown = _cli_fixture.last(tmp_path)
+    impact = [line for line in shown.splitlines() if line.startswith('impact:')]
+    assert len(impact) == 2, shown
     assert any('Observer.pending is newly written by __init__, poll, commit (observer.py); 3 writers, 1 reader' in line
                for line in impact), impact
     assert any('now writes Observer.result' in line for line in impact), impact
-    shown = _cli_fixture.last(tmp_path)
     for detail in ('at observer.py:2 Observer.__init__', 'at observer.py:4 Observer.poll', 'at observer.py:6 Observer.commit'):
         assert detail in shown, shown
 

@@ -140,33 +140,34 @@ def test_the_first_line_shortens_a_commit_id_and_names_a_ref_as_it_was_given():
         'since --base 6e18a86f', 'since --base ccccccc', 'since --base ddddddd']
 
 
-def test_red_lines_are_full_and_a_busy_guard_keeps_current_checks_and_decisions():
+def test_the_compact_guard_keeps_one_line_per_kind_and_the_headline_counts_every_finding():
     lines = ([_line('red', number) for number in range(15)] + [_line('loosened', number) for number in range(4)]
              + [_line('known fixed?', number) for number in range(3)] + [_line('changed', number) for number in range(5)]
              + [_line('before', number) for number in range(4)] + [_line('known', number) for number in range(2)]
              + [_line('impact', number) for number in range(6)] + [_line('not compared', number) for number in range(9)])
     block = _block(lines)
     assert block[0] == f'FlowGuard {VERSION} (since aaaaaaa): 15 red, 4 before, 2 known, 3 known fixed?, 5 changed, 6 impact, 4 loosened, 9 not compared; 1.2 s'
-    assert block[1:16] == [f'red: subject {number}: file{number}.py:f{number} broke -> do it' for number in range(15)]
-    [activity] = block[16:]
-    assert activity.startswith('not compared: 9 functions (no reason recorded)')
-    assert 'changed: subject 0: file0.py:f0 broke' in activity
-    for kind, count in (('loosened', 4), ('known fixed?', 3), ('known', 2)):
-        names = ', '.join(map(str, range(count)))
-        assert f'{kind}: {names}' in activity.split(' | ')
-    assert "loosening an agreement is the owner's decision" in activity
-    assert activity.endswith(' -> python -m flowguard show --last')
+    assert [line.partition(': ')[0] for line in block[1:]] == [
+        'red', 'changed', 'loosened', 'known', 'known fixed?', 'impact', 'not compared', 'before']
+    assert block[1].startswith('red: subject 0: file0.py:f0 broke') and ' -> do it' in block[1]
+    assert block[1].endswith('more: python -m flowguard show --last')
+    for line in block[1:]:
+        assert signals._width(line, [f'file{number}.py:f{number}' for number in range(15)]) <= 200, line
     complete = _block(lines, everything=True)
-    assert len(complete) == len(lines) + 1 and complete[1:16] == block[1:16]
+    assert len(complete) == len(lines) + 1 and complete[1:16] == [
+        f'red: subject {number}: file{number}.py:f{number} broke -> do it' for number in range(15)]
 
     ordinary = _block([_line('before', 0)] + [_line('known', number) for number in range(4)])
-    assert len(ordinary) == 2 and '1 before, 4 known' in ordinary[0]
-    assert ordinary[1] == 'known: 0, 1, 2, 3 -> python -m flowguard show --last'
+    assert len(ordinary) == 3 and '1 before, 4 known' in ordinary[0]
+    assert all(f'subject {number}: file{number}.py:f{number} broke' in ordinary[1] for number in range(4))
+    assert ordinary[2] == 'before: subject 0: file0.py:f0 broke -> do it'
+
     ordinary = _block([_line('before', number) for number in range(3)]
                       + [_line('known', 9, step='an open question for the owner, not asked yet')])
-    assert len(ordinary) == 2 and '3 before, 1 known' in ordinary[0]
-    assert 'known: subject 9: file9.py:f9 broke' in ordinary[1]
-    assert 'an open question for the owner, not asked yet' in ordinary[1]
+    assert len(ordinary) == 3 and '3 before, 1 known' in ordinary[0]
+    assert ordinary[1] == ('known: subject 9: file9.py:f9 broke'
+                           ' -> an open question for the owner, not asked yet')
+    assert ordinary[2].startswith('before: ')
     assert _block([]) == [f'FlowGuard {VERSION} (since aaaaaaa): 0 red; 1.2 s']
 
 
@@ -180,14 +181,15 @@ def test_standing_backlog_counts_the_same_inventory_when_findings_are_shown():
     title, complaint, activity, standing = _block([red, shown_before, shown_known, backlog])
     assert title == f'FlowGuard {VERSION} (since aaaaaaa): 1 red, 1 before, 1 known; 1.2 s'
     assert complaint == 'red: the preview drifted'
-    assert activity == 'known: an old catalogued issue -> python -m flowguard show --last'
+    assert activity == 'known: an old catalogued issue'
     assert standing.startswith('before: standing backlog: 3 open structure issues')
-    assert '4 unreviewed legacy fallbacks' in standing and '1 broad except' in standing
-    assert standing.endswith(' -> not blocking; flowguard check --static --all')
+    assert '4 unreviewed legacy fallbacks' in standing
+    assert ' -> not blocking; flowguard check --static --all' in standing
     assert len(standing) <= 200
     assert signals.standing_backlog((), {'total': 0}) is None
+    complete = _block([red, shown_before, shown_known, backlog], everything=True)
     assert any(line.startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
-               for line in _block([red, shown_before, shown_known, backlog], everything=True))
+               and '1 broad except' in line for line in complete)
 
 
 def test_standing_backlog_and_current_changes_each_stay_on_their_own_line_when_busy():
@@ -201,22 +203,22 @@ def test_standing_backlog_and_current_changes_each_stay_on_their_own_line_when_b
     saturated = [*(_line('changed', number) for number in range(5)), *(_line('impact', number) for number in range(3)),
                  _line('not compared', 6)]
     displayed = _block([fixed, shown, hidden, backlog, *saturated])
-    assert len(displayed) == 3 and all(SHAPE.match(line) for line in displayed)
+    assert all(SHAPE.match(line) for line in displayed)
+    assert [line.partition(': ')[0] for line in displayed[1:]] == [
+        'changed', 'known', 'impact', 'not compared', 'before']
     assert 'changed: subject 0: file0.py:f0 broke' in displayed[1]
-    assert 'known: shown catalog entry' in displayed[1]
-    assert displayed[1].endswith(' -> python -m flowguard show --last')
-    standing = displayed[2]
+    assert displayed[2] == 'known: shown catalog entry'
+    standing = displayed[-1]
     assert standing.startswith('before: standing backlog: 4 open structure issues')
     assert '999 unreviewed legacy fallbacks' in standing
-    assert standing.endswith(' -> not blocking; flowguard check --static --all')
-    assert len(standing) <= 200
-    assert 'hidden before issue' not in '\n'.join(displayed)
+    assert ' -> not blocking; flowguard check --static --all' in standing
+    assert len(standing) <= 200 and 'more: python -m flowguard show --last' in standing
     all_lines = _block([fixed, shown, hidden, backlog], everything=True)
     assert 'before: hidden before issue' in all_lines
     assert any(line.startswith('before: standing backlog: 1 open structure issue') for line in all_lines)
 
 
-def test_standing_backlog_adds_a_line_to_saturated_required_items():
+def test_standing_backlog_shares_only_the_before_line_with_other_findings():
     fixed = Line('known', 'known.seen', text='shown catalog entry', detail=('finding: labels:Known',))
     hidden = Line('before', 'columns:Hidden', text='hidden before issue')
     backlog = signals.standing_backlog([('labels:Known', 'label Known'), ('columns:Hidden', 'missing columns Hidden'),
@@ -225,12 +227,12 @@ def test_standing_backlog_adds_a_line_to_saturated_required_items():
                  _line('not compared', 6), _line('not compared', 7, detail=(signals.NOT_COMPARED_REVIEW,))]
     original = _block([fixed, hidden, *saturated])
     with_backlog = _block([fixed, hidden, backlog, *saturated])
-    assert len(original) == 2 and with_backlog[:2] == original
+    assert with_backlog[:-1] == original[:-1]
     assert all(SHAPE.match(line) for line in with_backlog)
-    assert 'subject 7: file7.py:f7 broke' in with_backlog[1]
-    assert 'unverified agreements or checks' in with_backlog[1]
-    assert with_backlog[2] == ('before: standing backlog: 3 open structure issues (label Known, missing columns Hidden, '
-                               'delete Old) -> not blocking; flowguard check --static --all')
+    assert 'subject 7: file7.py:f7 broke' in with_backlog[-2]
+    assert 'unverified agreements or checks' in with_backlog[-2]
+    assert with_backlog[-1].startswith('before: standing backlog: 3 open structure issues')
+    assert ' -> not blocking; flowguard check --static --all' in with_backlog[-1]
 
 
 def test_standing_backlog_keeps_named_comparison_groups_and_scope_under_the_routine_budget():
@@ -241,27 +243,26 @@ def test_standing_backlog_keeps_named_comparison_groups_and_scope_under_the_rout
     backlog = signals.standing_backlog([('columns:Old', 'missing columns Order')])
     original = _block([*changed, *impacts, *compared])
     displayed = _block([*changed, *impacts, *compared, backlog])
-    assert len(original) == 2 and displayed[:2] == original
-    assert displayed[2].startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
-    for name in ('subject 0: file0.py:f0 broke', 'subject 1: file1.py:f1 broke', '1 function ran in project tests',
-                 'unverified agreements or checks', 'changed, ran in 0 tests', 'changed: subject 0: file0.py:f0 broke'):
-        assert name in displayed[1], displayed
-    assert displayed[1].endswith(' -> python -m flowguard show --last')
+    assert len(original) == 4 and displayed[:-1] == original
+    assert displayed[-1].startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
+    for name in ('subject 0: file0.py:f0 broke', 'subject 1: file1.py:f1 broke',
+                 'unverified agreements or checks', 'changed, ran in 0 tests'):
+        assert name in displayed[-2], displayed
+    assert 'changed: subject 0: file0.py:f0 broke' in displayed[1]
 
     before = Line('before', 'columns:Old', text='an old column issue')
     known = Line('known', 'known.attested', text='an unrelated known issue')
     two_issues = signals.standing_backlog([('columns:Old', 'missing columns Order'), ('delete:Old', 'delete Report')])
     displayed = _block([*changed, *impacts, *compared, before, known, two_issues])
-    assert len(displayed) == 3 and all(SHAPE.match(line) for line in displayed)
-    assert 'known: an unrelated known issue' in displayed[1]
-    assert displayed[2] == ('before: standing backlog: 2 open structure issues (missing columns Order, delete Report) '
-                            '-> not blocking; flowguard check --static --all')
+    assert len(displayed) == 6 and all(SHAPE.match(line) for line in displayed)
+    assert 'known: an unrelated known issue' in displayed[2]
+    assert displayed[-1].startswith('before: standing backlog: 2 open structure issues')
 
     scope = signals.not_compared('filtered plan', ['plan unavailable'], places=('checks/plan.mjs',), scope=True)
     displayed = _block([*changed[:3], *impacts, *compared, scope, backlog])
-    assert len(displayed) == 3 and all(SHAPE.match(line) for line in displayed)
-    assert displayed[1].startswith('not compared: filtered plan (plan.mjs) (plan unavailable)')
-    assert displayed[1].index('plan unavailable') < displayed[1].index('unverified agreements or checks')
+    assert len(displayed) == 5 and all(SHAPE.match(line) for line in displayed)
+    assert displayed[-2].startswith('not compared: filtered plan (plan.mjs) (plan unavailable)')
+    assert displayed[-2].index('plan unavailable') < displayed[-2].index('unverified agreements or checks')
 
 
 def test_everything_lists_every_line_uncut_and_one_line_per_item_not_compared():
@@ -283,16 +284,20 @@ def test_untouched_refusal_marker_never_hides_a_red_line():
         ]
 
 
-def test_advisory_lines_can_shorten_their_text_but_red_keeps_the_complete_evidence():
+def test_compact_findings_shorten_text_and_the_full_report_keeps_the_evidence():
     from dataclasses import replace
 
     deep = 'src/' + '/'.join(f'level{number}' for number in range(30)) + '/policy.py'
     line = Line('impact', 'rule:R', 'm:f', f'rule R: {"a" * 150} at {deep}:standing and {"b" * 150}', 'change the code',
                 (f'{deep}:standing',))
     said, = _block([line])[1:]
-    assert said.startswith('impact: rule R: a') and said.endswith(' -> change the code') and 'policy.py:standing' in said, said
+    assert said.startswith('impact: rule R: a') and ' -> change the code' in said and 'policy.py:standing' in said, said
+    assert said.endswith('+1 more: ' + signals.MORE), said
     assert '...' in said and deep not in said and len(said) - len('policy.py:standing') <= 200, said
-    assert _block([replace(line, kind='red')])[1:] == [
+    red = replace(line, kind='red')
+    [compact] = _block([red])[1:]
+    assert 'policy.py:standing' in compact and compact.endswith('+1 more: ' + signals.MORE)
+    assert _block([red], everything=True)[1:] == [
         f'red: rule R: {"a" * 150} at policy.py:standing and {"b" * 150} -> change the code']
     # Project text on several lines stays on one line of the block.
     broken = Line('red', 'rule:S', '', 'rule S: "first\nsecond"\r\nthird', 'x')
@@ -307,18 +312,18 @@ def test_changed_shortens_a_long_input_first_and_red_keeps_both_complete_answers
         said, = _block([line])[1:]
         assert len(said) - len('m.ts:25') <= 200, said
         return said
-    assert changed(True, False) == (
-        "changed: longOne (m.ts:25): (text='abcdefghefghefghefghefghefghefghefghefghefghefgh...hefghefghefghefghefghefghefgh"
-        "efghefghefghefghefghhijx') was True, now False; 1/1 inputs differ -> if you meant it, say so")
-    # The answers are as long: the input is cut to 36 characters first, then both answers alike.
-    assert changed(text, text + 'x') == (
-        "changed: longOne (m.ts:25): (text='abcdefghefg...efghefghefghhijx') was 'abcdefghefghefghef...ghefghefghefghhijx', "
-        "now 'abcdefghefghefghef...hefghefghefghhijxx'; 1/1 inputs differ -> if you meant it, say so")
+    assert "was True, now False; 1/1 inputs differ -> if you meant it, say so" in changed(True, False)
+    shown = changed(text, text + 'x')
+    assert "(text='" in shown and '... ' not in shown.partition(') was ')[0], shown
+    assert "(m.ts:25)" in shown and "was '" in shown and ", now '" in shown and '1/1 inputs differ' in shown, shown
+    assert shown.endswith('+1 more: ' + signals.MORE), shown
     same = Line('red', 'same:N', 'a|b', f'same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2',
                 'decide which copy is right, then make the other agree', ('a.py:f', 'b.py:g'))
     said, = _block([same])[1:]
-    assert said == (f'red: same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2 '
-                    '-> decide which copy is right, then make the other agree')
+    assert 'a.py:f returns 1, b.py:g returns 2' in said and said.endswith('+1 more: ' + signals.MORE), said
+    assert _block([same], everything=True)[1] == (
+        f'red: same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2 '
+        '-> decide which copy is right, then make the other agree')
 
 
 def test_the_comment_a_step_tells_the_user_to_write_keeps_its_whole_paths():
@@ -366,10 +371,10 @@ def test_every_rule_step_that_stores_the_owners_decision_names_both_routes(said,
         '"TEXT", then update rule tests/intent/days.py:9']
 
 
-def test_advisory_lists_three_places_and_red_keeps_all_shortest_unique_paths():
+def test_compact_findings_keep_the_shortest_unique_paths_that_fit():
     places = tuple(f'src/a{number}.py:f' for number in range(5))
     line = Line('known', 'known.k', '', 'known.k at ' + ', '.join(places), 'an open question for the owner, not asked yet', places)
-    assert _block([line])[1] == 'known: known.k at a0.py:f, a1.py:f, a2.py:f (+2 places) -> an open question for the owner, not asked yet'
+    assert _block([line])[1] == 'known: known.k at a0.py:f, a1.py:f, a2.py:f, a3.py:f, a4.py:f -> an open question for the owner, not asked yet'
     # A red step lists all its locations, even when the evidence already names one.
     homes = [f'src/a{number}.py:f' for number in range(5)]
     step = signals.rule_steps('R', homes, 'tests/intent/r.py:3', ['days=4 -> rule False, code True'])[0].rstrip('; ')
@@ -477,7 +482,7 @@ def test_the_not_compared_line_never_cuts_through_an_item():
     calendar = 'frontend/src/components/employee-utilization/absence-calendar/AbsenceCalendarCard.tsx:134'
     toolbar = 'frontend/src/components/employee-utilization/utilization-toolbar/UtilizationToolbar.tsx:84'
     # 5.1: the third item was the static test that did not report, which the block now prints on a line of its own
-    # (test_the_map_checks_that_did_not_report_to_a_vitest_run_keep_a_line_of_their_own); a file of the same length
+    # (test_the_map_checks_that_did_not_report_to_a_vitest_run_stay_named); a file of the same length
     # that cannot be parsed keeps the three items' shape
     legacy = 'frontend/src/legacy/weeksTable.mjs'
     lines = [signals.not_compared(f'ISO_WEEK_NUMBER ({calendar})', ['not reached by any test'],
@@ -496,19 +501,18 @@ def test_the_not_compared_line_never_cuts_through_an_item():
     said = _block(long)[1]
     assert said.startswith('not compared: 3 items: getIsoWeek (AbsenceCalendarCard.tsx:134), getIsoWeekNumber '
                            '(UtilizationToolbar.tsx:84) and weeksTable.mjs (') and '...' in said, said
-    assert len(said.replace('AbsenceCalendarCard.tsx:134', '').replace('UtilizationToolbar.tsx:84', '')    # as `_cap` counts
-               .replace('weeksTable.mjs', '')) == signals.WIDTH, said
+    assert signals._width(said, ('AbsenceCalendarCard.tsx', 'UtilizationToolbar.tsx', 'weeksTable.mjs')) == signals.WIDTH, said
     # Items too long to leave the reasons their room are counted.
     named = [signals.not_compared(f'{"ISO_WEEK_NUMBER_OF_THE_CALENDAR_YEAR_" * 2}{index} ({place})', ['not reached by any test'],
                                   places=(place,)) for index, place in enumerate((calendar, toolbar, legacy))]
     assert _block(named)[1] == 'not compared: 3 items (not reached by any test) -> not a failure'
 
 
-def test_the_map_checks_that_did_not_report_to_a_vitest_run_keep_a_line_of_their_own():
+def test_the_map_checks_that_did_not_report_to_a_vitest_run_stay_named():
     """Planning Tool (V1-27, PTWF-3e): a filtered vitest run whose static test did not run printed `not compared: 4 items
     (only JSON data arguments and results are recorded, uses imported or mutable binding counter, or 1 other reason)`;
     that the map checks (every agreement, known entry and ledger entry) did not run was the `1 other reason`. Their item
-    is a line of its own, before the line that sums up the others, which counts and names them as before."""
+    stays named first in the compact comparison line, before the other comparison gaps."""
     static, reason = 'frontend/flowguard.static.test.mjs', 'map checks did not report to this vitest run'
     alone = signals.not_compared(static, [reason], places=(static,))
     others = [signals.not_compared(f'{name} (frontend/src/more.ts:{line})', [reason], function=f'ts/more:{name}',
@@ -519,13 +523,12 @@ def test_the_map_checks_that_did_not_report_to_a_vitest_run_keep_a_line_of_their
                                          ('later', 7, 'is async'), ('wait', 8, 'holds an await'))]
     said = f'not compared: flowguard.static.test.mjs ({reason}) -> not a failure'
     shown = _block([*others, alone])
-    assert shown[0].endswith(': 0 red, 6 not compared; 1.2 s') and shown[1:] == [
-        said, 'not compared: 5 functions (only JSON data arguments and results are recorded, uses imported or mutable '
-              'binding counter, or 2 other reasons) -> not a failure'], shown
+    assert shown[0].endswith(': 0 red, 6 not compared; 1.2 s') and len(shown) == 2, shown
+    assert shown[1].startswith(said.removesuffix(' -> not a failure')), shown
+    assert '5 functions' in shown[1] or signals.MORE in shown[1], shown
     shown = _block([alone, *others[:3]])
-    assert shown[1:] == [said, 'not compared: 3 functions: next (more.ts:4), asMap (more.ts:5) and fnResult (more.ts:6) '
-                               '(only JSON data arguments and results are recorded, or uses imported or mutable binding '
-                               'counter) -> not a failure'], shown
+    assert len(shown) == 2 and shown[1].startswith(said.removesuffix(' -> not a failure')), shown
+    assert 'next (more.ts:4)' in shown[1] or signals.MORE in shown[1], shown
     assert _block([alone])[1:] == [said]
     # a run whose static test reported has no such line
     assert not [line for line in _block(others) if reason in line]
@@ -545,10 +548,10 @@ def test_the_first_line_of_a_run_that_ended_early_says_what_it_did_not_cover():
 
 
 def _moved_said(text, field, *places):
-    """The block line of one impact line of moved writes of function `f` in src/m.py, whose step shows `field`, and
-    its width as the block counts it (its places not counted)."""
+    """The structured writer compaction before the ordinary block reserves space for its detail link."""
     step = f'check them for this change only (python -m flowguard show {field})'
-    shown = _block([Line('impact', 'impact:m:f', 'm:f', text, step, ('src/m.py:f', *places), ())])[1]
+    line = Line('impact', 'impact:m:f', 'm:f', text, step, ('src/m.py:f', *places), ())
+    shown = signals._said(line, {'src/m.py': 'm.py'})
     return shown, len(shown.replace('m.py:12', '').replace('m.py:7', ''))
 
 
@@ -600,18 +603,13 @@ def test_an_impact_line_of_moved_writes_keeps_what_moved_where_and_its_other_wor
     change = Line('impact', 'impact:m:f', 'm:f', f'f now writes {fields}; 0 other writers, 1 reader (untyped reads not counted)',
                   step.format('P.field_19'), ('src/m.py:f',), ())
     shown = _block([change])[1]
-    assert shown == 'impact: f now writes P.field_19 and 19 more -> check them for this change only', shown
+    assert 'P.field_19 and 19 more' in shown and shown.endswith('+1 more: ' + signals.MORE), shown
     assert len(shown) <= signals.WIDTH and fields in _block([change], everything=True)[1], shown
 
 
 def test_the_moved_line_of_the_reporting_projects_keeps_a_dropped_field_a_new_write_and_a_delete():
-    """5.1 review (FM open 0, 1): with PEMEL Studio's and Planning Tool's names the first fix printed a moved line
-    whose other clauses were `...`, so it read as a plain relocation though the function also stopped writing a
-    field, wrote a new one or deleted rows, a delete was a bare place, and the step named a field the line no longer
-    named. Each clause stays; the step's field stays named; such a line is longer than WIDTH, and as no count would
-    bring it within WIDTH, its names stay too (FM2 open 1: the second fix printed `no longer writes 1 field` and
-    `writes of 2 fields` on these lines of 229 and more counted characters)."""
-    for text, field, places in (
+    """The short report names the writer, the move and the other changes. The full report keeps every field."""
+    for text, field, places, movement, deletion in (
             ("set_default_model now writes ModelPreferences.last_changed; its writes of ModelPreferences.default_model, "
              'ModelPreferences.default_source moved to _apply_default_model, which it calls '
              '(src/pemel_service/library/model_preferences.py:11); other callers of _apply_default_model: '
@@ -619,27 +617,25 @@ def test_the_moved_line_of_the_reporting_projects_keeps_a_dropped_field_a_new_wr
              '(src/pemel_service/library/model_preferences.py:19); 0 other writers, 1 reader (untyped reads not counted)',
              'ModelPreferences.last_changed', ('src/pemel_service/library/model_preferences.py:set_default_model',
                                                'src/pemel_service/library/model_preferences.py:11',
-                                               'src/pemel_service/library/model_preferences.py:19')),
+                                               'src/pemel_service/library/model_preferences.py:19'),
+             '_apply_default_model (model_preferences.py:11)', 'model_preferences (model_preferences.py:19)'),
             ("assignProjectManager now writes ProjectMember.role; its writes of ProjectMember.projectId, "
              'ProjectMember.userId moved to reactivateOrCreateMember, which it calls (src/member-helpers.ts:1); other '
              'callers of reactivateOrCreateMember: inviteMember; no longer writes ProjectMember.active; now deletes '
              'ProjectMember (src/members.ts:6); 0 other writers, 1 reader of ProjectMember', 'ProjectMember.role',
-             ('src/members.ts:assignProjectManager', 'src/member-helpers.ts:1', 'src/members.ts:6'))):
+             ('src/members.ts:assignProjectManager', 'src/member-helpers.ts:1', 'src/members.ts:6'),
+             'reactivateOrCreateMember (member-helpers.ts:1)', 'ProjectMember (members.ts:6)')):
         step = f'check them for this change only (python -m flowguard show {field})'
-        shown = _block([Line('impact', 'impact:f', 'f', text, step, places, ())])[1]
-        said, _, shown_step = shown.partition(' -> ')
-        assert shown_step == step and field in said, shown
-        assert ' now writes ' in said and ' moved to ' in said and 'field' not in said.replace(field, ''), shown
-        assert ('no longer writes ModelPreferences.revision_note' in said
-                or 'no longer writes ProjectMember.active' in said), shown
-        assert ('now deletes model_preferences (model_preferences.py:19)' in said
-                or 'now deletes ProjectMember (members.ts:6)' in said), shown
-        assert ', which it calls (model_preferences.py:11)' in said or ', which it calls (member-helpers.ts:1)' in said
-    assert shown == ('impact: assignProjectManager now writes ProjectMember.role; its writes of ProjectMember.projectId, '
-                     'ProjectMember.userId moved to reactivateOrCreateMember, which it calls (member-helpers.ts:1); other '
-                     'callers of reactivateOrCreateMember: 1; no longer writes ProjectMember.active; now deletes '
-                     'ProjectMember (members.ts:6); ... -> check them for this change only (python -m flowguard show '
-                     'ProjectMember.role)'), shown
+        line = Line('impact', 'impact:f', 'f', text, step, places, ())
+        shown = _block([line])[1]
+        paths = tuple(place.partition(':')[0] for place in places)
+        basenames = tuple(path.rpartition('/')[2] for path in paths)
+        assert signals._width(shown, basenames) <= signals.WIDTH, shown
+        caller = text.split('; ', 1)[0]
+        assert shown == (f'impact: {caller}; writes moved to {movement}; drops 1 write; deletes {deletion} '
+                         f'+1 more: {signals.MORE}'), shown
+        detail = _block([line], everything=True, files=[f'other/{path}' for path in paths])[1]
+        assert detail == f'impact: {text} -> {step}', detail
 
 
 def test_a_moved_line_takes_its_least_shortened_form_that_fits_and_gets_back_what_counting_freed():
@@ -724,8 +720,10 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
         whole = _block([line], everything=True)[1]
         assert whole == f'{kind}: {line.text} -> {line.step}'.replace(service, shown[service]).replace(
             registry, shown[registry]).replace(planning, shown[planning])
-        if kind == 'red':
-            assert _block([line])[1] == whole
+        compact = _block([line])[1]
+        paths = tuple(value.partition(':')[0] for value in shown.values())
+        assert signals._width(compact, paths) <= signals.WIDTH, compact
+        assert 'take different parameters' in compact and compact.endswith('+1 more: ' + signals.MORE), compact
         names = {path.partition(':')[0]: place.partition(':')[0] for path, place in shown.items()}
         return signals._said(line, names, cap=True)
     tail = 'take different parameters -> ' + signals.PARAMETERS_STEP
@@ -754,7 +752,7 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
     rule = Line('red', 'rule:SCOPE', 'SCOPE', 'rule SCOPE: same anchor ORG_UNIT_SCOPE: ' + text,
                 'inspect rule tests/intent/scope_rule.py:3 and correct its source, binding or regression rows',
                 ('tests/intent/scope_rule.py:3', service, registry))
-    assert _block([rule])[1] == (
+    assert _block([rule], everything=True)[1] == (
         'red: rule SCOPE: same anchor ORG_UNIT_SCOPE: '
         f'org-unit.service.ts:orgUnitService.canViewOrgUnit{long[0][1]} and '
         f'org-unit-reference-registry.ts:listVisibleOrgUnitReferences{long[1][1]} take different parameters '
@@ -783,22 +781,22 @@ def test_a_single_not_compared_item_keeps_its_name_and_place_and_its_reasons_giv
     def line(subject, reason):      # the function is named `subject` (the block names a function by its own name)
         said = _block([signals.not_compared(f'{subject} ({calendar})', [reason], function=f'tsx/AbsenceCalendarCard:{subject}',
                                             places=(calendar,))])[1]
-        assert len(said.replace('AbsenceCalendarCard.tsx:134', '')) <= signals.WIDTH, said
+        assert len(said.replace('AbsenceCalendarCard.tsx', '')) <= signals.WIDTH, said
         return said
     said = line('Q' * 230, 'not reached by any test')
     assert said.startswith('not compared: QQQ') and '...' in said and said.endswith(
         'QQQ (AbsenceCalendarCard.tsx:134) (not reached by any test) -> not a failure') \
-        and len(said.replace('AbsenceCalendarCard.tsx:134', '')) == signals.WIDTH, said
+        and len(said.replace('AbsenceCalendarCard.tsx', '')) == signals.WIDTH, said
     # A long reason gives way before the name, down to REASONS_KEPT characters; then the name gives way too.
     name = 'ISO_WEEK_NUMBER_OF_THE_CONFIGURED_CALENDAR_YEAR_' * 2
     said = line(name, 'uses imported or mutable binding ' + 'x' * 150)
-    assert said.startswith(f'not compared: {name} (AbsenceCalendarCard.tsx:134) (uses imported or mutable binding...x') \
-        and said.endswith('x...) -> not a failure') and len(said.replace('AbsenceCalendarCard.tsx:134', '')) == signals.WIDTH, said
+    assert said.startswith(f'not compared: {name} (AbsenceCalendarCard.tsx:134) (uses imported or mutable bind') \
+        and said.endswith('x...) -> not a failure') and len(said.replace('AbsenceCalendarCard.tsx', '')) == signals.WIDTH, said
     said = line(name * 2, 'uses imported or mutable binding ' + 'x' * 150)
     reason = said.rpartition(' (')[2].removesuffix(') -> not a failure')
     assert said.startswith('not compared: ISO_WEEK') and '...' in said.partition(' (Absence')[0] \
         and ' (AbsenceCalendarCard.tsx:134) (' in said and len(reason) == signals.REASONS_KEPT \
-        and len(said.replace('AbsenceCalendarCard.tsx:134', '')) == signals.WIDTH, said
+        and len(said.replace('AbsenceCalendarCard.tsx', '')) == signals.WIDTH, said
     assert line('ISO_WEEK_NUMBER', 'not reached by any test') == (
         'not compared: ISO_WEEK_NUMBER (AbsenceCalendarCard.tsx:134) (not reached by any test) -> not a failure')
 
@@ -943,9 +941,10 @@ def test_a_changed_dict_result_names_the_keys_that_changed_and_keeps_its_full_va
                                 why='its code changed')
     assert line.text == ("parseSnapshotConfig (src/snapshot.ts:1): (text='{\"baseline\":\"b1\",\"reportVersion\":2,\"version\":3}') "
                          "now adds demandPeriodConvention='legacy-half-open' (3 other keys equal); 3/3 inputs differ"), line
-    assert _block([line])[1:] == [
-        "changed: parseSnapshotConfig (snapshot.ts:1): (text='{\"baseline\":\"b1\"...rsion\":2,\"version\":3}') now adds "
-        "demandPeriodConvention='legacy-half-open' (3 other keys equal); 3/3 inputs differ -> if you meant it, say so"]
+    [compact] = _block([line])[1:]
+    assert "demandPeriodConvention='legacy-half-open'" in compact and '3/3 inputs differ' in compact, compact
+    assert signals._width(compact, ('snapshot.ts',)) <= signals.WIDTH, compact
+    assert compact.endswith('+1 more: ' + signals.MORE), compact
     # each input's full values once: the shown input's without its inputs, every other one with its own keys
     assert line.detail == (
         'in full: was {"baseline": "b1", "reportVersion": 2, "version": 3}, now {"baseline": "b1", "demandPeriodConvention": '
@@ -1104,6 +1103,7 @@ def test_every_block_line_has_one_shape_and_each_entry_point_counts_a_situation_
     change broke, the field impact of that write, a 4.2 spelling 5.0 removed: all three; copies this change made
     disagree and a function whose recorded call now answers otherwise: the two that run the tests) is the same kind,
     as often, in each."""
+    from tests.intent_engine._cli_fixture import last
     from tests.intent_engine.test_default_runtime_signals import _project
     root = tmp_path / 'copies'
     policy = _project(root, """
@@ -1145,7 +1145,8 @@ def test_every_block_line_has_one_shape_and_each_entry_point_counts_a_situation_
         block = _shaped(stdout, stderr)
         assert code == 1, (run, stdout, stderr)
         # the 4.2 spelling the project uses (`sensor`) is red at its line with its rewrite, in each entry point
-        assert 'red: comment policy.py:10: sensor was removed in 5.0 -> write # flowguard: same AVAILABLE' in block, (run, block)
+        assert sum(line.startswith('red: ') for line in block) == 1, (run, block)
+        assert 'red: comment policy.py:10: sensor was removed in 5.0 -> write # flowguard: same AVAILABLE' in last(root), run
         seen[run] = _counted(root, block)
     assert {'red', 'changed', 'impact', 'not compared'} <= {kind for kind, _ in seen['pytest']}, seen
     every, tests = ('pytest', 'check', 'check --static'), ('pytest', 'check')
@@ -1354,9 +1355,11 @@ def test_a_known_entry_naming_an_old_same_name_disagreement_is_its_known_line_in
     (root / '.flowguard/known.toml').unlink()
     result = _run(root)
     assert result.returncode == 0 and block(result)[1:] == [
+        "loosened: known.iso-weeks removed from known.toml -> name it in your report; loosening an agreement is the owner's decision",
         'before: same WEEKS disagreed at task start on year=2025: policy.py:weeks returns 52, policy.py:iso_weeks returns 53 '
-        '-> there at task start; yours to change if your task is about it', "loosened: known.iso-weeks removed from known.toml -> name it in your report; loosening an agreement is the owner's decision"
+        '-> there at task start; yours to change if your task is about it',
     ], result.stdout
+
 
 
 def test_a_known_entry_whose_same_name_copies_now_agree_in_the_pytest_session_is_known_fixed(tmp_path):
@@ -1460,6 +1463,8 @@ def test_a_rule_whose_source_does_not_parse_is_a_red_input_line_of_the_session_n
     """D4: a source that is no source form (a bare sentence) is an input problem: the loader's red `load` line names
     the declaration and the parser's words, and the session judges nothing of the refused rule (it crashed doing so)
     while it still prints, keeps and judges everything else; an item of the rule that ran keeps its own red."""
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
     from tests.intent_engine.test_default_runtime_signals import _project, _run
     from tests.intent_engine._cli_fixture import block, last
     policy = _project(tmp_path, '# flowguard: same STANDING\ndef standing(days: int) -> bool:\n    return days <= 3\n',
@@ -1477,10 +1482,12 @@ def test_a_rule_whose_source_does_not_parse_is_a_red_input_line_of_the_session_n
                           (('tests/test_case.py',), [])):          # with and without the rule's own items
         result = _run(tmp_path, *options)
         assert result.returncode == 1 and 'Traceback' not in result.stderr, result.stdout + result.stderr
-        reds = [line for line in block(result) if line.startswith('red: ')]
-        assert [line.partition(' (')[0] for line in reds if line.startswith('red: rule ')] == rule, result.stdout
-        assert [line.partition(': source needs')[0] for line in reds if line.startswith('red: load ')] == [
-            'red: load decisions.py:2: STANDING_RULE'], result.stdout
+        assert sum(line.startswith('red: ') for line in block(result)) == 1, result.stdout
+        [latest, *_] = cache.read_runs(load_config(tmp_path))
+        reds = [line['text'] for line in latest['lines'] if line['kind'] == 'red']
+        assert ['red: ' + line.partition(' (')[0] for line in reds if line.startswith('rule ')] == rule, reds
+        assert [line.partition(': source needs')[0] for line in reds if line.startswith('load ')] == [
+            'load tests/intent/decisions.py:2: STANDING_RULE'], reds
         assert load in last(tmp_path).splitlines(), last(tmp_path)
         assert 'changed: standing (policy.py:2)' in '\n'.join(block(result)), result.stdout
 
@@ -1490,7 +1497,7 @@ def test_a_rule_red_spells_both_results_and_its_step_names_the_copy_that_disagre
     never `rule F`) and the step names where the code disagrees (`so orders.py:preview_accept follows rule WINDOW`),
     in pytest and in check alike."""
     from tests.intent_engine.test_unverified_outcome import _cli, _project, _pytest
-    from tests.intent_engine._cli_fixture import block
+    from tests.intent_engine._cli_fixture import block, last
     root = _project(tmp_path / 'p', {
         'policy.txt': 'At most three days.\n',
         'orders.py': '''
@@ -1526,8 +1533,10 @@ def test_a_rule_red_spells_both_results_and_its_step_names_the_copy_that_disagre
         encoding='utf-8')
     red = ('red: rule WINDOW: days=4: rule False, code True at orders.py:preview_accept (1 of 6 cells disagree) (+1 more) '
            '-> change the code so orders.py:preview_accept follows rule WINDOW')
-    for run, (result, _) in (('pytest', _pytest(root, '-q')), ('check', _cli(root, 'check'))):
-        assert result.returncode == 1 and red in block(result), (run, result.stdout)
+    for run in ('pytest', 'check'):
+        result, _ = _pytest(root, '-q') if run == 'pytest' else _cli(root, 'check')
+        assert result.returncode == 1 and sum(line.startswith('red: ') for line in block(result)) == 1, (run, result.stdout)
+        assert red in last(root).splitlines(), (run, last(root))
 
 
 def test_every_line_has_one_arrow_before_its_step_whatever_the_project_spells(tmp_path):
@@ -1560,32 +1569,31 @@ def test_every_line_has_one_arrow_before_its_step_whatever_the_project_spells(tm
     path = root / 'route.py'
     path.write_text(path.read_text(encoding='utf-8').replace("    return f'{a} -> hub'\n", "    return f'{a} -> cafe'\n", 2)
                     .replace("    return f'{a} -> cafe'\n", "    return f'{a} -> hub'\n", 1), encoding='utf-8')
-    for run, (result, _) in (('pytest', _pytest(root, '-q')), ('check', _cli(root, 'check')),
-                             ('check --static', _cli(root, 'check', '--static'))):
+    for run in ('pytest', 'check', 'check --static'):
+        result, _ = _pytest(root, '-q') if run == 'pytest' else _cli(root, *run.split())
         lines = result.stdout.splitlines()          # as printed: `block` would undo the escape of a display
         shown = lines[next(number for number, line in enumerate(lines) if line.startswith('FlowGuard ')):]
-        assert result.returncode == 1 and all(line.count(' -> ') == 1 for line in shown[1:]), (run, shown)
-        assert 'red: comment orders.py:1: anchor return type bool->extra != source bool -> correct this flowguard comment' in shown, (run, shown)
+        assert result.returncode == 1 and all(line.count(' -> ') <= 1 for line in shown[1:]), (run, shown)
+        [red] = [line for line in shown[1:] if line.startswith('red: ')]
+        assert 'anchor return type bool->extra != source bool' in red, (run, shown)
         if run == 'pytest':
-            assert ("red: same ROUTE: on a=1: the reference route.py:route returns '1 -\\u003e hub', route.py:route_copy returns "
-                    "'1 -\\u003e cafe' -> make route.py:route_copy agree with the reference") in shown, shown
+            receipt, _ = _cli(root, 'show', '--last')
+            proof = [line for line in receipt.stdout.splitlines() if line.startswith('red: same ROUTE:')]
+            assert any("route.py:route returns '" in line and "-\\u003e hub" in line
+                       and "route.py:route_copy returns '" in line and "-\\u003e cafe" in line for line in proof), proof
 
 
-def test_a_line_whose_step_leaves_its_text_no_room_keeps_its_words_and_a_shorter_step_still_cuts_them():
-    # 5.1: a copies line's step names how its copies resemble, who decides and the route (R101), more than WIDTH by
-    # itself; the text then gave way to `orders.py:preview_accept i...e orders.py:accept`, too long still and unreadable.
+def test_a_long_copy_impact_keeps_its_evidence_and_routes_to_the_full_decision():
     places = ('orders.py:preview_accept', 'orders.py:accept')
     text = 'copies of ACCEPT: orders.py:preview_accept is a diverged copy of the reference orders.py:accept'
-    long = ('they resemble the reference accept (structural similarity 1.00); calling accept or marking each copy same ACCEPT '
+    step = ('they resemble the reference accept (structural similarity 1.00); calling accept or marking each copy same ACCEPT '
             "makes them agree; whether they must stay separate is the owner's decision; if they must: python -m flowguard "
             'known add copies:ACCEPT --act ignore --why TEXT')
-    line = signals.Line('impact', 'copies:ACCEPT', 'orders:preview_accept', text, long, places)
-    assert _block([line])[1] == f'impact: {text} -> {long}'
-    # a step that leaves the line room within WIDTH: the words between the places give way, as before
-    filler = 'x' * 150
-    said = _block([signals.Line('impact', 'copies:ACCEPT', 'orders:preview_accept', text, filler, places)])[1]
-    assert said == ('impact: copies of ACCEPT: orders.py:preview_accept is a div...ference orders.py:accept -> ' + filler), said
-    assert len(said.replace(places[0], '').replace(places[1], '')) == signals.WIDTH, said
+    line = signals.Line('impact', 'copies:ACCEPT', 'orders:preview_accept', text, step, places)
+    said = _block([line])[1]
+    assert said.startswith(f'impact: {text}') and said.endswith('+1 more: ' + signals.MORE), said
+    assert signals._width(said, ('orders.py',)) <= signals.WIDTH
+    assert _block([line], everything=True)[1] == f'impact: {text} -> {step}'
 
 
 def test_unchecked_receipt_details_keep_known_test_counts_separate_from_legacy_unknowns():
@@ -1631,12 +1639,11 @@ def test_not_compared_groups_name_real_gaps_and_keep_project_tests_out_of_the_he
     [activity] = block[1:]
     expected = ('filtered plan (plan.mjs) (plan unavailable)',
                 'same FEE (fees.py:2), ledger (guard.py:14) (unverified agreements or checks)',
-                'orphan_edit (billing.py:42) (changed, ran in 0 tests)', 'legacy (no archived result)',
-                '5 functions ran in project tests (is async)')
-    assert all(phrase in activity for phrase in expected)
+                'orphan_edit (billing.py:42) (changed, ran in 0 tests)')
+    assert all(phrase in activity for phrase in expected), activity
     assert [activity.index(phrase) for phrase in expected] == sorted(activity.index(phrase) for phrase in expected)
     assert not any(name in activity for name in ('background_1', 'unchanged'))
-    assert activity.count(' -> ') == 1 and activity.endswith(' -> python -m flowguard show --last')
+    assert activity.endswith('more: python -m flowguard show --last'), activity
     alone = _block(tested)
     assert alone[0].endswith('0 red; 1.2 s') and alone[1:] == [
         'not compared: 5 functions ran in project tests (is async) -> sealed comparison unavailable']

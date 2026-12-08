@@ -367,7 +367,7 @@ def test_a_write_that_waits_for_another_run_says_so_once(tmp_path, monkeypatch, 
 
 def fixture_packages(root):
     """Two packages of one repository, as Planning Tool's web/ and api/, with a recorded ledger and one committed
-    baseline; then each package gains a handler the ledger does not list (one red line each)."""
+    baseline; then each package gains a handler the ledger does not list (one finding each)."""
     root.mkdir()
     for package in ('web', 'api'):
         (root / package / 'src').mkdir(parents=True)
@@ -420,16 +420,29 @@ def without_time(text):
     return re.sub(r'; [0-9.]+ s\b', '; T s', text)
 
 
+def _assert_package_reds(root, text):
+    exact = [
+        f'red: ledger: New unregistered fallback: {package}/src/m1.ts:4 catch any can end without raising '
+        '-> python -m flowguard ledger check prints what to change'
+        for package in ('api', 'web')
+    ]
+    assert any(line.startswith('FlowGuard ') and ': 2 red;' in line for line in text.splitlines()), text
+    assert [line for line in text.splitlines() if line.startswith('red: ')] == [
+        exact[0] + ' +1 more: python -m flowguard show --last'], text
+    saved = cli(root, 'show', '--last')
+    assert saved.returncode == 0, saved.stdout + saved.stderr
+    assert [line for line in saved.stdout.splitlines() if line.startswith('red: ')] == exact, saved.stdout
+
+
 def test_parallel_static_checks_of_two_packages_both_finish(tmp_path):
     root = tmp_path / 'pt'
     fixture_packages(root)
     runs = [cli(root, 'check', '--static', slow=(4, 3)) for _ in ('web', 'api')]
     results = [run.communicate(timeout=120) for run in runs]
-    assert [run.returncode for run in runs] == [1, 1], results       # each its two red lines, not a lock error
+    assert [run.returncode for run in runs] == [1, 1], results
     alone = cli(root, 'check', '--static')
     assert alone.returncode == 1, alone.stdout + alone.stderr
-    reds = [line for line in alone.stdout.splitlines() if line.startswith('red: ')]
-    assert len(reds) == 2 and any('api/src/m1.ts' in line for line in reds) and any('web/src/m1.ts' in line for line in reds)
+    _assert_package_reds(root, alone.stdout)
     for out, err in results:
         assert 'database is locked' not in out + err
         assert without_time(out) == without_time(alone.stdout)
@@ -445,7 +458,7 @@ def test_a_vitest_preparation_and_a_static_check_started_together_both_finish(tm
     assert prepare.returncode == 0, prepared
     assert json.loads(prepared[0].splitlines()[-1])['status'] in ('on', 'off')
     assert check.returncode == 1, checked
-    assert sum(line.startswith('red: ') for line in checked[0].splitlines()) == 2
+    _assert_package_reds(root, checked[0])
 
 
 def test_reading_the_cache_waits_for_another_runs_commit(tmp_path):
@@ -463,6 +476,6 @@ def test_reading_the_cache_waits_for_another_runs_commit(tmp_path):
     finally:
         holder.communicate(timeout=30)
     assert checked.returncode == 1, checked.stdout + checked.stderr
-    assert sum(line.startswith('red: ') for line in checked.stdout.splitlines()) == 2
+    _assert_package_reds(root, checked.stdout)
     assert last.returncode == 0, shown
     assert shown[0].startswith(f'FlowGuard {__version__} last run: check --static')

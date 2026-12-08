@@ -49,9 +49,12 @@ def test_agreements_include_typed_collection_changes_and_preserve_baseline(tmp_p
             journal.tags.append(note)
     '''})
     code, text = _static(root)
-    assert code == 1, text
-    assert 'red: writers Journal.items: journal.py:slip changes Journal.items in place (extend) outside' in text
-    assert 'red: together Journal.tags: journal.py:slip changes Journal.tags in place (append) without Journal.total' in text
+    assert code == 1 and ': 2 red' in text and sum(line.startswith('red: ') for line in text.splitlines()) == 1, text
+    saved = show(root, '--last')
+    assert any(line.startswith('red: writers Journal.items: journal.py:slip changes Journal.items in place (extend) outside')
+               for line in saved), saved
+    assert any(line.startswith('red: together Journal.tags: journal.py:slip changes Journal.tags in place (append) without Journal.total')
+               for line in saved), saved
     assert 'slip now changes Journal.items, Journal.tags in place' in text
 
     _write(root, {'journal.py': base + '''
@@ -62,8 +65,9 @@ def test_agreements_include_typed_collection_changes_and_preserve_baseline(tmp_p
             journal.total += 1
     '''})
     code, text = _static(root)
-    assert code == 1, text
-    assert {line for line in text.splitlines() if line.startswith('red: ')} == {
+    assert code == 1 and ': 2 red' in text and sum(line.startswith('red: ') for line in text.splitlines()) == 1, text
+    saved = show(root, '--last')
+    assert {line for line in saved if line.startswith('red: ')} == {
         'red: writers Journal.items: journal.py:append_outside changes Journal.items in place (append) '
         'outside Journal.__init__, Journal.add -> call Journal.__init__ or Journal.add instead',
         'red: together Journal.total: journal.py:increase_total writes Journal.total without Journal.tags '

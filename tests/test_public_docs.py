@@ -200,14 +200,17 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
     result = subprocess.run([sys.executable, str(demo)], cwd=ROOT,
                             env=dict(os.environ, PYTHONPATH=str(ROOT)), capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+    compact, receipt = result.stdout.split("=== Full FlowGuard receipt after the edit (exit 0) ===", 1)
+    assert "red: same LATE_FEE:" in receipt and "red: ledger:" in receipt
+    assert "checkout/fees.py:late_fee returns 4" in receipt and "batch/fees.py:export_fee returns 6" in receipt
     for name in ('README.md', 'README.zh-CN.md'):
         text = (ROOT / name).read_text(encoding='utf-8')
         excerpts = re.findall(r'```console\n(.*?)\n```', text, re.S)
         assert len(excerpts) == 2, name
         assert excerpts[0].startswith('Checkout total') and 'INV-42,6' in excerpts[0]
-        assert excerpts[1].startswith('red: ledger:') and 'red: same LATE_FEE:' in excerpts[1]
+        assert excerpts[1].startswith('red: ledger:') and '+1 more: python -m flowguard show --last' in excerpts[1]
         for excerpt in excerpts:
-            assert excerpt in result.stdout, (name, excerpt, result.stdout)
+            assert excerpt in compact, (name, excerpt, compact)
 
 
 def _first_use_environment(tmp_path, monkeypatch):

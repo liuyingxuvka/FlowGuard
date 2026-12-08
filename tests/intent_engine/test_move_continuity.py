@@ -5,7 +5,7 @@ from flowguard.intent.config import load_config
 from flowguard.intent.health import _module_functions
 from flowguard.intent.owners import Change
 from flowguard.structure import build
-from tests.intent_engine.test_static_check import _commit, _flowguard, _git, _static, _write
+from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _git, _static, _write
 
 
 def test_git_rename_retains_baseline_module_function_identity(tmp_path):
@@ -165,13 +165,21 @@ def save(record: Record):
     record.active = True
 '''
     _write(tmp_path, {'record.py': initial.replace('record.active = True', 'return confirm(record)') + '\n\n' + helpers})
-    _, text = _static(tmp_path)
-    assert 'moved to save, which it calls through confirm' in text
+    code, text = _static(tmp_path)
+    assert code == 0 and 'moved to save, which it calls through confirm' in text, text
     assert 'no longer writes Record.active' not in text
     _write(tmp_path, {'record.py': initial.replace('record.active = True', 'return confirm(record)') + '\n\n' +
                      helpers.replace('return save(record)', 'if record:\n        return save(record)')})
-    _, text = _static(tmp_path)
-    assert 'update no longer writes Record.active' in text and 'save now writes Record.active' in text
+    code, text = _static(tmp_path)
+    assert code == 0 and ': 0 red, 2 impact;' in text.splitlines()[0], text
+    assert _block(text) == ['impact: save now writes Record.active; 0 other writers, 0 readers (untyped reads not counted) '
+                            '+1 more: python -m flowguard show --last'], text
+    code, receipt = _flowguard(tmp_path, 'show', '--last')
+    step = '-> check them for this change only (python -m flowguard show Record.active)'
+    assert code == 0 and [line for line in receipt.splitlines() if line.startswith('impact: ')] == [
+        'impact: save now writes Record.active; 0 other writers, 0 readers (untyped reads not counted) ' + step,
+        'impact: update no longer writes Record.active; 1 other writer, 0 readers (untyped reads not counted) ' + step,
+    ], receipt
 
 
 def test_short_about_locator_names_holders_and_correct_name_resolves(tmp_path):

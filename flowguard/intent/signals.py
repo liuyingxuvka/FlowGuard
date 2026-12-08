@@ -362,6 +362,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
 
 MORE = 'python -m flowguard show --last'
 WIDTH = 200                 # characters of one line, its paths not counted
+_COMPACT_ORDER = ('red', 'changed', 'loosened', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', 'before')
 PLACES = 3                  # places one line names; more are counted
 STANDING_BACKLOG = 'standing backlog'
 BACKLOG_STEP = 'not blocking; flowguard check --static --all'
@@ -497,10 +498,10 @@ def _backlog_words(structure, legacy, width=None):
     return words()
 
 
-def _standing_line(snapshot, shown):
+def _standing_line(snapshot, shown, width=WIDTH):
     lead = f'before: {STANDING_BACKLOG}: '
     end = f' -> {BACKLOG_STEP}'
-    words = _backlog_words(*_remaining_backlog(snapshot, shown), WIDTH - len(lead) - len(end))
+    words = _backlog_words(*_remaining_backlog(snapshot, shown), width - len(lead) - len(end))
     return lead + words + end if words else ''
 
 
@@ -532,11 +533,10 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
 
 
 def render_block(lines, *, title, everything=False, files=()):
-    """The headline, all red lines, and at most two routine lines including the entire standing inventory count.
+    """The unchanged headline, then one bounded line per kind in ordinary runs.
 
-    Small reports keep their direct findings. Larger reports share an activity line without dropping names of
-    unchecked scopes, unverified agreements or ledger files, or changed functions no test reached. `--all`
-    keeps every visible detail. Untouched runtime refusals stay in the run's receipt.
+    Full reports keep the existing inventory view. The complete findings are saved before this presentation.
+    Untouched runtime refusals stay in the run's receipt.
     """
     lines = tuple(lines)
     snapshot = next((line for line in lines if line.name == STANDING_BACKLOG), None)
@@ -552,56 +552,211 @@ def render_block(lines, *, title, everything=False, files=()):
                 out.append(backlog)
         out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
         return '\n'.join(out)
-    out.extend(_said(line, names, cap=False) for line in lines if line.kind == 'red')
-    backlog = _standing_line(snapshot, ())
-    out.extend(_guard_activity(lines, names, 2 - bool(backlog)))
-    if backlog:
-        out.append(backlog)
+    groups = defaultdict(list)
+    for line in lines:
+        groups[line.kind].append(line)
+    for kind in _COMPACT_ORDER:
+        if kind == 'not compared':
+            sections = _not_compared_block(groups[kind], names, with_sources=True)
+        else:
+            sections = [(_said(line, names, cap=False), (line,)) for line in groups[kind]]
+        standing = _standing_line(snapshot, ()) if kind == 'before' else ''
+        if standing:
+            sections.insert(0, (standing, ()))
+        if sections:
+            out.append(_compact_kind(kind, sections, names, snapshot if standing else None))
     return '\n'.join(out)
 
 
-def _guard_activity(lines, names, room):
-    comparisons = [line for line in lines if line.kind == 'not compared']
-    compared = _not_compared_block(comparisons, names)
-    advisory = [line for line in lines if line.kind not in ('red', 'not compared')]
-    if len(advisory) + len(compared) <= room:
-        return [_said(line, names, cap=not line.name.startswith('docs:neighbour:')) for line in advisory] + compared
+def _compact_kind(kind, sections, names, snapshot):
+    """Fit whole findings in order and leave any overflow in the existing receipt."""
+    prefix = kind + ': '
+    parts, steps = [], set()
+    comparison_action = ''
+    for text, findings in sections:
+        body = text.removeprefix(prefix)
+        evidence, arrow, step = body.rpartition(' -> ')
+        if arrow and len(sections) > 1:
+            if kind == 'not compared' and step in _COMPARISON_STEPS:
+                body = evidence
+                if not comparison_action and step in _COMPARISON_ACTIONS:
+                    comparison_action = step
+            elif kind == 'loosened' and step in steps:
+                body = evidence
+            steps.add(step)
+        paths = {path for line in findings for place in line.places if (path := _path_of(place))}
+        protected = (*paths, *(names.get(path, path) for path in paths))
+        parts.append((body, _width(body, protected), findings, protected))
 
-    parts = list(compared)
-    if changed := next((line for line in advisory if line.kind == 'changed'), None):
-        parts.append(_said(changed, names))
-    for kind in ('loosened', 'known fixed?', 'resolved', 'known'):
-        decisions = [line for line in advisory if line.kind == kind]
-        if len(decisions) == 1:
-            parts.append(_said(decisions[0], names, cap=False))
-        elif decisions:
-            names_here = ', '.join(dict.fromkeys(_unarrowed(line.name.removeprefix(f'{kind}:')) for line in decisions))
-            step = f' -> {LOOSENED_STEP}' if kind == 'loosened' else ''
-            parts.append(f'{kind}: {names_here}{step}')
-    if not parts:
-        first = advisory[0]
-        parts.append(_said(first, names, cap=not first.name.startswith('docs:neighbour:')))
-    return [_guard_join(parts)]
+    separator = ' | '
+    total_width = len(prefix) + sum(width for _, width, _, _ in parts) + len(separator) * (len(parts) - 1)
+    if total_width <= WIDTH:
+        text = prefix + _compact_steps(body for body, _, _, _ in parts)
+        if comparison_action and ' -> ' not in text and total_width + 4 + len(comparison_action) <= WIDTH:
+            return text + ' -> ' + comparison_action
+        return text
+
+    more = sum(len(findings) for _, _, findings, _ in parts)
+    width = len(prefix)
+    shown = []
+    for body, cost, findings, protected in parts:
+        count = len(findings)
+        joining = len(separator) if shown else 0
+        remaining = more - count
+        suffix = f' +{remaining} more: {MORE}' if remaining else ''
+        if width + joining + cost + len(suffix) > WIDTH:
+            if kind == 'not compared' and findings and (spot := _compact_comparison(findings[0], names)):
+                count = 1
+                remaining = more - count
+                suffix = f' +{max(1, remaining)} more: {MORE}'
+                if width + joining + _width(spot, protected) + len(suffix) <= WIDTH:
+                    shown.append(spot)
+                    width += joining + _width(spot, protected)
+                    more = remaining
+                    continue
+            if not shown:
+                suffix = f' +{max(1, remaining)} more: {MORE}'
+                size = WIDTH - len(prefix) - len(suffix)
+                if snapshot is not None:
+                    return _standing_line(snapshot, (), WIDTH - len(suffix)) + suffix
+                places = tuple(_shorten(place, (place,), names) for line in findings for place in line.places if place)
+                return prefix + _compact_detail(prefix, body, size, protected, places) + suffix
+            break
+        shown.append(body)
+        width += joining + cost
+        more = remaining
+    return prefix + _compact_steps(shown) + f' +{max(1, more)} more: {MORE}'
 
 
-_GUARD_CHECK_STEPS = frozenset(('run their tests or check these items', 'run their tests or check these edits'))
-
-
-def _guard_join(parts):
-    """Multiple activity sections in one logical line and one route to the full details."""
-    joined, actions = [], []
-    first_kind = parts[0].partition(': ')[0] + ': '
+def _compact_steps(parts):
+    """Keep the arrow a single separator before the selected findings' actions."""
+    bodies, steps = [], {}
     for part in parts:
         body, arrow, step = part.rpartition(' -> ')
-        body = _unarrowed(body if arrow else part)
-        if step in _GUARD_CHECK_STEPS:
-            actions.append('run tests or inspect the named items')
-        elif arrow and step not in (NOT_COMPARED_STEP, 'sealed comparison unavailable'):
-            actions.append(_unarrowed(step))
-        joined.append(body.removeprefix(first_kind) if joined else body)
-    if actions:
-        joined.append('; '.join(dict.fromkeys(actions)))
-    return ' | '.join(joined) + f' -> {MORE}'
+        bodies.append((body if arrow else part).replace(' -> ', ': '))
+        if arrow:
+            steps[step] = None
+    return ' | '.join(bodies) + (' -> ' + '; '.join(steps) if steps else '')
+
+
+_COMPARISON_ACTIONS = ('run their tests or check these items', 'run their tests or check these edits')
+_COMPARISON_STEPS = frozenset((NOT_COMPARED_STEP, 'sealed comparison unavailable', *_COMPARISON_ACTIONS))
+
+
+def _compact_comparison(line, names):
+    """Where the shared wording will not fit, name a concrete gap with a short reason."""
+    group, _, _ = not_compared_details(line.detail)
+    if group not in ('needs_review', 'zero_tests') or NOT_COMPARED_UNFINISHED in line.detail:
+        return ''
+    subject = _shorten(_not_compared_subject(line, use_function=group == 'zero_tests'), line.places, names)
+    reason = 'unverified' if group == 'needs_review' else 'ran in 0 tests'
+    return f'{subject} ({reason})'
+
+
+def _compact_detail(prefix, body, size, paths, places):
+    """Keep the evidence and any complete next step that fits before the full-report link."""
+    evidence, arrow, step = body.rpartition(' -> ')
+    if not arrow:
+        evidence = body
+    if _width(evidence, paths) <= size:
+        for action in (step, step.partition('; ')[0]):
+            if action and _width(evidence + arrow + action, paths) <= size:
+                return evidence + arrow + action
+        return evidence
+    variants = (evidence, body) if prefix == 'changed: ' and _KEYED.search(evidence) else (body, evidence)
+    for full in variants:
+        capped = _cap(prefix + full, paths, places, limit=size + len(prefix), paths_only=True).removeprefix(prefix)
+        if _width(capped, paths) <= size:
+            return capped
+    if signatures := _signatures(evidence, places):
+        if summary := _compact_signatures(signatures, size, paths):
+            return summary
+    if prefix == 'impact: ' and (clauses := _compact_impact(evidence, size, paths)):
+        return clauses
+
+    protected = {piece for piece in (*paths, *places) if piece}
+    tokens = sorted(protected, key=len, reverse=True)
+    pattern = '(' + '|'.join(map(re.escape, tokens)) + ')' if tokens else None
+    pieces = [[piece, None if piece in protected else 0]
+              for piece in (re.split(pattern, evidence) if pattern else (evidence,)) if piece]
+    _give(pieces, 0, 4, _width(evidence, paths) - size)
+    bounded = ''.join(piece for piece, _ in pieces)
+    if _width(bounded, paths) <= size:
+        return bounded
+    clipped = []
+    room = size - len('...')
+    for piece, rank in pieces:
+        cost = _width(piece, paths)
+        if cost > room:
+            if rank is not None:
+                clipped.append(piece[:room].rstrip())
+            break
+        clipped.append(piece)
+        room -= cost
+    return ''.join(clipped).rstrip() + '...'
+
+
+def _compact_signatures(signatures, size, paths):
+    """If the signatures cannot fit whole, keep whole copy names and their relationship."""
+    head, *copies, tail = signatures
+    counted = re.search(r'(\d+) other cop', tail)
+    total = len(copies) + (int(counted[1]) if counted else 0)
+    for count in range(len(copies), 0, -1):
+        more = total - count
+        other = f' and {more} other cop{"y" if more == 1 else "ies"}' if more else ''
+        names = ', '.join(place for place, *_ in copies[:count])
+        said = f'{head}{names}{other} take different parameters'
+        if _width(said, paths) <= size:
+            return said
+    return ''
+
+
+def _compact_impact(evidence, size, paths):
+    """Where all writer changes will not fit, retain whole statements of what moved or changed."""
+    clauses = _clauses(evidence)
+    important = {'moved': 0, 'via': 0, 'change': 1, 'hidden': 1, 'new-writers': 1, 'kept': 2}
+    if not any(kind in ('moved', 'via') for kind, _, _ in clauses):
+        return ''
+    # A conditional helper or a move phrased as “its writes” needs the caller and fields.
+    dependent = {index for index, (kind, _, text) in enumerate(clauses)
+                 if kind == 'via' or (kind == 'moved' and text.startswith('its writes of '))}
+    needs_subject = clauses[0][0] == 'change' and bool(dependent)
+    ranked = sorted(enumerate(clauses),
+                    key=lambda item: -1 if needs_subject and item[0] == 0 else important.get(item[1][0], 3))
+    shown = {}
+    room = size
+    for index, (kind, fields, text) in ranked:
+        if kind not in important or (needs_subject and index in dependent and 0 not in shown):
+            continue
+        joining = len('; ') if shown else 0
+        if _width(text, paths) + joining > room and kind in ('moved', 'via', 'change'):
+            head, model, names, tail = fields
+            text = head + _fields_counted(names, names.split(', ', 1)[0], model) + tail
+        if _width(text, paths) + joining <= room:
+            shown[index] = text
+            room -= _width(text, paths) + joining
+    summary = '; '.join(shown[index] for index in sorted(shown))
+    if needs_subject and any(clauses[index][0] == 'moved' and index not in shown for index in dependent):
+        return _compact_move_changes(clauses, size, paths) or summary
+    return summary
+
+
+def _compact_move_changes(clauses, size, paths):
+    """Fit the move alongside the caller and other changes by counting dropped writes and shortening the call clause."""
+    parts = []
+    for kind, fields, text in clauses:
+        if kind in ('callers', 'counts'):
+            continue
+        if kind == 'moved' and text.startswith('its writes of '):
+            text = 'writes' + fields[3].replace(', which it calls (', ' (', 1)
+        elif kind == 'change' and text.startswith('no longer writes '):
+            count = len(fields[2].split(', '))
+            text = f'drops {count} write{"s" if count != 1 else ""}'
+        elif text.startswith('now deletes '):
+            text = text.removeprefix('now ')
+        parts.append(text)
+    compact = '; '.join(parts)
+    return compact if _width(compact, paths) <= size else ''
 
 
 HEALTH_WIDTH = 8_000
@@ -780,7 +935,7 @@ def _health_body(groups, shared, optional, *, budget=None):
     return out, omitted, reviewable
 
 
-def _not_compared_block(lines, names, *, everything=False):
+def _not_compared_block(lines, names, *, everything=False, with_sources=False):
     from .sources import unreadable_reason
 
     groups = defaultdict(list)
@@ -798,46 +953,46 @@ def _not_compared_block(lines, names, *, everything=False):
     for line in groups['scope']:
         subject = _not_compared_subject(line)
         if line.name == TEST_SELECTION_ALL:
-            out.append(_said(line, names, cap=False))
+            out.append((_said(line, names, cap=False), (line,)))
         elif line.name == 'not compared:' + VITEST_RECORDING_INCOMPLETE:
             reasons = not_compared_details(line.detail)[2]
             text = f'{subject}: ' + '; '.join(_one_line(reason) for reason in reasons)
-            out.append(_said(replace(line, text=text), names, cap=False))
+            out.append((_said(replace(line, text=text), names, cap=False), (line,)))
         else:
             reasons = not_compared_details(line.detail)[2]
             if not everything and reasons:
                 subject += ' (' + '; '.join(map(_unarrowed, reasons)) + ')'
-            out.append(_said(replace(line, text=subject), names, cap=False))
-    out += [_said(line, {}, cap=False) for line in unfinished]   # a test selector needs its exact path
-    out += [_said(line, names, cap=False) for line in unreadable_sources]
+            out.append((_said(replace(line, text=subject), names, cap=False), (line,)))
+    out += [(_said(line, {}, cap=False), (line,)) for line in unfinished]   # a test selector needs its exact path
+    out += [(_said(line, names, cap=False), (line,)) for line in unreadable_sources]
     for group, label, step in (
         ('needs_review', 'unverified agreements or checks', 'run their tests or check these items'),
         ('zero_tests', 'changed, ran in 0 tests', 'run their tests or check these edits'),
     ):
         listed = groups[group]
         if everything:
-            out.extend(_not_compared_named([line], names, label, step, use_function=group == 'zero_tests')
+            out.extend((_not_compared_named([line], names, label, step, use_function=group == 'zero_tests'), (line,))
                        for line in listed)
         elif listed:
-            out.append(_not_compared_named(listed, names, label, step, use_function=group == 'zero_tests'))
+            out.append((_not_compared_named(listed, names, label, step, use_function=group == 'zero_tests'), listed))
     unknown = groups['unknown']
     if everything:
-        out.extend(_said(line, names, cap=False) for line in unknown)
+        out.extend((_said(line, names, cap=False), (line,)) for line in unknown)
         for line in groups['project_tests']:
             _, count, reasons = not_compared_details(line.detail)
             said = _reason_summary(_ranked_reasons([reasons]))
             tests = f'{count} test' + ('s' if count != 1 else '')
-            out.append(_not_compared_named([line], names, f'ran in {tests}, {said}', 'sealed comparison unavailable'))
+            out.append((_not_compared_named([line], names, f'ran in {tests}, {said}', 'sealed comparison unavailable'), (line,)))
     else:
         if unknown:
-            out.append(_summary(unknown, names))
+            out.append((_summary(unknown, names), unknown))
         if tested := groups['project_tests']:
             said = _reason_summary(_ranked_reasons(not_compared_details(line.detail)[2] for line in tested))
             noun = 'function' if len(tested) == 1 else 'functions'
             head = f'not compared: {len(tested)} {noun} ran in project tests'
             step = 'sealed comparison unavailable'
-            out.append(f'{head} ({_middle(said, WIDTH - len(head) - len(step) - 7)}) -> {step}')
-    return out
+            out.append((f'{head} ({_middle(said, WIDTH - len(head) - len(step) - 7)}) -> {step}', tested))
+    return out if with_sources else [text for text, _ in out]
 
 
 def _not_compared_named(lines, names, label, step, *, use_function=False):
@@ -906,8 +1061,7 @@ def _summary_subjects(lines, names, said):
     counted = f'{len(lines)} {noun}{"s" * (len(lines) != 1)}'
     named = [subjects[0]] if len(lines) == 1 else \
         [f'{counted}: ' + ', '.join(subjects[:-1]) + ' and ' + subjects[-1]] if len(lines) <= PLACES else []
-    kept = [*(names.get(path, path) for line in lines for path in map(_path_of, line.places) if path),
-            *(_shorten(place, (place,), names) for line in lines for place in line.places if place)]
+    kept = [names.get(path, path) for line in lines for path in map(_path_of, line.places) if path]
     if len(lines) == 1:
         fixed = _width(f'not compared:  () -> {NOT_COMPARED_STEP}', kept)
         reason = _middle(said, max(WIDTH - fixed - _width(subjects[0], kept), min(len(said), REASONS_KEPT)))
@@ -1033,7 +1187,7 @@ _KEYED = re.compile(r'(\(.*?\))( now )((?:adds|removes|changes) .*)(; \d+/\d+ in
 _GIVE = ((0, 36), (1, 4), (0, 4))      # (rank, characters kept at least) in the order the text gives way
 
 
-def _cap(said, paths=(), places=()):
+def _cap(said, paths=(), places=(), *, limit=WIDTH, paths_only=False):
     """`said` within WIDTH characters besides the paths and places (`path:symbol`) it names. Its head up to the first
     ': ' (kind and subject), its places and the step after the last ' -> ' stay whole; the rest gives way in the middle
     of its longest stretches, cut to one length together: first the input the line is about (a changed line's inputs,
@@ -1051,8 +1205,10 @@ def _cap(said, paths=(), places=()):
     line is; the decoder's text gives way."""
     unreadable = re.findall(r'(\S+) ' + re.escape(NO_TEXT), said)
     paths = (*paths, *unreadable)
+    counted = paths if paths_only else (*places, *paths)
+
     def width(text):
-        return _width(text, (*places, *paths))
+        return _width(text, counted) + WIDTH - limit
     if width(said) <= WIDTH:
         return said
     if said.startswith('impact: '):
@@ -1081,7 +1237,8 @@ def _cap(said, paths=(), places=()):
         end = body.rfind(': ', 0, first) if first > 0 else body.find(': ')
         if end > 3:
             pieces, body = [['on ', None], *stretches(body[3:end], 0), [': ', None]], body[end + 2:]
-    changed = (_CHANGED.fullmatch(body) or _KEYED.fullmatch(body)) if head.startswith('changed: ') else None
+    keyed = _KEYED.fullmatch(body) if head.startswith('changed: ') else None
+    changed = (keyed or _CHANGED.fullmatch(body)) if head.startswith('changed: ') else None
     if changed:
         # its inputs, then its words (never cut) and its values or the keys that changed, in turn
         parts = changed.groups()
@@ -1095,7 +1252,7 @@ def _cap(said, paths=(), places=()):
     shortest = min(least for _, least in _GIVE) + 3          # what a stretch that gives way keeps at last
     if width(head + ''.join(piece if own is None else piece[:shortest] for piece, own in pieces) + arrow + step) > WIDTH:
         return said
-    for rank, least in _GIVE:
+    for rank, least in ((0, 4), (1, 4)) if paths_only and keyed else _GIVE:
         _give(pieces, rank, least, total() - WIDTH)
     return head + ''.join(piece for piece, _ in pieces) + arrow + step
 
@@ -1276,7 +1433,9 @@ def _signatures(said, places):
     parenthesis); the tail from the words after the last copy on, its step too. None for any other line, and where
     `places` leave a copy the words name unknown (it would read as part of a return type)."""
     body, arrow, step = said.rpartition(' -> ')
-    end = _APART.search(body) if arrow else None
+    if not arrow:
+        body, step = said, ''
+    end = _APART.search(body)
     if end is None:
         return None
     at = []

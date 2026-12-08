@@ -14,7 +14,7 @@ from tests.intent_engine import _cli_fixture
 from tests.intent_engine._cli_fixture import display_text as _text
 
 from flowguard import __version__
-from flowguard.intent import anchors
+from flowguard.intent import anchors, signals
 
 SOURCE = str(Path(__file__).resolve().parents[2])
 KWP = Path(__file__).resolve().parents[1] / 'fixtures/kwp_rounding'
@@ -161,6 +161,14 @@ def _block(text):
 
 def _lines(text, prefix='lead: '):
     return [line for line in text.splitlines() if line.startswith(prefix)]
+
+
+def _compact_impact(text, *paths):
+    [line] = _lines(text, 'impact: ')
+    summary, overflow, detail = line.rpartition(' +1 more: ')
+    assert overflow and detail == 'python -m flowguard show --last', text
+    assert signals._width(line, paths) <= 200, line
+    return line, summary
 
 
 def _facts(text, file='policy.py'):
@@ -1063,12 +1071,17 @@ def test_a_new_copy_of_a_registered_owner_is_an_impact(tmp_path):
     rules = tmp_path / 'rules.py'
     rules.write_text(rules.read_text(encoding='utf-8') + '\n\ndef again(amount: float) -> float:\n    return 0.5 * amount\n', encoding='utf-8')
     code, text = _check(tmp_path)
-    # 5.1: the step says how they resemble and who decides (R101); 5.0 said `fix it, or say why in your report`.
-    assert code == 0 and _block(text)[1:] == [
-        'impact: copies of HALF: rules.py:again is a copy of the reference rules.py:half -> they answer as the reference half '
-        'on 11 representative values (not a proof); calling half or marking each copy same HALF keeps them in agreement; '
-        "whether they must stay separate is the owner's decision; if they must: python -m flowguard known add copies:HALF "
-        '--act ignore --why TEXT'], text
+    impact, summary = _compact_impact(text, 'rules.py')
+    assert code == 0 and _block(text)[1:] == [impact], text
+    evidence = 'impact: copies of HALF: rules.py:again is a copy of the reference rules.py:half'
+    resembles = 'they answer as the reference half on 11 representative values (not a proof)'
+    assert summary == f'{evidence} -> {resembles}', text
+    # The full step still says how the copies resemble and who decides (R101).
+    receipt = _cli_fixture.last(tmp_path)
+    assert (
+        f'{evidence} -> {resembles}; calling half or marking each copy same HALF keeps them in agreement; whether they '
+        "must stay separate is the owner's decision; if they must: python -m flowguard known add copies:HALF --act ignore --why TEXT"
+    ) in receipt.splitlines(), receipt
 
 
 def test_a_typescript_data_owner_turns_a_new_prisma_write_outside_its_writers_red(tmp_path):
@@ -1327,11 +1340,8 @@ def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(t
     (tmp_path / 'src/a.ts').write_text(body.format(limit=10).replace('* 100) / 100', '* 1000) / 1000'), encoding='utf-8')
     static = lambda: _check(tmp_path, '--static')
     code, text = static()
-    assert code == 0 and _block(text)[1:] == [
-        'before: copies total at a.ts:total differed from b.ts:total at task start '
-        '-> there at task start; yours to change if your task is about it',
-        'before: standing backlog: 1 open structure issue (copy total) -> not blocking; flowguard check --static --all',
-    ], text
+    [before] = _block(text)[1:]
+    assert code == 0 and before.startswith('before: standing backlog: 1 open structure issue (copy total)'), text
     cfg = load_config(tmp_path)
     original = cache.read_last(cfg, cache.STATIC)
     assert [(line['kind'], line['places']) for line in original['lines'] if line['name'] == 'copies:total'] == [
@@ -1374,11 +1384,16 @@ def test_a_copies_problem_this_task_made_is_impact_and_known_add_with_act_ignore
     _project(tmp_path, {'src/a.ts': body.format(scale=100), 'src/b.ts': body.format(scale=100)})
     (tmp_path / 'src/a.ts').write_text(body.format(scale=1000), encoding='utf-8')
     code, text = _check(tmp_path, '--static')
-    # 5.1: one line names both copies the task made differ (PTW-4.252-2), its step how they resemble and who decides
-    assert code == 0 and _block(text)[1:] == [
-        'impact: copies save: a.ts:save and b.ts:save differ -> they resemble (structural similarity 1.00); keeping one '
-        "implementation or marking each copy same SAVE makes them agree; whether they must stay separate is the owner's "
-        'decision; if they must: python -m flowguard known add copies:save --act ignore --why TEXT'], text
+    # The summary names both copies the task made differ (PTW-4.252-2).
+    impact, summary = _compact_impact(text, 'a.ts', 'b.ts')
+    assert code == 0 and _block(text)[1:] == [impact], text
+    assert summary == 'impact: copies save: a.ts:save and b.ts:save differ -> they resemble (structural similarity 1.00)', text
+    receipt = _cli_fixture.last(tmp_path)
+    assert (
+        'impact: copies save: src/a.ts:save and src/b.ts:save differ -> they resemble (structural similarity 1.00); '
+        'keeping one implementation or marking each copy same SAVE makes them agree; whether they must stay separate is the '
+        "owner's decision; if they must: python -m flowguard known add copies:save --act ignore --why TEXT"
+    ) in receipt.splitlines(), receipt
     _known_ignore(tmp_path, 'copies:save', 'the two save functions round to different units on purpose')
     code, text = _check(tmp_path, '--static')
     assert code == 0 and _block(text)[1:] == ['loosened: known.copies-save added with act = "ignore" -> name it in your report; '
@@ -1423,7 +1438,11 @@ def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path
     code, text = _check(tmp_path)
     difference = ("declarations Kind: a/kinds.py:2 declares 'guest' | 'member'; "
                   "b/kinds.py:2 declares 'guest' | 'member' | 'staff'")
-    assert code == 0 and _block(text)[1:] == [f'impact: {difference} -> {declaration_step.format("Kind")}', standing], text
+    impact, summary = _compact_impact(text, 'a/kinds.py', 'b/kinds.py')
+    assert code == 0 and _block(text)[1:] == [impact, standing], text
+    assert summary == f'impact: {difference} -> these declarations differ in their values', text
+    receipt = _cli_fixture.last(tmp_path)
+    assert f'impact: {difference} -> {declaration_step.format("Kind")}' in receipt.splitlines(), receipt
     current = cache.read_last(cfg, cache.REPO)
     assert current['stamp'] > original['stamp']
     assert [(line['kind'], line['text'], line['step']) for line in current['lines'] if line['name'] == 'declarations:Kind'] == [
@@ -1435,10 +1454,16 @@ def test_two_typescript_union_declarations_with_different_members_are_a_lead(tmp
     (tmp_path / 'frontend/src').mkdir(parents=True)
     (tmp_path / 'frontend/src/lending.ts').write_text("export type LendingStatus = 'DRAFT' | 'ACTIVE';\n", encoding='utf-8')
     code, text = _check(tmp_path)
-    assert code == 0 and _block(text)[1:] == [
-        "impact: declarations LendingStatus: backend/src/lending.ts:1 declares 'ACTIVE' | 'DRAFT' | 'ENDED'; frontend/src/lending.ts:1 declares "
-        "'ACTIVE' | 'DRAFT' -> these declarations differ in their values; whether they must differ is the owner's decision; "
-        'python -m flowguard known add declarations:LendingStatus --act leave --why TEXT records that'], text
+    impact, summary = _compact_impact(text, 'backend/src/lending.ts', 'frontend/src/lending.ts')
+    assert code == 0 and _block(text)[1:] == [impact], text
+    difference = ("impact: declarations LendingStatus: backend/src/lending.ts:1 declares 'ACTIVE' | 'DRAFT' | 'ENDED'; "
+                  "frontend/src/lending.ts:1 declares 'ACTIVE' | 'DRAFT'")
+    assert summary == difference, text
+    receipt = _cli_fixture.last(tmp_path)
+    assert (
+        f"{difference} -> these declarations differ in their values; whether they must differ is the owner's decision; "
+        'python -m flowguard known add declarations:LendingStatus --act leave --why TEXT records that'
+    ) in receipt.splitlines(), receipt
 
 
 def test_a_copy_this_change_makes_diverge_from_the_reference_is_new_never_broken_at_task_start(tmp_path):
@@ -1463,10 +1488,15 @@ def test_a_copy_this_change_makes_diverge_from_the_reference_is_new_never_broken
     code, text = _check(root)
     shown = _block(text)
     assert code == 0 and not any(line.startswith('before: ') for line in shown), text
-    assert 'impact: copies of ACCEPT: orders.py:preview_accept is a diverged copy of the reference orders.py:accept ' \
-           '-> they resemble the reference accept (structural similarity 1.00); calling accept or marking each copy same ' \
-           "ACCEPT makes them agree; whether they must stay separate is the owner's decision; if they must: " \
-           'python -m flowguard known add copies:ACCEPT --act ignore --why TEXT' in shown, text
+    _, summary = _compact_impact(text, 'orders.py')
+    divergence = 'impact: copies of ACCEPT: orders.py:preview_accept is a diverged copy of the reference orders.py:accept'
+    resembles = 'they resemble the reference accept (structural similarity 1.00)'
+    assert summary == f'{divergence} -> {resembles}', text
+    receipt = _cli_fixture.last(root)
+    assert (
+        f'{divergence} -> {resembles}; calling accept or marking each copy same ACCEPT makes them agree; whether they must '
+        "stay separate is the owner's decision; if they must: python -m flowguard known add copies:ACCEPT --act ignore --why TEXT"
+    ) in receipt.splitlines(), receipt
 
 
 def test_copies_meant_to_differ_are_recorded_by_known_add_with_act_ignore(tmp_path):
@@ -1560,10 +1590,12 @@ def test_two_copies_a_task_adds_apart_are_one_impact_line_whose_detail_locates_t
     step = _decides('copies:display_ancestry', 'they resemble (structural similarity 0.87)',
                     'keeping one implementation or marking each copy same DISPLAY_ANCESTRY makes them agree')
     code, text = _check(tmp_path, '--static')
-    assert code == 0 and _block(text)[1:] == [
-        f'impact: copies display_ancestry: app/psp.py:display_ancestry and web/psp.py:display_ancestry differ -> {step}'], text
+    impact, summary = _compact_impact(text, 'app/psp.py', 'web/psp.py')
+    evidence = 'impact: copies display_ancestry: app/psp.py:display_ancestry and web/psp.py:display_ancestry differ'
+    assert code == 0 and _block(text)[1:] == [impact], text
+    assert summary == f'{evidence} -> they resemble (structural similarity 0.87)', text
     shown = _cli_fixture.last(tmp_path).splitlines()
-    line = shown.index(f'impact: copies display_ancestry: app/psp.py:display_ancestry and web/psp.py:display_ancestry differ -> {step}')
+    line = shown.index(f'{evidence} -> {step}')
     assert shown[line + 1:line + 7] == [
         '    app/psp.py:1 display_ancestry(nodes, start): called by no function through a call the map resolved',
         '    web/psp.py:1 display_ancestry(nodes, start): structural similarity 0.87 to the first copy; called by 1 function '
@@ -1621,9 +1653,8 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
     finding = ('before: copies _literal at model_source.py:_literal differed from build_runtime.py:_literal at task start '
                '-> there at task start; yours to change if your task is about it')
     headline, *block = _block(text)
-    assert code == 0 and block == [
-        finding, 'before: standing backlog: 1 open structure issue (copy _literal) '
-                 '-> not blocking; flowguard check --static --all'], text
+    [before] = block
+    assert code == 0 and before.startswith('before: standing backlog: 1 open structure issue (copy _literal)'), text
     status, full = _flowguard(tmp_path, 'show', '--last', '--full')
     assert status == 0 and headline in full, full
     shown = full.splitlines()
@@ -1678,7 +1709,9 @@ def test_a_third_copy_a_task_adds_names_the_copies_it_differs_from_and_its_detai
                 '-> not blocking; flowguard check --static --all')
     code, text = _check(tmp_path, '--static')
     headline, *block = _block(text)
-    assert code == 0 and block == [impact, standing], text
+    [shown, backlog] = block
+    assert code == 0 and backlog == standing and shown.startswith('impact: copies _section: '), text
+    assert all(f'report_{name}.py:_section' in shown for name in 'abc'), shown
     status, full = _flowguard(tmp_path, 'show', '--last', '--full')
     assert status == 0 and headline in full, full
     shown = full.splitlines()
