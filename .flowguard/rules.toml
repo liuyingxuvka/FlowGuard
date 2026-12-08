@@ -78,7 +78,7 @@ text = "When the 6.4 round is finished and its release checks pass, the implemen
 source = 'R20261207-e7ec "我是希望到时候那个 Codex 做完就直接发六点四，然后也不需要我同意，直接合并到主分支等等。"'
 
 [rule.unique-value]
-text = "FlowGuard is a tool, not an AI; its work goes to what an AI cannot do even when it reviews alone, such as consistency before and after a change and across conversations, so that its value is unique and cannot be replaced."
+text = "FlowGuard is a tool, not an AI; it puts weight on what an AI cannot do even when it reviews alone, such as consistency before and after a change and across conversations, so that its value is unique and cannot be replaced."
 source = 'R20261207-8ef7 "但是有些东西是 AI 即使单独复查也没有办法的，比如说前后的一致性啊，跨聊天的一致性啊等等，就是。我们要的是它有独特价值，而且确实是无可替代的价值，应该是这种，对吧？应该往这上面工作。"'
 
 [rule.no-final-confirmation]
@@ -92,3 +92,7 @@ source = 'R20261207-6e0e "然后到底那个如果说是功能短文要变成七
 [rule.round-reaches-for-the-best]
 text = "Each FlowGuard round analyses and runs the experiments it needs first, then builds everything the evidence settles in that same round, aiming at the best end state; settled work is not spread over a schedule of later versions."
 source = 'R20261208-0c0a "下一轮就应该直接就是按照这些点去去分析，然后去进行实验等等，然后尽量就是我们每一次都是往最高最最好的终极状态来做。"'
+
+[rule.useful-tool-for-ai]
+text = "FlowGuard is judged by whether it is a genuinely useful tool that makes up for an AI's own weaknesses, including by being more convenient and faster than the AI's own way; that an AI could in principle rebuild a part of it does not by itself rule that part out."
+source = 'R20261208-447e "就是它是不是一个非常好用的工具，交给 AI 能帮助 AI 去补足它自己的缺点等等，甚至是更方便、更快的使用等等，是我是这意思。"'
