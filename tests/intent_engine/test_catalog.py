@@ -628,12 +628,19 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
         evidence = "the current source was reviewed"
         reviewed_at = "2026-12-07T10:01:02Z"
         fingerprint = "{REVIEW_VERSION}{'a' * 64}"
+
+        [known.legacy]
+        sites = ["src/fees.py:fee"]
+        why = "the old fee stays for now"
+        act = "leave"
     """})
     current = sources.catalog(cfg)
     assert not current.issues, current.issues
+    # a new leave entry silences a finding: loosened. A new review of a historical finding is bound to the reviewed
+    # source and never waives a red, so it is not a loosening (as in 6.3.0; test_standing_backlog.py keeps the review flow)
     assert [(line.kind, line.name, line.text) for line in sources.catalog_changes(cfg, baseline)] == [
         ('recorded', 'recorded:rule.three-days', 'rule.three-days added'),
-        ('loosened', 'loosened:known.fees', 'known.fees added with act = "reviewed"'),
+        ('loosened', 'loosened:known.legacy', 'known.legacy added with act = "leave"'),
     ]
     _commit(tmp_path, message='new recorded agreements')
     if runner == 'pytest':
@@ -645,13 +652,15 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
         output = capsys.readouterr().out
     lines = [line for line in output.splitlines() if line.startswith(('loosened: ', 'recorded: '))]
     assert lines == [
-        'loosened: known.fees added with act = "reviewed" -> ' + signals.LOOSENED_STEP,
+        'loosened: known.legacy added with act = "leave" -> ' + signals.LOOSENED_STEP,
         'recorded: rule.three-days added',
     ], output
+    assert 'known.fees' not in output, output
     assert cli.show_last(cfg, full=True) == 0
     shown = capsys.readouterr().out
     assert 'recorded: rule.three-days added' in shown and 'source: doc SPEC.md "At most three days."' in shown, shown
-    assert 'loosened: known.fees added with act = "reviewed"' in shown, shown
+    assert 'loosened: known.legacy added with act = "leave"' in shown, shown
+    assert 'known.fees added' not in shown, shown
     assert 'agreement record changes ' in shown, shown
 
 
