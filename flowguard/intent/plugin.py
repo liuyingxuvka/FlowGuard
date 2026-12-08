@@ -51,6 +51,7 @@ class SignalReports(list):
         self.deliveries = []
         self.agreement_results = set()
         self.agreement_seconds = 0.0
+        self.copy_comparisons = []
         self.ordinary_targets = ()
 
 
@@ -141,6 +142,7 @@ class Session:
         self._timing_lock = threading.Lock()
         self._command_steps = steps_active()
         self.phase_seconds = Counter()
+        self.map_subphases = Counter()
         self.map_work = Counter()
         self.setup_seconds = 0.0
         self.tool_seconds = time.perf_counter() - timing
@@ -451,7 +453,8 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
     sample, old)` one sealed run of it, `place(target)` a copy's `path:line`, which the reason of a pair whose
     baseline could not run names it by (`signals.copy_answers`). Returns what the run reports: `grey` reasons (not
     compared), the `same:NAME` finding (`signals.copies_issue`: a pair red where this change broke it, old where it
-    already differed at the baseline) or None, and `ran` when every copy answered every compared input. `no_inputs`
+    already differed at the baseline) or None, and `ran` when every copy answered every compared input.
+    `agreed_inputs` counts the successful complete inputs of an otherwise conclusive agreement. `no_inputs`
     says why nothing was compared when no input could be made ('': nothing is said). `said`: the group's flowguard
     comments already show copies that take different parameters (`anchors._index`), whose one red is theirs; an input
     a copy cannot take is still not run on it, and no line of this comparison says so again. Otherwise such copies are
@@ -460,7 +463,7 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
     import ast
     from types import SimpleNamespace
     from . import cells as C, runtime as R, signals
-    out = SimpleNamespace(grey=[], issue=None, ran=False)
+    out = SimpleNamespace(grey=[], issue=None, ran=False, agreed_inputs=0)
     def value(result):
         return result.get('value') if result['status'] == 'ok' else {'raises': result.get('error')}
     def equal(left, right):
@@ -476,6 +479,7 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
     owner = next((places[point['target']] for point in points if point['anchor'].owner), None)
     named = {point['target']: f'{point["file"]}:{point["qual"]}' for point in points}     # the 4.3 places
     rows = []       # (input, current answers, baseline answers, places whose baseline could not run)
+    complete_values = 0
     unavailable = False     # a copy that could not run sealed on an input: the copies were not all compared
     unrun = {}      # {place: why its baseline could not run}, said where a pair it is in is not compared
     # Copies that take different parameters: an input one of them takes and another cannot be given (a boolean check
@@ -515,6 +519,8 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
             if json.dumps(row, sort_keys=True) in recorded_keys:
                 out.grey.append(name + ': copies raise exceptions')
                 continue
+        if len(outcomes) == len(points) and all(result['status'] == 'ok' for result in outcomes):
+            complete_values += 1
         rows.append((row,
                      [(point['target'], value(result)) for point, result, _ in answered],
                      {point['target']: (value(past), past['status'] == 'raised') for point, _, past in answered
@@ -549,6 +555,8 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no 
     if fresh or old:
         out.issue = signals.copies_issue(name, fresh, old, places=list(named.values()), files={point['file'] for point in points})
     out.ran = bool(rows) and not unavailable and not open_lines and not unfit
+    if out.ran and not (out.grey or out.issue or unrun or said) and len(rows) == len(inputs):
+        out.agreed_inputs = complete_values
     return out
 
 
@@ -839,6 +847,7 @@ class Observations:
         # The 4.3 lines (`signals.collect`): findings by (name, member), what was not compared and why, the changed
         # lines, and for `show --last` the unchanged points an explicit comparison compared.
         self.findings, self.unchecked, self.changes, self.compared = {}, {}, [], []
+        self.copy_comparisons, self.summarized_argument_calls = [], set()
         self.lines, self.ignored, self.carried = [], 0, set()
         self.copies = []            # the same-name findings of `_compare` (`signals.copies_issue`)
         self.issues = []            # other findings made whole: a source that failed at the baseline, catalog problems
@@ -1124,7 +1133,7 @@ class Observations:
     def _compare(self):
         """Only after the session: sources and JSON samples enter the sealed owner."""
         import ast
-        from . import runtime as R
+        from . import runtime as R, signals
         sources, samples, items = {}, {}, []
         def source(point, old=False):
             key = point['file'], old
@@ -1159,10 +1168,13 @@ class Observations:
         def comparable(a, b):
             return (a['status'] != 'unavailable' and b['status'] != 'unavailable'
                     and not (a['status'] == b['status'] == 'raised' and a['error'] == b['error']))
+        refused_calls = {}
         for index, point, _, _, _ in self.records:
             reading = self.runtime.readings[index]
             if reading.sample is not None:
                 samples.setdefault(point['target'], {})[json.dumps(reading.sample, sort_keys=True)] = reading.sample
+            elif point['anchor'] and point['kind'] == 'sensor':
+                refused_calls.setdefault(point['name'], {})[index] = reading.unrecorded_arguments
         for target, calls in samples.items():
             calls = list(calls.values())
             point = self.points[target]
@@ -1202,7 +1214,6 @@ class Observations:
             items.append(dict(name=point['name'], file=point['file'], line=line,
                               unanchored=point['anchor'] is None, status='grey' if reasons else 'ok', complete=not reasons,
                               rows=rows, changed=changes, total=len(calls), reasons=list(dict.fromkeys(reasons))))
-            from . import signals
             if changes:
                 self.changes.append(signals.changed_line(point['qual'], target, point['file'], line, changes, len(rows),
                                                          why=point['why'] if point['anchor'] is None else '', decode=R._decoded))
@@ -1221,28 +1232,38 @@ class Observations:
             if len(points) < 2:
                 continue
             # a copy whose file was deleted or rewritten during the run is not compared; the others still are
+            available = []
             for point in points:
                 if lost(point):
                     place = self._place(point['target'])
                     self._unchecked(f'{point["qual"]} ({place})', [lost(point)], function=point['target'], places=(place,))
-            points = [point for point in points if not lost(point)]
-            if len(points) < 2:
+                else:
+                    available.append(point)
+            if len(available) < 2:
                 continue
             # copies as they were at the baseline are an old matter (R99), not this change's: when no test reached
             # them they say nothing, and when a test's call of one gave no JSON input neither does that (`report`);
             # check --all compares every group itself
-            fresh = any(map(self._touched_copy, points))
+            fresh = any(map(self._touched_copy, available))
             if fresh:
                 self.fresh_copies.add(name)
             else:
                 self.old_copies.add(name)
-                if not any(point['target'] in reached for point in points):
+                if not any(point['target'] in reached for point in available):
                     continue
-            recorded = [_declared(point, sample['inputs']) for point in points for sample in samples.get(point['target'], {}).values()]
+            recorded = [_declared(point, sample['inputs']) for point in available
+                        for sample in samples.get(point['target'], {}).values()]
             with timed_step('same-name copies'):
-                found = compare_copies(name, points, recorded, source, run, self._place,
+                found = compare_copies(name, available, recorded, source, run, self._place,
                                        no_inputs='no recorded JSON inputs' if fresh else '', said=name in apart,
                                        took=name in self._parameters_then())
+            refusals = refused_calls.get(name)
+            if (fresh and found.agreed_inputs and len(available) == len(points)
+                    and refusals and all(refusals.values()) and 'ended early' not in self.state.selection
+                    and not self.state.session_errors
+                    and not any(point['target'] in self.unhooked for point in points)):
+                self.summarized_argument_calls.update(refusals)
+                self.copy_comparisons.append(signals.copy_recording_summary(name, found.agreed_inputs, len(refusals)))
             if fresh or found.ran:
                 self.checked_copies.add(name)
             if fresh and found.grey:
@@ -1456,7 +1477,8 @@ class Observations:
                 reading = self.runtime.readings[index]
                 if reading.target == point['target'] or not self._ordinary_point(point):
                     self.function_tests.setdefault(point['target'], set()).update(reading.tests & self.state.ordinary_selected)
-                if reading.sample is None and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies):
+                missing = reading.sample is None and index not in self.summarized_argument_calls
+                if missing and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
                     self._unchecked_point(point, line, reading.reasons or ['no comparable JSON result'])
             already_reported = {function for _, function in self.unchecked if function}
@@ -1523,6 +1545,7 @@ class Observations:
                             found = owners.static_findings(self.cfg, graph, anchors.collect(graph), self.runtime.baseline,
                                                           everything=everything, coverage=True, coverage_model=model)
                         self.agreement_map_seconds = found.coverage_seconds
+                        self.state.map_subphases.update(found.phase_seconds)
                         if collector is not None:
                             collector.static[key] = found
                     self.structure = found.summary         # the session brief's count of open structure problems
@@ -1537,6 +1560,7 @@ class Observations:
                                 snapshot = owners.static_findings(self.cfg, graph, anchors.collect(graph),
                                                                   self.runtime.baseline)
                                 self.structure = snapshot.summary
+                                self.state.map_subphases.update(snapshot.phase_seconds)
                         if catalog:
                             # Invalid catalog entries are red even when an unchanged run skips the map checks (D4).
                             self.issues.extend(sources.input_findings(self.cfg, self.state.get_map))
@@ -1641,6 +1665,7 @@ class Observations:
             collector.append(report)
             collector.deliveries.append(delivery)
             collector.agreement_seconds += self.state.phase_seconds[COVERAGE_PHASE]
+            collector.copy_comparisons.extend(self.copy_comparisons)
         else:
             self.text = self.block(self.seconds())
         # The reds no failed test carries: a lost observation, a copy, a static finding; the ledger's
@@ -1735,6 +1760,8 @@ class Observations:
         if anchors.COVERAGE_PHASE in measured:
             phases['map checks'] = max(0.0, phases['map checks'] - self.agreement_map_seconds)
             phases[anchors.COVERAGE_PHASE] = self.agreement_map_seconds + measured[anchors.COVERAGE_PHASE]
+        phases['map checks'] = max(0.0, phases['map checks'] - sum(self.state.map_subphases.values()))
+        phases.update(self.state.map_subphases)
         phases['report'] = max(0.0, seconds - sum(phases.values()))
         changed = [point for point in self.points.values() if point.get('changed')]
         timing = signals.run_timing(phases, jobs={key: self.replay_jobs[key] for key in ('baseline runs', 'current runs')},
@@ -1743,7 +1770,8 @@ class Observations:
                                     map_work={name: self.state.map_work[name] for name in ('parsed', 'linked')})
         return signals.last_run(self.lines, self.ignored, scope=self.state.run_scope, run='pytest', stamp=self.state.started,
                                 baseline=self.missing or self.runtime.baseline, kind=self.baseline_kind,
-                                title=self.block(seconds).partition('\n')[0], seconds=seconds, compared=self.compared,
+                                title=self.block(seconds).partition('\n')[0], seconds=seconds,
+                                compared=[*self.compared, *self.copy_comparisons],
                                 pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing,
                                 function_tests={target: sorted(tests) for target, tests in self.function_tests.items()})
 

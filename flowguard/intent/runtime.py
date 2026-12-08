@@ -1335,6 +1335,7 @@ class Reading:
     json_result: object = None
     index: int = -1
     tests: set = field(default_factory=set)     # every test that called with this encoded input
+    unrecorded_arguments: bool = False          # the only recording refusal was in the bound arguments
 
 class _ObserverHub:
     """One monitoring/trace owner, with local boundaries and optional discovery."""
@@ -1927,6 +1928,7 @@ class Runtime:
         if key is None or receiver is not None:
             receiver_reason = 'not JSON data' if retain_actual else 'a method: its receiver is not JSON data'
             reading.reasons.append(reason or receiver_reason)
+            reading.unrecorded_arguments = key is None and receiver is None
         else:
             reading.sample = dict(args=json.loads(_json(list(bound.args))), kwargs=json.loads(_json(dict(bound.kwargs))),
                                   inputs=json.loads(key))
@@ -1959,11 +1961,14 @@ class Runtime:
         return value
 
     def _record(self, reading, recorded, value=None, *, raised=False, retain_actual=True):
-        if not raised:
+        if raised:
+            reading.unrecorded_arguments = False
+        else:
             try:
                 reading.json_result = _checked(value, frozenset(), context='' if retain_actual else 'result')
             except (Refused, ValueError, TypeError, RecursionError) as error:
                 reading.sample = None
+                reading.unrecorded_arguments = False
                 reading.reasons.append(str(error))
         if recorded is not None:
             recorded(reading)
