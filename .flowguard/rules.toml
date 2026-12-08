@@ -104,3 +104,7 @@ source = 'R20261208-b679 "到底什么东西 AI 自己检查不到、检查不�
 [rule.plain-words]
 text = "Explain things to the owner in plain everyday Chinese they understand: short sentences, what was done, what comes next and what it means for them, without internal ids, file names, code terms or English jargon unless the owner asks for them."
 source = 'R20261208-bc24 "能不能用我听得懂的话说？"'
+
+[rule.release-7-1-without-asking]
+text = "When the 7.1 round that follows 7.0 is finished and all its release checks pass, the implementing AI publishes 7.1.0 and merges it to main without asking the owner again."
+source = 'R20261208-7736 picked "直接发布"'
