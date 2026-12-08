@@ -54,10 +54,10 @@ PROJECT_RULES = '''<!-- flowguard:start -->
 ## FlowGuard rules for the project agent
 1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.
 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.
-3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision.
+3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.
 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.
 5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) returned a different result for the input shown. Fix it or explain the intended change. `impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and agreement a `not checked in this run` line names: nothing verified it in this run.
-6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = "ask"` (`known add` writes one).
+6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = "ask"` (`known add` writes one). Keep a one-place bug fix covered by an ordinary regression test, outside FlowGuard agreements.
 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.
 <!-- flowguard:end -->
 '''
@@ -1383,12 +1383,12 @@ def _stored_text(name, raw):
 
 
 def _choice_view(cfg, identifier, row):
-    """`show R106` of a choice: the owner's reply (or that he selected with no words of his own), the options the agent
+    """`show R106` of a choice: the owner's reply (or that they selected with no words of their own), the options the agent
     offered as the agent's words, and the option text each pick is."""
     def block(name, raw):
         text = _stored_text(name, raw)
         return text if text.endswith(('\n', '\r')) else text + '\n'
-    said = ("the owner selected, with no words of his own:" if row['reply'] == 'selected' else "the owner's reply:")
+    said = ("the owner selected, with no words of their own:" if row['reply'] == 'selected' else "the owner's reply:")
     return (f'OWNER {identifier} chose among options the agent offered\n{said}\n'
             + block(f'.flowguard/requests/{identifier}.md', read_request_bytes(cfg.root, identifier))
             + f"options the agent offered (the agent's words, not the owner's) {row['offer']}:\n"
@@ -2045,11 +2045,22 @@ class _Own:
         self.touched = set()    # the members of its own findings this change touches (`signals.deliver`)
         self.cached_intent = None   # valid cache data, read alongside the checked change's scope
         self.production_legacy = None  # ledger inventory from the direct route when no pytest batch ran
+        self.ledger_phase_seconds = Counter()
 
     def red(self, family, name, subject, what, step, *, places=(), files=(), detail=()):
         from .signals import finding
         self.issues.append(finding(family, name, subject, [what], step, places=places, files=[file for file in files if file],
                                    detail=detail))
+
+    def ledger(self, result):
+        from .ledger import extra_lines
+
+        self.production_legacy = result.production_legacy
+        self.ledger_phase_seconds.update(result.phase_seconds)
+        issues, ran = _ledger_findings(result)
+        self.issues += issues
+        self.lines += extra_lines(result)
+        self.ran |= ran
 
     def history(self, messages):
         """The reds of the intent rules' history (`history.check`): a rule or row removed without its reason."""
@@ -2443,6 +2454,9 @@ def check(cfg, *, everything=False, deep=False, base=None):
         legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
     found = _owner_findings(cfg, everything=everything, base=base,
                             static=reports.static.get((cfg.root, base, everything)), production_legacy=legacy)
+    found.phase_seconds = Counter(found.phase_seconds)
+    found.phase_seconds.update(own.ledger_phase_seconds)
+    found.phase_seconds.update(reports.ledger_phase_seconds)
     deliveries = list(reports.deliveries)
     touched = set(found.touched_files).union(*(part['touched_files'] for part in deliveries))
     if own.cached_intent is not None:
@@ -2499,7 +2513,8 @@ def check(cfg, *, everything=False, deep=False, base=None):
             function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds,
-                                          timing=_agreement_timing(coverage_seconds, seconds, 'check',
+                                          compared=tuple(dict.fromkeys(reports.copy_comparisons)),
+                                          timing=_agreement_timing(coverage_seconds, seconds, 'check', found,
                                                                    reports.changed_points),
                                           function_tests={target: sorted(tests) for target, tests in function_tests.items()}),
                     sealed_copies=copy_updates)
@@ -2524,13 +2539,15 @@ def _cached_agreement_results(model, data, candidates):
             yield line.name, line.function
 
 
-def _agreement_timing(coverage, total, other, changed):
-    """A check's agreement coverage and other own time, and the size of what it observed: the changed agreement
-    functions of its pytest batches (`plugin.SignalReports.changed_points`, function -> file); a static check observes
-    none."""
+def _agreement_timing(coverage, total, other, found, changed):
+    """A check's agreement coverage, the phases its findings measured apart (`found.phase_seconds`) and its other own
+    time, and the size of what it observed: the changed agreement functions of its pytest batches
+    (`plugin.SignalReports.changed_points`, function -> file); a static check observes none (`changed` is empty)."""
     from . import anchors, signals
 
-    return signals.run_timing({anchors.COVERAGE_PHASE: coverage, other: max(0.0, total - coverage)}, jobs={},
+    measured = {anchors.COVERAGE_PHASE: coverage, **found.phase_seconds}
+    measured[other] = max(0.0, total - sum(measured.values()))
+    return signals.run_timing(measured, jobs={},
                               changed=len(changed), files=len(set(changed.values())), observations={})
 
 
@@ -2635,14 +2652,18 @@ def static_check(cfg, *, everything=False, base=None):
     from . import anchors, health, ledger as fallbacks, owners, signals, sources
     if base is not None and (problem := cache.base_problem(cfg, base)):
         raise MapError(problem)
-    start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
-    baseline_context = cache.baseline_context(cfg, start[1], start[2])
-    with closing(build(cfg.root, roots=cfg.roots)) as graph:
+    with cache.baseline_metadata_timing() as baseline_metadata, ExitStack() as stack:
+        start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
+        baseline_context = cache.baseline_context(cfg, start[1], start[2])
+        graph = stack.enter_context(closing(build(cfg.root, roots=cfg.roots)))
         index = anchors.collect(graph)
         found = owners.static_findings(cfg, graph, index, base, everything=everything, coverage=True)
         baseline = owners.baseline(cfg, base)
         result = fallbacks.evaluate(cfg, graph, baseline=baseline, memo=not everything, inventory=everything) if fallbacks.path(cfg).is_file() \
             else fallbacks.absent(cfg, baseline)
+        found.phase_seconds = Counter(found.phase_seconds)
+        found.phase_seconds.update(result.phase_seconds)
+        found.phase_seconds.update(baseline_metadata)
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
         legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []
@@ -2681,7 +2702,7 @@ def static_check(cfg, *, everything=False, base=None):
         scope = cache.REPO if target else cache.STATIC
         payload = signals.last_run(lines, ignored, scope=scope, run='check --static', stamp=started, baseline=start[0],
                                    kind=start[1], title=heading, seconds=seconds,
-                                   timing=_agreement_timing(coverage_seconds, seconds, 'static', {}))
+                                   timing=_agreement_timing(coverage_seconds, seconds, 'static', found, {}))
         with graph.con:
             cache.save_structure(graph.con, found.summary)
         if not target:          # inside vitest the vitest report keeps the run, these lines among its own
@@ -2866,13 +2887,7 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     if not model.declared_items() and not everything and not retry_incomplete:
         # No intent item runs, so the ledger the plugin would report is compared here without pytest.
         from .owners import baseline as owner_baseline
-        from .ledger import extra_lines
-        result = _ledger_result(cfg, owner_baseline(cfg, base))
-        own.production_legacy = result.production_legacy
-        issues, ran = _ledger_findings(result)
-        own.issues += issues
-        own.lines += extra_lines(result)
-        own.ran |= ran
+        own.ledger(_ledger_result(cfg, owner_baseline(cfg, base)))
         own.history(historical)
         return 0
     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
@@ -2955,6 +2970,10 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
                                              syntax=syntax if syntax != previous_syntax else None)
     from .owners import baseline as owner_baseline
     revision = owner_baseline(cfg, base)
+    if not run:
+        from .ledger import changed_since
+        if changed_since(cfg, revision):
+            own.ledger(_ledger_result(cfg, revision))
     if revision is not None and executed:
         old = cache.scan(cfg, history._texts(cfg, revision, cfg.rel(cfg.intent)))['rules']
         current = data['summary']['rules']
@@ -4481,18 +4500,22 @@ def ledger(cfg, operation):
                           'run python -m flowguard init')
         print('\n'.join(report))
         return 0
-    from .signals import missing_start
+    from . import signals, sources
     # A recorded task start this repository lacks compares nothing (`cache.task_start`); the check says so first,
     # with the next step, as the title of pytest, `check` and `check --static` does.
     commit, kind = cache.task_baseline(cfg)
-    missing = [missing_start(commit)] if kind == 'missing' else []
-    result = _ledger_result(cfg, None if missing else commit)
+    missing = [signals.missing_start(commit)] if kind == 'missing' else []
+    baseline = None if missing else commit
+    result = _ledger_result(cfg, baseline)
+    changes = fallbacks.loosened_lines(result) + sources.catalog_changes(cfg, baseline)
+    notices = list(signals.render_record_changes(changes, details='run check --static, then show --last'))
+    unchecked = ['not checked: ' + line for line in result.grey]
     if not result.present and not result.red:
-        unchecked = ['not checked: ' + line for line in result.grey]
         print('\n'.join([*missing, *unchecked,
-                         f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.']))
+                         f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.',
+                         *notices]))
         return 0
-    print('\n'.join([*missing, fallbacks.summary(result), *fallbacks.lines(result), *('not checked: ' + line for line in result.grey)]))
+    print('\n'.join([*missing, fallbacks.summary(result), *fallbacks.lines(result), *unchecked, *notices]))
     return int(bool(result.red or result.sections))
 
 
@@ -4519,25 +4542,25 @@ def _input_name(name):
 def requests(cfg, options):
     if options.operation == 'add' and options.offer is None and (options.picked or options.selected):
         raise MapError('choice_offer_missing: --picked and --selected record the owner\'s pick among options you '
-                       'offered; pass those options with --offer FILE, byte for byte as he saw them')
+                       'offered; pass those options with --offer FILE, byte for byte as they saw them')
     if options.operation == 'add' and options.offer is not None:
         if not options.picked:
             raise MapError('choice_picked_missing: --offer needs --picked TEXT, the whole text of the option the owner '
-                           'picked as the offer spells it (once for each option he picked)')
+                           'picked as the offer spells it (once for each option they picked)')
         if options.offer == '-' and options.file == '-':
             raise MapError('choice_offer_stdin: the reply and the offer cannot both come from stdin; pass the offer '
                            'as a file')
         item = store_choice(cfg.root, _input_bytes(options.file), _input_bytes(options.offer), options.picked,
                             identifier=options.identifier, selected=options.selected, supersedes=options.supersedes,
                             name=_input_name(options.file), offer_name=_input_name(options.offer))
-        # A selected answer is what the interface returned for his pick, no reply of his.
+        # A selected answer is what the interface returned for their pick, no reply of their own.
         reply = 'the answer selected' if item['reply'] == 'selected' else "the owner's reply"
         print(f'stored {item["id"]} (choice: {reply} {item["bytes"]} bytes, the agent\'s options '
               f'{item["offer"]["bytes"]} bytes, {len(item["picked"])} picked; sha {item["sha256"][:12]})')
         from .differences import display
         display(f'if this choice sets a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] text = "..." '
                 f'source = \'{item["id"]} picked "<words of the picked option>"\''
-                + (f' or \'{item["id"]} "<his exact words>"\'' if item['reply'] == 'typed' else ''))
+                + (f' or \'{item["id"]} "<their exact words>"\'' if item['reply'] == 'typed' else ''))
     elif options.operation == 'add':
         raw = _input_bytes(options.file)
         item = store_request(cfg.root, raw, identifier=options.identifier, supersedes=options.supersedes,
@@ -4576,7 +4599,7 @@ def requests(cfg, options):
                     state += f' ({item["protection"]})'
                 if item['kind'] == 'choice':
                     state += (f' ({len(item["picked"])} picked; '
-                              + ('selected with no words of his own)' if item['reply'] == 'selected' else 'his reply typed)'))
+                              + ('selected with no words of their own)' if item['reply'] == 'selected' else 'their reply typed)'))
                 for notice in item['notices']:
                     state += f'; {notice}'
             print(f'  {item["id"]} {item["kind"] or "unverified"} {item["received"]} {state}')
@@ -4641,12 +4664,12 @@ def main(argv=None):
     add.add_argument('--kind', action=_KindOption, what='req add --kind {value}',
                      replacement='python -m flowguard req add FILE --id R<n>')
     add.add_argument('--supersedes', action='append', default=[])
-    add.add_argument('--offer', metavar='FILE', help="the options you offered the owner, byte for byte: FILE is then his "
-                     "reply to them, stored with the options as your words")
+    add.add_argument('--offer', metavar='FILE', help="the options you offered the owner, byte for byte: FILE is their reply, "
+                     "stored with the options as your words")
     add.add_argument('--picked', action='append', default=[], metavar='TEXT',
-                     help='with --offer: the whole text of an option he picked, as the offer spells it (once for each)')
+                     help='with --offer: the whole text of an option they picked, as the offer spells it (once for each)')
     add.add_argument('--selected', action='store_true',
-                     help='with --offer: he picked without typing; FILE is the answer as the interface returned it')
+                     help='with --offer: they picked without typing; FILE is the answer as the interface returned it')
     operations.add_parser('list')
     retire = operations.add_parser('retire')
     retire.add_argument('identifier')

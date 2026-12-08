@@ -1013,7 +1013,7 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
                    'policy.py:visible_projects(user, projects): list take different parameters')
     same_block = f'{same_before} -> {leave}'
     detail = ("    if requirements changed, first store the owner's new typed words with python -m flowguard req add - --id "
-              'R<n>, or his pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE '
+              'R<n>, or their pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE '
               '--picked "TEXT", then update rule tests/intent/decisions.py:2')
     # nothing touched: no line, and no intent item fails
     assert runs() == ([(0, [])] * 3, ['3 passed, 4 unverified'])

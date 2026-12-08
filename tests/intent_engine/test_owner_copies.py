@@ -1340,8 +1340,11 @@ def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(t
     (tmp_path / 'src/a.ts').write_text(body.format(limit=10).replace('* 100) / 100', '* 1000) / 1000'), encoding='utf-8')
     static = lambda: _check(tmp_path, '--static')
     code, text = static()
-    [before] = _block(text)[1:]
-    assert code == 0 and before.startswith('before: standing backlog: 1 open structure issue (copy total)'), text
+    impact, before = _block(text)[1:]
+    # U3 e): the one edited member of the copy group names its unedited peer (`health.copy_peer_impacts`)
+    assert code == 0 and impact == ('impact: a.ts:total changed; same-named peers: b.ts:total '
+                                     '-> check whether they need the same edit'), text
+    assert before.startswith('before: standing backlog: 1 open structure issue (copy total)'), text
     cfg = load_config(tmp_path)
     original = cache.read_last(cfg, cache.STATIC)
     assert [(line['kind'], line['places']) for line in original['lines'] if line['name'] == 'copies:total'] == [
@@ -1653,7 +1656,9 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
     finding = ('before: copies _literal at model_source.py:_literal differed from build_runtime.py:_literal at task start '
                '-> there at task start; yours to change if your task is about it')
     headline, *block = _block(text)
-    [before] = block
+    impact, before = block
+    assert impact == ('impact: model_source.py:_literal changed; same-named peers: build_runtime.py:_literal '
+                      '-> check whether they need the same edit'), text
     assert code == 0 and before.startswith('before: standing backlog: 1 open structure issue (copy _literal)'), text
     status, full = _flowguard(tmp_path, 'show', '--last', '--full')
     assert status == 0 and headline in full, full
@@ -1776,3 +1781,30 @@ def test_a_copies_line_names_only_the_copies_whose_body_differs_from_its_own(tmp
     code, text = _check(tmp_path, '--static', '--all')
     assert code == 0 and _block(text)[1:] == [f'impact: copies f: {said} -> {step}' for said in (
         'a/m.py:f and b/m.py:f, c/m.py:f differ', 'b/m.py:f and a/m.py:f differ', 'c/m.py:f and a/m.py:f differ')], text
+
+
+def test_copy_peer_impact_counts_edits_in_each_same_named_group(tmp_path):
+    body = '''\
+def {name}(items, rate):
+    total = 0
+    for item in items:
+        if item > {limit}:
+            total += item * rate
+        else:
+            total += item
+    return round(total, 2)
+'''
+
+    def source(invoice, shipping):
+        return (body.format(name='scale_invoice', limit=invoice) + '\n\n'
+                + body.format(name='round_shipping', limit=shipping))
+
+    _project(tmp_path, {'a.py': source(10, 1), 'b.py': source(20, 2), 'c.py': source(30, 3)})
+    (tmp_path / 'a.py').write_text(source(40, 4), encoding='utf-8')
+    (tmp_path / 'b.py').write_text(source(50, 2), encoding='utf-8')
+
+    code, text = _check(tmp_path, '--static')
+    assert code == 0 and ': 0 red' in _block(text)[0], text
+    cues = [line for line in _cli_fixture.last(tmp_path).splitlines() if 'same-named peers:' in line]
+    assert cues == ['impact: a.py:round_shipping changed; same-named peers: b.py:round_shipping, c.py:round_shipping '
+                    '-> check whether they need the same edit'], cues

@@ -25,6 +25,7 @@ WRITER_FILES = 3             # files writing one field without an owner before i
 # R99, R101: a change that adds a writer is told so once; which functions should write the field is a design matter.
 WRITER_STEP = "which functions should write it may be the owner's decision; name it in your report"
 SIMILAR_COPY = 0.8           # shape similarity of two same-name functions that makes them copies
+COPY_PEER_PHASE = 'copy peer impact'
 CREATING = ('create', 'createMany', 'createManyAndReturn', 'upsert:create', 'upsert:update', 'update', 'updateMany',
             'updateManyAndReturn', 'sql:insert', 'sql:update')   # code that makes or keeps rows of a table
 DELETING = ('delete', 'deleteMany', 'nested:delete', 'nested:deleteMany', 'sql:delete')
@@ -828,6 +829,33 @@ def copies(change, index, *, before=False, reuse=False, grouped=None):
     if own_groups:
         grouped.save()
     return found
+
+
+def copy_peer_impacts(issues, touched, known):
+    """Name all existing peers when exactly one member of an unregistered copy group was edited."""
+    from .signals import COPY_PEER_NOTICE, Line, ignore_covers
+
+    for issue in issues:
+        if (issue.family != 'copies' or not issue.review_sites or not issue.nodes & touched
+                or ignore_covers(issue, known)):
+            continue
+        groups = {}
+        # Several functions in the same files can belong to one finding. Each edit belongs to its own copy group.
+        for member in issue.parts:
+            site = member[1]
+            groups.setdefault(site.rpartition(':')[2], []).append(member)
+        for members in groups.values():
+            edited = [member for member in members if member[0] in touched]
+            if len(edited) != 1:
+                continue
+            function, place, difference, _ = edited[0]
+            peers = tuple(site for ident, site, _, _ in members if ident != function)
+            # A new member's existing impact already names these locations when it differs from every peer.
+            if function in issue.fresh and difference == f'and {", ".join(peers)} differ':
+                continue
+            yield Line('impact', COPY_PEER_NOTICE + issue.name, function,
+                       f'{place} changed; same-named peers: {", ".join(peers)}',
+                       'check whether they need the same edit', (place, *peers), (f'finding {issue.name}',))
 
 
 # ---- fields several files write without an owner -------------------------------------------------

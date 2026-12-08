@@ -202,7 +202,7 @@ FlowGuard preserves bytes and can verify a citation. The person or AI saving the
 <details>
 <summary>CLI details: recording owner choices, rule citations, and local cache</summary>
 
-When the owner picks from options you offered, store both together: `python -m flowguard req add reply.md --id R2 --offer options.md --picked "A. Keep one version"`. The reply file holds his answer as it reached you; the options file holds the exact options shown (kept as agent words in `.flowguard/requests/offers/`); add `--selected` when he clicked without typing, and the reply file then holds what the interface returned for his pick, not words of his.
+When the owner picks an offered option, store both: `python -m flowguard req add reply.md --id R2 --offer options.md --picked "A. Keep one version"`. The reply file holds their answer as it reached you. Store the exact options as agent words in `.flowguard/requests/offers/`. If they picked without typing, add `--selected`. The reply file then holds the response the interface returned for their pick.
 Cite picks as `R2 picked "Keep one version"` and typed replies as `R2 "words"`. A plain `req add` reply shorter than 40 bytes reminds you about `--offer`.
 
 In `show rules` and `show rule.<id>`, `(quote found in R1)` verifies the archive quotation, cited intent tests show their last pytest receipt, and unbacked rules say `cited by no intent test: nothing checks this rule against code`.

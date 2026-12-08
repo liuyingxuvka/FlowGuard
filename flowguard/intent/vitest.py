@@ -19,6 +19,7 @@ from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON
 
 ADAPTER = Path(__file__).resolve().parents[1] / 'adapters' / 'vitest'
 LIMIT = 64                                       # same-name inputs, after the real tests
+_NON_JSON_OBSERVATION = 'only JSON data arguments and results are recorded'
 STRING_CONTEXTS = frozenset({'compare', 'case', 'member', 'set'})
 WRAPPABLE = ('function_declaration', 'generator_function_declaration')
 FUNCTION_VALUES = ('arrow_function', 'function_expression', 'function', 'generator_function')
@@ -1116,7 +1117,8 @@ def prepare(root, package=None):
     started = time.perf_counter()
     since = len(LOCK_WAITS)             # this run's waits for the cache's write lock are those after these
     cfg = load_config(root)
-    commit, label, kind = _baseline(cfg)
+    with cache.baseline_metadata_timing() as baseline_metadata:
+        commit, label, kind = _baseline(cfg)
     differs = _differs(cfg, commit) if commit else []
     changed = [rel for rel in differs if _ecma(rel)]
     # Same-name functions are always planned, including runs without a source change.
@@ -1143,6 +1145,7 @@ def prepare(root, package=None):
     # says so above the package's earlier lines. Each active run leases this plan, independent of the package note.
     cache.keep_last(cfg, started=(scope, time.time(), 'vitest', since) if on else None, plan=path)
     data['prepare_seconds'] = time.perf_counter() - started
+    data['prepare_baseline_metadata_seconds'] = baseline_metadata[cache.BASELINE_METADATA_PHASE]
     atomic_write_text(path, json.dumps(data, ensure_ascii=False))
     if not on:
         return dict(status='off', reason=OFF, seconds=data['prepare_seconds'])
@@ -1560,19 +1563,23 @@ def _observations(directory, interrupted=(), *, unreadable=None):
     return records
 
 
-def _observed_tests(cfg, records):
-    """The selected Vitest task IDs for each probe reported by a worker that ran a test."""
+def _observed_details(cfg, records):
+    """The reported Vitest test identities and input-only refusals per observation point."""
     from collections import Counter
-    observed = {}
+    observed, refusals = {}, {}
     for record in records:
         for point, tests in record.get('function_tests', {}).items():
             observed.setdefault(point, {}).update(tests)
+        for point, count in record.get('argument_refusals', {}).items():
+            if type(count) is not int or count <= 0:
+                raise ValueError('a Vitest argument refusal count must be a positive integer')
+            refusals[point] = refusals.get(point, 0) + count
     result = {}
     for point, tests in observed.items():
         labels = {task: f'{cfg.rel(Path(location["file"]))}::{location["name"]}' for task, location in tests.items()}
         copies = Counter(labels.values())
         result[point] = sorted(f'{label} [{task}]' if copies[label] > 1 else label for task, label in labels.items())
-    return result
+    return result, refusals
 
 
 def _counterexample(point, records):
@@ -1682,7 +1689,8 @@ def closed_rows(data, records):
     """Compare source-only functions after the session, using real JSON inputs and copy neighbours. Returns the
     rows, the reasons by point, the reasons of real calls by point (a call the test made that was not recorded or
     could not run; a copy neighbour that gives NaN is none), by same name what the input limit left out
-    (`signals.copy_inputs`) with the actual recording files when available, and the number of sealed jobs sent to Node."""
+    (`signals.copy_inputs`) with the actual recording files when available, the number of sealed jobs sent to Node,
+    and the selected shared inputs for each group."""
     import subprocess
     from .signals import copy_inputs
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
@@ -1786,7 +1794,7 @@ def closed_rows(data, records):
                 same=any(_same(args, sample) for sample in shared.get(point['name'], ())),
                 copies={copy['id']: outcome(copy['id'], False, args) for copy in point['copies']},
                 old_copies={copy['id']: outcome(copy['id'], True, args) for copy in point['copies']}))
-    return rows, reasons, real, cuts, len(jobs)
+    return rows, reasons, real, cuts, len(jobs), shared
 
 
 def _plain(encoded):
@@ -1824,7 +1832,7 @@ def _rule_shown(item):
 
 
 def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None, static_reported=False,
-          recording_complete=True, tests_ran=False):
+          argument_refusals=None, recording_complete=True, tests_ran=False):
     """What this run found, as the 4.3 block reads it (`delivered`): `delivery` holds same-name copies as family
     'same' (one member per input: red where this change broke a pair that agreed at the baseline, before where the
     copies already differed on that input, `signals.copy_partition`), the changed line of each planned function (a
@@ -1848,7 +1856,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     parameters (`anchors._index`, `static_lines`): their red is that line alone, and no line of this run says it again.
     Where they do not, copies that take different parameters and answered apart are one line of this run, old where
     they took these parameters at the task start (the plan's `old_parameters`, `owners.old_parameters`), as the map
-    checks judge them."""
+    checks judge them. `argument_refusals` counts actual input-only rejections, apart from the original reasons.
+    A complete group comparison can move them to the saved comparison note when the recorder completed."""
     from . import cache, cells as C, signals
     from .engine import CONFLICT, Engine, PredicateError, outcome_eq
     from .health import LINES_ONLY, Issue
@@ -1866,6 +1875,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                              for file, entry in data['files'].items()},
                 unplanned=[item for item in data['unplanned'] if item.get('anchored', False) or item['id'] in homed])
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
+    argument_refusals = argument_refusals or {}
     function_tests = function_tests or {}
     function_tests = {ident: tests for ident, tests in function_tests.items()
                       if ident in points and _inside(cfg, points[ident]['rel'], package)}
@@ -1891,11 +1901,12 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         name = f'same:{point["name"]}' if point['anchored'] else f'rule:{rules[0]}'
         lines.append(signals.unreached(name, ident, point['name'], f'{point["rel"]}:{point["target_line"]}', rules))
     started = time.perf_counter()
-    rows, reasons_by_point, real_reasons, cuts, jobs = closed_rows(data, records)
+    rows, reasons_by_point, real_reasons, cuts, jobs, shared = closed_rows(data, records)
     sealed_seconds = time.perf_counter() - started
     calls = {}
     for record in records:
         calls.setdefault(record['id'], []).append(record)
+    called = calls.keys() | argument_refusals.keys()
     issues, lines, unchecked = [], [], {}
     edited = set(data['touched'])           # the declarations this change adds, edits or removes
     def skipped(subject, reasons, *, function='', places=(), needs_review=False):
@@ -1912,12 +1923,16 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         subject = f'{point["name"]} ({where})'
         collected = [dict(row, label=case_class(point, row['in'])) for row in rows.get(ident, ())]
         reasons = list(reasons_by_point.get(ident, []))
+        rejected_input = ident in argument_refusals
+        if rejected_input:
+            # Keep the existing fallback wording until the copy group's comparison can account for these calls.
+            reasons.insert(0, _NON_JSON_OBSERVATION)
         if point['skip']:
             reasons.append(point['skip'])
         rows[ident] = collected
         copy_only = any(copy['id'] == ident for other in points.values() for copy in other['copies']
-                        if calls.get(other['id']))
-        if not calls.get(ident) and not collected:
+                        if other['id'] in called)
+        if ident not in called and not collected:
             # A copy no test reached that this change leaves as it was is an old matter, not this change's (R99),
             # whether or not its source can be sealed: its sealed source is compared (`changed`), and the map's
             # fingerprint of its code (`touched`) tells an edit of one that cannot be sealed, as `binding_edited`
@@ -1941,7 +1956,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         if not collected or not point['changed']:
             # Unchanged, it is compared only as a copy: when some of its inputs ran, a copy neighbour that did not
             # (a source number taken as a year that gives NaN) leaves nothing uncompared; a real call still does.
-            shown = reasons if not collected else [reason for reason in reasons if reason in real_reasons.get(ident, ())]
+            shown = reasons if not collected else [reason for reason in reasons if reason in real_reasons.get(ident, ())
+                                                    or (rejected_input and reason == _NON_JSON_OBSERVATION)]
             if shown:
                 skipped(subject, shown, function=ident, places=(where,))
             continue
@@ -1975,10 +1991,12 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     comparisons = []
     missing = lambda answer: isinstance(answer, dict) and '$missing' in answer
     threw = lambda answer: isinstance(answer, dict) and '$threw' in answer
-    for ident, point in sorted(points.items(), key=lambda pair: not bool(calls.get(pair[0]))):
-        if not point['copies'] or point['name'] in handled:
+    unplanned_groups = {item['name'] for item in data['unplanned'] if item.get('anchored')} if argument_refusals else set()
+    for ident, point in sorted(points.items(), key=lambda pair: pair[0] not in called):
+        name = point['name']
+        if not point['copies'] or name in handled:
             continue
-        handled.add(point['name'])
+        handled.add(name)
         group = [ident, *(copy['id'] for copy in point['copies'])]
         places = {target: f'{points[target]["rel"]}:{points[target]["fn"]}' for target in group}     # the 4.3 places
         reference = next((places[target] for target in group if points[target].get('owner')), None)
@@ -1986,6 +2004,9 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         recorded_keys = {json.dumps(record['args'], sort_keys=True) for target in group
                          for record in calls.get(target, ()) if 'args' in record}
         current_rows, compared_inputs = [], []
+        rejected = (sum(argument_refusals.get(target, 0) for target in group)
+                    if argument_refusals and recording_complete else 0)
+        compared_keys = set() if rejected else None
         # JS/TS passes arguments by position: copies whose parameter names differ at a position an input fills
         # (a check of one project beside a projection of projects) are given it as different inputs; a TS/JS comment
         # declares no other names (`same NAME` alone)
@@ -2010,6 +2031,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                     continue
             if len(answers) == len(group):
                 compared_inputs.append(inputs)
+                if compared_keys is not None and not any(threw(answer) for _, answer in answers):
+                    compared_keys.add(row['call_key'])
             current_rows.append((inputs, answers, {places[target]: (answer, threw(answer)) for target, answer in old if not missing(answer)},
                                  {places[target] for target, answer in old if missing(answer)}))
         fresh, old, unknown = signals.copy_partition(current_rows, _same, _shown, owner=reference, total=len(group),
@@ -2041,12 +2064,29 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             compared_new.update(group)
         if fresh or old or unknown or differ:
             continue
-        agreed.add(point['name'])
+        agreed.add(name)
+        summary = ''
+        if (compared_keys and name not in named and name not in unplanned_groups
+                and not cuts[name]['recorded'] and not cuts[name]['numbers']
+                and compared_keys == {json.dumps(args, sort_keys=True) for args in shared[name]}
+                and all(new and reason == 'baseline: ' + ABSENT
+                        for target in group for reason in reasons_by_point.get(target, ()))):
+            summary = signals.copy_recording_summary(name, len(compared_keys), rejected)
+            for target in group:
+                if target not in argument_refusals:
+                    continue
+                member = points[target]
+                subject = f'{name} ({member["rel"]}:{member["target_line"]})'
+                entry = unchecked.get((subject, target))
+                if entry:
+                    entry['reasons'] = [reason for reason in entry['reasons'] if reason != _NON_JSON_OBSERVATION]
         if new:
             count = len(compared_inputs)
-            comparisons.append(f'new since the baseline (its history is not compared); '
-                               f'same {point["name"]} compared on {count} input{"s" if count != 1 else ""}: agree')
+            comparisons.append('new since the baseline (its history is not compared); '
+                               + (summary or f'same {name} compared on {count} input{"s" if count != 1 else ""}: agree'))
             comparisons.extend(f'    ({inputs})' for inputs in compared_inputs)
+        elif summary:
+            comparisons.append(summary)
     # rules on the observed calls and replayed classes, as the pytest side checks a reading
     engine = Engine(model)
     # a rule's source is judged with this run's comparison commit, as in pytest: none outside Git, before the first
@@ -2088,7 +2128,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             usable = [(inputs, actual) for inputs, actual in observed
                       if all(name in inputs and C.kind_of(kind).accepts(inputs[name]) for name, kind in rule.fields.items())]
             if not usable:
-                if calls.get(ident) or function_tests.get(ident):
+                if ident in called or function_tests.get(ident):
                     skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) observation lacks the inputs this rule reads ({", ".join(rule.fields)})'],
                             places=(declared, site), needs_review=True)
                 elif point.get('code_changed') and _inside(cfg, point['rel'], package):
@@ -2325,16 +2365,19 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     named = {line.name.partition(':')[2] for line in static['lines']
              if line.name.startswith('same:') and line.function == signals.PARAMETERS} if static else frozenset()
     judging = time.perf_counter()
-    if data is None:
-        rel = cfg.rel(Path(plan_path))
-        _, label, kind = _baseline(cfg)
-        result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), comparisons=[],
-                      jobs=0, sealed_seconds=0.0, changed=0, changed_files=0, delivery=signals.delivery(
-            lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
-    else:
-        result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
-                       function_tests=_observed_tests(cfg, records), static_reported=static is not None,
-                       recording_complete=not reasons, tests_ran=any('function_tests' in record for record in records))
+    with cache.baseline_metadata_timing() as verification_metadata:
+        if data is None:
+            rel = cfg.rel(Path(plan_path))
+            _, label, kind = _baseline(cfg)
+            result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), comparisons=[],
+                          jobs=0, sealed_seconds=0.0, changed=0, changed_files=0, delivery=signals.delivery(
+                lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
+        else:
+            function_tests, refusals = _observed_details(cfg, records)
+            result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
+                           function_tests=function_tests, static_reported=static is not None,
+                           argument_refusals=refusals, recording_complete=not reasons,
+                           tests_ran=any('function_tests' in record for record in records))
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if reasons:
@@ -2344,17 +2387,18 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
         # the block prints this item on a line of its own (`signals.render_block`)
         rel = cfg.rel((Path(package) if package else cfg.root) / STATIC_TEST)
         own.append(signals.not_compared(rel, [signals.MAP_CHECKS_NOT_RUN], places=(rel,), scope=True))
-    unchecked, reporter_coverage, static_coverage = (), 0.0, 0.0
-    if static is None:
-        backlog, unchecked, reporter_coverage = _unreported_backlog(cfg, package)
-        if backlog is not None:
-            own.append(backlog)
-        static_verdicts = []
-    else:
-        unchecked = [line for line in static['lines'] if line.kind == signals.NOT_CHECKED]
-        static_verdicts = [line for line in static['lines'] if line.kind != signals.NOT_CHECKED]
-        static_coverage = next((phase['seconds'] for phase in (static.get('timing') or {}).get('phases', ())
-                                if phase['name'] == anchors.COVERAGE_PHASE), 0.0)
+    unchecked, reporter_coverage, static_phases = (), 0.0, {}
+    with cache.baseline_metadata_timing() as report_metadata:
+        if static is None:
+            backlog, unchecked, reporter_coverage = _unreported_backlog(cfg, package)
+            if backlog is not None:
+                own.append(backlog)
+            static_verdicts = []
+        else:
+            unchecked = [line for line in static['lines'] if line.kind == signals.NOT_CHECKED]
+            static_verdicts = [line for line in static['lines'] if line.kind != signals.NOT_CHECKED]
+            static_phases = {phase['name']: phase['seconds'] for phase in (static.get('timing') or {}).get('phases', ())
+                             if phase['name'] != 'static'}
     started_coverage = time.perf_counter()
     if unchecked:
         # a function this run already says no test reached keeps that one line (`judge`, `signals.unchecked_agreements`),
@@ -2373,12 +2417,25 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     red = sum(line.kind == 'red' for line in lines)
     mine = sum(line.kind == 'red' and (line.kind, line.name, line.function) not in carried for line in lines)
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
-    phases = {'prepare': float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0)), 'hooks': hooked,
+    metadata_phase = cache.BASELINE_METADATA_PHASE
+    prepare = float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0))
+    raw_metadata = os.environ.get('FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS', '')
+    prepare_metadata = float(raw_metadata) if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', raw_metadata) else 0.0
+    if not (math.isfinite(prepare_metadata) and 0 <= prepare_metadata <= prepare):
+        prepare_metadata = 0.0
+    static_seconds = static['seconds'] - sum(static_phases.values()) if static else 0
+    static_metadata = static_phases.pop(metadata_phase, 0.0)
+    phases = {'prepare': prepare - prepare_metadata, 'hooks': hooked,
               'recording': recorded, 'sealed compare': result['sealed_seconds'],
-              'static': static['seconds'] - static_coverage if static else 0, 'verification': verification}
+              'static': static_seconds, 'verification': verification - verification_metadata[metadata_phase]}
+    static_coverage = static_phases.pop(anchors.COVERAGE_PHASE, 0.0)
     if static_coverage or reporter_coverage:
         phases[anchors.COVERAGE_PHASE] = static_coverage + reporter_coverage
-    phases['report'] = time.perf_counter() - started - verification - result['sealed_seconds'] - reporter_coverage
+    phases[metadata_phase] = (prepare_metadata + static_metadata + verification_metadata[metadata_phase]
+                              + report_metadata[metadata_phase])
+    phases.update(static_phases)
+    phases['report'] = (time.perf_counter() - started - verification - result['sealed_seconds'] - reporter_coverage
+                        - report_metadata[metadata_phase])
     seconds = sum(phases.values())
     timing = signals.run_timing(phases, jobs={'sealed compare': result['jobs']}, changed=result['changed'],
                                 files=result['changed_files'], observations=sites)

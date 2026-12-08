@@ -89,6 +89,9 @@ class Findings:
 
     unchecked: list = field(default_factory=list)   # existing agreements to account for after runtime
     coverage_seconds: float = 0.0
+    # seconds of a timed phase (`health.COPY_PEER_PHASE`): a measurement, not part of what was found, so a
+    # memoised result equals a cold one
+    phase_seconds: dict[str, float] = field(default_factory=dict, compare=False)
 
     def extend(self, other):
         self.issues.extend(other.issues)
@@ -97,6 +100,8 @@ class Findings:
         self.lines.extend(other.lines)
         self.unchecked.extend(other.unchecked)
         self.coverage_seconds += other.coverage_seconds
+        for phase, seconds in other.phase_seconds.items():
+            self.phase_seconds[phase] = self.phase_seconds.get(phase, 0.0) + seconds
         self.ran |= other.ran
         self.touched_functions |= other.touched_functions
         self.touched_files |= other.touched_files
@@ -2578,6 +2583,10 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
         found.summary['backlog_reviews'] = True
     found.ran.add('pair')
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
+    copy_peer_started = time.perf_counter()
+    if change.files and copies.issues:
+        found.lines.extend(health.copy_peer_impacts(found.issues, change.touched(), found.known))
+    found.phase_seconds[health.COPY_PEER_PHASE] = time.perf_counter() - copy_peer_started
     found.old_parameters = old_parameters(change, index)
     if coverage:
         from .anchors import unchecked_agreements

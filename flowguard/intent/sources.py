@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+from time import perf_counter
 import tomllib
 
 from .api import IntentError
@@ -64,7 +65,7 @@ def _pick(source):
 def source_text(source, cfg, archive=None):
     """The words a line prints for a source: its quote, or its text when it has none. Words of an option the owner
     picked are printed as what they are, the agent's option and the owner's pick, while the source holds
-    (`catalog_authority`); one that does not hold is printed as the rule writes it, never as his pick, and its red
+    (`catalog_authority`); one that does not hold is printed as the rule writes it, never as their pick, and its red
     says why (R105)."""
     if source.kind == 'picked':
         if catalog_authority(source, cfg, archive)[0]:
@@ -200,16 +201,16 @@ class Archive:
 SELECTED_STEP = 'quote the option: {rid} picked "words"'     # a selected reply holds the option, not the owner's words
 STORE_STEP = "store the owner's words with python -m flowguard req add - --id {rid}"   # a request not stored
 # A pick not stored: a plain request under its id would close the choice route there (the archive is write-once).
-CHOICE_STEP = ('store his reply with the options you offered: python -m flowguard req add REPLY --id {rid} --offer FILE '
+CHOICE_STEP = ('store their reply with the options you offered: python -m flowguard req add REPLY --id {rid} --offer FILE '
                '--picked "TEXT"')
 # A record whose bytes are no text FlowGuard reads (an older `req add` stored any bytes): the archive keeps them
-# (written once) and FlowGuard cannot know which encoding they were meant in, so the route is his original message
+# (written once) and FlowGuard cannot know which encoding they were meant in, so the route is their original message
 # stored again, which supersedes it. The block keeps the fact whole beside such a step (`signals._cap`).
-REREAD_STEP = ('store his original message again as UTF-8 text: python -m flowguard req add FILE --id R<n> '
+REREAD_STEP = ('store their original message again as UTF-8 text: python -m flowguard req add FILE --id R<n> '
                '--supersedes {rid}')
 # Of a choice, the options are the agent's (R105); `as text` keeps the line within the block's WIDTH for a short rule
 # name, so its cut keeps `is no UTF-8 or UTF-16 text` (`req add` takes UTF-8, or UTF-16 with a byte order mark).
-REREAD_CHOICE_STEP = ('store his reply and the options you offered as text: python -m flowguard req add REPLY '
+REREAD_CHOICE_STEP = ('store their reply and the options you offered as text: python -m flowguard req add REPLY '
                       '--id R<n> --offer FILE --picked "TEXT" --supersedes {rid}')
 
 
@@ -226,7 +227,7 @@ def _unreadable(rid, raw, choice, path=None):
 
 def unreadable_reason(reasons):
     """The first of `reasons` (`what -> step`, a result's grey reasons) that is a cited record's bytes being no text
-    (`_unreadable`: its step stores his words again), or None: check --all gives a rule grey for it that step
+    (`_unreadable`: its step stores their words again), or None: check --all gives a rule grey for it that step
     (`cli._owner_rules_unverified`), as no restored observability makes such bytes readable."""
     steps = tuple(step.format(rid='') for step in (REREAD_STEP, REREAD_CHOICE_STEP))
     return next((reason for reason in reasons if reason.rpartition(' -> ')[2].startswith(steps)), None)
@@ -626,7 +627,7 @@ def _request_problem(cfg, archive, rid, quote, matches, revision, baseline, pick
     request, its sidecar, a choice's offer and its retire record as that commit holds them, and the requests of today's
     supersession that it holds); None when it holds. `baseline` only words a supersession this task stored. With
     `picked` (`R106 picked "words"`) the words are those of an option the owner picked in a choice (`_picked_problem`);
-    the owner's own words of a choice are its reply, which a reply he selected without typing does not hold. The step
+    the owner's own words of a choice are its reply, which a reply they selected without typing does not hold. The step
     of a record not stored names the route its form needs: `req add --offer --picked` for a pick (CHOICE_STEP). Bytes
     the quote is compared with that are no UTF-8 or UTF-16 text are this source's problem (`_unreadable`)."""
     row = archive.row(rid)
@@ -790,14 +791,14 @@ def conflict_owners(declarations, cfg, archive):
     """The tail of a conflict between two rules (`declarations`, in the order the line names them) whose sources both
     name a record of the owner (OWNER_KINDS, `rule.<id>` by its entry's source), or '' when one does not: only the owner
     can settle which holds. Each side is judged by `authority` and named by what its source holds (R105); the `(owner
-    ...)` list names only sides that hold: his typed words by the id, `(owner R1, R2) -> the owner's words of the two
-    rules disagree`; a pick by its words, `R1 picked "Three days."`, and `owner R5` on a record whose reply he selected
-    without typing as `R5 selected`, with `CHOICE_NOTE`, never as his words. A side whose source does not hold is named
+    ...)` list names only sides that hold: their typed words by the id, `(owner R1, R2) -> the owner's words of the two
+    rules disagree`; a pick by its words, `R1 picked "Three days."`, and `owner R5` on a record whose reply they selected
+    without typing as `R5 selected`, with `CHOICE_NOTE`, never as their words. A side whose source does not hold is named
     outside that list as the rule writes it, `THREE cites R2 picked "Three days.", which does not hold`, and is neither
-    his choice nor his words (its red says why): `the pick THREE cites` for the picked form or `owner R5` on a selected
+    their choice nor their words (its red says why): `the pick THREE cites` for the picked form or `owner R5` on a selected
     record, `the words THREE cites` for any other, quoted words included (`owner R5` with `quote=`, `THREE cites owner
     R5 "B. Four days.", which does not hold`). Whether a side is a choice follows its source's form, never the record
-    alone: `R5 "words"` and `owner R5` with `quote=` quote his words, which a selected record refuses."""
+    alone: `R5 "words"` and `owner R5` with `quote=` quote their words, which a selected record refuses."""
     sides = []
     for declaration in declarations:
         src = cited(parse(declaration.source), cfg)
@@ -826,7 +827,7 @@ def conflict_owners(declarations, cfg, archive):
     for rule_id, _, choice, holds in sides:
         if holds:
             nouns.append(f"{whose} {'choice' if choice else 'words'} behind {rule_id}")
-            whose = 'his'
+            whose = 'their'
         else:
             nouns.append(f"the {'pick' if choice else 'words'} {rule_id} cites")
     return f"({named}) -> {' and '.join(nouns)} disagree; {settle}"
@@ -1192,21 +1193,26 @@ def findings(cfg, graph, change):
     supersedes or retires the cited one makes it new, D27); without a baseline none is new (D13). A source whose state
     at the baseline is not known, as that commit's document holds its words but its pyproject.toml cannot be read for
     authority_docs (`_doc_problem`, `unknown_at_baseline`), is one not compared line instead, never red nor before.
-    What the change loosened in the two files (`catalog_loosened`, also when it deleted them) are lines of their
-    kind."""
+    Changes to recorded agreements are lines of their own kind, including removal of either catalog file."""
     from flowguard.structure.store import UnreadableConfig
     from .owners import Findings
-    from .signals import not_compared
-    loosened_lines = catalog_loosened(cfg, change)
-    if not catalog_files(cfg):
-        return Findings(lines=loosened_lines)
-    now = catalog(cfg)
-    known, unresolved = known_sites(graph, now.known.values(), change)
-    found = Findings(issues=[*now.issues, *unresolved], known=known, lines=loosened_lines)
+    from .signals import RECORD_CHANGES, not_compared
+    baseline = change.baseline
+    present = catalog_files(cfg)
+    now = catalog(cfg) if present else Catalog()
+    then, found = Catalog(), Findings()
+    if baseline and (present or any(_bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
+        then = catalog(cfg, baseline)
+        started = perf_counter()
+        found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now))
+        found.phase_seconds[RECORD_CHANGES] = perf_counter() - started
+    if not present:
+        return found
+    found.known, unresolved = known_sites(graph, now.known.values(), change)
+    found.issues = [*now.issues, *unresolved]
     if any(entry.act == 'reviewed' for entry in now.known.values()):
         found.review_entries = list(now.known.values())
-    archive, baseline = shared_archive(cfg.root), change.baseline
-    then = catalog(cfg, baseline) if baseline else Catalog()
+    archive = shared_archive(cfg.root)
     words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
              for entry in entries.values() if entry.source}
     archive.read([source.rids[0] for source in words.values() if source.kind in ('request', 'picked')])  # one listing
@@ -1236,9 +1242,13 @@ def findings(cfg, graph, change):
 
 
 def loosened(old, new, *, authority_state=None):
-    """Catalog changes since the baseline, keeping a known removal's finding for the complete delivery."""
+    """Catalog changes since the baseline, keeping a known removal's finding for the complete delivery.
+
+    A new rule records an agreement. It has its own line; its source is checked independently.
+    """
     from .signals import LOOSENED_STEP, KnownRemoval, Line
     invalid = {issue.name for issue in new.issues}
+    baseline_invalid = {issue.name for issue in old.issues}
     lines = []
     def add(identifier, file, text, *, detail=(), finding=''):
         values = ('loosened', f'loosened:{identifier}', '', text, LOOSENED_STEP, (f'{file}:{identifier}',), detail)
@@ -1266,6 +1276,12 @@ def loosened(old, new, *, authority_state=None):
                 origin = src.rids[0] if src.rids else src.path
                 lines.append(Line('impact', f'rules:{subject}', '', f'rules: {subject} text changed since task start '
                                   f'(source {origin} unchanged)', places=(f'{RULES}:{subject}',)))
+        if f'rules-file:{RULES}' not in baseline_invalid:
+            for identifier, entry in new.rules.items():
+                subject = f'rule.{identifier}'
+                if identifier not in old.rules and f'rules-entry:{subject}' not in baseline_invalid:
+                    lines.append(Line('recorded', f'recorded:{subject}', '', f'{subject} added',
+                                      places=(f'{RULES}:{subject}',), detail=(f'source: {entry.source}',)))
     if f'known-file:{KNOWN}' not in invalid:
         for identifier, entry in old.known.items():
             if identifier in new.known:
@@ -1286,22 +1302,36 @@ def loosened(old, new, *, authority_state=None):
                 add(f'known.{identifier}', KNOWN, f'known.{identifier} removed from {KNOWN}',
                     detail=(f'act: {entry.act}', f'finding: {entry.finding or "-"}'),
                     finding=entry.finding if entry.act != 'ask' else '')
-        for identifier, entry in new.known.items():
-            if identifier not in old.known and entry.act not in ('ask', 'reviewed'):
-                add(f'known.{identifier}', KNOWN, f'known.{identifier} added with act = "{entry.act}"')
+        if f'known-file:{KNOWN}' not in baseline_invalid:
+            for identifier, entry in new.known.items():
+                subject = f'known.{identifier}'
+                if (entry.act not in ('ask', 'reviewed') and identifier not in old.known
+                        and f'known-entry:{subject}' not in baseline_invalid):
+                    add(subject, KNOWN, f'{subject} added with act = "{entry.act}"')
     return lines
 
 
-def catalog_loosened(cfg, change):
-    """`loosened` of the catalog at the change's baseline against the working tree's: the `loosened` lines a static
-    check adds (signals.deliver's `extra`). None without a baseline (nothing is compared) or without either file."""
-    if not change.baseline or not (catalog_files(cfg) or any(_bytes_at(cfg, change.baseline, name) is not None
-                                                           for name in CATALOG_FILES)):
+def catalog_changes(cfg, baseline, *, before=None, current=None):
+    """Changes against a known baseline, without rereading a caller's catalog snapshots."""
+    if not baseline:
         return []
+    if before is None and current is None and not (catalog_files(cfg) or any(
+            _bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
+        return []
+    if before is None:
+        before = catalog(cfg, baseline)
+    if current is None:
+        current = catalog(cfg)
+
     def authority_state(text):
-        valid, reason = catalog_authority(parse(text, strict=True), cfg, None, baseline=change.baseline)
+        valid, reason = catalog_authority(parse(text, strict=True), cfg, None, baseline=baseline)
         return f'source: {text} ({"quote verified" if valid else "does not hold: " + reason})'
-    return loosened(catalog(cfg, change.baseline), catalog(cfg), authority_state=authority_state)
+    return loosened(before, current, authority_state=authority_state)
+
+
+def catalog_loosened(cfg, change):
+    """Catalog changes for callers that already hold the source comparison."""
+    return catalog_changes(cfg, change.baseline)
 
 
 def citing(declarations):

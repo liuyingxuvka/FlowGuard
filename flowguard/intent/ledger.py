@@ -15,10 +15,10 @@ form (`file:function:suppress(T, ...)`), count, reason and rule (R106, option 3A
 Exception`/`BaseException`, a `contextlib.suppress` of `Exception`/`BaseException` or of no named type, warning
 filters, an exit from `finally` and an `__exit__` that may return true cannot be listed: they are red until the
 code changes. The one
-exception is the place the owner allowed by his pick of an offered option (`OWNER_ALLOWED`, R106): FlowGuard's own
+exception is the place the owner allowed by picking an offered option (`OWNER_ALLOWED`, R106): FlowGuard's own
 pytest session finish, whose `except Exception` reports FlowGuard's internal error after pytest's summary. Its entry
 is listed only while its rule quotes that choice's offered options (`.flowguard/requests/offers/R106.md`) with words of
-the option he picked, as `R106 picked "words"` holds (`sources.catalog_authority`).
+the option they picked, as `R106 picked "words"` holds (`sources.catalog_authority`).
 `ledger init` records the existing handlers as legacy (`rule = "legacy"`), which also covers those forms; a
 legacy entry can only shrink, never grow, compared with the ledger at the task's baseline commit and with
 the record `ledger init` kept. Deleting a ledger that the baseline commit still has is red as well. A legacy entry
@@ -45,9 +45,10 @@ import json
 import math
 from pathlib import Path
 import re
+from time import perf_counter
 import tomllib
 
-from flowguard.map.common import MapError, document_text, git_blob, glob_match, timed_step
+from flowguard.map.common import MapError, document_text, git_blob, glob_match, normalize_newlines, timed_step
 from flowguard.structure.readers.registry import ECMA, language_for
 
 LEDGER = '.flowguard/ledger.toml'
@@ -128,6 +129,14 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class LedgerChange:
+    key: str
+    text: str
+    detail: tuple[str, ...] = ()
+    line: int = 0
+
+
+@dataclass(frozen=True)
 class LegacyItem:
     """One production legacy ledger key and the evidence currently found for its handlers."""
     key: str
@@ -163,6 +172,8 @@ class Result:
     unchecked_files: dict[str, str] = field(default_factory=dict)
     production_legacy: dict[str, int] = field(default_factory=lambda: dict(total=0, broad=0, substitute=0, log=0, empty=0))
     legacy_inventory: tuple[LegacyItem, ...] = ()  # full live inventory, requested only for a health check
+    loosened: list[LedgerChange] = field(default_factory=list)
+    phase_seconds: dict[str, float] = field(default_factory=dict, compare=False)   # timings, not findings
 
     def unverified_source(self, file, subject, reason):
         note = f'{subject} is unverified: {reason}'
@@ -555,7 +566,7 @@ def _sentence_problem(cfg, rule, texts):
 
 def _owner_allowed(cfg, entry):
     """'' when `entry` is the broad handler the owner allowed (`OWNER_ALLOWED`) and its rule quotes words of the option
-    he picked in that choice, from its offers file; else why it does not."""
+    they picked in that choice, from its offers file; else why it does not."""
     from flowguard.map.requests import offer_path
     from . import sources
     choice = OWNER_ALLOWED[entry.key]
@@ -593,6 +604,20 @@ def _baseline_ledger(cfg, baseline):
     except MapError as error:
         # A baseline commit this clone cannot read vouches for nothing.
         return None, f'Cannot read baseline commit {baseline[:12]}: {error}'
+
+
+def changed_since(cfg, baseline):
+    """Check the ledger itself when no pytest batch is needed for this change."""
+    if not baseline:
+        return False
+    before, reason = _baseline_ledger(cfg, baseline)
+    if reason:
+        return False
+    live = path(cfg)
+    current = live.read_bytes() if live.is_file() else None
+    if before is None or current is None:
+        return before != current
+    return normalize_newlines(before) != normalize_newlines(current)
 
 
 @timed_step('ledger')
@@ -695,6 +720,45 @@ def _rationale_change(entry, previous, problem):
     names = ' and '.join(name for name, _, _ in fields)
     verb = 'is' if len(fields) == 1 else 'are'
     return f'Its recorded {names} {verb} unchanged since task start. Check the rationale against the current handler.'
+
+
+def _entry_value(entry, field):
+    value = getattr(entry, field)
+    if field == 'rule' and not entry.legacy:
+        return f'{value[0]}: {value[1]}'
+    return str(value) if value else '(none)'
+
+
+def _recorded_changes(entries, previous, invalid):
+    for key, entry in sorted(entries.items()):
+        if key in invalid:
+            continue
+        old = previous.get(key)
+        if old is None:
+            yield LedgerChange(key, 'entry added',
+                               tuple(f'{label}: {_entry_value(entry, label)}' for label in ('reason', 'rule')))
+            continue
+        changes, detail = [], []
+        if entry.count > old.count:
+            changes.append(f'count +{entry.count - old.count}')
+            detail.append(f'count: {old.count} to {entry.count}')
+        for field in ('reason', 'rule', 'reviewed'):
+            if getattr(old, field) != getattr(entry, field):
+                label = 'review' if field == 'reviewed' else field
+                changes.append(f'{label} changed')
+                detail.extend((f'previous {label}: {_entry_value(old, field)}',
+                               f'current {label}: {_entry_value(entry, field)}'))
+        if changes:
+            yield LedgerChange(key, 'entry changed (' + ', '.join(changes) + ')', tuple(detail))
+
+
+def _weakened_handlers(entry, previous, old, current):
+    """Pair the key's handlers in source order, using the reader's error-routing fact."""
+    if (previous is None or previous.reason != entry.reason or previous.rule != entry.rule
+            or len(old) != len(current) or len(current) != entry.count or _bodies(old) == _bodies(current)):
+        return ()
+    return tuple(after for before, after in zip(old, current)
+                 if before.ends == 'handed' and after.ends != 'handed' and before.body != after.body)
 
 
 def _paired_changes(change, entries, old, found, result):
@@ -830,6 +894,7 @@ def _migration_entries(findings, entries, found, older, overfull):
 def _read_evaluation(data, inventory):
     for level in ('red', 'before', 'impacts'):
         data[level] = [Finding(**dict(finding, fix=tuple(finding['fix']))) for finding in data[level]]
+    data['loosened'] = [LedgerChange(**dict(item, detail=tuple(item['detail']))) for item in data.get('loosened', ())]
     return Result(**data, legacy_inventory=inventory)
 
 
@@ -849,6 +914,7 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
     from .owners import Change, _counted
     from . import cache as memo_cache
     from .deps import digest
+    from .signals import FALLBACK_ROUTING, RECORD_CHANGES
     found, unread, raisers = _handler_projection(cfg, graph, memo=memo)
     result.fallbacks = sum(len(items) for items in found.values())
     covered, texts = _scope(cfg), {}
@@ -885,21 +951,31 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
         if saved and saved['evidence'] == evidence and all(
                 _sentence_problem(cfg, tuple(rule), texts) == expected for rule, expected in saved['rules']) \
                 and graph.con.execute('PRAGMA data_version').fetchone()[0] == version:
-            return _read_evaluation(saved['result'], result.legacy_inventory)
+            reused = _read_evaluation(saved['result'], result.legacy_inventory)
+            reused.phase_seconds = {RECORD_CHANGES: 0.0, FALLBACK_ROUTING: 0.0}
+            return reused
     files = {key.partition(':')[0] for key in entries.keys() | found.keys()}
     old = _old_fallbacks(change, files) if change is not None and entries else {}
-    old_entries, old_problems, _, _ = (parse(before_bytes.decode('utf-8-sig')) if legacy and before_bytes is not None
-                                      else ({}, [], None, []))
+    started = perf_counter()
+    old_entries, old_problems, old_invalid = {}, [], set()
     rationale_problem = ''
-    if old and not legacy and before_bytes is not None:
-        decoded, rationale_problem = document_text(LEDGER, before_bytes)
-        if decoded is not None:
-            if decoded[2] == 'utf-8':
-                old_entries, problems, malformed, _ = parse(decoded[0])
-                if malformed is None:
-                    rationale_problem = problems[0].text
-            else:
-                rationale_problem = f'{LEDGER} at the task baseline uses an unsupported encoding ({decoded[2]})'
+    if legacy and before_bytes is not None:
+        old_entries, old_problems, old_invalid, _ = parse(before_bytes.decode('utf-8-sig'))
+    elif change is not None and before_bytes is not None:
+        if before_bytes == text.encode('utf-8'):
+            old_entries, old_invalid = entries, malformed
+        else:
+            decoded, rationale_problem = document_text(LEDGER, before_bytes)
+            if decoded is not None:
+                if decoded[2] == 'utf-8':
+                    old_entries, problems, old_invalid, _ = parse(decoded[0])
+                    if old_invalid is None:
+                        rationale_problem = problems[0].text
+                else:
+                    rationale_problem = f'{LEDGER} at the task baseline uses an unsupported encoding ({decoded[2]})'
+    if change is not None and change.baseline and old_invalid is not None and not rationale_problem:
+        result.loosened.extend(_recorded_changes(entries, old_entries, old_invalid))
+    result.phase_seconds[RECORD_CHANGES] = perf_counter() - started
     older = _member_migrations(graph, found)
 
     def reference_key(key):
@@ -925,6 +1001,7 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
                              {key: items for key, items in complete.items() if key not in split}, result)
     reported = set()
     absent_from_partial = set()
+    changed_handlers = []
     for key in sorted((set(found) | set(entries)) - malformed - paired - split):
         items, entry = found.get(key, []), entries.get(key)
         file = key.partition(':')[0]
@@ -993,6 +1070,8 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
         if entry and key in old and len(items) == len(old[key]) == listed and _bodies(items) != _bodies(old[key]):
             reason = _rationale_change(entry, old_entries.get(key), rationale_problem)
             result.impacts.append(Finding(f'{key} handler body changed since task start. {reason}', file=file))
+            if file not in unread:
+                changed_handlers.append((entry, old_entries.get(key), old[key], items))
         if len(items) > listed:
             if not entry:
                 text = f"""New unregistered fallback: {_where(items)} {_what(first)} can end without raising"""
@@ -1013,13 +1092,19 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
             else:
                 result.red.append(Finding(f"""Fewer fallbacks: {_quote(key)} records {_counted(listed, "handler")}, but only {len(items)} {"remains" if len(items) == 1 else "remain"} ({_where(items)})""",
                                           (f"""change this entry to count = {len(items)}""",)))
+    started = perf_counter()
+    for entry, previous, past, current in changed_handlers:
+        for item in _weakened_handlers(entry, previous, past, current):
+            result.loosened.append(LedgerChange(item.key, 'handler no longer passes on the error',
+                                                (f'current handler ending: {item.ends}',), item.line))
+    result.phase_seconds[FALLBACK_ROUTING] = perf_counter() - started
     observed_files = {items[0].file for items in found.values()}
     for file, reason in sorted(unread.items()):
         if file not in absent_from_partial or file in observed_files:
             result.unverified_source(file, file, reason)
     if evidence is not None and ledger.is_file() and ledger.read_text(encoding='utf-8-sig') == text:
         saved = asdict(result)
-        del saved['legacy_inventory']
+        del saved['legacy_inventory'], saved['phase_seconds']
         memo_cache.save_ledger_evaluation(graph, generation, version, evidence, saved, list(verified_rules.items()))
     return result
 
@@ -1055,6 +1140,20 @@ def summary(result) -> str:
             f"{len(result.grey)} unverified")
 
 
+def loosened_lines(result):
+    """Each changed record or affected handler, for both the compact and full views."""
+    from .signals import LOOSENED_STEP, Line, ascii_text
+
+    lines = []
+    for item in result.loosened:
+        file = item.key.partition(':')[0]
+        place = f'{file}:{item.line}' if item.line else ''
+        text = f'ledger: {item.key} {item.text}' + (f' at {place}' if place else '')
+        lines.append(Line('loosened', f'loosened:ledger:{item.key}', place, ascii_text(text), LOOSENED_STEP,
+                          (place, LEDGER) if place else (file, LEDGER), tuple(map(ascii_text, item.detail))))
+    return lines
+
+
 def extra_lines(result):
     """Non-red ledger findings shared by standalone checks and pytest."""
     from dataclasses import replace
@@ -1062,7 +1161,7 @@ def extra_lines(result):
     unchecked = {}
     for note in result.grey:
         unchecked.setdefault(result.unchecked_files.get(note, ''), []).append(ascii_text(note))
-    return [*(Line('impact', f'ledger:{item.text}', '', f'ledger: {ascii_text(item.text)}', '', (item.file,))
+    return [*loosened_lines(result), *(Line('impact', f'ledger:{item.text}', '', f'ledger: {ascii_text(item.text)}', '', (item.file,))
               for item in result.impacts),
             *(replace(not_compared(f'ledger {file}', reasons, places=(file, LEDGER), needs_review=True),
                       step='review exceptional paths in this file') if file else not_compared('ledger', reasons, places=(LEDGER,))

@@ -474,6 +474,57 @@ def test_fixed_6_same_name_copies_disagree_on_a_real_shared_input(tmp_path):
         '-> decide which copy is right, then make the other agree'], text
 
 
+def _argument_refusal_project(root, test, *, new_expression="'late' == value"):
+    policy = _project(root, '''
+        # flowguard: same DELIVERY_WINDOW
+        def due(value, passthrough=False):
+            return value if passthrough else value == 'late'
+
+        # flowguard: same DELIVERY_WINDOW
+        def preview(value, passthrough=False):
+            return value if passthrough else value == 'late'
+    ''', test)
+    policy.write_text(policy.read_text(encoding='utf-8').replace("value == 'late'", new_expression, 1),
+                      encoding='utf-8')
+
+
+def test_compared_copies_keep_a_mixed_arguments_and_result_refusal_visible(tmp_path):
+    _argument_refusal_project(tmp_path, '''
+        from policy import due, preview
+
+        def test_delivery_window():
+            assert due('late') is preview('late') is True
+            opaque = object()
+            assert due(opaque) is False
+            assert due(opaque, True) is opaque
+    ''')
+    result = _run(tmp_path)
+    text = _text(result)
+    assert result.returncode == 0 and '1 passed' in result.stdout, text
+    assert 'not compared: due (policy.py:2)' in text, text
+    saved = _last(tmp_path)
+    assert 'argument value: object is not JSON data' in saved, saved
+    assert 'result: object is not JSON data' in saved, saved
+    assert 'DELIVERY_WINDOW: compared on' not in saved, saved
+
+
+def test_compared_copies_with_a_drift_keep_the_red_and_arguments_refusal(tmp_path):
+    _argument_refusal_project(tmp_path, '''
+        from policy import due, preview
+
+        def test_delivery_window():
+            assert due('late') is False
+            assert preview('late') is True
+            assert due(object()) is False
+    ''', new_expression="value == 'other'")
+    result = _run(tmp_path)
+    text = _text(result)
+    assert result.returncode == 1 and '1 passed' in result.stdout, text
+    assert 'red: same DELIVERY_WINDOW:' in text, text
+    assert 'not compared: due (policy.py:2)' in text, text
+    assert 'DELIVERY_WINDOW: compared on' not in _last(tmp_path)
+
+
 def test_same_name_copies_try_zero_and_keep_the_existing_baseline_partition(tmp_path):
     source = '''
         # flowguard: same IS_ROOT
@@ -573,7 +624,7 @@ def test_fixed_7_rule_failure_preserves_its_independent_source_sentence(tmp_path
 
 def test_a_red_rule_whose_source_is_a_picked_option_names_it_as_the_agents_option_and_the_owners_pick(tmp_path):
     """R105: words of an option the owner picked are the agent's text: the red's detail prints them as the agent's
-    option and the owner's pick, never as his words alone."""
+    option and the owner's pick, never as their words alone."""
     from flowguard.map.requests import store_choice
     store_choice(tmp_path, b'A', b'How many days?\nA. At most three days.\nB. At most four days.\n',
                  ['A. At most three days.'], identifier='R106')
@@ -602,7 +653,7 @@ def test_a_red_rule_whose_source_is_a_picked_option_names_it_as_the_agents_optio
 
 @pytest.mark.parametrize('source', ['R106 picked "At most four days."',     # an option offered, not picked
                                     'R106 picked "At most five days."',     # words in no option
-                                    'R104 picked "At most three days."'])   # a plain request: his words, no options
+                                    'R104 picked "At most three days."'])   # a plain request: their words, no options
 def test_a_red_rule_whose_picked_source_does_not_hold_prints_it_as_written_never_as_his_pick(tmp_path, source):
     """R105-2: the red's detail printed `owner R106 picked "At most four days." (the agent's option, the owner's pick)`
     for an option the owner did not pick, beside the red saying so. A picked source that does not hold is printed as

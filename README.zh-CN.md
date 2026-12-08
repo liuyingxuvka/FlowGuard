@@ -199,7 +199,7 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 <details>
 <summary>命令细节：记录主人选项、引文核验与本地缓存清理</summary>
 
-主人从你给出的选项中点选时连同选项一并保存：`python -m flowguard req add reply.md --id R2 --offer options.md --picked "A. Keep one version"`。回答文件存他传到你这里的回答；选项文件存完整选项并作为 AI 话存在 `.flowguard/requests/offers/`；仅点选未打字时加 `--selected`：回答文件存的就是界面为他的点选返回的内容，不是他的话。
+主人点选时连同选项一并保存：`python -m flowguard req add reply.md --id R2 --offer options.md --picked "A. Keep one version"`。回答文件存收到的主人答复。完整选项以 AI 的话存入 `.flowguard/requests/offers/`。只点选时加 `--selected`，回答文件存界面返回的点选结果。
 出处用 `R2 picked "Keep one version"` 或 `R2 "原话"` 引用。不足 40 字节的普通回复会提示可用 `--offer` 一并存选项。
 
 在 `show rules` 与 `show rule.<id>` 中，`(quote found in R1)` 表示引文已核对存在，被引用的 intent 测试列出上次 pytest 记录，无测试引用的规则显示 `cited by no intent test: nothing checks this rule against code`。

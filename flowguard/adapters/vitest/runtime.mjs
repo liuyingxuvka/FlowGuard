@@ -23,6 +23,7 @@ const S = globalThis[KEY] ?? (globalThis[KEY] = { seen: new Map(), out: null, se
 S.originals ??= new WeakMap();      // each recorder's function, whose source its toString gives
 S.hookSeconds ??= 0;
 S.observationSeconds ??= new Map();
+S.argumentRefusals ??= new Map();
 S.faults ??= new Map();
 if (enabled && typeof runner.aroundEach === 'function') {
   const { AsyncLocalStorage } = builtin('async_hooks');
@@ -134,6 +135,11 @@ S.observeTest = (id) => {
 if (enabled) runner.afterAll(function flush({}, suite) {
   try {
     const result = { record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] };
+    if (S.argumentRefusals.size) {
+      const counts = create(null);
+      for (const [id, count] of S.argumentRefusals) counts[id] = count;
+      result.argument_refusals = counts;
+    }
     if (S.testsRan) {
       const coverage = create(null);
       for (const [site, tests] of S.pointTests) {
@@ -158,6 +164,7 @@ if (enabled) runner.afterAll(function flush({}, suite) {
   S.seconds = 0;
   S.hookSeconds = 0;
   S.observationSeconds.clear();
+  S.argumentRefusals.clear();
 });
 
 // R85: the project's tests see the function they would see without FlowGuard. The recorder is a Proxy of it whose
@@ -198,8 +205,11 @@ export function wrap(point, fn) {
     catch (caught) { threw = true; error = caught; }
     const finish = now();
     try {
-      const answer = threw || encoded === null ? NO_DATA : data(result);
-      if (encoded === null || (!threw && answer === NO_DATA)) {
+      // A same copy's input rejection has its own count only when it returned supported data.
+      const answer = threw || (encoded === null && !point.sameGroup) ? NO_DATA : data(result);
+      if (encoded === null && point.sameGroup && answer !== NO_DATA) {
+        S.argumentRefusals.set(point.id, (S.argumentRefusals.get(point.id) ?? 0) + 1);
+      } else if (encoded === null || (!threw && answer === NO_DATA)) {
         if (!unsupported) {
           write({ id: point.id, reason: 'only JSON data arguments and results are recorded' }, 'write an observation');
           unsupported = true;

@@ -45,7 +45,10 @@ AGREEMENT_PLUGIN_STEP = 'the project tests with the FlowGuard plugin compare the
 # (`plugin.Observations._unreached`) and vitest (`vitest.judge`) both say it.
 UNREACHED = 'not reached by any test'
 UNREACHED_STEP = 'run or add a test that calls it'
-KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', NOT_CHECKED, 'not compared')
+KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', 'recorded', NOT_CHECKED,
+         'not compared')
+RECORD_CHANGES = 'agreement record changes'
+FALLBACK_ROUTING = 'ledger fallback routing'
 
 
 @dataclass(frozen=True)
@@ -101,6 +104,7 @@ IMPACT_STEP = 'fix it, or say why in your report'
 # BEFORE_STEP, keeps it in its detail. A member's line also holds the places of the finding's other members, which its
 # text need not name, so that `known add` records every copy's site (PEMEL23-15a).
 COPIES = 'copies'
+COPY_PEER_NOTICE = 'copy-peers:'
 # The families whose impact line states its finding's own step in place of IMPACT_STEP: a new writer has nothing to
 # fix, only a design matter; copies say how they resemble and who decides (COPIES); a table no code FlowGuard reads
 # creates rows of may be filled elsewhere, and `fix it` would ask for a creation path no one asked for (PTWF-V116a).
@@ -368,7 +372,9 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
 
 MORE = 'python -m flowguard show --last'
 WIDTH = 200                 # characters of one line, its paths not counted
-_COMPACT_ORDER = ('red', 'changed', 'loosened', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', NOT_CHECKED, 'before')
+_COMPACT_ORDER = ('red', 'changed', 'loosened', 'recorded', 'known', 'known fixed?', 'resolved', 'impact',
+                  'not compared', NOT_CHECKED, 'before')
+_RECORD_NOTICES = ('loosened', 'recorded')
 PLACES = 3                  # places one line names; more are counted
 STANDING_BACKLOG = 'standing backlog'
 BACKLOG_STEP = 'not blocking; flowguard check --static --all'
@@ -556,8 +562,8 @@ def render_block(lines, *, title, everything=False, files=()):
         backlog = _standing_line(snapshot, lines)
         for kind in KINDS[:-1]:
             rows = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == kind]
-            out.extend([_compact_kind(kind, rows, names, None)] if rows and kind == NOT_CHECKED else
-                       [text for text, _ in rows])
+            out.extend([_compact_kind(kind, rows, names, None)] if rows and kind in (*_RECORD_NOTICES, NOT_CHECKED)
+                       else [text for text, _ in rows])
             if kind == 'before' and backlog:
                 out.append(backlog)
         out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
@@ -565,6 +571,9 @@ def render_block(lines, *, title, everything=False, files=()):
     groups = defaultdict(list)
     for line in lines:
         groups[line.kind].append(line)
+    if impacts := groups.get('impact'):
+        # Keep the locations that may need the same edit visible before longer structural explanations.
+        impacts.sort(key=lambda line: not line.name.startswith(COPY_PEER_NOTICE))
     for kind in _COMPACT_ORDER:
         if kind == 'not compared':
             sections = _not_compared_block(groups[kind], names, with_sources=True)
@@ -578,7 +587,7 @@ def render_block(lines, *, title, everything=False, files=()):
     return '\n'.join(out)
 
 
-def _compact_kind(kind, sections, names, snapshot):
+def _compact_kind(kind, sections, names, snapshot, *, details=MORE):
     """Fit whole findings in order and leave any overflow in the existing receipt."""
     prefix = kind + ': '
     parts, steps = [], set()
@@ -604,7 +613,8 @@ def _compact_kind(kind, sections, names, snapshot):
 
     separator = ' | '
     total_width = len(prefix) + sum(width for _, width, _, _ in parts) + len(separator) * (len(parts) - 1)
-    if total_width <= WIDTH:
+    limit_names = kind in _RECORD_NOTICES and len(parts) > 2
+    if total_width <= WIDTH and not limit_names:
         text = prefix + _compact_steps(body for body, _, _, _ in parts)
         if comparison_action and ' -> ' not in text and total_width + 4 + len(comparison_action) <= WIDTH:
             return text + ' -> ' + comparison_action
@@ -614,22 +624,24 @@ def _compact_kind(kind, sections, names, snapshot):
     width = len(prefix)
     shown = []
     for body, cost, findings, protected in parts:
+        if limit_names and len(shown) == 2:
+            break
         count = len(findings)
         joining = len(separator) if shown else 0
         remaining = more - count
-        suffix = f' +{remaining} more: {MORE}' if remaining else ''
+        suffix = f' +{remaining} more: {details}' if remaining else ''
         if width + joining + cost + len(suffix) > WIDTH:
             if kind == 'not compared' and findings and (spot := _compact_comparison(findings[0], names)):
                 count = 1
                 remaining = more - count
-                suffix = f' +{max(1, remaining)} more: {MORE}'
+                suffix = f' +{max(1, remaining)} more: {details}'
                 if width + joining + _width(spot, protected) + len(suffix) <= WIDTH:
                     shown.append(spot)
                     width += joining + _width(spot, protected)
                     more = remaining
                     continue
             if not shown:
-                suffix = f' +{max(1, remaining)} more: {MORE}'
+                suffix = f' +{max(1, remaining)} more: {details}'
                 size = WIDTH - len(prefix) - len(suffix)
                 if snapshot is not None:
                     return _standing_line(snapshot, (), WIDTH - len(suffix)) + suffix
@@ -639,7 +651,17 @@ def _compact_kind(kind, sections, names, snapshot):
         shown.append(body)
         width += joining + cost
         more = remaining
-    return prefix + _compact_steps(shown) + f' +{max(1, more)} more: {MORE}'
+    return prefix + _compact_steps(shown) + f' +{max(1, more)} more: {details}'
+
+
+def render_record_changes(lines, *, names=None, details=MORE):
+    """The two record-change notices, including in the standalone ledger view."""
+    if names is None:
+        names = _short_paths(path for line in lines for place in line.places if (path := _path_of(place)))
+    for kind in _RECORD_NOTICES:
+        notices = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == kind]
+        if notices:
+            yield _compact_kind(kind, notices, names, None, details=details)
 
 
 # How a `not checked in this run` item of a line whose items have different steps says who checks it.
@@ -812,14 +834,15 @@ def render_health_block(lines, *, title, files=(), inventory=()):
     files = set(files)
     names = _short_paths(paths, files)
     locations = _short_paths(paths, files, rooted=True)
-    required = [title, *(_said(line, names, cap=False) for line in lines if line.kind in ('red', 'loosened'))]
+    required = [title, *(_said(line, names, cap=False) for line in lines if line.kind == 'red')]
+    required.extend(render_record_changes(lines, names=names))
     compared = [line for line in lines if line.kind == 'not compared']
     required.extend(_not_compared_block(compared, names, everything=True))
     unchecked = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == NOT_CHECKED]
     if unchecked:
         required.append(_compact_kind(NOT_CHECKED, unchecked, names, None))
     reviewed = {item.name for item in items.values() if item.state == 'reviewed'}
-    other = [line for line in lines if line.kind not in ('red', 'loosened', 'not compared', NOT_CHECKED) and
+    other = [line for line in lines if line.kind not in ('red', *_RECORD_NOTICES, 'not compared', NOT_CHECKED) and
              line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items) and
              (line.kind != 'known' or line.name not in reviewed)]
 
@@ -2149,8 +2172,14 @@ def copy_cut(name, limit, left):
     return f'{name}: compared on {limit} inputs; {" and ".join(parts)} left out' if parts else None
 
 
+def copy_recording_summary(name, compared_count, rejected_count):
+    inputs = f'{compared_count} input{"s" if compared_count != 1 else ""}'
+    calls = f'{rejected_count} call{"s" if rejected_count != 1 else ""}'
+    return f'{name}: compared on {inputs}: agree; {calls} not recorded (non-JSON arguments)'
+
+
 # The two routes of rule 7 of the FlowGuard rules block by which the owner's decision is stored before a rule changes.
-STORE_ROUTES = ('typed words with python -m flowguard req add - --id R<n>, or his pick among options you offered with '
+STORE_ROUTES = ('typed words with python -m flowguard req add - --id R<n>, or their pick among options you offered with '
                 'python -m flowguard req add REPLY --id R<n> --offer FILE --picked "TEXT"')
 
 
@@ -2165,8 +2194,8 @@ def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
     correct the code at `homes`, the places where it disagrees (`change the code so a.py:f follows rule R`, `so
     a.py:f and b.py:g follow rule R`). The rule disagrees with its own regression rows (`self:`, `row`): correct the rows
     or the rule at `where`; it leaves cells undecided (`gap in`): add the rule or rows. Two rules decide a cell
-    differently (`conflict A vs B`): one of them stays, which only the owner can choose; his decision is stored first,
-    by either route of the FlowGuard rules block (his typed words, or his pick among options the agent offered), then
+    differently (`conflict A vs B`): one of them stays, which only the owner can choose; their decision is stored first,
+    by either route of the FlowGuard rules block (their typed words, or their pick among options the agent offered), then
     the rule changes. Any other red without a step of its own: correct the rule's source, binding or rows. When the
     need changed, the owner's new decision is stored first, by either route (STORE_ROUTES), then the rule changes."""
     kinds, conflicts, shadowed = set(), [], []
@@ -2207,7 +2236,7 @@ def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
         ('gap', f'add rules or regression rows at {where} so undecided cells have a rule result; '),
         ('other', f'inspect rule {where} and correct its source, binding or regression rows; ')) if kind in kinds]
     if conflicts:
-        steps.append(f'when the owner decides, first store his {STORE_ROUTES}, then update rule {where}')
+        steps.append(f'when the owner decides, first store their {STORE_ROUTES}, then update rule {where}')
     elif steps:
         steps.append(f"if requirements changed, first store the owner's new {STORE_ROUTES}, then update rule {where}")
     return steps

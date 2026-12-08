@@ -33,6 +33,14 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   it or alters a constant it reads, as in pytest.
 - Exact copy findings and full static reports guide readers to a review tied to the source they inspected when every
   member of the historical group can be verified. An ignore remains available when the group cannot be reviewed.
+- `loosened` names new ledger entries, increased counts, changes to reasons or rules, and new known entries whose
+  action is other than `ask` or `reviewed`. It also names a registered handler that stops passing an error on when its reason and
+  rule are unchanged. These notices do not affect the exit code. A new project rule has its own `recorded` line.
+
+### Migration
+
+- If an older FlowGuard rules block treats a one-place bug fix as an agreement, run `python -m flowguard init`
+  to refresh it, or update the block by hand.
 
 ### Addendum to the 6.3.0 release notes
 

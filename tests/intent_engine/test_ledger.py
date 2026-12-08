@@ -180,8 +180,15 @@ def test_ledger_summary_distinguishes_archives_from_production(tmp_path, capsys,
         if archives is not None:
             write(tmp_path, 'pyproject.toml', f'[tool.flowguard]\narchives = {archives!r}\n')
         assert main(['ledger', 'check'], cwd=tmp_path) == 0
-        assert capsys.readouterr().out.splitlines() == [
-            f'FlowGuard fallback ledger: 3 entries (3 legacy: {labels}), 3 code handlers; 0 red, 0 unverified']
+        out = capsys.readouterr().out.splitlines()
+        assert out[0] == f'FlowGuard fallback ledger: 3 entries (3 legacy: {labels}), 3 code handlers; 0 red, 0 unverified'
+        if archives is None:
+            # U4 a): the ledger written after the task start adds three entries, named once in one loosened line
+            [added] = out[1:]
+            assert added.startswith('loosened: ledger: ') and ':old_reader:Exception entry added -> ' in added, out
+            assert added.endswith(' +2 more: run check --static, then show --last'), out
+        else:
+            assert out[1:] == [], out
         assert main(['new-task'], cwd=tmp_path) == 0
         assert active in capsys.readouterr().out
 
@@ -574,7 +581,7 @@ def test_only_the_broad_handler_the_owner_picked_can_be_listed_and_only_with_his
     reason = "FlowGuard's own error at the session finish is one red line after pytest's summary, and the run fails"
     write(tmp_path, ledger.LEDGER, ledger.HEADER + entry(key, reason=reason, rule=picked))
     assert evaluate(tmp_path).red == []
-    # Words of the option he did not pick, a rule of another file, or the same form anywhere else stay refused.
+    # Words of the option they did not pick, a rule of another file, or the same form anywhere else stay refused.
     for rule, why in [(dict(picked, text='fix each route as it is found.'), 'is in the options R106 offered, not in one the owner picked'),
                       (dict(file='AGENTS.md', text=RULE), 'its rule must quote the options R106 offered (.flowguard/requests/offers/R106.md)')]:
         write(tmp_path, ledger.LEDGER, ledger.HEADER + entry(key, reason=reason, rule=rule))
@@ -1407,7 +1414,12 @@ def test_a_reviewed_legacy_entry_of_a_qt_slot_is_counted_as_reviewed_and_its_for
     with closing(build(pemel, workers=1)) as graph:
         assert ledger.open_legacy(cfg, graph) == []            # a reviewed handler is no longer listed as unreviewed
     checked = cli(pemel, 'ledger', 'check')
-    assert checked.returncode == 0 and checked.stdout.splitlines()[-1] == ledger.summary(result), checked.stdout
+    assert checked.returncode == 0 and ledger.summary(result) in checked.stdout.splitlines(), checked.stdout
+    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+    assert 'MainWindow.on_export_clicked:Exception entry changed (review changed)' in advisory
+    assert '+1 more: run check --static, then show --last' in advisory
+    assert [(item.key, item.text) for item in result.loosened] == [
+        (key, 'entry changed (review changed)') for key in (SLOT, WORKER)]
     # It stays legacy: the count cannot grow, and a second catch-all in the slot is red.
     write(pemel, 'src/pemel/window.py', PEMEL_WINDOW.replace('            self.dialogs.critical("Export failed", str(error))\n',
           '            self.dialogs.critical("Export failed", str(error))\n        try:\n            self.export()\n'
@@ -1447,10 +1459,19 @@ def test_a_named_suppress_is_listed_as_except_pass_is_and_a_broad_or_untyped_one
     rule = dict(file='POLICY.md', text=POLICY)
     add_entry(pemel, entry('src/pemel/staging.py:cleanup_staging:suppress(FileNotFoundError)', reason=reason, rule=rule)
               + entry('src/pemel/staging.py:cleanup_plain:FileNotFoundError', reason=reason, rule=rule))
-    assert texts(evaluate(pemel, head(pemel))) == []
+    result = evaluate(pemel, head(pemel))
+    assert texts(result) == []
+    assert [(item.key, item.text) for item in result.loosened] == [
+        ('src/pemel/staging.py:cleanup_plain:FileNotFoundError', 'entry added'),
+        ('src/pemel/staging.py:cleanup_staging:suppress(FileNotFoundError)', 'entry added')]
     checked = cli(pemel, 'ledger', 'check')
-    assert checked.returncode == 0 and checked.stdout.splitlines()[-1] == (
-        'FlowGuard fallback ledger: 4 entries (2 legacy), 4 code handlers; 0 red, 0 unverified'), checked.stdout
+    assert checked.returncode == 0 and (
+        'FlowGuard fallback ledger: 4 entries (2 legacy), 4 code handlers; 0 red, 0 unverified'
+    ) in checked.stdout.splitlines(), checked.stdout
+    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+    assert 'cleanup_plain:FileNotFoundError entry added' in advisory
+    assert ('cleanup_staging:suppress(FileNotFoundError) entry added' in advisory
+            or '+1 more: run check --static, then show --last' in advisory)
     # The same count, reason and rule as an except entry: a second one in the function is red until the count says 2.
     write(pemel, 'src/pemel/staging.py', PEMEL_STAGING.replace('        path.unlink()\n\n\ndef cleanup_plain',
           '        path.unlink()\n    with contextlib.suppress(FileNotFoundError):\n        path.with_suffix(".tmp").unlink()\n\n\ndef cleanup_plain'))

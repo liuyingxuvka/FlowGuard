@@ -242,7 +242,7 @@ def test_a_choice_row_carries_its_reply_offer_and_picks_and_its_offer_is_checked
         row = request_state(root, 'R106')
         assert row['offer_edited'] and row['edited'].startswith('offer of R106 differs from its stored original (')
         assert 'git -C' in row['edited'] and '.flowguard/requests/offers/R106.md' in row['edited'], row['edited']
-        assert 'first_line' not in row         # a row holds no words of his, edited or not
+        assert 'first_line' not in row         # a row holds no owner words, edited or not
         assert [item['edited'] for item in owner_words(root)['rows']] == [row['edited']]
         code, output, errors = call(root, capsys, 'show', 'R106')
         assert code == 2 and not output and 'stored original is not verified' in errors

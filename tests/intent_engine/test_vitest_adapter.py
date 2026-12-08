@@ -246,9 +246,11 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
     assert 'baselines' not in plan and 'copy_files' not in plan  # no executable project-module imports
     frozen = json.loads(Path(answer['plan']).read_text())
     frozen.pop('prepare_seconds')
+    frozen.pop('prepare_baseline_metadata_seconds')
     again = _prepare(tmp_path)
     current = json.loads(Path(answer['plan']).read_text())
     assert again['plan'] == answer['plan'] and again['seconds'] == current.pop('prepare_seconds')
+    current.pop('prepare_baseline_metadata_seconds')
     assert current == frozen  # source plan is cached; timing belongs to this invocation
 
 
@@ -4278,13 +4280,13 @@ def test_a_recorded_function_keeps_its_properties_prototype_constructor_and_sour
     assert "changed: shout (greet.ts:8): (name='a ') was 'A ', now 'A'; 1/2 inputs differ -> if you meant it, say so" in _block(text), text
 
 
-def _judged(root, records, package=None):
+def _judged(root, records, package=None, **options):
     """(result, lines) of one vitest run in `root` judged on `records` (`vitest.judge`): every line it gives the block
     (`vitest.delivered`), before the budget."""
     from flowguard.intent.config import load_config
     from flowguard.intent.vitest import delivered, judge
     data = json.loads(Path(_prepare(root)['plan']).read_text())
-    result = judge(load_config(root), data, records, package)
+    result = judge(load_config(root), data, records, package, **options)
     return result, delivered(result)[0]
 
 
@@ -4301,6 +4303,16 @@ def _said(lines, name):
 def _reasons(lines):
     """{what: reasons} of the not compared lines."""
     return {line.text: signals.not_compared_details(line.detail)[2] for line in lines if line.kind == 'not compared'}
+
+
+def test_an_incomplete_observation_summary_keeps_the_argument_refusal(tmp_path):
+    source = '// flowguard: same LABEL\nexport function label(value: string) { return value; }\n'
+    _commit(tmp_path, {'src/a.ts': source, 'src/b.ts': source})
+    target = 'typescript/src/a.ts:label'
+    result, lines = _judged(tmp_path, [dict(id=target, args=['ok'], result='ok')],
+                            argument_refusals={target: 2}, recording_complete=False)
+    assert result['agreed'] == {'LABEL'} and not result['comparisons'], result
+    assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',)}, lines
 
 
 def test_a_returned_call_whose_sealed_versions_both_raise_is_not_compared(tmp_path):
@@ -4820,7 +4832,9 @@ def test_json_data_arguments_and_results_are_recorded_and_reading_them_runs_no_p
                 fs.readFileSync(path.join(dir,n),'utf8').trim().split('\\n').filter(Boolean).map(JSON.parse));
               expect(records.filter(r=>'args' in r).map(r=>[r.id.split(':').pop(), r.args, r.result]))
                 .toEqual([['total', [{items: [{n: 1}, {n: 2}]}], {sum: 3}]]);
-              expect(records.filter(r=>r.reason).map(r=>r.reason)).toEqual(['only JSON data arguments and results are recorded']);
+              // label is a same copy whose calls returned data: its unrecorded inputs are counted at the end of the
+              // file (argument_refusals, U3 d)), not written per call
+              expect(records.filter(r=>r.reason).map(r=>r.reason)).toEqual([]);
             });
         ''',
     })
@@ -4991,26 +5005,42 @@ def test_literal_arithmetic_uses_the_existing_folder_without_running_calls():
 
 
 def test_prepare_replaces_cached_timing_and_old_and_new_wrappers_share_one_value(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
     from flowguard.intent.vitest import ADAPTER
     _commit(tmp_path, {'src/a.ts': '// flowguard: same LIMIT\nexport function f(x: number) { return x > 3; }\n'})
+    cache.remember_baseline(load_config(tmp_path))
     first = _prepare(tmp_path)
     path = Path(first['plan'])
     data = json.loads(path.read_text())
     data['prepare_seconds'] = 9999
+    data['prepare_baseline_metadata_seconds'] = 8888
     path.write_text(json.dumps(data))
     second = _prepare(tmp_path)
     data = json.loads(path.read_text())
     assert second['plan'] == first['plan'] and second['seconds'] == data['prepare_seconds'] and 0 <= second['seconds'] < 9999
+    metadata = data['prepare_baseline_metadata_seconds']
+    assert 0 < metadata <= second['seconds']
     script = '''
+        import fs from 'node:fs';
         import {flowguardPlugin} from @INDEX@;
         const options = {plan: @PLAN@, python: ['python'], root: @ROOT@};
-        flowguardPlugin(options).config();
-        const legacy = Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS);
-        flowguardPlugin({...options, prepareSeconds: @SECONDS@}).config();
-        console.log(JSON.stringify([legacy, Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS)]));
+        const measured = (settings) => {
+            flowguardPlugin(settings).config();
+            return [Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS),
+                    Number(process.env.FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS)];
+        };
+        const legacy = measured(options);
+        const current = measured({...options, prepareSeconds: @SECONDS@});
+        const overlapping = measured({...options, prepareSeconds: @SECONDS@ + 1});
+        const plan = JSON.parse(fs.readFileSync(options.plan, 'utf8'));
+        delete plan.prepare_baseline_metadata_seconds;
+        fs.writeFileSync(options.plan, JSON.stringify(plan));
+        console.log(JSON.stringify([legacy, current, overlapping, measured(options)]));
     '''.replace('@INDEX@', json.dumps((ADAPTER / 'index.mjs').as_uri())).replace('@PLAN@', json.dumps(str(path))).replace('@ROOT@', json.dumps(str(tmp_path))).replace('@SECONDS@', json.dumps(second['seconds']))
     run = subprocess.run([_tool('node'), '--input-type=module', '-e', script], text=True, capture_output=True, check=True, timeout=30)
-    assert json.loads(run.stdout) == [second['seconds'], second['seconds']], run.stdout + run.stderr
+    assert json.loads(run.stdout) == [[second['seconds'], metadata], [second['seconds'], metadata],
+                                      [second['seconds'] + 1, 0], [second['seconds'], 0]], run.stdout + run.stderr
 
 
 def test_existing_wrapper_without_the_timing_argument_receives_this_preparations_time(vitest_home):
@@ -5649,6 +5679,48 @@ def test_a_nearer_ignored_typescript_config_changes_the_plan_key(tmp_path):
     assert vitest._key(cfg, 'c' * 40, [], 'task') != first
     config.unlink()
     assert vitest._key(cfg, 'c' * 40, [], 'task') == first
+
+
+def test_vitest_reports_ledger_weakening_from_its_own_static_receipt(tmp_path, monkeypatch):
+    from flowguard.intent import ledger
+
+    rule = 'An absent amount appears as unknown when loading a preview.'
+    source = (
+        'export function load(values: Record<string, number>, strict: boolean) {\n'
+        '  try { return values.amount; }\n'
+        '  catch (error) {\n'
+        '    if (strict) throw error;\n'
+        '    return null;\n'
+        '  }\n'
+        '}\n'
+    )
+    entry = ledger._entry_lines('src/a.ts:load:any', 1,
+                                reason='an optional amount is unknown while a record is opened in preview mode',
+                                rule=dict(file='policy.txt', text=rule))
+    root = _commit(tmp_path / 'project', {
+        'package.json': '{"name":"preview","type":"module","scripts":{"test":"vitest run"}}\n',
+        'src/a.ts': source + '\n// flowguard: same LIMIT ref\nexport function over(x: number) { return x > 3; }\n',
+        'src/b.ts': '// flowguard: same LIMIT\nexport function enough(x: number) { return x > 3; }\n',
+        'policy.txt': rule + '\n',
+        ledger.LEDGER: ledger.HEADER + '\n'.join(entry) + '\n',
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    _commit(root, message='wire the optional adapter before changing a handler')
+    edited = root / 'src/a.ts'
+    edited.write_text(edited.read_text(encoding='utf-8').replace('    if (strict) throw error;\n', ''), encoding='utf-8')
+
+    receipt = tmp_path / 'static.json'
+    with monkeypatch.context() as bridge:
+        bridge.setenv('FLOWGUARD_LINES', str(receipt))
+        code, text = _flowguard(root, 'check', '--static')
+        assert code == 0, text
+    static = json.loads(receipt.read_text(encoding='utf-8'))
+    code, text = _report(root, _prepare(root)['plan'], static=static)
+    assert code == 0, text
+    advisory, = [row for row in text.splitlines() if row.startswith('loosened: ')]
+    assert 'a.ts:load:any handler no longer passes on the error at a.ts:3' in advisory
+    assert 'ledger fallback routing ' in _cli_fixture.last(root)
 
 
 def test_vitest_checks_a_same_agreement_named_by_its_static_receipt(tmp_path, monkeypatch):

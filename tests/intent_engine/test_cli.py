@@ -565,7 +565,7 @@ def test_init_preserves_a_final_pytest_table_without_a_trailing_newline(tmp_path
 
 # R105: both routes of rule 7 of the rules block, as the conflict step names them (5.0.1 named only `req add`).
 REQ_ADD = ("    if requirements changed, first store the owner's new typed words with python -m flowguard req add - --id R<n>, "
-           'or his pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE --picked '
+           'or their pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE --picked '
            '"TEXT", then update rule tests/intent/policy.py:2')
 LONGER = """@rule('LONGER',decides='acceptance',fields={'days':int},source='doc policy.txt "At most three days."')
 def LONGER(days):
@@ -604,10 +604,10 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
     # Ordinary runs print one compact red row, with the first action. The receipt keeps each exact red and action.
     steps = {'code': [f'change the code so {root.name}.py:accept follows rule LIMIT', REQ_ADD.strip()],
              'own row': ['correct regression rows or rule tests/intent/policy.py:2 so the rule and its regression rows agree', REQ_ADD.strip()],
-             # R101, R105: who decides, and both routes of storing his decision (rule 7 of the rules block).
+             # R101, R105: who decides, and both routes of storing their decision (rule 7 of the rules block).
              'conflict': ['rules LIMIT and LONGER conflict; only the owner can choose which holds',
-                          'when the owner decides, first store his typed words with python -m flowguard req add - --id R<n>, '
-                          'or his pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer '
+                          'when the owner decides, first store their typed words with python -m flowguard req add - --id R<n>, '
+                          'or their pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer '
                           'FILE --picked "TEXT", then update rule tests/intent/policy.py:2'],
              'gap': ['add rules or regression rows at tests/intent/policy.py:2 so undecided cells have a rule result', REQ_ADD.strip()],
              'decision of': ['correct regression rows or rule tests/intent/policy.py:2 so the rule and its regression rows agree', REQ_ADD.strip()]}[kind]
@@ -656,6 +656,37 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
             headline, *rows = cli_fixture.block(text)
             assert headline == header[1] and re.search(rf'\): {red_count} red(?:,|;)', headline), (run, text)
             assert [line for line in rows if line.startswith('red: ')] == [red], (run, text)
+
+
+def test_check_names_a_ledger_change_when_it_reuses_the_intent_batch(tmp_path, capsys, monkeypatch):
+    from flowguard.intent import ledger
+    from tests._pure_helpers import git, write
+
+    root, cfg = project(tmp_path)
+    write(root, '.gitignore', '.flowguard/cache/\n__pycache__/\n.pytest_cache/\n')
+    write(root, 'fallback.py', 'def lookup(values, key):\n    try:\n        return values[key]\n'
+          '    except KeyError:\n        return None\n')
+    reason = 'missing values are printed as unknown in this specific preview'
+    updated = 'the preview displays a clear unknown label when a value is absent'
+    entry = ledger._entry_lines('fallback.py:lookup:KeyError', 1, reason=reason,
+                                rule=dict(file='policy.txt', text='At most three days.'))
+    write(root, ledger.LEDGER, ledger.HEADER + '\n'.join(entry) + '\n')
+    cli.init(cfg)
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'add', '.')
+    git(root, 'commit', '-qm', 'declared rule and reviewed fallback')
+    capsys.readouterr()
+    assert cli_fixture.check(cfg) == 0
+    capsys.readouterr()
+    path = root / ledger.LEDGER
+    path.write_text(path.read_text(encoding='utf-8').replace(reason, updated), encoding='utf-8')
+
+    calls = cli_fixture.calls(monkeypatch)
+    assert cli_fixture.check(cfg) == 0
+    text = capsys.readouterr().out
+    assert calls == [], text
+    assert 'loosened: ledger: fallback.py:lookup:KeyError entry changed (reason changed)' in text
+    assert 'agreement record changes ' in cli_fixture.last(root)
 
 
 def test_check_says_known_fixed_for_a_rule_whose_results_pass_also_when_it_reuses_them(tmp_path, capsys, monkeypatch):

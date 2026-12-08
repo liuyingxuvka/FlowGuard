@@ -34,7 +34,7 @@ text = "Rewriting a project's FlowGuard comments and files into a new release's 
 source = 'R95 "就是你需要的过程当中把旧的版本变成新的，要主人同意的话，呃，当然当然就是要做"'
 
 [rule.offered-choice]
-text = "An option the agent offered and the owner picked is the owner's original choice and is recorded too, never attributing the agent's option text to him."
+text = "An option the agent offered and the owner picked is the owner's original choice and is recorded too, never attributing the agent's option text to the owner."
 source = 'R105 "但实际上这也是人的原始选择，对不对？说实话，按我的想法，应该是一样记录的。"'
 
 [rule.session-finish-error]
@@ -88,3 +88,7 @@ source = 'R20261207-6e0e "然后我不选择加最后一步确认，因为我那
 [rule.major-when-needed]
 text = "When the maintaining agent finds on evidence that removing or narrowing a documented feature needs an incompatible release, the round may publish 7.0.0 instead of 6.4.0, under the same release checks."
 source = 'R20261207-6e0e "然后到底那个如果说是功能短文要变成七点零版本，我也是同意的。"'
+
+[rule.round-reaches-for-the-best]
+text = "Each FlowGuard round analyses and runs the experiments it needs first, then builds everything the evidence settles in that same round, aiming at the best end state; settled work is not spread over a schedule of later versions."
+source = 'R20261208-0c0a "下一轮就应该直接就是按照这些点去去分析，然后去进行实验等等，然后尽量就是我们每一次都是往最高最最好的终极状态来做。"'

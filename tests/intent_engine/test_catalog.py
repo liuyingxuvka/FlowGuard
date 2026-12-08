@@ -609,6 +609,90 @@ def test_a_static_check_compares_the_catalog_with_the_baseline_s_and_without_a_b
         assert sources.catalog_loosened(cfg, owners.Change(cfg, graph, None)) == []
 
 
+@pytest.mark.parametrize('runner', ['static', 'pytest'])
+def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, capsys, runner):
+    from flowguard.intent.health import REVIEW_VERSION
+
+    cfg = _project(tmp_path, rules=None, known=None, **{
+        'tests/test_loan.py': 'def test_loan():\n    assert 1 < 3\n',
+    })
+    _commit(tmp_path)
+    baseline = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    _write(tmp_path, {'.flowguard/rules.toml': RULES.partition('[rule.members]')[0],
+                      '.flowguard/known.toml': KNOWN.partition('[known.weeks]')[0] + f"""
+        [known.fees]
+        sites = ["src/fees.py:fee"]
+        why = "the source is already known"
+        finding = "copies:fee"
+        act = "reviewed"
+        evidence = "the current source was reviewed"
+        reviewed_at = "2026-12-07T10:01:02Z"
+        fingerprint = "{REVIEW_VERSION}{'a' * 64}"
+
+        [known.legacy]
+        sites = ["src/fees.py:fee"]
+        why = "the old fee stays for now"
+        act = "leave"
+    """})
+    current = sources.catalog(cfg)
+    assert not current.issues, current.issues
+    # a new leave entry silences a finding: loosened. A new review of a historical finding is bound to the reviewed
+    # source and never waives a red, so it is not a loosening (as in 6.3.0; test_standing_backlog.py keeps the review flow)
+    assert [(line.kind, line.name, line.text) for line in sources.catalog_changes(cfg, baseline)] == [
+        ('recorded', 'recorded:rule.three-days', 'rule.three-days added'),
+        ('loosened', 'loosened:known.legacy', 'known.legacy added with act = "leave"'),
+    ]
+    _commit(tmp_path, message='new recorded agreements')
+    if runner == 'pytest':
+        result = run_pytest(tmp_path, '--flowguard-base', baseline)
+        assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+        output = result.stdout
+    else:
+        assert cli.static_check(cfg, base=baseline) == 0
+        output = capsys.readouterr().out
+    lines = [line for line in output.splitlines() if line.startswith(('loosened: ', 'recorded: '))]
+    assert lines == [
+        'loosened: known.legacy added with act = "leave" -> ' + signals.LOOSENED_STEP,
+        'recorded: rule.three-days added',
+    ], output
+    assert 'known.fees' not in output, output
+    assert cli.show_last(cfg, full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'recorded: rule.three-days added' in shown and 'source: doc SPEC.md "At most three days."' in shown, shown
+    assert 'loosened: known.legacy added with act = "leave"' in shown, shown
+    assert 'known.fees added' not in shown, shown
+    assert 'agreement record changes ' in shown, shown
+
+
+@pytest.mark.parametrize('bad_file', [False, True])
+def test_repairing_an_invalid_baseline_catalog_does_not_assert_an_addition(tmp_path, bad_file):
+    original = RULES.partition('[rule.members]')[0]
+    changed = original + """
+        [rule.extension]
+        text = "Describe the time window."
+        source = 'doc SPEC.md "At most three days."'
+    """
+    baseline_rules = ('[rule.three-days' if bad_file else original.replace(
+        'text = "A loan lasts at most three days."', 'text = 5'))
+    baseline_known = KNOWN.partition('[known.weeks]')[0].replace('act = "ask"', 'act = "invalid"')
+    cfg = _project(tmp_path, rules=baseline_rules, known=baseline_known)
+    _commit(tmp_path)
+    baseline = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    _write(tmp_path, {'.flowguard/rules.toml': changed, '.flowguard/known.toml': '''
+        [known.scale]
+        sites = ["src/fees.py:fee"]
+        why = "mention the stored scale"
+        act = "leave"
+
+        [known.value]
+        sites = ["src/fees.py:fee"]
+        why = "check the scale before editing"
+        act = "leave"
+    '''})
+    assert [line.name for line in sources.catalog_changes(cfg, baseline)] == (
+        ([] if bad_file else ['recorded:rule.extension']) + ['loosened:known.value'])
+
+
 def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_then_known_then_input(tmp_path, capsys):
     cfg = _project(tmp_path, known=KNOWN + '''
         [known.unresolved]
@@ -1728,20 +1812,21 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
                                                         'standing-backlog', 'onboarding-risk-preview', 'ai-skill-first',
                                                         'practice-pool', 'close-fixed-issues', 'evidence-before-deference',
                                                         'release-6-4-without-asking', 'unique-value',
-                                                        'no-final-confirmation', 'major-when-needed']
+                                                        'no-final-confirmation', 'major-when-needed',
+                                                        'round-reaches-for-the-best']
     assert [found.rules[name].source.partition(' ')[0] for name in found.rules] == [
         'R68', 'R80', 'R75', 'R74', 'R58', 'R85', 'R95', 'R95', 'R105', 'R106', 'R106', 'R106', 'R126', 'R126', 'R129',
         'R20261207-6d65', 'R20261207-6d65', 'R20261207-e7ec', 'R20261207-e7ec', 'R20261207-8ef7',
-        'R20261207-6e0e', 'R20261207-6e0e',
+        'R20261207-6e0e', 'R20261207-6e0e', 'R20261208-0c0a',
     ]
     for rule in found.rules.values():
         assert rule.text.isascii() and sources.catalog_authority(sources.parse(rule.source, strict=True), cfg, None)[0], rule
     assert cli.show(cfg, 'rules') == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == 'FlowGuard rules: 22 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
-    # the owner's pick of an option the agent offered holds as his pick, never as his words (R105)
-    assert sum(line.startswith('rule.') for line in lines) == 22
-    assert sum('(quote found in R' in line for line in lines) == 19
+    assert lines[0] == 'FlowGuard rules: 23 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+    # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
+    assert sum(line.startswith('rule.') for line in lines) == 23
+    assert sum('(quote found in R' in line for line in lines) == 20
     assert sum(line.endswith("picked: the agent's option, the owner's pick)") for line in lines) == 3, lines
 
 

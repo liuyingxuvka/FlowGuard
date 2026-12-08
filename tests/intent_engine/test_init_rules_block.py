@@ -90,12 +90,11 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
     # How a task starts: new-task records the baseline and prints the brief, which is read before any change.
     assert rules[0] == ("1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) "
                         "before you change code."), rules[0]
-    # The block names the two catalog files and never offers a way to silence a red: loosening an agreement is the
-    # owner's decision.
-    assert "An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the " \
-           "agreement, which is the owner's decision." in rules[2], rules[2]
-    # R101: FlowGuard is the agent's tool. The rules say what a line means and who decides; none orders the agent to ask
-    # or tell the owner, and the agent chooses when to raise an open question.
+    assert rules[2] == ("3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed "
+                        "flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, "
+                        "which is the owner's decision. Include every `loosened` and `recorded:` line in your report "
+                        "to the owner."), rules[2]
+    # R101: The agent chooses when to ask the owner about an open question.
     assert rules[3] == ('4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. '
                         '`standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. '
                         'You choose when to raise an open question with the owner.'), rules[3]
@@ -107,21 +106,30 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
                         "run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger "
                         "file, and agreement a `not checked in this run` line names: nothing verified it in this run."), rules[4]
     assert not any(words in result for words in ('ran in 0 tests', 'ran in project tests', 'changed function')), result
-    # the other rules read as 6.3 wrote them
+    # rule 2 reads as 6.3 wrote it; rules 3 and 6 carry the 7.0 report and regression-test sentences (asserted here)
     assert rules[1] == ("2. Run the project's tests. FlowGuard prints last; its first line counts each kind. "
                         "`python -m flowguard show NAME` explains any name."), rules[1]
-    assert rules[2] == ("3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed "
-                        "flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is "
-                        "the owner's decision."), rules[2]
-    assert rules[5] == ("6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same "
-                        "change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = \"ask\"` "
-                        "(`known add` writes one)."), rules[5]
     assert not any(word in rule for rule in rules for word in ('ask owner', 'Tell the owner', 'tell the owner', 'Never ')), rules
+    assert rules[5] == ('6. When you find two places that must agree, mark each with `flowguard: same NAME` in the '
+                        'same change; record a problem only the owner can decide in `.flowguard/known.toml` with '
+                        '`act = "ask"` (`known add` writes one). Keep a one-place bug fix covered by an ordinary '
+                        'regression test, outside FlowGuard agreements.'), rules[5]
     # R105: the owner's pick among options the agent offered is stored too, the options as the agent's words.
     assert rules[6] == ("7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. "
                         "When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), "
                         "the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, "
                         "each rule's source quoting those words."), rules[6]
+
+
+@pytest.mark.parametrize('heading', ['#', '##'])
+def test_init_refreshes_the_old_unmarked_agreement_text(tmp_path, heading):
+    old_rule = 'When repeated places must agree or a bug ' + 'was fixed, register an agreement.'
+    original = f'{BEFORE_MIDDLE}{heading} FlowGuard rules for the project agent\n\n1. {old_rule}\n{AFTER_MIDDLE}'
+    result = _init(tmp_path, original)
+    assert result.startswith(BEFORE_MIDDLE) and result.endswith(AFTER_MIDDLE), result
+    assert result.count('FlowGuard rules for the project agent') == 1
+    assert old_rule not in result
+    assert 'Keep a one-place bug fix covered by an ordinary regression test, outside FlowGuard agreements.' in result
 
 
 def test_other_level_one_headings_are_not_touched(tmp_path, capsys):

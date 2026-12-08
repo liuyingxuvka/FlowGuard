@@ -99,7 +99,7 @@ import re as _re
 from flowguard import __version__
 from flowguard.intent.signals import Line
 
-SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|not checked in this run|not compared): |\+\d+ more: )')
+SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|recorded|not checked in this run|not compared): |\+\d+ more: )')
 VERSION = '.'.join(__version__.split('.')[:2])
 
 
@@ -156,8 +156,13 @@ def test_the_compact_guard_keeps_one_line_per_kind_and_the_headline_counts_every
     for line in block[1:]:
         assert signals._width(line, [f'file{number}.py:f{number}' for number in range(15)]) <= 200, line
     complete = _block(lines, everything=True)
-    assert len(complete) == len(lines) + 1 and complete[1:16] == [
+    # every finding has its own line, but the record changes (U4 a): loosened, recorded) are one line in any mode,
+    # naming two and counting the rest; show --last lists them all
+    assert len(complete) == len(lines) + 1 - 3 and complete[1:16] == [
         f'red: subject {number}: file{number}.py:f{number} broke -> do it' for number in range(15)]
+    [loosened] = [line for line in complete if line.startswith('loosened: ')]
+    assert loosened.startswith('loosened: subject 0: file0.py:f0 broke | subject 1: file1.py:f1 broke') \
+        and loosened.endswith(' +2 more: python -m flowguard show --last'), loosened
 
     ordinary = _block([_line('before', 0)] + [_line('known', number) for number in range(4)])
     assert len(ordinary) == 3 and '1 before, 4 known' in ordinary[0]
@@ -347,14 +352,14 @@ def test_the_comment_a_step_tells_the_user_to_write_keeps_its_whole_paths():
 
 
 def test_a_conflict_step_says_who_decides_and_both_routes_of_storing_his_decision():
-    """R101, R105: 5.0.1's conflict step said `choose one by asking the owner`, and stored his decision only as typed
+    """R101, R105: 5.0.1's conflict step said `choose one by asking the owner`, and stored their decision only as typed
     words (`store the exact owner words with python -m flowguard req add`), while rule 7 of the rules block also names
-    his pick among options the agent offered, which a plain request under its id would close."""
+    their pick among options the agent offered, which a plain request under its id would close."""
     said = ['conflict THREE vs FOUR at days=4: F vs T (1 of 6 shared cells) (owner R1, R2) -> the owner\'s words of the '
             'two rules disagree; only the owner can settle which holds']
     assert signals.rule_steps('FOUR', ['FOUR binding'], 'tests/intent/days.py:9', said) == [
         'rules THREE and FOUR conflict; only the owner can choose which holds; ',
-        'when the owner decides, first store his typed words with python -m flowguard req add - --id R<n>, or his pick '
+        'when the owner decides, first store their typed words with python -m flowguard req add - --id R<n>, or their pick '
         'among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE --picked "TEXT", then '
         'update rule tests/intent/days.py:9']
 
@@ -374,7 +379,7 @@ def test_every_rule_step_that_stores_the_owners_decision_names_both_routes(said,
     assert signals.rule_steps('FOUR', ['app.py:accept'], 'tests/intent/days.py:9', said) == [
         first,
         "if requirements changed, first store the owner's new typed words with python -m flowguard req add - --id R<n>, "
-        'or his pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE --picked '
+        'or their pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer FILE --picked '
         '"TEXT", then update rule tests/intent/days.py:9']
 
 

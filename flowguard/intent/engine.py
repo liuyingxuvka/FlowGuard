@@ -674,8 +674,8 @@ class Engine:
                 out["overrides"].append(dict(winner=win.id, loser=lose.id, n=len(bad)))
                 continue
             i = cells.index(smallest([cells[i] for i in bad], pts))
-            # Two rules backed by the owner's records (rule.<id> by its rules.toml entry's source): only he settles
-            # which holds, each side named by what its source holds, his words or his pick (`conflict_owners`).
+            # Two rules backed by the owner's records (rule.<id> by its rules.toml entry's source): only the owner settles
+            # which holds, each side named by what its source holds, their words or their pick (`conflict_owners`).
             from .sources import conflict_owners
             out["conflicts"].append(dict(a=a.id, b=b.id, n=len(bad), of=len(both), cell=show_cell(cells[i]),
                                          va=show(va[i]), vb=show(vb[i]),

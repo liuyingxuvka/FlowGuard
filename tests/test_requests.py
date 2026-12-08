@@ -334,7 +334,7 @@ def test_req_add_reports_empty_input_before_writing(tmp_path, capsys, monkeypatc
 OFFER = '要怎么处理旧的 PSP 字段？\nA. 先保留一个版本，并在 CHANGELOG 写迁移\nB. 直接删除\n'.encode()
 PICKED = 'A. 先保留一个版本，并在 CHANGELOG 写迁移'
 REPLY = '选 A'.encode()
-# An AskUserQuestion-style offer: the owner clicks an option, and the interface returns its label as his answer.
+# An AskUserQuestion-style offer: the owner clicks an option, and the interface returns its label as their answer.
 ASKED = (b'How should the old PSP field be handled?\r\n'
          b'1. Keep one version and write the migration in CHANGELOG - old exports stay readable\r\n'
          b'2. Delete it now - the schema gets smaller\r\n')
@@ -350,7 +350,7 @@ def _choice(tmp_path, root, capsys, identifier, reply, offer, *options):
 
 def test_req_add_stores_the_owners_reply_and_the_agents_options_apart(tmp_path, capsys):
     """R105: the owner picked option A of the agent's question by typing `选 A`. 5.0.1 had no route for it: `req add
-    --offer` was an unknown argument, and storing the options as a request would have made the agent's words his. The
+    --offer` was an unknown argument, and storing the options as a request would have attributed the agent's words to the owner. The
     reply, the options and the picked option text are stored once, each file write-once with its receipt, and the
     sidecar has exactly the fields of a choice."""
     root = _project(tmp_path / 'project', capsys)
@@ -362,7 +362,7 @@ def test_req_add_stores_the_owners_reply_and_the_agents_options_apart(tmp_path, 
         f"stored R106 (choice: the owner's reply 5 bytes, the agent's options {len(OFFER)} bytes, 1 picked; "
         f"sha {hashlib.sha256(REPLY).hexdigest()[:12]})",
         'if this choice sets a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] text = "..." '
-        'source = \'R106 picked "<words of the picked option>"\' or \'R106 "<his exact words>"\''], output
+        'source = \'R106 picked "<words of the picked option>"\' or \'R106 "<their exact words>"\''], output
     assert (root / '.flowguard/requests/R106.md').read_bytes() == REPLY
     assert (root / '.flowguard/requests/offers/R106.md').read_bytes() == OFFER
     assert set(item) == {'id', 'kind', 'sha256', 'bytes', 'received', 'offer', 'picked', 'reply'}
@@ -387,11 +387,11 @@ def test_a_selected_reply_and_a_multi_select_with_a_crlf_offer(tmp_path, capsys)
     assert (code, errors) == (0, ''), errors
     item = json.loads((root / '.flowguard/requests/R107.json').read_bytes())
     assert (item['reply'], item['picked']) == ('selected', [LABEL])
-    # R105-6: what was stored is the answer the interface returned for his pick, not a reply of his.
+    # R105-6: what was stored is the answer the interface returned for their pick, no typed reply of their own.
     assert output.splitlines()[0] == (f"stored R107 (choice: the answer selected {len(LABEL)} bytes, the agent's options "
                                       f"{len(ASKED)} bytes, 1 picked; sha {hashlib.sha256(LABEL.encode()).hexdigest()[:12]})")
     assert "the owner's reply" not in output, output
-    # A selected reply holds the option, not words of his: the hint offers only the picked form.
+    # A selected reply holds the option; it holds no owner words: the hint offers only the picked form.
     assert output.splitlines()[1].endswith('source = \'R107 picked "<words of the picked option>"\''), output
     # Two picked options, a CRLF offer and an option given with LF: compared after normalize_newlines on both.
     offer = b'Which exports keep the field?\r\n- the weekly sheet\r\n- the yearly\r\n  summary\r\n- the archive\r\n'
@@ -488,14 +488,14 @@ def test_show_and_list_keep_the_owners_reply_apart_from_the_agents_options(tmp_p
     code, output, errors = _call(root, capsys, 'show', 'R107')
     assert (code, errors) == (0, '')
     assert output.splitlines()[:3] == ['OWNER R107 chose among options the agent offered',
-                                       'the owner selected, with no words of his own:', LABEL], output
+                                       'the owner selected, with no words of their own:', LABEL], output
     code, output, errors = _call(root, capsys, 'req', 'list')
     assert (code, errors) == (0, '')
     rows = {line.split()[0]: line for line in output.splitlines()[1:]}
     receipt = 'local first-write receipt only; another clone cannot verify it'
     assert output.splitlines()[0] == f'requests: 2 (2 {receipt}); show ID for the stored words', output
-    assert rows['R106'].split()[1] == 'choice' and rows['R106'].endswith(f' stored ({receipt}) (1 picked; his reply typed)'), output
-    assert rows['R107'].endswith(f' stored ({receipt}) (1 picked; selected with no words of his own)'), output
+    assert rows['R106'].split()[1] == 'choice' and rows['R106'].endswith(f' stored ({receipt}) (1 picked; their reply typed)'), output
+    assert rows['R107'].endswith(f' stored ({receipt}) (1 picked; selected with no words of their own)'), output
 
 
 def test_show_reads_the_stored_bytes_as_the_archive_checks_do_and_names_bytes_it_cannot_read(tmp_path, capsys):
