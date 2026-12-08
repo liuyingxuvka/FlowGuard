@@ -180,8 +180,15 @@ def test_ledger_summary_distinguishes_archives_from_production(tmp_path, capsys,
         if archives is not None:
             write(tmp_path, 'pyproject.toml', f'[tool.flowguard]\narchives = {archives!r}\n')
         assert main(['ledger', 'check'], cwd=tmp_path) == 0
-        assert capsys.readouterr().out.splitlines() == [
-            f'FlowGuard fallback ledger: 3 entries (3 legacy: {labels}), 3 code handlers; 0 red, 0 unverified']
+        out = capsys.readouterr().out.splitlines()
+        assert out[0] == f'FlowGuard fallback ledger: 3 entries (3 legacy: {labels}), 3 code handlers; 0 red, 0 unverified'
+        if archives is None:
+            # U4 a): the ledger written after the task start adds three entries, named once in one loosened line
+            [added] = out[1:]
+            assert added.startswith('loosened: ledger: ') and ':old_reader:Exception entry added -> ' in added, out
+            assert added.endswith(' +2 more: run check --static, then show --last'), out
+        else:
+            assert out[1:] == [], out
         assert main(['new-task'], cwd=tmp_path) == 0
         assert active in capsys.readouterr().out
 
@@ -898,6 +905,123 @@ def attempt(root):
         return json.loads(connection.execute("SELECT v FROM meta WHERE k='intent_attempt'").fetchone()[0])
 
 
+def test_ledger_weakening_names_only_the_affected_handler(shop):
+    key = 'src/shop/stock.py:read_stock:KeyError'
+    short_key = 'stock.py:read_stock:KeyError'
+    source = LEGACY_CODE + """
+
+def read_stock(first, second, strict, escalate_other):
+    try:
+        first_amount = first['amount']
+    except KeyError:
+        if strict:
+            raise
+        first_amount = 0
+    try:
+        second_amount = second['amount']
+    except KeyError:
+        if escalate_other:
+            raise
+        second_amount = 0
+    return first_amount + second_amount
+"""
+    write(shop, 'src/shop/stock.py', source)
+    add_entry(shop, entry(key, count=2))
+    git(shop, 'add', '-A')
+    git(shop, 'commit', '-qm', 'two separately guarded fallbacks')
+    assert cli(shop, 'new-task').returncode == 0
+
+    path = shop / 'src/shop/stock.py'
+    changed_text = source.replace('        second_amount = 0', '        second_amount = 2')
+    path.write_text(changed_text, encoding='utf-8')
+    checked = cli(shop, 'check', '--static')
+    assert checked.returncode == 0 and 'loosened: ' not in checked.stdout, checked.stdout + checked.stderr
+    assert 'handler body changed since task start' in last(shop)
+
+    line = max(number for number, text in enumerate(source.splitlines(), 1) if text == '    except KeyError:')
+    path.write_text(source.replace('        if escalate_other:\n            raise\n', ''), encoding='utf-8')
+    for run in (lambda: cli(shop, 'check', '--static'), lambda: cli(shop, 'check'), lambda: pytest_run(shop),
+                lambda: cli(shop, 'ledger', 'check')):
+        checked = run()
+        text = checked.stdout + checked.stderr
+        assert checked.returncode == 0 and 'red: ledger:' not in text, text
+        advisory, = [row for row in text.splitlines() if row.startswith('loosened: ')]
+        assert f'{short_key} handler no longer passes on the error at' in advisory
+        assert f'stock.py:{line}' in advisory and f'stock.py:{line - 6}' not in advisory
+    full = last(shop)
+    assert f'{key} handler body changed since task start' in full
+    assert f'src/shop/stock.py:{line}' in full
+    assert 'ledger fallback routing ' in full
+
+    # A caller who documents the change receives the record-change advisory, not two advisories for the same choice.
+    updated_reason = 'when a source does not contain an amount the unchanged display treats the missing amount as zero'
+    ledger_file = shop / ledger.LEDGER
+    entries = ledger_file.read_text(encoding='utf-8')
+    ledger_file.write_text(entries.replace(REASON, updated_reason), encoding='utf-8')
+    checked = cli(shop, 'check', '--static')
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+    assert f'{short_key} entry changed (reason changed)' in advisory and 'no longer passes' not in advisory
+    full = last(shop)
+    assert f'previous reason: {REASON}' in full and f'current reason: {updated_reason}' in full
+
+
+def test_ledger_change_uses_its_saved_baseline_without_a_changed_source_file(shop):
+    key = 'src/shop/stock.py:lookup:KeyError'
+    alternate_rule = 'If a configuration item is absent, the preview displays that item as missing.'
+    new_reason = 'missing values are a supported result and are printed as missing in the preview panel'
+    write(shop, 'AGENTS.md', '# Rules\n\n' + RULE + '\n\n' + alternate_rule + '\n')
+    append(shop, LOOKUP)
+    add_entry(shop, entry(key))
+    git(shop, 'add', '-A')
+    git(shop, 'commit', '-qm', 'a described fallback')
+    assert cli(shop, 'new-task').returncode == 0
+    path = shop / ledger.LEDGER
+    original = path.read_text(encoding='utf-8')
+    changed = entry(key, reason=new_reason, rule=dict(file='AGENTS.md', text=alternate_rule))
+    path.write_text(original.replace(entry(key), changed), encoding='utf-8')
+    assert git(shop, 'diff', '--name-only').decode().splitlines() == [ledger.LEDGER]
+    # The first run builds its ledger evidence and the following runs reuse it.
+    for argv in (('ledger', 'check'), ('check', '--static'), ('check', '--static')):
+        checked = cli(shop, *argv)
+        assert checked.returncode == 0, checked.stdout + checked.stderr
+        advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+        assert 'stock.py:lookup:KeyError entry changed (reason changed, rule changed)' in advisory
+    full = last(shop)
+    assert f'previous rule: AGENTS.md: {RULE}' in full
+    assert f'current rule: AGENTS.md: {alternate_rule}' in full
+
+    code = (shop / 'src/shop/stock.py').read_text(encoding='utf-8')
+    write(shop, 'src/shop/stock.py', code.replace(LOOKUP, '''
+
+def lookup(values, key, strict):
+    try:
+        return values[key]
+    except KeyError:
+        if strict:
+            raise
+    try:
+        return values[key.casefold()]
+    except KeyError:
+        return None
+
+
+def preview(values):
+    try:
+        return values['display']
+    except KeyError:
+        return None
+'''))
+    new_key = 'src/shop/stock.py:preview:KeyError'
+    path.write_text(original.replace(entry(key), entry(key, count=2)) + entry(new_key), encoding='utf-8')
+    checked = cli(shop, 'check', '--static')
+    assert checked.returncode == 0 and 'red: ledger:' not in checked.stdout, checked.stdout + checked.stderr
+    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+    assert 'stock.py:lookup:KeyError entry changed (count +1)' in advisory
+    full = last(shop)
+    assert f'{new_key} entry added' in full and 'count: 1 to 2' in full
+
+
 def test_ordinary_pytest_fails_on_a_new_fallback_and_prints_the_entry_to_copy(shop):
     sentinel(shop)
     git(shop, 'add', '-A')
@@ -1406,7 +1530,12 @@ def test_a_reviewed_legacy_entry_of_a_qt_slot_is_counted_as_reviewed_and_its_for
     with closing(build(pemel, workers=1)) as graph:
         assert ledger.open_legacy(cfg, graph) == []            # a reviewed handler is no longer listed as unreviewed
     checked = cli(pemel, 'ledger', 'check')
-    assert checked.returncode == 0 and checked.stdout.splitlines()[-1] == ledger.summary(result), checked.stdout
+    assert checked.returncode == 0 and ledger.summary(result) in checked.stdout.splitlines(), checked.stdout
+    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+    assert 'MainWindow.on_export_clicked:Exception entry changed (review changed)' in advisory
+    assert '+1 more: run check --static, then show --last' in advisory
+    assert [(item.key, item.text) for item in result.loosened] == [
+        (key, 'entry changed (review changed)') for key in (SLOT, WORKER)]
     # It stays legacy: the count cannot grow, and a second catch-all in the slot is red.
     write(pemel, 'src/pemel/window.py', PEMEL_WINDOW.replace('            self.dialogs.critical("Export failed", str(error))\n',
           '            self.dialogs.critical("Export failed", str(error))\n        try:\n            self.export()\n'
@@ -1446,10 +1575,19 @@ def test_a_named_suppress_is_listed_as_except_pass_is_and_a_broad_or_untyped_one
     rule = dict(file='POLICY.md', text=POLICY)
     add_entry(pemel, entry('src/pemel/staging.py:cleanup_staging:suppress(FileNotFoundError)', reason=reason, rule=rule)
               + entry('src/pemel/staging.py:cleanup_plain:FileNotFoundError', reason=reason, rule=rule))
-    assert texts(evaluate(pemel, head(pemel))) == []
+    result = evaluate(pemel, head(pemel))
+    assert texts(result) == []
+    assert [(item.key, item.text) for item in result.loosened] == [
+        ('src/pemel/staging.py:cleanup_plain:FileNotFoundError', 'entry added'),
+        ('src/pemel/staging.py:cleanup_staging:suppress(FileNotFoundError)', 'entry added')]
     checked = cli(pemel, 'ledger', 'check')
-    assert checked.returncode == 0 and checked.stdout.splitlines()[-1] == (
-        'FlowGuard fallback ledger: 4 entries (2 legacy), 4 code handlers; 0 red, 0 unverified'), checked.stdout
+    assert checked.returncode == 0 and (
+        'FlowGuard fallback ledger: 4 entries (2 legacy), 4 code handlers; 0 red, 0 unverified'
+    ) in checked.stdout.splitlines(), checked.stdout
+    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+    assert 'cleanup_plain:FileNotFoundError entry added' in advisory
+    assert ('cleanup_staging:suppress(FileNotFoundError) entry added' in advisory
+            or '+1 more: run check --static, then show --last' in advisory)
     # The same count, reason and rule as an except entry: a second one in the function is red until the count says 2.
     write(pemel, 'src/pemel/staging.py', PEMEL_STAGING.replace('        path.unlink()\n\n\ndef cleanup_plain',
           '        path.unlink()\n    with contextlib.suppress(FileNotFoundError):\n        path.with_suffix(".tmp").unlink()\n\n\ndef cleanup_plain'))

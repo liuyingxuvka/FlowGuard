@@ -41,7 +41,10 @@ def _ordered(values):
 
 NOT_CHECKED = 'not checked in this run'
 AGREEMENT_PLUGIN_STEP = 'the project tests with the FlowGuard plugin compare them'
-KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', NOT_CHECKED, 'not compared')
+KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', 'recorded', NOT_CHECKED,
+         'not compared')
+RECORD_CHANGES = 'agreement record changes'
+FALLBACK_ROUTING = 'ledger fallback routing'
 
 
 @dataclass(frozen=True)
@@ -365,7 +368,9 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
 
 MORE = 'python -m flowguard show --last'
 WIDTH = 200                 # characters of one line, its paths not counted
-_COMPACT_ORDER = ('red', 'changed', 'loosened', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', NOT_CHECKED, 'before')
+_COMPACT_ORDER = ('red', 'changed', 'loosened', 'recorded', 'known', 'known fixed?', 'resolved', 'impact',
+                  'not compared', NOT_CHECKED, 'before')
+_RECORD_NOTICES = ('loosened', 'recorded')
 PLACES = 3                  # places one line names; more are counted
 STANDING_BACKLOG = 'standing backlog'
 BACKLOG_STEP = 'not blocking; flowguard check --static --all'
@@ -551,8 +556,8 @@ def render_block(lines, *, title, everything=False, files=()):
         backlog = _standing_line(snapshot, lines)
         for kind in KINDS[:-1]:
             rows = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == kind]
-            out.extend([_compact_kind(kind, rows, names, None)] if rows and kind == NOT_CHECKED else
-                       [text for text, _ in rows])
+            out.extend([_compact_kind(kind, rows, names, None)] if rows and kind in (*_RECORD_NOTICES, NOT_CHECKED)
+                       else [text for text, _ in rows])
             if kind == 'before' and backlog:
                 out.append(backlog)
         out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
@@ -576,7 +581,7 @@ def render_block(lines, *, title, everything=False, files=()):
     return '\n'.join(out)
 
 
-def _compact_kind(kind, sections, names, snapshot):
+def _compact_kind(kind, sections, names, snapshot, *, details=MORE):
     """Fit whole findings in order and leave any overflow in the existing receipt."""
     prefix = kind + ': '
     parts, steps = [], set()
@@ -603,7 +608,8 @@ def _compact_kind(kind, sections, names, snapshot):
 
     separator = ' | '
     total_width = len(prefix) + sum(width for _, width, _, _ in parts) + len(separator) * (len(parts) - 1)
-    if total_width <= WIDTH:
+    limit_names = kind in _RECORD_NOTICES and len(parts) > 2
+    if total_width <= WIDTH and not limit_names:
         text = prefix + _compact_steps(body for body, _, _, _ in parts)
         if comparison_action and ' -> ' not in text and total_width + 4 + len(comparison_action) <= WIDTH:
             return text + ' -> ' + comparison_action
@@ -613,22 +619,24 @@ def _compact_kind(kind, sections, names, snapshot):
     width = len(prefix)
     shown = []
     for body, cost, findings, protected in parts:
+        if limit_names and len(shown) == 2:
+            break
         count = len(findings)
         joining = len(separator) if shown else 0
         remaining = more - count
-        suffix = f' +{remaining} more: {MORE}' if remaining else ''
+        suffix = f' +{remaining} more: {details}' if remaining else ''
         if width + joining + cost + len(suffix) > WIDTH:
             if kind == 'not compared' and findings and (spot := _compact_comparison(findings[0], names)):
                 count = 1
                 remaining = more - count
-                suffix = f' +{max(1, remaining)} more: {MORE}'
+                suffix = f' +{max(1, remaining)} more: {details}'
                 if width + joining + _width(spot, protected) + len(suffix) <= WIDTH:
                     shown.append(spot)
                     width += joining + _width(spot, protected)
                     more = remaining
                     continue
             if not shown:
-                suffix = f' +{max(1, remaining)} more: {MORE}'
+                suffix = f' +{max(1, remaining)} more: {details}'
                 size = WIDTH - len(prefix) - len(suffix)
                 if snapshot is not None:
                     return _standing_line(snapshot, (), WIDTH - len(suffix)) + suffix
@@ -638,7 +646,17 @@ def _compact_kind(kind, sections, names, snapshot):
         shown.append(body)
         width += joining + cost
         more = remaining
-    return prefix + _compact_steps(shown) + f' +{max(1, more)} more: {MORE}'
+    return prefix + _compact_steps(shown) + f' +{max(1, more)} more: {details}'
+
+
+def render_record_changes(lines, *, names=None, details=MORE):
+    """The two record-change notices, including in the standalone ledger view."""
+    if names is None:
+        names = _short_paths(path for line in lines for place in line.places if (path := _path_of(place)))
+    for kind in _RECORD_NOTICES:
+        notices = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == kind]
+        if notices:
+            yield _compact_kind(kind, notices, names, None, details=details)
 
 
 def _compact_steps(parts):
@@ -809,14 +827,15 @@ def render_health_block(lines, *, title, files=(), inventory=()):
     files = set(files)
     names = _short_paths(paths, files)
     locations = _short_paths(paths, files, rooted=True)
-    required = [title, *(_said(line, names, cap=False) for line in lines if line.kind in ('red', 'loosened'))]
+    required = [title, *(_said(line, names, cap=False) for line in lines if line.kind == 'red')]
+    required.extend(render_record_changes(lines, names=names))
     compared = [line for line in lines if line.kind == 'not compared']
     required.extend(_not_compared_block(compared, names, everything=True))
     unchecked = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == NOT_CHECKED]
     if unchecked:
         required.append(_compact_kind(NOT_CHECKED, unchecked, names, None))
     reviewed = {item.name for item in items.values() if item.state == 'reviewed'}
-    other = [line for line in lines if line.kind not in ('red', 'loosened', 'not compared', NOT_CHECKED) and
+    other = [line for line in lines if line.kind not in ('red', *_RECORD_NOTICES, 'not compared', NOT_CHECKED) and
              line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items) and
              (line.kind != 'known' or line.name not in reviewed)]
 

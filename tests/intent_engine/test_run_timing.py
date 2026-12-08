@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from flowguard.intent import cache, health
+from flowguard.intent import cache, health, ledger, signals
 from flowguard.intent.config import load_config
 from tests.intent_engine import _cli_fixture
 from tests.intent_engine.test_plugin import run
@@ -23,7 +23,7 @@ from tests.intent_engine.test_vitest_adapter import (
 def _phase_names(phases):
     names = [phase['name'] for phase in phases]
     assert len(names) == len(set(names))
-    map_details = {health.COPY_PEER_PHASE}
+    map_details = {health.COPY_PEER_PHASE, signals.RECORD_CHANGES, signals.FALLBACK_ROUTING}
     return [name for name in names if name not in map_details]
 
 
@@ -252,6 +252,8 @@ def test_pytest_attributes_an_old_format_rebuild_to_map_time(tmp_path):
 
 def test_pytest_assigns_intent_evaluation_and_result_storage_to_verification(tmp_path):
     root = _commit(tmp_path, {
+        '.flowguard/ledger.toml': ledger.HEADER,
+        '.flowguard/rules.toml': '',
         'tests/test_flowguard_intent.py': '''
             from flowguard.intent.plugin import sentinel
 
@@ -272,12 +274,14 @@ def test_pytest_assigns_intent_evaluation_and_result_storage_to_verification(tmp
             from types import SimpleNamespace
             import time
 
-            from flowguard.intent import cache, deps, owners, plugin
+            from flowguard.intent import cache, deps, ledger, owners, plugin, sources
 
             clock = SimpleNamespace(now=0.0, time=time.time)
             clock.perf_counter = lambda: clock.now
             plugin.time = clock
             owners.time = clock
+            ledger.perf_counter = clock.perf_counter
+            sources.perf_counter = clock.perf_counter
 
             def charge(function, seconds):
                 def call(*args, **kwargs):
@@ -310,6 +314,7 @@ def test_pytest_assigns_intent_evaluation_and_result_storage_to_verification(tmp
     last, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'pytest']
     phases = {phase['name']: phase['seconds'] for phase in last['timing']['phases']}
     assert phases[health.COPY_PEER_PHASE] == 0.0, shown
+    assert phases[signals.RECORD_CHANGES] == phases[signals.FALLBACK_ROUTING] == 0.0, shown
     assert phases['verification'] == pytest.approx(1500.0), shown
     assert phases['setup'] == pytest.approx(10.0, abs=1.0), shown
     assert phases['report'] == pytest.approx(0.0, abs=1e-8), shown

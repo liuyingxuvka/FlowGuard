@@ -97,7 +97,7 @@ import re as _re
 from flowguard import __version__
 from flowguard.intent.signals import Line
 
-SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|not checked in this run|not compared): |\+\d+ more: )')
+SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|recorded|not checked in this run|not compared): |\+\d+ more: )')
 VERSION = '.'.join(__version__.split('.')[:2])
 
 
@@ -154,8 +154,13 @@ def test_the_compact_guard_keeps_one_line_per_kind_and_the_headline_counts_every
     for line in block[1:]:
         assert signals._width(line, [f'file{number}.py:f{number}' for number in range(15)]) <= 200, line
     complete = _block(lines, everything=True)
-    assert len(complete) == len(lines) + 1 and complete[1:16] == [
+    # every finding has its own line, but the record changes (U4 a): loosened, recorded) are one line in any mode,
+    # naming two and counting the rest; show --last lists them all
+    assert len(complete) == len(lines) + 1 - 3 and complete[1:16] == [
         f'red: subject {number}: file{number}.py:f{number} broke -> do it' for number in range(15)]
+    [loosened] = [line for line in complete if line.startswith('loosened: ')]
+    assert loosened.startswith('loosened: subject 0: file0.py:f0 broke | subject 1: file1.py:f1 broke') \
+        and loosened.endswith(' +2 more: python -m flowguard show --last'), loosened
 
     ordinary = _block([_line('before', 0)] + [_line('known', number) for number in range(4)])
     assert len(ordinary) == 3 and '1 before, 4 known' in ordinary[0]

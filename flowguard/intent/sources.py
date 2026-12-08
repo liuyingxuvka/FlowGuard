@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+from time import perf_counter
 import tomllib
 
 from .api import IntentError
@@ -1192,21 +1193,26 @@ def findings(cfg, graph, change):
     supersedes or retires the cited one makes it new, D27); without a baseline none is new (D13). A source whose state
     at the baseline is not known, as that commit's document holds its words but its pyproject.toml cannot be read for
     authority_docs (`_doc_problem`, `unknown_at_baseline`), is one not compared line instead, never red nor before.
-    What the change loosened in the two files (`catalog_loosened`, also when it deleted them) are lines of their
-    kind."""
+    Changes to recorded agreements are lines of their own kind, including removal of either catalog file."""
     from flowguard.structure.store import UnreadableConfig
     from .owners import Findings
-    from .signals import not_compared
-    loosened_lines = catalog_loosened(cfg, change)
-    if not catalog_files(cfg):
-        return Findings(lines=loosened_lines)
-    now = catalog(cfg)
-    known, unresolved = known_sites(graph, now.known.values(), change)
-    found = Findings(issues=[*now.issues, *unresolved], known=known, lines=loosened_lines)
+    from .signals import RECORD_CHANGES, not_compared
+    baseline = change.baseline
+    present = catalog_files(cfg)
+    now = catalog(cfg) if present else Catalog()
+    then, found = Catalog(), Findings()
+    if baseline and (present or any(_bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
+        then = catalog(cfg, baseline)
+        started = perf_counter()
+        found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now))
+        found.phase_seconds[RECORD_CHANGES] = perf_counter() - started
+    if not present:
+        return found
+    found.known, unresolved = known_sites(graph, now.known.values(), change)
+    found.issues = [*now.issues, *unresolved]
     if any(entry.act == 'reviewed' for entry in now.known.values()):
         found.review_entries = list(now.known.values())
-    archive, baseline = shared_archive(cfg.root), change.baseline
-    then = catalog(cfg, baseline) if baseline else Catalog()
+    archive = shared_archive(cfg.root)
     words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
              for entry in entries.values() if entry.source}
     archive.read([source.rids[0] for source in words.values() if source.kind in ('request', 'picked')])  # one listing
@@ -1236,9 +1242,13 @@ def findings(cfg, graph, change):
 
 
 def loosened(old, new, *, authority_state=None):
-    """Catalog changes since the baseline, keeping a known removal's finding for the complete delivery."""
+    """Catalog changes since the baseline, keeping a known removal's finding for the complete delivery.
+
+    A new rule records an agreement. It has its own line; its source is checked independently.
+    """
     from .signals import LOOSENED_STEP, KnownRemoval, Line
     invalid = {issue.name for issue in new.issues}
+    baseline_invalid = {issue.name for issue in old.issues}
     lines = []
     def add(identifier, file, text, *, detail=(), finding=''):
         values = ('loosened', f'loosened:{identifier}', '', text, LOOSENED_STEP, (f'{file}:{identifier}',), detail)
@@ -1266,6 +1276,12 @@ def loosened(old, new, *, authority_state=None):
                 origin = src.rids[0] if src.rids else src.path
                 lines.append(Line('impact', f'rules:{subject}', '', f'rules: {subject} text changed since task start '
                                   f'(source {origin} unchanged)', places=(f'{RULES}:{subject}',)))
+        if f'rules-file:{RULES}' not in baseline_invalid:
+            for identifier, entry in new.rules.items():
+                subject = f'rule.{identifier}'
+                if identifier not in old.rules and f'rules-entry:{subject}' not in baseline_invalid:
+                    lines.append(Line('recorded', f'recorded:{subject}', '', f'{subject} added',
+                                      places=(f'{RULES}:{subject}',), detail=(f'source: {entry.source}',)))
     if f'known-file:{KNOWN}' not in invalid:
         for identifier, entry in old.known.items():
             if identifier in new.known:
@@ -1286,22 +1302,36 @@ def loosened(old, new, *, authority_state=None):
                 add(f'known.{identifier}', KNOWN, f'known.{identifier} removed from {KNOWN}',
                     detail=(f'act: {entry.act}', f'finding: {entry.finding or "-"}'),
                     finding=entry.finding if entry.act != 'ask' else '')
-        for identifier, entry in new.known.items():
-            if identifier not in old.known and entry.act not in ('ask', 'reviewed'):
-                add(f'known.{identifier}', KNOWN, f'known.{identifier} added with act = "{entry.act}"')
+        if f'known-file:{KNOWN}' not in baseline_invalid:
+            for identifier, entry in new.known.items():
+                subject = f'known.{identifier}'
+                if (entry.act not in ('ask', 'reviewed') and identifier not in old.known
+                        and f'known-entry:{subject}' not in baseline_invalid):
+                    add(subject, KNOWN, f'{subject} added with act = "{entry.act}"')
     return lines
 
 
-def catalog_loosened(cfg, change):
-    """`loosened` of the catalog at the change's baseline against the working tree's: the `loosened` lines a static
-    check adds (signals.deliver's `extra`). None without a baseline (nothing is compared) or without either file."""
-    if not change.baseline or not (catalog_files(cfg) or any(_bytes_at(cfg, change.baseline, name) is not None
-                                                           for name in CATALOG_FILES)):
+def catalog_changes(cfg, baseline, *, before=None, current=None):
+    """Changes against a known baseline, without rereading a caller's catalog snapshots."""
+    if not baseline:
         return []
+    if before is None and current is None and not (catalog_files(cfg) or any(
+            _bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
+        return []
+    if before is None:
+        before = catalog(cfg, baseline)
+    if current is None:
+        current = catalog(cfg)
+
     def authority_state(text):
-        valid, reason = catalog_authority(parse(text, strict=True), cfg, None, baseline=change.baseline)
+        valid, reason = catalog_authority(parse(text, strict=True), cfg, None, baseline=baseline)
         return f'source: {text} ({"quote verified" if valid else "does not hold: " + reason})'
-    return loosened(catalog(cfg, change.baseline), catalog(cfg), authority_state=authority_state)
+    return loosened(before, current, authority_state=authority_state)
+
+
+def catalog_loosened(cfg, change):
+    """Catalog changes for callers that already hold the source comparison."""
+    return catalog_changes(cfg, change.baseline)
 
 
 def citing(declarations):

@@ -52,6 +52,7 @@ class SignalReports(list):
         self.agreement_results = set()
         self.agreement_seconds = 0.0
         self.copy_comparisons = []
+        self.ledger_phase_seconds = Counter()
         self.ordinary_targets = ()
 
 
@@ -352,6 +353,7 @@ class Session:
                 with self.timed('map checks'):
                     self.ledger_result = ledger.evaluate(self.cfg, graph, baseline=baseline,
                                                          memo=not self.config.getoption('--flowguard-complete'))
+                self.map_subphases.update(self.ledger_result.phase_seconds)
                 self.ledger_judged = True
             except (MapError, OSError, UnicodeError) as error:
                 self.ledger_result = ledger.Result(present=True, red=[ledger.Finding(
@@ -1666,6 +1668,7 @@ class Observations:
             collector.deliveries.append(delivery)
             collector.agreement_seconds += self.state.phase_seconds[COVERAGE_PHASE]
             collector.copy_comparisons.extend(self.copy_comparisons)
+            collector.ledger_phase_seconds.update(fallbacks.phase_seconds)
         else:
             self.text = self.block(self.seconds())
         # The reds no failed test carries: a lost observation, a copy, a static finding; the ledger's
