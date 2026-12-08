@@ -2453,10 +2453,10 @@ def check(cfg, *, everything=False, deep=False, base=None):
     compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
     compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
     copy_updates = {}
-    issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
-                                                      found.old_parameters, memos=cache.sealed_copy_results(cfg),
-                                                      updates=copy_updates)
-    own.issues += issues
+    same_issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
+                                                           found.old_parameters, memos=cache.sealed_copy_results(cfg),
+                                                           updates=copy_updates)
+    own.issues += same_issues
     own.lines += lines
     own.ran |= ran
     own.touched |= members
@@ -2467,6 +2467,14 @@ def check(cfg, *, everything=False, deep=False, base=None):
         own.red('test', 'test:pytest', 'pytest', f'exit {own.code}', f'read {own.output} and correct the reported error',
                 detail=own.tail)
         lines, ignored = signals.collect([*deliveries, own.delivery()], found, everything=everything)
+    coverage_started = time.perf_counter()
+    checked = reports.agreement_results | {name for name in own.ran if name.startswith('same:')}
+    # A comparison's finding can be printed under a known entry's name.
+    checked.update(issue.name for issue in same_issues if issue.family == 'same')
+    if own.cached_intent is not None:
+        checked.update(_cached_agreement_results(own.cached_intent[0], own.cached_intent[1], found.unchecked))
+    lines.extend(_agreement_steps(cfg, signals.unchecked_agreements(found.unchecked, lines, checked=checked)))
+    coverage_seconds = found.coverage_seconds + reports.agreement_seconds + time.perf_counter() - coverage_started
     batch = next((part for part in reports if part.get('baseline')), None)
     baseline, kind, ahead = (batch['baseline'], batch['baseline_kind'], batch['baseline_ahead']) if batch else start
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
@@ -2481,11 +2489,72 @@ def check(cfg, *, everything=False, deep=False, base=None):
             function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds,
+                                          timing=_agreement_timing(coverage_seconds, seconds, 'check', found),
                                           function_tests={target: sorted(tests) for target, tests in function_tests.items()}),
                     sealed_copies=copy_updates)
     status = int(any(line.kind == 'red' for line in lines))
     _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files), status)
     return status
+
+
+def _cached_agreement_results(model, data, candidates):
+    """A matching per-home result from the intent collection already accepted for this check."""
+    from .loader import item_names
+    from .signals import verified_rule_home
+
+    for line in candidates:
+        family, _, identifier = line.name.partition(':')
+        if family != 'rule' or identifier not in model.file_of:
+            continue
+        group = data['results'].get(identifier, {}).get('items', {})
+        names = item_names(identifier, [line.function], deep=model.deep)[1:]
+        if any(verified_rule_home(group.get(f'{model.file_of[identifier]}::{name}', {}))
+               for name in names):
+            yield line.name, line.function
+
+
+def _agreement_timing(coverage, total, other, found):
+    from . import anchors, signals
+
+    return signals.run_timing({anchors.COVERAGE_PHASE: coverage, other: max(0.0, total - coverage)}, jobs={},
+                              changed=len(found.touched_functions), files=len(found.touched_files), observations={})
+
+
+def _agreement_steps(cfg, candidates):
+    """Describe the check available in the candidate's own project or npm package."""
+    import configparser
+    from dataclasses import replace
+    from functools import lru_cache
+    from ..structure.readers.registry import ECMA, language_for
+    from . import signals
+
+    @lru_cache(maxsize=None)
+    def configured(folder, language):
+        try:
+            if language == 'python':
+                return _plugin_loaded(cfg, require_wiring=True), ()
+            if language in ECMA:
+                from .vitest import adapter_registered
+                return adapter_registered(folder), ()
+        except (ImportError, OSError, ValueError, configparser.Error) as error:
+            return False, (f'adapter setup could not be read: {type(error).__name__}: {error}',)
+        return False, ()
+
+    for line in candidates:
+        # Source-map and Git paths are repository relative, including for nested npm packages.
+        relative = signals._path_of(line.places[0])
+        path = cfg.root / relative
+        language = language_for(relative)
+        folder = path.parent
+        if language == 'python':
+            folder = cfg.root
+        elif language in ECMA:
+            while folder != cfg.root and not (folder / 'package.json').is_file():
+                folder = folder.parent
+        wired, details = configured(folder, language)
+        step = (signals.AGREEMENT_PLUGIN_STEP if wired else
+                'check the other copies by hand' if line.name.startswith('same:') else 'check this rule by hand')
+        yield replace(line, step=step, detail=(*line.detail, *details))
 
 
 def _show_signals(text, status):
@@ -2556,7 +2625,7 @@ def static_check(cfg, *, everything=False, base=None):
     baseline_context = cache.baseline_context(cfg, start[1], start[2])
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         index = anchors.collect(graph)
-        found = owners.static_findings(cfg, graph, index, base, everything=everything)
+        found = owners.static_findings(cfg, graph, index, base, everything=everything, coverage=True)
         baseline = owners.baseline(cfg, base)
         result = fallbacks.evaluate(cfg, graph, baseline=baseline, memo=not everything, inventory=everything) if fallbacks.path(cfg).is_file() \
             else fallbacks.absent(cfg, baseline)
@@ -2570,6 +2639,10 @@ def static_check(cfg, *, everything=False, base=None):
         if standing is not None:
             lines.append(standing)
         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
+        coverage_started = time.perf_counter()
+        unchecked = signals.unchecked_agreements(found.unchecked, lines, checked=found.ran)
+        lines.extend(unchecked if target else _agreement_steps(cfg, unchecked))
+        coverage_seconds = found.coverage_seconds + time.perf_counter() - coverage_started
         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
         saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
         if everything and not target:
@@ -2593,7 +2666,8 @@ def static_check(cfg, *, everything=False, base=None):
         heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context)
         scope = cache.REPO if target else cache.STATIC
         payload = signals.last_run(lines, ignored, scope=scope, run='check --static', stamp=started, baseline=start[0],
-                                   kind=start[1], title=heading, seconds=seconds)
+                                   kind=start[1], title=heading, seconds=seconds,
+                                   timing=_agreement_timing(coverage_seconds, seconds, 'static', found))
         with graph.con:
             cache.save_structure(graph.con, found.summary)
         if not target:          # inside vitest the vitest report keeps the run, these lines among its own
@@ -2637,7 +2711,7 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
         return found
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         index = anchors.collect(graph)
-        found = owners.check_findings(cfg, graph, index, base, everything=everything, static=static)
+        found = owners.check_findings(cfg, graph, index, base, everything=everything, static=static, coverage=True)
         if everything:
             found.lines.extend(_legacy_lines(ledger.open_legacy(cfg, graph, structured=True)))
         if production_legacy is None:
@@ -4349,14 +4423,28 @@ def init(cfg, *, preview=False):
     return 0
 
 
-def _plugin_loaded(cfg, graph=None):
+def _plugin_loaded(cfg, graph=None, *, require_wiring=False):
     """Whether pytest's configuration or a mapped conftest.py loads the FlowGuard plugin."""
     from .pytest_bootstrap import MARKER
 
-    if (cfg.root / MARKER).is_file() and (cfg.root / 'conftest.py').is_file():
+    conftest = cfg.root / 'conftest.py'
+    marked = (cfg.root / MARKER).is_file() and conftest.is_file()
+    if marked and not require_wiring:
         return True
     options = _pytest_addopts(cfg.root)
     parts = shlex.split(options) if isinstance(options, str) else options
+    if require_wiring:
+        parts = [*(parts if isinstance(parts, list) else ()), *shlex.split(os.environ.get('PYTEST_ADDOPTS', ''))]
+        if any(part == '-pno:flowguard.intent.plugin' for part in parts) or \
+                any(option == '-p' and value == 'no:flowguard.intent.plugin' for option, value in zip(parts, parts[1:])):
+            return False
+        if marked and _optional_conftest(cfg) in conftest.read_text(encoding='utf-8-sig'):
+            return True
+        # Only repository-root conftest registration applies regardless of the test selection.
+        if conftest.is_file() and _conftest_plugin(_conftest_registration(
+                conftest, conftest.read_text(encoding='utf-8-sig'))):
+            return True
+        return isinstance(parts, list) and _has_flowguard_plugin_option(parts)
     if isinstance(parts, list) and _has_flowguard_plugin_option(parts):
         return True
     from ..structure.store import mapped

@@ -2235,7 +2235,9 @@ def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncomp
 
     _write(root, {'left/normalizer.ts': normalizer.replace("'accepted'", 'undefined')})
     code, text = _vitest(root, vitest_home)
-    assert code == 0 and not any('same NORMALIZED' in line for line in _block(text)[1:]), text
+    assert code == 0, text
+    assert [line.partition(' -> ')[0] for line in _block(text)[1:] if 'same NORMALIZED' in line] == [
+        'not checked in this run: same NORMALIZED (right/normalizer.ts:2)'], text
     assert _cli_fixture.unchecked(root)['NORMALIZED (left/normalizer.ts:2)'] == ['only JSON data results are compared']
 
 
@@ -5323,3 +5325,48 @@ def test_a_nearer_ignored_typescript_config_changes_the_plan_key(tmp_path):
     assert vitest._key(cfg, 'c' * 40, [], 'task') != first
     config.unlink()
     assert vitest._key(cfg, 'c' * 40, [], 'task') == first
+
+
+def test_vitest_checks_a_same_agreement_named_by_its_static_receipt(tmp_path, monkeypatch):
+    root = _commit(tmp_path / 'project', {
+        'package.json': '{"name":"coverage","type":"module","scripts":{"test":"vitest run"}}\n',
+        'src/a.ts': '// flowguard: same LIMIT ref\nexport function over(x: number) { return x > 3; }\n',
+        'src/b.ts': '// flowguard: same LIMIT\nexport function enough(x: number) { return x > 3; }\n',
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    _commit(root, message='enable the optional Vitest adapter')
+    edited = root / 'src/b.ts'
+    edited.write_text(edited.read_text(encoding='utf-8').replace('x > 3', 'x >= 3'), encoding='utf-8')
+
+    code, text = _flowguard(root, 'check', '--static')
+    assert code == 0 and 'not checked in this run: same LIMIT ' in text, text
+    assert 'the project tests with the FlowGuard plugin compare them' in text, text
+    receipt = tmp_path / 'static.json'
+    with monkeypatch.context() as bridge:
+        bridge.setenv('FLOWGUARD_LINES', str(receipt))
+        code, text = _flowguard(root, 'check', '--static')
+        assert code == 0, text
+    static = json.loads(receipt.read_text(encoding='utf-8'))
+    records = [dict(id='typescript/src/a.ts:over', args=[4], result=True)]
+    code, text = _report(root, _prepare(root)['plan'], records=records, static=static)
+    assert code == 1 and 'red: same LIMIT' in text, text
+    assert 'not checked in this run:' not in text, text
+
+    (root / 'vitest.config.mjs').write_text('export default {};\n', encoding='utf-8')
+    code, text = _flowguard(root, 'check', '--static')
+    assert code == 0 and 'check the other copies by hand' in text, text
+
+    from flowguard.intent.cli import _agreement_steps
+    from flowguard.intent.config import load_config
+    from flowguard.structure.readers import common
+
+    def missing_parser(*_):
+        raise ModuleNotFoundError('optional parser unavailable')
+
+    monkeypatch.setattr(common, 'parse', missing_parser)
+    candidate = signals.Line(signals.NOT_CHECKED, 'same:LIMIT', 'typescript/src/b.ts:enough',
+                             'same LIMIT (src/b.ts:2)', places=('src/b.ts:2',))
+    line, = _agreement_steps(load_config(root), [candidate])
+    assert line.step == 'check the other copies by hand'
+    assert 'ModuleNotFoundError: optional parser unavailable' in line.detail[0]

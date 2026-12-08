@@ -2182,3 +2182,122 @@ def extract(root, rel, data, module, is_test):
         from flowguard.intent.anchor_syntax import foreign_owners
         out.update(foreign_owners(source.decode('utf-8'), module, rel, is_test=is_test, functions=out['nodes']))
     return out
+
+
+def ecma_coverage_keys(parsed, line, end_line, *, column=None, end_column=None):
+    """Return exact-syntax and simple local-rename keys of a uniquely mapped function.
+
+    The exact-syntax key preserves the parsed structure and token spelling
+    except for comments and proven ECMAScript Number spellings. A local key
+    is available only for one plainly bound const with straightforward reads.
+    Pass the existing reader's parsed (source, tree) to reuse it across anchors.
+    """
+    source, tree = parsed
+    if tree.root_node.has_error:
+        return None
+    function = _coverage_function(source, tree.root_node, line, end_line, column, end_column)
+    if function is None:
+        return None
+    positions = _coverage_local_reads(function, source)
+    exact = _coverage_syntax(function, source)
+    return exact, _coverage_syntax(function, source, positions) if positions else None
+
+
+def _coverage_function(source, root, line, end_line, column, end_column):
+    selected = None
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        start, end = node.start_point.row + 1, node.end_point.row + 1
+        if not (start <= line <= end_line <= end):
+            continue
+        pending.extend(node.named_children)
+        if (start, end) != (line, end_line) or node.type not in FUNCTIONS or not node.child_by_field_name('body'):
+            continue
+        location = position(node, source)
+        if column is not None and location['column'] != column:
+            continue
+        if end_column is not None and location['end_column'] != end_column:
+            continue
+        if selected is not None:
+            return None
+        selected = node
+    return selected
+
+
+def _coverage_syntax(function, source, local=()):
+    """Keep tree boundaries too, because equal token streams can parse differently."""
+    parts, pending = [], [function]
+    while pending:
+        node = pending.pop()
+        if node is None:
+            parts.append(None)
+        elif node.type in COMMENTS:
+            continue
+        elif node.children:
+            parts.append((node.type,))
+            pending.append(None)
+            pending.extend(reversed(node.children))
+        elif node.id in local:
+            parts.append(('local const',))
+        else:
+            token = text(node, source)
+            if node.type == 'number':
+                valid, number = scalar_literal(token)
+                if valid:
+                    parts.append(('Number value', float(number).hex()))
+                    continue
+            parts.append((node.type, token))
+    return tuple(parts)
+
+
+_COVERAGE_VALUE_PARENTS = {'arguments', 'array', 'binary_expression', 'parenthesized_expression',
+                           'return_statement', 'spread_element', 'subscript_expression', 'ternary_expression',
+                           'unary_expression'}
+_COVERAGE_VALUE_FIELDS = {'member_expression': 'object', 'pair': 'value'}
+_COVERAGE_SHORTHANDS = {'shorthand_property_identifier', 'shorthand_property_identifier_pattern'}
+_COVERAGE_NESTED_SCOPES = FUNCTIONS | CLASSES | {'class'}
+
+
+def _coverage_local_reads(function, source):
+    """Identify one top-level const declaration and its proven local reads."""
+    body = function.child_by_field_name('body')
+    if body.type != 'statement_block':
+        return ()
+    declarations = [stmt for stmt in body.named_children if stmt.type == 'lexical_declaration'
+                    and any(part.type == 'const' for part in stmt.children)]
+    if len(declarations) != 1:
+        return ()
+    statement = declarations[0]
+    declarators = [part for part in statement.named_children if part.type == 'variable_declarator']
+    if len(declarators) != 1:
+        return ()
+    binding = declarators[0].child_by_field_name('name')
+    if (binding is None or binding.type != 'identifier'
+            or declarators[0].child_by_field_name('value') is None):
+        return ()
+
+    name = text(binding, source)
+    positions = {binding.id}
+    for node in walk(function):
+        if node.type == 'with_statement' or node != function and node.type in _COVERAGE_NESTED_SCOPES:
+            return ()
+        if node.type != 'identifier' and node.type not in _COVERAGE_SHORTHANDS:
+            continue
+        spelling = text(node, source)
+        if '\\' in spelling or spelling == 'eval':
+            return ()
+        if spelling != name or node == binding:
+            continue
+        if node.type != 'identifier' or node.start_byte < statement.end_byte or not _coverage_value_read(node):
+            return ()
+        positions.add(node.id)
+    return positions
+
+
+def _coverage_value_read(node):
+    parent = node.parent
+    if parent.type in _COVERAGE_VALUE_PARENTS:
+        return True
+    field = _COVERAGE_VALUE_FIELDS.get(parent.type)
+    return field is not None and parent.child_by_field_name(field) == node

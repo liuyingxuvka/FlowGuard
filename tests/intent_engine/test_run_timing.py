@@ -37,7 +37,8 @@ def _timing(root, kind, block, labels):
     return shown, timing_line, jobs
 
 
-PYTEST_PHASES = ['setup', 'map', 'map checks', 'hooks', 'recording', 'baseline runs', 'current runs', 'verification', 'report']
+PYTEST_PHASES = ['setup', 'map', 'map checks', 'hooks', 'recording', 'baseline runs', 'current runs', 'verification',
+                 'agreement coverage', 'report']
 
 
 def _command_steps(stderr, command):
@@ -148,7 +149,9 @@ def test_full_command_steps_leave_real_check_results_and_receipt_unchanged(tmp_p
             assert 'FlowGuard steps' not in result.stdout, result.stdout
             results.append(re.sub(r'; [\d.]+ s\b', '; <seconds>', result.stdout))
             receipt, = (run for run in cache.read_runs(cfg) if run['run'] == 'check')
-            assert 'timing' not in receipt
+            phases = receipt['timing']['phases']
+            assert [phase['name'] for phase in phases] == ['agreement coverage', 'check']
+            assert sum(phase['seconds'] for phase in phases) == pytest.approx(receipt['seconds'])
             receipts.append((receipt['lines'], receipt['baseline'], receipt['baseline_kind']))
             if enabled:
                 steps = _command_steps(result.stderr, 'check')
@@ -324,6 +327,6 @@ def test_vitest_measures_preparation_recording_sealed_work_and_static_checks(vit
         block = vitest_block(text)
         assert any(line.startswith('changed: adjust ') for line in block), block
         shown, time_line, jobs = _timing(root, 'vitest', block,
-            ['prepare', 'hooks', 'recording', 'sealed compare', 'static', 'verification', 'report'])
+            ['prepare', 'hooks', 'recording', 'sealed compare', 'static', 'verification', 'agreement coverage', 'report'])
         assert jobs == {'sealed compare': 2}, shown
         assert 'for 1 changed function in 1 file' in time_line and 'slowest observations: adjust.ts:adjust' in shown, shown

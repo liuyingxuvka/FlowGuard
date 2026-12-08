@@ -143,9 +143,11 @@ def test_the_leads_only_show_last_kept_are_gone_since_5_0(tmp_path):
     assert code == 0 and _cli_fixture.block(text)[1:] == [], text
     last = cache.read_last(load_config(tmp_path), cache.STATIC)
     assert sorted(last) == ['baseline', 'baseline_kind', 'compared', 'ignored', 'lines', 'pytest', 'run', 'scope', 'seconds',
-                            'stamp', 'title', 'version'], last
+                            'stamp', 'timing', 'title', 'version'], last
     shown = _cli_fixture.last(tmp_path).splitlines()
-    assert shown[1:] == [last['title'], f'task start recorded now at HEAD {last["baseline"][:7]} (none was recorded)'], shown
+    # the static run's own time line: the agreement coverage it measured apart from the rest (no agreement was touched)
+    assert shown[1] == last['title'] and re.fullmatch(r'time: agreement coverage \d+\.\d s, static \d+\.\d s', shown[2]), shown
+    assert shown[3:] == [f'task start recorded now at HEAD {last["baseline"][:7]} (none was recorded)'], shown
 
 
 def test_without_a_catalog_file_show_rules_and_rule_names_find_what_they_found_before(tmp_path, capsys):
@@ -231,8 +233,11 @@ def test_every_pytest_run_that_prints_a_block_keeps_it_for_show_last(tmp_path):
     assert shown[1] == 'pytest: exit 5, 0 failed', shown
     untimed = lambda title: title.rpartition('; ')[0]
     assert untimed(shown[2]) == untimed(block(nothing)[0]), (shown, nothing.stdout)
-    assert shown[3].startswith('time: '), shown
-    assert shown[4].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
+    # the partial run did not compare the LIMIT copies it touched, and says so, with its place and finding below
+    assert block(nothing)[1:] == ['not checked in this run: same LIMIT (policy.py:2) -> check the other copies by hand']
+    assert shown[3:6] == [block(nothing)[1], '    at policy.py:2', '    finding same:LIMIT'], shown
+    assert shown[6].startswith('time: '), shown
+    assert shown[7].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
     assert [line for line in shown if line.startswith('red: ')] == [block(red)[1]], shown
 
 
@@ -610,3 +615,32 @@ def test_last_run_reads_legacy_evidence_without_treating_missing_test_lists_as_z
     assert shown.count('ran in 0 tests') == 1 and shown.count('ran in 1 test') == 1
     assert 'ran in no test of this run' in shown and '::test_invalid' not in shown
     assert cache.read_last(cfg) == saved
+
+
+def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_path):
+    _window(tmp_path, days=3)
+    source = tmp_path / "src/app/orders.py"
+    source.write_text(source.read_text(encoding="utf-8").replace("days <= 3", "days <= 4"), encoding="utf-8")
+    code, text = _static(tmp_path)
+    assert code == 0 and 'not checked in this run: rule WINDOW (' in text, text
+
+    # Pytest has the resolved home even when the static reader cannot prove the anchor binding.
+    declaration = tmp_path / 'tests/intent/window.py'
+    source = declaration.read_text(encoding='utf-8').replace('anchor="ACCEPT"', 'anchor="".join(("AC", "CEPT"))')
+    declaration.write_text(source, encoding='utf-8')
+    # Other tests neither select WINDOW's intent items nor call its home.
+    result = run(tmp_path, 'tests/test_other.py')
+    assert result.returncode == 0, result.stdout + result.stderr
+    line, = [line for line in result.stdout.splitlines() if line.startswith('not checked in this run: ')]
+    assert 'rule WINDOW (' in line and 'orders.py:' in line and 'same ' not in line, line
+
+    # Selecting a green rows item with no rows still does not compare the home.
+    declaration.write_text(source.partition('WINDOW.rows(')[0], encoding='utf-8')
+    result = run(tmp_path, 'tests/intent', '-k', 'rows')
+    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+    assert 'not checked in this run: rule WINDOW (' in result.stdout, result.stdout
+    declaration.write_text(source, encoding='utf-8')
+
+    result = run(tmp_path)
+    assert result.returncode == 1 and 'red: rule WINDOW' in result.stdout, result.stdout + result.stderr
+    assert 'not checked in this run: ' not in result.stdout, result.stdout

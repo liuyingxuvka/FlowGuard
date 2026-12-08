@@ -49,6 +49,8 @@ class SignalReports(list):
         self.everything = everything
         self.static = {}
         self.deliveries = []
+        self.agreement_results = set()
+        self.agreement_seconds = 0.0
         self.ordinary_targets = ()
 
 
@@ -843,6 +845,8 @@ class Observations:
         # what this session's own checks judged in full, for a known entry's `known fixed?` (`signals.deliver`): the
         # ledger family, and by name the same-name copies compared sealed, the declarations whose items all ran
         self.ran = set()
+        self.agreement_results = set()
+        self.agreement_map_seconds = 0.0
         self.rules = {}
         for rule in state.model.rules.values():
             for home in rule.homes:
@@ -1354,6 +1358,8 @@ class Observations:
                         continue
                     if expected is CONFLICT:
                         continue  # The independent rule conflict above owns this red.
+                    if expected is not None:
+                        self.agreement_results.add((f'rule:{rule.id}', point['target']))
                     if expected is not None and not outcome_eq(expected, actual):
                         said = f'{C.show_cell(inputs)} -> rule {C.show_value(expected)}, code {C.show_value(actual)}'
                         selector = point['anchor'].calibrated_by if point['anchor'] else ''
@@ -1515,7 +1521,8 @@ class Observations:
                     else:
                         with self.state.timed('map checks'):
                             found = owners.static_findings(self.cfg, graph, anchors.collect(graph), self.runtime.baseline,
-                                                          everything=everything)
+                                                          everything=everything, coverage=True, coverage_model=model)
+                        self.agreement_map_seconds = found.coverage_seconds
                         if collector is not None:
                             collector.static[key] = found
                     self.structure = found.summary         # the session brief's count of open structure problems
@@ -1614,6 +1621,10 @@ class Observations:
                       seconds=self.state.tool_seconds + getattr(self.runtime, 'seconds', 0) + time.perf_counter() - timing)
         delivery = self.delivery()
         self.lines, self.ignored = signals.collect([delivery], found)
+        from .anchors import COVERAGE_PHASE
+        with self.state.timed(COVERAGE_PHASE):
+            if found is not None and found.unchecked:
+                self._report_agreement_coverage(found, collector)
         if collector is None:
             structure = self.structure['backlog'] if self.structure is not None else inventory or ()
             standing = signals.standing_backlog(structure, fallbacks.production_legacy)
@@ -1629,12 +1640,27 @@ class Observations:
             # `check` reads its batch's report and delivery, and renders the block itself.
             collector.append(report)
             collector.deliveries.append(delivery)
+            collector.agreement_seconds += self.state.phase_seconds[COVERAGE_PHASE]
         else:
             self.text = self.block(self.seconds())
         # The reds no failed test carries: a lost observation, a copy, a static finding; the ledger's
         # unless the sentinel test already failed on it.
         self.session_red = [line for line in self.lines if line.kind == 'red' and (line.name, line.function) not in self.carried]
         return any(line.kind == 'red' for line in self.lines)
+
+    def _report_agreement_coverage(self, found, collector):
+        from . import signals
+        from .cli import _agreement_steps
+
+        checked = self.agreement_results | {name for name in self.ran if name.startswith('same:')}
+        for result in self.state.results.values():
+            if result.get('target') and signals.verified_rule_home(result):
+                checked.add((f'rule:{result.get("rule")}', result['target']))
+        if collector is not None:
+            collector.agreement_results.update(checked)
+        else:
+            self.lines.extend(_agreement_steps(
+                self.cfg, signals.unchecked_agreements(found.unchecked, self.lines, checked=checked)))
 
     def _parameters_then(self):
         """The same names whose copies took the different parameters they take now at this session's baseline
@@ -1700,12 +1726,15 @@ class Observations:
     def last(self, seconds):
         """The payload `cache.save_last` keeps for `show --last` (`signals.last_run`) in the `repo` slot, with pytest's own
         outcome (`session_outcome`, set when the session's verdict is fixed)."""
-        from . import signals
+        from . import anchors, signals
         measured = self.state.phase_seconds
         phases = {'setup': self.state.setup_seconds, 'map': measured['map'], 'map checks': measured['map checks'],
                   'hooks': measured['hooks'], 'recording': self.runtime.seconds,
                   'baseline runs': measured['baseline runs'], 'current runs': measured['current runs'],
                   'verification': measured['verification']}
+        if anchors.COVERAGE_PHASE in measured:
+            phases['map checks'] = max(0.0, phases['map checks'] - self.agreement_map_seconds)
+            phases[anchors.COVERAGE_PHASE] = self.agreement_map_seconds + measured[anchors.COVERAGE_PHASE]
         phases['report'] = max(0.0, seconds - sum(phases.values()))
         changed = [point for point in self.points.values() if point.get('changed')]
         timing = signals.run_timing(phases, jobs={key: self.replay_jobs[key] for key in ('baseline runs', 'current runs')},

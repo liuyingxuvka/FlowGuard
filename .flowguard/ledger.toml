@@ -231,6 +231,11 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "legacy"
 reviewed = "The loader owns the invalid source diagnostic and prints its reason; this report omits a second owner rule warning for the same invalid declaration."
 
+["flowguard/intent/cli.py:_agreement_steps.configured:(ImportError, OSError, ValueError, configparser.Error)"]
+count = 1
+reason = "An optional adapter route could not be proved from its settings. The complete run report retains the original error, and the finding asks for a manual check without changing any verdict."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/cli.py:_show_signals:(OSError, ValueError)"]
 count = 2
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"

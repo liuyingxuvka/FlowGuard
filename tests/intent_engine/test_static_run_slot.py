@@ -37,8 +37,11 @@ def test_static_run_keeps_pytest_red_until_a_new_pytest_run_covers_it(tmp_path, 
     assert status == 0 and '0 red' in static_out, static_out
     shown = last(tmp_path).splitlines()
     assert shown[0].startswith(f'FlowGuard {__version__} last run: check --static at '), shown
-    assert shown[2].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
-    assert shown[3:6] == ['pytest: exit 1 (FlowGuard red; 0 tests failed)', title, red], shown
+    # the static run does not compare the FEE copies (they take a parameter): it names them, then its time line
+    assert shown[2:5] == ['not checked in this run: same FEE (policy.py:6) -> check the other copies by hand',
+                          '    at policy.py:6', '    finding same:FEE'] and shown[5].startswith('time: '), shown
+    assert shown[6].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
+    assert shown[7:10] == ['pytest: exit 1 (FlowGuard red; 0 tests failed)', title, red], shown
     cfg = load_config(tmp_path)
     assert cli.screen(cfg) == 0
     assert '1 red in the last run of pytest: python -m flowguard show --last' in capsys.readouterr().out
@@ -69,7 +72,8 @@ def test_static_run_keeps_an_unmarked_pytest_comparison(tmp_path, capsys):
     assert observed.returncode == 0 and '(amount=10) was 11, now 12' in changed, observed.stdout
     assert _static(tmp_path)[0] == 0
     shown = last(tmp_path).splitlines()
-    assert shown[3:6] == ['pytest: exit 0, 0 failed', title, changed], shown
+    assert shown[2].startswith('time: ') and shown[3].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
+    assert shown[4:7] == ['pytest: exit 0, 0 failed', title, changed], shown
 
 
 def test_static_only_run_has_the_same_full_view(tmp_path):
@@ -80,7 +84,8 @@ def test_static_only_run_has_the_same_full_view(tmp_path):
     assert [run['scope'] for run in cache.read_runs(cfg)] == ['static']
     assert cache.read_last(cfg) is None
     assert cache.read_last(cfg, 'static')['run'] == 'check --static'
-    heading, title, recorded = last(tmp_path).splitlines()
+    heading, title, timed, recorded = last(tmp_path).splitlines()
+    assert timed.startswith('time: agreement coverage '), timed
     assert recorded.startswith("task start recorded now at HEAD ")
     assert heading.startswith(f'FlowGuard {__version__} last run: check --static at '), heading
     assert title == checked.strip(), checked

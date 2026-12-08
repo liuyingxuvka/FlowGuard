@@ -2593,7 +2593,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     from flowguard.intent.vitest import static_lines
     saved = json.loads((observations / 'static.json').read_text(encoding='utf-8'))
     assert sorted(saved) == ['baseline', 'baseline_kind', 'compared', 'ignored', 'lines', 'pytest', 'run', 'scope', 'seconds',
-                             'stamp', 'title', 'title_parts', 'version'], saved
+                             'stamp', 'timing', 'title', 'title_parts', 'version'], saved
     assert [line['text'] for line in saved['lines'] if line['kind'] == 'red'] == details
     head = _git(root, 'rev-parse', 'HEAD').strip()
     assert saved['title_parts'] == dict(baseline=head, kind='task', ahead=0, option='--base'), saved
@@ -2978,3 +2978,72 @@ def test_check_static_reports_a_new_typescript_fallback_and_a_write_outside_its_
     assert _lines(text, 'before: standing backlog:') == [standing], text
     assert '["backend/src/services/rogue.ts:moveEmployee:any"]' in _detail(tmp_path, 'red: ledger: New unregistered fallback: ')
     assert 'rogue.ts:4' not in _cli_fixture.last(tmp_path), text
+
+
+def test_static_names_only_stable_same_agreements_and_uses_the_real_test_wiring(tmp_path):
+    root = _commit(tmp_path, {
+        'checkout.py': '# flowguard: same LIMIT ref\ndef limit(days: int) -> int:\n    return days + 5\n',
+        'export.py': '# flowguard: same LIMIT\ndef export(days: int) -> int:\n    result = days + 5\n    return result\n',
+        'price.py': '# flowguard: same PRICE ref\ndef price() -> int:\n    return 322\n',
+        'retry.py': '# flowguard: same PRICE\ndef retry() -> int:\n    return 322\n',
+        'tests/intent/rules.py': 'raise AssertionError("static must not load this file")\n',
+    })
+    code, text = _static(root)
+    assert code == 0 and not _lines(text, 'not checked in this run:'), text
+    _write(root, {'export.py': (root / 'export.py').read_text().replace('+ 5', '+ 6'),
+                  'retry.py': (root / 'retry.py').read_text().replace('322', '321')})
+
+    code, text = _static(root)
+    line, = _lines(text, 'not checked in this run:')
+    assert code == 0 and 'same LIMIT (export.py:' in line and 'same PRICE (retry.py:' in line, text
+    assert line.endswith(' -> check the other copies by hand'), line
+    assert 'agreement coverage ' in _cli_fixture.last(root)
+
+    _write(root, {'pytest.ini': '[pytest]\naddopts = -p "broken\n'})
+    code, text = _static(root)
+    assert code == 0 and 'check the other copies by hand' in text, text
+    # The pre-existing show command also reads pytest options. Restore valid syntax before reading the saved run.
+    _write(root, {'pytest.ini': '[pytest]\naddopts = -p flowguard.intent.plugin\n'})
+    assert 'ValueError: No closing quotation' in _cli_fixture.last(root)
+    code, text = _static(root)
+    line, = _lines(text, 'not checked in this run:')
+    assert code == 0 and line.endswith(' -> the project tests with the FlowGuard plugin compare them'), text
+    _write(root, {'pytest.ini': '[pytest]\naddopts = -p no:flowguard.intent.plugin\n',
+                  'retry.py': (root / 'retry.py').read_text().replace('retry(', 'billed(')})
+    code, text = _static(root)
+    line, = _lines(text, 'not checked in this run:')
+    assert code == 0 and 'same PRICE' not in line and line.endswith(' -> check the other copies by hand'), text
+
+
+def test_static_distinguishes_typescript_same_edits_from_equivalent_spellings(tmp_path):
+    original = ('// flowguard: same CHARGE ref\nexport function amount(days: number): number {\n'
+                '  const fee = 320;\n  return days > 3 ? fee : 0;\n}\n')
+    copy = original.replace('same CHARGE ref', 'same CHARGE')
+    root = _commit(tmp_path, {'first.ts': original, 'second.ts': copy})
+    for body in (copy.replace('320', '0x140'), copy.replace('fee', 'charge')):
+        _write(root, {'second.ts': body})
+        code, text = _static(root)
+        assert code == 0 and not _lines(text, 'not checked in this run:'), text
+
+    _write(root, {'second.ts': copy.replace('days > 3', 'days >= 3')})
+    code, text = _static(root)
+    assert code == 0 and _lines(text, 'not checked in this run:'), text
+    _write(root, {'first.ts': original.replace('320', '254'), 'second.ts': copy.replace('320', '254')})
+    code, text = _static(root)
+    assert code == 0 and not _lines(text, 'not checked in this run:'), text
+
+
+def test_static_routes_each_unchecked_agreement_to_its_own_language_adapter(tmp_path):
+    original_py = '# flowguard: same PY_LIMIT\ndef limit(n: int) -> bool:\n    return n > 3\n'
+    original_ts = '// flowguard: same TS_LIMIT\nexport function limit(n: number) { return n > 3; }\n'
+    root = _commit(tmp_path, {'a.py': original_py, 'b.py': original_py, 'a.ts': original_ts, 'b.ts': original_ts,
+                              'pytest.ini': '[pytest]\naddopts = -p flowguard.intent.plugin\n'})
+    _write(root, {'b.py': original_py.replace('n > 3', 'n >= 3'),
+                  'b.ts': original_ts.replace('n > 3', 'n >= 3')})
+    code, text = _static(root)
+    line, = _lines(text, 'not checked in this run:')
+    assert code == 0 and 'same PY_LIMIT (b.py:2) [project tests]' in line, text
+    assert 'same TS_LIMIT (b.ts:2) [check by hand]' in line, text
+    receipt = _cli_fixture.last(root)
+    assert 'same PY_LIMIT (b.py:2) -> the project tests with the FlowGuard plugin compare them' in receipt
+    assert 'same TS_LIMIT (b.ts:2) -> check the other copies by hand' in receipt

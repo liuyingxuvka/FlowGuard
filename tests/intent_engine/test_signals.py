@@ -97,7 +97,7 @@ import re as _re
 from flowguard import __version__
 from flowguard.intent.signals import Line
 
-SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|not compared): |\+\d+ more: )')
+SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|not checked in this run|not compared): |\+\d+ more: )')
 VERSION = '.'.join(__version__.split('.')[:2])
 
 
@@ -1080,8 +1080,10 @@ def _counted(root, block):
     from collections import Counter
     last = cache.read_runs(load_config(root))[0]
     assert last['title'] == block[0], (last['title'], block)
-    kinds = Counter(line['kind'] for line in last['lines']
-                    if line['kind'] != 'not compared' or not_compared_details(line['detail'])[0] != 'project_tests')
+    from flowguard.intent.signals import NOT_CHECKED
+    # the `not checked in this run` line says what the run did not judge; the first line counts findings only
+    kinds = Counter(line['kind'] for line in last['lines'] if line['kind'] != NOT_CHECKED and
+                    (line['kind'] != 'not compared' or not_compared_details(line['detail'])[0] != 'project_tests'))
     counts = block[0].partition('): ')[2].rpartition('; ')[0]          # `1 red, 2 known; 3.4 s`: before the seconds
     said = {kind: int(number) for number, kind in _re.findall(r'(\d+) (known fixed\?|not compared|[a-z]+)', counts)}
     assert said == {kind: kinds[kind] for kind in [*kinds, 'red'] if kinds[kind] or kind == 'red'}, (said, kinds)
