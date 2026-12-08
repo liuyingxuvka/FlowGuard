@@ -1119,7 +1119,8 @@ def prepare(root, package=None):
     started = time.perf_counter()
     since = len(LOCK_WAITS)             # this run's waits for the cache's write lock are those after these
     cfg = load_config(root)
-    commit, label, kind = _baseline(cfg)
+    with cache.baseline_metadata_timing() as baseline_metadata:
+        commit, label, kind = _baseline(cfg)
     changed = _changed(cfg, commit) if commit else []
     # Same-name functions are always planned, including runs without a source change.
     key = _key(cfg, commit or label or '', changed, kind or 'none')
@@ -1136,6 +1137,7 @@ def prepare(root, package=None):
     # says so above the package's earlier lines. Each active run leases this plan, independent of the package note.
     cache.keep_last(cfg, started=(scope, time.time(), 'vitest', since) if on else None, plan=path)
     data['prepare_seconds'] = time.perf_counter() - started
+    data['prepare_baseline_metadata_seconds'] = baseline_metadata[cache.BASELINE_METADATA_PHASE]
     atomic_write_text(path, json.dumps(data, ensure_ascii=False))
     if not on:
         return dict(status='off', reason='no functions to observe in this change (anchors or changed module-level functions)',
@@ -2322,17 +2324,18 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     named = {line.name.partition(':')[2] for line in static['lines']
              if line.name.startswith('same:') and line.function == signals.PARAMETERS} if static else frozenset()
     judging = time.perf_counter()
-    if data is None:
-        rel = cfg.rel(Path(plan_path))
-        _, label, kind = _baseline(cfg)
-        result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), comparisons=[],
-                      jobs=0, sealed_seconds=0.0, changed=0, changed_files=0, delivery=signals.delivery(
-            lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
-    else:
-        function_tests, refusals = _observed_details(cfg, records)
-        result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
-                       function_tests=function_tests, static_reported=static is not None,
-                       argument_refusals=refusals, recording_complete=not reasons)
+    with cache.baseline_metadata_timing() as verification_metadata:
+        if data is None:
+            rel = cfg.rel(Path(plan_path))
+            _, label, kind = _baseline(cfg)
+            result = dict(baseline=label, baseline_kind=kind, baseline_ahead=None, known=[], agreed=set(), comparisons=[],
+                          jobs=0, sealed_seconds=0.0, changed=0, changed_files=0, delivery=signals.delivery(
+                lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
+        else:
+            function_tests, refusals = _observed_details(cfg, records)
+            result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
+                           function_tests=function_tests, static_reported=static is not None,
+                           argument_refusals=refusals, recording_complete=not reasons)
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if reasons:
@@ -2343,16 +2346,17 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
         rel = cfg.rel((Path(package) if package else cfg.root) / STATIC_TEST)
         own.append(signals.not_compared(rel, [signals.MAP_CHECKS_NOT_RUN], places=(rel,), scope=True))
     unchecked, reporter_coverage, static_phases = (), 0.0, {}
-    if static is None:
-        backlog, unchecked, reporter_coverage = _unreported_backlog(cfg, package)
-        if backlog is not None:
-            own.append(backlog)
-        static_verdicts = []
-    else:
-        unchecked = [line for line in static['lines'] if line.kind == signals.NOT_CHECKED]
-        static_verdicts = [line for line in static['lines'] if line.kind != signals.NOT_CHECKED]
-        static_phases = {phase['name']: phase['seconds'] for phase in (static.get('timing') or {}).get('phases', ())
-                         if phase['name'] != 'static'}
+    with cache.baseline_metadata_timing() as report_metadata:
+        if static is None:
+            backlog, unchecked, reporter_coverage = _unreported_backlog(cfg, package)
+            if backlog is not None:
+                own.append(backlog)
+            static_verdicts = []
+        else:
+            unchecked = [line for line in static['lines'] if line.kind == signals.NOT_CHECKED]
+            static_verdicts = [line for line in static['lines'] if line.kind != signals.NOT_CHECKED]
+            static_phases = {phase['name']: phase['seconds'] for phase in (static.get('timing') or {}).get('phases', ())
+                             if phase['name'] != 'static'}
     started_coverage = time.perf_counter()
     if unchecked:
         candidates = [line for line in unchecked if _inside(cfg, signals._path_of(line.places[0]), package)]
@@ -2369,14 +2373,25 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     red = sum(line.kind == 'red' for line in lines)
     mine = sum(line.kind == 'red' and (line.kind, line.name, line.function) not in carried for line in lines)
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
-    phases = {'prepare': float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0)), 'hooks': hooked,
+    metadata_phase = cache.BASELINE_METADATA_PHASE
+    prepare = float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0))
+    raw_metadata = os.environ.get('FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS', '')
+    prepare_metadata = float(raw_metadata) if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', raw_metadata) else 0.0
+    if not (math.isfinite(prepare_metadata) and 0 <= prepare_metadata <= prepare):
+        prepare_metadata = 0.0
+    static_seconds = static['seconds'] - sum(static_phases.values()) if static else 0
+    static_metadata = static_phases.pop(metadata_phase, 0.0)
+    phases = {'prepare': prepare - prepare_metadata, 'hooks': hooked,
               'recording': recorded, 'sealed compare': result['sealed_seconds'],
-              'static': static['seconds'] - sum(static_phases.values()) if static else 0, 'verification': verification}
+              'static': static_seconds, 'verification': verification - verification_metadata[metadata_phase]}
     static_coverage = static_phases.pop(anchors.COVERAGE_PHASE, 0.0)
     if static_coverage or reporter_coverage:
         phases[anchors.COVERAGE_PHASE] = static_coverage + reporter_coverage
+    phases[metadata_phase] = (prepare_metadata + static_metadata + verification_metadata[metadata_phase]
+                              + report_metadata[metadata_phase])
     phases.update(static_phases)
-    phases['report'] = time.perf_counter() - started - verification - result['sealed_seconds'] - reporter_coverage
+    phases['report'] = (time.perf_counter() - started - verification - result['sealed_seconds'] - reporter_coverage
+                        - report_metadata[metadata_phase])
     seconds = sum(phases.values())
     timing = signals.run_timing(phases, jobs={'sealed compare': result['jobs']}, changed=result['changed'],
                                 files=result['changed_files'], observations=sites)

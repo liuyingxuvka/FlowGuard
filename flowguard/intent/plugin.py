@@ -241,6 +241,10 @@ class Session:
                 if phase is not None:
                     self.phase_seconds[phase] += elapsed - active[2]
 
+    def baseline_metadata_timing(self):
+        from .cache import BASELINE_METADATA_PHASE, baseline_metadata_timing
+        return baseline_metadata_timing(partial(self.timed, BASELINE_METADATA_PHASE))
+
     def get_model(self, session=None):
         if self.model is None:
             with self.timed(), self.verification():
@@ -349,7 +353,8 @@ class Session:
                     entries, red, _, sections = ledger.parse(ledger.path(self.cfg).read_text(encoding='utf-8-sig'))
                     self.ledger_result = ledger.Result(present=True, entries=len(entries), red=red, sections=sections)
                     return self.ledger_result
-                baseline = self.config.getoption('--flowguard-base', default=None) or cache.session_baseline(self.cfg)
+                with self.baseline_metadata_timing():
+                    baseline = self.config.getoption('--flowguard-base', default=None) or cache.session_baseline(self.cfg)
                 with self.timed('map checks'):
                     self.ledger_result = ledger.evaluate(self.cfg, graph, baseline=baseline,
                                                          memo=not self.config.getoption('--flowguard-complete'))
@@ -1754,12 +1759,12 @@ class Observations:
     def last(self, seconds):
         """The payload `cache.save_last` keeps for `show --last` (`signals.last_run`) in the `repo` slot, with pytest's own
         outcome (`session_outcome`, set when the session's verdict is fixed)."""
-        from . import anchors, signals
+        from . import anchors, cache, signals
         measured = self.state.phase_seconds
         phases = {'setup': self.state.setup_seconds, 'map': measured['map'], 'map checks': measured['map checks'],
                   'hooks': measured['hooks'], 'recording': self.runtime.seconds,
                   'baseline runs': measured['baseline runs'], 'current runs': measured['current runs'],
-                  'verification': measured['verification']}
+                  'verification': measured['verification'], cache.BASELINE_METADATA_PHASE: measured[cache.BASELINE_METADATA_PHASE]}
         if anchors.COVERAGE_PHASE in measured:
             phases['map checks'] = max(0.0, phases['map checks'] - self.agreement_map_seconds)
             phases[anchors.COVERAGE_PHASE] = self.agreement_map_seconds + measured[anchors.COVERAGE_PHASE]
@@ -2258,7 +2263,7 @@ def pytest_collection_modifyitems(session, config, items):
 @pytest.hookimpl(trylast=True)
 def pytest_collection_finish(session):
     state = session.config._flowguard_intent
-    with state.timed():
+    with state.timed(), state.baseline_metadata_timing():
         _finish_collection(session, state)
 
 
@@ -2920,7 +2925,7 @@ def _verify(session, exitstatus):
         _completion_policy(session, state, declared)
         return  # Unselected intent is not part of this ordinary-test probe.
     model = state.get_model()
-    with state.timed('verification'):
+    with state.timed('verification'), state.baseline_metadata_timing():
         from . import cache
         from ..structure.store import MapCacheError
         declared = set(model.declared_items())

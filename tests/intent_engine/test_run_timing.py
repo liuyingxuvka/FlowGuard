@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import os
+import json
 import re
 import shutil
 import sqlite3
@@ -16,7 +17,7 @@ from tests.intent_engine import _cli_fixture
 from tests.intent_engine.test_plugin import run
 from tests.intent_engine.test_static_check import SOURCE, _commit, _flowguard, _write
 from tests.intent_engine.test_vitest_adapter import (
-    VITEST, _block as vitest_block, _commit as commit_vitest, _vitest,
+    VITEST, _block as vitest_block, _commit as commit_vitest, _prepare, _report, _vitest,
 )
 
 
@@ -45,7 +46,7 @@ def _timing(root, kind, block, labels):
 
 
 PYTEST_PHASES = ['setup', 'map', 'map checks', 'hooks', 'recording', 'baseline runs', 'current runs', 'verification',
-                 'agreement coverage', 'report']
+                 cache.BASELINE_METADATA_PHASE, 'agreement coverage', 'report']
 
 
 def _command_steps(stderr, command):
@@ -170,6 +171,68 @@ def test_full_command_steps_leave_real_check_results_and_receipt_unchanged(tmp_p
         assert receipts[0] == receipts[1]
         if edited:
             assert 'red:' in results[0] and 'LIMIT' in results[0], results[0]
+
+
+def test_managed_task_baseline_metadata_is_timed_only_when_used(tmp_path):
+    root = _commit(tmp_path, {'test_only.py': 'def test_one(): assert 1 + 1 == 2\n'})
+    cfg = load_config(root)
+    for expected_kind in ('recorded', 'task'):
+        code, text = _flowguard(root, 'check', '--static')
+        assert code == 0, text
+        shown, timing, _ = _timing(root, 'check --static', _cli_fixture.block(text),
+                                  ['agreement coverage', cache.BASELINE_METADATA_PHASE, 'static'])
+        receipt = cache.read_last(cfg, cache.STATIC)
+        assert receipt['baseline_kind'] == expected_kind
+        metadata, = [phase['seconds'] for phase in receipt['timing']['phases']
+                     if phase['name'] == cache.BASELINE_METADATA_PHASE]
+        assert metadata > 0 and cache.BASELINE_METADATA_PHASE in timing, shown
+
+    for args, expected_kind in [((), 'task'), (('--flowguard-base=HEAD',), 'base')]:
+        result = run(root, *args)
+        assert result.returncode == 0, result.stdout + result.stderr
+        shown, timing, _ = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(result)), PYTEST_PHASES)
+        receipt = cache.read_last(cfg)
+        assert receipt['baseline_kind'] == expected_kind
+        metadata, = [phase['seconds'] for phase in receipt['timing']['phases']
+                     if phase['name'] == cache.BASELINE_METADATA_PHASE]
+        assert (metadata > 0) == (expected_kind == 'task') and cache.BASELINE_METADATA_PHASE in timing, shown
+
+
+def test_vitest_accounts_for_baseline_metadata_from_static_preparation_and_report(tmp_path, monkeypatch):
+    from flowguard.intent import vitest
+
+    root = commit_vitest(tmp_path / 'project', {
+        'src/a.ts': '// flowguard: same LIMIT\nexport function f(x: number) { return x > 3; }\n',
+    })
+    static_path = tmp_path / 'static.json'
+    code, text = _flowguard(root, 'check', '--static', env={'FLOWGUARD_LINES': str(static_path)})
+    assert code == 0 and not text, text
+    static = json.loads(static_path.read_text(encoding='utf-8'))
+    static_phases = {phase['name']: phase['seconds'] for phase in static['timing']['phases']}
+    assert static_phases[cache.BASELINE_METADATA_PHASE] > 0
+
+    plan = _prepare(root)['plan']
+    monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', '0.5')
+    monkeypatch.setenv('FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS', '0.25')
+    code, text = _report(root, plan, static=static)
+    assert code == 0, text
+    shown, timing, _ = _timing(root, 'vitest', _cli_fixture.block(text),
+                              ['prepare', 'hooks', 'recording', 'sealed compare', 'static', 'verification',
+                               'agreement coverage', cache.BASELINE_METADATA_PHASE, 'report'])
+    receipt, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'vitest']
+    phases = {phase['name']: phase['seconds'] for phase in receipt['timing']['phases']}
+    assert phases['prepare'] == 0.25, shown
+    assert phases['static'] == pytest.approx(static_phases['static']), shown
+    assert phases[cache.BASELINE_METADATA_PHASE] > 0.25 + static_phases[cache.BASELINE_METADATA_PHASE], shown
+    assert cache.BASELINE_METADATA_PHASE in timing, shown
+
+    for value in ('', 'malformed', 'nan', '-0.25', '1e999', '0.75'):
+        monkeypatch.setenv('FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS', value)
+        verdict = vitest._report_once(root, plan, tmp_path, None)
+        assert verdict['status'] == code and verdict['text'].splitlines()[1:] == text.splitlines()[1:], (value, verdict)
+        observed, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'vitest']
+        measured = {phase['name']: phase['seconds'] for phase in observed['timing']['phases']}
+        assert measured['prepare'] == 0.5, (value, measured)
 
 
 def test_pytest_measures_baseline_and_current_work_without_more_block_lines(tmp_path):
@@ -341,6 +404,7 @@ def test_vitest_measures_preparation_recording_sealed_work_and_static_checks(vit
         block = vitest_block(text)
         assert any(line.startswith('changed: adjust ') for line in block), block
         shown, time_line, jobs = _timing(root, 'vitest', block,
-            ['prepare', 'hooks', 'recording', 'sealed compare', 'static', 'verification', 'agreement coverage', 'report'])
+            ['prepare', 'hooks', 'recording', 'sealed compare', 'static', 'verification', 'agreement coverage',
+             cache.BASELINE_METADATA_PHASE, 'report'])
         assert jobs == {'sealed compare': 2}, shown
         assert 'for 1 changed function in 1 file' in time_line and 'slowest observations: adjust.ts:adjust' in shown, shown

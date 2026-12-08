@@ -231,9 +231,11 @@ def test_prepare_is_off_without_a_ts_change_and_plans_anchored_and_changed_funct
     assert 'baselines' not in plan and 'copy_files' not in plan  # no executable project-module imports
     frozen = json.loads(Path(answer['plan']).read_text())
     frozen.pop('prepare_seconds')
+    frozen.pop('prepare_baseline_metadata_seconds')
     again = _prepare(tmp_path)
     current = json.loads(Path(answer['plan']).read_text())
     assert again['plan'] == answer['plan'] and again['seconds'] == current.pop('prepare_seconds')
+    current.pop('prepare_baseline_metadata_seconds')
     assert current == frozen  # source plan is cached; timing belongs to this invocation
 
 
@@ -4690,26 +4692,42 @@ def test_literal_arithmetic_uses_the_existing_folder_without_running_calls():
 
 
 def test_prepare_replaces_cached_timing_and_old_and_new_wrappers_share_one_value(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
     from flowguard.intent.vitest import ADAPTER
     _commit(tmp_path, {'src/a.ts': '// flowguard: same LIMIT\nexport function f(x: number) { return x > 3; }\n'})
+    cache.remember_baseline(load_config(tmp_path))
     first = _prepare(tmp_path)
     path = Path(first['plan'])
     data = json.loads(path.read_text())
     data['prepare_seconds'] = 9999
+    data['prepare_baseline_metadata_seconds'] = 8888
     path.write_text(json.dumps(data))
     second = _prepare(tmp_path)
     data = json.loads(path.read_text())
     assert second['plan'] == first['plan'] and second['seconds'] == data['prepare_seconds'] and 0 <= second['seconds'] < 9999
+    metadata = data['prepare_baseline_metadata_seconds']
+    assert 0 < metadata <= second['seconds']
     script = '''
+        import fs from 'node:fs';
         import {flowguardPlugin} from @INDEX@;
         const options = {plan: @PLAN@, python: ['python'], root: @ROOT@};
-        flowguardPlugin(options).config();
-        const legacy = Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS);
-        flowguardPlugin({...options, prepareSeconds: @SECONDS@}).config();
-        console.log(JSON.stringify([legacy, Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS)]));
+        const measured = (settings) => {
+            flowguardPlugin(settings).config();
+            return [Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS),
+                    Number(process.env.FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS)];
+        };
+        const legacy = measured(options);
+        const current = measured({...options, prepareSeconds: @SECONDS@});
+        const overlapping = measured({...options, prepareSeconds: @SECONDS@ + 1});
+        const plan = JSON.parse(fs.readFileSync(options.plan, 'utf8'));
+        delete plan.prepare_baseline_metadata_seconds;
+        fs.writeFileSync(options.plan, JSON.stringify(plan));
+        console.log(JSON.stringify([legacy, current, overlapping, measured(options)]));
     '''.replace('@INDEX@', json.dumps((ADAPTER / 'index.mjs').as_uri())).replace('@PLAN@', json.dumps(str(path))).replace('@ROOT@', json.dumps(str(tmp_path))).replace('@SECONDS@', json.dumps(second['seconds']))
     run = subprocess.run([_tool('node'), '--input-type=module', '-e', script], text=True, capture_output=True, check=True, timeout=30)
-    assert json.loads(run.stdout) == [second['seconds'], second['seconds']], run.stdout + run.stderr
+    assert json.loads(run.stdout) == [[second['seconds'], metadata], [second['seconds'], metadata],
+                                      [second['seconds'] + 1, 0], [second['seconds'], 0]], run.stdout + run.stderr
 
 
 def test_existing_wrapper_without_the_timing_argument_receives_this_preparations_time(vitest_home):

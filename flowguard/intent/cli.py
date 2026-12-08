@@ -2638,9 +2638,10 @@ def static_check(cfg, *, everything=False, base=None):
     from . import anchors, health, ledger as fallbacks, owners, signals, sources
     if base is not None and (problem := cache.base_problem(cfg, base)):
         raise MapError(problem)
-    start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
-    baseline_context = cache.baseline_context(cfg, start[1], start[2])
-    with closing(build(cfg.root, roots=cfg.roots)) as graph:
+    with cache.baseline_metadata_timing() as baseline_metadata, ExitStack() as stack:
+        start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
+        baseline_context = cache.baseline_context(cfg, start[1], start[2])
+        graph = stack.enter_context(closing(build(cfg.root, roots=cfg.roots)))
         index = anchors.collect(graph)
         found = owners.static_findings(cfg, graph, index, base, everything=everything, coverage=True)
         baseline = owners.baseline(cfg, base)
@@ -2648,6 +2649,7 @@ def static_check(cfg, *, everything=False, base=None):
             else fallbacks.absent(cfg, baseline)
         found.phase_seconds = Counter(found.phase_seconds)
         found.phase_seconds.update(result.phase_seconds)
+        found.phase_seconds.update(baseline_metadata)
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
         legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []

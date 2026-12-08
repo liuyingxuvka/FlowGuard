@@ -145,10 +145,11 @@ def test_the_leads_only_show_last_kept_are_gone_since_5_0(tmp_path):
     assert sorted(last) == ['baseline', 'baseline_kind', 'compared', 'ignored', 'lines', 'pytest', 'run', 'scope', 'seconds',
                             'stamp', 'timing', 'title', 'version'], last
     shown = _cli_fixture.last(tmp_path).splitlines()
-    # the static run's own time line: the agreement coverage and the copy peer impact (U3 e)) it measured apart from
-    # the rest (no agreement was touched)
+    # the static run's own time line: the agreement coverage, the copy peer impact (U3 e)) and the task baseline
+    # metadata it measured apart from the rest (no agreement was touched)
     assert shown[1] == last['title'] and re.fullmatch(
-        r'time: agreement coverage \d+\.\d s, copy peer impact \d+\.\d s, static \d+\.\d s', shown[2]), shown
+        r'time: agreement coverage \d+\.\d s, copy peer impact \d+\.\d s, task baseline metadata \d+\.\d s, '
+        r'static \d+\.\d s', shown[2]), shown
     assert shown[3:] == [f'task start recorded now at HEAD {last["baseline"][:7]} (none was recorded)'], shown
 
 
