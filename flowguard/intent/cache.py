@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from contextlib import closing, contextmanager, nullcontext
+from contextvars import ContextVar
 import json
 import os
 import re
@@ -20,6 +22,8 @@ from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, cache_dir
 
 
 TASK_FORMAT = 'flowguard-task-1'
+BASELINE_METADATA_PHASE = 'task baseline metadata'
+_BASELINE_METADATA_TIMER = ContextVar('baseline_metadata_timer', default=nullcontext)
 LEASES = 'vitest_leases'
 LEASE_SECONDS = 24 * 60 * 60
 SEALED_COPIES = 'sealed_copy_results'
@@ -174,6 +178,26 @@ def task_baseline(cfg, *, record=False):
     return task_start(cfg, record=record)[:2]
 
 
+@contextmanager
+def baseline_metadata_timing(timer=None):
+    """Measure this run's saved baseline metadata, using its exclusive timer when it has one."""
+    seconds = Counter({BASELINE_METADATA_PHASE: 0.0})
+
+    @contextmanager
+    def measured():
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            seconds[BASELINE_METADATA_PHASE] += time.perf_counter() - started
+
+    token = _BASELINE_METADATA_TIMER.set(measured if timer is None else timer)
+    try:
+        yield seconds
+    finally:
+        _BASELINE_METADATA_TIMER.reset(token)
+
+
 def task_start(cfg, *, record=False, map_timer=nullcontext):
     """(commit, kind, ahead) of the task-start commit in the existing SQLite meta: kind 'task' for a recorded one,
     `ahead` the number of commits HEAD lies after it (None when HEAD does not descend from it); 'missing' for a
@@ -240,7 +264,10 @@ def _recorded_baseline(cfg):
     try:
         with task_reader(path) as con:
             row = con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone() if con is not None else None
-            return _baseline_entry(row[0])['commit'] if row else None
+            if row:
+                with _BASELINE_METADATA_TIMER.get()():
+                    return _baseline_entry(row[0])['commit']
+            return None
     except (sqlite3.DatabaseError, ValueError, TypeError) as error:
         raise MapCacheError(path, 'task baseline could not be read', error) from error
 
@@ -276,32 +303,35 @@ def _record_baseline(cfg, commit, map_version=None, *, replace=True, notice=None
             begin_write(con)
             ready_task(con, 'task')
             old = con.execute("SELECT v FROM task.meta WHERE k='task_baseline'").fetchone()
-            previous = _baseline_entry(old[0])['commit'] if old else None
-            if old and not replace:
-                return previous, False
-            if not old:
-                origins = dict(con.execute("SELECT k,v FROM task.meta WHERE k IN ('previous_task_format','map_rebuild_notice')"))
-                ignored_task = origins.get('previous_task_format')
-                ignored_map = map_version if map_version != store.FORMAT else None
-                ignored_map = ignored_map or origins.get('map_rebuild_notice')
-                if ignored_task:
-                    reason = (f'.flowguard/cache/task.sqlite has format {ignored_task}; '
-                              'its task start, last runs and readings were not read')
-                elif ignored_map:
-                    reason = (f'.flowguard/cache/map.sqlite had format {ignored_map}; '
-                              'the task start, last runs and readings kept there were not read')
-                else:
-                    reason = 'none was recorded'
-                recorded_now = f'task start recorded now at HEAD {commit[:7]} ({reason})'
-                put_meta(con, 'task_start_notice', recorded_now, database='task')
-            elif previous != commit:
-                con.execute("DELETE FROM task.meta WHERE k='task_start_notice'")
+            with _BASELINE_METADATA_TIMER.get()():
+                previous = _baseline_entry(old[0])['commit'] if old else None
+                if old and not replace:
+                    return previous, False
+                if not old:
+                    origins = dict(con.execute(
+                        "SELECT k,v FROM task.meta WHERE k IN ('previous_task_format','map_rebuild_notice')"))
+                    ignored_task = origins.get('previous_task_format')
+                    ignored_map = map_version if map_version != store.FORMAT else None
+                    ignored_map = ignored_map or origins.get('map_rebuild_notice')
+                    if ignored_task:
+                        reason = (f'.flowguard/cache/task.sqlite has format {ignored_task}; '
+                                  'its task start, last runs and readings were not read')
+                    elif ignored_map:
+                        reason = (f'.flowguard/cache/map.sqlite had format {ignored_map}; '
+                                  'the task start, last runs and readings kept there were not read')
+                    else:
+                        reason = 'none was recorded'
+                    recorded_now = f'task start recorded now at HEAD {commit[:7]} ({reason})'
+                    put_meta(con, 'task_start_notice', recorded_now, database='task')
+                elif previous != commit:
+                    con.execute("DELETE FROM task.meta WHERE k='task_start_notice'")
             if store.format_of(con) == store.FORMAT:
                 con.execute("DELETE FROM meta WHERE k GLOB 'baseline_facts:*' AND k NOT GLOB ?",
                             (f'baseline_facts:{commit}:*',))
             if previous != commit:
-                started = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())
-                put_meta(con, 'task_baseline', json.dumps({'commit': commit, 'started': started}), database='task')
+                with _BASELINE_METADATA_TIMER.get()():
+                    started = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())
+                    put_meta(con, 'task_baseline', json.dumps({'commit': commit, 'started': started}), database='task')
     except sqlite3.DatabaseError as error:
         raise store.MapCacheError(task_path(path), 'task baseline could not be written', error) from error
     if notice is not None and recorded_now:
