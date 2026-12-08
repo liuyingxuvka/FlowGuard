@@ -610,3 +610,32 @@ def test_last_run_reads_legacy_evidence_without_treating_missing_test_lists_as_z
     assert shown.count('ran in 0 tests') == 1 and shown.count('ran in 1 test') == 1
     assert 'ran in no test of this run' in shown and '::test_invalid' not in shown
     assert cache.read_last(cfg) == saved
+
+
+def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_path):
+    _window(tmp_path, days=3)
+    source = tmp_path / "src/app/orders.py"
+    source.write_text(source.read_text(encoding="utf-8").replace("days <= 3", "days <= 4"), encoding="utf-8")
+    code, text = _static(tmp_path)
+    assert code == 0 and 'not checked in this run: rule WINDOW (' in text, text
+
+    # Pytest has the resolved home even when the static reader cannot prove the anchor binding.
+    declaration = tmp_path / 'tests/intent/window.py'
+    source = declaration.read_text(encoding='utf-8').replace('anchor="ACCEPT"', 'anchor="".join(("AC", "CEPT"))')
+    declaration.write_text(source, encoding='utf-8')
+    # Other tests neither select WINDOW's intent items nor call its home.
+    result = run(tmp_path, 'tests/test_other.py')
+    assert result.returncode == 0, result.stdout + result.stderr
+    line, = [line for line in result.stdout.splitlines() if line.startswith('not checked in this run: ')]
+    assert 'rule WINDOW (' in line and 'orders.py:' in line and 'same ' not in line, line
+
+    # Selecting a green rows item with no rows still does not compare the home.
+    declaration.write_text(source.partition('WINDOW.rows(')[0], encoding='utf-8')
+    result = run(tmp_path, 'tests/intent', '-k', 'rows')
+    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+    assert 'not checked in this run: rule WINDOW (' in result.stdout, result.stdout
+    declaration.write_text(source, encoding='utf-8')
+
+    result = run(tmp_path)
+    assert result.returncode == 1 and 'red: rule WINDOW' in result.stdout, result.stdout + result.stderr
+    assert 'not checked in this run: ' not in result.stdout, result.stdout

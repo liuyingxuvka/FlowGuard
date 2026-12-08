@@ -87,11 +87,16 @@ class Findings:
     review_entries: list = field(default_factory=list)  # catalog records relevant to current structural reviews
     reviews: dict = field(default_factory=dict)      # exact finding name -> (current review reason, raw issues)
 
+    unchecked: list = field(default_factory=list)   # existing agreements to account for after runtime
+    coverage_seconds: float = 0.0
+
     def extend(self, other):
         self.issues.extend(other.issues)
         self.known.extend(other.known)
         self.review_entries.extend(other.review_entries)
         self.lines.extend(other.lines)
+        self.unchecked.extend(other.unchecked)
+        self.coverage_seconds += other.coverage_seconds
         self.ran |= other.ran
         self.touched_functions |= other.touched_functions
         self.touched_files |= other.touched_files
@@ -2493,7 +2498,7 @@ def _loaded_map_stage(saved):
 
 
 @timed_step('map checks setup and summary')
-def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False, memo=True):
+def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False, memo=True, coverage=False, coverage_model=None):
     """The one assembly of owner and structure findings. Without replay (pytest, `check --static`): owner
     writes and pairs, values outside declared sets, declarations of one name that differ, deletes that leave
     children, missing columns and the open structure problems (`health`). `replay` (`check`) also runs copy
@@ -2574,6 +2579,11 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     found.ran.add('pair')
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
     found.old_parameters = old_parameters(change, index)
+    if coverage:
+        from .anchors import unchecked_agreements
+        started = time.perf_counter()
+        found.unchecked = unchecked_agreements(change, index, found.touched_functions, model=coverage_model)
+        found.coverage_seconds = time.perf_counter() - started
     if proof is not None and saved is None:
         with timed_step('static proof'):
             historical = _collected_history(change)
@@ -3256,10 +3266,10 @@ def _changed_alone_issue(anchor, changed, twins, step):
                  fresh=frozenset(item['id'] for item in changed))
 
 
-def check_findings(cfg, graph, index, base=None, *, everything=False, static=None):
+def check_findings(cfg, graph, index, base=None, *, everything=False, static=None, coverage=False):
     """`check`: the static findings with copy discovery and the changed-alone comparison."""
     if static is None:
-        return static_findings(cfg, graph, index, base, everything=everything, replay=True)
+        return static_findings(cfg, graph, index, base, everything=everything, replay=True, coverage=coverage)
     # Pytest already assembled the static facts. Replay remains outside its session and can add
     # copy issues; the combined summary counts those without running the static checks twice.
     from . import health

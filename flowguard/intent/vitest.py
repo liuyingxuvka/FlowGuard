@@ -1308,6 +1308,71 @@ def _literal_list(node, source):
     return found
 
 
+def _object_pairs(node, source):
+    from ..structure.readers.common import text
+    if node is None or node.type != 'object':
+        return None
+    found = {}
+    for item in node.named_children:
+        key = item.child_by_field_name('key') if item.type == 'pair' else None
+        if key is not None and key.type in ('property_identifier', 'string'):
+            found[text(key, source).strip('\'"')] = item.child_by_field_name('value')
+        elif item.type not in ('comment', 'method_definition'):
+            return None             # a spread, a shorthand or a computed key: what it holds is not read here
+    return found
+
+
+def _config_object(folder):
+    from ..structure.readers.common import parse, text
+    from ..structure.readers.registry import language_for
+    config = next((file for file in CONFIGS if (folder / file).is_file()), None)
+    if config is None:
+        return None, None, None, None
+    source, tree = parse((folder / config).read_bytes(), language_for(config))
+    root = tree.root_node
+    value = next((statement.child_by_field_name('value') for statement in root.named_children
+                  if statement.type == 'export_statement' and any(child.type == 'default' for child in statement.children)), None)
+    if value is not None and value.type == 'call_expression' and text(value.child_by_field_name('function'), source) == 'defineConfig':
+        arguments = value.child_by_field_name('arguments').named_children
+        value = arguments[0] if len(arguments) == 1 else None
+    return config, source, root, _object_pairs(value, source)
+
+
+def adapter_registered(folder):
+    """Whether the effective config registers the generated FlowGuard Vitest plugin."""
+    from ..structure.readers.common import text
+
+    path = folder / 'flowguard.vitest.mjs'
+    if not path.is_file() or not path.read_text(encoding='utf-8-sig').startswith(GENERATED):
+        return False
+    _, source, root, top = _config_object(folder)
+    if root is None or root.has_error or top is None:
+        return False
+    plugins = top.get('plugins')
+    if plugins is None or plugins.type != 'array':
+        return False
+    calls_adapter = any(
+        child.type == 'call_expression'
+        and text(child.child_by_field_name('function'), source) == 'flowguard'
+        and not child.child_by_field_name('arguments').named_children
+        for child in plugins.named_children
+    )
+    if not calls_adapter:
+        return False
+    for statement in root.named_children:
+        if statement.type != 'import_statement' or any(child.type == 'type' for child in statement.children):
+            continue
+        module = text(statement.child_by_field_name('source'), source)
+        if module not in ("'./flowguard.vitest.mjs'", '"./flowguard.vitest.mjs"'):
+            continue
+        if any(clause.type == 'import_clause'
+               and any(item.type == 'identifier' and text(item, source) == 'flowguard'
+                       for item in clause.named_children)
+               for clause in statement.named_children):
+            return True
+    return False
+
+
 def static_test_runs(folder, name):
     """Whether vitest started in `folder` runs the test file `name` there, by the test.include and test.exclude of
     the config it reads there (vitest.config.*, then vite.config.*; vitest's defaults for a list the config does not
@@ -1316,34 +1381,14 @@ def static_test_runs(folder, name):
     default export is no object literal (or defineConfig of one), a list is no literal of strings or vitest's
     default lists, a glob has syntax not read here (`_glob`), or the config names its own root, dir, projects or
     workspace."""
-    from ..structure.readers.common import parse, text
-    from ..structure.readers.registry import language_for
-    config = next((file for file in CONFIGS if (folder / file).is_file()), None)
+    config, source, _, top = _config_object(folder)
     if config is None:
         return True, None, DEFAULT_INCLUDE
     unread = None, config, ()
-    source, tree = parse((folder / config).read_bytes(), language_for(config))
-    value = next((statement.child_by_field_name('value') for statement in tree.root_node.named_children
-                  if statement.type == 'export_statement' and any(child.type == 'default' for child in statement.children)), None)
-    if value is not None and value.type == 'call_expression' and text(value.child_by_field_name('function'), source) == 'defineConfig':
-        arguments = value.child_by_field_name('arguments').named_children
-        value = arguments[0] if len(arguments) == 1 else None
-    if value is None or value.type != 'object':
-        return unread
-    def pairs(node):
-        found = {}
-        for item in node.named_children:
-            key = item.child_by_field_name('key') if item.type == 'pair' else None
-            if key is not None and key.type in ('property_identifier', 'string'):
-                found[text(key, source).strip('\'"')] = item.child_by_field_name('value')
-            elif item.type not in ('comment', 'method_definition'):
-                return None             # a spread, a shorthand or a computed key: what it holds is not read here
-        return found
-    top = pairs(value)
     if top is None or 'root' in top:
         return unread
     test = top.get('test')
-    lists = {} if test is None else pairs(test) if test.type == 'object' else None
+    lists = {} if test is None else _object_pairs(test, source)
     if lists is None or _UNREAD_TEST_KEYS & lists.keys():
         return unread
     include = _literal_list(lists['include'], source) if 'include' in lists else list(DEFAULT_INCLUDE)
@@ -1962,7 +2007,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         what, step = signals.load_step(error['msg'])
         issues.append(signals.finding('input', f'load:{place}', f'load {place}', [what], step,
                                       places=(place,), files=(error['file'],)))
-    rule_targets = set()
+    rule_targets, checked_rules = set(), set()
     for rule in model.rules.values():
         homes = [home for home in rule.homes if getattr(home, 'anchor', None) is not None and home.anchor.target in points]
         if not homes:
@@ -1999,6 +2044,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                     skipped(f'rule {rule.id}', [f'no comparable observation of {point["name"]} ({site})'],
                             places=(declared, site), needs_review=True)
                 continue
+            compared_rule = False
             for inputs, actual in usable:
                 cell = {name: inputs[name] for name in rule.fields}
                 try:
@@ -2007,12 +2053,17 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                     whats.append(str(error).removeprefix(rule.id + ': '))   # a predicate failing on an observed cell is red, as in pytest
                     at.append(site)
                     break
-                if expected is CONFLICT or expected is None or outcome_eq(expected, actual):
+                if expected is CONFLICT or expected is None:
+                    continue
+                compared_rule = True
+                if outcome_eq(expected, actual):
                     continue
                 fields = ' '.join(f'{name}={_rule_shown(item)}' for name, item in sorted(cell.items()))
                 whats.append(f'{fields} -> rule {_rule_shown(expected)}, code {_rule_shown(actual)} at {site}')
                 at.append(site)
                 break
+            if compared_rule:
+                checked_rules.add((f'rule:{rule.id}', ident))
         if whats:
             # One red line per rule (D30), its first step from `signals.rule_steps`, the others and the owner's words in
             # its detail, as pytest says a rule's red.
@@ -2060,7 +2111,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                 baseline_ahead=start[2] if start[:2] == (data['baseline'], 'task') else None,
                 delivery=signals.delivery(issues, lines, touched_functions=touched, touched_files=touched_files,
                                           ran={f'same:{name}' for name in agreed}),
-                known=[_known(fields) for fields in data['known']], agreed=agreed, comparisons=comparisons, function_tests=function_tests,
+                known=[_known(fields) for fields in data['known']], agreed=agreed, checked_rules=checked_rules,
+                comparisons=comparisons, function_tests=function_tests,
                 jobs=jobs, sealed_seconds=sealed_seconds,
                 changed=len(changed), changed_files=len({point['rel'] for point in changed}))
 
@@ -2126,27 +2178,37 @@ def _wired(cfg, package):
     return path.is_file() and path.read_text(encoding='utf-8-sig').startswith(INIT_MARK)
 
 
-def _unreported_backlog(cfg):
-    """Inventory for a selected Vitest run whose static test did not report. It judges no static verdicts."""
+def _unreported_backlog(cfg, package):
+    """Inventory and unchecked agreements when a selected run did not run the static test."""
     from contextlib import closing
     from ..structure import build
     from . import anchors, cache, ledger, owners, signals
 
     commit, _, _ = _baseline(cfg)
     if not commit:
-        return signals.standing_backlog((), ledger.unreviewed_production(cfg))
-    if not _differs(cfg, commit):
+        return signals.standing_backlog((), ledger.unreviewed_production(cfg)), (), 0.0
+    changed = _differs(cfg, commit)
+    if not changed:
         inventory = cache.structure_inventory(cfg, baseline=commit)
         if inventory is not None:
-            return signals.standing_backlog(inventory, ledger.unreviewed_production(cfg))
+            return signals.standing_backlog(inventory, ledger.unreviewed_production(cfg)), (), 0.0
+    relevant = any(_inside(cfg, rel, package) for rel in changed)
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         inventory = cache.structure_inventory(cfg, baseline=commit, build=graph.stats['build'])
+        unchecked, seconds = (), 0.0
         if inventory is None:
-            snapshot = owners.static_findings(cfg, graph, anchors.collect(graph), commit)
+            snapshot = owners.static_findings(cfg, graph, anchors.collect(graph), commit, coverage=relevant)
             inventory = snapshot.summary['backlog']
+            unchecked, seconds = snapshot.unchecked, snapshot.coverage_seconds
             with graph.con:
                 cache.save_structure(graph.con, snapshot.summary)
-        return signals.standing_backlog(inventory, ledger.unreviewed_production(cfg, graph))
+        elif relevant:
+            started = time.perf_counter()
+            change = owners.Change(cfg, graph, commit)
+            unchecked = anchors.unchecked_agreements(change, anchors.collect(graph), change.touched())
+            seconds = time.perf_counter() - started
+        backlog = signals.standing_backlog(inventory, ledger.unreviewed_production(cfg, graph))
+        return backlog, unchecked, seconds
 
 
 def report(root, plan_path, observations, package=None, *, in_test=False, worker_faults=None):
@@ -2201,7 +2263,7 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     """Judge the run, store its lines for show --last and release its plan lease. A missing plan leaves the recorded
     calls unjudged and the static checks visible."""
     import os
-    from . import cache, signals
+    from . import anchors, cache, signals
     from .config import load_config
     from ..map.common import git_files, waited_note
     started = time.perf_counter()
@@ -2239,20 +2301,39 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
         # the block prints this item on a line of its own (`signals.render_block`)
         rel = cfg.rel((Path(package) if package else cfg.root) / STATIC_TEST)
         own.append(signals.not_compared(rel, [signals.MAP_CHECKS_NOT_RUN], places=(rel,), scope=True))
-    if static is None and (backlog := _unreported_backlog(cfg)) is not None:
-        own.append(backlog)
+    unchecked, reporter_coverage, static_coverage = (), 0.0, 0.0
+    if static is None:
+        backlog, unchecked, reporter_coverage = _unreported_backlog(cfg, package)
+        if backlog is not None:
+            own.append(backlog)
+        static_verdicts = []
+    else:
+        unchecked = [line for line in static['lines'] if line.kind == signals.NOT_CHECKED]
+        static_verdicts = [line for line in static['lines'] if line.kind != signals.NOT_CHECKED]
+        static_coverage = next((phase['seconds'] for phase in (static.get('timing') or {}).get('phases', ())
+                                if phase['name'] == anchors.COVERAGE_PHASE), 0.0)
+    started_coverage = time.perf_counter()
+    if unchecked:
+        candidates = [line for line in unchecked if _inside(cfg, signals._path_of(line.places[0]), package)]
+        checked = {f'same:{name}' for name in result['agreed']} | set(result.get('checked_rules', ()))
+        from .cli import _agreement_steps
+        own.extend(_agreement_steps(cfg, signals.unchecked_agreements(
+            candidates, [*own, *static_verdicts], checked=checked)))
+    reporter_coverage += time.perf_counter() - started_coverage
     # a known entry whose finding the map checks give as this change's red speaks in that red's detail alone
-    reds = {line.name for line in static['lines'] if line.kind == 'red'} if static else set()
-    lines = merged(own, static['lines'] if static else [], said,
+    reds = {line.name for line in static_verdicts if line.kind == 'red'}
+    lines = merged(own, static_verdicts, said,
                    frozenset(f'known.{entry.id}' for entry in result['known'] if entry.finding in reds))
-    carried = {(line.kind, line.name, line.function) for line in static['lines']} if static else set()
+    carried = {(line.kind, line.name, line.function) for line in static_verdicts}
     red = sum(line.kind == 'red' for line in lines)
     mine = sum(line.kind == 'red' and (line.kind, line.name, line.function) not in carried for line in lines)
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
     phases = {'prepare': float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0)), 'hooks': hooked,
-              'recording': recorded, 'sealed compare': result['sealed_seconds'], 'static': static['seconds'] if static else 0,
-              'verification': verification,
-              'report': time.perf_counter() - started - verification - result['sealed_seconds']}
+              'recording': recorded, 'sealed compare': result['sealed_seconds'],
+              'static': static['seconds'] - static_coverage if static else 0, 'verification': verification}
+    if static_coverage or reporter_coverage:
+        phases[anchors.COVERAGE_PHASE] = static_coverage + reporter_coverage
+    phases['report'] = time.perf_counter() - started - verification - result['sealed_seconds'] - reporter_coverage
     seconds = sum(phases.values())
     timing = signals.run_timing(phases, jobs={'sealed compare': result['jobs']}, changed=result['changed'],
                                 files=result['changed_files'], observations=sites)

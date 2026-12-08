@@ -39,7 +39,9 @@ def _ordered(values):
 # finding its kind from the finding's family, whether this change added it (`Issue.fresh`), what this change
 # touches and the entries of `.flowguard/known.toml`; it reads no map, no Git and no file.
 
-KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', 'not compared')
+NOT_CHECKED = 'not checked in this run'
+AGREEMENT_PLUGIN_STEP = 'the project tests with the FlowGuard plugin compare them'
+KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', NOT_CHECKED, 'not compared')
 
 
 @dataclass(frozen=True)
@@ -362,7 +364,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
 
 MORE = 'python -m flowguard show --last'
 WIDTH = 200                 # characters of one line, its paths not counted
-_COMPACT_ORDER = ('red', 'changed', 'loosened', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', 'before')
+_COMPACT_ORDER = ('red', 'changed', 'loosened', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', NOT_CHECKED, 'before')
 PLACES = 3                  # places one line names; more are counted
 STANDING_BACKLOG = 'standing backlog'
 BACKLOG_STEP = 'not blocking; flowguard check --static --all'
@@ -525,7 +527,7 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
     or, for a vitest run, how long its preparation waited for another FlowGuard run's write to the cache
     (`common.waited_note`: `0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it);
     8.5 s`); '' for a run that finished without either."""
-    counts = Counter(line.kind for line in lines if line.name != STANDING_BACKLOG and not _untouched(line)
+    counts = Counter(line.kind for line in lines if line.name != STANDING_BACKLOG and line.kind != NOT_CHECKED and not _untouched(line)
                      and (line.kind != 'not compared' or not_compared_details(line.detail)[0] != 'project_tests'))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
     return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option, baseline_context)}): {", ".join(told)}'
@@ -547,7 +549,9 @@ def render_block(lines, *, title, everything=False, files=()):
     if everything:
         backlog = _standing_line(snapshot, lines)
         for kind in KINDS[:-1]:
-            out.extend(_said(line, names, cap=False) for line in lines if line.kind == kind)
+            rows = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == kind]
+            out.extend([_compact_kind(kind, rows, names, None)] if rows and kind == NOT_CHECKED else
+                       [text for text, _ in rows])
             if kind == 'before' and backlog:
                 out.append(backlog)
         out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
@@ -573,15 +577,20 @@ def _compact_kind(kind, sections, names, snapshot):
     prefix = kind + ': '
     parts, steps = [], set()
     comparison_action = ''
+    mixed_routes = kind == NOT_CHECKED and len(
+        {line.step for _, lines in sections for line in lines}) > 1
     for text, findings in sections:
         body = text.removeprefix(prefix)
         evidence, arrow, step = body.rpartition(' -> ')
-        if arrow and len(sections) > 1:
+        if mixed_routes and arrow:
+            route = 'project tests' if step == AGREEMENT_PLUGIN_STEP else 'check by hand'
+            body = f'{evidence} [{route}]'
+        elif arrow and len(sections) > 1:
             if kind == 'not compared' and step in _COMPARISON_STEPS:
                 body = evidence
                 if not comparison_action and step in _COMPARISON_ACTIONS:
                     comparison_action = step
-            elif kind == 'loosened' and step in steps:
+            elif kind in ('loosened', NOT_CHECKED) and step in steps:
                 body = evidence
             steps.add(step)
         paths = {path for line in findings for place in line.places if (path := _path_of(place))}
@@ -799,8 +808,11 @@ def render_health_block(lines, *, title, files=(), inventory=()):
     required = [title, *(_said(line, names, cap=False) for line in lines if line.kind in ('red', 'loosened'))]
     compared = [line for line in lines if line.kind == 'not compared']
     required.extend(_not_compared_block(compared, names, everything=True))
+    unchecked = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == NOT_CHECKED]
+    if unchecked:
+        required.append(_compact_kind(NOT_CHECKED, unchecked, names, None))
     reviewed = {item.name for item in items.values() if item.state == 'reviewed'}
-    other = [line for line in lines if line.kind not in ('red', 'loosened', 'not compared') and
+    other = [line for line in lines if line.kind not in ('red', 'loosened', 'not compared', NOT_CHECKED) and
              line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items) and
              (line.kind != 'known' or line.name not in reviewed)]
 
@@ -1576,6 +1588,29 @@ def delivery(issues=(), lines=(), *, touched_functions=(), touched_files=(), ran
     finding names, as `deliver` reads them). `collect` merges several."""
     return dict(issues=list(issues), lines=list(lines), touched_functions=frozenset(touched_functions),
                 touched_files=frozenset(touched_files), ran=frozenset(ran))
+
+
+def verified_rule_home(result):
+    """A green item with no inputs can finish without entering or comparing its home."""
+    return result.get('verdict') == 'red' or (
+        result.get('verdict') == 'ok' and bool(result.get('entered')) and bool(result.get('n')))
+
+
+def unchecked_agreements(candidates, lines, *, checked=()):
+    """Keep affected contracts without an actual result or an existing named refusal."""
+    checked = set(checked)
+    for line in lines:
+        if line.kind in ('red', 'before') and line.name.startswith(('rule:', 'same:')):
+            checked.add(line.name)
+        elif line.kind == 'not compared' and not _untouched(line):
+            subject = line.text.partition(' (')[0].partition('[')[0]
+            if subject.startswith('rule '):
+                checked.add('rule:' + subject.removeprefix('rule '))
+            if line.function:
+                checked.add(('same:' + subject.removeprefix('same '), line.function))
+            else:
+                checked.add('same:' + subject.removeprefix('same '))
+    return [line for line in candidates if line.name not in checked and (line.name, line.function) not in checked]
 
 
 def collect(deliveries, found=None, *, everything=False):

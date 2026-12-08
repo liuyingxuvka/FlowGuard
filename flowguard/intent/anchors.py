@@ -62,6 +62,115 @@ class Index:
         return _status(self.issues)
 
 
+COVERAGE_PHASE = 'agreement coverage'
+
+
+def unchecked_agreements(change, index, touched, *, model=None):
+    """Find existing explicit agreements affected by a source edit, without executing their declarations."""
+    from collections import defaultdict
+    from . import signals
+
+    if not change.baseline or not touched:
+        return []
+    names = {anchor.name for anchor in index.entries if anchor.kind == 'sensor' and anchor.target in touched
+             and not is_test_file(anchor.file)}
+    if not names:
+        return []
+    groups = defaultdict(list)
+    for anchor in index.entries:
+        if anchor.kind == 'sensor' and anchor.name in names and not is_test_file(anchor.file):
+            groups[anchor.name].append(anchor)
+    affected = change.baseline_paths()
+    old_members = defaultdict(set)
+    for path in affected:
+        for row in change.old_part(path, 'anchors') or ():
+            if row['kind'] == 'sensor' and row['name'] in names:
+                old_members[row['name']].add((path, row['qual']))
+
+    old_nodes, source_keys = {}, {}
+
+    def before(anchor):
+        if anchor.file not in old_nodes:
+            old_nodes[anchor.file] = {row['qual']: row for row in change.old_part(anchor.file, 'nodes') or ()}
+        return old_nodes[anchor.file].get(anchor.qual)
+
+    def keys(anchor, node, historical=False):
+        from ..structure.readers import ecma
+        from ..structure.readers.registry import ECMA, language_for
+        from ..structure.readers.common import parse
+
+        language = language_for(anchor.file)
+        if language not in ECMA:
+            return (node['fp'], None)
+        key = anchor.file, historical
+        if key not in source_keys:
+            source = change.old_text(anchor.file) if historical else read_source(change.cfg.root / anchor.file)
+            source_keys[key] = parse(source.encode('utf-8'), language) if source is not None else None
+        parsed = source_keys[key]
+        if parsed is None:
+            return None
+        return ecma.ecma_coverage_keys(parsed, node['line'], node['end'] if historical else node['end_line'],
+                                       column=node.get('column'), end_column=node.get('end_column'))
+
+    def material(anchor):
+        old, new = before(anchor), change.graph.node(anchor.target)
+        if not old or not new or old['fp'] == new['fp']:
+            return None
+        old_key, new_key = keys(anchor, old, True), keys(anchor, new)
+        if old_key and new_key and (old_key[0] == new_key[0] or
+                                    old_key[1] is not None and old_key[1] == new_key[1]):
+            return None
+        return old_key, new_key
+
+    stable = {}
+    findings = []
+    for name, group in groups.items():
+        current = {(anchor.file, anchor.qual) for anchor in group}
+        unchanged = {member for member in current if member[0] not in affected}
+        if old_members[name] | unchanged != current:
+            continue  # A new, removed or relocated member has no existing coverage gap.
+        edited = [(anchor, proof) for anchor in group
+                  if anchor.target in touched and (proof := material(anchor)) is not None]
+        stable[name] = [anchor for anchor, _ in edited]
+        if len(group) < 2 or not edited:
+            continue
+        if len(edited) == len(group):
+            old, new = zip(*(proof for _, proof in edited))
+            if all(old) and all(new) and len({key[0] for key in old}) == len({key[0] for key in new}) == 1:
+                continue  # All copies made the same edit to their matching source bodies.
+        for anchor, _ in edited:
+            place = f'{anchor.file}:{anchor.target_line}'
+            findings.append(signals.Line(signals.NOT_CHECKED, f'same:{name}', anchor.target,
+                                         f'same {name} ({place})', places=(place,)))
+    if any(stable.values()):
+        for identifier, anchor, declaration in _coverage_rule_homes(change.cfg, stable, model):
+            place = f'{anchor.file}:{anchor.target_line}'
+            findings.append(signals.Line(signals.NOT_CHECKED, f'rule:{identifier}', anchor.target,
+                                         f'rule {identifier} ({place})', places=(place, declaration)))
+    return sorted(findings, key=lambda line: (line.name, line.places, line.function))
+
+
+def _coverage_rule_homes(cfg, groups, model):
+    """Read actual resolved homes during pytest, or strictly declarative homes during static checks."""
+    if model is not None:
+        edited = {anchor.target: anchor for group in groups.values() for anchor in group}
+        for identifier, rule in model.rules.items():
+            if identifier in model.superseded_by:
+                continue
+            for target in dict.fromkeys(home.target for home in rule.homes if not hasattr(home, 'scenario')):
+                if target in edited:
+                    yield identifier, edited[target], f'{model.file_of[identifier]}:{rule.line}'
+    else:
+        from . import cache
+
+        for identifier, rule in cache.scan(cfg)['rules'].items():
+            if rule.get('kind') != 'rule' or rule.get('superseded_by'):
+                continue
+            for name in dict.fromkeys(rule.get('direct_anchors', ())):
+                for anchor in groups.get(name, ()):
+                    yield identifier, anchor, f'{rule["file"]}:{rule["line"]}'
+
+
 @dataclass(frozen=True)
 class Observation:
     status: str
