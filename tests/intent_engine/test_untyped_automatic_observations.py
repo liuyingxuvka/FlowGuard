@@ -1,4 +1,4 @@
-"""Changed untyped functions use real primitive inputs; opaque context stays grey."""
+"""Changed untyped agreements use real primitive inputs; opaque context stays grey."""
 import json
 import sqlite3
 
@@ -19,6 +19,7 @@ def observations(root):
 
 def test_untyped_changed_function_reports_automatic_member_changes(tmp_path):
     policy=_project(tmp_path, '''
+        # flowguard: same LATE_FEE
         def late_fee(days, member):
             return max(0, days - 3) if member else days
     ''', '''
@@ -32,10 +33,11 @@ def test_untyped_changed_function_reports_automatic_member_changes(tmp_path):
     text=_text(result)
     assert result.returncode==0 and '1 passed' in result.stdout,text
     assert 'late_fee' in text and 'member' in text and _has_change(text),text
-    assert '    no flowguard comment: compared because its code changed' in last(tmp_path).splitlines(),text
+    shown = last(tmp_path).splitlines()
+    assert not [line for line in shown if 'no flowguard comment' in line], shown
     report=observations(tmp_path)
     assert report['source_changed'] is True
-    readings=[item for item in report['items'] if item.get('name')=='late_fee']
+    readings=[item for item in report['items'] if item.get('name')=='LATE_FEE']
     # Only the recorded member call (5, True) differs: 2 before, 3 now.
     assert [item['changed'] for item in readings]==[[[{'days':5,'member':True},2,3]]],report
 
@@ -43,7 +45,7 @@ def test_untyped_changed_function_reports_automatic_member_changes(tmp_path):
 @pytest.mark.parametrize('operation,protocol', [('bool(ctx)','__bool__'),('ctx[0]','__getitem__')])
 def test_untyped_opaque_context_runs_its_protocol_once_and_is_not_compared(tmp_path,operation,protocol):
     method='def __bool__(self):' if protocol=='__bool__' else 'def __getitem__(self,key):'
-    policy=_project(tmp_path, 'def use_context(ctx):\n    return '+operation+'\n', '''
+    policy=_project(tmp_path, '# flowguard: same USE_CONTEXT\ndef use_context(ctx):\n    return '+operation+'\n', '''
         from policy import use_context
         class Context:
             def __init__(self): self.hits=0
@@ -62,13 +64,14 @@ def test_untyped_opaque_context_runs_its_protocol_once_and_is_not_compared(tmp_p
     report=observations(tmp_path)
     assert report['source_changed'] is True
     # The context object is not JSON: the call is not compared, has no rows, and its protocol ran once.
-    readings=[item for item in report['items'] if 'use_context' in item.get('name','')+' '.join(item.get('reasons',()))]
-    assert readings==[dict(changed=0,changes=[],complete=False,name='uncovered',reasons=['use_context (policy.py:1): argument ctx: Context is not JSON data'],
+    readings=[item for item in report['items'] if 'USE_CONTEXT' in item.get('name','')+' '.join(item.get('reasons',()))]
+    assert readings==[dict(changed=0,changes=[],complete=False,name='uncovered',reasons=['USE_CONTEXT (policy.py:2): argument ctx: Context is not JSON data'],
                            status='grey',total=0)],text+'\n'+json.dumps(report)
     shown = last(tmp_path).splitlines()
     assert not [line for line in shown if line.startswith('red: ')], shown
-    detail = shown.index('not compared: use_context (policy.py:1) -> not a failure')
+    detail = shown.index('not compared: USE_CONTEXT (policy.py:2) -> not a failure')
     assert shown[detail + 1:detail + 4] == [
-        '    argument ctx: Context is not JSON data', '    at policy.py:1', '    ran in 1 test'], shown
-    assert ('not compared: 1 function ran in project tests (argument ctx: Context is not JSON data) '
-            '-> sealed comparison unavailable') in text.splitlines(), text
+        '    argument ctx: Context is not JSON data', '    at policy.py:2', '    ran in 1 test'], shown
+    assert ('not compared: use_context (policy.py:2) (argument ctx: Context is not JSON data) -> not a failure'
+            in text.splitlines()), text
+    assert 'ran in project tests' not in text, text

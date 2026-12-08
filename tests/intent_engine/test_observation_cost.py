@@ -52,12 +52,14 @@ def pytest_sessionfinish(session):
 
 @pytest.mark.parametrize('changed_answers', [0, 10])
 def test_observation_compiles_each_point_and_seals_each_source_version_once(tmp_path, changed_answers):
+    # Each function is an agreement of its own (`same F<i>`): 7.0 observes and compares agreements only.
     functions, tests = 24, 12
-    baseline = ''.join(f'def f{i}(x):\n    return x + {i}\n' for i in range(functions))
+    baseline = ''.join(f'# flowguard: same F{i}\ndef f{i}(x):\n    return x + {i}\n' for i in range(functions))
     suite = 'import pytest\n\n@pytest.mark.parametrize("x", range(%d))\ndef test_values(x):\n' % tests
     suite += ''.join(f'    assert model.f{i}(x) == x + {i + (i < changed_answers)}\n' for i in range(functions))
     path = project(tmp_path, baseline, suite)
-    path.write_text(''.join(f'def f{i}(x):\n    return x + {i} + {int(i < changed_answers)}\n' for i in range(functions)))
+    path.write_text(''.join(f'# flowguard: same F{i}\ndef f{i}(x):\n    return x + {i} + {int(i < changed_answers)}\n'
+                            for i in range(functions)))
     result = run(tmp_path)
     assert result.returncode == 0 and f'{tests} passed' in result.stdout, result.stdout + result.stderr
     block = next(line for line in result.stdout.splitlines() if line.startswith('FlowGuard '))
@@ -77,7 +79,13 @@ def test_only_anchored_methods_are_hooked(tmp_path):
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
     counts = json.loads((tmp_path / 'counts.json').read_text())
     assert counts['hooks'] == ['Container.measure'], counts
-    assert 'a method or nested function' in result.stdout, result.stdout
+    # The marked method keeps its own refusal; the twenty edited methods without an agreement are no points (7.0):
+    # no `a method or nested function` line, nothing named.
+    block = result.stdout.splitlines()
+    block = block[next(at for at, line in enumerate(block) if line.startswith('FlowGuard ')) + 1:]
+    assert block == ['not compared: Container.measure (model.py:23) (a method: its receiver is not JSON data) '
+                     '-> not a failure'], result.stdout
+    assert 'a method or nested function' not in result.stdout, result.stdout
 
 
 def test_repeated_replays_get_fresh_literals_and_distinguish_source_versions(tmp_path):

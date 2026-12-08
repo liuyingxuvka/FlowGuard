@@ -1,7 +1,7 @@
 """The compact guard keeps one line for each kind and full findings in the receipt."""
 
 from flowguard.intent import signals
-from flowguard.intent.signals import Line, not_compared, render_block, standing_backlog
+from flowguard.intent.signals import Line, not_compared, render_block, standing_backlog, unreached
 from flowguard.intent.sources import REREAD_STEP
 
 
@@ -50,7 +50,7 @@ def test_compact_comparison_keeps_one_action_for_named_unverified_agreements():
     assert tax.endswith(' -> run their tests or check these items')
 
 
-def test_many_guard_items_keep_all_required_names_and_keep_tested_background_separate():
+def test_many_guard_items_keep_all_required_names_and_keep_unreached_agreements_separate():
     rule_names = [f'AGREEMENT_{index}_' + 'owner_rule_path_' * 15 for index in range(8)]
     agreement = [not_compared(name, ['no result'], places=(f'policy/rules.py:{index + 2}',), needs_review=True)
                  for index, name in enumerate(rule_names)]
@@ -61,11 +61,9 @@ def test_many_guard_items_keep_all_required_names_and_keep_tested_background_sep
                                                f'{REREAD_STEP.format(rid=f"R{index}")}'],
                                places=(f'tests/policy_{index}.py:3',), needs_review=True)
                   for index in range(4)]
+    # ten copies of an agreement this change edits that no test reached, in files of one name
     write_places = [f'domain{index}/actions.py:{index + 2}' for index in range(10)]
-    write = [not_compared('save', ['no observed calls'], places=(where,), function=f'domain{index}/actions:save', tests=0)
-             for index, where in enumerate(write_places)]
-    tested = [not_compared(f'background_{index}', ['is async'], function=f'module:background_{index}', tests=2)
-              for index in range(4)]
+    write = [unreached('same:SAVE', f'domain{index}/actions:save', 'SAVE', where) for index, where in enumerate(write_places)]
     scope = not_compared(MAP_FILE, [signals.MAP_CHECKS_NOT_RUN], places=(MAP_FILE,), scope=True)
     incomplete = not_compared(signals.VITEST_RECORDING_INCOMPLETE, ['I/O failed for output: unclosed dataset'],
                               places=('report.json',), scope=True)
@@ -74,25 +72,31 @@ def test_many_guard_items_keep_all_required_names_and_keep_tested_background_sep
                     step=signals.LOOSENED_STEP, places=('batch.py:fee',))
     change = Line('changed', 'changed:fee', 'batch:fee', 'fee (batch.py:2): was 4, now 6',
                   'if you meant it, say so', ('batch.py:2',))
-    lines = [*agreement, *ledger, *unreadable, *write, *tested, scope, incomplete, history, loosened, change]
+    lines = [*agreement, *ledger, *unreadable, *write, scope, incomplete, history, loosened, change]
     headline = signals.title(lines, baseline='a' * 40, kind='task', seconds=1.2)
     output = render_block(lines, title=headline, files=[*map(signals._path_of, write_places), 'actions.py']).splitlines()
 
-    assert len(output) == 5 and '29 not compared' in output[0]
+    assert len(output) == 6 and '0 red, 1 changed, 1 loosened, 19 not compared; ' in output[0], output[0]
     assert output[1] == 'changed: fee (batch.py:2): was 4, now 6 -> if you meant it, say so'
     assert output[2].startswith('loosened: same LATE_FEE removed')
     activity = output[3]
     assert activity.startswith('not compared: flowguard.static.test.mjs')
     assert signals.MAP_CHECKS_NOT_RUN in activity and activity.endswith(signals.MORE), activity
-    assert '+29 more:' not in activity
-    assert not any(f'background_{index}' in activity for index in range(4))
-    assert output[4].startswith('before: standing backlog: 1 open structure issue')
+    assert '+19 more:' not in activity and 'SAVE' not in activity
+    unchecked = output[4]
+    assert unchecked.startswith('not checked in this run: SAVE (domain0/actions.py:2) not reached by any test'), unchecked
+    assert unchecked.endswith(signals.MORE) and signals._width(unchecked, write_places) <= signals.WIDTH, unchecked
+    assert output[5].startswith('before: standing backlog: 1 open structure issue')
     assert signals.title(lines, baseline='a' * 40, kind='task', seconds=1.2) == headline
 
     complete = _render(lines, everything=True)
     assert all(any(name in line for line in complete) for name in rule_names)
-    assert all(any(place in line for line in complete) for place in write_places)
     assert all(any(f'auth_{index}' in line for line in complete) for index in range(4))
+    # the run's receipt, which show --last prints, names every copy no test reached at its place
+    from flowguard.intent import run_report
+    saved = run_report._run_lines(signals.last_run(lines, 0, scope='repo', run='pytest', stamp=1.0, baseline='a' * 40,
+                                                   kind='task', title=headline, seconds=1.2), full=True)
+    assert all(f'    at {place}' in saved for place in write_places), saved
 
 
 def test_guard_caps_long_red_text_but_full_report_keeps_every_location_and_step():
@@ -100,23 +104,28 @@ def test_guard_caps_long_red_text_but_full_report_keeps_every_location_and_step(
     places = tuple(f'{file}:answer' for file in files)
     evidence = 'changes for input ' * 45 + ', '.join(places)
     red = Line('red', 'same:ANSWER', text=evidence, step='restore ' + ', '.join(places), places=places)
-    zero = not_compared('save', ['no observed calls'], places=('storage/save.py:2',), function='storage:save', tests=0)
+    uncalled = unreached('same:SAVE', 'storage:save', 'SAVE', 'storage/save.py:2')
     history = standing_backlog([('copies:factor', 'copy factor')])
-    output = _render([red, zero, history], files=files)
+    output = _render([red, uncalled, history], files=files)
     assert signals._width(output[1], files) <= 200 and output[1].startswith("red: changes for input")
     assert all(place in output[1] for place in places), output[1]
-    assert output[1].endswith("+1 more: " + signals.MORE)
+    # the one red, cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
+    assert output[1].endswith("answer... more: " + signals.MORE), output[1]
     assert _render([red], files=files, everything=True)[1] == f'red: {evidence} -> restore ' + ', '.join(places)
-    assert 'save (save.py:2)' in output[2]
+    assert output[2] == 'not checked in this run: SAVE (save.py:2) not reached by any test -> run or add a test that calls it'
     assert output[3].startswith('before: standing backlog: 1 open structure issue')
 
 
-def test_guard_keeps_one_long_scope_diagnostic_without_counting_ordinary_tests_as_blind_spots():
+def test_guard_keeps_one_long_scope_diagnostic_without_counting_untouched_refusals_as_blind_spots():
     reason = 'selector script did not finish: ' + 'exact state ' * 60
     scope = not_compared('selection could not be verified', [reason], places=('tools/select.py:45',), scope=True)
-    current = not_compared('display', ['holds a UI value'], function='app:display', tests=2)
+    # an agreement this change leaves as it was whose comparison its tests' calls could not give: the receipt keeps it
+    current = not_compared('DISPLAY (app.py:3)', ['holds a UI value', signals.UNTOUCHED_COMPARISON], function='app:display',
+                           places=('app.py:3',))
     output = _render([scope, current])
-    assert len(output) == 2
+    assert signals.title([scope, current], baseline='a' * 40, kind='task', seconds=1.2).endswith(
+        '0 red, 1 not compared; 1.2 s')
+    assert len(output) == 2 and 'DISPLAY' not in output[1]
     assert output[1].startswith("not compared: selection could not be verified (select.py:45)")
     assert "selector script did not finish" in output[1]
     assert signals._width(output[1], ("select.py",)) <= 200 and output[1].endswith(signals.MORE)

@@ -84,17 +84,16 @@ Offline CSV row for the same invoice: INV-42,6
 ```
 
 **Both ordinary tests pass** (`2 passed`, exit `0`). One tests checkout on day 5 and the other tests export on day 3, inside the grace period.
-With FlowGuard enabled, the same two tests run and the command exits `1`. The report shows the fee mismatch, the broad fallback, and the helper that no test ran.
+With FlowGuard enabled, the same two tests run and the command exits `1`. The report shows the fee mismatch and the broad fallback.
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together +1 more: python -m flowguard show --last
-not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
 
 The demo also prints both red findings in full with `show --last`.
 
 > **An example of how your AI could explain it**
-> *“The two tests passed. For a bill five days overdue, checkout adds 4 and the CSV job adds 6. The new helper can hide an error by returning 0, and neither test runs it.”*
+> *“The two tests passed. For a bill five days overdue, checkout adds 4 and the CSV job adds 6. The new helper can hide an error by returning 0.”*
 
 <details>
 <summary>Want to run this exact demo yourself? (uses a temporary folder, never touches your code)</summary>
@@ -219,9 +218,9 @@ Start each task with `python -m flowguard new-task`, then read the closing block
 - A `red` line marks a blocking FlowGuard finding. Fix the issue it names. Ordinary test failures can also fail the run.
 - `before` / `known`: pre-existing issues, stating what is known and who decides.
 - `before: standing backlog`: a nonblocking count of remaining historical structure issues and unreviewed production legacy fallbacks. Setup and the task brief show examples. Review unrelated old code when the owner asks for a cleanup.
-- A `loosened` line means your change weakened a recorded agreement. This warning is nonblocking. Only the owner can approve the change.
-- `changed` / `impact`: changed return values or related writers/docs worth a quick check.
-- `not compared`: directly names genuine blind spots (unverified agreements, unchecked ledger files, and `ran in 0 tests` edits) for the agent to check, while listing non-pure functions already exercised by passing project tests separately (`ran in project tests`).
+- A `loosened` line means your change weakened a recorded agreement. This warning is nonblocking. Only the owner can approve the change. A `recorded` line names a new project rule. Report both kinds to the owner.
+- `changed`: a function with an agreement (a `same` mark or a rule's home) returns another value for an input a test used. `impact`: related writers, docs or same-named copies worth a quick check.
+- `not compared`: unverified agreements and unchecked ledger files for the agent to check. `not checked in this run`: agreements this run did not verify, such as an edited one no test reached. Neither fails the run.
 
 Run `python -m flowguard show "what it decides"` to inspect any symbol or rule, and `python -m flowguard show --last` for full details and phase timings.
 
@@ -273,7 +272,7 @@ flowchart LR
 ## Further reading
 
 - [Intent guide](./docs/intent-guide.md) · [Local skill reference](./.agents/skills/flowguard/reference.md) · [Changelog](./CHANGELOG.md)
-- Upgrade guides: [4.1](./docs/upgrade-4.1.md) · [4.2](./docs/upgrade-4.2.md) · [4.3](./docs/upgrade-4.3.md) · [5.0](./docs/upgrade-5.0.md) · [6.0](./docs/upgrade-6.0.md)
+- Upgrade guides: [4.1](./docs/upgrade-4.1.md) · [4.2](./docs/upgrade-4.2.md) · [4.3](./docs/upgrade-4.3.md) · [5.0](./docs/upgrade-5.0.md) · [6.0](./docs/upgrade-6.0.md) · [7.0](./docs/upgrade-7.0.md)
 - Feedback: open a [field-feedback issue](https://github.com/liuyingxuvka/FlowGuard/issues/new?template=field-feedback.md) (no private code or data). FlowGuard runs locally. Install updates explicitly.
 
 Self-funded and maintained by Dr.-Ing Yingxu Liu (Code-Cat) with AI agents: [GitHub @liuyingxuvka](https://github.com/liuyingxuvka) · [LinkedIn](https://www.linkedin.com/in/yingxu-dr-liu-9b89872a4/) · License: MIT

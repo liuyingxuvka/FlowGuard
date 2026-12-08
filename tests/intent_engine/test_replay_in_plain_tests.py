@@ -12,7 +12,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from tests.intent_engine._cli_fixture import block, display_text
+from tests.intent_engine._cli_fixture import block, display_text, last
 
 SOURCE = Path(__file__).resolve().parents[2]
 
@@ -126,10 +126,12 @@ def test_changed_code_leaves_ordinary_tests_as_their_real_calls_leave_them(tmp_p
         runs[label] = result
         assert result.returncode == 0, text
         assert '7 passed' in text and 'failed' not in text, text
-    # The marked function still has a non-JSON generator argument. The six ordinary functions ran without sealed replay.
+    # The marked function still has a non-JSON generator argument. The six ordinary functions are no agreements: their
+    # tests ran their one real call each, and FlowGuard neither observes nor names them.
     first, *rest = block(runs['plugin'])
     assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}, recorded by this run\): '
                         r'0 red, 1 not compared; \d+\.\d s', first), outputs['plugin']
-    [summary] = [line for line in rest if line.startswith('not compared: ')]
-    assert summary.startswith('not compared: first (gen.py:2) (argument items: generator is not JSON data)'), rest
-    assert '6 functions ran in project tests (argument db: Connection is not JSON data, uses attribute randint, '            'or 3 other reasons)' in summary, rest
+    assert rest == ['not compared: first (gen.py:2) (argument items: generator is not JSON data) -> not a failure'], rest
+    shown = last(root)
+    for ordinary in ('roll', 'checked', 'notify', 'insert', 'finish', 'count', 'ran in project tests'):
+        assert not re.search(rf'\b{ordinary}\b', shown), (ordinary, shown)

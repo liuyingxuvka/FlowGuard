@@ -194,11 +194,10 @@ def test_markers_stacked_above_one_text_all_describe_it(tmp_path):
     _write(tmp_path, {'src/app/build_model_source.py': producer})
     line = ('impact: generated.md:3 describes src/app/build_model_source.py:support_documents, which this change edits '
             '-> reread that text and correct it if it no longer holds')
-    unchecked = ('not compared: support_documents (build_model_source.py:4) '
-                 '(its calls were not observable in this run) -> not a failure')
-    assert _both(tmp_path) == ((0, [line, unchecked]), (0, [line]))
+    # the producer is no agreement: pytest names its text, as check --static does, and nothing of its own calls
+    assert _both(tmp_path) == ((0, [line]), (0, [line]))
     _write(tmp_path, {'docs/generated.md': GENERATED_DOC.replace('regenerate it with', 'rebuild it with')})
-    assert _both(tmp_path) == ((0, [unchecked]), (0, []))
+    assert _both(tmp_path) == ((0, []), (0, []))
 
 
 def test_a_marker_written_as_code_is_text_not_a_marker(tmp_path):
@@ -928,8 +927,9 @@ def test_show_says_a_text_describes_a_name_only_through_a_marker_check_accepts_o
                    f'{member} is the one member of that name -> '
                    'the marker at docs/FUNCTION_INVENTORY.md:5 needs an exact member name'), red
     compact, = [line for line in _block(text) if line.startswith('red: ')]
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     assert compact.startswith(f'red: about {site}: site ') and compact.endswith(
-        '+1 more: python -m flowguard show --last'), compact
+        '... more: python -m flowguard show --last'), compact
 
     def described(query):
         code, out = _flowguard(tmp_path, 'show', query)

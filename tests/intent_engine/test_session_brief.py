@@ -833,19 +833,34 @@ def test_task_recording_notice_does_not_repeat_in_later_receipts(tmp_path, capsy
 
 
 def test_behind_head_brief_includes_the_last_measured_change_size_and_time(tmp_path, capsys):
+    """The brief names the size of the last measured run as its receipt counted it: since 7.0 the changed agreement
+    functions it observed; a receipt written before 7.0, which counted every changed function its comparison observed,
+    keeps its number and its words."""
+    import json
     from flowguard.intent import signals
 
     root, cfg = project(tmp_path, rules=0)
     start = cache.session_baseline(cfg, remember=True)
     (root / 'app.py').write_text('def eligible(days: int): return days <= 4\n')
     git(root, 'commit', '--quiet', '-am', 'fixture change')
-    metrics = signals.run_timing({}, jobs={}, changed=60, files=4, observations={})
-    payload = signals.last_run([], 0, scope=cache.REPO, run='pytest', stamp=1.0, baseline=start,
-                               kind='task', title='FlowGuard', seconds=25.4, timing=metrics)
+    for changed, files, said in ((60, 4, 'the last run covered 60 changed agreement functions in 4 files in 25.4 s'),
+                                 (1, 1, 'the last run covered 1 changed agreement function in 1 file in 25.4 s')):
+        metrics = signals.run_timing({}, jobs={}, changed=changed, files=files, observations={})
+        payload = signals.last_run([], 0, scope=cache.REPO, run='pytest', stamp=1.0, baseline=start,
+                                   kind='task', title='FlowGuard', seconds=25.4, timing=metrics)
+        with cache.task_writer(cfg) as con:
+            cache.save_last(con, payload)
+        assert cli.screen(cfg) == 0
+        assert said in capsys.readouterr().out.splitlines()
+    # a 6.3.0 receipt, as it was saved
+    old = json.loads('{"phases": [], "changed": 60, "files": 4, "observations": []}')
+    payload = dict(payload, version='6.3.0', timing=old)
     with cache.task_writer(cfg) as con:
         cache.save_last(con, payload)
     assert cli.screen(cfg) == 0
-    assert 'the last run covered 60 changed functions in 4 files in 25.4 s' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert 'the last run covered 60 changed functions in 4 files in 25.4 s' in out.splitlines(), out
+    assert 'agreement' not in out, out
 
 
 def test_new_task_says_which_reds_of_the_previous_task_are_before_now(tmp_path, capsys):

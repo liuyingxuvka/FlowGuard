@@ -70,8 +70,10 @@ def test_an_explicit_comparison_prints_its_changes_and_keeps_the_points_it_found
     from tests.intent_engine.test_default_runtime_signals import _project, _run
     from tests.intent_engine._cli_fixture import block, last
     policy = _project(tmp_path, '''
+        # flowguard: same LATE_FEE
         def late_fee(days: int) -> int:
             return days * 2
+        # flowguard: same GRACE
         def grace(days: int) -> int:
             return days * 3
     ''', '''
@@ -85,9 +87,9 @@ def test_an_explicit_comparison_prints_its_changes_and_keeps_the_points_it_found
     assert result.returncode == 0 and _re.fullmatch(rf'FlowGuard {_re.escape(VERSION)} \(since --flowguard-base [0-9a-f]{{7}}\): 0 red, '
                                                     r'1 changed; \d+\.\d s', lines[0]), lines
     # the change is a line; the point that answers as before is no line, show --last names it
-    assert lines[1:] == ['changed: late_fee (policy.py:1): (days=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], lines
+    assert lines[1:] == ['changed: late_fee (policy.py:2): (days=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], lines
     shown = last(tmp_path).splitlines()
-    assert shown[shown.index('compared, unchanged:') + 1] == '    grace (policy.py:3): 1 inputs compared, none differs', shown
+    assert shown[shown.index('compared, unchanged:') + 1] == '    GRACE (policy.py:5): 1 inputs compared, none differs', shown
 
 
 # ---- the 4.3 block: one first line, the eight kinds, budgets (design 4.7) -----------------------------------------
@@ -243,31 +245,36 @@ def test_standing_backlog_shares_only_the_before_line_with_other_findings():
 def test_standing_backlog_keeps_named_comparison_groups_and_scope_under_the_routine_budget():
     changed = [_line('changed', number) for number in range(4)]
     impacts = [_line('impact', number) for number in range(2)]
+    # a named unverified agreement and a refusal with its reason; an edited agreement no test reached is its own line
     compared = [_line('not compared', number, detail=(reason,)) for number, reason in enumerate((
-        signals.NOT_COMPARED_REVIEW, signals.NO_OBSERVED_CALL, signals.NOT_COMPARED_TESTS + '1', 'async'))]
+        signals.NOT_COMPARED_REVIEW, 'async'))]
+    unreached = signals.unreached('same:LIMIT', 'm:limit', 'LIMIT', 'src/pkg1/limits.py:3')
+    said = 'not checked in this run: LIMIT (limits.py:3) not reached by any test -> run or add a test that calls it'
     backlog = signals.standing_backlog([('columns:Old', 'missing columns Order')])
-    original = _block([*changed, *impacts, *compared])
-    displayed = _block([*changed, *impacts, *compared, backlog])
-    assert len(original) == 4 and displayed[:-1] == original
+    original = _block([*changed, *impacts, *compared, unreached])
+    displayed = _block([*changed, *impacts, *compared, unreached, backlog])
+    assert len(original) == 5 and displayed[:-1] == original
     assert displayed[-1].startswith('before: standing backlog: 1 open structure issue (missing columns Order)')
-    for name in ('subject 0: file0.py:f0 broke', 'subject 1: file1.py:f1 broke',
-                 'unverified agreements or checks', 'changed, ran in 0 tests'):
-        assert name in displayed[-2], displayed
+    for name in ('subject 0: file0.py:f0 broke', 'unverified agreements or checks', 'subject 1: file1.py:f1 broke'):
+        assert name in displayed[-3], displayed
+    assert displayed[-2] == said, displayed
     assert 'changed: subject 0: file0.py:f0 broke' in displayed[1]
 
     before = Line('before', 'columns:Old', text='an old column issue')
     known = Line('known', 'known.attested', text='an unrelated known issue')
     two_issues = signals.standing_backlog([('columns:Old', 'missing columns Order'), ('delete:Old', 'delete Report')])
-    displayed = _block([*changed, *impacts, *compared, before, known, two_issues])
-    assert len(displayed) == 6 and all(SHAPE.match(line) for line in displayed)
+    displayed = _block([*changed, *impacts, *compared, unreached, before, known, two_issues])
+    assert len(displayed) == 7 and all(SHAPE.match(line) for line in displayed)
     assert 'known: an unrelated known issue' in displayed[2]
+    assert displayed[-2] == said, displayed
     assert displayed[-1].startswith('before: standing backlog: 2 open structure issues')
 
     scope = signals.not_compared('filtered plan', ['plan unavailable'], places=('checks/plan.mjs',), scope=True)
-    displayed = _block([*changed[:3], *impacts, *compared, scope, backlog])
-    assert len(displayed) == 5 and all(SHAPE.match(line) for line in displayed)
-    assert displayed[-2].startswith('not compared: filtered plan (plan.mjs) (plan unavailable)')
-    assert displayed[-2].index('plan unavailable') < displayed[-2].index('unverified agreements or checks')
+    displayed = _block([*changed[:3], *impacts, *compared, unreached, scope, backlog])
+    assert len(displayed) == 6 and all(SHAPE.match(line) for line in displayed)
+    assert displayed[-3].startswith('not compared: filtered plan (plan.mjs) (plan unavailable)')
+    assert displayed[-3].index('plan unavailable') < displayed[-3].index('unverified agreements or checks')
+    assert displayed[-2] == said, displayed
 
 
 def test_everything_lists_every_line_uncut_and_one_line_per_item_not_compared():
@@ -297,16 +304,48 @@ def test_compact_findings_shorten_text_and_the_full_report_keeps_the_evidence():
                 (f'{deep}:standing',))
     said, = _block([line])[1:]
     assert said.startswith('impact: rule R: a') and ' -> change the code' in said and 'policy.py:standing' in said, said
-    assert said.endswith('+1 more: ' + signals.MORE), said
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert said.endswith('... more: ' + signals.MORE), said
     assert '...' in said and deep not in said and len(said) - len('policy.py:standing') <= 200, said
     red = replace(line, kind='red')
     [compact] = _block([red])[1:]
-    assert 'policy.py:standing' in compact and compact.endswith('+1 more: ' + signals.MORE)
+    assert 'policy.py:standing' in compact and compact.endswith('... more: ' + signals.MORE)
     assert _block([red], everything=True)[1:] == [
         f'red: rule R: {"a" * 150} at policy.py:standing and {"b" * 150} -> change the code']
     # Project text on several lines stays on one line of the block.
     broken = Line('red', 'rule:S', '', 'rule S: "first\nsecond"\r\nthird', 'x')
     assert _block([broken])[1:] == ['red: rule S: "first second" third -> x']
+
+
+def test_more_counts_only_the_findings_a_line_does_not_show_and_a_cut_finding_ends_with_dots():
+    """U11 bounds each line; the finding cut to fit its line was counted in `+N more` (U5 review, round 2): one impact
+    read `... (structural similarity 1.00) +1 more: python -m flowguard show --last`, as if a second finding followed.
+    `+N more` counts only the findings the line does not show at all. A line's only finding cut to fit ends with `...`
+    and the pointer, one shortened to its name and short reason with the pointer; neither has a count."""
+    step = ("they resemble (structural similarity 1.00); keeping one implementation or marking each copy same PLAIN_FEE "
+            "makes them agree; whether they must stay separate is the owner's decision; if they must: python -m flowguard "
+            'known add copies:plain_fee --act ignore --why TEXT')
+    copies = Line('impact', 'copies:plain_fee', 'app/fees:plain_fee',
+                  'copies plain_fee: app/fees.py:plain_fee and web/fees.py:plain_fee differ', step,
+                  ('app/fees.py:plain_fee', 'web/fees.py:plain_fee'))
+    files = ['app/fees.py', 'web/fees.py']
+    writes = [Line('impact', f'impact:{number}', f'm:f{number}', f'f{number} now writes M.x{number}', 'check them',
+                   (f'm.py:f{number}',)) for number in range(2)]
+    cut = ('impact: copies plain_fee: app/fees.py:plain_fee and web/fees.py:plain_fee differ -> they resemble '
+           '(structural similarity 1.00)')
+    assert _block([copies], files=files)[1:] == [f'{cut}... more: {signals.MORE}']
+    # cut first, the two left out counted, not the cut one
+    assert _block([copies, *writes], files=files)[1:] == [f'{cut} +2 more: {signals.MORE}']
+    # the whole findings that fit, then the one left out, counted
+    assert _block([*writes, copies], files=files)[1:] == [
+        f'impact: f0 now writes M.x0 | f1 now writes M.x1 -> check them +1 more: {signals.MORE}']
+    # an unverified agreement too long for the group's words is named with its short reason, and counts nothing else
+    subject = 'GRACE_' + 'x' * 110 + ' (fees.py:9)'
+    unverified = signals.not_compared(subject, ['its calls were not observable in this run'], places=('fees.py:9',),
+                                      needs_review=True)
+    assert _block([unverified])[1:] == [f'not compared: {subject} (unverified) more: {signals.MORE}']
+    other = signals.not_compared('B (b.py:1)', ['no comparable JSON result'], places=('b.py:1',), needs_review=True)
+    assert _block([unverified, other])[1:] == [f'not compared: {subject} (unverified) +1 more: {signals.MORE}']
 
 
 def test_changed_shortens_a_long_input_first_and_red_keeps_both_complete_answers():
@@ -321,11 +360,12 @@ def test_changed_shortens_a_long_input_first_and_red_keeps_both_complete_answers
     shown = changed(text, text + 'x')
     assert "(text='" in shown and '... ' not in shown.partition(') was ')[0], shown
     assert "(m.ts:25)" in shown and "was '" in shown and ", now '" in shown and '1/1 inputs differ' in shown, shown
-    assert shown.endswith('+1 more: ' + signals.MORE), shown
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert shown.endswith('... more: ' + signals.MORE), shown
     same = Line('red', 'same:N', 'a|b', f'same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2',
                 'decide which copy is right, then make the other agree', ('a.py:f', 'b.py:g'))
     said, = _block([same])[1:]
-    assert 'a.py:f returns 1, b.py:g returns 2' in said and said.endswith('+1 more: ' + signals.MORE), said
+    assert 'a.py:f returns 1, b.py:g returns 2' in said and said.endswith('... more: ' + signals.MORE), said
     assert _block([same], everything=True)[1] == (
         f'red: same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2 '
         '-> decide which copy is right, then make the other agree')
@@ -420,7 +460,7 @@ def test_a_pytest_block_names_a_file_by_an_end_no_other_file_of_the_repository_h
     from tests.intent_engine.test_default_runtime_signals import _git, _run
     from tests.intent_engine._cli_fixture import block
     files = {'policy.py': 'def late_fee(days: int) -> int:\n    return days\n', 'pkg/__init__.py': '',
-             'pkg/policy.py': 'def late_fee(days: int) -> int:\n    return days * 2\n',
+             'pkg/policy.py': '# flowguard: same LATE_FEE\ndef late_fee(days: int) -> int:\n    return days * 2\n',
              'tests/test_fee.py': 'from pkg.policy import late_fee\ndef test_fee():\n    assert late_fee(2) in (4, 6)\n',
              '.gitignore': '.flowguard/cache/\n__pycache__/\n.pytest_cache/\n',
              'pyproject.toml': '[tool.pytest.ini_options]\npythonpath=["."]\ntestpaths=["tests"]\n'}
@@ -433,7 +473,7 @@ def test_a_pytest_block_names_a_file_by_an_end_no_other_file_of_the_repository_h
     (tmp_path / 'pkg/policy.py').write_text(files['pkg/policy.py'].replace('days * 2', 'days * 3'), encoding='utf-8')
     result = _run(tmp_path)
     assert result.returncode == 0 and block(result)[1:] == [
-        'changed: late_fee (pkg/policy.py:1): (days=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], result.stdout
+        'changed: late_fee (pkg/policy.py:2): (days=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], result.stdout
 
 
 def test_the_not_compared_line_names_up_to_three_items_and_the_most_common_reasons():
@@ -608,7 +648,8 @@ def test_an_impact_line_of_moved_writes_keeps_what_moved_where_and_its_other_wor
     change = Line('impact', 'impact:m:f', 'm:f', f'f now writes {fields}; 0 other writers, 1 reader (untyped reads not counted)',
                   step.format('P.field_19'), ('src/m.py:f',), ())
     shown = _block([change])[1]
-    assert 'P.field_19 and 19 more' in shown and shown.endswith('+1 more: ' + signals.MORE), shown
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert 'P.field_19 and 19 more' in shown and shown.endswith('... more: ' + signals.MORE), shown
     assert len(shown) <= signals.WIDTH and fields in _block([change], everything=True)[1], shown
 
 
@@ -637,8 +678,9 @@ def test_the_moved_line_of_the_reporting_projects_keeps_a_dropped_field_a_new_wr
         basenames = tuple(path.rpartition('/')[2] for path in paths)
         assert signals._width(shown, basenames) <= signals.WIDTH, shown
         caller = text.split('; ', 1)[0]
-        assert shown == (f'impact: {caller}; writes moved to {movement}; drops 1 write; deletes {deletion} '
-                         f'+1 more: {signals.MORE}'), shown
+        # one finding cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
+        assert shown == (f'impact: {caller}; writes moved to {movement}; drops 1 write; deletes {deletion}... '
+                         f'more: {signals.MORE}'), shown
         detail = _block([line], everything=True, files=[f'other/{path}' for path in paths])[1]
         assert detail == f'impact: {text} -> {step}', detail
 
@@ -728,7 +770,8 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
         compact = _block([line])[1]
         paths = tuple(value.partition(':')[0] for value in shown.values())
         assert signals._width(compact, paths) <= signals.WIDTH, compact
-        assert 'take different parameters' in compact and compact.endswith('+1 more: ' + signals.MORE), compact
+        # one finding cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
+        assert 'take different parameters' in compact and compact.endswith('... more: ' + signals.MORE), compact
         names = {path.partition(':')[0]: place.partition(':')[0] for path, place in shown.items()}
         return signals._said(line, names, cap=True)
     tail = 'take different parameters -> ' + signals.PARAMETERS_STEP
@@ -949,7 +992,8 @@ def test_a_changed_dict_result_names_the_keys_that_changed_and_keeps_its_full_va
     [compact] = _block([line])[1:]
     assert "demandPeriodConvention='legacy-half-open'" in compact and '3/3 inputs differ' in compact, compact
     assert signals._width(compact, ('snapshot.ts',)) <= signals.WIDTH, compact
-    assert compact.endswith('+1 more: ' + signals.MORE), compact
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert compact.endswith('... more: ' + signals.MORE), compact
     # each input's full values once: the shown input's without its inputs, every other one with its own keys
     assert line.detail == (
         'in full: was {"baseline": "b1", "reportVersion": 2, "version": 3}, now {"baseline": "b1", "demandPeriodConvention": '
@@ -1017,6 +1061,7 @@ def test_a_pytest_run_whose_changed_function_returns_a_list_of_dicts_names_the_k
     from tests.intent_engine.test_default_runtime_signals import _project, _run
     from tests.intent_engine._cli_fixture import block, last
     policy = _project(tmp_path, '''
+        # flowguard: same HOURS
         def hours(days: list) -> list:
             return [{'day': day, 'hours': 8} for day in days]
     ''', '''
@@ -1027,7 +1072,7 @@ def test_a_pytest_run_whose_changed_function_returns_a_list_of_dicts_names_the_k
     policy.write_text(policy.read_text().replace("'hours': 8}", "'hours': 8, 'unit': 'h'}"))
     result = _run(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    changed = ('changed: hours (policy.py:1): (days=["mon", "tue"]) now adds [0].unit=\'h\' and [1].unit=\'h\' '
+    changed = ('changed: hours (policy.py:2): (days=["mon", "tue"]) now adds [0].unit=\'h\' and [1].unit=\'h\' '
                '(4 other keys equal); 2/2 inputs differ -> if you meant it, say so')
     assert block(result)[1:] == [changed], result.stdout
     shown = last(tmp_path).splitlines()
@@ -1036,7 +1081,7 @@ def test_a_pytest_run_whose_changed_function_returns_a_list_of_dicts_names_the_k
         '{"day": "tue", "hours": 8, "unit": "h"}]',
         '    (days=["sun"]) now adds [0].unit=\'h\' (2 other keys equal); in full: was [{"day": "sun", "hours": 8}], now '
         '[{"day": "sun", "hours": 8, "unit": "h"}]',
-        '    no flowguard comment: compared because its code changed'], shown
+        '    at policy.py:2'], shown
 
 
 def _entry_point(root, *arguments, vitest=None):
@@ -1077,18 +1122,15 @@ def _shaped(stdout, stderr):
 
 def _counted(root, block):
     """{(kind, finding name): lines} of the run `show --last` keeps (the newest slot: pytest's, check's and check
-    --static's, or the vitest package's), whose first line counts findings before the budget. The project-tested
-    background has a separate count."""
+    --static's, or the vitest package's), whose first line counts findings before the budget."""
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
-    from flowguard.intent.signals import not_compared_details
     from collections import Counter
     last = cache.read_runs(load_config(root))[0]
     assert last['title'] == block[0], (last['title'], block)
     from flowguard.intent.signals import NOT_CHECKED
     # the `not checked in this run` line says what the run did not judge; the first line counts findings only
-    kinds = Counter(line['kind'] for line in last['lines'] if line['kind'] != NOT_CHECKED and
-                    (line['kind'] != 'not compared' or not_compared_details(line['detail'])[0] != 'project_tests'))
+    kinds = Counter(line['kind'] for line in last['lines'] if line['kind'] != NOT_CHECKED)
     counts = block[0].partition('): ')[2].rpartition('; ')[0]          # `1 red, 2 known; 3.4 s`: before the seconds
     said = {kind: int(number) for number, kind in _re.findall(r'(\d+) (known fixed\?|not compared|[a-z]+)', counts)}
     assert said == {kind: kinds[kind] for kind in [*kinds, 'red'] if kinds[kind] or kind == 'red'}, (said, kinds)
@@ -1121,6 +1163,7 @@ def test_every_block_line_has_one_shape_and_each_entry_point_counts_a_situation_
         # flowguard: same STANDING
         def preview(days: int) -> bool:
             return days <= 3
+        # flowguard: same LATE_FEE
         def late_fee(days: int) -> int:
             return days * 2
         # flowguard: sensor AVAILABLE
@@ -1153,12 +1196,12 @@ def test_every_block_line_has_one_shape_and_each_entry_point_counts_a_situation_
         assert code == 1, (run, stdout, stderr)
         # the 4.2 spelling the project uses (`sensor`) is red at its line with its rewrite, in each entry point
         assert sum(line.startswith('red: ') for line in block) == 1, (run, block)
-        assert 'red: comment policy.py:10: sensor was removed in 5.0 -> write # flowguard: same AVAILABLE' in last(root), run
+        assert 'red: comment policy.py:11: sensor was removed in 5.0 -> write # flowguard: same AVAILABLE' in last(root), run
         seen[run] = _counted(root, block)
     assert {'red', 'changed', 'impact', 'not compared'} <= {kind for kind, _ in seen['pytest']}, seen
     every, tests = ('pytest', 'check', 'check --static'), ('pytest', 'check')
     _alike(seen, {'pair:account.status>account.changed': every, 'impact:policy:close': every,
-                  'comment:policy.py:10:removed': every, 'same:STANDING': tests, 'changed:policy:late_fee': tests})
+                  'comment:policy.py:11:removed': every, 'same:STANDING': tests, 'changed:policy:late_fee': tests})
 
 
 def test_a_vitest_block_has_the_shapes_and_counts_the_map_checks_as_check_and_check_static_do(vitest_home):
@@ -1193,8 +1236,8 @@ def test_the_block_follows_pytests_summary_with_every_reporter_option_and_after_
     """Design 4.7 (D25): the block prints after pytest's own summary line, also with --no-summary, without the
     terminal reporter (-p no:terminal, which prints nothing else) and when a test interrupts the run."""
     from tests.intent_engine.test_default_runtime_signals import _project, _run
-    changed = 'changed: late_fee (policy.py:1): (days=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'
-    policy = _project(tmp_path / 'p', 'def late_fee(days: int) -> int:\n    return days * 2\n', '''
+    changed = 'changed: late_fee (policy.py:2): (days=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'
+    policy = _project(tmp_path / 'p', '# flowguard: same LATE_FEE\ndef late_fee(days: int) -> int:\n    return days * 2\n', '''
         from policy import late_fee
         def test_fee():
             assert late_fee(2) in (4, 6)
@@ -1233,7 +1276,8 @@ def _pemel_mod(root):
     _commit(root, {
         'pyproject.toml': '[tool.pytest.ini_options]\npythonpath = ["."]\n',
         'app/__init__.py': '',
-        'app/mod.py': 'def head():\n    return 1\n\n\ndef area(w, h):\n    return w * h\n\n\ndef tail(x):\n    return x + 1\n',
+        'app/mod.py': 'def head():\n    return 1\n\n\n# flowguard: same AREA\ndef area(w, h):\n    return w * h\n\n\n'
+                      'def tail(x):\n    return x + 1\n',
         'conftest.py': """
             import os
 
@@ -1278,18 +1322,21 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
     head = _pemel_mod(tmp_path)
     untimed = lambda line: line.rpartition('; ')[0]
     first = f'FlowGuard {VERSION} (since {head}): 0 red'
-    uncalled = 'not compared: area (mod.py:5) (changed, ran in 0 tests) -> run their tests or check these edits'
+    # the agreement AREA, edited and imported, that the one test -x ran never reached: test_two and test_three, which
+    # call it, never ran, so that run is no evidence that no test reaches it (U5 review). It stays counted not compared,
+    # its calls not observable in this run, and no run says it is not reached by any test.
+    unobserved = 'not compared: area (mod.py:6) (its calls were not observable in this run) -> not a failure'
+    uncalled = 'not checked in this run: AREA (mod.py:6) not reached by any test -> run or add a test that calls it'
     for mode, options, code, ran, heading in (
         ('internal', (), 3, 2, f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red'),
         ('interrupt', (), 2, 1, first),
-        ('fail', ('-x',), 1, 1, f'{first}, 1 not compared'),
+        ('fail', ('-x',), 1, 1, first + ', 1 not compared'),
     ):
         result = run(tmp_path, '-p', 'no:randomly', *options, env=dict(os.environ, MODE=mode))
         shown = block(result)
         assert result.returncode == code and untimed(shown[0]) == (
             f'{heading}; run ended early (exit {code}): {ran} of 3 selected tests ran, the rest not checked'), (mode, result.stdout)
-        if mode == 'fail':
-            assert uncalled in shown[1:], result.stdout
+        assert (unobserved in shown[1:]) == (mode == 'fail') and uncalled not in shown[1:], (mode, result.stdout)
         assert untimed(last(tmp_path).splitlines()[2]) == untimed(shown[0]), mode
     environment = {name: value for name, value in os.environ.items() if name != 'MODE'}
     for options in ((), ('--collect-only',)):
@@ -1300,23 +1347,36 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
 
 
 def test_the_early_end_and_the_completion_policy_count_the_same_tests(tmp_path):
-    """skip_policy = "forbid" fails a session that pytest.exit(returncode=0) ended, naming the selected tests that never
-    ran; the first line counts the same tests, and the exit the policy set."""
+    """skip_policy = "forbid" (and --flowguard-record-tests) fails a session that pytest.exit(returncode=0) ended,
+    naming the selected tests that never ran; the first line counts the same tests, and the exit the policy set.
+
+    The edited agreement AREA, which only the tests that never ran call, stays counted not compared, its calls not
+    observable in this run (U5 review, round 2). The policy records each test that never ran as failed before the
+    report judges the run; the report took those failed readings for tests that ran, so the same block said `run ended
+    early (exit 1): 0 of 4 selected tests ran` and `not checked in this run: AREA (mod.py:6) not reached by any test`.
+    Whether the run finished is now the first line's own judgement."""
     from tests.intent_engine.test_plugin import run
     head = _pemel_mod(tmp_path)
-    (tmp_path / 'pyproject.toml').write_text('[tool.pytest.ini_options]\npythonpath = ["."]\n[tool.flowguard]\nskip_policy = "forbid"\n',
-                                             encoding='utf-8')
     (tmp_path / 'tests/test_0.py').write_text('import pytest\n\n\ndef test_exit():\n    pytest.exit("enough", returncode=0)\n',
                                               encoding='utf-8')
-    result = run(tmp_path, '-p', 'no:randomly', 'tests/test_0.py', 'tests/test_a.py')
-    assert result.returncode == 1 and '; 4 selected test(s) never ran (' in result.stderr, result.stderr
-    # pytest's own `!!! _pytest.outcomes.Exit: enough !!!` follows the block here
-    first = [line for line in result.stdout.splitlines() if line.startswith(f'FlowGuard {VERSION} (')]
-    assert [line.rpartition('; ')[0] for line in first] == [
-        f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red, 1 not compared; '
-        'run ended early (exit 1): 0 of 4 selected tests ran, the rest not checked'
-    ], result.stdout
-    assert 'not compared: area (mod.py:5) (changed, ran in 0 tests) -> run their tests or check these edits' in result.stdout.splitlines(), result.stdout
+    unobserved = 'not compared: area (mod.py:6) (its calls were not observable in this run) -> not a failure'
+    for policy, options, guidance, recorded in (     # the first run records the task start
+        ('forbid', (), 'this suite allows no skip, expected failure or early exit', ', recorded by this run'),
+        ('platform', ('--flowguard-record-tests',), 'selected tests did not finish; do not report this check as passed', ''),
+    ):
+        (tmp_path / 'pyproject.toml').write_text('[tool.pytest.ini_options]\npythonpath = ["."]\n[tool.flowguard]\n'
+                                                 f'skip_policy = "{policy}"\n', encoding='utf-8')
+        result = run(tmp_path, '-p', 'no:randomly', *options, 'tests/test_0.py', 'tests/test_a.py')
+        assert result.returncode == 1 and '; 4 selected test(s) never ran (' in result.stderr \
+            and guidance in result.stderr, (policy, result.stderr)
+        # pytest's own `!!! _pytest.outcomes.Exit: enough !!!` follows the block here
+        lines = result.stdout.splitlines()
+        start = next(index for index, line in enumerate(lines) if line.startswith(f'FlowGuard {VERSION} ('))
+        assert [lines[start].rpartition('; ')[0], *lines[start + 1:-1]] == [
+            f'FlowGuard {VERSION} (since {head}{recorded}): 0 red, 1 not compared; '
+            'run ended early (exit 1): 0 of 4 selected tests ran, the rest not checked',
+            unobserved,
+        ] and lines[-1].startswith('!!!') and 'Exit: enough' in lines[-1], (policy, result.stdout)
 
 
 def test_a_known_entry_naming_an_old_same_name_disagreement_is_its_known_line_in_pytest(tmp_path):
@@ -1598,86 +1658,125 @@ def test_a_long_copy_impact_keeps_its_evidence_and_routes_to_the_full_decision()
             'known add copies:ACCEPT --act ignore --why TEXT')
     line = signals.Line('impact', 'copies:ACCEPT', 'orders:preview_accept', text, step, places)
     said = _block([line])[1]
-    assert said.startswith(f'impact: {text}') and said.endswith('+1 more: ' + signals.MORE), said
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert said == (f'impact: {text} -> they resemble the reference accept (structural similarity 1.00)... '
+                    f'more: {signals.MORE}'), said
     assert signals._width(said, ('orders.py',)) <= signals.WIDTH
     assert _block([line], everything=True)[1] == f'impact: {text} -> {step}'
 
 
 def test_unchecked_receipt_details_keep_known_test_counts_separate_from_legacy_unknowns():
+    """7.0 writes no test count on a not compared line. A receipt written before 7.0, by the comparison of every
+    changed function, holds one as `flowguard:not-compared:tests=N`, or `ran in no test of this run` for none: it is
+    still read exactly, a missing, invalid or conflicting count is unknown, not zero, and the scope and review markers
+    decide the group whatever count such a receipt holds."""
     import json
-    from dataclasses import asdict, replace
+    from dataclasses import asdict
 
-    line = signals.not_compared('fee (fees.py:2)', ['is async'], function='fees:fee', places=('fees.py:2',), tests=2)
+    line = signals.not_compared('fee (fees.py:2)', ['is async'], function='fees:fee', places=('fees.py:2',))
     receipt = json.loads(json.dumps(asdict(line)))
     assert set(receipt) == {'kind', 'name', 'function', 'text', 'step', 'places', 'detail'}
-    assert signals.not_compared_details(receipt['detail']) == ('project_tests', 2, ('is async',))
-    assert signals.not_compared_details(['is async']) == ('unknown', None, ('is async',))
-    assert signals.not_compared_details([signals.NO_OBSERVED_CALL]) == ('zero_tests', 0, (signals.NO_OBSERVED_CALL,))
+    assert receipt['detail'] == ['is async']
+    assert signals.not_compared_details(receipt['detail']) == ('unknown', None, ('is async',))
+    # the details of receipts written before 7.0, as they were saved
+    assert signals.not_compared_details(['is async', 'flowguard:not-compared:tests=2']) == ('unknown', 2, ('is async',))
+    assert signals.not_compared_details(['ran in no test of this run']) == ('unknown', 0, ('ran in no test of this run',))
     assert signals.not_compared_details([signals.MAP_CHECKS_NOT_RUN]) == ('scope', None, (signals.MAP_CHECKS_NOT_RUN,))
-    assert signals.not_compared_details(replace(line, detail=('a reason', 'flowguard:not-compared:tests=bad')).detail) == (
-        'unknown', None, ('a reason',))
-    assert signals.not_compared_details([*line.detail, 'flowguard:not-compared:tests=1']) == (
+    assert signals.not_compared_details(['a reason', 'flowguard:not-compared:tests=bad']) == ('unknown', None, ('a reason',))
+    assert signals.not_compared_details(['is async', 'flowguard:not-compared:tests=2', 'flowguard:not-compared:tests=1']) == (
         'unknown', None, ('is async',))
     for tests in (0, 3):
-        review = signals.not_compared('same FEE', ['some inputs unavailable'], needs_review=True, tests=tests)
-        assert signals.not_compared_details(review.detail) == ('needs_review', tests, ('some inputs unavailable',))
+        review = signals.not_compared('same FEE', ['some inputs unavailable'], needs_review=True)
+        assert signals.not_compared_details([*review.detail, f'flowguard:not-compared:tests={tests}']) == (
+            'needs_review', tests, ('some inputs unavailable',))
+        scope = signals.not_compared('filtered plan', ['plan unavailable'], scope=True)
+        assert signals.not_compared_details([*scope.detail, f'flowguard:not-compared:tests={tests}']) == (
+            'scope', tests, ('plan unavailable',))
 
 
-def test_not_compared_groups_name_real_gaps_and_keep_project_tests_out_of_the_headline():
+def test_not_compared_groups_name_real_gaps_and_keep_unchecked_agreements_out_of_the_headline():
+    """The not compared line names the scope gap first, then the unverified agreements and checks, then what else was
+    refused with its reason; an edited agreement no test reached is a `not checked in this run` line of its own, outside
+    the first line's counts, and so is a refusal of a comparison this change does not touch."""
     from dataclasses import replace
 
     scope = signals.not_compared('filtered plan', ['plan unavailable'], places=('checks/plan.mjs',), scope=True)
-    tested = [
-        signals.not_compared(f'background_{index} (helpers.py:{index})', ['is async'],
-                             function=f'helpers:background_{index}', places=(f'helpers.py:{index}',), tests=index)
-        for index in range(1, 6)
-    ]
-    review = signals.not_compared('same FEE', ['no comparable inputs'], places=('policy/fees.py:2',),
-                                  needs_review=True, tests=0)
-    ledger = signals.not_compared('ledger', ['cannot parse source'], places=('engine/guard.py:14',),
-                                  needs_review=True, tests=3)
+    review = signals.not_compared('same FEE', ['no comparable inputs'], places=('policy/fees.py:2',), needs_review=True)
+    ledger = signals.not_compared('ledger', ['cannot parse source'], places=('engine/guard.py:14',), needs_review=True)
     ledger = replace(ledger, step='review exceptional paths in this file')
-    zero = signals.not_compared('orphan_edit (app/billing.py:42)', ['is async'], places=('app/billing.py:42',),
-                                function='billing:orphan_edit', tests=0)
     old = signals.not_compared('legacy', ['no archived result'])
-    untouched = signals.not_compared('unchanged', [signals.UNTOUCHED_COMPARISON], tests=1)
-    block = _block([*tested, old, zero, untouched, review, scope, ledger])
-    assert block[0].endswith('0 red, 5 not compared; 1.2 s'), block
-    [activity] = block[1:]
+    untouched = signals.not_compared('unchanged', [signals.UNTOUCHED_COMPARISON])
+    unreached = signals.unreached('same:LIMIT', 'billing:orphan_edit', 'LIMIT', 'app/billing.py:42')
+    said = 'not checked in this run: LIMIT (billing.py:42) not reached by any test -> run or add a test that calls it'
+    block = _block([old, unreached, untouched, review, scope, ledger])
+    assert block[0].endswith('0 red, 4 not compared; 1.2 s'), block
+    [activity, unchecked] = block[1:]
     expected = ('filtered plan (plan.mjs) (plan unavailable)',
                 'same FEE (fees.py:2), ledger (guard.py:14) (unverified agreements or checks)',
-                'orphan_edit (billing.py:42) (changed, ran in 0 tests)')
+                'legacy (no archived result)')
     assert all(phrase in activity for phrase in expected), activity
     assert [activity.index(phrase) for phrase in expected] == sorted(activity.index(phrase) for phrase in expected)
-    assert not any(name in activity for name in ('background_1', 'unchanged'))
-    assert activity.endswith('more: python -m flowguard show --last'), activity
-    alone = _block(tested)
-    assert alone[0].endswith('0 red; 1.2 s') and alone[1:] == [
-        'not compared: 5 functions ran in project tests (is async) -> sealed comparison unavailable']
-    every = _block([*tested, ledger, zero], everything=True)
-    assert every[1].endswith('ledger (guard.py:14) (unverified agreements or checks) -> review exceptional paths in this file')
-    assert every[2] == ('not compared: orphan_edit (billing.py:42) (changed, ran in 0 tests) '
-                        '-> run their tests or check these edits')
-    assert len(every) == 8
-    assert every[3].endswith('(ran in 1 test, is async) -> sealed comparison unavailable')
-    assert every[-1].endswith('(ran in 5 tests, is async) -> sealed comparison unavailable')
+    assert 'unchanged' not in activity and 'more:' not in activity, activity
+    # the width of a line leaves out its paths, full or as the block shortens them (`signals._compact_kind`)
+    assert signals._width(activity, ('checks/plan.mjs', 'policy/fees.py', 'engine/guard.py', 'plan.mjs', 'fees.py',
+                                     'guard.py')) <= signals.WIDTH
+    assert unchecked == said
+    alone = _block([unreached])
+    assert alone[0].endswith('0 red; 1.2 s') and alone[1:] == [said]
+    every = _block([ledger, old, unreached], everything=True)
+    assert every[1:] == [
+        said, 'not compared: ledger (guard.py:14) (unverified agreements or checks) -> review exceptional paths in this file',
+        'not compared: legacy -> not a failure']
 
 
-def test_terminal_zero_test_budget_keeps_names_and_unique_locations():
-    lines = []
-    for index in range(5):
-        place = f'module{index}/actions.py:{index + 1}'
-        lines.append(signals.not_compared(f'fn{index} ({place})', [signals.NO_OBSERVED_CALL],
-                                          places=(place,), function=f'module{index}/actions:fn{index}'))
+def test_terminal_unreached_agreements_keep_names_and_unique_locations():
+    """Five edited agreements in files of one name that no test reached: the block names whole items within its width,
+    each by a place that tells the files apart, and counts the rest; the run's receipt, which `show --last` prints,
+    keeps every one with its place."""
+    from flowguard.intent import run_report
+
+    lines = [signals.unreached(f'same:FN{index}', f'module{index}/actions:fn{index}', f'FN{index}',
+                               f'module{index}/actions.py:{index + 1}') for index in range(5)]
     shown = _block(lines)
     assert shown[1:] == [
-        'not compared: fn0 (module0/actions.py:1), fn1 (module1/actions.py:2), fn2 (module2/actions.py:3), '
-        'fn3 (module3/actions.py:4), fn4 (module4/actions.py:5) (changed, ran in 0 tests) '
-        '-> run their tests or check these edits',
-    ]
-    full = _block(lines, everything=True)
-    assert 'fn4 (module4/actions.py:5)' in full[-1]
-    assert len(full) == 6 and '+2 more' not in '\n'.join(full)
+        'not checked in this run: FN0 (module0/actions.py:1) not reached by any test | FN1 (module1/actions.py:2) not '
+        'reached by any test -> run or add a test that calls it +3 more: python -m flowguard show --last']
+    assert signals._width(shown[1], tuple(f'module{index}/actions.py' for index in range(5))) <= signals.WIDTH
+    assert _block(lines, everything=True)[1:] == shown[1:]
+    title = signals.title(lines, baseline='a' * 40, kind='task', seconds=1.25)
+    payload = signals.last_run(lines, 0, scope='repo', run='pytest', stamp=1.0, baseline='a' * 40, kind='task',
+                               title=title, seconds=1.25)
+    for full in (False, True):
+        saved = run_report._run_lines(payload, full=full)
+        for index in range(5):
+            at = saved.index(f'not checked in this run: FN{index} (module{index}/actions.py:{index + 1}) not reached by '
+                             'any test -> run or add a test that calls it')
+            assert saved[at + 1:at + 3] == [f'    at module{index}/actions.py:{index + 1}', f'    finding same:FN{index}']
+        assert not any('ran in' in line for line in saved), saved
+
+
+def test_an_agreement_no_test_reached_is_named_once_beside_the_map_checks_and_says_its_own_route():
+    """An edited agreement the run's tests did not reach has one `not checked in this run` line, which names the rules
+    whose home it is: the map checks' line of the same agreement, or of such a rule, at that function is not added
+    again; another member of the group, or another agreement, keeps its own. Beside an item the plugin compares, each
+    item of the line says who checks it."""
+    from dataclasses import replace
+
+    unreached = signals.unreached('same:LIMIT', 'app:limit', 'LIMIT', 'app.py:3', ('CAP',))
+    assert (unreached.kind, unreached.text, unreached.step, unreached.places, unreached.detail) == (
+        'not checked in this run', 'LIMIT (app.py:3) not reached by any test', 'run or add a test that calls it',
+        ('app.py:3',), ('the home of rule CAP',))
+    candidates = [Line(signals.NOT_CHECKED, 'same:LIMIT', 'app:limit', 'same LIMIT (app.py:3)', places=('app.py:3',)),
+                  Line(signals.NOT_CHECKED, 'rule:CAP', 'app:limit', 'rule CAP (app.py:3)', places=('app.py:3', 'rules.toml:1')),
+                  Line(signals.NOT_CHECKED, 'same:LIMIT', 'other:limit', 'same LIMIT (other.py:5)', places=('other.py:5',)),
+                  Line(signals.NOT_CHECKED, 'same:RATE', 'app:rate', 'same RATE (app.py:9)', places=('app.py:9',))]
+    kept = signals.unchecked_agreements(candidates, [unreached])
+    assert [(line.name, line.function) for line in kept] == [('same:LIMIT', 'other:limit'), ('same:RATE', 'app:rate')]
+    assert signals.unchecked_agreements(candidates, []) == candidates
+    compared = replace(kept[1], step=signals.AGREEMENT_PLUGIN_STEP)
+    assert _block([unreached, compared])[1:] == [
+        'not checked in this run: LIMIT (app.py:3) not reached by any test [run or add a test] | '
+        'same RATE (app.py:9) [project tests]']
 
 
 def test_an_exact_unjudged_delete_does_not_close_a_known_entry_or_its_removal():

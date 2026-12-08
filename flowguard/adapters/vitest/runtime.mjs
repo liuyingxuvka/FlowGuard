@@ -24,6 +24,9 @@ S.originals ??= new WeakMap();      // each recorder's function, whose source it
 S.hookSeconds ??= 0;
 S.observationSeconds ??= new Map();
 S.argumentRefusals ??= new Map();
+// The points called again after twenty distinct inputs were recorded: those calls are neither recorded nor counted, so
+// the report never says their copies agree on every call (vitest.judge's `recording_stopped`).
+S.recordingStopped ??= new Set();
 S.faults ??= new Map();
 if (enabled && typeof runner.aroundEach === 'function') {
   const { AsyncLocalStorage } = builtin('async_hooks');
@@ -126,12 +129,6 @@ function recordTest(tests) {
   if (current?.open) tests.set(current.id, current.location);
 }
 
-S.trackTest = testSite;
-S.observeTest = (id) => {
-  const tests = testSite(id);
-  if (tests) recordTest(tests);
-};
-
 if (enabled) runner.afterAll(function flush({}, suite) {
   try {
     const result = { record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] };
@@ -140,6 +137,7 @@ if (enabled) runner.afterAll(function flush({}, suite) {
       for (const [id, count] of S.argumentRefusals) counts[id] = count;
       result.argument_refusals = counts;
     }
+    if (S.recordingStopped.size) result.recording_stopped = [...S.recordingStopped];
     if (S.testsRan) {
       const coverage = create(null);
       for (const [site, tests] of S.pointTests) {
@@ -165,6 +163,7 @@ if (enabled) runner.afterAll(function flush({}, suite) {
   S.hookSeconds = 0;
   S.observationSeconds.clear();
   S.argumentRefusals.clear();
+  S.recordingStopped.clear();
 });
 
 // R85: the project's tests see the function they would see without FlowGuard. The recorder is a Proxy of it whose
@@ -194,6 +193,10 @@ export function wrap(point, fn) {
         }
         key = encoded === null ? null : stringify(encoded);
         ready = true;
+      } else if (!S.writeFailed) {
+        // Twenty distinct encoded inputs are recorded (a call whose arguments are no JSON data never takes one): this
+        // call is neither recorded nor counted.
+        S.recordingStopped.add(point.id);
       }
     } catch (error) {
       incomplete('encode observation arguments', error);

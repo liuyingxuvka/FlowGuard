@@ -212,6 +212,41 @@ def test_twenty_unique_samples_remove_the_hook_and_later_scopes_do_not_reinstall
     assert len(runtime.readings) == 20
 
 
+def test_refused_calls_never_take_the_hook_off_and_twenty_readings_count_them_all(tmp_path, monkeypatch):
+    """A call whose arguments are no JSON data is no distinct input: forty of them leave the hook on, and a JSON call
+    after them is recorded. Twenty keep a reading each and the later ones join the last, which counts every call and
+    test it stands for; one of them that gives a result that is no JSON data, or raises, leaves that reading no longer
+    refused by its arguments alone. Twenty distinct JSON inputs still take the hook off."""
+    found = module(tmp_path, monkeypatch, 'def answer(value, result=0):\n    if result is None:\n'
+                                          '        raise ValueError("native")\n    return result\n')
+    runtime = Runtime(tmp_path, previous={})
+    original_code = found.answer.__code__
+    with runtime.hook(found.answer, retain_actual=False):
+        for index in range(40):
+            runtime.test = 'test_' + str(index % 3)
+            assert found.answer(object()) == 0
+        assert not runtime.full(found.answer) and found.answer.__code__ is not original_code
+        assert found.answer(1) == 0
+        refused, recorded = runtime.readings[:20], runtime.readings[20:]
+        assert all(reading.sample is None and reading.unrecorded_arguments for reading in refused)
+        assert [reading.calls for reading in refused] == [1] * 19 + [21]
+        assert refused[-1].tests == {'test_0', 'test_1', 'test_2'}
+        assert [reading.sample['inputs'] for reading in recorded] == [{'value': 1, 'result': 0}]
+        last = refused[-1]
+        opaque = object()
+        assert found.answer(object(), opaque) is opaque
+        assert last.calls == 22 and not last.unrecorded_arguments and len(last.reasons) == 2, last.reasons
+        with pytest.raises(ValueError, match='native'):
+            found.answer(object(), None)
+        assert last.calls == 23 and last.reasons[-1] == 'original call raised ValueError', last.reasons
+        for n in range(2, 21):
+            assert found.answer(n) == 0
+        assert runtime.full(found.answer) and found.answer.__code__ is original_code
+        assert found.answer(object()) == 0
+    assert last.calls == 23 and len(runtime.readings) == 40
+    assert len(runtime._seen[found.answer]) == 20
+
+
 def test_sampling_budget_counts_unique_inputs_instead_of_different_results(tmp_path, monkeypatch):
     found = module(tmp_path, monkeypatch, 'COUNT=0\ndef answer(n):\n    global COUNT\n    COUNT += 1\n    return COUNT\n')
     runtime = Runtime(tmp_path, previous={})
@@ -586,17 +621,19 @@ def test_the_clock_raises_inside_the_sealed_environment():
     lambda index: __import__('datetime').date(2026, 1, 1 + index % 3),
     lambda index: {index % 3: 1},                       # a dict with an int key
 ])
-def test_calls_whose_inputs_are_not_json_count_toward_the_limit_and_the_hook_comes_off(tmp_path, monkeypatch, argument):
-    # A call that cannot be encoded cannot be looked up again: each one counts as a distinct input, so a
-    # function called only that way is recorded twenty times at most and then runs with no hook.
+def test_calls_whose_inputs_are_not_json_keep_twenty_readings_and_never_take_the_hook_off(tmp_path, monkeypatch, argument):
+    # A call that cannot be encoded cannot be looked up again, and it is no distinct input (U5 review): a function
+    # called only that way keeps its hook, so a later JSON call is still recorded. Twenty such calls keep a reading
+    # each and the last counts the others. (6.3 counted each one as a distinct input and took the hook off.)
     found = module(tmp_path, monkeypatch, 'def fee(days):\n    return 3\n')
     original_code = found.fee.__code__
     runtime = Runtime(tmp_path, previous={})
     with runtime.hook(found.fee):
         assert sum(found.fee(argument(index)) for index in range(3000)) == 9000
-        assert runtime.full(found.fee) and found.fee.__code__ is original_code
+        assert not runtime.full(found.fee) and found.fee.__code__ is not original_code
     assert len(runtime.readings) == 20
     assert all(reading.sample is None and reading.reasons for reading in runtime.readings)
+    assert [reading.calls for reading in runtime.readings] == [1] * 19 + [2981]
 
 
 def test_a_method_call_is_looked_up_by_its_arguments_without_the_receiver(tmp_path, monkeypatch):

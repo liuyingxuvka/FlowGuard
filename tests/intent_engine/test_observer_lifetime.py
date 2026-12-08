@@ -5,23 +5,31 @@ from tests._pure_helpers import git, write
 from tests.intent_engine.test_plugin import run
 
 
+# Each edited function but `refuse` is its own agreement, so each is observed: a receiver, an opaque argument, an
+# opaque result and a plain value. `refuse` stays unmarked: an agreement that raises keeps its exception, and through
+# its traceback the calling test's objects, in the anchor event the run keeps for show and Flows (6.3.0 alike), which
+# is a separate defect of the event capture, not of these observations.
 SOURCE = """\
 class Worker:
+    # flowguard: same APPLY
     def apply(self, number):
         return number + 1
 
 class Ticket:
     pass
 
+# flowguard: same FORWARD
 def forward(value):
     return value
 
+# flowguard: same NEW_TICKET
 def new_ticket():
     return Ticket()
 
 def refuse(value):
     raise ValueError('original application error')
 
+# flowguard: same CALCULATE
 def calculate(number):
     return number + 1
 """

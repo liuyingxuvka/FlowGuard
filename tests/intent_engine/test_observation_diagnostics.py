@@ -15,14 +15,17 @@ class Message(str):
     pass
 
 
+# flowguard: same DIMENSIONS
 def dimensions():
     return (5, 6)
 
 
+# flowguard: same BASENAME
 def basename(path):
     return path.name
 
 
+# flowguard: same LABEL
 def label():
     return Message("old")
 '''
@@ -52,23 +55,20 @@ def test_current():
     git(tmp_path, 'add', '-A')
     git(tmp_path, 'commit', '-qm', 'previous preview')
     write(tmp_path, 'preview.py', before.replace('(5, 6)', '(7, 6)').replace('return path.name', 'return path.name.lower()')
-          .replace('Message("old")', 'Message("new")') + '\n\ndef current(value):\n    return str(value)\n')
+          .replace('Message("old")', 'Message("new")') + '\n\n# flowguard: same CURRENT\ndef current(value):\n    return str(value)\n')
     run = _pytest(tmp_path)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert '0 red' in run.stdout and '1 not compared' in run.stdout
-    assert '1 function ran in project tests' in run.stdout
+    assert '0 red, 2 changed, 2 not compared' in run.stdout, run.stdout
+    assert 'ran in project tests' not in run.stdout, run.stdout
     shown = last(tmp_path)
-    assert 'was (5, 6), now (7, 6)' in shown
-    assert "was 'Example.txt', now 'example.txt'" in shown
-    reasons = unchecked(tmp_path)
-    for name, message in (
-        ('label', 'returns Message (a str subclass); only exact JSON types are compared'),
-        ('current', 'new since the task start'),
-    ):
-        (subject,) = [subject for subject in reasons if subject.startswith(f'{name} (preview.py:')]
-        assert any(message in text for text in reasons[subject]), last(tmp_path)
-    (current,) = [reasons[key] for key in reasons if key.startswith('current (preview.py:')]
-    assert not any('argument value:' in why for why in current)
+    assert ("changed: dimensions (preview.py:9): () was (5, 6), now (7, 6); 1/1 inputs differ -> if you meant it, say so"
+            in shown.splitlines()), shown
+    assert ("changed: basename (preview.py:14): (path=PosixPath('Example.txt')) was 'Example.txt', now 'example.txt'; "
+            "1/1 inputs differ -> if you meant it, say so") in shown.splitlines(), shown
+    # One row per refused subject, with its own reason; `current` is new, so its arguments are never blamed.
+    assert unchecked(tmp_path) == {
+        'CURRENT (preview.py:24)': ['new since the task start'],
+        'LABEL (preview.py:19)': ['returns Message (a str subclass); only exact JSON types are compared']}, shown
 
 
 def test_static_all_surfaces_saved_untouched_runtime_refusals(tmp_path, capsys, monkeypatch):

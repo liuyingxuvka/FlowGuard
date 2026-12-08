@@ -60,7 +60,7 @@ The diagnostic on stderr measures each step's wall time with its measured subste
 The pytest batch row includes project tests and any pytest work without a separate timer.
 The diagnostic also shows time without a named step; it needs no extra cache entry.
 
-Ordinary pytest tests reuse preparation for observation points within a session. The recorder uses the
+Ordinary pytest tests reuse preparation for agreement points within a session. The recorder uses the
 current source and callable identities for each test. It watches imports during setup, the test and
 teardown, including code loaded through fixtures. Tests with uncertain runtime inputs keep verification.
 
@@ -69,7 +69,7 @@ and staged bytes, effective Git attributes, and original commits. On Git version
 object batches, the same checks use the ordinary Git reads. Each later command checks its own inputs.
 
 `check` prepares repeated same-name inputs together. It reuses an import refusal only while its sources and import
-paths still match, and keeps calling functions that are eligible for native observation. Some completed sealed answers
+paths still match, and keeps calling agreement functions eligible for native observation. Some completed sealed answers
 are reused when the inputs, the recorded baseline and the files reached through imports still match.
 
 An incremental `check` follows dependencies through every intervening file and reruns the tests whose inputs changed.
@@ -327,20 +327,20 @@ Read the FlowGuard block after the tests. Its first line counts each kind and Fl
   - **Meaning.** A `known.toml` finding is gone.
 
 - `changed`
-  - **Meaning.** A function this change edited, or one importing a constant it altered, returns something else for an input a test used; plain `check` runs no ordinary tests, so this comes from a test run or `check --all`. A call its task-start version takes as other parameters (`(record)` that became `(kind, record)`) is `not compared` (`parameters differ from the baseline`), not changed.
+  - **Meaning.** A `same`-marked function or a rule's home that this change edits, or whose imported constant it alters, returns something else for an input a test used; plain `check` runs no ordinary tests, so this comes from a test run or `check --all`. A call its task-start version takes as other parameters (`(record)` that became `(kind, record)`) is `not compared` (`parameters differ from the baseline`), not changed.
     A dict result, or a list of dicts as long as before, names the keys that changed (`now adds demandPeriodConvention='legacy-half-open' (3 other keys equal)`, `removes KEY`, `changes summary.total from 3 to 4`); `show --last` prints each differing input once, with its full values.
 
 - `impact`
   - **Meaning.** A changed function writes another set of fields, or an automatic structure check found something new. A field line counts the other writers of its first field and its readers: a database model's (`2 readers of Entry`), or the functions that read a Python class's field as `show Class.field` lists them (`5 readers (untyped reads not counted)`). A field it no longer writes reads as the code shows it: `writes AbsencePhase.? where it wrote endDate (fields not visible: ...)`
     while it writes that model with data whose fields are not visible, `set_default's writes of Prefs.model moved to _apply, which it calls (model.py:7)` when a function it calls through a resolved call on every path writes it now on every path of its own (one line for both, whose block line keeps each clause of what changed while the other callers and counts give way, and counts field lists only where that brings it within 200 characters; a call or helper write that is unresolved, not seen on
     every path (under a condition, in a `try`, in or after a `with` on a call not seen never to suppress, or on a name or attribute where the project has a suppressing class or keeps a suppress object outside a `with`; elsewhere a name or attribute runs its block), or not placed by the path queries keeps two, and the caller's line then names a helper whose call or write was found but not seen on every path:
-    `it calls G (place), which writes them where FlowGuard did not see the writes run every time`), else `no longer writes`, with `now deletes Assignment (...)` for a new delete of that model. A new `uncreated` reader says `no creator found` in the files FlowGuard reads and whether the model was read so at task start; its step names `known add` for a creator outside the repository.
+    `it calls G (place), which writes them where FlowGuard did not see the writes run every time`), else `no longer writes`, with `now deletes Assignment (...)` for a new delete of that model. A new `uncreated` reader says `no creator found` in the files FlowGuard reads and whether the model was read so at task start; its step names `known add` for a creator outside the repository. Editing one of similar same-named functions no `same` mark registers names the rest: `a.ts:total changed; same-named peers: b.ts:total`.
 
 - `loosened`
-  - **Meaning.** An `except=`, a removed or narrowed agreement, a non-`ask` addition or an edit or removal in
-    `known.toml`, or a rule's removed or changed source. It also names ledger additions, higher counts, revised reasons,
-    rules or reviews, and handlers that stopped passing errors on. Handler records come from Python, JS and TS.
-    C, C++ and C# readers supply structure.
+  - **Meaning.** An `except=`, a removed or narrowed agreement, a new `known.toml` entry whose act is not `ask` or
+    `reviewed`, an edited one unless `reviewed` before and after, a removed one unless `reviewed`, or a rule's
+    removed or changed source. It also names ledger additions, higher counts, revised reasons, rules or reviews, and
+    handlers that stopped passing errors on. Handler records come from Python, JS and TS only.
 
 - `recorded`
   - **Meaning.** A new project rule. Its saved details cite its source.
@@ -349,18 +349,21 @@ Read the FlowGuard block after the tests. Its first line counts each kind and Fl
   - **Meaning.** A removed `known.toml` entry whose named finding was checked and found absent. An `ask` entry remains the owner’s decision.
 
 - `not compared`
-  - **Meaning.** A comparison was due but could not run in the closed environment, or the function's file was saved during the run (`source of PATH changed on disk after import`), deleted or saved before the session's finish (`its file was deleted during the run`, `its file changed during the run`), or loaded by a test by its path (`loaded by path as NAME (SourceFileLoader), not through import`); unverified, not success.
-    A vitest run whose static test did not report has its own line, `not compared: flowguard.static.test.mjs (map checks did not report to this vitest run)`: the map checks did not run.
+  - **Meaning.** An agreement's comparison was due but could not run in the closed environment, or its file was saved, deleted or loaded by path during the run; unverified, not success.
+    A vitest run whose static test did not report has its own item, `flowguard.static.test.mjs (map checks did not report to this vitest run)`: the map checks did not run.
+
+- `not checked in this run`
+  - **Meaning.** An agreement this change touches that the run did not verify, such as an edited one no test reached (`LIMIT (billing.py:42) not reached by any test`); never red.
 
 Report every `loosened` and `recorded:` line to the owner. Use ordinary regression tests for one-place bug fixes,
 outside FlowGuard agreements.
 
 The step after `->` says what is known and who decides; you choose when to raise an open question with the owner. A `copies` line's step says how its copies resemble (`they resemble (structural similarity 0.87)`), what makes them agree and the entry that records copies meant to stay separate; a before line keeps that step in its detail.
-When a change adds every copy of a two-file finding, one impact line names both (`app/psp.py:display_ancestry and web/psp.py:display_ancestry differ`); its detail lists each copy's signature and resolved callers and the first line where the bodies differ (`first difference: app/psp.py:5 break | web/psp.py:5 raise ValueError("cycle")`), which locates the difference; what each copy answers is for the tests.
-`python -m flowguard show --last` prints every line of the last run with its details: the last run of each vitest package and the last full pytest or `check`, plus a newer partial pytest run or standalone `check --static` when present, newest first, with the full version, pytest's own outcome (`pytest: exit 1, 1 failed, stopped early (-x)`), a vitest run that started and did not report, the red intent results with the complete collection they come from (the brief counts them as
+When a change adds every copy of a two-file finding, one impact line names both (`app/psp.py:display_ancestry and web/psp.py:display_ancestry differ`); its detail lists each copy's signature and resolved callers and the first line where the bodies differ (`first difference: app/psp.py:5 break | web/psp.py:5 raise ValueError("cycle")`); what each copy answers is for the tests.
+`python -m flowguard show --last` prints every line of the last run with its details: the last run of each vitest package and the last full pytest or `check`, plus a newer partial pytest run or standalone `check --static`, newest first, with the full version, pytest's own outcome (`pytest: exit 1, 1 failed, stopped early (-x)`), a vitest run that started and did not report, the red intent results with the complete collection they come from (the brief counts them as
 `2 red in the intent results (complete collection at 2026-11-23 12:54:36)` unless the last run made it, and a run that selects no intent item adds no red), and the failed tests the brief counts (`1 test failed when last run and has not run since: tests/test_a.py::test_x`, never called red), each with when it ran and whether the last pytest run selected it.
-Runs on one repository may go at the same time (two packages' checks, vitest beside `check --static`): each waits only for another's short write to the cache, and a wait longer than 5 s prints `flowguard: waiting for .flowguard/cache/map.sqlite (another FlowGuard run is writing it; ...)` on stderr; a vitest run's first line says its preparation's wait instead (`0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it); 9.4 s`).
-Use `python -m flowguard show "what it decides"` for registered functions, fields, copies and rules; use `python -m flowguard check --static --all` for a deliberate structure review.
+Runs on one repository may go at the same time (two packages' checks, vitest beside `check --static`): each waits only for another's short write to the cache, and a wait longer than 5 s prints `flowguard: waiting for .flowguard/cache/map.sqlite (another FlowGuard run is writing it; ...)` on stderr; a vitest run's first line says its preparation's wait instead (`0 red; waited 9 s for .flowguard/cache/map.sqlite (...); 9.4 s`).
+Use `python -m flowguard check --static --all` for a deliberate structure review.
 The brief counts all open historical issues as `check --static --all` does. A run's `before` count covers its own findings.
 
 The CLI prepares the project's import context. Direct Model/Engine instances remain fixed snapshots.

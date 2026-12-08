@@ -123,7 +123,8 @@ def map_red(root, result, *, message, size, database='map.sqlite'):
     prefix = f'red: map checks: .flowguard/cache/{database}:'
     red, = [line for line in rows if line.startswith('red: ')]
     assert re.search(r': 1 red(?:;|,)', title) and red.startswith(prefix), (title, rows)
-    overflow = ' +1 more: python -m flowguard show --last'
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    overflow = '... more: python -m flowguard show --last'
     assert red.removesuffix(overflow).endswith(' -> rerun after correction'), red
     if red.endswith(overflow):
         receipt = cli.last(root)
@@ -209,5 +210,5 @@ def test_failed_incremental_map_keeps_the_last_snapshot_and_one_diagnostic(tmp_p
     line = map_red(tmp_path, result, message='database or disk is full', size=size)
     assert 'store app/m0.py' in line
     assert 'no partial build was accepted' in cli.last(tmp_path)
-    assert 'not run: changed-function comparison, writers agreements' in cli.last(tmp_path)
+    assert 'not run: same-name and rule-home comparisons, writers agreements' in cli.last(tmp_path)
     assert map_contents(path) == before

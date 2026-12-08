@@ -1,7 +1,8 @@
 """Run checkout and offline export in a temporary Git repository.
 
 Ordinary pytest passes while FlowGuard catches their drifted fee agreement
-and reports a silent fallback and its untested helper.
+and the silent fallback the edit adds. The helper carries no agreement, so
+FlowGuard compares none of its calls: only the ledger names it.
 """
 from __future__ import annotations
 
@@ -106,14 +107,17 @@ def main() -> int:
                               ("Full FlowGuard receipt after the edit", receipt)):
             print(f"\n=== {label} (exit {result.returncode}) ===")
             print(result.stdout.strip())
-        compact = ("2 passed", "red: ledger:", "more: python -m flowguard show --last",
-                   "safe_parse_days (batch/fees.py:", "ran in 0 tests")
+        compact = ("2 passed", "red: ledger:", "(batch/fees.py:safe_parse_days:Exception)",
+                   "more: python -m flowguard show --last")
+        # 7.0 compares only agreements: nothing about the unmarked helper's calls, and every agreement was checked.
+        absent = ("changed:", "not compared:", "not checked in this run:")
         full = ("red: ledger:", "red: same LATE_FEE: on days=5:",
                 "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6")
         if (checkout.stdout.strip() == "104" and batch.stdout.strip() == "INV-42,6"
                 and baseline.returncode == 0 and "2 passed" in baseline.stdout and "0 red" in baseline.stdout
                 and native.returncode == 0 and "2 passed" in native.stdout and guarded.returncode == 1
                 and all(part in guarded.stdout for part in compact)
+                and not any(part in guarded.stdout + receipt.stdout for part in absent)
                 and receipt.returncode == 0 and all(part in receipt.stdout for part in full)):
             return 0
         print(baseline.stderr + native.stderr + guarded.stderr + receipt.stderr, end="", file=sys.stderr)

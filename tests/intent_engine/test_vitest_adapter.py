@@ -21,6 +21,8 @@ from tests.intent_engine import _cli_fixture
 from tests.intent_engine._cli_fixture import SOURCE, display_text
 
 VITEST = '4.1.11'
+# why a run observes nothing (`vitest.prepare`), as a reader reads it
+OFF = 'no functions to observe in this change (no flowguard: same NAME mark outside test code, and no edited one in it)'
 
 
 def _git(root, *arguments):
@@ -180,7 +182,9 @@ def test_comparisons_with_constant_names_and_table_lookups_fold_through_imports(
 
 # ---- the plan ----------------------------------------------------------------------------------------
 
-def test_prepare_is_off_without_a_ts_change_and_plans_anchored_and_changed_functions(tmp_path):
+def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_path):
+    """7.0 (U5): a vitest run observes the functions marked `flowguard: same NAME`; a function this change edits
+    without a mark (tint) is not planned, and an edit of unmarked functions alone leaves the run off."""
     _commit(tmp_path, {
         **{name: text for name, text in FEES.items() if name.startswith('src/')},
         'src/colors.ts': '''
@@ -197,27 +201,38 @@ def test_prepare_is_off_without_a_ts_change_and_plans_anchored_and_changed_funct
               return LABELS[type] ?? type;
             }
 
+            export function tint(percent: number): string {
+              return percent > FULL ? 'red' : 'grey';
+            }
+
             export class Grid {
               cell(value: number) { return value > LOW; }
             }
         ''',
     })
+    off = OFF
     answer = _prepare(tmp_path)
-    assert answer['status'] == 'off' and answer['reason'] == 'no functions to observe in this change (anchors or changed module-level functions)'
+    assert answer['status'] == 'off' and answer['reason'] == off, answer
     assert answer['seconds'] >= 0
+    colors = tmp_path / 'src/colors.ts'
+    colors.write_text(colors.read_text(encoding='utf-8').replace("'grey'", "'gray'"), encoding='utf-8')
+    answer = _prepare(tmp_path)        # an edit of an unmarked function: nothing to observe
+    assert answer['status'] == 'off' and answer['reason'] == off, answer
     _sensor(tmp_path, 'src/fees/late-fee.ts', 'export function lateFee', 'LATE_FEE')
     _sensor(tmp_path, 'src/preview/fee-preview.ts', 'export const lateFee', 'LATE_FEE')
     _sensor(tmp_path, 'src/colors.ts', '  cell(value', 'CELL')
-    colors = tmp_path / 'src/colors.ts'
+    _sensor(tmp_path, 'src/colors.ts', 'export function band', 'BAND')
+    _sensor(tmp_path, 'src/colors.ts', 'export function typeLabel', 'TYPE_LABEL')
     colors.write_text(colors.read_text(encoding='utf-8').replace("'low'", "'under'").replace("?? type", "?? '-'"), encoding='utf-8')
     answer = _prepare(tmp_path)
     assert answer['status'] == 'on' and answer['adapter'].endswith('flowguard/adapters/vitest/index.mjs'), answer
     plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
     points = {point['id']: point for entry in plan['files'].values() for point in entry['points']}
     assert set(points) == {'typescript/src/fees/late-fee.ts:lateFee', 'typescript/src/preview/fee-preview.ts:lateFee',
-                           'typescript/src/colors.ts:band', 'typescript/src/colors.ts:typeLabel'}, points
+                           'typescript/src/colors.ts:band', 'typescript/src/colors.ts:typeLabel'}, points  # never tint
     band, label = points['typescript/src/colors.ts:band'], points['typescript/src/colors.ts:typeLabel']
-    assert not band['anchored'] and band['name'] == 'band' and band['bounds'] == [30, 100], band
+    assert band['anchored'] and band['name'] == 'BAND' and band['bounds'] == [30, 100], band
+    assert band['changed'] and band['marked'] and label['changed'] and label['name'] == 'TYPE_LABEL', (band, label)
     assert band['numbers'] == [30, 100]  # neighbours are made only from calls recorded by the tests
     assert 'const LOW = 30' in band['source'] and 'const FULL = 100' in band['source']
     assert label['strings'] == ['AREA', 'TEAM', '<other>'], label
@@ -239,10 +254,206 @@ def test_prepare_is_off_without_a_ts_change_and_plans_anchored_and_changed_funct
     assert current == frozen  # source plan is cached; timing belongs to this invocation
 
 
+def test_an_unwired_package_still_reports_the_known_entry_an_edit_of_an_unmarked_function_touches(tmp_path):
+    """7.0 (U5): an edit of a function without a mark is not observed, but in a package without the static test only
+    this run's report says the known entry whose site that edit touches, or that the entry is invalid: preparation
+    stays on for them, with nothing to observe. An edit that touches no entry's site leaves it off."""
+    fee = 'export function fee(days: number): number {{\n  return days * {};\n}}\n'
+    entry = '[known.fee]\nsites = ["src/fee.ts:fee"]\nwhy = "the rate may change"\nact = "leave"\n'
+    other = 'export function other(x: number): number {{\n  return x{};\n}}\n'
+    _commit(tmp_path, {'src/fee.ts': fee.format(2), 'src/other.ts': other.format(''), '.flowguard/known.toml': entry})
+    (tmp_path / 'src/other.ts').write_text(other.format(' + 0'), encoding='utf-8', newline='\n')
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    (tmp_path / 'src/other.ts').write_text(other.format(''), encoding='utf-8', newline='\n')
+    (tmp_path / 'src/fee.ts').write_text(fee.format(3), encoding='utf-8', newline='\n')
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    assert [point for entry in plan['files'].values() for point in entry['points']] == [] and plan['unplanned'] == [], plan
+    code, out = _report(tmp_path, answer['plan'])
+    block = _cli_fixture.block(out)
+    assert code == 0 and [line for line in block[1:] if line.startswith('known: ')] == [
+        'known: known.fee at fee.ts:fee -> left as it is on purpose; yours to change only if your task is about it'], out
+    assert 'fee (' not in '\n'.join(line for line in block if not line.startswith('known: ')), out
+    (tmp_path / '.flowguard/known.toml').write_text(entry.replace('act = "leave"', 'act = "ask"'), encoding='utf-8', newline='\n')
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    code, out = _report(tmp_path, answer['plan'])
+    assert code == 1 and [line for line in _cli_fixture.block(out) if line.startswith('red: ')] == [
+        'red: known.fee: act = "ask" needs ask: the question for the owner -> correct [known.fee] in known.toml'], out
+
+
+RULE_HOMES = """
+    import {{ STEP }} from '../src/step.mjs';
+    const LOCAL = {local};
+    // flowguard: same TEST_SIDE
+    export function moved(x) {{ return x + STEP; }}
+    // flowguard: same LOCAL_SIDE
+    export function local(x) {{ return x + LOCAL; }}
+"""
+
+
+@pytest.mark.parametrize('folder', ['__tests__', 'tests'])
+@pytest.mark.parametrize('edit', ['imported', 'same file'])
+def test_a_test_side_rule_home_reading_a_changed_constant_is_observed_as_in_pytest(tmp_path, edit, folder):
+    """Review of 7.0 (U5): moved and local, in __tests__/helper.mjs or tests/helper.mjs, carry only test-side `same`
+    marks that rules INCREMENT and LOCALINC bind as their homes. This change alters only a constant one of them reads,
+    imported (STEP) or of its own file (LOCAL): that home is planned with why, the run is on, and the rule's red and
+    the changed line are 6.3.0's, as pytest observes such a home (test_observed_test_coverage.
+    test_a_rule_home_no_flowguard_comment_names_keeps_its_6_3_lines); its detail names the rule whose home it is and
+    why it was compared. The other home reads no changed constant and is not planned. Before the edit the run is off,
+    and its reason does not say that no mark exists. Review of the U5 merge (V0): a home in a tests/ folder was never
+    planned, and the run said nothing."""
+    _commit(tmp_path, {
+        'package.json': '{"name":"homes","private":true,"type":"module"}\n',
+        'src/step.mjs': 'export const STEP = 1;\n',
+        f'{folder}/helper.mjs': RULE_HOMES.format(local=1),
+        'tests/intent/increment.py': '''
+            from flowguard.intent import rule
+            @rule('INCREMENT', decides='the next number', fields={'x': int}, anchor='TEST_SIDE', source='assumed: one more')
+            def expected(x):
+                return x + 1
+            @rule('LOCALINC', decides='the next number', fields={'x': int}, anchor='LOCAL_SIDE', source='assumed: one more')
+            def expected_local(x):
+                return x + 1
+        ''',
+    })
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    if edit == 'imported':
+        _write(tmp_path, {'src/step.mjs': 'export const STEP = 2;\n'})
+        fn, rule, name, line = 'moved', 'INCREMENT', 'STEP', 4
+    else:
+        _write(tmp_path, {f'{folder}/helper.mjs': RULE_HOMES.format(local=2)})
+        fn, rule, name, line = 'local', 'LOCALINC', 'LOCAL', 6
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    assert [(point['fn'], point['anchored'], point['why'], point['changed']) for entry in plan['files'].values()
+            for point in entry['points']] == [(fn, False, f'a constant it reads changed: {name}', True)], plan['files']
+    code, text = _report(tmp_path, answer['plan'], records=[dict(id=f'javascript/{folder}/helper.mjs:{fn}', args=[5], result=7)])
+    assert code == 1 and _cli_fixture.block(text)[1:] == [
+        f'red: rule {rule}: x=5: rule 6, code 7 at helper.mjs:{fn} -> change the code so helper.mjs:{fn} follows rule {rule}',
+        f'changed: {fn} (helper.mjs:{line}): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'], text
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    changed = f'changed: {fn} ({folder}/helper.mjs:{line}): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert shown[shown.index(changed) + 1] == f'    the home of rule {rule}: compared because a constant it reads changed: {name}', shown
+    assert 'no flowguard comment' not in '\n'.join(shown), shown
+
+
+@pytest.mark.parametrize('folder', ['__tests__', 'tests', 'test'])
+def test_a_test_side_rule_home_reading_a_constant_of_an_unmarked_test_helper_is_observed(tmp_path, folder):
+    """Review of the U5 merge (B1): moved, in helper.mjs of the project's test code, carries only a test-side `same
+    TEST_SIDE` mark that the rule INCREMENT binds as its home, and reads STEP imported from limits.mjs, an unmarked
+    helper beside it. This change edits only limits.mjs: the home is planned because a constant it reads changed, the
+    run is on and the rule is red on its recorded call, wherever the helpers lie (__tests__/, tests/ or test/). An edit
+    of other.mjs, a test-side file no home imports from, leaves the run off: no other test file is read. Before the
+    fix a test-side file that held no home was never read in a tests/ or test/ folder, so the run was off there."""
+    _commit(tmp_path, {
+        'package.json': '{"name":"homes","private":true,"type":"module"}\n',
+        f'{folder}/limits.mjs': 'export const STEP = 1;\n',
+        f'{folder}/other.mjs': 'export const OTHER = 1;\n',
+        f'{folder}/helper.mjs': "import { STEP } from './limits.mjs';\n// flowguard: same TEST_SIDE\n"
+                                'export function moved(x) { return x + STEP; }\n',
+        'tests/intent/increment.py': '''
+            from flowguard.intent import rule
+            @rule('INCREMENT', decides='the next number', fields={'x': int}, anchor='TEST_SIDE', source='assumed: one more')
+            def expected(x):
+                return x + 1
+        ''',
+    })
+    _write(tmp_path, {f'{folder}/other.mjs': 'export const OTHER = 2;\n'})
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    _write(tmp_path, {f'{folder}/other.mjs': 'export const OTHER = 1;\n', f'{folder}/limits.mjs': 'export const STEP = 2;\n'})
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    assert [(point['id'], point['anchored'], point['why'], point['changed']) for entry in plan['files'].values()
+            for point in entry['points']] == [(f'javascript/{folder}/helper.mjs:moved', False,
+                                               'a constant it reads changed: STEP', True)], plan['files']
+    code, text = _report(tmp_path, answer['plan'], records=[dict(id=f'javascript/{folder}/helper.mjs:moved', args=[5], result=7)])
+    assert code == 1 and _cli_fixture.block(text)[1:] == [
+        'red: rule INCREMENT: x=5: rule 6, code 7 at helper.mjs:moved -> change the code so helper.mjs:moved follows rule INCREMENT',
+        'changed: moved (helper.mjs:3): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'], text
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    changed = f'changed: moved ({folder}/helper.mjs:3): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert shown[shown.index(changed) + 1] == '    the home of rule INCREMENT: compared because a constant it reads changed: STEP', shown
+
+
+@pytest.mark.parametrize('folder', ['__tests__', 'tests', 'test'])
+def test_an_edited_test_side_rule_home_is_observed_in_every_test_folder(tmp_path, folder):
+    """Review of the U5 merge (V0, V1): moved, in a helper of the project's test code, carries only a test-side
+    `same TEST_SIDE` mark that the rule INCREMENT binds as its home. This change edits its code: it is planned with
+    why wherever the helper lies (a tests/ or test/ folder as well as __tests__/), the run is on, the rule is red on
+    its recorded call and its changed line is said, as pytest observes a rule's home. The changed line's detail names
+    the rule whose home it is and why it was compared; the home has a flowguard comment, so it never says it has
+    none. Before the edit the run is off."""
+    helper = '// flowguard: same TEST_SIDE\nexport function moved(x) {{ return x + {}; }}\n'
+    _commit(tmp_path, {
+        'package.json': '{"name":"homes","private":true,"type":"module"}\n',
+        f'{folder}/helper.mjs': helper.format(1),
+        'tests/intent/increment.py': '''
+            from flowguard.intent import rule
+            @rule('INCREMENT', decides='the next number', fields={'x': int}, anchor='TEST_SIDE', source='assumed: one more')
+            def expected(x):
+                return x + 1
+        ''',
+    })
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    _write(tmp_path, {f'{folder}/helper.mjs': helper.format(2)})
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    assert [(point['id'], point['anchored'], point['why'], point['changed']) for entry in plan['files'].values()
+            for point in entry['points']] == [(f'javascript/{folder}/helper.mjs:moved', False, 'its code changed', True)], plan
+    code, text = _report(tmp_path, answer['plan'], records=[dict(id=f'javascript/{folder}/helper.mjs:moved', args=[5], result=7)])
+    assert code == 1 and _cli_fixture.block(text)[1:] == [
+        'red: rule INCREMENT: x=5: rule 6, code 7 at helper.mjs:moved -> change the code so helper.mjs:moved follows rule INCREMENT',
+        'changed: moved (helper.mjs:2): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'], text
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    changed = f'changed: moved ({folder}/helper.mjs:2): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert shown[shown.index(changed) + 1:shown.index(changed) + 3] == [
+        '    the home of rule INCREMENT: compared because its code changed', f'    at {folder}/helper.mjs:2'], shown
+    assert 'no flowguard comment' not in '\n'.join(shown), shown
+
+
+def test_an_unwired_package_reports_an_intent_file_that_does_not_load(tmp_path):
+    """Review of 7.0 (U5): in a package without the static test only the report says that an intent file does not
+    load, a red line. An edit of an unmarked function, with nothing to observe, turns the run on for it (exit 1), as
+    6.3.0 did when it observed every changed function; so does an edit of the intent file alone. While the intent
+    files load, an edit of an unmarked function leaves the run off."""
+    load = re.compile(r"red: load broken\.py:2: .* -> correct this declaration; until then none of its file is checked")
+    _commit(tmp_path, {
+        'package.json': '{"name":"broken","private":true,"type":"module"}\n',
+        'src/fee.mjs': 'export function fee(x) { return x + 1; }\n',
+        'tests/intent/broken.py': '''
+            from flowguard.intent import rule
+            @rule('BROKEN', decides='x', fields={'x': int}, anchor='NOWHERE', source='assumed: x')
+            def expected(x):
+                return x + 1
+        ''',
+    })
+    _write(tmp_path, {'src/fee.mjs': 'export function fee(x) { return x + 2; }\n'})
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    _write(tmp_path, {'tests/intent/broken.py': 'from flowguard.intent import rule\nrule(\n'})
+    for fee in ('x + 2', 'x + 1'):          # with the unmarked edit, then the intent file's edit alone
+        _write(tmp_path, {'src/fee.mjs': f'export function fee(x) {{ return {fee}; }}\n'})
+        answer = _prepare(tmp_path)
+        assert answer['status'] == 'on', (fee, answer)
+        code, text = _report(tmp_path, answer['plan'])
+        block = _cli_fixture.block(text)
+        assert code == 1 and re.search(r': 1 red; [0-9.]+ s$', block[0]) and len(block) == 2 and load.fullmatch(block[1]), (fee, text)
+
+
 def test_the_plan_says_head_until_a_task_baseline_is_recorded(tmp_path):
-    _commit(tmp_path, {'src/limits.ts': 'export function limit(days: number) { return days <= 3; }\n'})
+    limit = '// flowguard: same LIMIT\nexport function limit(days: number) {{ return days <= {}; }}\n'
+    _commit(tmp_path, {'src/limits.ts': limit.format(3)})
     head = _git(tmp_path, 'rev-parse', 'HEAD').strip()
-    (tmp_path / 'src/limits.ts').write_text('export function limit(days: number) { return days <= 4; }\n', encoding='utf-8')
+    (tmp_path / 'src/limits.ts').write_text(limit.format(4), encoding='utf-8')
     answer = _prepare(tmp_path)
     plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
     assert (plan['baseline'], plan['baseline_kind']) == (head, 'HEAD'), plan     # nothing recorded: HEAD stands in
@@ -548,68 +759,76 @@ def test_an_unreached_copy_is_this_changes_when_it_edits_the_binding_its_reason_
         return rows
     assert said(controls, PT_LOCALE_CONTROLS.replace('let firstWeekDay = 4;', 'let firstWeekDay = 4; // Thursday')) == []
     assert said(controls, PT_LOCALE_CONTROLS.replace('let firstWeekDay = 4;', 'let firstWeekDay = 5;'), 1) == [said_line]
-    setter = PT_LOCALE_CONTROLS.splitlines().index('export function setFirstWeekDay(day: number): void {') + 1
-    assert said(controls, PT_LOCALE_CONTROLS.replace('  firstWeekDay = day;', '  firstWeekDay = day % 7;'), 2) == [
-        said_line.removesuffix(action) + f' | setFirstWeekDay (PlanningTimeControls.tsx:{setter}) '
-        f'(uses imported or mutable binding firstWeekDay){action}']
-    # This package only has package.json, so show --last does not list its scope. Examine its two saved findings.
+    # an edit of an assignment of the binding: the copy keeps its reason; the edited setter, which no flowguard
+    # comment names, is no line of its own (7.0, U5)
+    assert said(controls, PT_LOCALE_CONTROLS.replace('  firstWeekDay = day;', '  firstWeekDay = day % 7;'), 1) == [said_line]
+    # This package only has package.json, so show --last does not list its scope. Examine its one saved finding.
     cfg = load_config(tmp_path)
     with cache.task_reader(cfg.cache / 'task.sqlite') as con:
         saved = cache._stored_run(con, cache.vitest_scope(cfg, tmp_path / 'frontend'))
     assert [(row['kind'], row['text'], row['step'], signals.not_compared_details(row['detail'])) for row in saved['lines']] == [
         ('not compared', f'ISO_WEEKS_IN_YEAR ({controls}:{line})', 'not a failure',
          ('needs_review', None, ('uses imported or mutable binding firstWeekDay',))),
-        ('not compared', f'setFirstWeekDay ({controls}:{setter})', 'not a failure',
-         ('unknown', None, ('uses imported or mutable binding firstWeekDay',))),
     ]
     # The binding a copy imports from a project file is that file's.
     assert said(locale, PT_LOCALE.replace('= 4;', '= 4; // Thursday')) == []
     assert said(locale, PT_LOCALE.replace('= 4;', '= 5;'), 1) == [other_line]
 
-def test_a_function_reading_a_changed_constant_or_table_is_planned_as_changed(tmp_path):
+def test_a_marked_function_reading_a_changed_constant_or_table_is_changed(tmp_path):
+    """7.0 (U5): over and label are marked, same is not and is never planned. A marked function in an unchanged file
+    is changed when a constant or table it reads changed in the file it imports it from, by the name its import binds."""
     _commit(tmp_path, {
         'src/limits.ts': "export const LIMIT = 3;\nexport const LABELS = { TEAM: 'Team', AREA: 'Area' };\n",
-        'src/use.ts': "import { LIMIT as MAX, LABELS } from './limits';\n\nexport function over(days: number): boolean {\n"
-                      "  return days > MAX;\n}\n\nexport const label = (type: string) => LABELS[type] ?? type;\n\n"
+        'src/use.ts': "import { LIMIT as MAX, LABELS } from './limits';\n\n// flowguard: same OVER\n"
+                      "export function over(days: number): boolean {\n  return days > MAX;\n}\n\n// flowguard: same LABEL\n"
+                      "export const label = (type: string) => LABELS[type] ?? type;\n\n"
                       "export function same(days: number): number {\n  return days;\n}\n",
     })
+    def planned():
+        plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
+        return {point['fn']: point for entry in plan['files'].values() for point in entry['points']}
     limits = tmp_path / 'src/limits.ts'
     limits.write_text(limits.read_text(encoding='utf-8').replace("AREA: 'Area'", "AREA: 'Areas'"), encoding='utf-8')
-    plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
-    assert [(point['fn'], point['why']) for entry in plan['files'].values() for point in entry['points']] == [
-        ('label', 'a constant it reads changed: LABELS')], plan['files']
+    points = planned()
+    assert {fn: point['changed'] for fn, point in points.items()} == {'over': False, 'label': True}, points
+    assert "AREA: 'Areas'" in points['label']['source'] and "AREA: 'Area'" in points['label']['old_source'], points['label']
     limits.write_text("export const LIMIT = 4;\nexport const LABELS = { TEAM: 'Team', AREA: 'Area' };\n", encoding='utf-8')
-    plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
-    [point] = [point for entry in plan['files'].values() for point in entry['points']]
-    assert (point['fn'], point['bounds']) == ('over', [4]), point     # the folded value of the changed constant
-    assert point['why'] == 'a constant it reads changed: MAX', point            # by the name its import binds
+    points = planned()
+    # label's sealed source holds the module it reads its table from, LIMIT too: its text changed, the table did not
+    assert {fn: point['changed'] for fn, point in points.items()} == {'over': True, 'label': True}, points
+    label = points['label']
+    assert label['source'].replace('LIMIT = 4', 'LIMIT = 3') == label['old_source'], label
+    over = points['over']
+    assert over['bounds'] == [4], over     # the folded value of the changed constant
+    assert 'MAX = 4' in over['source'] and 'MAX = 3' in over['old_source'], over    # by the name its import binds
 
 
-DERIVED = ('const BASE = 10;\nconst LIMIT = BASE * 2;\n\nexport function over(x: number): boolean {\n  return x > LIMIT;\n}\n\n'
-           'export function same(x: number): number {\n  return x;\n}\n')
+DERIVED = ('const BASE = 10;\nconst LIMIT = BASE * 2;\n\n// flowguard: same OVER\nexport function over(x: number): boolean {\n'
+           '  return x > LIMIT;\n}\n\nexport function same(x: number): number {\n  return x;\n}\n')
 
 
 @pytest.mark.parametrize('edit', [('BASE = 10', 'BASE = 9'), ('LIMIT = BASE * 2', 'LIMIT = BASE * 2 - 2')])
 def test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed(tmp_path, edit):
-    # BASE changed and LIMIT = BASE * 2 did not: over reads LIMIT, whose value changed with BASE, as the pytest side
-    # says (test_default_runtime_signals.test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed).
-    # A derived constant's own right side edited is a changed constant too.
+    # BASE changed and LIMIT = BASE * 2 did not: over, marked, reads LIMIT, whose value changed with BASE, as the
+    # pytest side says (test_default_runtime_signals.test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed).
+    # A derived constant's own right side edited is a changed constant too. same, unmarked, is not planned.
     _commit(tmp_path, {'src/limits.ts': DERIVED})
     limits = tmp_path / 'src/limits.ts'
     limits.write_text(DERIVED.replace(*edit), encoding='utf-8', newline='\n')
     plan = _prepare(tmp_path)['plan']
     points = [point for entry in json.loads(Path(plan).read_text(encoding='utf-8'))['files'].values() for point in entry['points']]
     assert [(point['fn'], point['changed']) for point in points] == [('over', True)], points
-    code, text = _report(tmp_path, plan, records=[dict(id='typescript/src/limits.ts:over', args=[20], result=False)])
+    code, text = _report(tmp_path, plan, records=[dict(id='typescript/src/limits.ts:over', args=[20], result=False),
+                                                   dict(id='typescript/src/limits.ts:same', args=[20], result=20)])
     assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'changed: over (limits.ts:4): (x=20) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
+        'changed: over (limits.ts:5): (x=20) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
 
 
 def test_a_package_below_the_repository_top_folder_plans_its_changed_function(tmp_path):
     """The package is a folder of a larger repository (a monorepo's app/): Git names the changed files relative to the
     package's root (`--relative`), so its changed function is planned and compared, never silently not at all, as
     pytest's side compares it (test_default_runtime_signals.test_a_project_below_the_repository_top_folder_compares_its_changed_function)."""
-    _commit(tmp_path, {'app/src/limits.ts': 'export function over(x: number): boolean {\n  return x > 3;\n}\n',
+    _commit(tmp_path, {'app/src/limits.ts': '// flowguard: same OVER\nexport function over(x: number): boolean {\n  return x > 3;\n}\n',
                        'README.md': 'The repository holds more than the package.\n'})
     app = tmp_path / 'app'
     limits = app / 'src/limits.ts'
@@ -621,7 +840,7 @@ def test_a_package_below_the_repository_top_folder_plans_its_changed_function(tm
     assert [(point['rel'], point['fn'], point['changed']) for point in points] == [('src/limits.ts', 'over', True)], points
     code, text = _report(app, answer['plan'], records=[dict(id='typescript/src/limits.ts:over', args=[3], result=True)])
     assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'changed: over (limits.ts:1): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
+        'changed: over (limits.ts:2): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
 
 
 def test_a_function_reading_an_imported_changed_constant_is_changed_in_an_unchanged_file(tmp_path):
@@ -629,8 +848,8 @@ def test_a_function_reading_an_imported_changed_constant_is_changed_in_an_unchan
     changed, as pytest says of the same edit
     (test_default_runtime_signals.test_a_function_reading_a_changed_constant_of_another_module_through_its_import_is_changed)."""
     _commit(tmp_path, {'limits.ts': 'export const LIMIT = 20;\n', 'use.ts': (
-        "import { LIMIT } from './limits';\n\n\nexport function over(x: number): boolean {\n  return x > LIMIT;\n}\n\n\n"
-        'export function same(x: number): number {\n  return x;\n}\n')})
+        "import { LIMIT } from './limits';\n\n// flowguard: same OVER\nexport function over(x: number): boolean {\n"
+        '  return x > LIMIT;\n}\n\n\nexport function same(x: number): number {\n  return x;\n}\n')})
     limits = tmp_path / 'limits.ts'
     limits.write_text(limits.read_text(encoding='utf-8').replace('LIMIT = 20', 'LIMIT = 18'), encoding='utf-8', newline='\n')
     plan = _prepare(tmp_path)['plan']
@@ -638,24 +857,27 @@ def test_a_function_reading_an_imported_changed_constant_is_changed_in_an_unchan
                                                    dict(id='typescript/use.ts:same', args=[19], result=19)])
     assert code == 0 and _cli_fixture.block(text)[1:] == [
         'changed: over (use.ts:4): (x=19) was false, now true; 1/1 inputs differ -> if you meant it, say so'], text
-    assert '    no flowguard comment: compared because a constant it reads changed: LIMIT' in _cli_fixture.last(tmp_path).splitlines(), \
-        _cli_fixture.last(tmp_path)
+    shown = _cli_fixture.last(tmp_path)
+    assert 'no flowguard comment' not in shown and 'same (use.ts' not in shown, shown      # same is not planned
 
 
 @pytest.mark.parametrize('edit', [('BASE = 10', 'BASE = 9'), ('LIMIT = BASE * 2', 'LIMIT = BASE * 2 - 2')])
 def test_a_constant_derived_from_an_imported_changed_one_marks_its_readers_in_both_files(tmp_path, edit):
     # limits.ts: BASE changed and LIMIT = BASE * 2 did not, or LIMIT's own right side changed; use.ts imports LIMIT,
-    # and its own CAP = MAX + 1 reads it. Only capped, which reads CAP, is planned.
+    # and its own CAP = MAX + 1 reads it. Only capped, marked, is planned (same is not); the imported LIMIT is no
+    # literal, so capped's source is not sealed and the report names that reason where a test calls it.
     _commit(tmp_path, {
         'src/limits.ts': 'export const BASE = 10;\nexport const LIMIT = BASE * 2;\n',
         'src/use.ts': "import { LIMIT as MAX } from './limits';\n\nconst CAP = MAX + 1;\n\n"
-                      'export function capped(x: number): boolean {\n  return x > CAP;\n}\n\n'
+                      '// flowguard: same CAPPED\nexport function capped(x: number): boolean {\n  return x > CAP;\n}\n\n'
                       'export function same(x: number): number {\n  return x;\n}\n',
     })
     limits = tmp_path / 'src/limits.ts'
     limits.write_text(limits.read_text(encoding='utf-8').replace(*edit), encoding='utf-8', newline='\n')
     plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
     assert sorted(point['fn'] for entry in plan['files'].values() for point in entry['points']) == ['capped'], plan['files']
+    [capped] = [point for entry in plan['files'].values() for point in entry['points']]
+    assert (capped['skip'], capped['old_skip']) == (('uses CAP: MAX is not a number or text constant before it',) * 2), capped
 
 
 def test_a_function_that_names_a_database_client_is_not_executed_in_a_project_module(tmp_path):
@@ -1535,18 +1757,27 @@ def test_worker_verdict_keeps_static_red_when_its_receipt_cannot_be_saved(tmp_pa
 def test_vitest_replays_dates_without_serializing_project_objects(vitest_home):
     root = vitest_home / 'date-values'
     source = """
+        // flowguard: same ACTIVE
         export function active(start: Date | null, end: Date | null, day: Date) {
           return (start === null || day >= start) && (end === null || day <= end);
         }
+        // flowguard: same FINISH
         export function finish(facts: { dates: Date[]; days: number }) {
           return new Date(facts.dates[0].getTime() + facts.days * 86400000);
         }
+        // flowguard: same STAMP
         export function stamp(text: string) { return 'date ' + new Date(text); }
+        // flowguard: same KIND
         export function kind(value: Date | string) { return typeof value; }
+        // flowguard: same INVALID
         export function invalid(value: Date) { return typeof value; }
+        // flowguard: same LABELLED
         export function labelled(value: Date) { return typeof value; }
+        // flowguard: same TAGGED
         export function tagged(value: Date) { return typeof value; }
+        // flowguard: same CURRENT
         export function current() { return new Date().getTime(); }
+        // flowguard: same ACTIVE_FAKE
         export function activeFake(end: Date, day: Date) { return day <= end; }
     """
     _commit(root, {
@@ -1611,7 +1842,7 @@ def test_vitest_replays_dates_without_serializing_project_objects(vitest_home):
     assert 'was Date(2026-01-02T00:00:00.000Z), now Date(2026-01-01T00:00:00.000Z)' in shown, shown
     assert '(value=Date(2026-01-31T00:00:00.000Z))' in shown and "(value='2026-01-31T00:00:00.000Z')" in shown, shown
     assert 'changed: stamp' not in shown, shown
-    for name in ('invalid', 'labelled', 'tagged'):
+    for name in ('INVALID', 'LABELLED', 'TAGGED'):
         assert any(key.startswith(name + ' (') and values == ['only JSON data arguments and results are recorded']
                    for key, values in _cli_fixture.unchecked(root).items()), shown
     assert any(values == ['uses Date without arguments'] for values in _cli_fixture.unchecked(root).values()), shown
@@ -1620,10 +1851,12 @@ def test_vitest_replays_dates_without_serializing_project_objects(vitest_home):
 def test_vitest_replays_throwing_calls_without_reading_the_real_error_object(vitest_home):
     root = vitest_home / 'recorded-throw'
     source = """
+        // flowguard: same GUARD
         export function guard(taken: boolean, id: string) {
           if (taken) throw new RangeError(`slot ${id} is taken`);
           return id;
         }
+        // flowguard: same PROPAGATE
         export function propagate(error: Error) { throw error; }
         export const heldError = new Error();
         export let messageReads = 0;
@@ -1695,7 +1928,7 @@ def test_vitest_replays_throwing_calls_without_reading_the_real_error_object(vit
         else:
             assert 'changed: guard' not in shown and 'both versions raised the same exception' not in shown, shown
         reasons = _cli_fixture.unchecked(root)
-        assert reasons['propagate (src/guard.ts:5)'] == ['only JSON data arguments and results are recorded'], shown
+        assert reasons['PROPAGATE (src/guard.ts:7)'] == ['only JSON data arguments and results are recorded'], shown
 
 
 def test_vitest_prints_a_static_red_while_a_project_test_is_still_running(vitest_home):
@@ -1753,6 +1986,7 @@ def test_vitest_seals_transitive_declaration_modules_for_imported_error_types(vi
     root = vitest_home / 'declaration-imports'
     source = """
         import { HeldError, ClosedError } from './errors';
+        // flowguard: same GUARD
         export function guard(taken: boolean, id: string) {
           if (taken) throw new HeldError(`slot ${id} is taken`);
           return id;
@@ -1809,32 +2043,58 @@ def test_vitest_displays_extended_date_years_as_dates_instead_of_strings():
 
 def test_vitest_wraps_members_where_they_appear_without_changing_project_observations(vitest_home):
     root = vitest_home / 'members'
+    # 7.0 (U5): each member this change edits is marked, as only marked functions are observed; expr is not edited
     service = """
         export const service = {
+          // flowguard: same LABEL
           label(active: boolean) { return active ? 'On' : 'Inactive'; },
+          // flowguard: same DOUBLE
           double(n: number) { return n * 2; },
+          // flowguard: same LOAD
           async load(n: number) { return n; },
+          // flowguard: same OTHER
           other() { return this.label(true); },
+          // flowguard: same ARROW
           arrow: (n: number) => n * 2,
           expr: function (n: number) { return n + 4; },
+          // flowguard: same SIZE
           get size() { return 7; },
         };
         export const aliasLabel = service.label;
+        // flowguard: same TOP_LEVEL
         export function topLevel(n: number) { return n + 1; }
         export const table = { topLevel };
-        export const frozen = Object.freeze({ pick(n: number) { return n + 1; } });
-        export const freezeLater = { pick(n: number) { return n + 1; } };
+        export const frozen = Object.freeze({
+          // flowguard: same FROZEN
+          pick(n: number) { return n + 1; } });
+        export const freezeLater = {
+          // flowguard: same FREEZE_LATER
+          pick(n: number) { return n + 1; } };
         Object.freeze(freezeLater);
-        export class Store { total(n: number) { return n + 1; } }
+        export class Store {
+          // flowguard: same STORE
+          total(n: number) { return n + 1; } }
     """
     edges = """
         const source = { n: 1 };
-        export const withSpread = { pick(n: number) { return n + 1; }, ...source };
-        export const twice = { pick(n: number) { return n + 0; }, pick(n: number) { return n + 1; } };
-        export const left = { pick(n: number) { return n + 1; } }, right = 0;
-        export const keyed = { ['comp'](n: number) { return n + 1; }, 'string': (n: number) => n + 1 };
-        export const checked = ({ pick(n: number) { return n + 1; } } as const) satisfies { pick(n: number): number };
+        export const withSpread = {
+          // flowguard: same WITH_SPREAD
+          pick(n: number) { return n + 1; }, ...source };
+        export const twice = { pick(n: number) { return n + 0; },
+          // flowguard: same TWICE
+          pick(n: number) { return n + 1; } };
+        export const left = {
+          // flowguard: same LEFT
+          pick(n: number) { return n + 1; } }, right = 0;
+        export const keyed = {
+          // flowguard: same KEYED_COMP
+          ['comp'](n: number) { return n + 1; },
+          'string': (n: number) => n + 1 };
+        export const checked = ({
+          // flowguard: same CHECKED
+          pick(n: number) { return n + 1; } } as const) satisfies { pick(n: number): number };
         ;(globalThis as any).checkedValue = checked.pick(1);
+        // flowguard: same STANDALONE
         export const standalone = (n: number) => n + 1;
         export const alias = standalone;
     """
@@ -1966,13 +2226,14 @@ def test_vitest_wraps_members_where_they_appear_without_changing_project_observa
     assert code == plain_code and tests == plain_tests, text
     assert json.loads(observation.read_text(encoding='utf-8')) == plain_data, text
     heading, changed, not_compared = _block(text)
-    assert ': 0 red, 2 changed, 11 not compared;' in heading, text
-    assert changed == ("changed: service.label (service.ts:2): (active=false) was 'Inactive', now 'Off'; 1/2 inputs differ "
+    assert ': 0 red, 2 changed, 10 not compared;' in heading, text
+    assert changed == ("changed: service.label (service.ts:3): (active=false) was 'Inactive', now 'Off'; 1/2 inputs differ "
                        '-> if you meant it, say so +1 more: python -m flowguard show --last'), changed
-    assert not_compared.startswith('not compared: 11 functions (') and not_compared.endswith(' -> not a failure'), not_compared
+    # 7.0 (U5): each is an agreement; its reason is in show --last (below)
+    assert not_compared == 'not compared: KEYED_COMP (edges.ts:13) (unverified) +9 more: python -m flowguard show --last', not_compared
     shown = _cli_fixture.last(root)
-    assert "changed: service.label (src/service.ts:2): (active=false) was 'Inactive', now 'Off'" in shown, shown
-    assert 'changed: service.arrow (src/service.ts:6): (n=1) was 2, now 3' in shown, shown
+    assert "changed: service.label (src/service.ts:3): (active=false) was 'Inactive', now 'Off'" in shown, shown
+    assert 'changed: service.arrow (src/service.ts:11): (n=1) was 2, now 3' in shown, shown
     assert 'service.double' not in changed + not_compared and 'service.double' not in shown, shown
     for reason in ('is async', 'reads this', 'a getter or setter is not wrapped',
                    'a spread after it in its object can replace it', 'its key is written twice in its object',
@@ -1996,10 +2257,12 @@ def test_vitest_global_setup_and_reported_error_frames_match_the_unwrapped_proje
                         '"devDependencies":{"vitest":"' + VITEST + '"}}',
         'vitest.config.mjs': config,
         'vitest.plain.mjs': config.replace(", 'flowguard.static.test.mjs'", ''),
-        'src/failure.ts': "export function read() { return 'ready'; }\n"
+        # 7.0 (U5): each recorded function is marked; the marks keep the separator and CRLF lines before them
+        'src/failure.ts': "// flowguard: same READ\nexport function read() { return 'ready'; }\n"
                           "/* one line\u2028next line */\r\n"
-                          "export const service = { fail() { throw new Error('own method'); } }; "
-                          "export function fail() { throw new Error('own function'); }\r\n",
+                          "export const service = {\r\n  // flowguard: same SERVICE_FAIL\r\n"
+                          "  fail() { throw new Error('own method'); } };\r\n"
+                          "// flowguard: same FAIL\r\nexport function fail() { throw new Error('own function'); }\r\n",
         'setup.ts': """
             import { read } from './src/failure';
             export default () => console.log('setup saw', read());
@@ -2061,6 +2324,7 @@ def test_vitest_plans_a_member_that_reads_a_changed_constant_and_keeps_its_membe
     source = """
         import { LIMIT } from './limit';
         export const service = {
+          // flowguard: same PASS
           pass: (n: number) => n >= LIMIT,
           keep() { return 1; },
         };
@@ -2069,8 +2333,8 @@ def test_vitest_plans_a_member_that_reads_a_changed_constant_and_keeps_its_membe
     _write(tmp_path, {'src/limit.ts': 'export const LIMIT = 4;', 'src/service.ts': '// A heading.\n' + textwrap.dedent(source).lstrip()})
     plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
     [point] = [row for entry in plan['files'].values() for row in entry['points']]
-    assert (point['fn'], point['why'], point['changed'], point['old_skip']) == (
-        'service.pass', 'a constant it reads changed: LIMIT', True, ''), point
+    assert (point['fn'], point['name'], point['anchored'], point['changed'], point['old_skip']) == (
+        'service.pass', 'PASS', True, True, ''), point
     assert _sealed(point['source'], point['call'], [3]) == {'value': False}
     assert _sealed(point['old_source'], point['call'], [3]) == {'value': True}
 
@@ -2343,6 +2607,7 @@ def test_a_careless_change_of_a_function_reading_a_folded_constant_is_changed(vi
             const FTE_SHARE_DECIMALS = 4;
             const FTE_SHARE_FACTOR = 10 ** FTE_SHARE_DECIMALS;
 
+            // flowguard: same ROUND_FTE_SHARE
             function roundFteShare(value: number): number {
               return Math.round(value * FTE_SHARE_FACTOR) / FTE_SHARE_FACTOR;
             }
@@ -2363,7 +2628,7 @@ def test_a_careless_change_of_a_function_reading_a_folded_constant_is_changed(vi
     code, text = _vitest(root, vitest_home)
     assert code == 0 and 'nonliteral constant' not in _cli_fixture.last(root), text
     changed = [line for line in _block(text) if line.startswith('changed: roundFteShare')]
-    assert changed == ['changed: roundFteShare (quantity.ts:4): (value=0.01875) was 0.0188, now 0.0187; 1/2 inputs differ '
+    assert changed == ['changed: roundFteShare (quantity.ts:5): (value=0.01875) was 0.0188, now 0.0187; 1/2 inputs differ '
                        '-> if you meant it, say so'], text
 
 
@@ -2376,6 +2641,7 @@ def test_a_changed_object_result_names_its_keys_and_each_input_is_printed_once(v
     _commit(root, {
         'package.json': '{"name":"keyed","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
         'src/snapshot.ts': '''
+            // flowguard: same SNAPSHOT_CONFIG
             export function parseSnapshotConfig(text: string) {
               const raw = JSON.parse(text);
               return { baseline: raw.baseline ?? 'none', reportVersion: raw.reportVersion ?? 1, version: raw.version ?? 1 };
@@ -2383,6 +2649,7 @@ def test_a_changed_object_result_names_its_keys_and_each_input_is_printed_once(v
         ''',
         'src/active.ts': '''
             export interface Person { name: string; code: string; entryDate: string | null; exitDate: string | null; rows: { a: number; b: string }[] }
+            // flowguard: same EMPLOYMENT_ACTIVE
             export function isEmploymentActive(person: Person, day: string): boolean {
               return (person.entryDate as string).localeCompare(day) <= 0 && (person.exitDate === null || day <= person.exitDate);
             }
@@ -2424,11 +2691,11 @@ def test_a_changed_object_result_names_its_keys_and_each_input_is_printed_once(v
     assert code == 0, text
     heading, changed = _block(text)
     assert ': 0 red, 2 changed;' in heading, text
-    assert changed.startswith('changed: isEmploymentActive (active.ts:2): '), changed
+    assert changed.startswith('changed: isEmploymentActive (active.ts:3): '), changed
     assert changed.endswith('differ; 2 of them raised before and return now -> if you meant it, say so '
                             '+1 more: python -m flowguard show --last'), changed
     shown = _cli_fixture.last(root).splitlines()
-    full = shown.index("changed: parseSnapshotConfig (src/snapshot.ts:1): (text='{\"baseline\":\"b1\",\"reportVersion\":2,\"version\":3}') "
+    full = shown.index("changed: parseSnapshotConfig (src/snapshot.ts:2): (text='{\"baseline\":\"b1\",\"reportVersion\":2,\"version\":3}') "
                        "now adds demandPeriodConvention='legacy-half-open' (3 other keys equal); 3/3 inputs differ -> if you meant it, say so")
     assert shown[full + 1:full + 4] == [
         '    in full: was {"baseline": "b1", "reportVersion": 2, "version": 3}, now {"baseline": "b1", "demandPeriodConvention": '
@@ -2440,7 +2707,7 @@ def test_a_changed_object_result_names_its_keys_and_each_input_is_printed_once(v
         'was {"baseline": "none", "reportVersion": 1, "version": 5}, now {"baseline": "none", "demandPeriodConvention": '
         '"inclusive", "reportVersion": 1, "version": 5}'], shown
     # two of the three people's inputs differ (an open entry date threw and now answers): two people are printed
-    active = [index for index, line in enumerate(shown) if line.startswith('changed: isEmploymentActive (src/active.ts:2): ')]
+    active = [index for index, line in enumerate(shown) if line.startswith('changed: isEmploymentActive (src/active.ts:3): ')]
     assert len(active) == 1
     assert shown[active[0]].endswith(
         '; 2/3 inputs differ; 2 of them raised before and return now -> if you meant it, say so'), shown
@@ -2533,16 +2800,20 @@ def test_type_guard_copies_are_compared_and_a_pair_this_change_broke_is_red(vite
     assert _sealed('function f() { for (;;) {} }', 'f', []) == {'reason': 'sealed execution failed or timed out'}
 
 
-PT_LABELS = """export function businessPersonLabel(record: { name: string; dept?: string }): string {
+PT_LABELS = """// flowguard: same PERSON_LABEL
+export function businessPersonLabel(record: { name: string; dept?: string }): string {
   return `${record.name} [${record.dept ?? 'directory unavailable'}]`;
 }
 
+// flowguard: same BUSINESS_DRAFT
 export function createBusinessDraft(record?: { name: string }): { title: string } {
   return { title: record?.name ?? '' };
 }
 
+// flowguard: same OVER
 export function over(x: number): boolean { return x > 3; }
 
+// flowguard: same RATIO
 export function ratio(x: number): number { return x * 2; }
 """
 
@@ -2574,19 +2845,20 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
     # The green terminal block keeps both named gaps. The receipt still verifies both complete comparison results.
     brief = _block(text)
     assert len(brief) == 3 and ': 0 red, 2 changed, 2 not compared;' in brief[0], text
-    assert brief[1].startswith('changed: over (labels.ts:9): (x=3) was false, now true'), text
-    assert 'ratio (labels.ts:11): (x=2) was 4, now 6' in brief[1], text
-    assert brief[2] == ('not compared: 2 functions: businessPersonLabel (labels.ts:1) and '
-                        'createBusinessDraft (labels.ts:5) (parameters differ from the baseline) -> not a failure'), text
+    assert brief[1].startswith('changed: over (labels.ts:12): (x=3) was false, now true'), text
+    assert 'ratio (labels.ts:15): (x=2) was 4, now 6' in brief[1], text
+    # 7.0 (U5): both are agreements now, which the compact line groups; their reason is in the receipt below
+    assert brief[2] == ('not compared: PERSON_LABEL (labels.ts:2), BUSINESS_DRAFT (labels.ts:7) '
+                        '(unverified agreements or checks) -> run their tests or check these items'), text
     receipt = _cli_fixture.last(root)
     assert [line for line in receipt.splitlines() if line.startswith('changed: ')] == [
-        'changed: over (src/labels.ts:9): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so',
-        'changed: ratio (src/labels.ts:11): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], receipt
+        'changed: over (src/labels.ts:12): (x=3) was false, now true; 1/1 inputs differ -> if you meant it, say so',
+        'changed: ratio (src/labels.ts:15): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], receipt
     assert _cli_fixture.unchecked(root) == {
-        'businessPersonLabel (src/labels.ts:1)': ['parameters differ from the baseline (was businessPersonLabel(record), '
-                                                  'now businessPersonLabel(kind, record))'],
-        'createBusinessDraft (src/labels.ts:5)': ['parameters differ from the baseline (was createBusinessDraft(record), '
-                                                  'now createBusinessDraft(kind, record))']}, _cli_fixture.last(root)
+        'PERSON_LABEL (src/labels.ts:2)': ['parameters differ from the baseline (was businessPersonLabel(record), '
+                                           'now businessPersonLabel(kind, record))'],
+        'BUSINESS_DRAFT (src/labels.ts:7)': ['parameters differ from the baseline (was createBusinessDraft(record), '
+                                             'now createBusinessDraft(kind, record))']}, _cli_fixture.last(root)
 
 
 def test_same_name_copies_whose_parameters_differ_where_an_input_fills_them_are_named_as_such(vitest_home):
@@ -2666,7 +2938,8 @@ def _assert_project_scope_finding(root, shown, expected):
     [row] = [line for line in shown if line.startswith(kind + ': ')]
     assert all(word in row for word in ('PROJECT_SCOPE', 'canView', 'visibleProjects', 'take different parameters')), row
     if row != expected:
-        assert row.endswith('+1 more: ' + signals.MORE), row
+        # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+        assert row.endswith('... more: ' + signals.MORE), row
     saved = _cli_fixture.last(root).splitlines()
     assert expected.replace('scope.ts:', 'api/src/scope.ts:') in saved, saved
 
@@ -3004,10 +3277,11 @@ def test_a_filtered_vitest_run_keeps_the_missing_map_check_visible_alongside_tes
     The combined compact row names the missing map report before the three functions the project tests exercised.
     A full run still lists the exercised functions and has no map warning."""
     root = vitest_home / 'more-filtered'
+    # 7.0 (U5): the three not compared functions are agreements; withTax, edited and called without a mark, says nothing
     more = ("import { tax } from './rates';\nlet counter = 0;\nexport function withTax(x: number): number { return x * tax; }\n"
-            "export function next(): number { counter += 1; return counter; }\n"
-            "export function asMap(x: number): Map<number, number> { return new Map([[x, x]]); }\n"
-            "export function fnResult(x: number) { return () => x; }\n")
+            "// flowguard: same NEXT\nexport function next(): number { counter += 1; return counter; }\n"
+            "// flowguard: same AS_MAP\nexport function asMap(x: number): Map<number, number> { return new Map([[x, x]]); }\n"
+            "// flowguard: same FN_RESULT\nexport function fnResult(x: number) { return () => x; }\n")
     _commit(root, {
         'package.json': '{"name":"more-filtered","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
         'src/rates.ts': 'export const tax = 2;\n',
@@ -3024,24 +3298,31 @@ def test_a_filtered_vitest_run_keeps_the_missing_map_check_visible_alongside_tes
     (root / 'src/more.ts').write_text(more.replace('x * tax', 'x * tax + 0').replace('counter += 1', 'counter += 1 + 0')
                                       .replace('[[x, x]]', '[[x, x + 0]]').replace('() => x', '() => x + 0'),
                                       encoding='utf-8', newline='\n')
-    functions = ('not compared: 3 functions ran in project tests (only JSON data arguments and results are recorded, '
-                 'or uses imported or mutable binding counter) -> sealed comparison unavailable')
+    functions = ('AS_MAP (more.ts:7), FN_RESULT (more.ts:9), NEXT (more.ts:5) (unverified agreements or checks) '
+                 '-> run their tests or check these items')
     code, text = _vitest(root, vitest_home, 'tests/more.test.ts')
     shown = _block(text)
     scope = 'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run)'
-    tested = functions.removeprefix('not compared: ').removesuffix(' -> sealed comparison unavailable')
-    assert code == 0 and ': 0 red, 1 not compared; ' in shown[0] and shown[1:] == [f'{scope} | {tested}'], text
+    assert code == 0 and ': 0 red, 4 not compared; ' in shown[0] and shown[1:] == [f'{scope} | {functions}'], text
     saved = _cli_fixture.last(root)
     assert 'not compared: flowguard.static.test.mjs -> not a failure' in saved.splitlines()
     assert f'    {signals.MAP_CHECKS_NOT_RUN}' in saved.splitlines()
     assert saved.count('    only JSON data arguments and results are recorded') == 2
     assert '    uses imported or mutable binding counter' in saved.splitlines()
+    assert 'withTax' not in saved, saved
     code, text = _vitest(root, vitest_home)
     shown = _block(text)
-    assert code == 0 and ': 0 red; ' in shown[0] and shown[1:] == [functions], text
+    assert code == 0 and ': 0 red, 3 not compared; ' in shown[0] and shown[1:] == [f'not compared: {functions}'], text
+    assert 'withTax' not in _cli_fixture.last(root), _cli_fixture.last(root)
 
 
-def test_vitest_counts_test_identities_for_changed_async_functions_and_names_unreached_edits(vitest_home):
+def test_vitest_counts_test_identities_for_marked_functions_and_names_unreached_edits(vitest_home):
+    """7.0 (U5): the tests that entered a marked function are counted by identity (SAMPLED: three tests, two of one
+    name). A marked function this change edits, in a module the tests loaded, that no test entered is one `not checked
+    in this run` line (ORPHAN); so is one in a module no test loaded, as the workers that ran the tests reported them
+    (UNLOADED, review of U5). The async FEE copies, whose calls are not recorded, stay not compared. The async
+    functions this change edits without a mark (active, nested) are not observed and say nothing, nor does an
+    unchanged one."""
     root = vitest_home / 'test-identity'
     source = '''
         export const held = new Error('original rejection');
@@ -3051,7 +3332,9 @@ def test_vitest_counts_test_identities_for_changed_async_functions_and_names_unr
             return value + 1;
         }
         export async function nested(value: number) { return value + 1; }
+        // flowguard: same SAMPLED
         export function sampled(value: number) { return value + 1; }
+        // flowguard: same ORPHAN
         export function orphan_edit(value: number) { return value + 1; }
         export function unchanged(value: number) { return value - 1; }
         // flowguard: same FEE
@@ -3060,7 +3343,7 @@ def test_vitest_counts_test_identities_for_changed_async_functions_and_names_unr
     _commit(root, {
         'package.json': '{"name":"test-identity","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
         'src/amount.ts': source,
-        'src/unloaded.ts': 'export function uninstrumented(value: number) { return value + 1; }\n',
+        'src/unloaded.ts': '// flowguard: same UNLOADED\nexport function uninstrumented(value: number) { return value + 1; }\n',
         'src/preview.ts': '// flowguard: same FEE\nexport async function preview(value: number) { return value + 1; }\n',
         'tests/together.test.ts': '''
             import { it, expect } from 'vitest';
@@ -3093,45 +3376,154 @@ def test_vitest_counts_test_identities_for_changed_async_functions_and_names_unr
     _commit(root, message='wired')
     _write(root, {
         'src/amount.ts': source.replace('value + 1', '1 + value'),
-        'src/unloaded.ts': 'export function uninstrumented(value: number) { return 1 + value; }\n',
+        'src/unloaded.ts': '// flowguard: same UNLOADED\nexport function uninstrumented(value: number) { return 1 + value; }\n',
     })
+    orphan = textwrap.dedent(source).lstrip().splitlines().index('export function orphan_edit(value: number) { return value + 1; }') + 1
     data = root / 'results.json'
     code, text = _vitest(root, vitest_home, 'tests/', '--reporter=default', '--reporter=json', f'--outputFile.json={data}')
     assert code == 0, text
     assert json.loads(data.read_text(encoding='utf-8'))['numPassedTests'] == 3
     block = '\n'.join(_block(text))
     assert 'map checks did not report to this vitest run' in block, block
-    assert re.search(r'orphan_edit \(amount.ts:\d+\).*ran in 0 tests', block), block
-    assert re.search(r'not compared: .*FEE', block) and block.endswith('+2 more: ' + signals.MORE), block
-    assert 'unchanged' not in block and 'uninstrumented' not in block, block
+    assert f'ORPHAN (amount.ts:{orphan}) not reached by any test' in block and 'ran in' not in block, block
+    assert 'UNLOADED (unloaded.ts:2) not reached by any test' in block and 'UNLOADED (unloaded.ts:2) (' not in block, block
+    assert re.search(r'not compared: .*FEE', block), block
+    assert 'unchanged' not in block and 'active' not in block and 'nested' not in block, block
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
     cfg = load_config(root)
     run = cache.read_last(cfg, cache.vitest_scope(cfg, root))
     observed = {function.rpartition(':')[2]: tests for function, tests in run['function_tests'].items()}
-    assert len(set(observed['active'])) == len(set(observed['sampled'])) == 3, observed
-    assert len(observed['nested']) == 1, observed
+    assert len(set(observed['sampled'])) == 3 and observed['orphan_edit'] == [], observed
+    assert not {'active', 'nested', 'unchanged', 'uninstrumented'} & set(observed), observed
     saved = _cli_fixture.last(root)
-    assert saved.index('not compared: FEE') < saved.index('not compared: active'), saved
-    assert saved.index('not compared: orphan_edit') < saved.index('not compared: active'), saved
-    assert re.search(r'not compared: active [^\n]*\n(?:    [^\n]*\n)*?    ran in 3 tests\n', saved), saved
-    assert re.search(r'not compared: nested [^\n]*\n(?:    [^\n]*\n)*?    ran in 1 test\n', saved), saved
+    assert f'{signals.NOT_CHECKED}: ORPHAN (src/amount.ts:{orphan}) not reached by any test -> {signals.UNREACHED_STEP}' \
+        in saved.splitlines(), saved
+    assert 'not compared: FEE' in saved and 'not compared: ORPHAN' not in saved and 'ran in' not in saved, saved
+    assert f'{signals.NOT_CHECKED}: UNLOADED (src/unloaded.ts:2) not reached by any test -> {signals.UNREACHED_STEP}' \
+        in saved.splitlines(), saved
+    assert 'not compared: UNLOADED' not in saved, saved
 
 
 def test_vitest_test_evidence_stays_in_the_selected_package(tmp_path):
+    """An agreement this change edits whose recorder was installed in a worker of this run, which no test entered, is
+    one `not checked in this run` line (7.0, U5), in the package of the run only; so is one whose module no worker
+    that reported its tests loaded (review of U5). Without that evidence (no entry and no worker that reported its
+    tests, or a worker whose recording was lost) it stays the not compared item it was."""
     from flowguard.intent.config import load_config
     from flowguard.intent.vitest import delivered, judge
-    files = ('web/app.ts', 'other/app.ts')
-    _commit(tmp_path, {file: 'export function edit(value: number) { return value + 1; }\n' for file in files})
-    _write(tmp_path, {file: 'export function edit(value: number) { return 1 + value; }\n' for file in files})
+    files = {'web/app.ts': 'WEB_EDIT', 'other/app.ts': 'OTHER_EDIT'}
+    function = '// flowguard: same {}\nexport function edit(value: number) {{ return {}; }}\n'
+    _commit(tmp_path, {file: function.format(name, 'value + 1') for file, name in files.items()})
+    _write(tmp_path, {file: function.format(name, '1 + value') for file, name in files.items()})
     plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
     points = {point['rel']: point['id'] for entry in plan['files'].values() for point in entry['points']}
-    result = judge(load_config(tmp_path), plan, [], tmp_path / 'web',
-                   function_tests={ident: [] for ident in points.values()})
+    cfg = load_config(tmp_path)
+    result = judge(cfg, plan, [], tmp_path / 'web', function_tests={ident: [] for ident in points.values()})
     assert result['function_tests'] == {points['web/app.ts']: []}
+    unreached = [(signals.NOT_CHECKED, 'same:WEB_EDIT', 'WEB_EDIT (web/app.ts:2) not reached by any test', ('web/app.ts:2',))]
     lines, _, _ = delivered(result)
-    assert [line.places for line in lines if signals.not_compared_details(line.detail)[0] == 'zero_tests'] == [('web/app.ts:1',)]
+    assert [(line.kind, line.name, line.text, line.places) for line in lines if line.kind in (signals.NOT_CHECKED, 'not compared')] == \
+        unreached, lines
+    assert not [line for line in lines if 'ran in' in line.text + ''.join(line.detail)], lines
+    # no worker that reported its tests loaded the module (no entry at all): the same one line
+    lines, _, _ = delivered(judge(cfg, plan, [], tmp_path / 'web', function_tests={}, tests_ran=True))
+    assert [(line.kind, line.name, line.text, line.places) for line in lines if line.kind in (signals.NOT_CHECKED, 'not compared')] == \
+        unreached, lines
+    # no evidence that no test reached it: the recorder's entry is missing and no worker reported its tests, or a
+    # worker's recording was incomplete
+    for function_tests, complete, ran in (({}, True, False), ({ident: [] for ident in points.values()}, False, True),
+                                          ({}, False, True)):
+        lines, _, _ = delivered(judge(cfg, plan, [], tmp_path / 'web', function_tests=function_tests, recording_complete=complete,
+                                      tests_ran=ran))
+        assert [(line.kind, line.text, signals.not_compared_details(line.detail)) for line in lines
+                if line.kind in (signals.NOT_CHECKED, 'not compared')] == [
+            ('not compared', 'WEB_EDIT (web/app.ts:2)', ('needs_review', None, ('not reached by any test',)))], lines
 
+
+HELPER = ('// flowguard: same TEST_SIDE\nexport function moved(x) {{ return x + {}; }}\n'
+          '// flowguard: same SPARE\nexport function spare(x) {{ return x + {}; }}\n')
+
+
+@pytest.mark.parametrize('folder', ['__tests__', 'tests'])
+def test_vitest_observes_agreements_only_and_a_rule_home_without_a_production_comment_as_before(vitest_home, folder):
+    """7.0 (U5), D2-D4 and the old valid example of a rule's home. plain (no mark, its result changed, a test calls it)
+    and idle (no mark, changed, never called) are not planned and say nothing. kept, the one function of its same
+    group, changed and called, keeps its changed line (D3). moved has no flowguard comment in the production code:
+    its only mark is a test-side `same TEST_SIDE` that the rule INCREMENT binds as its home; this change edits it and
+    a test calls it, and the rule is red on it as in 6.3.0, with the changed line of its edit, whose detail names the
+    rule whose home it is. spare, another test-side mark no rule binds, edited and called, says nothing. Review of the
+    U5 merge (V0): the same in a helper under tests/, which was never planned and said nothing."""
+    root = vitest_home / f'agreements-only-{folder}'
+    _commit(root, {
+        'package.json': '{"name":"agreements-only","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/kept.ts': '// flowguard: same KEPT\nexport function kept(x: number): number { return x + 1; }\n',
+        'src/plain.ts': 'export function plain(x: number): number { return x * 2; }\n'
+                        'export function idle(x: number): number { return x - 1; }\n',
+        f'{folder}/helper.mjs': HELPER.format(1, 1),
+        'tests/app.test.ts': ("import { expect, it } from 'vitest';\nimport { kept } from '../src/kept';\n"
+                              f"import {{ plain }} from '../src/plain';\nimport {{ moved, spare }} from '../{folder}/helper.mjs';\n"
+                              "it('calls them', () => { expect(kept(2)).toBeGreaterThan(0); expect(plain(3)).toBeGreaterThan(0); "
+                              "expect(moved(5)).toBeGreaterThan(0); expect(spare(5)).toBeGreaterThan(0); });\n"),
+        'tests/intent/increment.py': '''
+            from flowguard.intent import rule
+            @rule('INCREMENT', decides='the next number', fields={'x': int}, anchor='TEST_SIDE', source='assumed: one more')
+            def expected(x):
+                return x + 1
+        ''',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/kept.ts': '// flowguard: same KEPT\nexport function kept(x: number): number { return x + 2; }\n',
+                  'src/plain.ts': 'export function plain(x: number): number { return x * 3; }\n'
+                                  'export function idle(x: number): number { return x - 2; }\n',
+                  f'{folder}/helper.mjs': HELPER.format(2, 3)})
+    plan = json.loads(Path(_prepare(root)['plan']).read_text(encoding='utf-8'))
+    planned = {point['fn']: (point['anchored'], point['why']) for entry in plan['files'].values() for point in entry['points']}
+    # the test-side marks are possible homes; the report keeps the one a rule binds
+    assert planned == {'kept': (True, ''), 'moved': (False, 'its code changed'), 'spare': (False, 'its code changed')}, planned
+    code, text = _vitest(root, vitest_home)
+    block = _block(text)
+    assert code == 1 and re.search(r': 1 red, 2 changed; [0-9.]+ s$', block[0]), text
+    assert 'red: rule INCREMENT: x=5: rule 6, code 7 at helper.mjs:moved -> change the code so helper.mjs:moved ' \
+           'follows rule INCREMENT' in block, block
+    shown = _cli_fixture.last(root)
+    lines = shown.splitlines()
+    assert 'changed: kept (src/kept.ts:2): (x=2) was 3, now 4; 1/1 inputs differ -> if you meant it, say so' in lines, shown
+    changed = f'changed: moved ({folder}/helper.mjs:2): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert lines[lines.index(changed) + 1] == '    the home of rule INCREMENT: compared because its code changed', shown
+    assert 'no flowguard comment' not in shown, shown
+    # spare was recorded (only the report loads the rules), so its recording time is listed, and nothing else
+    [slowest] = [line for line in lines if line.startswith('slowest observations: ')]
+    assert f'{folder}/helper.mjs:spare ' in slowest, slowest
+    said = '\n'.join(line for line in lines if line != slowest)
+    assert 'plain' not in said and 'idle' not in said and 'spare' not in said and 'ran in' not in said, shown
+
+
+def test_vitest_names_an_edited_agreement_no_test_reached_in_one_not_checked_line(vitest_home):
+    """7.0 (U5): CAP, the one function of its same group, is edited; a test loads its module and calls another
+    function of it, never capped. The run proves no test entered it: one `not checked in this run` line names it, not
+    a failure and not in the counts, never `ran in 0 tests`, and no not compared line beside it."""
+    root = vitest_home / 'agreement-unreached'
+    source = ('// flowguard: same CAP\nexport function capped(x: number): number {{ return Math.min(x, {}); }}\n'
+              'export function other(x: number): number {{ return x; }}\n')
+    _commit(root, {
+        'package.json': '{"name":"agreement-unreached","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/cap.ts': source.format(10),
+        'tests/cap.test.ts': ("import { expect, it } from 'vitest';\nimport { other } from '../src/cap';\n"
+                              "it('calls the other function', () => { expect(other(1)).toBe(1); });\n"),
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'src/cap.ts': source.format(12)})
+    code, text = _vitest(root, vitest_home)
+    block = _block(text)
+    assert code == 0 and re.search(r'\): 0 red; [0-9.]+ s$', block[0]), text
+    said = f'{signals.NOT_CHECKED}: CAP (cap.ts:2) not reached by any test -> {signals.UNREACHED_STEP}'
+    assert block[1:] == [said], text
+    assert 'ran in 0 tests' not in text and 'not compared' not in '\n'.join(block), text
+    shown = _cli_fixture.last(root)
+    assert shown.count('not reached by any test') == 1 and 'not compared: CAP' not in shown, shown
 
 def test_a_known_site_is_touched_by_an_edit_of_its_text_and_not_by_an_edit_beside_it_as_in_pytest(vitest_home):
     # Review of 4.3: vitest counted a change of a function's sealed text as touching its site, and pytest only a
@@ -3252,16 +3644,16 @@ def test_the_session_test_has_one_name_in_every_project_and_on_every_machine(vit
 
 def test_a_recorded_function_keeps_its_stack_positions_after_a_line_or_paragraph_separator(vitest_home):
     # JavaScript ends a line at U+2028 and U+2029 too: the recorder's source map counts lines the same way,
-    # so a stack position inside a recorded function is the one vitest gives without FlowGuard (line 7, column 13).
+    # so a stack position inside a recorded function is the one vitest gives without FlowGuard (line 8, column 13).
     root = vitest_home / 'separators'
     _commit(root, {
         'package.json': '{"name":"separators","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
         'src/grade.ts': ("/* a note\u2028with a line separator */\nexport const NOTE = 'x\u2029y';\n"
-                         "export const seen: string[] = [];\nexport function grade(n: number): string {\n"
+                         "export const seen: string[] = [];\n// flowguard: same GRADE\nexport function grade(n: number): string {\n"
                          "  seen.push(new Error('in').stack!.split('\\n')[1].trim());\n"
                          "  return n >= 5 ? 'pass' : 'fail';\n}\n"),
         'tests/grade.test.ts': ("import { expect, it } from 'vitest';\nimport { grade, seen } from '../src/grade';\n"
-                                "it('grades', () => { expect(grade(5)).toBe('pass'); expect(seen[0]).toMatch(/grade\\.ts:7:13\\)$/); });\n"),
+                                "it('grades', () => { expect(grade(5)).toBe('pass'); expect(seen[0]).toMatch(/grade\\.ts:8:13\\)$/); });\n"),
     })
     assert _flowguard(root, 'init')[0] == 0
     _commit(root, message='wired')
@@ -3618,6 +4010,10 @@ def test_three_same_name_copies_are_counted_by_answer_and_the_red_leaves_the_cho
 
 
 def test_a_run_lists_only_its_own_packages_unreached_points_one_per_place(vitest_home):
+    """The web run lists the edited B_LIMIT copies no web test loaded, one per place, and never api's API_LIMIT. Since
+    the review of 7.0 (U5) a module no worker that reported its tests loaded is the run's evidence that no test reached
+    its function: the copies are on the uncounted `not checked in this run` line, as an edited agreement in a loaded
+    module that no test entered is, no longer a not compared item."""
     root = vitest_home / 'mono'
     _commit(root, {
         'web/package.json': '{"name": "web", "private": true, "type": "module", "scripts": {"test": "vitest run"}, '
@@ -3642,10 +4038,12 @@ def test_a_run_lists_only_its_own_packages_unreached_points_one_per_place(vitest
                                  encoding='utf-8')
     code, text = _vitest(root / 'web', vitest_home)
     assert code == 0, text
-    assert _block(text)[1:] == ['not compared: B_LIMIT (b.ts:2), B_LIMIT (c.ts:2) (unverified agreements or checks) '
-                                '-> run their tests or check these items'], text
-    assert _cli_fixture.unchecked(root) == {'B_LIMIT (web/src/b.ts:2)': ['not reached by any test'],
-                                            'B_LIMIT (web/src/c.ts:2)': ['not reached by any test']}, text
+    assert _block(text)[1:] == [f'{signals.NOT_CHECKED}: B_LIMIT (b.ts:2) not reached by any test | B_LIMIT (c.ts:2) '
+                                f'not reached by any test -> {signals.UNREACHED_STEP}'], text
+    assert _cli_fixture.unchecked(root) == {}, text
+    saved = [line for line in _cli_fixture.last(root).splitlines() if line.startswith(f'{signals.NOT_CHECKED}: ')]
+    assert saved == [f'{signals.NOT_CHECKED}: B_LIMIT (web/src/{name}.ts:2) not reached by any test -> {signals.UNREACHED_STEP}'
+                     for name in 'bc'], text
     assert 'API_LIMIT' not in text and 'api/src' not in text, text      # no web test can reach the api package
 
 
@@ -3876,6 +4274,58 @@ def test_records_twenty_distinct_primitive_calls_without_removing_its_wrapper(vi
     assert code == 0 and _cli_fixture.unchecked(root)['SAMPLE (src/sample.ts:3)'] == ['uses imported or mutable binding calls'], text
 
 
+def test_copies_whose_recording_stopped_at_twenty_inputs_are_never_summarised_as_agreeing(vitest_home):
+    """Review of the U5 merge (B2), as pytest's `Runtime.full`: the FORMATTED copies agree on every input but 'zz',
+    where the edited right copy answers otherwise. Below the cap the summary counts every call whose arguments are no
+    JSON data (two of the left copy, one of the right). Such a call takes none of a function's twenty distinct inputs:
+    after twenty-five of them a disagreeing input is still recorded, and red. Once twenty distinct inputs of the left
+    copy are recorded, its later calls are neither recorded nor counted: the copies were summarised as agreeing on 21
+    inputs with 3 calls not recorded, while six had been and the copies disagreed on 'zz', called after the cap. Now
+    nothing says they agree, and each copy keeps its not compared item."""
+    root = vitest_home / 'recording-stopped'
+    source = """
+        // flowguard: same FORMATTED
+        export function label(value: unknown) {
+          if (typeof value !== 'string') return null;
+          return value.toLowerCase();
+        }
+    """
+    left = lambda body: ("import { it } from 'vitest';\nimport { label } from '../left/label';\n"
+                         "it('formats the first labels', () => {\n" + body + "});\n")
+    refused = lambda count: '  label(undefined);\n' * count
+    strings = lambda count: ''.join(f"  label('a{index}');\n" for index in range(count))
+    _commit(root, {
+        'package.json': '{"name":"recording-stopped","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'left/label.ts': source,
+        'right/label.ts': source,
+        'tests/left.test.ts': left(refused(2) + strings(4)),
+        'tests/right.test.ts': ("import { expect, it } from 'vitest';\nimport { label } from '../right/label';\n"
+                                "it('formats the second label', () => {\n  expect(label('B')).toBe('b');\n"
+                                "  expect(label(undefined)).toBe(null);\n});\n"),
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'right/label.ts': source.replace('return value.toLowerCase();',
+                                                   "if (value === 'zz') return 'other';\n  return value.toLowerCase();")})
+    code, text = _vitest(root, vitest_home)
+    shown = _cli_fixture.last(root)
+    assert code == 0 and shown.count('FORMATTED: compared on 5 inputs: agree; 3 calls not recorded (non-JSON arguments)') == 1, shown
+    assert not any(subject.startswith('FORMATTED') for subject in _cli_fixture.unchecked(root)), shown
+
+    _write(root, {'tests/left.test.ts': left(refused(25) + strings(4) + "  label('zz');\n")})
+    code, text = _vitest(root, vitest_home)
+    assert code == 1 and "red: same FORMATTED: on value='zz': left/label.ts:label returns 'zz', right/label.ts:label " \
+                         "returns 'other' -> decide which copy is right, then make the other agree" in _block(text), text
+
+    _write(root, {'tests/left.test.ts': left(refused(2) + strings(20) + refused(3) + "  label('zz');\n")})
+    code, text = _vitest(root, vitest_home)
+    shown = _cli_fixture.last(root)
+    assert code == 0 and 'FORMATTED: compared on' not in shown, shown
+    unchecked = _cli_fixture.unchecked(root)
+    assert unchecked['FORMATTED (left/label.ts:2)'] == unchecked['FORMATTED (right/label.ts:2)'] == [
+        'only JSON data arguments and results are recorded'], shown
+
+
 def test_nonprimitive_arguments_are_untouched_and_the_real_value_is_returned(vitest_home):
     root = vitest_home / 'primitive-only'
     _commit(root, {
@@ -3914,16 +4364,19 @@ def test_a_recorded_function_keeps_its_properties_prototype_constructor_and_sour
     _commit(root, {
         'package.json': '{"name":"properties","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
         'src/greet.ts': '''
+            // flowguard: same GREET
             export function greet(name: string): string {
               return 'hi ' + name;
             }
             Object.assign(greet, { prefix: 'hi' });
 
+            // flowguard: same SHOUT
             export function shout(name: string): string {
               return name.toUpperCase();
             }
             (shout as any).level = 2;
 
+            // flowguard: same POINT
             export function Point(this: any, x: number) {
               this.x = x;
             }
@@ -3966,7 +4419,7 @@ def test_a_recorded_function_keeps_its_properties_prototype_constructor_and_sour
     code, text = _vitest(root, vitest_home)
     assert code == 0 and re.search(r'Tests +5 passed \(5\)', text), text      # three of the project's, two of FlowGuard
     # the calls were recorded through the same functions
-    assert "changed: shout (greet.ts:6): (name='a ') was 'A ', now 'A'; 1/2 inputs differ -> if you meant it, say so" in _block(text), text
+    assert "changed: shout (greet.ts:8): (name='a ') was 'A ', now 'A'; 1/2 inputs differ -> if you meant it, say so" in _block(text), text
 
 
 def _judged(root, records, package=None, **options):
@@ -4004,22 +4457,57 @@ def test_an_incomplete_observation_summary_keeps_the_argument_refusal(tmp_path):
     assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',)}, lines
 
 
+def test_a_stopped_recording_keeps_the_argument_refusal(tmp_path):
+    """Review of the U5 merge (B2): the copies agree on every recorded input and one has two calls whose arguments are
+    no JSON data, which the summary counts. When the other copy's recorder says its recording stopped at twenty
+    distinct inputs, a later call of it was neither compared nor counted: nothing says the copies agree, and the
+    refusals keep their not compared item."""
+    source = '// flowguard: same LABEL\nexport function label(value: string) { return value; }\n'
+    _commit(tmp_path, {'src/a.ts': source, 'src/b.ts': source})
+    target, other = 'typescript/src/a.ts:label', 'typescript/src/b.ts:label'
+    records = [dict(id=target, args=['ok'], result='ok')]
+    result, lines = _judged(tmp_path, records, argument_refusals={target: 2})
+    assert result['comparisons'] == ['LABEL: compared on 1 input: agree; 2 calls not recorded (non-JSON arguments)'], result
+    assert not _reasons(lines), lines
+    result, lines = _judged(tmp_path, records, argument_refusals={target: 2}, recording_stopped={other})
+    assert result['agreed'] == {'LABEL'} and not result['comparisons'], result
+    assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',)}, lines
+
+
+def test_new_copies_whose_recording_stopped_are_not_said_to_agree(tmp_path):
+    """Review of the U5 fix round (B2): copies new since the baseline agree on every recorded input. Where a copy's
+    recording stopped at twenty distinct inputs, its later calls were not compared, so the comparison note names the
+    inputs compared and says why no agreement is given; it read `compared on 1 input: agree`."""
+    source = '// flowguard: same LABEL\nexport function label(value: string) { return value; }\n'
+    _commit(tmp_path, {'README.md': 'fixture\n'})
+    _write(tmp_path, {'src/a.ts': source, 'src/b.ts': source})
+    target, other = 'typescript/src/a.ts:label', 'typescript/src/b.ts:label'
+    records = [dict(id=target, args=['ok'], result='ok'), dict(id=other, args=['ok'], result='ok')]
+    new = 'new since the baseline (its history is not compared); '
+    result, _ = _judged(tmp_path, records)
+    assert result['comparisons'] == [new + 'same LABEL compared on 1 input: agree', "    (value='ok')"], result
+    result, _ = _judged(tmp_path, records, recording_stopped={other})
+    assert result['comparisons'] == [new + "same LABEL compared on 1 input: a copy's recording stopped at 20 inputs, "
+                                           "its later calls not compared", "    (value='ok')"], result
+
+
 def test_a_returned_call_whose_sealed_versions_both_raise_is_not_compared(tmp_path):
-    source = "export function guard(x: number) { if (Math.sqrt(x) === 0) throw new RangeError('zero'); return x; }\n"
+    source = "// flowguard: same GUARD\nexport function guard(x: number) { if (Math.sqrt(x) === 0) throw new RangeError('zero'); return x; }\n"
     _commit(tmp_path, {'src/guard.ts': source})
     _write(tmp_path, {'src/guard.ts': source.replace('return x;', 'return x + 0;')})
     call = dict(id='typescript/src/guard.ts:guard', args=[0])
     # A test can override Math.sqrt while both sealed versions use the native function.
     _, lines = _judged(tmp_path, [dict(call, result=0)])
     assert {line.kind for line in lines} == {'not compared'}, lines
-    assert _reasons(lines) == {'guard (src/guard.ts:1)': ('both versions raised the same exception',)}, lines
+    assert _reasons(lines) == {'GUARD (src/guard.ts:2)': ('both versions raised the same exception',)}, lines
     _, lines = _judged(tmp_path, [dict(call, raised=True)])
     assert not lines, lines
 
 
 def test_a_function_that_takes_and_returns_json_data_is_compared_sealed(tmp_path):
     # 4.3 compared only primitive results; a function that builds an object from a row is compared now.
-    _commit(tmp_path, {'src/edit.ts': 'export function edit(row: { id: string; n: number }) { return { id: row.id, value: row.n * 2 }; }\n'})
+    _commit(tmp_path, {'src/edit.ts': '// flowguard: same EDIT\n'
+                                      'export function edit(row: { id: string; n: number }) { return { id: row.id, value: row.n * 2 }; }\n'})
     path = tmp_path / 'src/edit.ts'
     path.write_text(path.read_text().replace('row.n * 2', 'row.n * 3'))
     records = [dict(id='typescript/src/edit.ts:edit', args=[{'id': 'a', 'n': 2}], result={'id': 'a', 'value': 6})]
@@ -4055,11 +4543,11 @@ def test_an_intent_name_5_0_removed_is_a_red_load_line_whose_step_is_its_replace
     # (`api.distinct`, refused as `IntentError: ...`) reads as the same line as one the loader refuses before it runs.
     from flowguard.intent.api import removed
     _commit(tmp_path, {
-        'src/a.ts': 'export function f(x: number) { return x + 1; }\n',
+        'src/a.ts': '// flowguard: same NEXT\nexport function f(x: number) { return x + 1; }\n',
         'tests/intent/order.py': "from flowguard.intent import precedes\nprecedes('SAVED', 'PUBLISHED', source='assumed: x')\n",
         'tests/intent/rules.py': "from flowguard.intent import api\napi.distinct('A', 'B')\n",
     })
-    (tmp_path / 'src/a.ts').write_text('export function f(x: number) { return x + 2; }\n')
+    (tmp_path / 'src/a.ts').write_text('// flowguard: same NEXT\nexport function f(x: number) { return x + 2; }\n')
     _, lines = _judged(tmp_path, [dict(id='typescript/src/a.ts:f', args=[1], result=3)])
     shown = sorted(f'{line.text} -> {line.step}' for line in lines if line.kind == 'red')
     assert shown == [f'load tests/intent/order.py:1: {removed("precedes")}; until then none of its file is checked',
@@ -4225,6 +4713,7 @@ def test_a_known_entry_naming_same_name_copies_speaks_for_their_old_difference_a
 
 FEE = '''import { GRACE } from "./limits";
 // A fee is due once the grace days have passed.
+// flowguard: same FEE_DUE
 export function fee(days: number) {
   const late = days > GRACE;
   return !late;
@@ -4776,14 +5265,14 @@ def test_a_task_start_folder_where_the_work_tree_now_has_a_file_of_that_name_sta
     same way. A folder there is no file at the task start: the file of that name is new, and its function is
     observed; a file that became a folder of that name is read as removed."""
     _commit(tmp_path, {'package.json': '{"name": "shop", "type": "module"}\n',
-                       'src/components/card.ts/index.ts': 'export function card(x: number) { return x + 1; }\n',
-                       'src/components/panel.ts': 'export function panel(x: number) { return x + 2; }\n'})
+                       'src/components/card.ts/index.ts': '// flowguard: same CARD\nexport function card(x: number) { return x + 1; }\n',
+                       'src/components/panel.ts': '// flowguard: same PANEL\nexport function panel(x: number) { return x + 2; }\n'})
     code, out = _flowguard(tmp_path, 'new-task')
     assert code == 0, out
     shutil.rmtree(tmp_path / 'src/components/card.ts')
     (tmp_path / 'src/components/panel.ts').unlink()
-    _write(tmp_path, {'src/components/card.ts': 'export function card(x: number) { return x + 3; }\n',
-                      'src/components/panel.ts/index.ts': 'export function panel(x: number) { return x + 4; }\n'})
+    _write(tmp_path, {'src/components/card.ts': '// flowguard: same CARD\nexport function card(x: number) { return x + 3; }\n',
+                      'src/components/panel.ts/index.ts': '// flowguard: same PANEL\nexport function panel(x: number) { return x + 4; }\n'})
     plan = _prepare(tmp_path)
     assert plan['status'] == 'on', plan
     observed = json.loads(Path(plan['plan']).read_text(encoding='utf-8'))
@@ -4806,15 +5295,19 @@ def test_an_import_of_a_folder_reads_its_index_file_at_the_task_start_too(tmp_pa
     not taken for the baseline), and an existing file at the exact path that is no script still ends the probe, so
     a `settings.ts` beside it is not taken instead."""
     _commit(tmp_path, {'package.json': '{"name": "app", "type": "module"}\n',
-                       'src/policy.ts': 'import { LIMIT } from "./settings";\nexport function allows(value: number) {\n  return value <= LIMIT;\n}\n',
+                       'src/policy.ts': 'import { LIMIT } from "./settings";\n// flowguard: same ALLOWS\n'
+                                        'export function allows(value: number) {\n  return value <= LIMIT;\n}\n',
                        'src/settings/index.ts': 'export const LIMIT = 3;\n',
-                       'src/rules.ts': 'import { CAP } from "./caps";\nexport function under(value: number) {\n  return value <= CAP;\n}\n',
+                       'src/rules.ts': 'import { CAP } from "./caps";\n// flowguard: same UNDER\n'
+                                       'export function under(value: number) {\n  return value <= CAP;\n}\n',
                        'src/caps': 'CAP = 9\n', 'src/caps.ts': 'export const CAP = 7;\n'})
     code, out = _flowguard(tmp_path, 'new-task')
     assert code == 0, out
-    _write(tmp_path, {'src/policy.ts': 'import { LIMIT } from "./settings";\nexport function allows(value: number) {\n  return value < LIMIT;\n}\n',
+    _write(tmp_path, {'src/policy.ts': 'import { LIMIT } from "./settings";\n// flowguard: same ALLOWS\n'
+                                       'export function allows(value: number) {\n  return value < LIMIT;\n}\n',
                       'src/settings/index.ts': 'export const LIMIT = 5;\n',
-                      'src/rules.ts': 'import { CAP } from "./caps";\nexport function under(value: number) {\n  return value < CAP;\n}\n'})
+                      'src/rules.ts': 'import { CAP } from "./caps";\n// flowguard: same UNDER\n'
+                                      'export function under(value: number) {\n  return value < CAP;\n}\n'})
     plan = _prepare(tmp_path)
     assert plan['status'] == 'on', plan
     allows = _planned(plan, 'src/policy.ts')['allows']
@@ -4894,11 +5387,16 @@ def test_a_red_rule_citing_an_option_the_owner_did_not_pick_prints_it_as_written
 WAITED = re.compile(r'; waited (\d+) s for \.flowguard/cache/(?:map|task)\.sqlite \(another FlowGuard run was writing it\); [0-9.]+ s$')
 
 
+def _over(package, test):
+    """src/limit.ts of `package`, its `over` marked as an agreement of its own (7.0: only marked functions are observed)."""
+    return f'// flowguard: same {package.upper()}_LIMIT\nexport function over(x: number): boolean {{\n  return x {test};\n}}\n'
+
+
 def _two_packages(root):
     files = {}
     for package in ('web', 'api'):
         files[f'{package}/package.json'] = '{"name": "%s", "private": true, "type": "module"}\n' % package
-        files[f'{package}/src/limit.ts'] = 'export function over(x: number): boolean {\n  return x > 3;\n}\n'
+        files[f'{package}/src/limit.ts'] = _over(package, '> 3')
     return _commit(root, files)
 
 
@@ -4911,8 +5409,7 @@ def test_each_package_s_first_line_says_how_long_its_own_preparation_waited_for_
     from tests.structure.test_transactions import holding
     root = _two_packages(tmp_path / 'pt')
     assert _flowguard(root, 'check', '--static')[0] == 0        # the map and the task baseline exist
-    (root / 'web/src/limit.ts').write_text('export function over(x: number): boolean {\n  return x >= 3;\n}\n',
-                                           encoding='utf-8', newline='\n')
+    (root / 'web/src/limit.ts').write_text(_over('web', '>= 3'), encoding='utf-8', newline='\n')
     monkeypatch.setattr(common, 'CACHE_NOTICE', 0.5)
     api = vitest.prepare(str(root), str(root / 'api'))
     holder = holding(root / '.flowguard/cache/task.sqlite', 'IMMEDIATE', 2)
@@ -4959,8 +5456,7 @@ def test_both_packages_whose_preparations_waited_for_the_cache_say_so_each(tmp_p
     root = _two_packages(tmp_path / 'pt')
     assert _flowguard(root, 'check', '--static')[0] == 0
     for package in ('web', 'api'):
-        (root / f'{package}/src/limit.ts').write_text('export function over(x: number): boolean {\n  return x >= 3;\n}\n',
-                                                      encoding='utf-8', newline='\n')
+        (root / f'{package}/src/limit.ts').write_text(_over(package, '>= 3'), encoding='utf-8', newline='\n')
     monkeypatch.setattr(common, 'CACHE_NOTICE', 0.5)
     built, prepared, holders = vitest.plan, {}, []
     boot = ('import sys\nfrom flowguard.map import common\ncommon.CACHE_NOTICE = 0.5\n'
@@ -5002,8 +5498,7 @@ def test_a_package_whose_preparation_did_not_wait_says_none_when_another_prepare
     from tests.structure.test_transactions import holding
     root = _two_packages(tmp_path / 'pt')
     assert _flowguard(root, 'check', '--static')[0] == 0
-    (root / 'web/src/limit.ts').write_text('export function over(x: number): boolean {\n  return x >= 3;\n}\n',
-                                           encoding='utf-8', newline='\n')
+    (root / 'web/src/limit.ts').write_text(_over('web', '>= 3'), encoding='utf-8', newline='\n')
     monkeypatch.setattr(common, 'CACHE_NOTICE', 0.5)
     holder = holding(root / '.flowguard/cache/map.sqlite', 'IMMEDIATE', 2)
     try:
@@ -5038,18 +5533,18 @@ def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_p
     from flowguard.intent import vitest
     root = _two_packages(tmp_path / 'pt')
     assert _flowguard(root, 'check', '--static')[0] == 0
-    (root / 'web/src/limit.ts').write_text('export function over(x: number): boolean {\n  return x >= 3;\n}\n',
-                                           encoding='utf-8', newline='\n')
+    (root / 'web/src/limit.ts').write_text(_over('web', '>= 3'), encoding='utf-8', newline='\n')
     web = vitest.prepare(str(root), str(root / 'web'))
-    (root / 'api/src/limit.ts').write_text('export function over(x: number): boolean {\n  return x >= 4;\n}\n',
-                                           encoding='utf-8', newline='\n')      # an edit meanwhile: another state
+    (root / 'api/src/limit.ts').write_text(_over('api', '>= 4'), encoding='utf-8', newline='\n')      # an edit meanwhile: another state
     api = vitest.prepare(str(root), str(root / 'api'))
     assert web['status'] == api['status'] == 'on' and web['plan'] != api['plan'] and Path(web['plan']).is_file(), (web, api)
     # The second web/ run replaces the first run's start note. The first run's plan remains leased.
     assert vitest.prepare(str(root), str(root / 'web'))['plan'] == api['plan'] and Path(web['plan']).is_file()
     capsys.readouterr()
     observations = tmp_path / 'obs-web'
-    observations.mkdir()
+    observations.mkdir()            # a test called the marked function: its edit gives the same answer
+    (observations / 'obs-1-1.jsonl').write_text(json.dumps(dict(id='typescript/web/src/limit.ts:over', args=[4], result=True)) + '\n',
+                                               encoding='utf-8')
     assert vitest.report(str(root), web['plan'], str(observations), str(root / 'web')) == 0
     shown = capsys.readouterr().out.splitlines()
     assert ': 0 red; ' in shown[0] and not [line for line in shown if line.startswith('not compared')], shown
@@ -5077,13 +5572,18 @@ def _overlapping_apps(root):
         files.update({
             f'{package}/package.json': json.dumps(dict(name=package, private=True, type='module',
                                                        devDependencies={'vitest': VITEST})),
-            f'{package}/src/a.ts': 'export function f(x: number): number { return x + 1; }\n',
+            f'{package}/src/a.ts': _addend(package, 1),
         })
     return _commit(root, files)
 
 
+def _addend(package, addend):
+    """src/a.ts of `package`, its `f` marked as an agreement of its own (7.0: only marked functions are observed)."""
+    return f'// flowguard: same {package.upper()}_F\nexport function f(x: number): number {{ return x + {addend}; }}\n'
+
+
 def _edit_addend(root, package, addend):
-    _write(root, {f'{package}/src/a.ts': f'export function f(x: number): number {{ return x + {addend}; }}\n'})
+    _write(root, {f'{package}/src/a.ts': _addend(package, addend)})
 
 
 def _lease_report(root, plan, package, result):
@@ -5237,7 +5737,7 @@ def test_overlapping_real_vitest_runs_compare_each_prepared_source(vitest_home):
         raw, _ = process.communicate(timeout=120)
         text = display_text(ANSI.sub('', raw))
         assert process.returncode == 0 and 'its plan was removed' not in text, text
-        assert any(line.startswith(f'changed: f ({package}/src/a.ts:1): (x=1) was 2, now {expected}')
+        assert any(line.startswith(f'changed: f ({package}/src/a.ts:2): (x=1) was 2, now {expected}')
                    for line in _block(text)), text
 
     try:
@@ -5290,13 +5790,13 @@ def test_a_vitest_run_whose_preparation_waited_for_the_cache_says_so_in_its_firs
     from tests.structure.test_transactions import holding
     root = vitest_home / 'waited'
     _commit(root, {'package.json': '{"name":"waited","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
-                   'src/limit.ts': 'export function over(x: number): boolean {\n  return x > 3;\n}\n',
+                   'src/limit.ts': '// flowguard: same OVER\nexport function over(x: number): boolean {\n  return x > 3;\n}\n',
                    'tests/limit.test.ts': "import { it, expect } from 'vitest';\nimport { over } from '../src/limit';\n"
                                           "it('over', () => { expect(over(4)).toBe(true); });\n"})
     assert _flowguard(root, 'init')[0] == 0
     _commit(root, message='wired')
     assert _flowguard(root, 'check', '--static')[0] == 0        # the map is current: the next build writes the edit only
-    (root / 'src/limit.ts').write_text('export function over(x: number): boolean {\n  return x > 3 && x < 99;\n}\n',
+    (root / 'src/limit.ts').write_text('// flowguard: same OVER\nexport function over(x: number): boolean {\n  return x > 3 && x < 99;\n}\n',
                                        encoding='utf-8', newline='\n')
     holder = holding(root / '.flowguard/cache/map.sqlite', 'IMMEDIATE', 10)    # past CACHE_NOTICE (5 s) on a slow start
     try:

@@ -65,9 +65,12 @@ def _impact_fact(text):
     return re.split(r'; (?:\S+: )?\d+ other writers?\b', text, maxsplit=1)[0]
 
 
-def _bounded_impact(text, *paths):
+def _bounded_impact(text, *paths, counted=0):
     [line] = [line for line in text.splitlines() if line.startswith('impact: ')]
-    assert line.endswith(' +1 more: python -m flowguard show --last'), text
+    # `counted` impacts the line leaves out; its one finding, cut to fit, ends with `...` and the pointer, no count: it
+    # read `+1 more` (U5 review)
+    more = f' +{counted} more: ' if counted else '... more: '
+    assert line.endswith(more + 'python -m flowguard show --last'), text
     assert signals._width(line, paths) <= 200, text
     return line
 
@@ -2215,8 +2218,9 @@ export async function renumberSapNumber(prisma: any, id: string, oldNumber: numb
 """})
     code, text = _flowguard(tmp_path, 'check', '--static')
     red, = [line for line in text.splitlines() if line.startswith('red: ')]
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     compact = ('red: writers Project.lifecycleStatusId: proposal.service.ts:finalizeProposal writes Project.lifecycleStatusId outside '
-               'projectService.create, projectService.update +1 more: python -m flowguard show --last')
+               'projectService.create, projectService.update... more: python -m flowguard show --last')
     assert code == 1 and red == compact and signals._width(red, ('proposal.service.ts',)) <= 200, text
     code, receipt = _flowguard(tmp_path, 'show', '--last')
     assert code == 0 and (
@@ -3899,7 +3903,7 @@ def test_a_kept_writer_line_names_the_helper_that_writes_its_fields_only_under_a
              f'it calls _apply_default_model ({{}}:10), which writes them {WRITES_UNSEEN}')):
         _write(tmp_path, {path: _pemel_moved(call).replace(writes, helper_body, 1)})
         code, text = _flowguard(tmp_path, 'check', '--static', '--base', 'HEAD')
-        compact = _bounded_impact(text, 'model_preferences.py')
+        compact = _bounded_impact(text, 'model_preferences.py', counted=1)
         assert code == 0 and '2 impact;' in text.splitlines()[0] and 'ModelPreferences.default_model' in compact, text
         code, receipt = _flowguard(tmp_path, 'show', '--last')
         findings = [line for line in receipt.splitlines() if line.startswith('impact: ')]

@@ -165,7 +165,8 @@ def _lines(text, prefix='lead: '):
 
 def _compact_impact(text, *paths):
     [line] = _lines(text, 'impact: ')
-    summary, overflow, detail = line.rpartition(' +1 more: ')
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    summary, overflow, detail = line.rpartition('... more: ')
     assert overflow and detail == 'python -m flowguard show --last', text
     assert signals._width(line, paths) <= 200, line
     return line, summary
@@ -565,6 +566,57 @@ def test_copies_a_test_reached_only_with_dates_say_nothing_until_this_change_edi
     assert 'no recorded JSON inputs' in shown and 'ran in project tests' not in shown, shown
 
 
+DELIVERY_COPIES = """
+    # flowguard: same DELIVERY_WINDOW
+    def due(value, passthrough=False):
+        return value if passthrough else value == 'late'
+
+    # flowguard: same DELIVERY_WINDOW
+    def preview(value, passthrough=False):
+        return value if passthrough else value == 'late'
+"""
+
+
+def test_a_copy_called_only_with_non_json_arguments_is_named_once(tmp_path):
+    """Review of 7.0 (U5): this change edits `due`, and the only test calls it with an argument that is no JSON data, so
+    the copies have no recorded JSON input. 7.0 named `due` twice (`DELIVERY_WINDOW (policy.py:2), DELIVERY_WINDOW
+    (policy.py:2)`): its own line of the refused call and the group's `no recorded JSON inputs` line, shown at its first
+    copy. Now due's own line also says the group's reason and the group's line names only the copy without one, so
+    each copy is one item, its reasons its own. When both copies are called so, the group adds no line."""
+    _project(tmp_path, {'policy.py': DELIVERY_COPIES, 'tests/test_policy.py': """
+        from policy import due
+        def test_due():
+            assert due(object()) is False
+    """})
+    (tmp_path / 'policy.py').write_text(textwrap.dedent(DELIVERY_COPIES).lstrip().replace(
+        "value == 'late'", "'late' == value", 1), encoding='utf-8')
+    result = _pytest(tmp_path)
+    text = _text(result)
+    assert result.returncode == 0 and '1 passed' in result.stdout, text
+    block = _cli_fixture.block(result)
+    assert block[1:] == ['not compared: DELIVERY_WINDOW (policy.py:2), DELIVERY_WINDOW (policy.py:6) '
+                         '(unverified agreements or checks) -> run their tests or check these items'], text
+    assert ': 0 red, 2 not compared;' in block[0], block
+    assert _cli_fixture.unchecked(tmp_path) == {
+        'DELIVERY_WINDOW (policy.py:2)': ['argument value: object is not JSON data', 'no recorded JSON inputs'],
+        'DELIVERY_WINDOW': ['no recorded JSON inputs']}, _cli_fixture.last(tmp_path)
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    at = shown.index('not compared: DELIVERY_WINDOW -> not a failure')
+    assert shown[at + 1:at + 3] == ['    no recorded JSON inputs', '    at policy.py:6'], shown
+    assert '    1: argument value: object is not JSON data (policy.py:2)' in shown, shown
+
+    (tmp_path / 'tests/test_policy.py').write_text(
+        'from policy import due, preview\n\ndef test_due():\n    assert due(object()) is preview(object()) is False\n',
+        encoding='utf-8')
+    result = _pytest(tmp_path)
+    assert result.returncode == 0 and '1 passed' in result.stdout, _text(result)
+    assert _cli_fixture.block(result)[1:] == ['not compared: DELIVERY_WINDOW (policy.py:2), DELIVERY_WINDOW (policy.py:6) '
+                                              '(unverified agreements or checks) -> run their tests or check these items']
+    assert _cli_fixture.unchecked(tmp_path) == {
+        f'DELIVERY_WINDOW (policy.py:{line})': ['argument value: object is not JSON data', 'no recorded JSON inputs']
+        for line in (2, 6)}, _cli_fixture.last(tmp_path)
+
+
 # ---- round 22 F1: a same-name red names every copy's answer and chooses none -------------------------------
 
 def _copies(*bounds, owner=False):
@@ -786,9 +838,9 @@ def test_a_new_write_outside_a_data_owner_is_red_and_older_ones_are_the_old_ledg
     # Enter pytest's cached static route before --all, while leaving every real writer unchanged.
     (tmp_path / 'changed.py').write_text('def unrelated(): return 1\n', encoding='utf-8')
     code, text = _check(tmp_path, '--all')
+    # `unrelated`, edited and called by no test, is no agreement: it has no line of its own
     assert code == 0 and _block(text)[1:] == [
         'before: writers hires.reserved at store.py:legacy was broken at task start -> call reserve instead',
-        'not compared: unrelated (changed.py:1) -> not a failure',
     ], text
     (tmp_path / 'shop/api.py').write_text('def cancel(db, hire_id):\n    db.execute("UPDATE hires SET reserved = 0 WHERE id = ?", (hire_id,))\n', encoding='utf-8')
     code, text = _check(tmp_path)

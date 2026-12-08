@@ -1336,6 +1336,7 @@ class Reading:
     index: int = -1
     tests: set = field(default_factory=set)     # every test that called with this encoded input
     unrecorded_arguments: bool = False          # the only recording refusal was in the bound arguments
+    calls: int = 1      # the calls it stands for: a refused call after twenty such of its function joins the last
 
 class _ObserverHub:
     """One monitoring/trace owner, with local boundaries and optional discovery."""
@@ -1684,6 +1685,7 @@ class Runtime:
         self._texts, self._exported, self._loaded = {}, {}, {}     # project modules the sealed environment reads
         self._renames = None        # {path now: path at the baseline} of the files this change moved (`baseline_place`)
         self._seen, self._test, self.ran, self.seconds = {}, '', set(), 0.0
+        self._refused = {}          # {function: the readings of its calls whose arguments are no JSON data}
         self.observation_seconds = {}  # string sites only; timing keeps no observed function or value alive
         self.outcomes = {}          # each ordinary test's phases that did not pass: [(when, outcome, error)]
 
@@ -1919,6 +1921,11 @@ class Runtime:
             reading.tests.add(self.test)
             self._time_observation(reading.target, started)
             return original(*bound.args, **bound.kwargs)
+        # A call that cannot be encoded cannot be looked up again, and it is no distinct input: it never takes the hook
+        # off. Twenty such calls of a function keep a reading each, and a later one joins the last (`_refused_again`).
+        refused = self._refused.setdefault(function, []) if seen is not None and key is None and not named else None
+        if refused is not None and len(refused) >= 20:
+            return self._refused_again(refused[-1], original, bound, started, retain_actual)
         token = _PRIVATE.set(True)
         observing = _OBSERVING.set(_OBSERVING.get() | {function})
         reading = Reading(name or function.__qualname__, function.__module__ + ':' + function.__qualname__,
@@ -1932,9 +1939,10 @@ class Runtime:
         else:
             reading.sample = dict(args=json.loads(_json(list(bound.args))), kwargs=json.loads(_json(dict(bound.kwargs))),
                                   inputs=json.loads(key))
-        if seen is not None:
-            # A call that cannot be encoded cannot be looked up again: it counts as one more distinct input.
-            seen[key if key is not None else (None, len(seen))] = reading
+        if refused is not None:
+            refused.append(reading)
+        elif seen is not None and key is not None:
+            seen[key] = reading
         if fields:
             self.field_values(original, bound, fields, line, reading)
         reading.index = len(self.readings)
@@ -1958,6 +1966,26 @@ class Runtime:
             reading.actual = (dict(bound.arguments), value)
         self._record(reading, recorded, value, retain_actual=retain_actual)
         self._time_observation(reading.target, started)
+        return value
+
+    def _refused_again(self, reading, original, bound, started, retain_actual):
+        """A call whose arguments are no JSON data after twenty such calls of its function: it joins the last one's
+        `reading` with its test, one more of the `calls` it stands for, and when it raised or gave a result that is no
+        JSON data, its arguments are no longer the only refusal of that reading."""
+        reading.calls += 1
+        reading.tests.add(self.test)
+        self._time_observation(reading.target, started)
+        try:
+            value = original(*bound.args, **bound.kwargs)
+        except BaseException as error:
+            if not retain_actual and (said := 'original call raised ' + _type_name(error)) not in reading.reasons:
+                reading.reasons.append(said)
+            self._record(reading, None, raised=True)
+            raise
+        if reading.unrecorded_arguments:
+            started = _PERF()
+            self._record(reading, None, value, retain_actual=retain_actual)
+            self._time_observation(reading.target, started)
         return value
 
     def _record(self, reading, recorded, value=None, *, raised=False, retain_actual=True):

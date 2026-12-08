@@ -211,7 +211,7 @@ def _summary(stdout):
 def test_a_changed_functions_source_warning_remains_with_one_hook_compilation(tmp_path):
     root = tmp_path / 'shop'
     root.mkdir()
-    (root / 'policy.py').write_text('def code(text, limit=0):\n    return text[:1].isupper()\n')
+    (root / 'policy.py').write_text('# flowguard: same CODE\ndef code(text, limit=0):\n    return text[:1].isupper()\n')
     (root / 'test_policy.py').write_text('from policy import code\n\n\ndef test_one():\n    assert code("A1")\n\n\n'
                                          'def test_two():\n    assert not code("a1")\n')
     (root / '.gitignore').write_text('.flowguard/cache/\n__pycache__/\n')
@@ -219,7 +219,8 @@ def test_a_changed_functions_source_warning_remains_with_one_hook_compilation(tm
     _git(root, 'init', '-q', '-b', 'main')
     _git(root, 'add', '.')
     _git(root, 'commit', '-qm', 'baseline')
-    (root / 'policy.py').write_text(WARNED)             # not committed: FlowGuard hooks the changed function
+    # not committed: FlowGuard hooks the changed agreement
+    (root / 'policy.py').write_text(WARNED.replace('def code', '# flowguard: same CODE\ndef code', 1))
     bootstrap = 'import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))'
     result = subprocess.run([sys.executable, '-c', bootstrap, str(Path(__file__).resolve().parents[2]), '-q',
                              '-p', 'no:cacheprovider'], cwd=root, capture_output=True, text=True, timeout=180)
@@ -228,7 +229,7 @@ def test_a_changed_functions_source_warning_remains_with_one_hook_compilation(tm
     # Native compilation still warns at the source. The transport's compilation warns once.
     warnings = {message: places for message, places in summary.items()
                 if message.endswith("invalid escape sequence '\\d'")}
-    assert any('policy.py:5' in places for places in warnings.values()), result.stdout
+    assert any('policy.py:6' in places for places in warnings.values()), result.stdout
     hooked = [places for message, places in warnings.items() if message.startswith('<unknown>:2: ')]
     assert hooked == [['test_policy.py::test_one']], result.stdout
 
@@ -377,7 +378,9 @@ def _pemel(root, save):
     (root / 'app').mkdir(parents=True)
     (root / 'tests').mkdir()
     (root / 'app/__init__.py').write_text('')
-    (root / 'app/mod.py').write_text(AREA)
+    # the agreement AREA; `AREA` itself stays unmarked for the low-level tests above, which read its line numbers
+    marked = AREA.replace('def area', '# flowguard: same AREA\ndef area', 1)
+    (root / 'app/mod.py').write_text(marked)
     (root / 'tests/test_a.py').write_text(
         'import pathlib\nfrom app import mod\nfrom app.mod import area\n\n'
         "MOD = pathlib.Path(__file__).resolve().parents[1] / 'app' / 'mod.py'\n\n\n"
@@ -391,12 +394,12 @@ def _pemel(root, save):
     _git(root, 'init', '-q', '-b', 'main')
     _git(root, 'add', '.')
     _git(root, 'commit', '-qm', 'baseline')
-    (root / 'app/mod.py').write_text(AREA.replace('return w * h', 'return max(w * h, 1)'))    # the task's change
+    (root / 'app/mod.py').write_text(marked.replace('return w * h', 'return max(w * h, 1)'))    # the task's change
 
 
 @pytest.mark.parametrize('save', SAVES, ids=SAVES)
 def test_a_source_saved_during_the_run_never_changes_a_test_outcome(tmp_path, save):
-    from tests.intent_engine._cli_fixture import block
+    from tests.intent_engine._cli_fixture import block, unchecked
     _pemel(tmp_path, SAVES[save])
     changed = (tmp_path / 'app/mod.py').read_text()
     bootstrap = 'import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))'
@@ -411,12 +414,19 @@ def test_a_source_saved_during_the_run_never_changes_a_test_outcome(tmp_path, sa
         assert 'INTERNALERROR' not in result.stdout + result.stderr, result.stdout + result.stderr
     lines = block(runs['FlowGuard'])
     if save == 'no save':       # an unchanged file is hooked and compared as before
-        assert lines[1:] == ['changed: area (mod.py:5): (w=0, h=5) was 0, now 1; 1/4 inputs differ -> if you meant it, '
+        assert lines[1:] == ['changed: area (mod.py:6): (w=0, h=5) was 0, now 1; 1/4 inputs differ -> if you meant it, '
                              'say so'], lines
     else:
+        # the hooked function's own refusal, and the agreement AREA's two (its marked source changed during the run)
         assert lines[1:] == [
-            'not compared: area (mod.py:5) (source of app/mod.py changed on disk after import) -> not a failure'
+            'not compared: 3 items (AREA, or source of app/mod.py changed on disk after import) -> not a failure'
         ], lines
+        assert unchecked(tmp_path) == {
+            'AREA (app/mod.py:6)': ['source of app/mod.py changed on disk after import'],
+            'AREA (app/mod.py:5): anchor source changed; rebuild the map':
+                ['AREA (app/mod.py:5): anchor source changed; rebuild the map'],
+            'AREA (app/mod.py:5): source changed during anchor observation':
+                ['AREA (app/mod.py:5): source changed during anchor observation']}
 
 
 def test_a_status_taken_while_the_file_was_just_saved_proves_no_unchanged_bytes(tmp_path):

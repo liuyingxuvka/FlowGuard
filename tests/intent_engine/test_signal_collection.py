@@ -97,9 +97,10 @@ def _assert_rule_red_only_with_its_items(tmp_path):
 
 
 @pytest.mark.parametrize('guarded', [False, True])
-def test_changed_import_binding_is_not_silent_when_the_unanchored_body_is_unchanged(tmp_path, guarded):
+def test_changed_import_binding_is_not_silent_when_the_agreement_body_is_unchanged(tmp_path, guarded):
     policy = _project(tmp_path, '''
         from helper import before as decide
+        # flowguard: same PERMIT
         def permit(x: int) -> bool:
             return decide(x)
     ''', '''
@@ -119,16 +120,17 @@ def test_changed_import_binding_is_not_silent_when_the_unanchored_body_is_unchan
     assert result.returncode == 0, text
     if guarded:
         shown = last(tmp_path)
-        assert 'not compared: permit (policy.py:2)' in shown and 'uses after (helper.py): holds a try statement' in shown, shown
+        assert 'not compared: PERMIT (policy.py:3)' in shown and 'uses after (helper.py): holds a try statement' in shown, shown
     else:
-        assert ('changed: permit (policy.py:2): (x=4) was True, now False; 1/2 inputs differ -> if you meant it, say so'
+        assert ('changed: permit (policy.py:3): (x=4) was True, now False; 1/2 inputs differ -> if you meant it, say so'
                 in block(result)), text
     assert 'total 0 classes，changed 0 classes' not in text, text
 
 
-def test_changed_global_constant_selects_an_unchanged_unanchored_function(tmp_path):
+def test_changed_global_constant_selects_an_unchanged_agreement(tmp_path):
     policy = _project(tmp_path, '''
         LIMIT = 3
+        # flowguard: same PERMIT
         def permit(x: int) -> bool:
             return x <= LIMIT
     ''', '''
@@ -142,10 +144,10 @@ def test_changed_global_constant_selects_an_unchanged_unanchored_function(tmp_pa
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0, text
-    assert ('changed: permit (policy.py:2): (x=4) was False, now True; 1/2 inputs differ -> if you meant it, say so'
+    assert ('changed: permit (policy.py:3): (x=4) was False, now True; 1/2 inputs differ -> if you meant it, say so'
             in block(result)), text
-    # its own code is the same: the constant it reads made it due, which show --last says
-    assert '    no flowguard comment: compared because a constant it reads changed: LIMIT' in last(tmp_path).splitlines()
+    shown = last(tmp_path).splitlines()
+    assert not [line for line in shown if 'no flowguard comment' in line], shown
 
 
 def test_unchanged_source_bound_rule_is_checked_by_its_intent_items(tmp_path):
