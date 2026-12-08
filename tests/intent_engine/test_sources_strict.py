@@ -552,16 +552,16 @@ LOAN_RULES = '''
     ('rule.three', 'rule.four', '(owner R1 picked "Three days.", R2 picked "Four days."; the agent\'s options, the '
                                 'owner\'s picks) -> the owner\'s choices behind the two rules disagree; only the owner '
                                 'can settle which holds'),
-    # His typed words against his pick: each side named as what it is.
+    # Their typed words against their pick: each side named as what it is.
     ('R3 "Loans last three days."', 'R2 picked "Four days."',
      '(owner R3, R2 picked "Four days." (the agent\'s option, the owner\'s pick)) -> the owner\'s words behind THREE '
-     'and his choice behind FOUR disagree; only the owner can settle which holds'),
-    # `owner R5` on a reply he selected without typing: no words of his own.
+     'and their choice behind FOUR disagree; only the owner can settle which holds'),
+    # `owner R5` on a reply they selected without typing: no words of their own.
     ('owner R5', 'R3 "Loans last three days."',
-     '(owner R5 selected (the agent\'s option, the owner\'s pick), R3) -> the owner\'s choice behind THREE and his '
+     '(owner R5 selected (the agent\'s option, the owner\'s pick), R3) -> the owner\'s choice behind THREE and their '
      'words behind FOUR disagree; only the owner can settle which holds'),
     # A side whose source does not hold (R2 picked B) is named outside the owner's list as the rule writes it, first
-    # or second, and neither as his choice nor as his words.
+    # or second, and neither as their choice nor as their words.
     ('R1 picked "Three days."', 'R2 picked "Three days."',
      '(owner R1 picked "Three days." (the agent\'s option, the owner\'s pick); FOUR cites R2 picked "Three days.", which '
      'does not hold) -> the owner\'s choice behind THREE and the pick FOUR cites disagree; only the owner can settle '
@@ -574,7 +574,7 @@ LOAN_RULES = '''
     ('R2 picked "Three days."', 'R1 picked "Four days."',
      '(THREE cites R2 picked "Three days.", which does not hold; FOUR cites R1 picked "Four days.", which does not '
      'hold) -> the pick THREE cites and the pick FOUR cites disagree; only the owner can settle which holds'),
-    # The picked form on his typed request holds no options; his own words that a quote misses are not his words.
+    # The picked form on their typed request holds no options; their own words that a quote misses are not their words.
     ('R3 picked "three days"', 'R2 picked "Four days."',
      '(owner R2 picked "Four days." (the agent\'s option, the owner\'s pick); THREE cites R3 picked "three days", '
      'which does not hold) -> the pick THREE cites and the owner\'s choice behind FOUR disagree; only the owner can '
@@ -583,17 +583,17 @@ LOAN_RULES = '''
      '(owner R2 picked "Four days." (the agent\'s option, the owner\'s pick); THREE cites R3 "Loans last ten days.", '
      'which does not hold) -> the words THREE cites and the owner\'s choice behind FOUR disagree; only the owner can '
      'settle which holds'),
-    # The request form on a reply he selected quotes words he never wrote: refused, the words it cites, not a pick.
+    # The request form on a reply they selected quotes words they never wrote: refused, the words it cites, not a pick.
     ('R5 "A. Three days."', 'R3 "Loans last three days."',
      '(owner R3; THREE cites R5 "A. Three days.", which does not hold) -> the words THREE cites and the owner\'s words '
      'behind FOUR disagree; only the owner can settle which holds'),
 ])
 def test_two_rules_citing_the_owners_picks_that_disagree_name_his_picks_never_his_words(tmp_path, three, four, owners):
     """R105-1: a conflict of two rules whose sources name the owner's picks said `(owner R1, R2) -> the owner's words of
-    the two rules disagree`, while the words compared were the agent's option texts, or a reply he selected with no
-    words of his own. The tail names each side by what its source holds, and its `(owner ...)` list only the sides
+    the two rules disagree`, while the words compared were the agent's option texts, or a reply they selected with no
+    words of their own. The tail names each side by what its source holds, and its `(owner ...)` list only the sides
     that hold: 5.1's first fix still listed a pick that did not hold there (`(owner R2 picked "Three days.", R1 picked
-    "Four days.")`), as it listed a typed quote that did not hold as his words, and called `R5 "words"` on a selected
+    "Four days.")`), as it listed a typed quote that did not hold as their words, and called `R5 "words"` on a selected
     reply `R5 selected`, a pick."""
     from flowguard.map.requests import store_choice
     _project(tmp_path, rules='''
@@ -632,7 +632,7 @@ QUOTED_RULES = '''
 
 
 @pytest.mark.parametrize('three, quote, owners', [
-    # `owner R5` with quote= quotes words as his; a selected reply holds none, so it is the words THREE cites, no pick.
+    # `owner R5` with quote= quotes words as the owner's; a selected reply holds none, so it is the words THREE cites, no pick.
     ('owner R5', 'B. Four days.',
      '(owner R3; THREE cites owner R5 "B. Four days.", which does not hold) -> the words THREE cites and the owner\'s '
      'words behind FOUR disagree; only the owner can settle which holds'),
@@ -644,7 +644,7 @@ QUOTED_RULES = '''
      "(owner R3, R3) -> the owner's words of the two rules disagree; only the owner can settle which holds"),
 ])
 def test_a_conflict_side_that_quotes_words_with_the_owner_form_is_judged_and_named_as_words(tmp_path, three, quote, owners):
-    """R105: `owner R5` with quote= on a reply he selected was refused (`R5's answer was selected, not written by the
+    """R105: `owner R5` with quote= on a reply they selected was refused (`R5's answer was selected, not written by the
     owner`), yet the conflict called it `the pick THREE cites`, as the record alone decided whether a side was a
     choice; and a side whose quote= did not hold was named `THREE cites owner R3`, without the words that do not
     hold."""
@@ -662,8 +662,8 @@ def test_a_conflict_side_that_quotes_words_with_the_owner_form_is_judged_and_nam
 LATIN_REQUEST = 'Loans last three däys.\n'.encode('latin-1')     # 5.0.1's `req add` stored such bytes as it got them
 UNREADABLE = ("{rid}: .flowguard/requests/{rid}.md is no UTF-8 or UTF-16 text: 'utf-8' codec can't decode byte 0xe4 in "
               "position 18: invalid continuation byte")
-REREAD = 'store his original message again as UTF-8 text: python -m flowguard req add FILE --id R<n> --supersedes {rid}'
-REREAD_CHOICE = ('store his reply and the options you offered as text: python -m flowguard req add REPLY --id R<n> '
+REREAD = 'store their original message again as UTF-8 text: python -m flowguard req add FILE --id R<n> --supersedes {rid}'
+REREAD_CHOICE = ('store their reply and the options you offered as text: python -m flowguard req add REPLY --id R<n> '
                  '--offer FILE --picked "TEXT" --supersedes {rid}')
 
 
@@ -710,7 +710,7 @@ def test_stored_owner_bytes_that_are_no_text_are_the_problem_of_the_source_that_
     engine.baseline = base
     rule = engine.m.rules['THREE']
     assert sources.source_state(engine, rule, rule.confirmed, rule.quote) == ('grey', unreadable)
-    # Following the step: his words stored again as UTF-8 text supersede R1, and the source names the new record.
+    # Following the step: their words stored again as UTF-8 text supersede R1, and the source names the new record.
     store_request(tmp_path, 'Loans last three däys.\n'.encode(), identifier='R7', supersedes=['R1'])
     assert _authority(cfg, 'R1 "three"') == (False, "R1 is superseded by R7 -> update it from R7's words")
     assert _authority(cfg, 'R7 "three däys"') == (True, 'owner R7')
@@ -803,7 +803,7 @@ UNREADABLE_RULES = '''
 
 def test_a_record_that_is_no_text_keeps_its_fact_on_the_block_line_and_its_own_step_in_check_all(tmp_path, capsys):
     """R105, R101 (5.1 round A): the step of a choice reply that is no text was so long that the block cut the fact out
-    of the middle of its line, `red: rule THREE: R2: .flowgua...uation byte -> store his reply and the options you
+    of the middle of its line, `red: rule THREE: R2: .flowgua...uation byte -> store their reply and the options you
     offered again as UTF-8 text: ...`: pytest and check never said `is no UTF-8 or UTF-16 text`. And check --all gave a
     rule grey for such a record the step `restore observability so the rule is checked again`, which no observability
     restores. The block keeps the file, the decoder's full error and the recovery step. Check --all gives the
@@ -913,7 +913,7 @@ def test_the_picked_form_is_a_strict_source_of_the_catalog_and_of_intent_rules()
 @pytest.mark.parametrize('text', ["R1 picked 'Keep one version'", 'R1 picked Keep one version', 'R1 picked "Keep one version'])
 def test_a_picked_source_without_its_words_between_double_quotes_says_where_they_go(text):
     """R105-5: a mistyped picked source was refused with a text that named only the request and document forms, so an
-    agent who meant the pick was led to `R1 "words"`, which a selected reply refuses and a typed one holds only for his
+    agent who meant the pick was led to `R1 "words"`, which a selected reply refuses and a typed one holds only for their
     bare `A`. Each refusal that lists the forms names the picked one; a pick without double quotes says where its
     words go, in rules.toml and known.toml as in an intent rule."""
     step = 'source names a pick: the option\'s words go between double quotes, R1 picked "exact words"'
@@ -966,12 +966,12 @@ def test_a_picked_source_holds_only_for_words_of_an_option_the_owner_picked(tmp_
     assert _authority(cfg, 'R106 picked "先保留一个版本"') == (
         True, 'owner R106 picked "先保留一个版本" (the agent\'s option, the owner\'s pick)')
     assert _authority(cfg, f'R106 picked "{CHOICE_PICKED}"')[0]
-    # Option B was offered, not picked; words in no option are not his pick either.
+    # Option B was offered, not picked; words in no option are not their pick either.
     assert _authority(cfg, 'R106 picked "直接删除"') == (
         False, '"直接删除" is in the options R106 offered, not in one the owner picked -> quote the option R106 picked')
     assert _authority(cfg, 'R106 picked "保留两个版本"') == (
         False, '"保留两个版本" is not in the option R106 picked -> quote the picked option exactly')
-    # His typed reply is his words; a reply he selected without typing holds the agent's option, not his words.
+    # Their typed reply is their words; a reply they selected without typing holds the agent's option, not their words.
     assert _authority(cfg, 'R106 "选 A"') == (True, 'owner R106')
     assert _authority(cfg, f'R107 "{LABEL}"') == (
         False, 'R107\'s answer was selected, not written by the owner -> quote the option: R107 picked "words"')
@@ -986,7 +986,7 @@ def test_a_picked_source_holds_only_for_words_of_an_option_the_owner_picked(tmp_
 
 def test_a_picked_source_is_printed_as_his_pick_only_while_it_holds(tmp_path):
     """R105-2: the detail line of a red rule printed every picked source as `owner R2 picked "..." (the agent's option,
-    the owner's pick)`, also beside a red that said the words are in an option he did not pick. A picked source that
+    the owner's pick)`, also beside a red that said the words are in an option they did not pick. A picked source that
     does not hold is printed as the rule writes it; the red beside it says why."""
     cfg = _project(tmp_path)
     _choices(tmp_path)
@@ -996,7 +996,7 @@ def test_a_picked_source_is_printed_as_his_pick_only_while_it_holds(tmp_path):
     assert text(f'R107 picked "{LABEL}"') == f'owner R107 picked "{LABEL}" (the agent\'s option, the owner\'s pick)'
     for unheld in ('R106 picked "直接删除"',                # an option offered, not picked
                    'R106 picked "保留两个版本"',             # words in no option
-                   'R104 picked "Members pay less."',      # a plain request holds no options: these are his words
+                   'R104 picked "Members pay less."',      # a plain request holds no options: these are their words
                    'R9 picked "Delete it"'):               # no such record
         assert text(unheld) == unheld
     assert text('R74 "words"') == 'words' and text('rule.psp') == 'rule.psp'
@@ -1008,7 +1008,7 @@ def test_a_picked_source_is_judged_at_a_commit_with_that_commits_sidecar_reply_a
     _choices(tmp_path)
     # Stored in this task: at the baseline the choice is not stored, in the existing words.
     assert _authority(cfg, 'R106 picked "先保留一个版本"', revision=base) == (
-        False, 'R106 was not stored then -> store his reply with the options you offered: python -m flowguard req add '
+        False, 'R106 was not stored then -> store their reply with the options you offered: python -m flowguard req add '
                'REPLY --id R106 --offer FILE --picked "TEXT"')
     assert _authority(cfg, 'R106 "选 A"', revision=base) == (
         False, "R106 was not stored then -> store the owner's words with python -m flowguard req add - --id R106")
@@ -1021,7 +1021,7 @@ def test_a_picked_source_is_judged_at_a_commit_with_that_commits_sidecar_reply_a
     assert _authority(cfg, f'R107 "{LABEL}"', revision=base)[1].startswith("R107's answer was selected")
     assert _authority(cfg, 'R104 picked "Members"', revision=base)[1].startswith('R104 holds no offered options')
     assert _authority(cfg, 'R106 picked "先保留一个版本"') == (
-        False, 'R106 is not stored -> store his reply with the options you offered: python -m flowguard req add REPLY '
+        False, 'R106 is not stored -> store their reply with the options you offered: python -m flowguard req add REPLY '
                '--id R106 --offer FILE --picked "TEXT"')
 
 
@@ -1034,7 +1034,7 @@ def test_a_pick_not_stored_names_the_choice_route_and_following_it_makes_the_sou
     from flowguard.intent import cli
     cfg = _project(tmp_path, rules='[rule.nine]\ntext = "Delete the old field."\nsource = \'R9 picked "Delete it"\'\n')
     valid, reason = _authority(cfg, 'R9 picked "Delete it"')
-    assert (valid, reason) == (False, 'R9 is not stored -> store his reply with the options you offered: python -m '
+    assert (valid, reason) == (False, 'R9 is not stored -> store their reply with the options you offered: python -m '
                                       'flowguard req add REPLY --id R9 --offer FILE --picked "TEXT"')
     assert _authority(cfg, 'R9 "Delete it"') == (
         False, "R9 is not stored -> store the owner's words with python -m flowguard req add - --id R9")

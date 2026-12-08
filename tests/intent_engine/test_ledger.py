@@ -580,7 +580,7 @@ def test_only_the_broad_handler_the_owner_picked_can_be_listed_and_only_with_his
     reason = "FlowGuard's own error at the session finish is one red line after pytest's summary, and the run fails"
     write(tmp_path, ledger.LEDGER, ledger.HEADER + entry(key, reason=reason, rule=picked))
     assert evaluate(tmp_path).red == []
-    # Words of the option he did not pick, a rule of another file, or the same form anywhere else stay refused.
+    # Words of the option they did not pick, a rule of another file, or the same form anywhere else stay refused.
     for rule, why in [(dict(picked, text='fix each route as it is found.'), 'is in the options R106 offered, not in one the owner picked'),
                       (dict(file='AGENTS.md', text=RULE), 'its rule must quote the options R106 offered (.flowguard/requests/offers/R106.md)')]:
         write(tmp_path, ledger.LEDGER, ledger.HEADER + entry(key, reason=reason, rule=rule))

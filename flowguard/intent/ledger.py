@@ -15,10 +15,10 @@ form (`file:function:suppress(T, ...)`), count, reason and rule (R106, option 3A
 Exception`/`BaseException`, a `contextlib.suppress` of `Exception`/`BaseException` or of no named type, warning
 filters, an exit from `finally` and an `__exit__` that may return true cannot be listed: they are red until the
 code changes. The one
-exception is the place the owner allowed by his pick of an offered option (`OWNER_ALLOWED`, R106): FlowGuard's own
+exception is the place the owner allowed by picking an offered option (`OWNER_ALLOWED`, R106): FlowGuard's own
 pytest session finish, whose `except Exception` reports FlowGuard's internal error after pytest's summary. Its entry
 is listed only while its rule quotes that choice's offered options (`.flowguard/requests/offers/R106.md`) with words of
-the option he picked, as `R106 picked "words"` holds (`sources.catalog_authority`).
+the option they picked, as `R106 picked "words"` holds (`sources.catalog_authority`).
 `ledger init` records the existing handlers as legacy (`rule = "legacy"`), which also covers those forms; a
 legacy entry can only shrink, never grow, compared with the ledger at the task's baseline commit and with
 the record `ledger init` kept. Deleting a ledger that the baseline commit still has is red as well. A legacy entry
@@ -566,7 +566,7 @@ def _sentence_problem(cfg, rule, texts):
 
 def _owner_allowed(cfg, entry):
     """'' when `entry` is the broad handler the owner allowed (`OWNER_ALLOWED`) and its rule quotes words of the option
-    he picked in that choice, from its offers file; else why it does not."""
+    they picked in that choice, from its offers file; else why it does not."""
     from flowguard.map.requests import offer_path
     from . import sources
     choice = OWNER_ALLOWED[entry.key]

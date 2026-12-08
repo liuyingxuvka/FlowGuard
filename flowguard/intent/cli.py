@@ -54,10 +54,10 @@ PROJECT_RULES = '''<!-- flowguard:start -->
 ## FlowGuard rules for the project agent
 1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.
 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.
-3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision.
+3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.
 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.
 5. `changed` means a function returned a different result for the input shown. Fix it or explain the intended change. `impact` and `not compared` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and changed function that `ran in 0 tests`. Treat `ran in project tests` as background about skipped sealed replay and report any actual failures.
-6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = "ask"` (`known add` writes one).
+6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = "ask"` (`known add` writes one). Keep a one-place bug fix covered by an ordinary regression test, outside FlowGuard agreements.
 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.
 <!-- flowguard:end -->
 '''
@@ -1373,12 +1373,12 @@ def _stored_text(name, raw):
 
 
 def _choice_view(cfg, identifier, row):
-    """`show R106` of a choice: the owner's reply (or that he selected with no words of his own), the options the agent
+    """`show R106` of a choice: the owner's reply (or that they selected with no words of their own), the options the agent
     offered as the agent's words, and the option text each pick is."""
     def block(name, raw):
         text = _stored_text(name, raw)
         return text if text.endswith(('\n', '\r')) else text + '\n'
-    said = ("the owner selected, with no words of his own:" if row['reply'] == 'selected' else "the owner's reply:")
+    said = ("the owner selected, with no words of their own:" if row['reply'] == 'selected' else "the owner's reply:")
     return (f'OWNER {identifier} chose among options the agent offered\n{said}\n'
             + block(f'.flowguard/requests/{identifier}.md', read_request_bytes(cfg.root, identifier))
             + f"options the agent offered (the agent's words, not the owner's) {row['offer']}:\n"
@@ -4526,25 +4526,25 @@ def _input_name(name):
 def requests(cfg, options):
     if options.operation == 'add' and options.offer is None and (options.picked or options.selected):
         raise MapError('choice_offer_missing: --picked and --selected record the owner\'s pick among options you '
-                       'offered; pass those options with --offer FILE, byte for byte as he saw them')
+                       'offered; pass those options with --offer FILE, byte for byte as they saw them')
     if options.operation == 'add' and options.offer is not None:
         if not options.picked:
             raise MapError('choice_picked_missing: --offer needs --picked TEXT, the whole text of the option the owner '
-                           'picked as the offer spells it (once for each option he picked)')
+                           'picked as the offer spells it (once for each option they picked)')
         if options.offer == '-' and options.file == '-':
             raise MapError('choice_offer_stdin: the reply and the offer cannot both come from stdin; pass the offer '
                            'as a file')
         item = store_choice(cfg.root, _input_bytes(options.file), _input_bytes(options.offer), options.picked,
                             identifier=options.identifier, selected=options.selected, supersedes=options.supersedes,
                             name=_input_name(options.file), offer_name=_input_name(options.offer))
-        # A selected answer is what the interface returned for his pick, no reply of his.
+        # A selected answer is what the interface returned for their pick, no reply of their own.
         reply = 'the answer selected' if item['reply'] == 'selected' else "the owner's reply"
         print(f'stored {item["id"]} (choice: {reply} {item["bytes"]} bytes, the agent\'s options '
               f'{item["offer"]["bytes"]} bytes, {len(item["picked"])} picked; sha {item["sha256"][:12]})')
         from .differences import display
         display(f'if this choice sets a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] text = "..." '
                 f'source = \'{item["id"]} picked "<words of the picked option>"\''
-                + (f' or \'{item["id"]} "<his exact words>"\'' if item['reply'] == 'typed' else ''))
+                + (f' or \'{item["id"]} "<their exact words>"\'' if item['reply'] == 'typed' else ''))
     elif options.operation == 'add':
         raw = _input_bytes(options.file)
         item = store_request(cfg.root, raw, identifier=options.identifier, supersedes=options.supersedes,
@@ -4583,7 +4583,7 @@ def requests(cfg, options):
                     state += f' ({item["protection"]})'
                 if item['kind'] == 'choice':
                     state += (f' ({len(item["picked"])} picked; '
-                              + ('selected with no words of his own)' if item['reply'] == 'selected' else 'his reply typed)'))
+                              + ('selected with no words of their own)' if item['reply'] == 'selected' else 'their reply typed)'))
                 for notice in item['notices']:
                     state += f'; {notice}'
             print(f'  {item["id"]} {item["kind"] or "unverified"} {item["received"]} {state}')
@@ -4648,12 +4648,12 @@ def main(argv=None):
     add.add_argument('--kind', action=_KindOption, what='req add --kind {value}',
                      replacement='python -m flowguard req add FILE --id R<n>')
     add.add_argument('--supersedes', action='append', default=[])
-    add.add_argument('--offer', metavar='FILE', help="the options you offered the owner, byte for byte: FILE is then his "
-                     "reply to them, stored with the options as your words")
+    add.add_argument('--offer', metavar='FILE', help="the options you offered the owner, byte for byte: FILE is their reply, "
+                     "stored with the options as your words")
     add.add_argument('--picked', action='append', default=[], metavar='TEXT',
-                     help='with --offer: the whole text of an option he picked, as the offer spells it (once for each)')
+                     help='with --offer: the whole text of an option they picked, as the offer spells it (once for each)')
     add.add_argument('--selected', action='store_true',
-                     help='with --offer: he picked without typing; FILE is the answer as the interface returned it')
+                     help='with --offer: they picked without typing; FILE is the answer as the interface returned it')
     operations.add_parser('list')
     retire = operations.add_parser('retire')
     retire.add_argument('identifier')

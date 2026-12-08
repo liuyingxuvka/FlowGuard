@@ -2173,7 +2173,7 @@ def copy_recording_summary(name, compared_count, rejected_count):
 
 
 # The two routes of rule 7 of the FlowGuard rules block by which the owner's decision is stored before a rule changes.
-STORE_ROUTES = ('typed words with python -m flowguard req add - --id R<n>, or his pick among options you offered with '
+STORE_ROUTES = ('typed words with python -m flowguard req add - --id R<n>, or their pick among options you offered with '
                 'python -m flowguard req add REPLY --id R<n> --offer FILE --picked "TEXT"')
 
 
@@ -2188,8 +2188,8 @@ def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
     correct the code at `homes`, the places where it disagrees (`change the code so a.py:f follows rule R`, `so
     a.py:f and b.py:g follow rule R`). The rule disagrees with its own regression rows (`self:`, `row`): correct the rows
     or the rule at `where`; it leaves cells undecided (`gap in`): add the rule or rows. Two rules decide a cell
-    differently (`conflict A vs B`): one of them stays, which only the owner can choose; his decision is stored first,
-    by either route of the FlowGuard rules block (his typed words, or his pick among options the agent offered), then
+    differently (`conflict A vs B`): one of them stays, which only the owner can choose; their decision is stored first,
+    by either route of the FlowGuard rules block (their typed words, or their pick among options the agent offered), then
     the rule changes. Any other red without a step of its own: correct the rule's source, binding or rows. When the
     need changed, the owner's new decision is stored first, by either route (STORE_ROUTES), then the rule changes."""
     kinds, conflicts, shadowed = set(), [], []
@@ -2230,7 +2230,7 @@ def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
         ('gap', f'add rules or regression rows at {where} so undecided cells have a rule result; '),
         ('other', f'inspect rule {where} and correct its source, binding or regression rows; ')) if kind in kinds]
     if conflicts:
-        steps.append(f'when the owner decides, first store his {STORE_ROUTES}, then update rule {where}')
+        steps.append(f'when the owner decides, first store their {STORE_ROUTES}, then update rule {where}')
     elif steps:
         steps.append(f"if requirements changed, first store the owner's new {STORE_ROUTES}, then update rule {where}")
     return steps

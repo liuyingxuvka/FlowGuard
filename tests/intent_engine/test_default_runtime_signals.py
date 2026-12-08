@@ -638,7 +638,7 @@ def test_fixed_7_rule_failure_preserves_its_independent_source_sentence(tmp_path
 
 def test_a_red_rule_whose_source_is_a_picked_option_names_it_as_the_agents_option_and_the_owners_pick(tmp_path):
     """R105: words of an option the owner picked are the agent's text: the red's detail prints them as the agent's
-    option and the owner's pick, never as his words alone."""
+    option and the owner's pick, never as their words alone."""
     from flowguard.map.requests import store_choice
     store_choice(tmp_path, b'A', b'How many days?\nA. At most three days.\nB. At most four days.\n',
                  ['A. At most three days.'], identifier='R106')
@@ -667,7 +667,7 @@ def test_a_red_rule_whose_source_is_a_picked_option_names_it_as_the_agents_optio
 
 @pytest.mark.parametrize('source', ['R106 picked "At most four days."',     # an option offered, not picked
                                     'R106 picked "At most five days."',     # words in no option
-                                    'R104 picked "At most three days."'])   # a plain request: his words, no options
+                                    'R104 picked "At most three days."'])   # a plain request: their words, no options
 def test_a_red_rule_whose_picked_source_does_not_hold_prints_it_as_written_never_as_his_pick(tmp_path, source):
     """R105-2: the red's detail printed `owner R106 picked "At most four days." (the agent's option, the owner's pick)`
     for an option the owner did not pick, beside the red saying so. A picked source that does not hold is printed as
