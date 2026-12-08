@@ -59,6 +59,19 @@ def test_show_last_keeps_the_standing_backlog_as_saved_and_names_each_undisplaye
     assert shown[5:] == ['    columns:Unseen: missing columns Order']
 
 
+def test_show_last_keeps_the_receipt_when_the_brief_map_is_unreadable(tmp_path, capsys):
+    from flowguard.intent import signals
+
+    cfg = load_config(tmp_path)
+    payload = signals.last_run([], 0, scope='repo', run='check --static', stamp=1.5, baseline='a' * 40,
+                               kind='task', title='Saved static check', seconds=0.25)
+    cache.keep_last(cfg, payload)
+    (cfg.cache / 'map.sqlite').write_bytes(b'This map is not SQLite.')
+    assert cli.show_last(cfg) == 0
+    shown = capsys.readouterr().out
+    assert 'Saved static check' in shown and 'saved structure summary could not be read' in shown, shown
+
+
 def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_and_leave_every_other_show_alone(tmp_path, capsys):
     root = str(tmp_path)
     assert cli.main(['--root', root, 'show', '--last']) == 0
@@ -523,7 +536,8 @@ def test_a_run_that_selects_no_intent_item_keeps_the_count_and_says_whose_result
     assert shown[3].startswith('time: '), shown
     assert any(line.startswith(f'FlowGuard {__version__} last run: pytest at ') for line in shown[3:]), shown
     recorded = cache.task_baseline(load_config(tmp_path))[0][:7]
-    assert f'task start recorded now at HEAD {recorded} (none was recorded)' in shown
+    assert any(line.startswith('task started at ') and line.endswith(f'HEAD {recorded}') for line in shown), shown
+    assert all('task start recorded now' not in line for line in shown), shown
     assert shown[-4:] == [
         f'the last pytest run selected 0 of 3 intent items; the intent results are those of the complete collection at {at}',
         f'red in the intent results of the complete collection at {at} (the brief counts these):',

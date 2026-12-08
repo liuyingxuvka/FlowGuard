@@ -352,6 +352,7 @@ When a change adds every copy of a two-file finding, one impact line names both 
 `2 red in the intent results (complete collection at 2026-11-23 12:54:36)` unless the last run made it, and a run that selects no intent item adds no red), and the failed tests the brief counts (`1 test failed when last run and has not run since: tests/test_a.py::test_x`, never called red), each with when it ran and whether the last pytest run selected it.
 Runs on one repository may go at the same time (two packages' checks, vitest beside `check --static`): each waits only for another's short write to the cache, and a wait longer than 5 s prints `flowguard: waiting for .flowguard/cache/map.sqlite (another FlowGuard run is writing it; ...)` on stderr; a vitest run's first line says its preparation's wait instead (`0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it); 9.4 s`).
 Use `python -m flowguard show "what it decides"` for registered functions, fields, copies and rules; use `python -m flowguard check --static --all` for a deliberate structure review.
+The brief counts all open historical issues as `check --static --all` does. A run's `before` count covers its own findings.
 
 The CLI prepares the project's import context. Direct Model/Engine instances remain fixed snapshots.
 

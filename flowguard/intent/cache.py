@@ -240,15 +240,17 @@ def _recorded_baseline(cfg):
     try:
         with task_reader(path) as con:
             row = con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone() if con is not None else None
-            if not row:
-                return None
-            data = json.loads(row[0])
-            commit = data.get('commit') if isinstance(data, dict) else None
-            if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
-                raise ValueError('task_baseline needs a full 40-character commit')
-            return commit
+            return _baseline_entry(row[0])['commit'] if row else None
     except (sqlite3.DatabaseError, ValueError, TypeError) as error:
         raise MapCacheError(path, 'task baseline could not be read', error) from error
+
+
+def _baseline_entry(raw):
+    data = json.loads(raw)
+    commit = data.get('commit') if isinstance(data, dict) else None
+    if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
+        raise ValueError('task_baseline needs a full 40-character commit')
+    return data
 
 
 def _map_version(cfg):
@@ -263,18 +265,20 @@ def _replace_stale_map(cfg, version, *, map_timer=nullcontext):
             return store.build(cfg.root, roots=cfg.roots).get('previous_format')
 
 
-def _record_baseline(cfg, commit, map_version=None, *, replace=True):
+def _record_baseline(cfg, commit, map_version=None, *, replace=True, notice=None):
     """Keep the one start and prune other baseline facts in the same SQLite transaction."""
     from ..structure import store
     path = cfg.cache / 'map.sqlite'
+    recorded_now = ''
     try:
         with closing(store.connect(path)) as con, con:
             con.execute('ATTACH DATABASE ? AS task', (str(task_path(path)),))
             begin_write(con)
             ready_task(con, 'task')
             old = con.execute("SELECT v FROM task.meta WHERE k='task_baseline'").fetchone()
+            previous = _baseline_entry(old[0])['commit'] if old else None
             if old and not replace:
-                return json.loads(old[0])['commit'], False
+                return previous, False
             if not old:
                 origins = dict(con.execute("SELECT k,v FROM task.meta WHERE k IN ('previous_task_format','map_rebuild_notice')"))
                 ignored_task = origins.get('previous_task_format')
@@ -288,15 +292,20 @@ def _record_baseline(cfg, commit, map_version=None, *, replace=True):
                               'the task start, last runs and readings kept there were not read')
                 else:
                     reason = 'none was recorded'
-                put_meta(con, 'task_start_notice', f'task start recorded now at HEAD {commit[:7]} ({reason})', database='task')
-            elif json.loads(old[0])['commit'] != commit:
+                recorded_now = f'task start recorded now at HEAD {commit[:7]} ({reason})'
+                put_meta(con, 'task_start_notice', recorded_now, database='task')
+            elif previous != commit:
                 con.execute("DELETE FROM task.meta WHERE k='task_start_notice'")
             if store.format_of(con) == store.FORMAT:
                 con.execute("DELETE FROM meta WHERE k GLOB 'baseline_facts:*' AND k NOT GLOB ?",
                             (f'baseline_facts:{commit}:*',))
-            put_meta(con, 'task_baseline', json.dumps({'commit': commit}), database='task')
+            if previous != commit:
+                started = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())
+                put_meta(con, 'task_baseline', json.dumps({'commit': commit, 'started': started}), database='task')
     except sqlite3.DatabaseError as error:
         raise store.MapCacheError(task_path(path), 'task baseline could not be written', error) from error
+    if notice is not None and recorded_now:
+        notice.append(recorded_now)
     return commit, True
 
 
@@ -356,18 +365,30 @@ def _vacuum_map(cfg):
     return ''
 
 
-def cache_notices(cfg, *, upgraded_from=None):
+def cache_notices(cfg, *, upgraded_from=None, runs=None):
+    """Cache upgrade notes, and the task start when rendering the last receipts."""
     with task_reader(cfg.cache / 'task.sqlite') as con:
         if con is None:
             return []
-        notices = dict(con.execute("SELECT k,v FROM meta WHERE k IN ('map_rebuild_notice','task_start_notice')"))
+        notices = dict(con.execute(
+            "SELECT k,v FROM meta WHERE k IN ('map_rebuild_notice','task_start_notice','task_baseline')"))
     lines = []
     if upgraded_from is not None:
         lines.append('map cache rebuilt in this run: .flowguard/cache/map.sqlite had format ' + upgraded_from)
     elif previous := notices.get('map_rebuild_notice'):
         lines.append('previous map cache upgrade: .flowguard/cache/map.sqlite had format ' + previous)
-    if 'task_start_notice' in notices:
-        lines.append(notices['task_start_notice'])
+    if runs is not None and (raw := notices.get('task_baseline')):
+        task = _baseline_entry(raw)
+        commit, started = task['commit'], task.get('started')
+        last = runs[0] if runs else None
+        if (last and last['stamp'] is not None and not last.get('started')
+                and last.get('baseline_kind') == 'recorded' and last.get('baseline') == commit
+                and 'task_start_notice' in notices):
+            lines.append(notices['task_start_notice'])
+        elif started:
+            lines.append(f'task started at {started}, HEAD {commit[:7]}')
+        else:
+            lines.append(f'task start at HEAD {commit[:7]} (time was not recorded)')
     return lines
 
 
@@ -375,7 +396,7 @@ def _commits(number):
     return f'{number} commit{"s" * (number != 1)}'
 
 
-def remember_baseline(cfg, *, new_task=False, map_upgrade=None):
+def remember_baseline(cfg, *, new_task=False, map_upgrade=None, notice=None):
     """(commit, note) of the brief. The task baseline is recorded at HEAD only when none is recorded, when
     the recorded commit is not an ancestor of HEAD (another branch, rewritten history) or this repository lacks
     it, or when `new_task` starts the next task (`python -m flowguard new-task`). Commits made during a task keep
@@ -386,7 +407,7 @@ def remember_baseline(cfg, *, new_task=False, map_upgrade=None):
     the note says those commits are no longer compared and how to compare them once (pytest, or `check --static` in
     a project whose tests npm runs, `deps.static_only`). Test runs only record a
     baseline when none is recorded (`task_start(record=True)`); moving one is this call's alone, as it says why.
-    `map_upgrade` receives a previous format only if this call commits the schema upgrade."""
+    `map_upgrade` and `notice` receive events only if this call commits that upgrade or first baseline."""
     if git_common_directory(cfg.root) is None:
         return None, ''
     head = git_head(cfg.root)
@@ -400,14 +421,14 @@ def remember_baseline(cfg, *, new_task=False, map_upgrade=None):
     known, ahead = _position(cfg, recorded) if recorded is not None else (False, None)
     if new_task:
         if recorded is None or recorded == head:
-            _record_baseline(cfg, head, version)
+            _record_baseline(cfg, head, version, notice=notice)
             return head, f'baseline: new task from HEAD {head[:12]}'
         from .deps import static_only       # a TS/JS project has no pytest run to compare with: its map checks do
         compare = recorded if not known or ahead is None else recorded[:12]
         once = (f'python -m flowguard check --static --base {compare}' if static_only(cfg)
                 else f'python -m pytest --flowguard-base {compare}')
         recovery = _recover_base(cfg) if not known else ''
-        _record_baseline(cfg, head, version)
+        _record_baseline(cfg, head, version, notice=notice)
         if not known:
             return head, (f'baseline: new task from HEAD {head[:12]} (was {recorded[:12]}, not in this repository: '
                           f'{recovery} and compare once with {once})')
@@ -425,7 +446,7 @@ def remember_baseline(cfg, *, new_task=False, map_upgrade=None):
     if known and ahead is not None:
         return recorded, (f'baseline: task start, {_commits(ahead)} before HEAD; python -m flowguard new-task starts the next '
                           'task at HEAD for this working tree, and every agent working in it shares that start') if ahead else ''
-    _record_baseline(cfg, head, version)
+    _record_baseline(cfg, head, version, notice=notice)
     if recorded is not None:
         return head, f'baseline: recorded {recorded[:12]} is ' + ('not an ancestor of HEAD' if known else 'not in this repository') + '; the task starts at HEAD'
     return head, ''
@@ -864,14 +885,19 @@ def save_health_groups(graph, generation, version, name, groups):
 
 def _structure_summary(cfg):
     """The last summary and current map build number from the same existing cache."""
+    from ..structure.store import MapCacheError
+
     path = cfg.cache / 'map.sqlite'
     if not path.is_file():
         return None, None
-    with _read_only(path) as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
-            return None, None
-        rows = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build')", (STRUCTURE,)))
-    return json.loads(rows[STRUCTURE]) if STRUCTURE in rows else None, rows.get('build')
+    try:
+        with _read_only(path) as con:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+                return None, None
+            rows = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build')", (STRUCTURE,)))
+        return json.loads(rows[STRUCTURE]) if STRUCTURE in rows else None, rows.get('build')
+    except (sqlite3.DatabaseError, OSError, ValueError) as error:
+        raise MapCacheError(path, 'saved structure summary could not be read', error) from error
 
 
 def structure_summary(cfg):

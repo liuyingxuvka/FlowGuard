@@ -27,7 +27,7 @@ from flowguard.structure.query import may_share, tokens
 from . import cache
 from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON, find_root, load_config
 from .run_report import (BASELINE_FAMILIES as BASELINE_FAMILIES, BRIEF_WIDTH as BRIEF_WIDTH, KNOWN_ORDER as KNOWN_ORDER, KNOWN_WORDS,
-                         _brief_line, _brief_reds, _brief_selection, _catalog_result, _failed_tail, _finding_line,
+                         _brief_backlog_details, _brief_line, _brief_reds, _brief_selection, _catalog_result, _failed_tail, _finding_line,
                          _finding_state, _kept_lines, _known_brief, _known_line, _known_order, _last_reds,
                          _past_ledger_tail, _past_static_ledger, _red_tail, _rule_colour, _run_lines, _when)
 
@@ -178,7 +178,8 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
     reds that still stand (`_red_tail`), the failed tests kept from their last runs (`_failed_tail`), and invalid
     entries of the two files; then one line when AGENTS.md or CLAUDE.md holds a FlowGuard rules block other than
     the one `init` writes now (`_stale_rules`), never a line of the block, and one line naming each of those files
-    that is no UTF-8 or UTF-16 text, with the decoder's error."""
+    that is no UTF-8 or UTF-16 text, with the decoder's error. Reserve a line for the owner rules even when
+    the other findings fill the brief. The stale rules-block notice has the lowest priority."""
     from .sources import catalog
     version = '.'.join(__version__.split('.')[:2])
     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
@@ -209,21 +210,30 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
     if len(elsewhere) > 1:
         location[0] += f' (+{len(elsewhere) - 1} other locations: python -m flowguard req list)'
     fixed = [*location, *structure, *([selection] if selection else []), *(['; '.join(tail)] if tail else []),
-             *([f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
-                f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
-                f'rewrites {"them" if len(stale) > 1 else "it"}' + _stale_rule_numbers(cfg, stale)] if stale else []),
              *(f'{error}; its FlowGuard rules block is not compared' for error in unreadable)]
+    rules = list(found.rules.values())
+    invalid = sum(issue.name.startswith('rules-entry:') for issue in found.issues)
+    rule_count = len(rules) + invalid
+    invalid_note = f' ({invalid} invalid)' if invalid else ''
+    reserved = bool(rule_count)
     room = max(0, BRIEF_LINES - len(head))
-    fixed = fixed[:room]
+    fixed = fixed[:max(0, room - reserved)]
     available = room - len(fixed)
-    known_slots = min(BRIEF_KNOWN, available)
+    known_slots = min(BRIEF_KNOWN, max(0, available - reserved))
     known = [_brief_line(_known_brief(entry, runs), len(waiting) - known_slots if index == known_slots - 1 else 0)
              for index, entry in enumerate(waiting[:known_slots])]
-    slots = min(BRIEF_RULES, available - len(known))
-    rules = list(found.rules.values())
-    shown = [_brief_line(f'rule.{rule.id}: {rule.text}', len(rules) - slots if index == slots - 1 else 0)
+    slots = min(BRIEF_RULES, len(rules), available - len(known))
+    shown = [_brief_line(f'rule.{rule.id}: {rule.text}', rule_count - slots if index == slots - 1 else 0,
+                         invalid_note if index == slots - 1 else '')
              for index, rule in enumerate(rules[:slots])]
-    return [*head, *shown, *known, *fixed]
+    if rule_count and not shown:
+        shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
+    lines = [*head, *shown, *known, *fixed]
+    if stale and len(lines) < BRIEF_LINES:
+        lines.append(f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
+                     f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
+                     f'rewrites {"them" if len(stale) > 1 else "it"}' + _stale_rule_numbers(cfg, stale))
+    return lines
 
 
 @timed_step('baseline preview')
@@ -380,32 +390,57 @@ def _task_preview_inputs(cfg, baseline, con):
     return identity[0] + ':' + deps.digest(proof)
 
 
-def _task_backlog(cfg, baseline, *, ledger_recheck=None):
-    from . import ledger
+def _baseline_risk_line(inventory, legacy, example):
+    """Use the full inventory count and fit whole names from different kinds of risk."""
     from .owners import _counted
+
+    start = 'Baseline risks: '
+    end = ' -> recorded risks do not block tests'
+    structure = _counted(len(inventory), 'historical structure issue') if inventory else ''
+    fallback = ''
+    if legacy['total']:
+        fallback = f'{_counted(legacy["total"], "unreviewed legacy fallback")} ({legacy["example"]})'
+    elif example:
+        fallback = f'unregistered fallback example {example}'
+    if not (structure or fallback):
+        return []
+    kinds = {}
+    for name, short in inventory:
+        kinds.setdefault(name.partition(':')[0], short)
+    representatives = [kinds.get('declarations'),
+                       next((short for kind, short in kinds.items() if kind not in ('declarations', 'writers')), None),
+                       kinds.get('writers'), *kinds.values()]
+    names = []
+    limit = BRIEF_WIDTH - len(start + end + ', '.join(filter(None, (structure, fallback)))) - len(' ()')
+    for name in dict.fromkeys(filter(None, representatives)):
+        if len(', '.join([*names, name])) <= limit:
+            names.append(name)
+    if names:
+        structure += ' (' + ', '.join(names) + ')'
+    return [_brief_line(start + ', '.join(filter(None, (structure, fallback))), tail=end)]
+
+
+def _task_backlog(cfg, baseline, *, refresh, ledger_recheck=None):
+    from . import ledger
     summary = cache.structure_summary(cfg) or {}
     ledger_enabled = ledger.path(cfg).is_file()
     has_inventory = 'backlog' in summary
-    if has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file():
+    if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
+        return (), False
+    if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
         held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con))
         if held is None:
             summary = {}
             preview = _baseline_preview(cfg, baseline, task_summary=summary,
                                         ledger_recheck=ledger_recheck if ledger_enabled else None)
             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
-                return preview
+                return preview, False
         else:
             summary = held
     inventory = summary.get('backlog', ())
     legacy = ledger.unreviewed_production(cfg)
-    parts = []
-    if inventory:
-        parts.append(f'{_counted(len(inventory), "historical structure issue")} ({inventory[0][1]})')
-    if legacy['total']:
-        parts.append(f'{_counted(legacy["total"], "unreviewed legacy fallback")} ({legacy["example"]})')
-    elif not ledger_enabled and (example := summary.get('unregistered_example')):
-        parts.append(f'unregistered fallback example {example}')
-    return [_brief_line('Baseline risks: ' + ', '.join(parts), tail=' -> recorded risks do not block tests')] if parts else []
+    example = summary.get('unregistered_example') if not ledger_enabled else ''
+    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary
 
 
 def screen(cfg, *, new_task=False):
@@ -413,10 +448,10 @@ def screen(cfg, *, new_task=False):
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
     from .health import brief_lines
     from ..structure.store import MapCacheError
-    map_upgrade = []
+    map_upgrade, task_notice = [], []
     with timed_step('task baseline'):
         try:
-            baseline, note = cache.remember_baseline(cfg, new_task=new_task, map_upgrade=map_upgrade)
+            baseline, note = cache.remember_baseline(cfg, new_task=new_task, map_upgrade=map_upgrade, notice=task_notice)
         except MapCacheError as error:
             if new_task and error.corrupt and error.path.name == 'map.sqlite':
                 raise MapError(f'{error} -> delete .flowguard/cache/map.sqlite (rebuilt on the next run; '
@@ -428,9 +463,10 @@ def screen(cfg, *, new_task=False):
         past_ledger = _past_static_ledger(runs, baseline)
         ledger_recheck = [] if past_ledger is not None else None
         from .differences import display
-        risks = _task_backlog(cfg, baseline, ledger_recheck=ledger_recheck) if new_task else ()
-        display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *brief_lines(cfg)),
-                                 notices=cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)),
+        risks, merged = _task_backlog(cfg, baseline, refresh=new_task, ledger_recheck=ledger_recheck)
+        structure = (*risks, *brief_lines(cfg, include_structure=not merged))
+        notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
+        display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=structure, notices=notices,
                                  past_ledger=past_ledger, current_ledger=ledger_recheck[0] if ledger_recheck else None)))
     if vacuum:
         print(vacuum, file=sys.stderr)
@@ -577,25 +613,26 @@ def show_last(cfg, full=False):
     from ..structure.store import MapCacheError, _cache_space
     from .differences import display
     runs, kept = cache.read_runs(cfg), _kept_lines(cfg, cache.read(cfg))
-    notices = cache.cache_notices(cfg)
+    notices = cache.cache_notices(cfg, runs=runs)
     if full:
         for name in ('map.sqlite', 'task.sqlite'):
             path = cfg.cache / name
             if path.is_file():
                 notices.append(f'cache {name}: {_cache_space(path)}')
     installation = [NO_RULES_BLOCK] if _partial_installation(cfg) else []
-    if not runs and not kept and not notices and not installation:
-        print('FlowGuard: no last run recorded')
-        return 0
+    backlog, locations = [], {}
     try:
         locations = cache.saved_line_locations(cfg, runs)
+        backlog = _brief_backlog_details(cfg, runs)
     except MapCacheError as error:
         notices.append(str(error))
-        locations = {}
+    if not runs and not kept and not notices and not installation and not backlog:
+        print('FlowGuard: no last run recorded')
+        return 0
     has_full = any(run['scope'] == cache.REPO and run['stamp'] is not None for run in runs)
     display('\n'.join([*installation, *(['FlowGuard: no last run recorded'] if not runs else []),
                        *(line for run in runs for line in _run_lines(run, full, locations=locations, has_full=has_full)),
-                       *notices, *kept]))
+                       *notices, *backlog, *kept]))
     return 0
 
 

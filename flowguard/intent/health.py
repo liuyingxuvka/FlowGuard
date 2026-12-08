@@ -1323,7 +1323,7 @@ def review_matches(graph, issues, entries):
     return result
 
 
-def brief_lines(cfg):
+def brief_lines(cfg, *, include_structure=True):
     """The brief's lines from the last check or `python -m flowguard docs` run (`cache.structure_summary`): the open
     structure problems and the generated regions out of date, those that cannot be written counted among them, each
     when there is one, the regions' line saying it is the last check's or docs run's count (an edit since then is
@@ -1334,17 +1334,18 @@ def brief_lines(cfg):
         return []
     from .owners import _counted
     lines = []
-    top = data['top']
-    fields = data.get('writer_fields')
-    if fields is None:       # older summaries mixed the writer fields in with the highest-severity issues
-        fields = [name.removeprefix('write ') for name in top if name.startswith('write ')]
-        top = [name for name in top if not name.startswith('write ')]
-    if data['count']:
-        lines.append(_counted(data['count'], 'open structure issue') + ('; highest severity: ' + '; '.join(top) if top else '')
-                     + ' (last check; check --static --all lists each with its next step, check --all also copies that drifted apart)')
-    if others := data['writers']:
-        lines.append(f'{_counted(others, "field")} {"has" if others == 1 else "have"} multiple writers and no writer agreement'
-                     + (': ' + ', '.join(fields) if fields else '') + ' (last check; check --static --all lists each)')
+    if include_structure:
+        top = data['top']
+        fields = data.get('writer_fields')
+        if fields is None:       # older summaries mixed the writer fields in with the highest-severity issues
+            fields = [name.removeprefix('write ') for name in top if name.startswith('write ')]
+            top = [name for name in top if not name.startswith('write ')]
+        if data['count']:
+            lines.append(_counted(data['count'], 'open structure issue') + ('; highest severity: ' + '; '.join(top) if top else '')
+                         + ' (last check; check --static --all lists each with its next step, check --all also copies that drifted apart)')
+        if others := data['writers']:
+            lines.append(f'{_counted(others, "field")} {"has" if others == 1 else "have"} multiple writers and no writer agreement'
+                         + (': ' + ', '.join(fields) if fields else '') + ' (last check; check --static --all lists each)')
     regions, unwritable = data['regions'], data['unwritable']
     counted, when = f'{regions} generated region{"s" * (regions != 1)}', '(last check or docs run)'
     if not regions:

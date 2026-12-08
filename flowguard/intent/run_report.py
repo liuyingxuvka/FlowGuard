@@ -1,6 +1,7 @@
 """Saved-run details and brief summaries, using the existing intent receipts."""
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -31,7 +32,7 @@ def _brief_line(text, more=0, tail=''):
     read the whole entry) kept whole; in the brief the last of its kind ends with the count of the entries `show
     rules` lists besides."""
     if more:
-        tail, text = f'; +{more} more: python -m flowguard show rules', text.removesuffix('.')
+        tail, text = f'; +{more} more: python -m flowguard show rules{tail}', text.removesuffix('.')
     width = BRIEF_WIDTH - len(tail)
     return (text if len(text) <= width else text[:width - 3] + '...') + tail
 
@@ -412,6 +413,24 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     if 'timing' in run:
         lines.extend(_timing_lines(run['timing']))
     return lines
+
+
+def _brief_backlog_details(cfg, runs):
+    """Keep the saved brief's inventory visible even before another check records its full receipt."""
+    from .signals import STANDING_BACKLOG
+
+    inventory = (cache.structure_summary(cfg) or {}).get('backlog')
+    if not inventory:
+        return []
+    shown = set()
+    for run in runs:
+        for line in run['lines']:
+            shown.add(line['name'])
+            if line['name'] == STANDING_BACKLOG:
+                structure, _ = json.loads(line['detail'][0])
+                shown.update(name for name, _ in structure)
+    remaining = [f'    {name}: {short}' for name, short in inventory if name not in shown]
+    return ['Baseline preview from the last saved map:', *remaining] if remaining else []
 
 
 def _kept_lines(cfg, data):

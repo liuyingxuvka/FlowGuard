@@ -163,14 +163,19 @@ def test_old_format_rebuild_explains_the_new_task_start_once(tmp_path, capsys):
     last = cli.last(tmp_path)
     historical = 'previous map cache upgrade: .flowguard/cache/map.sqlite had format flowguard-map-1'
     assert historical in last
+    assert f'task start recorded now at HEAD {head[:7]}' in last
+    assert 'the task start, last runs and readings kept there were not read' in last
     assert 'obsolete run from the old map' not in last
     assert cli.main([], cwd=tmp_path) == 0
     brief = capsys.readouterr().out
     assert historical in brief
-    assert f'task start recorded now at HEAD {head[:7]}' in brief
-    assert 'the task start, last runs and readings kept there were not read' in brief
+    assert 'task start recorded now' not in brief
     second = run(tmp_path)
     assert 'recorded by this run' not in second.stdout
+    later = cli.last(tmp_path)
+    assert historical in later and 'task start recorded now' not in later
+    assert any(line.startswith('task started at ') and line.endswith(f'HEAD {head[:7]}')
+               for line in later.splitlines()), later
     assert rows(db, "SELECT v FROM meta WHERE k='format'") == [(store.FORMAT,)]
 
 
@@ -267,8 +272,7 @@ def test_task_cache_format_refuses_old_receipts_then_records_a_new_start(tmp_pat
     set_format(task, 'task-from-a-different-version')
     result = run(tmp_path)
     assert result.returncode == 0 and 'recorded by this run' in result.stdout, result.stdout + result.stderr
-    assert cli.main([], cwd=tmp_path) == 0
-    assert 'task.sqlite has format task-from-a-different-version; its task start, last runs and readings were not read' in capsys.readouterr().out
+    assert 'task.sqlite has format task-from-a-different-version; its task start, last runs and readings were not read' in cli.last(tmp_path)
     cfg = load_config(tmp_path)
     assert cache.task_baseline(cfg)[1] == 'task'
 

@@ -7,6 +7,8 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
+import tomllib
 
 import pytest
 
@@ -77,7 +79,8 @@ def test_baseline_read_does_not_create_storage_and_start_records_actual_head(tmp
     assert not cfg.cache.exists()
     assert cache.session_baseline(cfg, remember=True) == head
     with closing(sqlite3.connect(cfg.cache / 'task.sqlite')) as con:
-        assert json.loads(con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone()[0]) == {'commit': head}
+        record = json.loads(con.execute("SELECT v FROM meta WHERE k='task_baseline'").fetchone()[0])
+        assert record['commit'] == head and time.strptime(record['started'], '%Y-%m-%d %H:%M:%S UTC')
     (root / 'app.py').write_text('def eligible(days: int): return days <= 4\n')
     git(root,'add','app.py'); git(root,'commit','--quiet','-m','fixture change')
     assert cache.session_baseline(cfg) == head
@@ -101,8 +104,7 @@ def test_brief_keeps_the_task_baseline_across_commits_and_new_task_starts_the_ne
     lines = capsys.readouterr().out.splitlines()
     # The note says why the baseline is where it is, on the first line (design 4.7: the baseline is one line).
     assert lines == [brief_head(start, 'task start, 2 commits before HEAD; python -m flowguard new-task starts the '
-                                'next task at HEAD for this working tree, and every agent working in it shares that start'),
-                     f'task start recorded now at HEAD {start[:7]} (none was recorded)'], lines
+                                'next task at HEAD for this working tree, and every agent working in it shares that start')], lines
     assert cache.session_baseline(cfg) == start             # what the task changed stays reported
     assert cli.main(['--root', str(root), 'new-task']) == 0
     head = git(root, 'rev-parse', 'HEAD')
@@ -760,7 +762,7 @@ def test_the_brief_names_what_the_owner_must_decide_first_and_never_an_ignored_e
     _known(root, [('deferred', 'leave', 'a deferred matter', ''), ('wrong', 'fix', 'a clear error', ''),
                   ('asked', 'ask', 'an asked question', '2026-11-12')])
     assert cli.screen(cfg) == 0
-    assert capsys.readouterr().out.splitlines()[2:] == [
+    assert capsys.readouterr().out.splitlines()[1:] == [
         'known.asked: asked the owner on 2026-11-12, no answer yet: an asked question?',
         'known.wrong: to fix when its code changes: a clear error; +1 more: python -m flowguard show rules']
 
@@ -775,8 +777,9 @@ def test_the_brief_stays_within_eight_lines_with_every_part_present(tmp_path, ca
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 8, lines
-    assert [line.partition(':')[0] for line in lines[2:5]] == ['rule.r0', 'rule.r1', 'rule.r2']
-    assert lines[4].endswith('; +6 more: python -m flowguard show rules') and lines[6].endswith('; +2 more: python -m flowguard show rules')
+    assert [line.partition(':')[0] for line in lines[1:5]] == ['rule.r0', 'rule.r1', 'rule.r2', 'rule.r3']
+    assert lines[4].endswith('; +6 more: python -m flowguard show rules (1 invalid)')
+    assert lines[6].endswith('; +2 more: python -m flowguard show rules')
     assert lines[7] == ('1 red in the intent results: python -m flowguard show --last; 1 invalid entries in .flowguard/rules.toml or '
                         'known.toml: python -m flowguard show rules'), lines
 
@@ -791,6 +794,84 @@ def _last_run(cfg, baseline, lines, *, intent_collection=False):
         if intent_collection:
             cache.put_meta(con, 'intent_collection', json.dumps(dict(stamp=stamp, unverified=[])))
 
+
+
+def test_new_task_accounts_for_every_owner_rule_under_brief_pressure(tmp_path, capsys):
+    root, cfg = project(tmp_path, rules=0)
+    start = cache.session_baseline(cfg, remember=True)
+    rules_toml(root, [(f'r{n:02d}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."')
+                      for n in range(15)])
+    rule_file = root / '.flowguard/rules.toml'
+    with rule_file.open('a', encoding='utf-8') as file:
+        file.write('[rule.incomplete]\ntext = "No source yet."\n')
+    _known(root, [(f'k{n:02d}', 'ask', f'question {n}', '') for n in range(20)])
+    (root / 'AGENTS.md').write_text(RULES_43, encoding='utf-8')
+    tests = root / 'tests/test_values.py'
+    tests.write_text(''.join(f'def test_value_{n}():\n    assert False\n\n' for n in range(3)), encoding='utf-8')
+    with cache.task_writer(cfg) as con:
+        con.executemany('INSERT INTO reading VALUES(?,?,?,?,?,?,?)',
+                        [(f'tests/test_values.py::test_value_{n}', 'failed', 'test', 'assert False', 'call', 0.0, 1.0)
+                         for n in range(3)])
+    _last_run(cfg, start, [('red', f'values:Order.field{n}', 'app:eligible',
+                           f'values Order.field{n} disagree', 'use the expected value', ('app.py:eligible',))
+                          for n in range(5)])
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'Finish the previous task')
+    # Older saved map summaries can contain these three advisory lines without the unified inventory.
+    with closing(build(root, workers=1)) as graph, graph.con:
+        cache.save_structure(graph.con, dict(count=1, top=['labels STATUS'], writers=1, writer_fields=['Order.field'],
+                                             regions=1, unwritable=0))
+    expected = tomllib.loads(rule_file.read_text(encoding='utf-8'))['rule']
+    assert len(expected) == 16
+    assert cli.main(['--root', str(root), 'new-task']) == 0
+    lines = capsys.readouterr().out.splitlines()
+    rules = [line for line in lines if line.startswith('rule.')]
+    extra = re.search(r'\+(\d+) more: python -m flowguard show rules', rules[-1]) if rules else None
+    assert len(rules) + (int(extra[1]) if extra else 0) == len(expected), lines
+    assert rules[0].startswith(f'rule.{next(iter(expected))}:') and '(1 invalid)' in rules[-1], lines
+    assert len(lines) == 8 and all('differs from the one FlowGuard' not in line for line in lines), lines
+    assert any('5 red from the previous task are now before; 3 tests failed' in line for line in lines), lines
+    assert cli.show_catalog(cfg, 'rules') == 1
+    catalog = capsys.readouterr().out
+    assert all(f'rule.{identifier}:' in catalog for identifier in expected if identifier != 'incomplete'), catalog
+    assert 'input rules-entry:rule.incomplete:' in catalog, catalog
+
+
+def test_an_all_invalid_rule_catalog_still_counts_all_rules(tmp_path, capsys):
+    root, cfg = project(tmp_path, rules=0)
+    rule_file = root / '.flowguard/rules.toml'
+    rule_file.parent.mkdir()
+    rule_file.write_text('[rule.incomplete]\ntext = "No source yet."\n', encoding='utf-8')
+    assert cli.screen(cfg) == 0
+    assert '1 owner rules: python -m flowguard show rules (1 invalid)' in capsys.readouterr().out.splitlines()
+
+
+def test_task_recording_notice_does_not_repeat_in_later_receipts(tmp_path, capsys, monkeypatch):
+    root, cfg = project(tmp_path, rules=0)
+    head = git(root, 'rev-parse', 'HEAD')
+    monkeypatch.setattr(cache.time, 'gmtime', lambda: time.struct_time((2026, 12, 7, 9, 8, 7, 0, 341, 0)))
+
+    def command(*arguments):
+        assert cli.main(['--root', str(root), *arguments]) == 0
+        return capsys.readouterr().out
+
+    assert f'task start recorded now at HEAD {head[:7]}' in command('new-task')
+    stable = f'task started at 2026-12-07 09:08:07 UTC, HEAD {head[:7]}'
+    assert stable in command('show', '--last', '--full')
+    monkeypatch.setattr(cache.time, 'gmtime', lambda: time.struct_time((2026, 12, 7, 9, 9, 7, 0, 341, 0)))
+    assert 'task start recorded now' not in command('new-task')
+    assert stable in command('show', '--last', '--full')
+    for index in range(3):
+        git(root, 'commit', '--allow-empty', '--quiet', '-m', f'Continue the task {index}')
+        command('check', '--static')
+        receipt = command('show', '--last', '--full')
+        assert 'task start recorded now' not in receipt and stable in receipt, receipt
+
+    # Old task baselines have no time. Keeping that task does not invent one.
+    with cache.task_writer(cfg) as con:
+        cache.put_meta(con, 'task_baseline', json.dumps({'commit': head}))
+    receipt = command('show', '--last', '--full')
+    assert f'task start at HEAD {head[:7]} (time was not recorded)' in receipt, receipt
 
 
 def test_behind_head_brief_includes_the_last_measured_change_size_and_time(tmp_path, capsys):
@@ -1006,7 +1087,7 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     # A UTF-16 file with 4.3's block is compared, and init rewrites it in its own encoding and BOM.
     (root / 'CLAUDE.md').write_bytes(b'\xff\xfe' + ('@AGENTS.md\n\n' + RULES_43).replace('\n', '\r\n').encode('utf-16-le'))
     assert cli.screen(cfg) == 0
-    assert capsys.readouterr().out.splitlines()[2:] == [
+    assert capsys.readouterr().out.splitlines()[1:] == [
         f'CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
         'python -m flowguard init rewrites it; rule 3 differs, rule 4 differs, rule 5 differs, '
         'rule 6 differs, rule 7 differs']
@@ -1015,11 +1096,11 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     data = (root / 'CLAUDE.md').read_bytes()
     assert data.startswith(b'\xff\xfe') and data[2:].decode('utf-16-le') == (
         '@AGENTS.md\n\n' + cli.PROJECT_RULES).replace('\n', '\r\n'), data
-    assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 2
+    assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 1
     # A Latin-1 AGENTS.md is no UTF-8 or UTF-16 text: one line names it, and new-task still succeeds.
     (root / 'AGENTS.md').write_bytes('Caf\xe9 notes\n'.encode('latin-1'))
     assert cli.main(['--root', str(root), 'new-task']) == 0
-    assert capsys.readouterr().out.splitlines()[2:] == [
+    assert capsys.readouterr().out.splitlines()[1:] == [
         "AGENTS.md is no UTF-8 or UTF-16 text: 'utf-8' codec can't decode byte 0xe9 in position 3: invalid "
         "continuation byte; its FlowGuard rules block is not compared"]
     # init, which would rewrite the file, fails with the same text instead of guessing an encoding.

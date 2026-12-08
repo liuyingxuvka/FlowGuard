@@ -2875,15 +2875,28 @@ def test_a_writers_agreement_on_an_open_writers_problem_leaves_the_writes_outsid
 
 
 def test_the_session_brief_names_the_heaviest_open_structure_problems_in_one_line(tmp_path):
-    _commit(tmp_path, WRITERS)
-    code, before = _flowguard(tmp_path)
-    assert code == 0, before
+    _commit(tmp_path, {**WRITERS,
+                       'src/a.ts': "export const STATUS = ['open', 'closed'] as const;\n",
+                       'src/b.ts': "export const STATUS = ['open', 'done'] as const;\n",
+                       'prisma/schema.prisma': UNITS % ('sqlserver', '\n      code String'),
+                       'prisma/schema.sqlite.prisma': UNITS % ('sqlite', ''),
+                       'tests/test_flowguard_intent.py': '# baseline preview marker\n'})
+    code, brief = _flowguard(tmp_path, 'new-task')
+    assert code == 0, brief
+    [risk] = [line for line in brief.splitlines() if line.startswith('Baseline risks: ')]
+    assert all(name in risk for name in ('declarations STATUS', 'missing columns', 'write Job.status')), risk
+    assert '-> recorded risks do not block tests' in risk and len(risk) <= 200, risk
+    assert 'highest severity:' not in brief and 'multiple writers and no writer agreement' not in brief, brief
+    code, full = _flowguard(tmp_path, 'show', '--last', '--full')
+    assert code == 0 and 'FlowGuard: no last run recorded' in full, full
+    assert 'declarations:STATUS' in full and 'writers:Job.status' in full, full
     code, text = _static(tmp_path, '--all')
     assert code == 0, text
+    counts = re.search(r'Historical findings \(non-blocking\): (\d+) open structure, 0 unreviewed legacy\.', text)
+    assert counts and int(counts[1]) >= 3, text
+    assert f'{counts[1]} historical structure issues' in risk, (risk, text)
     code, after = _flowguard(tmp_path)
-    assert code == 0 and len(after.splitlines()) - len(before.splitlines()) == 1, (before, after)
-    assert after.splitlines()[-1] == ('1 field has multiple writers and no writer agreement: Job.status '
-                                    '(last check; check --static --all lists each)'), after
+    assert code == 0 and [line for line in after.splitlines() if line.startswith('Baseline risks: ')] == [risk], after
 
 
 
