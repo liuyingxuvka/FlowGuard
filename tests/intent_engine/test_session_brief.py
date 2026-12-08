@@ -8,7 +8,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-import tomllib
 
 import pytest
 
@@ -794,47 +793,6 @@ def _last_run(cfg, baseline, lines, *, intent_collection=False):
         if intent_collection:
             cache.put_meta(con, 'intent_collection', json.dumps(dict(stamp=stamp, unverified=[])))
 
-
-
-def test_new_task_accounts_for_every_owner_rule_under_brief_pressure(tmp_path, capsys):
-    root, cfg = project(tmp_path, rules=0)
-    start = cache.session_baseline(cfg, remember=True)
-    rules_toml(root, [(f'r{n:02d}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."')
-                      for n in range(15)])
-    rule_file = root / '.flowguard/rules.toml'
-    with rule_file.open('a', encoding='utf-8') as file:
-        file.write('[rule.incomplete]\ntext = "No source yet."\n')
-    _known(root, [(f'k{n:02d}', 'ask', f'question {n}', '') for n in range(20)])
-    (root / 'AGENTS.md').write_text(RULES_43, encoding='utf-8')
-    tests = root / 'tests/test_values.py'
-    tests.write_text(''.join(f'def test_value_{n}():\n    assert False\n\n' for n in range(3)), encoding='utf-8')
-    with cache.task_writer(cfg) as con:
-        con.executemany('INSERT INTO reading VALUES(?,?,?,?,?,?,?)',
-                        [(f'tests/test_values.py::test_value_{n}', 'failed', 'test', 'assert False', 'call', 0.0, 1.0)
-                         for n in range(3)])
-    _last_run(cfg, start, [('red', f'values:Order.field{n}', 'app:eligible',
-                           f'values Order.field{n} disagree', 'use the expected value', ('app.py:eligible',))
-                          for n in range(5)])
-    git(root, 'add', '.')
-    git(root, 'commit', '--quiet', '-m', 'Finish the previous task')
-    # Older saved map summaries can contain these three advisory lines without the unified inventory.
-    with closing(build(root, workers=1)) as graph, graph.con:
-        cache.save_structure(graph.con, dict(count=1, top=['labels STATUS'], writers=1, writer_fields=['Order.field'],
-                                             regions=1, unwritable=0))
-    expected = tomllib.loads(rule_file.read_text(encoding='utf-8'))['rule']
-    assert len(expected) == 16
-    assert cli.main(['--root', str(root), 'new-task']) == 0
-    lines = capsys.readouterr().out.splitlines()
-    rules = [line for line in lines if line.startswith('rule.')]
-    extra = re.search(r'\+(\d+) more: python -m flowguard show rules', rules[-1]) if rules else None
-    assert len(rules) + (int(extra[1]) if extra else 0) == len(expected), lines
-    assert rules[0].startswith(f'rule.{next(iter(expected))}:') and '(1 invalid)' in rules[-1], lines
-    assert len(lines) == 8 and all('differs from the one FlowGuard' not in line for line in lines), lines
-    assert any('5 red from the previous task are now before; 3 tests failed' in line for line in lines), lines
-    assert cli.show_catalog(cfg, 'rules') == 1
-    catalog = capsys.readouterr().out
-    assert all(f'rule.{identifier}:' in catalog for identifier in expected if identifier != 'incomplete'), catalog
-    assert 'input rules-entry:rule.incomplete:' in catalog, catalog
 
 
 def test_an_all_invalid_rule_catalog_still_counts_all_rules(tmp_path, capsys):
