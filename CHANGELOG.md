@@ -55,7 +55,7 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   `DELIVERY_WINDOW: compared on 2 inputs: agree; 40 calls not recorded (non-JSON arguments)`. Such calls never take
   one of the 20 distinct inputs a function records, and the count is exact. Calls after those 20 are neither recorded
   nor counted, so where a copy's recording stopped there, no count is given and those calls keep their `not compared`
-  items; in pytest nothing then says that the copies agree.
+  items; in pytest and Vitest nothing then says that the copies agree.
 - An edit of one of several similar same-named functions that no `same` mark registers names the others:
   `impact: app/fees.py:total changed; same-named peers: web/fees.py:total -> check whether they need the same edit`.
 - The brief and the `show --last` time line count changed agreement functions (an edited `event` step is none). A 6.3
