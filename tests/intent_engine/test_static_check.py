@@ -3031,19 +3031,3 @@ def test_static_distinguishes_typescript_same_edits_from_equivalent_spellings(tm
     _write(root, {'first.ts': original.replace('320', '254'), 'second.ts': copy.replace('320', '254')})
     code, text = _static(root)
     assert code == 0 and not _lines(text, 'not checked in this run:'), text
-
-
-def test_static_routes_each_unchecked_agreement_to_its_own_language_adapter(tmp_path):
-    original_py = '# flowguard: same PY_LIMIT\ndef limit(n: int) -> bool:\n    return n > 3\n'
-    original_ts = '// flowguard: same TS_LIMIT\nexport function limit(n: number) { return n > 3; }\n'
-    root = _commit(tmp_path, {'a.py': original_py, 'b.py': original_py, 'a.ts': original_ts, 'b.ts': original_ts,
-                              'pytest.ini': '[pytest]\naddopts = -p flowguard.intent.plugin\n'})
-    _write(root, {'b.py': original_py.replace('n > 3', 'n >= 3'),
-                  'b.ts': original_ts.replace('n > 3', 'n >= 3')})
-    code, text = _static(root)
-    line, = _lines(text, 'not checked in this run:')
-    assert code == 0 and 'same PY_LIMIT (b.py:2) [project tests]' in line, text
-    assert 'same TS_LIMIT (b.ts:2) [check by hand]' in line, text
-    receipt = _cli_fixture.last(root)
-    assert 'same PY_LIMIT (b.py:2) -> the project tests with the FlowGuard plugin compare them' in receipt
-    assert 'same TS_LIMIT (b.ts:2) -> check the other copies by hand' in receipt

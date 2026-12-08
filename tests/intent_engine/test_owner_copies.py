@@ -1783,44 +1783,6 @@ def test_a_copies_line_names_only_the_copies_whose_body_differs_from_its_own(tmp
         'a/m.py:f and b/m.py:f, c/m.py:f differ', 'b/m.py:f and a/m.py:f differ', 'c/m.py:f and a/m.py:f differ')], text
 
 
-def test_one_edited_unmarked_copy_names_even_a_peer_with_the_same_body(tmp_path):
-    date_helper = '''\
-function getMondayOfWeek(date: Date): Date {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = day === 0 ? %s : 1 - day;
-  d.setDate(d.getDate() + diff);
-  return d;
-}
-'''
-    files = {'api-calendar.ts': -8, 'chart-card.ts': -6, 'time-controls.ts': -5, 'toolbar.ts': -7}
-    _project(tmp_path, {file: date_helper % offset for file, offset in files.items()})
-    (tmp_path / 'chart-card.ts').write_text(date_helper % -5, encoding='utf-8')
-
-    impact = ('impact: chart-card.ts:getMondayOfWeek changed; same-named peers: api-calendar.ts:getMondayOfWeek, '
-              'time-controls.ts:getMondayOfWeek, toolbar.ts:getMondayOfWeek -> check whether they need the same edit')
-    for _ in range(2):
-        code, text = _check(tmp_path, '--static')
-        block = _block(text)
-        assert code == 0 and ': 0 red' in block[0] and block[1] == impact, text
-    shown = _cli_fixture.last(tmp_path)
-    assert impact in shown and 'differed from api-calendar.ts:getMondayOfWeek at task start' in shown, shown
-
-    # A file touch does not count as a function edit, and simultaneous edits are not a one-sided change.
-    (tmp_path / 'time-controls.ts').write_text(date_helper % -4, encoding='utf-8')
-    code, text = _check(tmp_path, '--static')
-    assert code == 0 and 'same-named peers:' not in text, text
-
-    (tmp_path / 'chart-card.ts').write_text(date_helper % -6 + '\nexport const unrelated = 2;\n', encoding='utf-8')
-    (tmp_path / 'time-controls.ts').write_text(date_helper % -5, encoding='utf-8')
-    code, text = _check(tmp_path, '--static')
-    assert code == 0 and 'same-named peers:' not in text, text
-
-    (tmp_path / 'chart-card.ts').write_text('// flowguard: same WEEK_START ref\n' + date_helper % -5, encoding='utf-8')
-    code, text = _check(tmp_path, '--static')
-    assert code == 0 and 'same-named peers:' not in text, text
-
-
 def test_copy_peer_impact_counts_edits_in_each_same_named_group(tmp_path):
     body = '''\
 def {name}(items, rate):

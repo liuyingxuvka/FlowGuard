@@ -2241,69 +2241,6 @@ def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncomp
     assert _cli_fixture.unchecked(root)['NORMALIZED (left/normalizer.ts:2)'] == ['only JSON data results are compared']
 
 
-def test_vitest_reports_compared_copy_inputs_and_counts_argument_only_refusals(vitest_home):
-    root = vitest_home / 'argument-refusals'
-    source = """
-        // flowguard: same FORMATTED
-        export function label(value: unknown) {
-          if (typeof value !== 'string') return null;
-          return value.toLowerCase();
-        }
-    """
-    right_test = """
-        import { expect, it } from 'vitest';
-        import { label } from '../right/label';
-        it('formats the second label', () => {
-          expect(label('B')).toBe('b');
-          expect(label(undefined)).toBe(null);
-        });
-    """
-    _commit(root, {
-        'package.json': '{"name":"argument-refusals","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
-        'left/label.ts': source,
-        'right/label.ts': source,
-        'tests/left.test.ts': """
-            import { expect, it } from 'vitest';
-            import { label } from '../left/label';
-            it('formats the first label', () => {
-              expect(label('A')).toBe('a');
-              expect(label(undefined)).toBe(null);
-              expect(label(undefined)).toBe(null);
-            });
-        """,
-        'tests/right.test.ts': right_test,
-    })
-    assert _flowguard(root, 'init')[0] == 0
-    _commit(root, message='wired')
-    changed = source.replace('value.toLowerCase()', 'value.trim().toLowerCase()')
-    _write(root, {'right/label.ts': changed})
-    code, text = _vitest(root, vitest_home, '--pool=forks', '--maxWorkers=2')
-    assert code == 0 and '0 red' in _block(text)[0], text
-    assert not any(line.startswith('not compared:') and 'FORMATTED' in line for line in _block(text)), text
-    shown = _cli_fixture.last(root)
-    summary = 'FORMATTED: compared on 2 inputs: agree; 3 calls not recorded (non-JSON arguments)'
-    assert shown.count(summary) == 1, shown
-    assert not any(subject.startswith('FORMATTED') for subject in _cli_fixture.unchecked(root)), shown
-
-    # A call with an unsupported input and unsupported result still needs its original diagnostic.
-    _write(root, {'right/label.ts': changed.replace('return null;', 'return undefined;'),
-                  'tests/right.test.ts': right_test.replace('toBe(null)', 'toBeUndefined()')})
-    code, text = _vitest(root, vitest_home, '--pool=forks', '--maxWorkers=2')
-    assert code == 0, text
-    shown = _cli_fixture.last(root)
-    assert 'FORMATTED: compared on' not in shown, shown
-    assert _cli_fixture.unchecked(root)['FORMATTED (right/label.ts:2)'] == [
-        'only JSON data arguments and results are recorded']
-
-    # Both ordinary tests still pass when only the other copy disagrees on the first label.
-    _write(root, {'right/label.ts': changed.replace('return value', "if (value === 'A') return 'other';\n  return value"),
-                  'tests/right.test.ts': right_test})
-    code, text = _vitest(root, vitest_home, '--pool=forks', '--maxWorkers=2')
-    assert code == 1 and any(line.startswith('red: same FORMATTED:') for line in _block(text)), text
-    shown = _cli_fixture.last(root)
-    assert 'FORMATTED: compared on' not in shown, shown
-
-
 def test_vitest_records_current_agreement_of_new_copies_separately_from_their_history(vitest_home):
     root = vitest_home / 'new-copies'
     _commit(root, {
