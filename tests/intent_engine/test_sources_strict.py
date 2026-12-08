@@ -837,7 +837,8 @@ def test_a_record_that_is_no_text_keeps_its_fact_on_the_block_line_and_its_own_s
         assert ': 1 red, 1 not compared;' in lines[0], lines
         three = next(line for line in lines if line.startswith('red: rule THREE: '))
         assert 'R2.md is no UTF-8 or UTF-16 text' in three, lines
-        assert three.endswith('+1 more: python -m flowguard show --last'), lines
+        # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+        assert three.endswith('... more: python -m flowguard show --last'), lines
         assert any(line.startswith('not compared: WEEKS[rules] (R1: .flowguard/requests/R1.md is no UTF-8 or UTF-16 text')
                    for line in lines), lines
         shown = cli_fixture.last(root)

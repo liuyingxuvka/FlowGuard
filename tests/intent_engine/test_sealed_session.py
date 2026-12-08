@@ -756,8 +756,9 @@ def test_same_name_copies_that_take_different_parameters_are_named_as_such(tmp_p
     result = _run(root)
     before = ('before: same PROJECT_SCOPE disagreed at task start: policy.py:can_view(user, project) and '
               'policy.py:visible_projects(user, projects) take different parameters')
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     assert result.returncode == 0 and block(result)[1:] == [
-        before + ' +1 more: python -m flowguard show --last'], _text(result)
+        before + '... more: python -m flowguard show --last'], _text(result)
     assert _lines(root, 'before') == [before + ' -> there at task start; yours to change if your task is about it']
 
 
@@ -812,7 +813,8 @@ def test_copies_whose_comments_show_other_parameters_are_one_red_in_check_static
     result = _run(tmp_path)
     assert result.returncode == 1 and _show_findings(tmp_path, result, kinds=('red',)) == [TYPED_RED], _text(result)
     red, = [line for line in block(result)[1:] if line.startswith('red: ')]
-    assert red == TYPED_RED.partition(' -> ')[0] + ' +1 more: python -m flowguard show --last', red
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    assert red == TYPED_RED.partition(' -> ')[0] + '... more: python -m flowguard show --last', red
     assert main(['--root', str(tmp_path), 'check'], cwd=tmp_path) == 1
     assert [line for line in last(tmp_path).splitlines() if line.startswith('red: ')] == [TYPED_RED], last(tmp_path)
     # a Python copy keeps the mapping it can write, in the detail; no line offers a `//` comment

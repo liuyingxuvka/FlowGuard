@@ -304,16 +304,48 @@ def test_compact_findings_shorten_text_and_the_full_report_keeps_the_evidence():
                 (f'{deep}:standing',))
     said, = _block([line])[1:]
     assert said.startswith('impact: rule R: a') and ' -> change the code' in said and 'policy.py:standing' in said, said
-    assert said.endswith('+1 more: ' + signals.MORE), said
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert said.endswith('... more: ' + signals.MORE), said
     assert '...' in said and deep not in said and len(said) - len('policy.py:standing') <= 200, said
     red = replace(line, kind='red')
     [compact] = _block([red])[1:]
-    assert 'policy.py:standing' in compact and compact.endswith('+1 more: ' + signals.MORE)
+    assert 'policy.py:standing' in compact and compact.endswith('... more: ' + signals.MORE)
     assert _block([red], everything=True)[1:] == [
         f'red: rule R: {"a" * 150} at policy.py:standing and {"b" * 150} -> change the code']
     # Project text on several lines stays on one line of the block.
     broken = Line('red', 'rule:S', '', 'rule S: "first\nsecond"\r\nthird', 'x')
     assert _block([broken])[1:] == ['red: rule S: "first second" third -> x']
+
+
+def test_more_counts_only_the_findings_a_line_does_not_show_and_a_cut_finding_ends_with_dots():
+    """U11 bounds each line; the finding cut to fit its line was counted in `+N more` (U5 review, round 2): one impact
+    read `... (structural similarity 1.00) +1 more: python -m flowguard show --last`, as if a second finding followed.
+    `+N more` counts only the findings the line does not show at all. A line's only finding cut to fit ends with `...`
+    and the pointer, one shortened to its name and short reason with the pointer; neither has a count."""
+    step = ("they resemble (structural similarity 1.00); keeping one implementation or marking each copy same PLAIN_FEE "
+            "makes them agree; whether they must stay separate is the owner's decision; if they must: python -m flowguard "
+            'known add copies:plain_fee --act ignore --why TEXT')
+    copies = Line('impact', 'copies:plain_fee', 'app/fees:plain_fee',
+                  'copies plain_fee: app/fees.py:plain_fee and web/fees.py:plain_fee differ', step,
+                  ('app/fees.py:plain_fee', 'web/fees.py:plain_fee'))
+    files = ['app/fees.py', 'web/fees.py']
+    writes = [Line('impact', f'impact:{number}', f'm:f{number}', f'f{number} now writes M.x{number}', 'check them',
+                   (f'm.py:f{number}',)) for number in range(2)]
+    cut = ('impact: copies plain_fee: app/fees.py:plain_fee and web/fees.py:plain_fee differ -> they resemble '
+           '(structural similarity 1.00)')
+    assert _block([copies], files=files)[1:] == [f'{cut}... more: {signals.MORE}']
+    # cut first, the two left out counted, not the cut one
+    assert _block([copies, *writes], files=files)[1:] == [f'{cut} +2 more: {signals.MORE}']
+    # the whole findings that fit, then the one left out, counted
+    assert _block([*writes, copies], files=files)[1:] == [
+        f'impact: f0 now writes M.x0 | f1 now writes M.x1 -> check them +1 more: {signals.MORE}']
+    # an unverified agreement too long for the group's words is named with its short reason, and counts nothing else
+    subject = 'GRACE_' + 'x' * 110 + ' (fees.py:9)'
+    unverified = signals.not_compared(subject, ['its calls were not observable in this run'], places=('fees.py:9',),
+                                      needs_review=True)
+    assert _block([unverified])[1:] == [f'not compared: {subject} (unverified) more: {signals.MORE}']
+    other = signals.not_compared('B (b.py:1)', ['no comparable JSON result'], places=('b.py:1',), needs_review=True)
+    assert _block([unverified, other])[1:] == [f'not compared: {subject} (unverified) +1 more: {signals.MORE}']
 
 
 def test_changed_shortens_a_long_input_first_and_red_keeps_both_complete_answers():
@@ -328,11 +360,12 @@ def test_changed_shortens_a_long_input_first_and_red_keeps_both_complete_answers
     shown = changed(text, text + 'x')
     assert "(text='" in shown and '... ' not in shown.partition(') was ')[0], shown
     assert "(m.ts:25)" in shown and "was '" in shown and ", now '" in shown and '1/1 inputs differ' in shown, shown
-    assert shown.endswith('+1 more: ' + signals.MORE), shown
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert shown.endswith('... more: ' + signals.MORE), shown
     same = Line('red', 'same:N', 'a|b', f'same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2',
                 'decide which copy is right, then make the other agree', ('a.py:f', 'b.py:g'))
     said, = _block([same])[1:]
-    assert 'a.py:f returns 1, b.py:g returns 2' in said and said.endswith('+1 more: ' + signals.MORE), said
+    assert 'a.py:f returns 1, b.py:g returns 2' in said and said.endswith('... more: ' + signals.MORE), said
     assert _block([same], everything=True)[1] == (
         f'red: same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2 '
         '-> decide which copy is right, then make the other agree')
@@ -615,7 +648,8 @@ def test_an_impact_line_of_moved_writes_keeps_what_moved_where_and_its_other_wor
     change = Line('impact', 'impact:m:f', 'm:f', f'f now writes {fields}; 0 other writers, 1 reader (untyped reads not counted)',
                   step.format('P.field_19'), ('src/m.py:f',), ())
     shown = _block([change])[1]
-    assert 'P.field_19 and 19 more' in shown and shown.endswith('+1 more: ' + signals.MORE), shown
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert 'P.field_19 and 19 more' in shown and shown.endswith('... more: ' + signals.MORE), shown
     assert len(shown) <= signals.WIDTH and fields in _block([change], everything=True)[1], shown
 
 
@@ -644,8 +678,9 @@ def test_the_moved_line_of_the_reporting_projects_keeps_a_dropped_field_a_new_wr
         basenames = tuple(path.rpartition('/')[2] for path in paths)
         assert signals._width(shown, basenames) <= signals.WIDTH, shown
         caller = text.split('; ', 1)[0]
-        assert shown == (f'impact: {caller}; writes moved to {movement}; drops 1 write; deletes {deletion} '
-                         f'+1 more: {signals.MORE}'), shown
+        # one finding cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
+        assert shown == (f'impact: {caller}; writes moved to {movement}; drops 1 write; deletes {deletion}... '
+                         f'more: {signals.MORE}'), shown
         detail = _block([line], everything=True, files=[f'other/{path}' for path in paths])[1]
         assert detail == f'impact: {text} -> {step}', detail
 
@@ -735,7 +770,8 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
         compact = _block([line])[1]
         paths = tuple(value.partition(':')[0] for value in shown.values())
         assert signals._width(compact, paths) <= signals.WIDTH, compact
-        assert 'take different parameters' in compact and compact.endswith('+1 more: ' + signals.MORE), compact
+        # one finding cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
+        assert 'take different parameters' in compact and compact.endswith('... more: ' + signals.MORE), compact
         names = {path.partition(':')[0]: place.partition(':')[0] for path, place in shown.items()}
         return signals._said(line, names, cap=True)
     tail = 'take different parameters -> ' + signals.PARAMETERS_STEP
@@ -956,7 +992,8 @@ def test_a_changed_dict_result_names_the_keys_that_changed_and_keeps_its_full_va
     [compact] = _block([line])[1:]
     assert "demandPeriodConvention='legacy-half-open'" in compact and '3/3 inputs differ' in compact, compact
     assert signals._width(compact, ('snapshot.ts',)) <= signals.WIDTH, compact
-    assert compact.endswith('+1 more: ' + signals.MORE), compact
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert compact.endswith('... more: ' + signals.MORE), compact
     # each input's full values once: the shown input's without its inputs, every other one with its own keys
     assert line.detail == (
         'in full: was {"baseline": "b1", "reportVersion": 2, "version": 3}, now {"baseline": "b1", "demandPeriodConvention": '
@@ -1310,24 +1347,36 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
 
 
 def test_the_early_end_and_the_completion_policy_count_the_same_tests(tmp_path):
-    """skip_policy = "forbid" fails a session that pytest.exit(returncode=0) ended, naming the selected tests that never
-    ran; the first line counts the same tests, and the exit the policy set."""
+    """skip_policy = "forbid" (and --flowguard-record-tests) fails a session that pytest.exit(returncode=0) ended,
+    naming the selected tests that never ran; the first line counts the same tests, and the exit the policy set.
+
+    The edited agreement AREA, which only the tests that never ran call, stays counted not compared, its calls not
+    observable in this run (U5 review, round 2). The policy records each test that never ran as failed before the
+    report judges the run; the report took those failed readings for tests that ran, so the same block said `run ended
+    early (exit 1): 0 of 4 selected tests ran` and `not checked in this run: AREA (mod.py:6) not reached by any test`.
+    Whether the run finished is now the first line's own judgement."""
     from tests.intent_engine.test_plugin import run
     head = _pemel_mod(tmp_path)
-    (tmp_path / 'pyproject.toml').write_text('[tool.pytest.ini_options]\npythonpath = ["."]\n[tool.flowguard]\nskip_policy = "forbid"\n',
-                                             encoding='utf-8')
     (tmp_path / 'tests/test_0.py').write_text('import pytest\n\n\ndef test_exit():\n    pytest.exit("enough", returncode=0)\n',
                                               encoding='utf-8')
-    result = run(tmp_path, '-p', 'no:randomly', 'tests/test_0.py', 'tests/test_a.py')
-    assert result.returncode == 1 and '; 4 selected test(s) never ran (' in result.stderr, result.stderr
-    # pytest's own `!!! _pytest.outcomes.Exit: enough !!!` follows the block here
-    first = [line for line in result.stdout.splitlines() if line.startswith(f'FlowGuard {VERSION} (')]
-    assert [line.rpartition('; ')[0] for line in first] == [
-        f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red; '
-        'run ended early (exit 1): 0 of 4 selected tests ran, the rest not checked'
-    ], result.stdout
-    assert ('not checked in this run: AREA (mod.py:6) not reached by any test -> run or add a test that calls it'
-            in result.stdout.splitlines()), result.stdout
+    unobserved = 'not compared: area (mod.py:6) (its calls were not observable in this run) -> not a failure'
+    for policy, options, guidance, recorded in (     # the first run records the task start
+        ('forbid', (), 'this suite allows no skip, expected failure or early exit', ', recorded by this run'),
+        ('platform', ('--flowguard-record-tests',), 'selected tests did not finish; do not report this check as passed', ''),
+    ):
+        (tmp_path / 'pyproject.toml').write_text('[tool.pytest.ini_options]\npythonpath = ["."]\n[tool.flowguard]\n'
+                                                 f'skip_policy = "{policy}"\n', encoding='utf-8')
+        result = run(tmp_path, '-p', 'no:randomly', *options, 'tests/test_0.py', 'tests/test_a.py')
+        assert result.returncode == 1 and '; 4 selected test(s) never ran (' in result.stderr \
+            and guidance in result.stderr, (policy, result.stderr)
+        # pytest's own `!!! _pytest.outcomes.Exit: enough !!!` follows the block here
+        lines = result.stdout.splitlines()
+        start = next(index for index, line in enumerate(lines) if line.startswith(f'FlowGuard {VERSION} ('))
+        assert [lines[start].rpartition('; ')[0], *lines[start + 1:-1]] == [
+            f'FlowGuard {VERSION} (since {head}{recorded}): 0 red, 1 not compared; '
+            'run ended early (exit 1): 0 of 4 selected tests ran, the rest not checked',
+            unobserved,
+        ] and lines[-1].startswith('!!!') and 'Exit: enough' in lines[-1], (policy, result.stdout)
 
 
 def test_a_known_entry_naming_an_old_same_name_disagreement_is_its_known_line_in_pytest(tmp_path):
@@ -1609,7 +1658,9 @@ def test_a_long_copy_impact_keeps_its_evidence_and_routes_to_the_full_decision()
             'known add copies:ACCEPT --act ignore --why TEXT')
     line = signals.Line('impact', 'copies:ACCEPT', 'orders:preview_accept', text, step, places)
     said = _block([line])[1]
-    assert said.startswith(f'impact: {text}') and said.endswith('+1 more: ' + signals.MORE), said
+    # one finding cut to fit: it ends with `...` and the pointer, never a count (a cut finding read `+1 more`)
+    assert said == (f'impact: {text} -> they resemble the reference accept (structural similarity 1.00)... '
+                    f'more: {signals.MORE}'), said
     assert signals._width(said, ('orders.py',)) <= signals.WIDTH
     assert _block([line], everything=True)[1] == f'impact: {text} -> {step}'
 

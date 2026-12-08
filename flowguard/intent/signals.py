@@ -588,7 +588,10 @@ def render_block(lines, *, title, everything=False, files=()):
 
 
 def _compact_kind(kind, sections, names, snapshot, *, details=MORE):
-    """Fit whole findings in order and leave any overflow in the existing receipt."""
+    """Fit whole findings in order and leave any overflow in the existing receipt. `+N more: CMD` counts the findings
+    the line does not show at all (`_more`); a first finding too long for the line on its own is cut to fit. Where it
+    is the line's only finding, it ends with `...` and the pointer, never a count (a cut finding read `+1 more`):
+    `impact: copies fee: a.py:fee and b.py:fee differ -> they resemble (structural similarity 1.00)... more: CMD`."""
     prefix = kind + ': '
     parts, steps = [], set()
     comparison_action = ''
@@ -634,24 +637,36 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE):
             if kind == 'not compared' and findings and (spot := _compact_comparison(findings[0], names)):
                 count = 1
                 remaining = more - count
-                suffix = f' +{max(1, remaining)} more: {details}'
+                suffix = _more(remaining, details)
                 if width + joining + _width(spot, protected) + len(suffix) <= WIDTH:
                     shown.append(spot)
                     width += joining + _width(spot, protected)
                     more = remaining
                     continue
             if not shown:
-                suffix = f' +{max(1, remaining)} more: {details}'
-                size = WIDTH - len(prefix) - len(suffix)
+                suffix = _more(remaining, details)
                 if snapshot is not None:
                     return _standing_line(snapshot, (), WIDTH - len(suffix)) + suffix
+                end = '' if remaining else CUT        # with others left out, `+N more` already points past this one
+                size = WIDTH - len(prefix) - len(end) - len(suffix)
                 places = tuple(_shorten(place, (place,), names) for line in findings for place in line.places if place)
-                return prefix + _compact_detail(prefix, body, size, protected, places) + suffix
+                cut = _compact_detail(prefix, body, size, protected, places)
+                return prefix + (cut.rstrip('.') + end if end else cut) + suffix
             break
         shown.append(body)
         width += joining + cost
         more = remaining
-    return prefix + _compact_steps(shown) + f' +{max(1, more)} more: {details}'
+    return prefix + _compact_steps(shown) + _more(more, details)
+
+
+CUT = '...'         # the end of a line's only finding shortened to fit it, wherever it gave way (a full stop it ended
+                    # with becomes part of it); where its middle gave way, `...` stands there too
+
+
+def _more(unshown, details):
+    """The end of a line that leaves part of its findings to the full report (`details`): `+N more: CMD`, N the
+    findings it does not show at all; ` more: CMD` where it shows each of them, one cut or shortened to fit."""
+    return f' +{unshown} more: {details}' if unshown else f' more: {details}'
 
 
 def render_record_changes(lines, *, names=None, details=MORE):
@@ -1721,8 +1736,10 @@ def changed_line(name, target, file, line, changes, compared, *, cause=None, why
     'legacy-half-open' (3 other keys equal)`), as its whole JSON would lose the difference where the block cuts its
     middle. The detail holds every other input, a keyed one with its full values (`; in full: was {...}, now {...}`),
     and of the input shown only the full values a keyed one leaves out (`in full: was {...}, now {...}`): each input's
-    values are printed once. `why` a rule's home that no flowguard comment names was compared (`its code changed`, `a
-    constant it reads changed: LIMIT`) is the detail's last line."""
+    values are printed once. `why` is given by the pytest plugin alone, for a rule's home that no flowguard comment
+    names: why it was compared (`its code changed`, `a constant it reads changed: LIMIT`), the detail's last line
+    `no flowguard comment: compared because its code changed`. The Vitest report gives none; it adds its own last
+    line to the detail of a rule's home."""
     rows = [dict(inputs=inputs, before=old, after=new) for inputs, old, new in changes]
     first = rows[0]
     if all(row['inputs'] for row in rows):

@@ -165,7 +165,8 @@ def _lines(text, prefix='lead: '):
 
 def _compact_impact(text, *paths):
     [line] = _lines(text, 'impact: ')
-    summary, overflow, detail = line.rpartition(' +1 more: ')
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    summary, overflow, detail = line.rpartition('... more: ')
     assert overflow and detail == 'python -m flowguard show --last', text
     assert signals._width(line, paths) <= 200, line
     return line, summary

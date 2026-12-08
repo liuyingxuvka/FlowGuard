@@ -343,6 +343,46 @@ def test_a_test_side_rule_home_reading_a_changed_constant_is_observed_as_in_pyte
 
 
 @pytest.mark.parametrize('folder', ['__tests__', 'tests', 'test'])
+def test_a_test_side_rule_home_reading_a_constant_of_an_unmarked_test_helper_is_observed(tmp_path, folder):
+    """Review of the U5 merge (B1): moved, in helper.mjs of the project's test code, carries only a test-side `same
+    TEST_SIDE` mark that the rule INCREMENT binds as its home, and reads STEP imported from limits.mjs, an unmarked
+    helper beside it. This change edits only limits.mjs: the home is planned because a constant it reads changed, the
+    run is on and the rule is red on its recorded call, wherever the helpers lie (__tests__/, tests/ or test/). An edit
+    of other.mjs, a test-side file no home imports from, leaves the run off: no other test file is read. Before the
+    fix a test-side file that held no home was never read in a tests/ or test/ folder, so the run was off there."""
+    _commit(tmp_path, {
+        'package.json': '{"name":"homes","private":true,"type":"module"}\n',
+        f'{folder}/limits.mjs': 'export const STEP = 1;\n',
+        f'{folder}/other.mjs': 'export const OTHER = 1;\n',
+        f'{folder}/helper.mjs': "import { STEP } from './limits.mjs';\n// flowguard: same TEST_SIDE\n"
+                                'export function moved(x) { return x + STEP; }\n',
+        'tests/intent/increment.py': '''
+            from flowguard.intent import rule
+            @rule('INCREMENT', decides='the next number', fields={'x': int}, anchor='TEST_SIDE', source='assumed: one more')
+            def expected(x):
+                return x + 1
+        ''',
+    })
+    _write(tmp_path, {f'{folder}/other.mjs': 'export const OTHER = 2;\n'})
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    _write(tmp_path, {f'{folder}/other.mjs': 'export const OTHER = 1;\n', f'{folder}/limits.mjs': 'export const STEP = 2;\n'})
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    assert [(point['id'], point['anchored'], point['why'], point['changed']) for entry in plan['files'].values()
+            for point in entry['points']] == [(f'javascript/{folder}/helper.mjs:moved', False,
+                                               'a constant it reads changed: STEP', True)], plan['files']
+    code, text = _report(tmp_path, answer['plan'], records=[dict(id=f'javascript/{folder}/helper.mjs:moved', args=[5], result=7)])
+    assert code == 1 and _cli_fixture.block(text)[1:] == [
+        'red: rule INCREMENT: x=5: rule 6, code 7 at helper.mjs:moved -> change the code so helper.mjs:moved follows rule INCREMENT',
+        'changed: moved (helper.mjs:3): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'], text
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    changed = f'changed: moved ({folder}/helper.mjs:3): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert shown[shown.index(changed) + 1] == '    the home of rule INCREMENT: compared because a constant it reads changed: STEP', shown
+
+
+@pytest.mark.parametrize('folder', ['__tests__', 'tests', 'test'])
 def test_an_edited_test_side_rule_home_is_observed_in_every_test_folder(tmp_path, folder):
     """Review of the U5 merge (V0, V1): moved, in a helper of the project's test code, carries only a test-side
     `same TEST_SIDE` mark that the rule INCREMENT binds as its home. This change edits its code: it is planned with
@@ -2898,7 +2938,8 @@ def _assert_project_scope_finding(root, shown, expected):
     [row] = [line for line in shown if line.startswith(kind + ': ')]
     assert all(word in row for word in ('PROJECT_SCOPE', 'canView', 'visibleProjects', 'take different parameters')), row
     if row != expected:
-        assert row.endswith('+1 more: ' + signals.MORE), row
+        # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+        assert row.endswith('... more: ' + signals.MORE), row
     saved = _cli_fixture.last(root).splitlines()
     assert expected.replace('scope.ts:', 'api/src/scope.ts:') in saved, saved
 
@@ -4233,6 +4274,58 @@ def test_records_twenty_distinct_primitive_calls_without_removing_its_wrapper(vi
     assert code == 0 and _cli_fixture.unchecked(root)['SAMPLE (src/sample.ts:3)'] == ['uses imported or mutable binding calls'], text
 
 
+def test_copies_whose_recording_stopped_at_twenty_inputs_are_never_summarised_as_agreeing(vitest_home):
+    """Review of the U5 merge (B2), as pytest's `Runtime.full`: the FORMATTED copies agree on every input but 'zz',
+    where the edited right copy answers otherwise. Below the cap the summary counts every call whose arguments are no
+    JSON data (two of the left copy, one of the right). Such a call takes none of a function's twenty distinct inputs:
+    after twenty-five of them a disagreeing input is still recorded, and red. Once twenty distinct inputs of the left
+    copy are recorded, its later calls are neither recorded nor counted: the copies were summarised as agreeing on 21
+    inputs with 3 calls not recorded, while six had been and the copies disagreed on 'zz', called after the cap. Now
+    nothing says they agree, and each copy keeps its not compared item."""
+    root = vitest_home / 'recording-stopped'
+    source = """
+        // flowguard: same FORMATTED
+        export function label(value: unknown) {
+          if (typeof value !== 'string') return null;
+          return value.toLowerCase();
+        }
+    """
+    left = lambda body: ("import { it } from 'vitest';\nimport { label } from '../left/label';\n"
+                         "it('formats the first labels', () => {\n" + body + "});\n")
+    refused = lambda count: '  label(undefined);\n' * count
+    strings = lambda count: ''.join(f"  label('a{index}');\n" for index in range(count))
+    _commit(root, {
+        'package.json': '{"name":"recording-stopped","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'left/label.ts': source,
+        'right/label.ts': source,
+        'tests/left.test.ts': left(refused(2) + strings(4)),
+        'tests/right.test.ts': ("import { expect, it } from 'vitest';\nimport { label } from '../right/label';\n"
+                                "it('formats the second label', () => {\n  expect(label('B')).toBe('b');\n"
+                                "  expect(label(undefined)).toBe(null);\n});\n"),
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    _write(root, {'right/label.ts': source.replace('return value.toLowerCase();',
+                                                   "if (value === 'zz') return 'other';\n  return value.toLowerCase();")})
+    code, text = _vitest(root, vitest_home)
+    shown = _cli_fixture.last(root)
+    assert code == 0 and shown.count('FORMATTED: compared on 5 inputs: agree; 3 calls not recorded (non-JSON arguments)') == 1, shown
+    assert not any(subject.startswith('FORMATTED') for subject in _cli_fixture.unchecked(root)), shown
+
+    _write(root, {'tests/left.test.ts': left(refused(25) + strings(4) + "  label('zz');\n")})
+    code, text = _vitest(root, vitest_home)
+    assert code == 1 and "red: same FORMATTED: on value='zz': left/label.ts:label returns 'zz', right/label.ts:label " \
+                         "returns 'other' -> decide which copy is right, then make the other agree" in _block(text), text
+
+    _write(root, {'tests/left.test.ts': left(refused(2) + strings(20) + refused(3) + "  label('zz');\n")})
+    code, text = _vitest(root, vitest_home)
+    shown = _cli_fixture.last(root)
+    assert code == 0 and 'FORMATTED: compared on' not in shown, shown
+    unchecked = _cli_fixture.unchecked(root)
+    assert unchecked['FORMATTED (left/label.ts:2)'] == unchecked['FORMATTED (right/label.ts:2)'] == [
+        'only JSON data arguments and results are recorded'], shown
+
+
 def test_nonprimitive_arguments_are_untouched_and_the_real_value_is_returned(vitest_home):
     root = vitest_home / 'primitive-only'
     _commit(root, {
@@ -4362,6 +4455,40 @@ def test_an_incomplete_observation_summary_keeps_the_argument_refusal(tmp_path):
                             argument_refusals={target: 2}, recording_complete=False)
     assert result['agreed'] == {'LABEL'} and not result['comparisons'], result
     assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',)}, lines
+
+
+def test_a_stopped_recording_keeps_the_argument_refusal(tmp_path):
+    """Review of the U5 merge (B2): the copies agree on every recorded input and one has two calls whose arguments are
+    no JSON data, which the summary counts. When the other copy's recorder says its recording stopped at twenty
+    distinct inputs, a later call of it was neither compared nor counted: nothing says the copies agree, and the
+    refusals keep their not compared item."""
+    source = '// flowguard: same LABEL\nexport function label(value: string) { return value; }\n'
+    _commit(tmp_path, {'src/a.ts': source, 'src/b.ts': source})
+    target, other = 'typescript/src/a.ts:label', 'typescript/src/b.ts:label'
+    records = [dict(id=target, args=['ok'], result='ok')]
+    result, lines = _judged(tmp_path, records, argument_refusals={target: 2})
+    assert result['comparisons'] == ['LABEL: compared on 1 input: agree; 2 calls not recorded (non-JSON arguments)'], result
+    assert not _reasons(lines), lines
+    result, lines = _judged(tmp_path, records, argument_refusals={target: 2}, recording_stopped={other})
+    assert result['agreed'] == {'LABEL'} and not result['comparisons'], result
+    assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',)}, lines
+
+
+def test_new_copies_whose_recording_stopped_are_not_said_to_agree(tmp_path):
+    """Review of the U5 fix round (B2): copies new since the baseline agree on every recorded input. Where a copy's
+    recording stopped at twenty distinct inputs, its later calls were not compared, so the comparison note names the
+    inputs compared and says why no agreement is given; it read `compared on 1 input: agree`."""
+    source = '// flowguard: same LABEL\nexport function label(value: string) { return value; }\n'
+    _commit(tmp_path, {'README.md': 'fixture\n'})
+    _write(tmp_path, {'src/a.ts': source, 'src/b.ts': source})
+    target, other = 'typescript/src/a.ts:label', 'typescript/src/b.ts:label'
+    records = [dict(id=target, args=['ok'], result='ok'), dict(id=other, args=['ok'], result='ok')]
+    new = 'new since the baseline (its history is not compared); '
+    result, _ = _judged(tmp_path, records)
+    assert result['comparisons'] == [new + 'same LABEL compared on 1 input: agree', "    (value='ok')"], result
+    result, _ = _judged(tmp_path, records, recording_stopped={other})
+    assert result['comparisons'] == [new + "same LABEL compared on 1 input: a copy's recording stopped at 20 inputs, "
+                                           "its later calls not compared", "    (value='ok')"], result
 
 
 def test_a_returned_call_whose_sealed_versions_both_raise_is_not_compared(tmp_path):

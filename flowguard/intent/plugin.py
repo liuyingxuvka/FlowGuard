@@ -1445,11 +1445,12 @@ class Observations:
                     self._found('flow', f'flow:{identifier}', f'flow {identifier}', reason, FLOW_STEP.format(id=identifier),
                                 places=(where, *cases), detail=[f'{name} source: {quote}' for name, quote in quotes.items()])
 
-    def report(self):
+    def report(self, *, finished):
         """Judge the session: the 4.3 lines (`self.lines`, `signals.collect`) of every finding the session decides,
         and the report the runtime_observations payload keeps and `check` reads of its batch (the baseline, the
         compared items and FlowGuard's own seconds). A session where pytest ran no test reports just its source checks.
-        True when a line is red."""
+        `finished` is False for a session whose first line says it ended early (`ended_early`, judged by `_verify` as
+        pytest ended the session). True when a line is red."""
         timing = time.perf_counter()
         from . import cache, signals, sources
         from .imports import imported_hash, loaded_outside
@@ -1492,8 +1493,9 @@ class Observations:
             # its rule's own intent item ran it, which settles it. One whose module was loaded but whose calls were not
             # observable (no hook of its own code, or a copy of its file loaded by path), or whose module no test
             # imported in a run that ended before its selected tests had all run, keeps that reason. So does every
-            # other one such a run left unsettled: a selected test that never ran may call it.
-            finished = not _unrun(self.state)
+            # other one such a run left unsettled: a selected test that never ran may call it. Whether the run ended
+            # early is the first line's own judgement (`finished`): the failed readings the completion policy gives the
+            # tests that never ran do not make it finished.
             already_reported = {function for _, function in self.unchecked if function}
             entered = {result['target'] for result in self.state.results.values()
                        if result.get('target') and result.get('entered')}
@@ -2920,7 +2922,7 @@ def session_outcome(session, state):
 def _unrun(state):
     """The selected ordinary tests of the session without a reading: those that never ran (-x, --maxfail, an interrupt,
     pytest.exit, an internal error). `_completion_policy` names them, and `ended_early` counts them, before the policy
-    records them as failed."""
+    records them as failed: after it, only `ended_early`'s judgement says that the run did not finish."""
     return state.ordinary_selected - state.readings.keys()
 
 
@@ -2968,12 +2970,14 @@ def _verify(session, exitstatus):
         observed = state.observations
         error = observed.baseline_error if observed is not None else None
         cache_refused = isinstance(error, MapCacheError) and error.path.name == 'task.sqlite'
+        # The first line's judgement of an early end, from the session as pytest ended it (`ended`, `unrun`): the
+        # selection and the report take it here, and the first line says it with the session's final exit below.
+        early = '' if no_test else ended_early(session, state, ended, unrun)
         if not cache_refused:
             missing = _missing(state, declared)
-            early = not no_test and bool(ended_early(session, state, ended, unrun))
             state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
         flowguard_red = False
-        if observed is not None and observed.report() and not no_test:
+        if observed is not None and observed.report(finished=not early) and not no_test:
             flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
         state.session_red[:0] = state.session_errors
@@ -2981,7 +2985,8 @@ def _verify(session, exitstatus):
         state.pytest_outcome = session_outcome(session, state)
         if flowguard_red:
             state.pytest_outcome['flowguard_red'] = True
-        early = ended_early(session, state, ended, unrun) if not no_test else ''
+        if early:
+            early = ended_early(session, state, ended, unrun)       # the same judgement, said with the final exit
         if observed is not None:
             observed.note = no_test or early
             if cache_refused:

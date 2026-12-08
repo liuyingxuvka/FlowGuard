@@ -1040,7 +1040,8 @@ def test_archived_prisma_files_take_no_part_in_two_declarations_differ(tmp_path)
               "src/kinds.ts:2 declares 'A' | 'B' | 'C' -> these declarations differ in their values")
     step = ("whether they must differ is the owner's decision; "
             'python -m flowguard known add declarations:Item.kind --act leave --why TEXT records that')
-    assert code == 0 and _block(text) == [impact + ' +1 more: python -m flowguard show --last'], text
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    assert code == 0 and _block(text) == [impact + '... more: python -m flowguard show --last'], text
     assert [line for line, _ in _last(tmp_path, 'impact: ')] == [f'{impact}; {step}']
 
 
@@ -2265,8 +2266,9 @@ def test_delete_rules_that_differ_between_two_schemas_are_one_structure_problem_
               ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
     compact, = _block(text)
     assert code == 0 and compact.startswith('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma'), text
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     assert 'Room.unit (NoAction/Restrict / Cascade)' in compact and compact.endswith(
-        ' +1 more: python -m flowguard show --last'), compact
+        '... more: python -m flowguard show --last'), compact
     shown, = _last(tmp_path, 'impact: onDelete ')
     assert shown[0] == impact.replace('schema.sqlite.prisma against', 'prisma/schema.sqlite.prisma against', 1).replace(
         ': schema.sqlite.prisma differs', ': prisma/schema.sqlite.prisma differs', 1), shown
@@ -2325,8 +2327,9 @@ def test_the_ondelete_lead_names_the_relations_the_change_added_and_the_listing_
               ' -> ' + _ondelete_step('prisma/schema.prisma', 'prisma/schema.sqlite.prisma'))
     compact, = _block(text)
     assert code == 0 and compact.startswith('impact: onDelete schema.sqlite.prisma against prisma/schema.prisma'), text
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     assert 'Zulu.unit (NoAction/Restrict / SetNull)' in compact and compact.endswith(
-        ' +1 more: python -m flowguard show --last'), compact
+        '... more: python -m flowguard show --last'), compact
     shown, = _last(tmp_path, 'impact: onDelete ')
     assert shown[0] == impact.replace('schema.sqlite.prisma against', 'prisma/schema.sqlite.prisma against', 1).replace(
         ': schema.sqlite.prisma differs', ': prisma/schema.sqlite.prisma differs', 1), shown
@@ -2668,8 +2671,9 @@ def test_check_static_says_known_fixed_for_a_ledger_finding_once_a_ledger_judges
              'known.old-handler can then be removed')
     for command in (('check', '--static'), ('check',)):     # check compares the ledger itself where no intent item runs
         code, text = _flowguard(tmp_path, *command)
+        # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
         assert code == 0 and _block(text) == [
-            fixed.partition(' -> ')[0] + ' +1 more: python -m flowguard show --last'], (command, text)
+            fixed.partition(' -> ')[0] + '... more: python -m flowguard show --last'], (command, text)
         assert [line for line, _ in _last(tmp_path, 'known fixed?: ')] == [fixed], (command, text)
 
 

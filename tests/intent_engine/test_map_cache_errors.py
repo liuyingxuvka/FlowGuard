@@ -123,7 +123,8 @@ def map_red(root, result, *, message, size, database='map.sqlite'):
     prefix = f'red: map checks: .flowguard/cache/{database}:'
     red, = [line for line in rows if line.startswith('red: ')]
     assert re.search(r': 1 red(?:;|,)', title) and red.startswith(prefix), (title, rows)
-    overflow = ' +1 more: python -m flowguard show --last'
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    overflow = '... more: python -m flowguard show --last'
     assert red.removesuffix(overflow).endswith(' -> rerun after correction'), red
     if red.endswith(overflow):
         receipt = cli.last(root)

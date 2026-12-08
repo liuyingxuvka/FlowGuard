@@ -168,8 +168,9 @@ def test_known_fixed_needs_a_finding_whose_family_ran_and_that_is_gone(act, step
     older_entry = entry('default-flag-from-an-earlier-version-of-the-project', act, 'same:ISO_WEEKS', nodes={'m:f'})
     [receipt], _ = deliver([], touched_functions=(), touched_files=(), known=[older_entry], ran={'same'})
     evidence = f'known fixed?: {receipt.text}'
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     assert signals.render_block([receipt], title='check result').splitlines() == [
-        'check result', evidence + ' +1 more: python -m flowguard show --last']
+        'check result', evidence + '... more: python -m flowguard show --last']
     assert signals.render_block([receipt], title='check result', everything=True).splitlines()[1] == (
         f'{evidence} -> {receipt.step}')
     rule = [entry('r', act, 'rule:GRACE')]
@@ -234,8 +235,9 @@ def test_a_known_line_names_the_sites_this_change_touches_and_an_ask_entry_s_que
         'Which scale does the database store for PERCENT rows, 0..1 or 0..100?', (PERCENT_SITES[4],))
     question = ('known: known.percent-scale at capacity.service.ts:capacityService.updateCalendarEntry (1 of 12 places): '
                 'Which scale does the database store for PERCENT rows, 0..1 or 0..100?')
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     assert signals.render_block(lines, title='FlowGuard').splitlines() == [
-        'FlowGuard', question + ' +1 more: python -m flowguard show --last']
+        'FlowGuard', question + '... more: python -m flowguard show --last']
     assert signals.render_block(lines, title='FlowGuard', everything=True).splitlines()[1] == (
         question + ' -> asked the owner on 2026-11-15; no answer yet')
     # A site whose file the change touches (a Model.field's schema), two touched sites, and --all, which touches none.

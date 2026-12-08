@@ -275,7 +275,7 @@ def test_a_by_path_instance_beside_the_imported_module_is_never_read_as_it(tmp_p
 FORCED = '''from flowguard.intent import plugin
 
 
-def broken(self):
+def broken(self, *, finished):      # report takes whether the run finished, as its first line judges it
     raise KeyError('src/app/comparison_commands.py')
 
 

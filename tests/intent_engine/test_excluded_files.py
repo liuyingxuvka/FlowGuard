@@ -298,8 +298,9 @@ def test_a_newly_excluded_same_copy_is_loosened_in_pytest_and_check(tmp_path):
     (root / 'pyproject.toml').write_text(PYPROJECT.format(flowguard='[tool.flowguard]\nexclude = ["app/b.py"]\n'),
                                          encoding='utf-8')
     remaining = '; same RATE still marks 1 function: app/a.py:rate (ref)'
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     compact = (f'loosened: same RATE removed from b.py:rate{EXCLUDED}{remaining}'
-               ' +1 more: python -m flowguard show --last')
+               '... more: python -m flowguard show --last')
     saved = f'loosened: same RATE removed from app/b.py:rate{EXCLUDED}{remaining} -> {signals.LOOSENED_STEP}'
     result = _pytest(root)
     text = display_text(result)
@@ -457,7 +458,8 @@ def test_a_wrong_baseline_key_that_exclude_s_reader_does_not_read_keeps_the_exac
     assert _flowguard(root, 'new-task').returncode == 0
     (root / 'app/b.py').write_text('# flowguard: same RATE\ndef rate(x):\n    return x * 3\n', encoding='utf-8')
     evidence = f'{EXCLUDED}; same RATE still marks 1 function: app/a.py:rate'
-    compact = f'loosened: same RATE removed from b.py:rate{evidence} +1 more: python -m flowguard show --last'
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    compact = f'loosened: same RATE removed from b.py:rate{evidence}... more: python -m flowguard show --last'
     saved = f'loosened: same RATE removed from app/b.py:rate{evidence} -> {signals.LOOSENED_STEP}'
     for runner, arguments, kind in ((_pytest, (), 'pytest'), (_flowguard, ('check', '--static'), 'check --static')):
         run = runner(root, *arguments)

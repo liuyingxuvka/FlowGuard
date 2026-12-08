@@ -109,7 +109,8 @@ def test_guard_caps_long_red_text_but_full_report_keeps_every_location_and_step(
     output = _render([red, uncalled, history], files=files)
     assert signals._width(output[1], files) <= 200 and output[1].startswith("red: changes for input")
     assert all(place in output[1] for place in places), output[1]
-    assert output[1].endswith("+1 more: " + signals.MORE)
+    # the one red, cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
+    assert output[1].endswith("answer... more: " + signals.MORE), output[1]
     assert _render([red], files=files, everything=True)[1] == f'red: {evidence} -> restore ' + ', '.join(places)
     assert output[2] == 'not checked in this run: SAVE (save.py:2) not reached by any test -> run or add a test that calls it'
     assert output[3].startswith('before: standing backlog: 1 open structure issue')

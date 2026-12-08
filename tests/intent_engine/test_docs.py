@@ -927,8 +927,9 @@ def test_show_says_a_text_describes_a_name_only_through_a_marker_check_accepts_o
                    f'{member} is the one member of that name -> '
                    'the marker at docs/FUNCTION_INVENTORY.md:5 needs an exact member name'), red
     compact, = [line for line in _block(text) if line.startswith('red: ')]
+    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
     assert compact.startswith(f'red: about {site}: site ') and compact.endswith(
-        '+1 more: python -m flowguard show --last'), compact
+        '... more: python -m flowguard show --last'), compact
 
     def described(query):
         code, out = _flowguard(tmp_path, 'show', query)

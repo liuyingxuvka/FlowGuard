@@ -897,8 +897,16 @@ def plan(cfg, commit, changed, key):
 
         marked = {}         # the `same NAME` marks of each changed file at the baseline, as (name, function)
         renamed = git_renames(cfg.root, commit) if commit else {}    # a moved file's baseline version is at its old path
+        # The modules a file holding a possible rule's home imports from. A test-side file among them that holds none is
+        # read only for the constants this change alters there, which reach a home that imports one as a production
+        # file's do (B1: tests/helper.mjs holds the home and imports STEP from tests/limits.mjs, the change edits only
+        # limits.mjs). Any other test-side file that holds none is not read, and without a home no file's imports are.
+        home_imports = {row['resolved'] for path, _, facts in (graph._kinds('dependencies') if home_files else ())
+                        if path in home_files for row in facts.get('dependencies', ())
+                        if row['kind'] == 'import' and row.get('resolved')}
         for rel in changed:
-            if rel not in modules or (is_test_rel(rel) and rel not in home_files) or not (cfg.root / rel).is_file():
+            helper = is_test_rel(rel) and rel not in home_files
+            if rel not in modules or (helper and modules[rel] not in home_imports) or not (cfg.root / rel).is_file():
                 continue
             if (cfg.root / rel).read_text(encoding='utf-8-sig').startswith(INIT_MARK):
                 continue  # FlowGuard's generated wiring is not an application probe.
@@ -909,11 +917,18 @@ def plan(cfg, commit, changed, key):
             now = extract(cfg.root, rel, data, modules[rel], False)
             sources[rel] = data
             current_nodes[rel] = {row['qual']: row for row in now['nodes'] if _function_site(row)}
+            constants[rel] = _const_reads(data, rel)
+            names = _constants_changed(before, now, _const_reads(old, renamed.get(rel, rel)) if old is not None else {}, constants[rel])
+            if names:               # a planned function of a file reading a changed constant compares its sealed source
+                readers.setdefault(rel, set()).update(names)
+                for file, alias in graph.named_import_aliases(modules[rel], names):
+                    readers.setdefault(file, set()).add(alias)
+            if helper:
+                continue            # it holds no copy and no home, and its declarations are not reported as touched
             prior_names = {row['qual']: member for row in before['nodes'] if _function_site(row) and (member := _member_name(row))}
             # Compare a mark on a member by its actual name even when an arrow moved within the file.
             marked[rel] = {(row['name'], prior_names.get(row['qual'], row['qual']))
                            for row in before.get('anchors', ()) if row['kind'] == 'sensor'}
-            constants[rel] = _const_reads(data, rel)
             prior = {row['qual']: row['fp'] for row in before['nodes']}
             prior_functions = Counter(_function_fingerprint(row) for row in before['nodes'] if _function_site(row))
             # what this change touches (a known entry's site, D31): a declaration it adds, edits or removes
@@ -928,11 +943,6 @@ def plan(cfg, commit, changed, key):
                     elif ident in homes and ident not in wanted:
                         name = _member_name(row) or row['qual']
                         wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
-            names = _constants_changed(before, now, _const_reads(old, renamed.get(rel, rel)) if old is not None else {}, constants[rel])
-            if names:               # a planned function of a file reading a changed constant compares its sealed source
-                readers.setdefault(rel, set()).update(names)
-                for file, alias in graph.named_import_aliases(modules[rel], names):
-                    readers.setdefault(file, set()).add(alias)
         # A possible rule's home that reads a constant this change alters, in its own file or through an import (also
         # through a constant of its file that reads it, CAP = LIMIT + 1), is planned as an edit of its code is, as
         # pytest observes a rule's home that reads one (`plugin.Observations`). No other function is planned for it.
@@ -1566,9 +1576,10 @@ def _observations(directory, interrupted=(), *, unreadable=None):
 
 
 def _observed_details(cfg, records):
-    """The reported Vitest test identities and input-only refusals per observation point."""
+    """The reported Vitest test identities and input-only refusals per observation point, and the points whose
+    recording stopped at twenty distinct inputs: a later call of theirs was neither recorded nor counted."""
     from collections import Counter
-    observed, refusals = {}, {}
+    observed, refusals, stopped = {}, {}, set()
     for record in records:
         for point, tests in record.get('function_tests', {}).items():
             observed.setdefault(point, {}).update(tests)
@@ -1576,12 +1587,13 @@ def _observed_details(cfg, records):
             if type(count) is not int or count <= 0:
                 raise ValueError('a Vitest argument refusal count must be a positive integer')
             refusals[point] = refusals.get(point, 0) + count
+        stopped.update(record.get('recording_stopped', ()))
     result = {}
     for point, tests in observed.items():
         labels = {task: f'{cfg.rel(Path(location["file"]))}::{location["name"]}' for task, location in tests.items()}
         copies = Counter(labels.values())
         result[point] = sorted(f'{label} [{task}]' if copies[label] > 1 else label for task, label in labels.items())
-    return result, refusals
+    return result, refusals, stopped
 
 
 def _counterexample(point, records):
@@ -1834,7 +1846,7 @@ def _rule_shown(item):
 
 
 def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None, static_reported=False,
-          argument_refusals=None, recording_complete=True, tests_ran=False):
+          argument_refusals=None, recording_stopped=frozenset(), recording_complete=True, tests_ran=False):
     """What this run found, as the 4.3 block reads it (`delivered`): `delivery` holds same-name copies as family
     'same' (one member per input: red where this change broke a pair that agreed at the baseline, before where the
     copies already differed on that input, `signals.copy_partition`), the changed line of each planned function (a
@@ -1859,7 +1871,9 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     Where they do not, copies that take different parameters and answered apart are one line of this run, old where
     they took these parameters at the task start (the plan's `old_parameters`, `owners.old_parameters`), as the map
     checks judge them. `argument_refusals` counts actual input-only rejections, apart from the original reasons.
-    A complete group comparison can move them to the saved comparison note when the recorder completed."""
+    A complete group comparison can move them to the saved comparison note when the recorder completed, and none of
+    the group's copies is in `recording_stopped` (a call after its twenty recorded inputs was neither compared nor
+    counted, so its copies are never summarised as agreeing and each refusal keeps its not compared item)."""
     from . import cache, cells as C, signals
     from .engine import CONFLICT, Engine, PredicateError, outcome_eq
     from .health import LINES_ONLY, Issue
@@ -2075,6 +2089,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         agreed.add(name)
         summary = ''
         if (compared_keys and name not in named and name not in unplanned_groups
+                and not recording_stopped.intersection(group)
                 and not cuts[name]['recorded'] and not cuts[name]['numbers']
                 and compared_keys == {json.dumps(args, sort_keys=True) for args in shared[name]}
                 and all(new and reason == 'baseline: ' + ABSENT
@@ -2090,8 +2105,11 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                     entry['reasons'] = [reason for reason in entry['reasons'] if reason != _NON_JSON_OBSERVATION]
         if new:
             count = len(compared_inputs)
-            comparisons.append('new since the baseline (its history is not compared); '
-                               + (summary or f'same {name} compared on {count} input{"s" if count != 1 else ""}: agree'))
+            said = f'same {name} compared on {count} input{"s" if count != 1 else ""}: agree'
+            if recording_stopped.intersection(group):
+                # a call after a copy's twenty recorded inputs was neither compared nor counted: no agreement is said
+                said = said.removesuffix(': agree') + ": a copy's recording stopped at 20 inputs, its later calls not compared"
+            comparisons.append('new since the baseline (its history is not compared); ' + (summary or said))
             comparisons.extend(f'    ({inputs})' for inputs in compared_inputs)
         elif summary:
             comparisons.append(summary)
@@ -2381,10 +2399,10 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
                           jobs=0, sealed_seconds=0.0, changed=0, changed_files=0, delivery=signals.delivery(
                 lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
         else:
-            function_tests, refusals = _observed_details(cfg, records)
+            function_tests, refusals, stopped = _observed_details(cfg, records)
             result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
                            function_tests=function_tests, static_reported=static is not None,
-                           argument_refusals=refusals, recording_complete=not reasons,
+                           argument_refusals=refusals, recording_stopped=stopped, recording_complete=not reasons,
                            tests_ran=any('function_tests' in record for record in records))
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)

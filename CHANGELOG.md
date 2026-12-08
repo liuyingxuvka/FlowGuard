@@ -19,10 +19,12 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
 - An edited agreement that a finished run shows no selected test reached (its hook or recorder was in place and never
   entered, or no test loaded its module) is one `not checked in this run` line in pytest and Vitest,
   `GRACE (fees.py:11) not reached by any test -> run or add a test that calls it`: not counted and never red. Where the
-  run cannot show it (calls that were not observable, a copy of its file a test loaded by path, a run that ended early
-  through `-x`, `--maxfail` or an interrupt, an incomplete Vitest recording), the item stays `not compared` with its
-  reason, such as `its calls were not observable in this run`. An edited `same` group of two or more copies none of
-  which a test called with JSON arguments stays one counted `not compared` item (`no recorded JSON inputs`), as in 6.3.
+  run cannot show it (calls that were not observable, a copy of its file a test loaded by path, a pytest run whose first
+  line says `run ended early`, through `-x`, `--maxfail`, `pytest.exit`, an interrupt or an internal error, also where
+  the `skip_policy` records the tests that never ran as failed, an incomplete Vitest recording), the item stays
+  `not compared` with its reason, such as `its calls were not observable in this run`. An edited `same` group of two or
+  more copies none of which a test called with JSON arguments stays one counted `not compared` item
+  (`no recorded JSON inputs`), as in 6.3.
   An agreement the map checks already name there is named once. Known limit: pytest does not see a call through a copy
   of its file loaded by path without registering it in `sys.modules`, nor one made while tests are collected; the line
   still names that agreement.
@@ -33,8 +35,12 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   select.
 - The closing block gives each kind one line, in the order `red`, `changed`, `loosened`, `recorded`, `known`,
   `known fixed?`, `resolved`, `impact`, `not compared`, `not checked in this run` and `before`. A line holds whole
-  findings within 200 characters besides paths and ends with `+N more: python -m flowguard show --last` for the rest;
-  `loosened` and `recorded` name at most two. 6.3 printed every red in full; now a second red can move to `show --last`
+  findings within 200 characters besides paths and ends with `+N more: python -m flowguard show --last`, N counting the
+  findings it leaves out; `loosened` and `recorded` name at most two. A line whose only finding does not fit shortens
+  it and ends with ` more: python -m flowguard show --last`, without a count, after `...`, which says the finding
+  was shortened; where its middle gave way, `...` stands there too and its step stays whole
+  (`(structural similarity 1.00)... more: python -m flowguard show --last`). 6.3 printed every red in full; now a
+  second red can move to `show --last`
   (`red: ledger: Form cannot be registered: ... +1 more: python -m flowguard show --last`), which keeps every line with
   its details. `check --all` still lists each `red`, `before`, `known`, `changed` and `impact` finding on its own line.
 - The brief accounts for every owner rule: its last rule line counts the other rules and invalid entries
@@ -46,8 +52,10 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   `show --last` says `task started at 2026-12-07 09:08:07 UTC, HEAD 1a2b3c4`.
 - Same-name copies that agree on every recorded input, and whose other calls had only arguments that are not JSON data,
   no longer give those calls a `not compared` item, in pytest and Vitest; `show --last` counts them,
-  `DELIVERY_WINDOW: compared on 2 inputs: agree; 40 calls not recorded (non-JSON arguments)`.
-  In pytest, where a copy's recording stopped at 20 inputs, nothing says that the copies agree.
+  `DELIVERY_WINDOW: compared on 2 inputs: agree; 40 calls not recorded (non-JSON arguments)`. Such calls never take
+  one of the 20 distinct inputs a function records, and the count is exact. Calls after those 20 are neither recorded
+  nor counted, so where a copy's recording stopped there, no count is given and those calls keep their `not compared`
+  items; in pytest nothing then says that the copies agree.
 - An edit of one of several similar same-named functions that no `same` mark registers names the others:
   `impact: app/fees.py:total changed; same-named peers: web/fees.py:total -> check whether they need the same edit`.
 - The brief and the `show --last` time line count changed agreement functions (an edited `event` step is none). A 6.3
@@ -58,15 +66,17 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   has nothing to observe (`no functions to observe in this change (no flowguard: same NAME mark outside test code, and
   no edited one in it)`). It still reports a `known.toml` entry its edit touches, an invalid `known.toml` or
   `rules.toml`, and an intent file that does not load. A test-side mark a rule binds is observed when this change edits
-  it or alters a constant it reads, as in pytest, in a `__tests__`, `tests` or `test` folder alike; its `changed` detail
-  in `show --last` ends with `the home of rule INCREMENT: compared because its code changed`.
+  it or alters a constant it reads, as in pytest, in a `__tests__`, `tests` or `test` folder alike: a constant of its
+  own file, or one it imports by name from the file that declares it, a test helper too
+  (`import { STEP } from './limits.mjs'`). Its `changed` detail in `show --last` ends with
+  `the home of rule INCREMENT: compared because its code changed` (or `because a constant it reads changed: STEP`).
 - Exact copy findings and full static reports guide readers to a review tied to the source they inspected when every
   member of the historical group can be verified. An ignore remains available when the group cannot be reviewed.
 - `loosened` names new ledger entries, increased counts, changes to reasons or rules, and new known entries whose
   action is other than `ask` or `reviewed`. It also names a registered handler that stops passing an error on when its
   reason and rule are unchanged. These notices do not affect the exit code. A new project rule has its own `recorded`
   line.
-- Corrected: in pytest, a call whose arguments are not JSON data no longer counts toward the 20 distinct calls a
+- Corrected: in pytest, a call whose arguments are not JSON data no longer counts toward the 20 distinct inputs a
   function records, and no longer takes its hook off. In 6.3 twenty such calls ended the recording, so a later call
   with JSON arguments was neither recorded nor compared.
 - Corrected: a same-name group's `not compared` items name each copy once. Where one copy was called only with
