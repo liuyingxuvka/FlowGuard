@@ -33,6 +33,8 @@ Ordinary edits do not need an intent model or a separate task record.
 - Source equivalence uses `flowguard/map/common.py:normalize_newlines`; binary resources keep exact bytes.
 - Keep generated maps, pytest caches and execution records out of git.
 - Commit in your own words. Add `Request: R<id>` for the stored words the change answers.
+- Talk to the owner in plain everyday Chinese: short sentences, what was done, what comes next and what it
+  means for them; no internal ids, file names, code terms or English jargon unless asked (rule.plain-words).
 - Before publication freeze the source, run the full suite with a virtual environment outside this project,
   and require the complete `ci.yml` on that exact main commit. All Linux Python 3.11/3.13 and Windows
   Python 3.12 jobs must succeed. Do not replace failed or incomplete results with an older success.

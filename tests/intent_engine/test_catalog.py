@@ -1814,20 +1814,21 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
                                                         'release-6-4-without-asking', 'unique-value',
                                                         'no-final-confirmation', 'major-when-needed',
                                                         'round-reaches-for-the-best', 'useful-tool-for-ai',
-                                                        'hard-to-check-focus']
+                                                        'hard-to-check-focus', 'plain-words']
     assert [found.rules[name].source.partition(' ')[0] for name in found.rules] == [
         'R68', 'R80', 'R75', 'R74', 'R58', 'R85', 'R95', 'R95', 'R105', 'R106', 'R106', 'R106', 'R126', 'R126', 'R129',
         'R20261207-6d65', 'R20261207-6d65', 'R20261207-e7ec', 'R20261207-e7ec', 'R20261207-8ef7',
         'R20261207-6e0e', 'R20261207-6e0e', 'R20261208-0c0a', 'R20261208-447e', 'R20261208-b679',
+        'R20261208-bc24',
     ]
     for rule in found.rules.values():
         assert rule.text.isascii() and sources.catalog_authority(sources.parse(rule.source, strict=True), cfg, None)[0], rule
     assert cli.show(cfg, 'rules') == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == 'FlowGuard rules: 25 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+    assert lines[0] == 'FlowGuard rules: 26 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
     # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
-    assert sum(line.startswith('rule.') for line in lines) == 25
-    assert sum('(quote found in R' in line for line in lines) == 22
+    assert sum(line.startswith('rule.') for line in lines) == 26
+    assert sum('(quote found in R' in line for line in lines) == 23
     assert sum(line.endswith("picked: the agent's option, the owner's pick)") for line in lines) == 3, lines
 
 
