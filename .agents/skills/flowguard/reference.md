@@ -337,7 +337,13 @@ Read the FlowGuard block after the tests. Its first line counts each kind and Fl
     `it calls G (place), which writes them where FlowGuard did not see the writes run every time`), else `no longer writes`, with `now deletes Assignment (...)` for a new delete of that model. A new `uncreated` reader says `no creator found` in the files FlowGuard reads and whether the model was read so at task start; its step names `known add` for a creator outside the repository.
 
 - `loosened`
-  - **Meaning.** An `except=`, a removed or narrowed agreement, a changed or removed `known.toml` entry, or a rule with a removed or changed source.
+  - **Meaning.** An `except=`, a removed or narrowed agreement, a non-`ask` addition or an edit or removal in
+    `known.toml`, or a rule's removed or changed source. It also names ledger additions, higher counts, revised reasons,
+    rules or reviews, and handlers that stopped passing errors on. Handler records come from Python, JS and TS.
+    C, C++ and C# readers supply structure.
+
+- `recorded`
+  - **Meaning.** A new project rule. Its saved details cite its source.
 
 - `resolved`
   - **Meaning.** A removed `known.toml` entry whose named finding was checked and found absent. An `ask` entry remains the owner’s decision.

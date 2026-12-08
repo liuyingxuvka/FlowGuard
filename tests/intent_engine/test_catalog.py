@@ -609,6 +609,81 @@ def test_a_static_check_compares_the_catalog_with_the_baseline_s_and_without_a_b
         assert sources.catalog_loosened(cfg, owners.Change(cfg, graph, None)) == []
 
 
+@pytest.mark.parametrize('runner', ['static', 'pytest'])
+def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, capsys, runner):
+    from flowguard.intent.health import REVIEW_VERSION
+
+    cfg = _project(tmp_path, rules=None, known=None, **{
+        'tests/test_loan.py': 'def test_loan():\n    assert 1 < 3\n',
+    })
+    _commit(tmp_path)
+    baseline = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    _write(tmp_path, {'.flowguard/rules.toml': RULES.partition('[rule.members]')[0],
+                      '.flowguard/known.toml': KNOWN.partition('[known.weeks]')[0] + f"""
+        [known.fees]
+        sites = ["src/fees.py:fee"]
+        why = "the source is already known"
+        finding = "copies:fee"
+        act = "reviewed"
+        evidence = "the current source was reviewed"
+        reviewed_at = "2026-12-07T10:01:02Z"
+        fingerprint = "{REVIEW_VERSION}{'a' * 64}"
+    """})
+    current = sources.catalog(cfg)
+    assert not current.issues, current.issues
+    assert [(line.kind, line.name, line.text) for line in sources.catalog_changes(cfg, baseline)] == [
+        ('recorded', 'recorded:rule.three-days', 'rule.three-days added'),
+        ('loosened', 'loosened:known.fees', 'known.fees added with act = "reviewed"'),
+    ]
+    _commit(tmp_path, message='new recorded agreements')
+    if runner == 'pytest':
+        result = run_pytest(tmp_path, '--flowguard-base', baseline)
+        assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+        output = result.stdout
+    else:
+        assert cli.static_check(cfg, base=baseline) == 0
+        output = capsys.readouterr().out
+    lines = [line for line in output.splitlines() if line.startswith(('loosened: ', 'recorded: '))]
+    assert lines == [
+        'loosened: known.fees added with act = "reviewed" -> ' + signals.LOOSENED_STEP,
+        'recorded: rule.three-days added',
+    ], output
+    assert cli.show_last(cfg, full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'recorded: rule.three-days added' in shown and 'source: doc SPEC.md "At most three days."' in shown, shown
+    assert 'loosened: known.fees added with act = "reviewed"' in shown, shown
+    assert 'agreement record changes ' in shown, shown
+
+
+@pytest.mark.parametrize('bad_file', [False, True])
+def test_repairing_an_invalid_baseline_catalog_does_not_assert_an_addition(tmp_path, bad_file):
+    original = RULES.partition('[rule.members]')[0]
+    changed = original + """
+        [rule.extension]
+        text = "Describe the time window."
+        source = 'doc SPEC.md "At most three days."'
+    """
+    baseline_rules = ('[rule.three-days' if bad_file else original.replace(
+        'text = "A loan lasts at most three days."', 'text = 5'))
+    baseline_known = KNOWN.partition('[known.weeks]')[0].replace('act = "ask"', 'act = "invalid"')
+    cfg = _project(tmp_path, rules=baseline_rules, known=baseline_known)
+    _commit(tmp_path)
+    baseline = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    _write(tmp_path, {'.flowguard/rules.toml': changed, '.flowguard/known.toml': '''
+        [known.scale]
+        sites = ["src/fees.py:fee"]
+        why = "mention the stored scale"
+        act = "leave"
+
+        [known.value]
+        sites = ["src/fees.py:fee"]
+        why = "check the scale before editing"
+        act = "leave"
+    '''})
+    assert [line.name for line in sources.catalog_changes(cfg, baseline)] == (
+        ([] if bad_file else ['recorded:rule.extension']) + ['loosened:known.value'])
+
+
 def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_then_known_then_input(tmp_path, capsys):
     cfg = _project(tmp_path, known=KNOWN + '''
         [known.unresolved]

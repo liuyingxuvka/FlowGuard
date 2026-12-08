@@ -85,8 +85,8 @@ def last(root, *, timeout=60):
     return display_text(result.stdout)
 
 
-SHAPE = re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|not compared|not checked in this run): |\+\d+ more: )')
-KINDS = ('red', 'changed', 'loosened', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', 'not checked in this run', 'before')
+SHAPE = re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|recorded|not compared|not checked in this run): |\+\d+ more: )')
+KINDS = ('red', 'changed', 'loosened', 'recorded', 'known', 'known fixed?', 'resolved', 'impact', 'not compared', 'not checked in this run', 'before')
 
 
 def block(output):

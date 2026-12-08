@@ -5400,6 +5400,48 @@ def test_a_nearer_ignored_typescript_config_changes_the_plan_key(tmp_path):
     assert vitest._key(cfg, 'c' * 40, [], 'task') == first
 
 
+def test_vitest_reports_ledger_weakening_from_its_own_static_receipt(tmp_path, monkeypatch):
+    from flowguard.intent import ledger
+
+    rule = 'An absent amount appears as unknown when loading a preview.'
+    source = (
+        'export function load(values: Record<string, number>, strict: boolean) {\n'
+        '  try { return values.amount; }\n'
+        '  catch (error) {\n'
+        '    if (strict) throw error;\n'
+        '    return null;\n'
+        '  }\n'
+        '}\n'
+    )
+    entry = ledger._entry_lines('src/a.ts:load:any', 1,
+                                reason='an optional amount is unknown while a record is opened in preview mode',
+                                rule=dict(file='policy.txt', text=rule))
+    root = _commit(tmp_path / 'project', {
+        'package.json': '{"name":"preview","type":"module","scripts":{"test":"vitest run"}}\n',
+        'src/a.ts': source + '\n// flowguard: same LIMIT ref\nexport function over(x: number) { return x > 3; }\n',
+        'src/b.ts': '// flowguard: same LIMIT\nexport function enough(x: number) { return x > 3; }\n',
+        'policy.txt': rule + '\n',
+        ledger.LEDGER: ledger.HEADER + '\n'.join(entry) + '\n',
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    _commit(root, message='wire the optional adapter before changing a handler')
+    edited = root / 'src/a.ts'
+    edited.write_text(edited.read_text(encoding='utf-8').replace('    if (strict) throw error;\n', ''), encoding='utf-8')
+
+    receipt = tmp_path / 'static.json'
+    with monkeypatch.context() as bridge:
+        bridge.setenv('FLOWGUARD_LINES', str(receipt))
+        code, text = _flowguard(root, 'check', '--static')
+        assert code == 0, text
+    static = json.loads(receipt.read_text(encoding='utf-8'))
+    code, text = _report(root, _prepare(root)['plan'], static=static)
+    assert code == 0, text
+    advisory, = [row for row in text.splitlines() if row.startswith('loosened: ')]
+    assert 'a.ts:load:any handler no longer passes on the error at a.ts:3' in advisory
+    assert 'ledger fallback routing ' in _cli_fixture.last(root)
+
+
 def test_vitest_checks_a_same_agreement_named_by_its_static_receipt(tmp_path, monkeypatch):
     root = _commit(tmp_path / 'project', {
         'package.json': '{"name":"coverage","type":"module","scripts":{"test":"vitest run"}}\n',

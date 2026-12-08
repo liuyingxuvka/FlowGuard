@@ -2035,11 +2035,22 @@ class _Own:
         self.touched = set()    # the members of its own findings this change touches (`signals.deliver`)
         self.cached_intent = None   # valid cache data, read alongside the checked change's scope
         self.production_legacy = None  # ledger inventory from the direct route when no pytest batch ran
+        self.ledger_phase_seconds = Counter()
 
     def red(self, family, name, subject, what, step, *, places=(), files=(), detail=()):
         from .signals import finding
         self.issues.append(finding(family, name, subject, [what], step, places=places, files=[file for file in files if file],
                                    detail=detail))
+
+    def ledger(self, result):
+        from .ledger import extra_lines
+
+        self.production_legacy = result.production_legacy
+        self.ledger_phase_seconds.update(result.phase_seconds)
+        issues, ran = _ledger_findings(result)
+        self.issues += issues
+        self.lines += extra_lines(result)
+        self.ran |= ran
 
     def history(self, messages):
         """The reds of the intent rules' history (`history.check`): a rule or row removed without its reason."""
@@ -2433,6 +2444,9 @@ def check(cfg, *, everything=False, deep=False, base=None):
         legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
     found = _owner_findings(cfg, everything=everything, base=base,
                             static=reports.static.get((cfg.root, base, everything)), production_legacy=legacy)
+    found.phase_seconds = Counter(found.phase_seconds)
+    found.phase_seconds.update(own.ledger_phase_seconds)
+    found.phase_seconds.update(reports.ledger_phase_seconds)
     deliveries = list(reports.deliveries)
     touched = set(found.touched_files).union(*(part['touched_files'] for part in deliveries))
     if own.cached_intent is not None:
@@ -2630,6 +2644,8 @@ def static_check(cfg, *, everything=False, base=None):
         baseline = owners.baseline(cfg, base)
         result = fallbacks.evaluate(cfg, graph, baseline=baseline, memo=not everything, inventory=everything) if fallbacks.path(cfg).is_file() \
             else fallbacks.absent(cfg, baseline)
+        found.phase_seconds = Counter(found.phase_seconds)
+        found.phase_seconds.update(result.phase_seconds)
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
         legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []
@@ -2853,13 +2869,7 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     if not model.declared_items() and not everything and not retry_incomplete:
         # No intent item runs, so the ledger the plugin would report is compared here without pytest.
         from .owners import baseline as owner_baseline
-        from .ledger import extra_lines
-        result = _ledger_result(cfg, owner_baseline(cfg, base))
-        own.production_legacy = result.production_legacy
-        issues, ran = _ledger_findings(result)
-        own.issues += issues
-        own.lines += extra_lines(result)
-        own.ran |= ran
+        own.ledger(_ledger_result(cfg, owner_baseline(cfg, base)))
         own.history(historical)
         return 0
     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
@@ -2942,6 +2952,10 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
                                              syntax=syntax if syntax != previous_syntax else None)
     from .owners import baseline as owner_baseline
     revision = owner_baseline(cfg, base)
+    if not run:
+        from .ledger import changed_since
+        if changed_since(cfg, revision):
+            own.ledger(_ledger_result(cfg, revision))
     if revision is not None and executed:
         old = cache.scan(cfg, history._texts(cfg, revision, cfg.rel(cfg.intent)))['rules']
         current = data['summary']['rules']
@@ -4468,18 +4482,22 @@ def ledger(cfg, operation):
                           'run python -m flowguard init')
         print('\n'.join(report))
         return 0
-    from .signals import missing_start
+    from . import signals, sources
     # A recorded task start this repository lacks compares nothing (`cache.task_start`); the check says so first,
     # with the next step, as the title of pytest, `check` and `check --static` does.
     commit, kind = cache.task_baseline(cfg)
-    missing = [missing_start(commit)] if kind == 'missing' else []
-    result = _ledger_result(cfg, None if missing else commit)
+    missing = [signals.missing_start(commit)] if kind == 'missing' else []
+    baseline = None if missing else commit
+    result = _ledger_result(cfg, baseline)
+    changes = fallbacks.loosened_lines(result) + sources.catalog_changes(cfg, baseline)
+    notices = list(signals.render_record_changes(changes, details='run check --static, then show --last'))
+    unchecked = ['not checked: ' + line for line in result.grey]
     if not result.present and not result.red:
-        unchecked = ['not checked: ' + line for line in result.grey]
         print('\n'.join([*missing, *unchecked,
-                         f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.']))
+                         f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.',
+                         *notices]))
         return 0
-    print('\n'.join([*missing, fallbacks.summary(result), *fallbacks.lines(result), *('not checked: ' + line for line in result.grey)]))
+    print('\n'.join([*missing, fallbacks.summary(result), *fallbacks.lines(result), *unchecked, *notices]))
     return int(bool(result.red or result.sections))
 
 
