@@ -41,6 +41,10 @@ def _ordered(values):
 
 NOT_CHECKED = 'not checked in this run'
 AGREEMENT_PLUGIN_STEP = 'the project tests with the FlowGuard plugin compare them'
+# The not checked line of an agreement this change edits that no test of the run reached (`unreached`), as pytest
+# (`plugin.Observations._unreached`) and vitest (`vitest.judge`) both say it.
+UNREACHED = 'not reached by any test'
+UNREACHED_STEP = 'run or add a test that calls it'
 KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impact', 'loosened', NOT_CHECKED, 'not compared')
 
 
@@ -407,16 +411,22 @@ def baseline_label(baseline, kind, ahead=None, option='--flowguard-base', contex
 
 
 UNTOUCHED_COMPARISON = 'not touched by this change'
-NO_OBSERVED_CALL = 'ran in no test of this run'
 NOT_COMPARED_REVIEW = 'flowguard:not-compared:review'
 NOT_COMPARED_SCOPE = 'flowguard:not-compared:scope'
-NOT_COMPARED_TESTS = 'flowguard:not-compared:tests='
 NOT_COMPARED_UNFINISHED = 'flowguard:not-compared:unfinished'
+# What a receipt written before 7.0 says of a changed function its comparison of every changed function observed: in
+# how many tests it ran (NOT_COMPARED_TESTS and the count), or that it ran in none (NO_OBSERVED_CALL). 7.0 compares only
+# agreements and writes neither; `not_compared_details` reads them, and `show --last` prints that count as it did.
+NO_OBSERVED_CALL = 'ran in no test of this run'
+NOT_COMPARED_TESTS = 'flowguard:not-compared:tests='
 TEST_SELECTION_ALL = 'check:test selection used the full scope'
 
 
 def not_compared_details(detail):
-    """Read (group, observed test count, reasons) from an existing line's detail, including older receipts."""
+    """Read (group, observed test count, reasons) from a not compared line's detail: its group is 'scope' or
+    'needs_review' by its markers, else 'unknown'. Only a receipt written before 7.0 holds a test count (exact
+    NOT_COMPARED_TESTS, or NO_OBSERVED_CALL for none); a missing, invalid or conflicting count is unknown (None), not
+    zero."""
     reasons, counts = [], set()
     for item in detail:
         if item.startswith(NOT_COMPARED_TESTS):
@@ -432,10 +442,6 @@ def not_compared_details(detail):
         group = 'scope'
     elif NOT_COMPARED_REVIEW in detail:
         group = 'needs_review'
-    elif tests == 0:
-        group = 'zero_tests'
-    elif tests is not None:
-        group = 'project_tests'
     else:
         group = 'unknown'
     return group, tests, tuple(reasons)
@@ -519,16 +525,16 @@ def saved_backlog(snapshot, shown):
 
 def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note='', baseline_context=''):
     """The first line of a run: `FlowGuard 4.3 (since 99f025e): 1 red, 2 known; 3.4 s`. Every kind is counted before
-    the budget, red always, the others when there are any. Ordinary functions observed in project tests have their own
-    background summary outside the headline's not compared count. The standing backlog is also outside the counts.
-    `seconds` is FlowGuard's own work in the run.
+    the budget, red always, the others when there are any. The standing backlog, the `not checked in this run` lines and
+    refusals of comparisons this change does not touch are outside the counts. `seconds` is FlowGuard's own work in the
+    run.
     `note` says what the run did not cover before the time, for a pytest session that ended before its selected tests had all run
     (`plugin.ended_early`: `0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`),
     or, for a vitest run, how long its preparation waited for another FlowGuard run's write to the cache
     (`common.waited_note`: `0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it);
     8.5 s`); '' for a run that finished without either."""
-    counts = Counter(line.kind for line in lines if line.name != STANDING_BACKLOG and line.kind != NOT_CHECKED and not _untouched(line)
-                     and (line.kind != 'not compared' or not_compared_details(line.detail)[0] != 'project_tests'))
+    counts = Counter(line.kind for line in lines
+                     if line.name != STANDING_BACKLOG and line.kind != NOT_CHECKED and not _untouched(line))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
     return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option, baseline_context)}): {", ".join(told)}'
             + (f'; {_one_line(note)}' if note else '') + f'; {seconds:.1f} s')
@@ -583,8 +589,7 @@ def _compact_kind(kind, sections, names, snapshot):
         body = text.removeprefix(prefix)
         evidence, arrow, step = body.rpartition(' -> ')
         if mixed_routes and arrow:
-            route = 'project tests' if step == AGREEMENT_PLUGIN_STEP else 'check by hand'
-            body = f'{evidence} [{route}]'
+            body = f'{evidence} [{_ROUTES.get(step, "check by hand")}]'
         elif arrow and len(sections) > 1:
             if kind == 'not compared' and step in _COMPARISON_STEPS:
                 body = evidence
@@ -637,6 +642,10 @@ def _compact_kind(kind, sections, names, snapshot):
     return prefix + _compact_steps(shown) + f' +{max(1, more)} more: {MORE}'
 
 
+# How a `not checked in this run` item of a line whose items have different steps says who checks it.
+_ROUTES = {AGREEMENT_PLUGIN_STEP: 'project tests', UNREACHED_STEP: 'run or add a test'}
+
+
 def _compact_steps(parts):
     """Keep the arrow a single separator before the selected findings' actions."""
     bodies, steps = [], {}
@@ -648,18 +657,16 @@ def _compact_steps(parts):
     return ' | '.join(bodies) + (' -> ' + '; '.join(steps) if steps else '')
 
 
-_COMPARISON_ACTIONS = ('run their tests or check these items', 'run their tests or check these edits')
-_COMPARISON_STEPS = frozenset((NOT_COMPARED_STEP, 'sealed comparison unavailable', *_COMPARISON_ACTIONS))
+_COMPARISON_ACTIONS = ('run their tests or check these items',)
+_COMPARISON_STEPS = frozenset((NOT_COMPARED_STEP, *_COMPARISON_ACTIONS))
 
 
 def _compact_comparison(line, names):
-    """Where the shared wording will not fit, name a concrete gap with a short reason."""
+    """Where the shared wording will not fit, name a concrete unverified agreement or check with a short reason."""
     group, _, _ = not_compared_details(line.detail)
-    if group not in ('needs_review', 'zero_tests') or NOT_COMPARED_UNFINISHED in line.detail:
+    if group != 'needs_review' or NOT_COMPARED_UNFINISHED in line.detail:
         return ''
-    subject = _shorten(_not_compared_subject(line, use_function=group == 'zero_tests'), line.places, names)
-    reason = 'unverified' if group == 'needs_review' else 'ran in 0 tests'
-    return f'{subject} ({reason})'
+    return f'{_shorten(_not_compared_subject(line), line.places, names)} (unverified)'
 
 
 def _compact_detail(prefix, body, size, paths, places):
@@ -977,48 +984,30 @@ def _not_compared_block(lines, names, *, everything=False, with_sources=False):
             out.append((_said(replace(line, text=subject), names, cap=False), (line,)))
     out += [(_said(line, {}, cap=False), (line,)) for line in unfinished]   # a test selector needs its exact path
     out += [(_said(line, names, cap=False), (line,)) for line in unreadable_sources]
-    for group, label, step in (
-        ('needs_review', 'unverified agreements or checks', 'run their tests or check these items'),
-        ('zero_tests', 'changed, ran in 0 tests', 'run their tests or check these edits'),
-    ):
-        listed = groups[group]
-        if everything:
-            out.extend((_not_compared_named([line], names, label, step, use_function=group == 'zero_tests'), (line,))
-                       for line in listed)
-        elif listed:
-            out.append((_not_compared_named(listed, names, label, step, use_function=group == 'zero_tests'), listed))
+    label, step = 'unverified agreements or checks', 'run their tests or check these items'
+    if everything:
+        out.extend((_not_compared_named([line], names, label, step), (line,)) for line in groups['needs_review'])
+    elif listed := groups['needs_review']:
+        out.append((_not_compared_named(listed, names, label, step), listed))
     unknown = groups['unknown']
     if everything:
         out.extend((_said(line, names, cap=False), (line,)) for line in unknown)
-        for line in groups['project_tests']:
-            _, count, reasons = not_compared_details(line.detail)
-            said = _reason_summary(_ranked_reasons([reasons]))
-            tests = f'{count} test' + ('s' if count != 1 else '')
-            out.append((_not_compared_named([line], names, f'ran in {tests}, {said}', 'sealed comparison unavailable'), (line,)))
-    else:
-        if unknown:
-            out.append((_summary(unknown, names), unknown))
-        if tested := groups['project_tests']:
-            said = _reason_summary(_ranked_reasons(not_compared_details(line.detail)[2] for line in tested))
-            noun = 'function' if len(tested) == 1 else 'functions'
-            head = f'not compared: {len(tested)} {noun} ran in project tests'
-            step = 'sealed comparison unavailable'
-            out.append((f'{head} ({_middle(said, WIDTH - len(head) - len(step) - 7)}) -> {step}', tested))
+    elif unknown:
+        out.append((_summary(unknown, names), unknown))
     return out if with_sources else [text for text, _ in out]
 
 
-def _not_compared_named(lines, names, label, step, *, use_function=False):
+def _not_compared_named(lines, names, label, step):
     """Name every item and its location, with one reason for the group."""
     steps = {line.step if line.step and line.step != NOT_COMPARED_STEP else step for line in lines}
     if len(steps) == 1:
         step = _one_line(next(iter(steps)))
-    subjects = [_shorten(_not_compared_subject(line, use_function=use_function), line.places, names)
-                for line in lines]
+    subjects = [_shorten(_not_compared_subject(line), line.places, names) for line in lines]
     return f'not compared: {", ".join(subjects)} ({label}) -> {step}'
 
 
-def _not_compared_subject(line, *, use_function=False):
-    subject = _unarrowed(_function_named(line) if use_function else line.text)
+def _not_compared_subject(line):
+    subject = _unarrowed(line.text)
     if line.places and not any(place and place in subject for place in line.places):
         subject += f' ({line.places[0]})'
     return subject
@@ -1561,15 +1550,13 @@ def finding(family, name, subject, whats, step, *, function='', places=(), files
                  detail=tuple(whats[1:]) + tuple(detail))
 
 
-def not_compared(subject, reasons, *, finding='', function='', places=(), needs_review=False, scope=False, tests=None):
-    """A coverage line with optional exact unjudged finding name, scope, review or observed-test detail."""
+def not_compared(subject, reasons, *, finding='', function='', places=(), needs_review=False, scope=False):
+    """A coverage line with optional exact unjudged finding name, scope or review detail."""
     detail = list(dict.fromkeys(reasons)) or ['no reason recorded']
     if needs_review:
         detail.append(NOT_COMPARED_REVIEW)
     if scope:
         detail.append(NOT_COMPARED_SCOPE)
-    if tests is not None:
-        detail.append(f'{NOT_COMPARED_TESTS}{tests}')
     return Line('not compared', finding or 'not compared:' + (function or subject), function, subject, NOT_COMPARED_STEP,
                 tuple(places), tuple(detail))
 
@@ -1596,9 +1583,20 @@ def verified_rule_home(result):
         result.get('verdict') == 'ok' and bool(result.get('entered')) and bool(result.get('n')))
 
 
+def unreached(name, function, subject, place, rules=()):
+    """The one `not checked in this run` line of an agreement this change edits that no test of the run reached,
+    `NAME (file:line) not reached by any test`, by the identity `anchors.unchecked_agreements` names it with (`same:NAME`,
+    or `rule:ID` for a rule's home no flowguard comment names) and its function; its detail names every rule whose home
+    it is."""
+    return Line(NOT_CHECKED, name, function, f'{subject} ({place}) {UNREACHED}', UNREACHED_STEP, (place,),
+                tuple(f'the home of rule {identifier}' for identifier in rules))
+
+
 def unchecked_agreements(candidates, lines, *, checked=()):
-    """Keep affected contracts without an actual result or an existing named refusal."""
+    """Keep affected contracts without an actual result or an existing named refusal. A function a `not checked in
+    this run` line of the run already names (`unreached`) keeps that one line."""
     checked = set(checked)
+    named = {line.function for line in lines if line.kind == NOT_CHECKED and line.function}
     for line in lines:
         if line.kind in ('red', 'before') and line.name.startswith(('rule:', 'same:')):
             checked.add(line.name)
@@ -1613,7 +1611,8 @@ def unchecked_agreements(candidates, lines, *, checked=()):
                 checked.add(('same:' + subject.removeprefix('same '), line.function))
             else:
                 checked.add('same:' + subject.removeprefix('same '))
-    return [line for line in candidates if line.name not in checked and (line.name, line.function) not in checked]
+    return [line for line in candidates if line.name not in checked and (line.name, line.function) not in checked
+            and line.function not in named]
 
 
 def collect(deliveries, found=None, *, everything=False):
@@ -1641,12 +1640,19 @@ def collect(deliveries, found=None, *, everything=False):
     return lines, ignored
 
 
+# What a run's change size (`run_timing`) counts since 7.0: the changed functions of agreements (a `same NAME`
+# function, a rule's home) the run observed. A receipt without it was written before 7.0, which counted every changed
+# function its comparison observed; `show --last` and the brief name each as its receipt counted it.
+COUNTED = 'agreements'
+
+
 def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_work=None):
-    """The measured parts of one run, with its change size and at most three timed observation sites."""
+    """The measured parts of one run, with its change size (`changed` agreement functions in `files` files, COUNTED)
+    and at most three timed observation sites."""
     from heapq import nsmallest
     result = dict(phases=[dict(name=name, seconds=seconds, **({'jobs': jobs[name]} if name in jobs else {}))
                           for name, seconds in phases.items()],
-                  changed=changed, files=files,
+                  changed=changed, files=files, counted=COUNTED,
                   observations=nsmallest(3, observations.items(), key=lambda item: (-item[1], item[0])))
     if hooked is not None:
         result['hooked'] = hooked
@@ -1692,7 +1698,7 @@ def changed_line(name, target, file, line, changes, compared, *, cause=None, why
     'legacy-half-open' (3 other keys equal)`), as its whole JSON would lose the difference where the block cuts its
     middle. The detail holds every other input, a keyed one with its full values (`; in full: was {...}, now {...}`),
     and of the input shown only the full values a keyed one leaves out (`in full: was {...}, now {...}`): each input's
-    values are printed once. `why` a function without a flowguard comment was compared (`its code changed`, `a
+    values are printed once. `why` a rule's home that no flowguard comment names was compared (`its code changed`, `a
     constant it reads changed: LIMIT`) is the detail's last line."""
     rows = [dict(inputs=inputs, before=old, after=new) for inputs, old, new in changes]
     first = rows[0]

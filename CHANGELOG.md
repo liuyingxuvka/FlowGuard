@@ -2,6 +2,35 @@
 
 ## v7.0.0 - TBD - Keep decision records visible
 
+**Major release.** pytest and Vitest record, replay and report only agreements: functions with a `same NAME` mark, and
+rule homes. An edited function without an agreement is no longer compared before and after.
+Commands, configuration keys, environment variables and saved files keep their meaning, and no project change is
+required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examples.
+
+- Removed: the `changed` line of an edited function without an agreement, `not compared: ... (changed, ran in 0 tests)`
+  and the `ran in project tests` group, with their counts. There is no setting to restore them. An edited `same LATE_FEE`
+  function still gives `changed: late_fee (fees.py:2): (days=5) was 4, now 6; 1/1 inputs differ`; the same edit of an
+  unmarked function prints nothing. A function under only a `together` or `writers` comment is no longer compared
+  before and after either; the map checks still check its field agreement. `event` marks are recorded for Flow items
+  as before and are not compared.
+- Kept: same-name copies, rule homes, literal rows, `red`, `before`, `known`, `loosened`, the ledger and the map checks.
+  `known` and `impact` lines still follow every edit, marked or not.
+- An edited agreement that the run shows no selected test reached (its hook or recorder was in place and never
+  entered, or no test loaded its module) is one `not checked in this run` line in pytest and Vitest,
+  `GRACE (fees.py:11) not reached by any test -> run or add a test that calls it`: not counted and never red. Where the
+  run cannot show it (calls that were not observable, a copy of its file a test loaded by path, a run that ended early,
+  an incomplete Vitest recording), the item stays `not compared` with its reason. An agreement the map checks already
+  name there is named once. Known limit: pytest does not see a call through a copy of its file loaded by path without
+  registering it in `sys.modules`, nor one made while tests are collected; the line still names that agreement.
+- Rule 5 of the rules block `init` writes now says `changed` concerns agreements and names `not checked in this run`.
+  Rerun `python -m flowguard init` or edit that sentence; an older block keeps working.
+- The brief and the `show --last` time line count changed agreement functions. A 6.3 receipt keeps its own words,
+  including `ran in N test(s)`.
+- A Vitest package without `same` marks outside test code, and without an edited one in test code that a rule may bind,
+  has nothing to observe (`no functions to observe in this change (no flowguard: same NAME mark outside test code, and
+  no edited one in it)`). It still reports a `known.toml` entry its edit touches, an invalid `known.toml` or
+  `rules.toml`, and an intent file that does not load. A test-side mark a rule binds is observed when this change edits
+  it or alters a constant it reads, as in pytest.
 - Exact copy findings and full static reports guide readers to a review tied to the source they inspected when every
   member of the historical group can be verified. An ignore remains available when the group cannot be reviewed.
 

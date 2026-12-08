@@ -84,17 +84,16 @@ Offline CSV row for the same invoice: INV-42,6
 ```
 
 **两个普通测试都通过**（`2 passed`，退出码 `0`）。一个测在线结账第 5 天，另一个测离线导出第 3 天，仍在宽限期内。
-开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致、异常捕获过宽，以及一个没有测试覆盖的函数。
+开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致和异常捕获过宽。
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together +1 more: python -m flowguard show --last
-not compared: safe_parse_days (batch/fees.py:10) (changed, ran in 0 tests) -> run their tests or check these edits
 ```
 
 演示还会用 `show --last` 打印两条红灯的完整说明。
 
 > **AI 可以这样用大白话汇报**
-> *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0，而且两个测试都没跑到它。”*
+> *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0。”*
 
 <details>
 <summary>想在本地亲自复现这个对比？（只建临时目录，不碰你的项目）</summary>
@@ -217,8 +216,8 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 - `before` / `known`：任务前就存在的问题，行尾说明已知事实和谁来拍板。
 - `before: standing backlog`：汇总仍存在的历史结构隐患和未审查的生产异常兜底，不阻断当前任务。接入时和任务简报会亮出代表性位置。无关旧代码由主人安排专项清理。
 - `loosened` 表示本次改动放宽了已记录的约定。这条提示不阻断，接受放宽前需要主人拍板。
-- `changed` / `impact`：返回值变化或相关写入者/文档提醒，顺眼确认即可。
-- `not compared`：直接点名真正的验证盲区（未验证约定、未核查账本文件、以及 `ran in 0 tests` 改动函数）交由 AI 自行核对，已由项目单测跑过的非纯函数另行归入背景（`ran in project tests`）。
+- `changed`：有约定的函数（`same` 标记或规则的家）在测试用过的输入上返回了别的值。`impact`：相关写入者/文档提醒，顺眼确认即可。
+- `not compared`：未验证的约定和未核查的账本文件，交由 AI 自行核对。`not checked in this run`：这次运行没核对的约定，例如改过却没有测试跑到的约定。两者都不让运行失败。
 
 随时运行 `python -m flowguard show "what it decides"` 查询任意符号或规则，用 `python -m flowguard show --last` 查看完整详情与阶段耗时。
 
@@ -270,7 +269,7 @@ flowchart LR
 ## 延伸阅读
 
 - [意图指南](./docs/intent-guide.md) · [本地技能参考](./.agents/skills/flowguard/reference.md) · [更新日志](./CHANGELOG.md)
-- 升级说明：[4.1](./docs/upgrade-4.1.md) · [4.2](./docs/upgrade-4.2.md) · [4.3](./docs/upgrade-4.3.md) · [5.0](./docs/upgrade-5.0.md) · [6.0](./docs/upgrade-6.0.md)
+- 升级说明：[4.1](./docs/upgrade-4.1.md) · [4.2](./docs/upgrade-4.2.md) · [4.3](./docs/upgrade-4.3.md) · [5.0](./docs/upgrade-5.0.md) · [6.0](./docs/upgrade-6.0.md) · [7.0](./docs/upgrade-7.0.md)
 - 欢迎提[现场反馈 issue](https://github.com/liuyingxuvka/FlowGuard/issues/new?template=field-feedback.md)（请勿带私有代码或数据）。FlowGuard 在本地运行，更新由你主动安装。
 
 由 Dr.-Ing Yingxu Liu (Code-Cat) 个人自费并与 AI 代理共同维护：[GitHub @liuyingxuvka](https://github.com/liuyingxuvka) · [LinkedIn](https://www.linkedin.com/in/yingxu-dr-liu-9b89872a4/) · 许可证：MIT

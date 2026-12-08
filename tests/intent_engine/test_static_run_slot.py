@@ -56,8 +56,8 @@ def test_static_run_keeps_pytest_red_until_a_new_pytest_run_covers_it(tmp_path, 
     assert not any('check --static at' in line or 'red: same FEE' in line for line in shown), shown
 
 
-def test_static_run_keeps_an_unmarked_pytest_comparison(tmp_path, capsys):
-    source = _project(tmp_path, 'def fee(amount): return amount + 1\n', '''
+def test_static_run_keeps_the_pytest_comparison(tmp_path, capsys):
+    source = _project(tmp_path, '# flowguard: same FEE\ndef fee(amount): return amount + 1\n', '''
         from policy import fee
 
         def test_fee():
@@ -65,7 +65,7 @@ def test_static_run_keeps_an_unmarked_pytest_comparison(tmp_path, capsys):
     ''')
     assert cli.main(['--root', str(tmp_path), 'new-task']) == 0
     capsys.readouterr()
-    source.write_text('def fee(amount): return amount + 2\n', encoding='utf-8')
+    source.write_text('# flowguard: same FEE\ndef fee(amount): return amount + 2\n', encoding='utf-8')
     observed = _run(tmp_path)
     title, *findings = block(observed)
     changed, = [found for found in findings if found.startswith('changed: fee')]

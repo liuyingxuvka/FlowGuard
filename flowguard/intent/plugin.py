@@ -5,8 +5,7 @@ with `-p`; the plugin is no test module, so pytest skips rewriting it instead of
 """
 from __future__ import annotations
 
-from collections import Counter, deque
-from dis import opmap
+from collections import Counter
 from functools import cache, partial
 import gc
 from contextlib import closing, ExitStack, contextmanager
@@ -51,6 +50,7 @@ class SignalReports(list):
         self.deliveries = []
         self.agreement_results = set()
         self.agreement_seconds = 0.0
+        self.changed_points = {}        # the changed agreement functions the batches observed, function -> file
         self.ordinary_targets = ()
 
 
@@ -716,15 +716,6 @@ def _literal_numbers(node):
     return None if any(numbers is None for numbers in found) else [number for numbers in found for number in numbers]
 
 
-def _ordinary_replay_refusal(reason):
-    """A sealing or JSON boundary, rather than a missing baseline or a changed source/signature."""
-    if reason.startswith(('uses ', 'holds ')):
-        return 'has no baseline version' not in reason and 'does not parse' not in reason
-    return reason.startswith(('is async;', 'non-literal default', 'decorator, async or type parameters')) or any(
-        detail in reason for detail in ('not JSON data', 'exact JSON types are compared', 'cyclic JSON value',
-                                         'non-finite JSON number', 'JSON object keys must be strings'))
-
-
 class Observations:
     """Connect loaded source points to the one runtime during ordinary tests."""
     def __init__(self, state):
@@ -828,7 +819,8 @@ class Observations:
         self.checked_copies = set()
         self.function_tests = {}
         self.observed_hooks, self.entry_coverage_gaps = set(), set()
-        self.entry_observer = None
+        self.loaded_files = set()   # the files of points whose module a test (or FlowGuard) loaded (`_bind_module`)
+        self.unreached = []         # the agreements this change edits that no selected test reached (`report`)
         self.old_parameters = None  # the same names whose copies took their different parameters at the task start
                                     # (`_parameters_then`)
         self.event_record = self.capture = None
@@ -963,8 +955,12 @@ class Observations:
         # A before/after comparison is due for a function whose sealed run changed, not for its unchanged neighbours.
         for point in self.points.values():
             point['changed'] = (point['file'] in self.files or point['file'] in imported) and reaches(point['file'], point['qual'])
+        # The changed functions that are no agreement: what this change touches (`delivery`: a known entry or a finding
+        # naming one counts, also one that reads a constant this change alters), never observed or compared (7.0).
+        self.edited_functions = set()
         if graph is not None:
-            # The existing map supplies module ownership for unanchored changed functions.
+            # The existing map supplies module ownership for a rule's home that no flowguard comment names: the one
+            # changed function without a comment that becomes a point. 7.0 compares no other function before and after.
             # The running FlowGuard never observes its own observation code: hooking the
             # changed Runtime.observe (or a replay helper) re-enters itself without end.
             tool, own = Path(__file__).resolve().parents[1], {}
@@ -978,6 +974,9 @@ class Observations:
                     continue
                 node, why = function(row['file'], row['qual'])
                 if node is None or not why:
+                    continue
+                if row['id'] not in self.rules:
+                    self.edited_functions.add(row['id'])
                     continue
                 params = tuple(anchors.Parameter(arg.arg, '', anchors._annotation(arg.annotation),
                                                 anchors._parameter_role(anchors._annotation(arg.annotation)), True)
@@ -999,16 +998,17 @@ class Observations:
     def _map(self):
         """The session's map, or None when it cannot be built (a reader whose extra is not installed, Git, the
         cache, a pyproject.toml its import roots read) or could not be read when the session began (`map_error`, not
-        built again): the session then compares only the functions a flowguard comment names, and the map checks' red
-        line gives the error's text (`report`, R85). Its tests run as they would without FlowGuard."""
+        built again): the session then compares only the functions a flowguard comment names in the files this change
+        edits, and the map checks' red line gives the error's text (`report`, R85). Its tests run as they would without
+        FlowGuard."""
         from ..map.common import MapError
         if self.map_error is None:
             try:
                 return self.state.get_map()
             except MapError as error:
                 self.map_error = str(error)
-        missed = ('the functions this change edits that no flowguard comment names, and the files that import a constant '
-                  'it changes, were not compared')
+        missed = ("the homes of rules that no flowguard comment names, and the functions a flowguard comment names that "
+                  "import a constant this change alters, were not compared")
         if missed not in self.map_missed:
             self.map_missed.append(missed)
         return None
@@ -1042,6 +1042,8 @@ class Observations:
         points = self.by_file.get(self.rels[filename], ())
         if not points and type(module) is types.ModuleType and type(filename) is str:
             self.unwatched.add(filename)
+        if points:
+            self.loaded_files.add(self.rels[filename])
         for point in points:
             if point['target'] in self.bound:
                 continue
@@ -1084,26 +1086,12 @@ class Observations:
                 reason = str(error)
                 self._unchecked_point(point, line, [reason])
                 self.unhooked.add(point['target'])      # its not compared line says why (`_compare` adds none)
-                if reason == 'is async; its calls are not recorded' and self._ordinary_point(point) and point['native_source']:
-                    # Code entry observes an awaited coroutine without replacing it, reading its result or replaying it.
-                    if self.entry_observer is None:
-                        observer = self.runtime.record(entry_only=True, events=deque(maxlen=0), callback=self._awaited_entry)
-                        self.scopes.enter_context(observer)
-                        self.entry_observer = observer
-                    self.entry_observer.add_code(fn.__code__, point['target'])
             else:
                 if point.get('native_source'):
                     self.observed_hooks.add(point['target'])
 
     def _recorded(self, point, reading):
         self.records.append((reading.index, point, None, [], None))
-
-    def _awaited_entry(self, frame, event, arg):
-        # Closing or throwing into an unstarted coroutine can emit a call event before its body starts.
-        code = frame.f_code
-        if frame.f_lasti >= 0 and code.co_code[frame.f_lasti] == opmap['RESUME']:
-            target = self.entry_observer.codes[id(code)][1]
-            self.function_tests.setdefault(target, set()).add(self.runtime.test)
 
     def _touched_copy(self, point):
         """Whether this change edits a same-name copy (`changed`: its sealed run differs) or writes its mark: its file is
@@ -1259,23 +1247,16 @@ class Observations:
         from .imports import loaded_outside, observe_imports
         self.runtime.test = item.nodeid
         self.event_codes, self.event_record = {}, None
-        self.entry_observer = None
-        try:
-            with ExitStack() as self.scopes:
-                self.bound = {}
-                unwatched = self.unwatched if self.capture is None else ()
-                with observe_imports(self.cfg.root, self._module, unwatched=unwatched):
-                    for name in self.modules:
-                        # a module a test loaded by path under the map's name is not the module FlowGuard imported
-                        # (`imports.loaded_outside`): its functions are never hooked, so no reading of it is compared
-                        if (module := sys.modules.get(name)) is not None and not loaded_outside(module):
-                            self._module(module)
-                    yield
-        finally:
-            if self.entry_observer is not None:
-                if self.entry_observer.issues:
-                    self.entry_coverage_gaps.update(target for _, target in self.entry_observer.codes.values())
-                self.entry_observer = None
+        with ExitStack() as self.scopes:
+            self.bound = {}
+            unwatched = self.unwatched if self.capture is None else ()
+            with observe_imports(self.cfg.root, self._module, unwatched=unwatched):
+                for name in self.modules:
+                    # a module a test loaded by path under the map's name is not the module FlowGuard imported
+                    # (`imports.loaded_outside`): its functions are never hooked, so no reading of it is compared
+                    if (module := sys.modules.get(name)) is not None and not loaded_outside(module):
+                        self._module(module)
+                yield
 
     @staticmethod
     def _rule_rows(point, reading):
@@ -1441,33 +1422,49 @@ class Observations:
                 self._rule_signals()
                 self._flow_signals()
             items = self._compare()
-            # A file a test loaded by path and no test imported: its changed functions were never hooked (`scope`)
-            outside = set()
+            # A file a test loaded by path and no test imported: its changed functions were never hooked (`scope`). One
+            # a test also imported keeps its hooks, but a call through the copy loaded by path is not observed: no test
+            # of the run is shown to have left a function of it unreached (`by_path`).
+            outside, by_path = set(), set()
             for name, (path, loader) in sorted(loaded_outside().items()):
                 file = self.cfg.rel(path)
-                if imported_hash(path) is None and any(point['changed'] for point in self.by_file.get(file, ())):
+                if not any(point['changed'] for point in self.by_file.get(file, ())):
+                    continue
+                if imported_hash(path) is None:
                     self._unchecked(file, [f'loaded by path as {name} ({loader}), not through import'], places=(file,), scope=True)
                     outside.add(file)
+                else:
+                    by_path.add(file)
             # Only a call due for a comparison is `not compared`: a function that changed itself, or one of two or
             # more same-name copies this change edits or marks (`_compare`). A lone unchanged `same` function has nothing
             # to compare it with.
             copies = Counter(point['name'] for point in self.points.values() if point['anchor'] and point['kind'] == 'sensor')
             for index, point, _, _, _ in self.records:
                 reading = self.runtime.readings[index]
-                if reading.target == point['target'] or not self._ordinary_point(point):
-                    self.function_tests.setdefault(point['target'], set()).update(reading.tests & self.state.ordinary_selected)
+                self.function_tests.setdefault(point['target'], set()).update(reading.tests & self.state.ordinary_selected)
                 if reading.sample is None and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
                     self._unchecked_point(point, line, reading.reasons or ['no comparable JSON result'])
+            # An agreement this change edits (a `same NAME` function, a rule's home) that no selected test called: its
+            # hook was in place in every test that imported it, or every selected test ran and none imported its
+            # module, so no test of this run reached it (`unreached`), unless a same-name comparison of its copies or
+            # its rule's own intent item ran it, which settles it. One whose module was loaded but whose calls were not
+            # observable (no hook of its own code, or a copy of its file loaded by path), or whose module no test
+            # imported in a run that ended before its selected tests had all run, keeps that reason.
+            finished = not _unrun(self.state)
             already_reported = {function for _, function in self.unchecked if function}
+            entered = {result['target'] for result in self.state.results.values()
+                       if result.get('target') and result.get('entered')}
             for target, point in self.points.items():
                 if (point['changed'] and point['kind'] == 'sensor' and not self.function_tests.get(target)
                         and target not in already_reported and point['file'] not in outside
                         and not (point['anchor'] and point['name'] in self.unverified_copies)):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
-                    reached = target in self.observed_hooks and target not in self.entry_coverage_gaps
-                    reason = signals.NO_OBSERVED_CALL if reached else 'its calls were not observable in this run'
-                    self._unchecked_point(point, line, [reason])
+                    if (target in self.entry_coverage_gaps or point['file'] in by_path
+                            or target not in self.observed_hooks and (point['file'] in self.loaded_files or not finished)):
+                        self._unchecked_point(point, line, ['its calls were not observable in this run'])
+                    elif target not in entered and not (point['anchor'] and point['name'] in self.checked_copies):
+                        self._unreached(point, line)
             for item, result in self.state.results.items():
                 if result.get('verdict') == 'grey':
                     self._unchecked_declaration(item.partition('::')[2], result.get('rule'),
@@ -1589,7 +1586,7 @@ class Observations:
             detail = ['the map checks of this change did not run', *self.map_missed]
             cache_path = named in ('.flowguard/cache/map.sqlite', '.flowguard/cache/task.sqlite')
             if cache_path:
-                detail.append('not run: changed-function comparison, writers agreements (the map cache was unavailable)')
+                detail.append('not run: same-name and rule-home comparisons, writers agreements (the map cache was unavailable)')
                 for refusal in ('; no cache result was accepted', '; no partial build was accepted'):
                     if what.endswith(refusal):
                         what = what.removesuffix(refusal)
@@ -1641,6 +1638,8 @@ class Observations:
             collector.append(report)
             collector.deliveries.append(delivery)
             collector.agreement_seconds += self.state.phase_seconds[COVERAGE_PHASE]
+            collector.changed_points.update((target, point['file']) for target, point in self.points.items()
+                                            if point.get('changed'))
         else:
             self.text = self.block(self.seconds())
         # The reds no failed test carries: a lost observation, a copy, a static finding; the ledger's
@@ -1652,6 +1651,8 @@ class Observations:
         from . import signals
         from .cli import _agreement_steps
 
+        # an agreement this run's tests did not reach keeps the one line that says so (`_unreached`), which also names the
+        # rules whose home it is (`signals.unchecked_agreements`)
         checked = self.agreement_results | {name for name in self.ran if name.startswith('same:')}
         for result in self.state.results.values():
             if result.get('target') and signals.verified_rule_home(result):
@@ -1691,7 +1692,7 @@ class Observations:
                                   fresh=not entry.get('old'))
                   for (name, function), entry in self.findings.items()]
         issues += self.copies + self.issues
-        touched = {target for target, point in self.points.items() if point.get('changed')}
+        touched = {target for target, point in self.points.items() if point.get('changed')} | self.edited_functions
         touched |= {part[0] for issue in self.copies if issue.files & self.touched for part in issue.parts}
         unchecked = []
         for (subject, function), entry in self.unchecked.items():
@@ -1700,15 +1701,10 @@ class Observations:
             if point and not point['changed'] and point['name'] not in self.fresh_copies:
                 reasons = [*reasons, signals.UNTOUCHED_COMPARISON]
             review = entry['needs_review'] or bool(point and point['anchor'] and point['name'] in self.unverified_copies)
-            tests = self.function_tests.get(function)
-            count = None
-            if (tests and point and self._ordinary_point(point) and point['native_source'] and function not in self.entry_coverage_gaps
-                    and not self.runtime.full(point['fn']) and all(_ordinary_replay_refusal(reason) for reason in reasons)):
-                count = len(tests)
             unchecked.append(signals.not_compared(subject, reasons, function=function, places=entry['places'],
-                                                  needs_review=review, scope=entry['scope'], tests=count))
-        return signals.delivery(issues, [*self.changes, *unchecked], touched_functions=touched, touched_files=self.touched,
-                                ran=self.ran)
+                                                  needs_review=review, scope=entry['scope']))
+        return signals.delivery(issues, [*self.changes, *unchecked, *self.unreached], touched_functions=touched,
+                                touched_files=self.touched, ran=self.ran)
 
     def seconds(self):
         """FlowGuard's own time in this session so far: its setup, collection and recording, and its judgement."""
@@ -1782,8 +1778,14 @@ class Observations:
             needs_review = any(anchor.name in names and anchor.file in self.touched for anchor in self.index.entries)
         self._unchecked(label, reasons, places=(where,) if where else (), needs_review=needs_review)
 
-    def _ordinary_point(self, point):
-        return point['changed'] and point['anchor'] is None and point['target'] not in self.rules
+    def _unreached(self, point, line):
+        """The `not checked in this run` line of an edited agreement no test of this run reached, by its own identity
+        (`same:NAME`, or `rule:ID` for a rule's home no flowguard comment names) and function, as
+        `anchors.unchecked_agreements` names an agreement the map shows affected."""
+        from . import signals
+        rules = sorted({rule.id for rule in self.rules.get(point['target'], ())})
+        name = f'same:{point["name"]}' if point['anchor'] else f'rule:{rules[0]}'
+        self.unreached.append(signals.unreached(name, point['target'], point['name'], f'{point["file"]}:{line}', rules))
 
     def _unchecked_point(self, point, line, reasons):
         place = f'{point["file"]}:{line}'

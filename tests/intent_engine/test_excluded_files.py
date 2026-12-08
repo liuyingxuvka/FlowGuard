@@ -186,8 +186,8 @@ def test_a_changed_python_file_beside_it_still_runs_the_tests(tmp_path):
     assert [line for line in text.splitlines() if line.startswith('red: ')] == [
         f'red: map checks: a.ts: typescript reader unavailable: missing tree-sitter -> {STEP}'], text
     last = _flowguard(root, 'show', '--last').stdout
-    assert ('    the functions this change edits that no flowguard comment names, and the files that import a '
-            'constant it changes, were not compared') in last, last
+    assert ('    the homes of rules that no flowguard comment names, and the functions a flowguard comment names that '
+            'import a constant this change alters, were not compared') in last, last
 
 
 UNREADABLE_ROOTS = [

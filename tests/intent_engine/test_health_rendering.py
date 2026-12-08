@@ -3,7 +3,7 @@
 import re
 
 from flowguard.intent.signals import (BEFORE_STEP, HEALTH_WIDTH, HealthItem, Line, not_compared,
-                                      render_block, render_health_block)
+                                      render_block, render_health_block, unreached)
 
 
 def test_health_groups_clear_repeated_steps_and_keep_complete_ids_and_positions():
@@ -65,13 +65,13 @@ def test_health_budget_omits_whole_ids_and_keeps_real_blind_spots():
     lines = [Line('red', 'same:LATE_FEE', text='rate mismatch ' + 'large input ' * 60, step='fix the two rules'),
              not_compared('LATE_FEE agreement', ['reader unavailable'], places=('rates.py:31',), needs_review=True),
              not_compared('ledger batch.py', ['parser soundness'], places=('batch.py',), needs_review=True),
-             not_compared('invoice_row', ['not observed'], function='batch:invoice_row', places=('batch.py:8',), tests=0)]
+             unreached('same:INVOICE_ROW', 'batch:invoice_row', 'INVOICE_ROW', 'batch.py:8')]
     output = render_health_block(lines, title='Full review', inventory=items)
     assert len(output.encode()) <= HEALTH_WIDTH
     original_red = render_block(lines[:1], title='Full review', everything=True).splitlines()[1]
     assert output.splitlines()[1] == original_red
     assert all(protected in output for protected in ('LATE_FEE agreement (rates.py:31)', 'ledger batch.py',
-                                                    'invoice_row (batch.py:8)', 'changed, ran in 0 tests'))
+                                                    'INVOICE_ROW (batch.py:8) not reached by any test'))
     emitted = {line.strip().split()[0] for line in output.splitlines() if line.startswith('  writers:')}
     assert emitted and emitted <= {item.name for item in items}
     assert re.search(rf'^\+{len(items) - len(emitted)} more: python -m flowguard show --last --full$', output, re.M)

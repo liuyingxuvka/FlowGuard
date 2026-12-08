@@ -48,8 +48,8 @@ Use `python -m flowguard show --last` for details. Fix new broken agreements, ex
 who decides open questions.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
-Follow up on named unverified agreements, unchecked ledger files and changed functions that ran in zero tests.
-Run the relevant tests or inspect that code. `ran in project tests` means the project exercised the function.
+Follow up on named unverified agreements, unchecked ledger files and agreements `not checked in this run`.
+Run the relevant tests or inspect that code. FlowGuard compares agreements; ordinary tests guard the rest.
 `not compared` means “not success”. Only the owner can loosen an agreement.
 
 Handle commands for the owner. Do not model the development task. Use `show "what it decides"` before adding

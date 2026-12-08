@@ -139,15 +139,19 @@ def test_pytest_reports_tuple_tag_collision_and_imported_helpers(tmp_path):
     source = '''
         from app.helpers import clean
 
+        # flowguard: same SIZE
         def size():
             return (773, 480)
 
+        # flowguard: same PAIR
         def pair():
             return [1, 2]
 
+        # flowguard: same TAGGED
         def tagged():
             return {"__tuple__": [1]}
 
+        # flowguard: same RENDER
         def render(text):
             return clean(text) + " v1"
 
@@ -190,12 +194,15 @@ def test_pytest_compares_path_calls_and_explains_opaque_values(tmp_path):
         class Fit:
             width: int
 
+        # flowguard: same PATH_VALUE
         def path_value(path):
             return path
 
+        # flowguard: same SUBCLASS_VALUE
         def subclass_value(path):
             return 1
 
+        # flowguard: same FIT_VALUE
         def fit_value():
             return Fit(40)
     '''

@@ -507,7 +507,9 @@ def test_a_load_error_counts_once_and_a_fixed_file_leaves_no_red_after_the_next_
         'expect=EXPECTED', 'expect=False')}, 'literal row')
     assert run(tmp_path).returncode == 0
     tail = _tail(tmp_path, capsys)
-    assert len(tail) == 1 and re.fullmatch(r'the last run covered 0 changed functions in 0 files in \d+\.\d s', tail[0]), tail
+    # no agreement function changed: 7.0 observes no other
+    assert len(tail) == 1 and re.fullmatch(r'the last run covered 0 changed agreement functions in 0 files in \d+\.\d s',
+                                           tail[0]), tail
 
 
 def test_a_moved_home_leaves_no_red_of_its_old_target(tmp_path, capsys):
@@ -522,7 +524,9 @@ def test_a_moved_home_leaves_no_red_of_its_old_target(tmp_path, capsys):
             'move the window')
     assert run(tmp_path).returncode == 0
     tail = _tail(tmp_path, capsys)
-    assert len(tail) == 1 and re.fullmatch(r'the last run covered 1 changed functions in 1 files in \d+\.\d s', tail[0]), tail
+    # the moved home, `same ACCEPT`
+    assert len(tail) == 1 and re.fullmatch(r'the last run covered 1 changed agreement function in 1 file in \d+\.\d s',
+                                           tail[0]), tail
     capsys.readouterr()
     assert cli.main(['--root', str(tmp_path), 'show', 'WINDOW']) == 0
     shown = capsys.readouterr().out
@@ -617,7 +621,24 @@ def test_last_run_reads_legacy_evidence_without_treating_missing_test_lists_as_z
     assert cache.read_last(cfg) == saved
 
 
-def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_path):
+def test_the_time_line_names_the_change_size_as_each_receipt_counted_it():
+    """7.0 counts the changed agreement functions a run observed; a receipt written before 7.0, which counted every
+    changed function its comparison observed, keeps its number and its words."""
+    from flowguard.intent import run_report, signals
+
+    phases = {'baseline runs': 1.25, 'sealed compare': 0.5}
+    current = signals.run_timing(phases, jobs={'baseline runs': 2}, changed=1, files=1, observations={'app:fee': 0.25},
+                                 hooked=0)
+    assert run_report._timing_lines(json.loads(json.dumps(current))) == [
+        'time: baseline runs 1.2 s (2 jobs) for 1 changed agreement function in 1 file (0 methods hooked), '
+        'sealed compare 0.5 s for 1 changed agreement function in 1 file (0 methods hooked)',
+        'slowest observations: app:fee 0.250 s']
+    old = json.loads('{"phases": [{"name": "baseline runs", "seconds": 3.0}], "changed": 152, "files": 40, '
+                     '"observations": []}')
+    assert run_report._timing_lines(old) == ['time: baseline runs 3.0 s for 152 changed functions in 40 files']
+
+
+def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_path, capsys):
     _window(tmp_path, days=3)
     source = tmp_path / "src/app/orders.py"
     source.write_text(source.read_text(encoding="utf-8").replace("days <= 3", "days <= 4"), encoding="utf-8")
@@ -628,17 +649,31 @@ def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_p
     declaration = tmp_path / 'tests/intent/window.py'
     source = declaration.read_text(encoding='utf-8').replace('anchor="ACCEPT"', 'anchor="".join(("AC", "CEPT"))')
     declaration.write_text(source, encoding='utf-8')
-    # Other tests neither select WINDOW's intent items nor call its home.
+    # Other tests neither select WINDOW's intent items nor call its home, and no test imports its module. Every
+    # selected test ran, so the run names the home by its agreement, ACCEPT, once, with its rule in the detail, as it
+    # names a marked rule home whose module a test imported without calling it.
     result = run(tmp_path, 'tests/test_other.py')
     assert result.returncode == 0, result.stdout + result.stderr
     line, = [line for line in result.stdout.splitlines() if line.startswith('not checked in this run: ')]
-    assert 'rule WINDOW (' in line and 'orders.py:' in line and 'same ' not in line, line
+    assert line == 'not checked in this run: ACCEPT (orders.py:2) not reached by any test -> run or add a test that calls it', line
+    capsys.readouterr()
+    assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
+    shown = capsys.readouterr().out.splitlines()
+    # The pytest run's receipt comes first; the check --static receipt after it keeps its own `rule WINDOW` line.
+    # show --last spells the whole path the terminal shortens.
+    later = [at for at in range(1, len(shown)) if ' last run: ' in shown[at]]
+    own = shown[:later[0]] if later else shown
+    saved = 'not checked in this run: ACCEPT (src/app/orders.py:2) not reached by any test -> run or add a test that calls it'
+    assert 'last run: partial pytest' in own[0] and [text for text in own if text.startswith('not checked in this run: ')] \
+        == [saved], shown
+    at = own.index(saved)
+    assert own[at + 1:at + 4] == ['    the home of rule WINDOW', '    at src/app/orders.py:2', '    finding same:ACCEPT'], shown
 
-    # Selecting a green rows item with no rows still does not compare the home.
+    # Selecting a green rows item with no rows still does not compare the home: the same one line names it.
     declaration.write_text(source.partition('WINDOW.rows(')[0], encoding='utf-8')
     result = run(tmp_path, 'tests/intent', '-k', 'rows')
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
-    assert 'not checked in this run: rule WINDOW (' in result.stdout, result.stdout
+    assert [text for text in result.stdout.splitlines() if text.startswith('not checked in this run: ')] == [line], result.stdout
     declaration.write_text(source, encoding='utf-8')
 
     result = run(tmp_path)

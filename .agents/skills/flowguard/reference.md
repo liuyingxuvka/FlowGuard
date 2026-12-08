@@ -60,7 +60,7 @@ The diagnostic on stderr measures each step's wall time with its measured subste
 The pytest batch row includes project tests and any pytest work without a separate timer.
 The diagnostic also shows time without a named step; it needs no extra cache entry.
 
-Ordinary pytest tests reuse preparation for observation points within a session. The recorder uses the
+Ordinary pytest tests reuse preparation for agreement points within a session. The recorder uses the
 current source and callable identities for each test. It watches imports during setup, the test and
 teardown, including code loaded through fixtures. Tests with uncertain runtime inputs keep verification.
 
@@ -69,7 +69,7 @@ and staged bytes, effective Git attributes, and original commits. On Git version
 object batches, the same checks use the ordinary Git reads. Each later command checks its own inputs.
 
 `check` prepares repeated same-name inputs together. It reuses an import refusal only while its sources and import
-paths still match, and keeps calling functions that are eligible for native observation. Some completed sealed answers
+paths still match, and keeps calling agreement functions eligible for native observation. Some completed sealed answers
 are reused when the inputs, the recorded baseline and the files reached through imports still match.
 
 An incremental `check` follows dependencies through every intervening file and reruns the tests whose inputs changed.
@@ -327,7 +327,7 @@ Read the FlowGuard block after the tests. Its first line counts each kind and Fl
   - **Meaning.** A `known.toml` finding is gone.
 
 - `changed`
-  - **Meaning.** A function this change edited, or one importing a constant it altered, returns something else for an input a test used; plain `check` runs no ordinary tests, so this comes from a test run or `check --all`. A call its task-start version takes as other parameters (`(record)` that became `(kind, record)`) is `not compared` (`parameters differ from the baseline`), not changed.
+  - **Meaning.** A `same`-marked function or a rule's home that this change edits, or whose imported constant it alters, returns something else for an input a test used; plain `check` runs no ordinary tests, so this comes from a test run or `check --all`. A call its task-start version takes as other parameters (`(record)` that became `(kind, record)`) is `not compared` (`parameters differ from the baseline`), not changed.
     A dict result, or a list of dicts as long as before, names the keys that changed (`now adds demandPeriodConvention='legacy-half-open' (3 other keys equal)`, `removes KEY`, `changes summary.total from 3 to 4`); `show --last` prints each differing input once, with its full values.
 
 - `impact`
@@ -343,8 +343,11 @@ Read the FlowGuard block after the tests. Its first line counts each kind and Fl
   - **Meaning.** A removed `known.toml` entry whose named finding was checked and found absent. An `ask` entry remains the owner’s decision.
 
 - `not compared`
-  - **Meaning.** A comparison was due but could not run in the closed environment, or the function's file was saved during the run (`source of PATH changed on disk after import`), deleted or saved before the session's finish (`its file was deleted during the run`, `its file changed during the run`), or loaded by a test by its path (`loaded by path as NAME (SourceFileLoader), not through import`); unverified, not success.
+  - **Meaning.** An agreement's comparison was due but could not run in the closed environment, or its file was saved, deleted or loaded by path during the run; unverified, not success.
     A vitest run whose static test did not report has its own line, `not compared: flowguard.static.test.mjs (map checks did not report to this vitest run)`: the map checks did not run.
+
+- `not checked in this run`
+  - **Meaning.** An agreement this change touches that the run did not verify, such as an edited one no test reached (`LIMIT (billing.py:42) not reached by any test`); never red.
 
 The step after `->` says what is known and who decides; you choose when to raise an open question with the owner. A `copies` line's step says how its copies resemble (`they resemble (structural similarity 0.87)`), what makes them agree and the entry that records copies meant to stay separate; a before line keeps that step in its detail.
 When a change adds every copy of a two-file finding, one impact line names both (`app/psp.py:display_ancestry and web/psp.py:display_ancestry differ`); its detail lists each copy's signature and resolved callers and the first line where the bodies differ (`first difference: app/psp.py:5 break | web/psp.py:5 raise ValueError("cycle")`), which locates the difference; what each copy answers is for the tests.

@@ -15,7 +15,7 @@ def test_first_import_preserves_pytest_results_and_real_side_effects(tmp_path, c
     write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\naddopts = "-p flowguard.intent.plugin"\n')
     write(tmp_path, '.gitignore', '.flowguard/cache/\n__pycache__/\n*.xml\nresults.txt\n')
     write(tmp_path, 'app/__init__.py', '')
-    write(tmp_path, 'app/shortcuts.py', 'def shortcut_count(names):\n    return len(names) + 1\n')
+    write(tmp_path, 'app/shortcuts.py', '# flowguard: same SHORTCUT_COUNT\ndef shortcut_count(names):\n    return len(names) + 1\n')
     invoke = {
         'thread': 'with ThreadPoolExecutor(max_workers=1) as pool:\n        assert pool.submit(count).result() == 4',
         'asyncio': 'assert asyncio.run(count_async()) == 4',
@@ -53,7 +53,7 @@ def test_first_import_preserves_pytest_results_and_real_side_effects(tmp_path, c
     git(tmp_path, 'init', '-q', '-b', 'main')
     git(tmp_path, 'add', '-A')
     git(tmp_path, 'commit', '-qm', 'baseline')
-    write(tmp_path, 'app/shortcuts.py', 'def shortcut_count(names):\n    return len(names) + 2\n')
+    write(tmp_path, 'app/shortcuts.py', '# flowguard: same SHORTCUT_COUNT\ndef shortcut_count(names):\n    return len(names) + 2\n')
     plain = _pytest(tmp_path, '-o', 'addopts=', '--junitxml=plain.xml')
     effects = tmp_path / 'results.txt'
     assert effects.read_text() == '4\n'
@@ -73,7 +73,7 @@ def test_first_import_preserves_pytest_results_and_real_side_effects(tmp_path, c
         ('tests.test_shortcuts', 'test_fails', ['failure']),
     ]
     assert effects.read_text() == '4\n'
-    assert 'changed: shortcut_count (shortcuts.py:1): (names=["a", "b"]) was 3, now 4' in watched.stdout
+    assert 'changed: shortcut_count (shortcuts.py:2): (names=["a", "b"]) was 3, now 4' in watched.stdout, watched.stdout
 
 
 def sample(value):

@@ -786,9 +786,9 @@ def test_a_new_write_outside_a_data_owner_is_red_and_older_ones_are_the_old_ledg
     # Enter pytest's cached static route before --all, while leaving every real writer unchanged.
     (tmp_path / 'changed.py').write_text('def unrelated(): return 1\n', encoding='utf-8')
     code, text = _check(tmp_path, '--all')
+    # `unrelated`, edited and called by no test, is no agreement: it has no line of its own
     assert code == 0 and _block(text)[1:] == [
         'before: writers hires.reserved at store.py:legacy was broken at task start -> call reserve instead',
-        'not compared: unrelated (changed.py:1) -> not a failure',
     ], text
     (tmp_path / 'shop/api.py').write_text('def cancel(db, hire_id):\n    db.execute("UPDATE hires SET reserved = 0 WHERE id = ?", (hire_id,))\n', encoding='utf-8')
     code, text = _check(tmp_path)

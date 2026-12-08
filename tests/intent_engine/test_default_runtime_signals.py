@@ -159,11 +159,13 @@ def test_fixed_3_old_function_uses_old_module_constant_on_the_recorded_call(tmp_
 
 def test_a_changed_module_with_a_bare_annotation_is_compared(tmp_path):
     # `LIMIT: int` alone binds nothing (Python only notes the annotation): it is no binding a function reads, and
-    # reading the module's bindings once crashed the whole session on it (an INTERNALERROR, exit code 3).
+    # reading the module's bindings once crashed the whole session on it (an INTERNALERROR, exit code 3). Since 7.0
+    # only an agreement is compared: `over` carries its flowguard comment.
     policy = _project(tmp_path, '''
         LIMIT: int
         LIMIT = 3
 
+        # flowguard: same OVER
         def over(x: int) -> bool:
             return x > LIMIT
     ''', '''
@@ -175,19 +177,21 @@ def test_a_changed_module_with_a_bare_annotation_is_compared(tmp_path):
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0, text
-    assert ('changed: over (policy.py:4): (x=3) was False, now True; 1/1 inputs differ '
+    assert ('changed: over (policy.py:5): (x=3) was False, now True; 1/1 inputs differ '
             '-> if you meant it, say so') in text.splitlines(), text
 
 
 @pytest.mark.parametrize('edit', [('BASE = 10', 'BASE = 9'), ('LIMIT = BASE * 2', 'LIMIT = BASE * 2 - 2')])
 def test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed(tmp_path, edit):
     # BASE changed and LIMIT = BASE * 2 did not: over reads LIMIT, whose value changed with BASE, as the vitest side
-    # says (test_vitest_adapter.test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed).
+    # says (test_vitest_adapter.test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed). `over` is an
+    # agreement (its flowguard comment); `same`, which reads none of them, is none and is never observed.
     policy = _project(tmp_path, '''
         BASE = 10
         LIMIT = BASE * 2
         AFTER = LIMIT + 1
 
+        # flowguard: same OVER
         def over(x: int) -> bool:
             return x > LIMIT
 
@@ -204,11 +208,11 @@ def test_a_function_reading_a_constant_derived_from_a_changed_one_is_changed(tmp
     text = _text(result)
     assert result.returncode == 0, text
     assert _block(result)[1:] == [
-        'changed: over (policy.py:5): (x=20) was False, now True; 1/1 inputs differ -> if you meant it, say so'], text
-    # over has no flowguard comment and its own code is the same: show --last says which constant made it due
-    changed = edit[0].partition(' ')[0]
-    assert f'    no flowguard comment: compared because a constant it reads changed: {changed}' in _last(tmp_path).splitlines(), \
-        _last(tmp_path)
+        'changed: over (policy.py:6): (x=20) was False, now True; 1/1 inputs differ -> if you meant it, say so'], text
+    # over's own code is the same: its sealed runs read LIMIT at each version, and only over was recorded
+    report = _observations(tmp_path)
+    assert [(item['name'], item['changed']) for item in report['items']] == [('OVER', [[{'x': 20}, False, True]])], report
+    assert set(report['function_tests']) == {'policy:over'}, report
 
 
 def test_a_project_below_the_repository_top_folder_compares_its_changed_function(tmp_path):
@@ -217,7 +221,7 @@ def test_a_project_below_the_repository_top_folder_compares_its_changed_function
     all (vitest's side: test_vitest_adapter.test_a_package_below_the_repository_top_folder_plans_its_changed_function)."""
     app = tmp_path / 'app'
     (app / 'tests').mkdir(parents=True)
-    (app / 'policy.py').write_text('def over(x: int) -> bool:\n    return x > 3\n', encoding='utf-8')
+    (app / 'policy.py').write_text('# flowguard: same OVER\ndef over(x: int) -> bool:\n    return x > 3\n', encoding='utf-8')
     (app / 'tests/test_case.py').write_text('from policy import over\n\n\ndef test_native():\n'
                                             '    assert over(3) in (True, False)\n', encoding='utf-8')
     (app / 'pyproject.toml').write_text('[tool.pytest.ini_options]\npythonpath=["."]\ntestpaths=["tests"]\n', encoding='utf-8')
@@ -231,12 +235,12 @@ def test_a_project_below_the_repository_top_folder_compares_its_changed_function
     result = _run(app)
     assert result.returncode == 0, _text(result)
     assert _block(result)[1:] == [
-        'changed: over (policy.py:1): (x=3) was False, now True; 1/1 inputs differ -> if you meant it, say so'], _text(result)
+        'changed: over (policy.py:2): (x=3) was False, now True; 1/1 inputs differ -> if you meant it, say so'], _text(result)
 
 
 IMPORTED = {'limits.py': 'LIMIT = 20\n', 'tests/test_case.py': (
     'from use import over, same\n\n\ndef test_native():\n    assert over(19) in (True, False)\n    assert same(19) == 19\n')}
-IMPORTED_CHANGED = 'changed: over (use.py:4): (x=19) was False, now True; 1/1 inputs differ -> if you meant it, say so'
+IMPORTED_CHANGED = 'changed: over (use.py:5): (x=19) was False, now True; 1/1 inputs differ -> if you meant it, say so'
 
 
 def _imported(root, files, edit=('LIMIT = 20', 'LIMIT = 18')):
@@ -262,24 +266,25 @@ def test_a_function_reading_a_changed_constant_of_another_module_through_its_imp
     """use.py is the same; the constant its function reads through an import changed in limits.py: the function
     changed, as one reading a changed constant of its own file, by name or as the module's attribute (vitest's side,
     with the same edit: test_vitest_adapter.test_a_function_reading_an_imported_changed_constant_is_changed_in_an_unchanged_file)."""
-    use = f'{binding}\n\n\ndef over(x: int) -> bool:\n    return x > {read}\n\n\ndef same(x: int) -> int:\n    return x\n'
+    use = (f'{binding}\n\n\n# flowguard: same OVER\ndef over(x: int) -> bool:\n    return x > {read}\n\n\n'
+           'def same(x: int) -> int:\n    return x\n')
     assert _imported(tmp_path, {**IMPORTED, 'use.py': use}) == [IMPORTED_CHANGED]
-    # its file is the same: show --last names the imported constant that made it due, as the source spells it
-    assert f'    no flowguard comment: compared because a constant it reads changed: {read}' in _last(tmp_path).splitlines(), \
-        _last(tmp_path)
+    # its file is the same: the constant it reads through the import made the agreement due; `same` is none
+    report = _observations(tmp_path)
+    assert [(item['name'], item['changed']) for item in report['items']] == [('OVER', [[{'x': 19}, False, True]])], report
+    assert set(report['function_tests']) == {'use:over'}, report
 
 
 @pytest.mark.parametrize('binding, cap, said', [
     ('from limits import LIMIT', 'LIMIT + 1',
-     'changed: over (use.py:6): (x=20) was False, now True; 1/1 inputs differ -> if you meant it, say so'),
+     'changed: over (use.py:7): (x=20) was False, now True; 1/1 inputs differ -> if you meant it, say so'),
     # the sealed run reads no module attribute in a constant: it says so instead of nothing
-    ('import limits', 'limits.LIMIT + 1', 'not compared: 1 function ran in project tests (uses unavailable binding CAP) '
-                                       '-> sealed comparison unavailable')])
+    ('import limits', 'limits.LIMIT + 1', 'not compared: over (use.py:7) (uses unavailable binding CAP) -> not a failure')])
 def test_constants_derived_on_either_side_of_an_import_change_with_the_imported_one(tmp_path, binding, cap, said):
     """LIMIT = BASE * 2 changes with BASE in limits.py, and use.py's own CAP = LIMIT + 1 with LIMIT: the function of
     use.py reading CAP changed; the one reading nothing of them did not."""
     files = {'limits.py': 'BASE = 10\nLIMIT = BASE * 2\n', 'use.py': (
-        f'{binding}\n\nCAP = {cap}\n\n\ndef over(x: int) -> bool:\n    return x > CAP\n\n\n'
+        f'{binding}\n\nCAP = {cap}\n\n\n# flowguard: same OVER\ndef over(x: int) -> bool:\n    return x > CAP\n\n\n'
         'def same(x: int) -> int:\n    return x\n'),
         'tests/test_case.py': 'from use import over, same\n\n\ndef test_native():\n    assert over(20) in (True, False)\n'
                               '    assert same(20) == 20\n'}
@@ -375,26 +380,37 @@ def test_the_trees_are_built_without_cyclic_collection_and_the_collector_is_left
         (gc.enable if was else gc.disable)()
 
 
-def test_fixed_4_changed_function_needs_no_anchor_to_report_member_changes(tmp_path):
+def test_fixed_4_a_changed_function_with_no_agreement_is_left_to_its_tests(tmp_path):
+    """Fixed 4 until 6.3 compared late_fee, which no flowguard comment names and no rule binds, because its code
+    changed. 7.0 compares only agreements (D2): the project's own test runs late_fee and its answer changes, yet no
+    hook, recording, comparison or line of FlowGuard concerns it. `grace` beside it, a `same` agreement this change edits
+    and the same test calls, is still compared as before (D3), so the session did observe that test."""
     policy = _project(tmp_path, '''
         def late_fee(days: int, member: bool) -> int:
             return max(0, days - 3) if member else days
+        # flowguard: same GRACE
+        def grace(days: int) -> bool:
+            return days <= 3
     ''', '''
-        from policy import late_fee
+        from policy import grace, late_fee
         def test_native():
             assert late_fee(0, False) == 0
             assert late_fee(5, True) in (2, 3)
+            assert grace(0) is True
+            assert grace(4) in (True, False)
     ''')
-    policy.write_text(policy.read_text().replace('days - 3', 'days - 2'))
+    policy.write_text(policy.read_text().replace('days - 3', 'days - 2').replace('days <= 3', 'days <= 4'))
     result = _run(tmp_path)
     text = _text(result)
-    assert result.returncode == 0, text
-    assert ('changed: late_fee (policy.py:1): (days=5, member=True) was 2, now 3; 1/2 inputs differ '
-            '-> if you meant it, say so') in text.splitlines(), text
-    # It has no flowguard comment: compared because its own code changed.
-    assert '    no flowguard comment: compared because its code changed' in _last(tmp_path).splitlines()
-    item = next(item for item in _observations(tmp_path)['items'] if item.get('name') == 'late_fee')
-    assert item['unanchored'] and item['changed'] == [[{'days': 5, 'member': True}, 2, 3]], item
+    assert result.returncode == 0 and '1 passed' in result.stdout, text
+    assert _block(result)[1:] == ['changed: grace (policy.py:4): (days=4) was False, now True; 1/2 inputs differ '
+                                  '-> if you meant it, say so'], text
+    assert 'late_fee' not in _last(tmp_path), _last(tmp_path)
+    report = _observations(tmp_path)
+    assert report['source_changed'] is True
+    assert [(item['name'], item['changed']) for item in report['items']] == [('GRACE', [[{'days': 4}, False, True]])], report
+    assert set(report['function_tests']) == {'policy:grace'}, report
+    assert ' for 1 changed agreement function in 1 file ' in _last(tmp_path), _last(tmp_path)
 
 
 def test_fixed_5_passing_release_test_reports_the_changed_decision_and_records_its_real_path(tmp_path):

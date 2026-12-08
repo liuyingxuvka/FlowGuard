@@ -483,7 +483,10 @@ def _gate_not_compared(result, reason):
             and reason in lines[0] and lines[0].endswith(' -> not a failure'))
 
 
-def test_an_unanchored_changed_function_whose_replay_is_refused_is_listed_unverified(tmp_path):
+def test_a_changed_agreement_whose_replay_is_refused_is_listed_unverified(tmp_path):
+    """The ordinary test calls `limit`, whose edit now writes a file. Unmarked, `limit` is no agreement: its test is
+    the whole verdict and FlowGuard names nothing. Marked LIMIT, its side effect prevents sealed replay without losing
+    the observation, and the replay writes nothing."""
     files = {
         'policy.py': '''
             def limit(days: int) -> bool:
@@ -496,22 +499,29 @@ def test_an_unanchored_changed_function_whose_replay_is_refused_is_listed_unveri
                 assert limit(2) is True
         ''',
     }
-    root = _project(tmp_path / 'p', files)
+    plain = _project(tmp_path / 'plain', files)
+    _change(plain, 'policy.py', '    return days <= 3', '    open("audit.log", "a").close()\n    return days <= 3')
+    result, text = _pytest(plain, '-q')
+    assert result.returncode == 0 and '2 passed' in text and 'observation lost' not in text, text
+    assert block(result)[1:] == [], text
+    saved, text = _cli(plain, 'show', '--last', '--full')
+    assert saved.returncode == 0 and 'limit' not in text and 'not compared' not in text, text
+    assert not (plain / 'audit.log').exists()
+
+    marked = dict(files, **{'policy.py': '# flowguard: same LIMIT\n' + textwrap.dedent(files['policy.py']).lstrip()})
+    root = _project(tmp_path / 'p', marked)
     _change(root, 'policy.py', '    return days <= 3', '    open("audit.log", "a").close()\n    return days <= 3')
     result, text = _pytest(root, '-q')
-    # The ordinary test calls the function. Its side effect prevents sealed replay without losing the observation.
     assert result.returncode == 0 and '2 passed' in text and 'observation lost' not in text, text
     assert not re.search(r'^red: ', text, re.M), text
-    assert block(result)[1:] == [
-        'not compared: 1 function ran in project tests (uses attribute close) -> sealed comparison unavailable',
-    ], text
+    assert block(result)[1:] == ['not compared: limit (policy.py:2) (uses attribute close) -> not a failure'], text
     saved, text = _cli(root, 'show', '--last', '--full')
     assert saved.returncode == 0, text
     lines = text.splitlines()
-    start = lines.index('not compared: limit (policy.py:1) -> not a failure')
+    start = lines.index('not compared: LIMIT (policy.py:2) -> not a failure')
     assert lines[start + 1:start + 4] == [
         '    uses attribute close',
-        '    at policy.py:1',
+        '    at policy.py:2',
         '    ran in 1 test: tests/test_policy.py::test_limit; FlowGuard did not read its assertions',
     ], text
     assert not (root / 'audit.log').exists()

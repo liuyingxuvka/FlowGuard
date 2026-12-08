@@ -99,9 +99,23 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
     assert rules[3] == ('4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. '
                         '`standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. '
                         'You choose when to raise an open question with the owner.'), rules[3]
-    assert 'run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file' in rules[4]
-    assert 'changed function that `ran in 0 tests`' in rules[4]
-    assert 'Treat `ran in project tests` as background' in rules[4]
+    # 7.0 compares only agreements: `changed` is said of a function with one, and a `not checked in this run` line names
+    # an agreement nothing verified in the run; neither line fails tests. No rule speaks of every changed function.
+    assert rules[4] == ("5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) "
+                        "returned a different result for the input shown. Fix it or explain the intended change. "
+                        "`impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, "
+                        "run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger "
+                        "file, and agreement a `not checked in this run` line names: nothing verified it in this run."), rules[4]
+    assert not any(words in result for words in ('ran in 0 tests', 'ran in project tests', 'changed function')), result
+    # the other rules read as 6.3 wrote them
+    assert rules[1] == ("2. Run the project's tests. FlowGuard prints last; its first line counts each kind. "
+                        "`python -m flowguard show NAME` explains any name."), rules[1]
+    assert rules[2] == ("3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed "
+                        "flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is "
+                        "the owner's decision."), rules[2]
+    assert rules[5] == ("6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same "
+                        "change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = \"ask\"` "
+                        "(`known add` writes one)."), rules[5]
     assert not any(word in rule for rule in rules for word in ('ask owner', 'Tell the owner', 'tell the owner', 'Never ')), rules
     # R105: the owner's pick among options the agent offered is stored too, the options as the agent's words.
     assert rules[6] == ("7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. "

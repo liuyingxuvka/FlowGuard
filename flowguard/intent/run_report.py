@@ -272,9 +272,13 @@ def _pytest_line(outcome):
 
 
 def _timing_lines(timing):
-    """The measured phase line and, when there were observations, the busiest recording sites."""
+    """The measured phase line and, when there were observations, the busiest recording sites. The change size names
+    what its receipt counted (`signals.COUNTED`): since 7.0 the changed agreement functions the run observed, before
+    every changed function its comparison observed."""
+    from .signals import COUNTED
     changed, files = timing['changed'], timing['files']
-    size = f' for {changed} changed function{"s" * (changed != 1)} in {files} file{"s" * (files != 1)}'
+    noun = 'changed agreement function' if timing.get('counted') == COUNTED else 'changed function'
+    size = f' for {changed} {noun}{"s" * (changed != 1)} in {files} file{"s" * (files != 1)}'
     if 'hooked' in timing:
         hooked = timing['hooked']
         size += f' ({hooked} method{"s" * (hooked != 1)} hooked)'
@@ -320,7 +324,10 @@ def _finding_line(line, *, locations=None, detail=None):
     return result
 
 
-_BLIND_SPOT_ORDER = {'scope': 0, 'needs_review': 1, 'zero_tests': 2}
+_BLIND_SPOT_ORDER = {'scope': 0, 'needs_review': 1}
+# A receipt written before 7.0 can hold changed functions that ran in no test (`signals.NO_OBSERVED_CALL`, or a test
+# count of 0): they follow the two groups above.
+_NO_TEST = len(_BLIND_SPOT_ORDER)
 
 
 def _saved_findings(run):
@@ -332,9 +339,10 @@ def _saved_findings(run):
     for line in run['lines']:
         if line['name'] == STANDING_BACKLOG:
             continue
-        group, count, detail, test_ids = '', None, line['detail'], ()
+        order, count, detail, test_ids = _NO_TEST + 1, None, line['detail'], ()
         if line['kind'] == 'not compared':
             group, count, detail = not_compared_details(detail)
+            order = _BLIND_SPOT_ORDER.get(group, _NO_TEST if count == 0 else _NO_TEST + 1)
             saved = evidence.get(line['function']) if line['function'] else None
             if isinstance(saved, (list, tuple)) and all(isinstance(test, str) and test for test in saved):
                 test_ids = tuple(dict.fromkeys(saved))
@@ -345,7 +353,7 @@ def _saved_findings(run):
                 detail = tuple(reason.replace('its calls are not recorded',
                                               'its inputs and results were not recorded for sealed replay')
                                if reason.endswith('its calls are not recorded') else reason for reason in detail)
-        findings.append((_BLIND_SPOT_ORDER.get(group, len(_BLIND_SPOT_ORDER)), line, detail, count, test_ids))
+        findings.append((order, line, detail, count, test_ids))
     return sorted(findings, key=lambda finding: finding[0])
 
 

@@ -1,6 +1,7 @@
 """Post-session comparison uses source, never a second live project call."""
 import json
 from pathlib import Path
+import re
 import sqlite3
 import textwrap
 
@@ -36,7 +37,7 @@ def _show_findings(root, output, *, kinds=('red', 'before')):
 
 
 def test_changed_uses_only_the_actual_json_input_after_tests(tmp_path):
-    path = _project(tmp_path, 'def answer(n):\n    return n + 1\n', '''
+    path = _project(tmp_path, '# flowguard: same ANSWER\ndef answer(n):\n    return n + 1\n', '''
         from policy import answer
         def test_answer():
             assert answer(2) in (3, 4)
@@ -44,7 +45,7 @@ def test_changed_uses_only_the_actual_json_input_after_tests(tmp_path):
     path.write_text(path.read_text().replace('n + 1', 'n + 2'))
     result = _run(tmp_path)
     assert result.returncode == 0, _text(result)
-    item = next(item for item in _report(tmp_path)['items'] if item['name'] == 'answer')
+    item = next(item for item in _report(tmp_path)['items'] if item['name'] == 'ANSWER')
     assert item['total'] == 1 and item['changed'] == [[{'n': 2}, 3, 4]], item
 
 
@@ -91,7 +92,7 @@ def test_preexisting_copy_difference_is_before_and_not_a_test_failure(tmp_path):
 
 
 def test_equal_exceptions_are_not_reported_as_unchanged(tmp_path):
-    path = _project(tmp_path, 'def answer(n):\n    raise ValueError("no result")\n', '''
+    path = _project(tmp_path, '# flowguard: same ANSWER\ndef answer(n):\n    raise ValueError("no result")\n', '''
         import pytest
         from policy import answer
         def test_answer():
@@ -101,13 +102,14 @@ def test_equal_exceptions_are_not_reported_as_unchanged(tmp_path):
     path.write_text(path.read_text().replace('raise ValueError', 'n += 0\n    raise ValueError'))
     result = _run(tmp_path)
     assert result.returncode == 0, _text(result)
-    item = next(item for item in _report(tmp_path)['items'] if item['name'] == 'answer')
+    item = next(item for item in _report(tmp_path)['items'] if item['name'] == 'ANSWER')
     assert item['status'] == 'grey' and not item['changed'] and not item['rows'], item
     assert 'same exception' in ' '.join(item['reasons'])
 
 
 def test_nested_calls_keep_their_own_recorded_identity(tmp_path):
-    path = _project(tmp_path, 'def inner(n):\n    return n + 1\n\ndef outer(n):\n    return inner(n) * 2\n', '''
+    path = _project(tmp_path, '# flowguard: same INNER\ndef inner(n):\n    return n + 1\n\n'
+                              '# flowguard: same OUTER\ndef outer(n):\n    return inner(n) * 2\n', '''
         from policy import outer
         def test_outer():
             assert outer(2) in (6, 8)
@@ -116,8 +118,8 @@ def test_nested_calls_keep_their_own_recorded_identity(tmp_path):
     result = _run(tmp_path)
     assert result.returncode == 0, _text(result)
     items = {item['name']: item for item in _report(tmp_path)['items'] if item.get('file') == 'policy.py'}
-    assert items['inner']['changed'] == [[{'n': 2}, 3, 4]], items
-    assert items['outer']['changed'] == [[{'n': 2}, 6, 8]], items
+    assert items['INNER']['changed'] == [[{'n': 2}, 3, 4]], items
+    assert items['OUTER']['changed'] == [[{'n': 2}, 6, 8]], items
 
 
 def test_same_copies_also_try_the_numbers_their_sealed_helpers_and_constants_use(tmp_path):
@@ -526,14 +528,16 @@ def test_a_function_moved_to_another_package_reads_its_relative_imports_from_its
         (tmp_path / package).mkdir()
         (tmp_path / package / '__init__.py').write_text('')
         (tmp_path / package / 'const.py').write_text(f'GRACE = {grace}\n')
-    (tmp_path / 'a/fees.py').write_text('from .const import GRACE\ndef fee(days: int) -> bool:\n    return days <= GRACE\n')
+    (tmp_path / 'a/fees.py').write_text('from .const import GRACE\n# flowguard: same FEE\ndef fee(days: int) -> bool:\n'
+                                        '    return days <= GRACE\n')
     _git(tmp_path, 'add', 'a', 'b')
     _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'two packages')
     _git(tmp_path, 'mv', 'a/fees.py', 'b/fees.py')
-    (tmp_path / 'b/fees.py').write_text('from .const import GRACE\ndef fee(days: int) -> bool:\n    return days <= GRACE or days == 100\n')
+    (tmp_path / 'b/fees.py').write_text('from .const import GRACE\n# flowguard: same FEE\ndef fee(days: int) -> bool:\n'
+                                        '    return days <= GRACE or days == 100\n')
     result = _run(tmp_path)
     assert result.returncode == 0, _text(result)
-    item, = [item for item in _report(tmp_path)['items'] if item['name'] == 'fee']
+    item, = [item for item in _report(tmp_path)['items'] if item['name'] == 'FEE']
     assert item['changed'] == [[{'days': 5}, False, True]] and item['total'] == 1, item
 
 
@@ -576,24 +580,26 @@ def _unparsed(root, expected):
 
 def test_a_changed_function_whose_baseline_file_does_not_parse_is_not_compared_in_the_parsers_words(tmp_path):
     # The baseline commit held a syntax error the change fixes: 4.3 stopped with INTERNALERROR in Observations.__init__.
-    path = _project(tmp_path, 'def late_fee(days: int) -> int:\n    return days * 2\n\ndef broken(:\n', '''
+    path = _project(tmp_path, '# flowguard: same LATE_FEE\ndef late_fee(days: int) -> int:\n    return days * 2\n\n'
+                              'def broken(:\n', '''
         from policy import late_fee
         def test_fee():
             assert late_fee(2) in (4, 6)
     ''')
-    path.write_text('def late_fee(days: int) -> int:\n    return days * 3\n')
+    path.write_text('# flowguard: same LATE_FEE\ndef late_fee(days: int) -> int:\n    return days * 3\n')
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0 and '1 passed' in result.stdout and 'INTERNALERROR' not in text, text
     said = [line for line in block(result)[1:]]
-    assert len(said) == 1 and said[0].startswith('not compared: late_fee (policy.py:1) (policy.py does not parse at the baseline: '), said
-    assert _unparsed(tmp_path, 'not compared: late_fee (policy.py:1) -> not a failure').startswith(
-        'policy.py does not parse at the baseline: ') and '(line 4)' in last(tmp_path), last(tmp_path)
+    assert len(said) == 1 and said[0].startswith('not compared: late_fee (policy.py:2) (policy.py does not parse at the baseline: '), said
+    assert _unparsed(tmp_path, 'not compared: LATE_FEE (policy.py:2) -> not a failure').startswith(
+        'policy.py does not parse at the baseline: ') and '(line 5)' in last(tmp_path), last(tmp_path)
 
 
 def test_a_function_reading_a_constant_of_a_module_whose_baseline_does_not_parse_is_not_compared(tmp_path):
     # The round-2 change parses the baseline of a constants-only module another file imports, here limits.py.
-    _project(tmp_path, 'from limits import LIMIT\n\ndef standing(days: int) -> bool:\n    return days <= LIMIT\n', '''
+    _project(tmp_path, 'from limits import LIMIT\n\n# flowguard: same STANDING\ndef standing(days: int) -> bool:\n'
+                       '    return days <= LIMIT\n', '''
         from policy import standing
         def test_standing():
             assert standing(2)
@@ -605,7 +611,7 @@ def test_a_function_reading_a_constant_of_a_module_whose_baseline_does_not_parse
     result = _run(tmp_path)
     text = _text(result)
     assert result.returncode == 0 and '1 passed' in result.stdout and 'INTERNALERROR' not in text, text
-    assert _unparsed(tmp_path, 'not compared: standing (policy.py:3) -> not a failure').startswith(
+    assert _unparsed(tmp_path, 'not compared: STANDING (policy.py:4) -> not a failure').startswith(
         'uses LIMIT: limits.py does not parse at the baseline: '), last(tmp_path)
 
 
@@ -641,12 +647,15 @@ def test_same_name_copies_whose_baseline_does_not_parse_are_not_compared_in_pyte
 # 'message': 'person_label() takes 1 positional argument but 2 were given'}`: a false changed, not a change.
 
 LABELS = '''
+# flowguard: same PERSON_LABEL
 def person_label(record):
     return f"{record.get('name')} [{record.get('dept') or 'directory unavailable'}]"
 
+# flowguard: same OVER
 def over(x):
     return x > 3
 
+# flowguard: same RATIO
 def ratio(x):
     return x * 2
 '''
@@ -660,12 +669,15 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
             assert over(3) and ratio(2) == 6
     ''')
     path.write_text(textwrap.dedent('''
+        # flowguard: same PERSON_LABEL
         def person_label(kind, record):
             return f"{record.get('name')} [{record.get('dept') or 'directory unavailable'}]"
 
+        # flowguard: same OVER
         def over(x, strict=False):
             return x > 3 if strict else x >= 3
 
+        # flowguard: same RATIO
         def ratio(x):
             return x * 3
     ''').lstrip(), encoding='utf-8')
@@ -675,28 +687,29 @@ def test_a_call_its_baseline_takes_as_other_parameters_is_not_compared_and_a_tra
     # The green terminal block keeps the named gap and both comparisons under one changed line.
     brief = block(result)
     assert len(brief) == 3 and '2 changed, 1 not compared' in brief[0], text
-    assert brief[1].startswith('changed: over (policy.py:4): (x=3, strict=False) was False, now True'), text
-    assert 'ratio (policy.py:7): (x=2) was 4, now 6' in brief[1], text
-    assert brief[2] == 'not compared: person_label (policy.py:1) (parameters differ from the baseline) -> not a failure', text
+    assert brief[1].startswith('changed: over (policy.py:6): (x=3, strict=False) was False, now True'), text
+    assert 'ratio (policy.py:10): (x=2) was 4, now 6' in brief[1], text
+    assert brief[2] == 'not compared: person_label (policy.py:2) (parameters differ from the baseline) -> not a failure', text
     receipt = last(tmp_path)
     assert [line for line in receipt.splitlines() if line.startswith('changed: ')] == [
-        'changed: over (policy.py:4): (x=3, strict=False) was False, now True; 1/1 inputs differ -> if you meant it, say so',
-        'changed: ratio (policy.py:7): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], receipt
-    assert ('not compared: person_label (policy.py:1) -> not a failure\n    parameters differ from the baseline (was '
+        'changed: over (policy.py:6): (x=3, strict=False) was False, now True; 1/1 inputs differ -> if you meant it, say so',
+        'changed: ratio (policy.py:10): (x=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], receipt
+    assert ('not compared: PERSON_LABEL (policy.py:2) -> not a failure\n    parameters differ from the baseline (was '
             'person_label(record), now person_label(kind, record))') in receipt, receipt
 
 
 def test_a_call_that_gives_a_new_parameter_a_value_of_its_own_is_not_compared(tmp_path):
     # over(3, True) is no call the baseline over(x) could take; its replay without the True would be another input
-    path = _project(tmp_path, 'def over(x):\n    return x > 3\n', '''
+    path = _project(tmp_path, '# flowguard: same OVER\ndef over(x):\n    return x > 3\n', '''
         from policy import over
         def test_over():
             assert over(3, True)
     ''')
-    path.write_text('def over(x, strict=False):\n    return x >= 3 if strict else x > 3\n', encoding='utf-8')
+    path.write_text('# flowguard: same OVER\ndef over(x, strict=False):\n    return x >= 3 if strict else x > 3\n',
+                    encoding='utf-8')
     result = _run(tmp_path)
     assert result.returncode == 0 and block(result)[1:] == [
-        'not compared: over (policy.py:1) (parameters differ from the baseline) -> not a failure'], _text(result)
+        'not compared: over (policy.py:2) (parameters differ from the baseline) -> not a failure'], _text(result)
     assert '(was over(x), now over(x, strict=False))' in last(tmp_path), last(tmp_path)
 
 
@@ -826,11 +839,13 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     def said(lines):
         return [line for line in lines if line.startswith(('red: ', 'before: ', 'known: '))]
 
-    def runs(root, *, compact_hint=None):
+    def runs(root, *, compact_hint=None, unnamed=None):
         """(exit, red, before and known lines) of check --static, pytest and check, in that order."""
         result = _run(root)
         if compact_hint:
             assert any(compact_hint in line for line in block(result)[1:]), _text(result)
+        if unnamed:     # a function no agreement names is never named, by pytest or show --last
+            assert not re.search(rf'\b{unnamed}\b', '\n'.join(block(result)[1:]) + last(root)), _text(result)
         kinds = ('red', 'before', 'known')
         pytest_findings = _show_findings(root, result, kinds=kinds)
         static_code, terminal = flowguard(root, 'check', '--static')
@@ -865,7 +880,7 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     helper = '\n\ndef helper():\n    return 1\n'
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip() + helper, encoding='utf-8')
     expected = f'{before} -> there at task start; yours to change if your task is about it'
-    assert runs(tmp_path, compact_hint='helper (scope.py:10) (changed, ran in 0 tests)') == [(0, [expected])] * 3
+    assert runs(tmp_path, unnamed='helper') == [(0, [expected])] * 3
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip(), encoding='utf-8')
     # a known entry naming it is honoured: --all lists the entry, a run that touches none of the copies says nothing
     assert flowguard(tmp_path, 'known', 'add', 'same:PROJECT_SCOPE', '--act', 'leave', '--why', 'two decisions')[0] == 0
@@ -964,9 +979,9 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     def historical_gaps(output):
         gap, = [line for line in block(output)[1:] if line.startswith('not compared: ')]
         assert 'SCOPE[policy.can_view:cells] (decisions.py:2)' in gap, gap
-        assert 'helper (policy.py:10) (changed, ran in 0 tests)' in gap or ' more: python -m flowguard show --last' in gap, gap
+        # the appended helper is no agreement: it is never named
         shown = last(tmp_path)
-        assert 'not compared: helper (policy.py:10)' in shown and '    ran in 0 tests' in shown, shown
+        assert not re.search(r'\bhelper\b', gap + shown), gap + shown
 
     def flowguard(*arguments, with_gaps=False):
         code = main(['--root', str(tmp_path), *arguments], cwd=tmp_path)

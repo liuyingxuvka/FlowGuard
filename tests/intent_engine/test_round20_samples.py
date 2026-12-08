@@ -156,11 +156,11 @@ def test_sample_3_a_helper_constant_makes_the_copies_disagree_at_its_own_value(s
     result, text = _pytest(shop)
     title, block = _block(result)
     # standing_allows reaches the changed constant through its same-file helper, which its sealed run executes
-    # (design 4.5): both are compared before and after. Their recorded calls (0 and 9) answer the same: no
-    # change is claimed for either.
+    # (design 4.5): it is compared before and after. Its recorded calls (0 and 9) answer the same: no change is
+    # claimed. The helper is no agreement: it acts only through STANDING's results and has no record of its own.
     items = {item.get('name'): item for item in _observations(shop)['items']}
     assert items['STANDING']['total'] == 2 and items['STANDING']['changed'] == [], items
-    assert items['within_grace']['total'] == 2 and items['within_grace']['changed'] == [], items
+    assert 'within_grace' not in items, items
     assert not any(line.startswith('changed: standing_allows') for line in block), block
     # The copy in preview.py still says 3: the helper's constant 7 is in the compared union, where the
     # same-name anchors now disagree: red with its next step.
@@ -174,22 +174,25 @@ def test_sample_4_unanchored_late_fee_claims_no_change_for_the_member_branch_no_
     _edit(shop, 'shop/fees.py', 'return fee // 2 if member else fee', 'return fee * 2 // 3 if member else fee')
     result, text = _pytest(shop)
     assert result.returncode == 0, text
-    # Inputs come only from the tests' calls (4.5): late_fee(5, False) gives 9 before and after.
-    item = next(item for item in _observations(shop)['items'] if item.get('name') == 'late_fee')
-    assert item['unanchored'] and item['rows'] == [[{'days': 5, 'member': False}, 9]] and item['changed'] == [], item
-    assert not any(line.startswith('changed: late_fee') for line in _block(result)[1]), text
+    # late_fee carries no flowguard comment and no rule binds it: its test's real call late_fee(5, False) is the
+    # whole verdict (12 passed), and FlowGuard records, compares and names nothing for it.
+    assert '12 passed' in result.stdout, text
+    assert not [item for item in _observations(shop)['items'] if 'late_fee' in json.dumps(item)], _observations(shop)
+    assert _block(result)[1] == [BROKEN_LINE], text
+    assert not re.search(r'\blate_fee\b', last(shop)), last(shop)
 
 
-def test_sample_5_the_skipped_save_step_is_a_changed_decision_on_the_real_path(shop):
+def test_sample_5_the_skipped_save_step_keeps_its_real_event_path(shop):
     _edit(shop, 'shop/publish.py', 'return not artifact_id.startswith("tmp")', 'return not artifact_id.startswith(("tmp", "a"))')
     result, text = _pytest(shop)
-    assert result.returncode == 0, text
+    assert result.returncode == 0 and '12 passed' in result.stdout, text
+    # needs_save carries no flowguard comment and no rule binds it: its edit is its tests' matter and has no line
+    # or record of its own (the marked counterpart is test_default_runtime_signals' fixed sample 5).
     block = _block(result)[1]
-    assert block == ["changed: needs_save (publish.py:17): (artifact_id='a1') was True, now False; 1/1 inputs differ "
-                     '-> if you meant it, say so', BROKEN_LINE], block
-    assert '    no flowguard comment: compared because its code changed' in last(shop).splitlines()
+    assert block == [BROKEN_LINE], block
+    assert not re.search(r'\bneeds_save\b', last(shop)), last(shop)
+    assert not [item for item in _observations(shop)['items'] if 'needs_save' in json.dumps(item)], _observations(shop)
     # The test is not run again with the old code (6.5); the real current path is recorded without SAVED.
-    assert not any('became' in line for line in block), block
     with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         events = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['events']
     calls = [event['anchor'] for event in events if event['case'] == 'tests/test_publish.py::test_release' and event['phase'] == 'call']

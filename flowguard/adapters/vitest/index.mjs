@@ -172,18 +172,12 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
     transform(code, id) {
       if (!available || id.includes('?') || id.includes('\0')) return null;
       const entry = lookup(id);
-      if (!entry || !entry.points.some((point) => point.recordable !== false || point.test_entry)) return null;
+      if (!entry || !entry.points.some((point) => point.recordable !== false)) return null;
       const starts = [0, ...Array.from(code.matchAll(LINE_END), (ending) => ending.index + ending[0].length)];
       const offset = ([line, column]) => starts[line - 1] + column + (line === 1 && code.startsWith('\ufeff') ? 1 : 0);
       const inserts = new Map(), bindings = new Set();
       const insert = (at, code) => inserts.set(at, (inserts.get(at) ?? '') + `;if (${WORKER}) ${code};`);
       for (const point of entry.points) {
-        if (point.test_entry) {
-          const id = JSON.stringify(point.id);
-          insert(offset(point.insert), `${RECORDER}.trackTest(${id})`);
-          insert(offset(point.test_entry), `${RECORDER}.observeTest(${id})`);
-          continue;
-        }
         if (point.recordable === false) continue;
         if (point.form === 'const') {
           const at = offset(point.const_at);

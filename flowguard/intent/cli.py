@@ -56,7 +56,7 @@ PROJECT_RULES = '''<!-- flowguard:start -->
 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.
 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision.
 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.
-5. `changed` means a function returned a different result for the input shown. Fix it or explain the intended change. `impact` and `not compared` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and changed function that `ran in 0 tests`. Treat `ran in project tests` as background about skipped sealed replay and report any actual failures.
+5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) returned a different result for the input shown. Fix it or explain the intended change. `impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and agreement a `not checked in this run` line names: nothing verified it in this run.
 6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = "ask"` (`known add` writes one).
 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.
 <!-- flowguard:end -->
@@ -190,8 +190,7 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
     waiting = _known_order(entry for entry in found.known.values() if entry.act not in ('ignore', 'reviewed'))
     last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
     if note.startswith('baseline: task start,') and last and (metrics := last.get('timing')):
-        head.append(f"the last run covered {metrics['changed']} changed functions in {metrics['files']} files "
-                    f"in {last['seconds']:.1f} s")
+        head.append(_covered(metrics, last['seconds']))
     if _partial_installation(cfg):
         head.append(NO_RULES_BLOCK)
     reds, failed = _brief_reds(cfg, data)
@@ -234,6 +233,17 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
                      f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
                      f'rewrites {"them" if len(stale) > 1 else "it"}' + _stale_rule_numbers(cfg, stale))
     return lines
+
+
+def _covered(metrics, seconds):
+    """The size of the last measured run as its receipt counted it (`signals.COUNTED`): the changed agreement functions
+    it observed; a receipt written before 7.0 counted every changed function its comparison observed, in its words."""
+    from .signals import COUNTED
+    changed, files = metrics['changed'], metrics['files']
+    if metrics.get('counted') != COUNTED:
+        return f'the last run covered {changed} changed functions in {files} files in {seconds:.1f} s'
+    return (f'the last run covered {changed} changed agreement function{"s" * (changed != 1)} in {files} '
+            f'file{"s" * (files != 1)} in {seconds:.1f} s')
 
 
 @timed_step('baseline preview')
@@ -2489,7 +2499,8 @@ def check(cfg, *, everything=False, deep=False, base=None):
             function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds,
-                                          timing=_agreement_timing(coverage_seconds, seconds, 'check', found),
+                                          timing=_agreement_timing(coverage_seconds, seconds, 'check',
+                                                                   reports.changed_points),
                                           function_tests={target: sorted(tests) for target, tests in function_tests.items()}),
                     sealed_copies=copy_updates)
     status = int(any(line.kind == 'red' for line in lines))
@@ -2513,11 +2524,14 @@ def _cached_agreement_results(model, data, candidates):
             yield line.name, line.function
 
 
-def _agreement_timing(coverage, total, other, found):
+def _agreement_timing(coverage, total, other, changed):
+    """A check's agreement coverage and other own time, and the size of what it observed: the changed agreement
+    functions of its pytest batches (`plugin.SignalReports.changed_points`, function -> file); a static check observes
+    none."""
     from . import anchors, signals
 
     return signals.run_timing({anchors.COVERAGE_PHASE: coverage, other: max(0.0, total - coverage)}, jobs={},
-                              changed=len(found.touched_functions), files=len(found.touched_files), observations={})
+                              changed=len(changed), files=len(set(changed.values())), observations={})
 
 
 def _agreement_steps(cfg, candidates):
@@ -2667,7 +2681,7 @@ def static_check(cfg, *, everything=False, base=None):
         scope = cache.REPO if target else cache.STATIC
         payload = signals.last_run(lines, ignored, scope=scope, run='check --static', stamp=started, baseline=start[0],
                                    kind=start[1], title=heading, seconds=seconds,
-                                   timing=_agreement_timing(coverage_seconds, seconds, 'static', found))
+                                   timing=_agreement_timing(coverage_seconds, seconds, 'static', {}))
         with graph.con:
             cache.save_structure(graph.con, found.summary)
         if not target:          # inside vitest the vitest report keeps the run, these lines among its own

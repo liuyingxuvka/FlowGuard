@@ -2827,12 +2827,10 @@ def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path)
     hold = tmp_path / 'shop/hold.py'
     hold.write_text(hold.read_text().replace("'held'", "'paused'"))
     # pytest and check --static print the 4.3 block: fields several files write without an agreement get no line of
-    # their own (the impact line of a function whose written fields change names them); --all lists each writer.
+    # their own (the impact line of a function whose written fields change names them); --all lists each writer. The
+    # edited `hold` is no agreement, so pytest names nothing of its calls either.
     code, text = _pytest(tmp_path)
-    assert code == 0 and _cli_fixture.block(text)[1:] == [
-        'not compared: hold (hold.py:4) (its calls were not observable in this run) -> not a failure',
-        standing,
-    ], text
+    assert code == 0 and _cli_fixture.block(text)[1:] == [standing], text
     code, text = _static(tmp_path)
     assert code == 0 and _block(text) == [standing], text
     code, text = _static_details(tmp_path)

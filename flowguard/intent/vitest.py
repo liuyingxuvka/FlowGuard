@@ -44,11 +44,6 @@ def _differs(cfg, commit):
     return sorted({os.fsdecode(value) for value in (changed + added).split(b'\0') if value and b'node_modules/' not in value})
 
 
-def _changed(cfg, commit):
-    """The TS/JS files the working tree changed against the baseline commit, untracked ones included."""
-    return [rel for rel in _differs(cfg, commit) if _ecma(rel)]
-
-
 def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -205,33 +200,6 @@ def declarations(data, rel):
     from ..structure.readers.common import parse
     from ..structure.readers.registry import language_for
     return _declarations(*parse(data, language_for(rel)))
-
-
-def _test_entry(data, function):
-    """An async block's first executable position, after its directives."""
-    node = function['node']
-    body = node.child_by_field_name('body')
-    # A local globalThis or escaped identifier could shadow the inserted lookup.
-    if body is None or body.type != 'statement_block' or body.has_error or b'globalThis' in data or b'\\u' in data:
-        return None
-    parameters = node.child_by_field_name('parameters')
-    if parameters is not None:
-        # A throwing default or destructuring could prevent a real invocation from reaching the body.
-        for item in parameters.named_children:
-            if item.type == 'comment':
-                continue
-            pattern = item.child_by_field_name('pattern') or item.child_by_field_name('name') or item
-            if pattern.type != 'identifier' or item.child_by_field_name('value') is not None:
-                return None
-    at = body.start_byte + 1
-    for statement in body.named_children:
-        if statement.type == 'comment':
-            continue
-        if statement.type != 'expression_statement' or [item.type for item in statement.named_children
-                                                          if item.type != 'comment'] != ['string']:
-            break
-        at = statement.end_byte
-    return _coordinates(data)(at)
 
 
 _VITE_EXTENSIONS = ('.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json')     # Vite's default resolve.extensions
@@ -902,10 +870,17 @@ def plan(cfg, commit, changed, key):
         took = sorted(old_parameters(Change(cfg, graph, commit), index))
         owners = {anchor.target for anchor in index.entries if anchor.owner}
         modules = {row['file']: row['module'] for row in graph.nodes(kind='module')}
-        wanted = {}                     # id -> (name, anchored, rel, qual, why an unanchored function is planned)
+        wanted = {}                     # id -> (name, anchored, rel, qual, why a possible rule home is planned)
+        # A `same NAME` mark in a test-side file names no copy here, but a rule may bind it as its home
+        # (`loader.load` binds a rule's anchor to every sensor of that name). Only the report loads the rules: such a
+        # mark is planned when this change edits its code, and `judge` keeps it only when a rule binds it.
+        homes = set()
         for anchor in index.entries:
-            if anchor.kind == 'sensor' and _ecma(anchor.file) and anchor.source_role != 'test':
-                wanted[anchor.target] = (anchor.name, True, anchor.file, anchor.qual, '')
+            if anchor.kind == 'sensor' and _ecma(anchor.file):
+                if anchor.source_role != 'test':
+                    wanted[anchor.target] = (anchor.name, True, anchor.file, anchor.qual, '')
+                else:
+                    homes.add(anchor.target)
         old_sources, readers, touched, constants = {}, {}, set(), {}
         sources, current_nodes = {}, {}
 
@@ -940,29 +915,33 @@ def plan(cfg, commit, changed, key):
             # what this change touches (a known entry's site, D31): a declaration it adds, edits or removes
             touched.update(modules[rel] + ':' + row['qual'] for row in now['nodes'] if prior.get(row['qual']) != row['fp'])
             touched.update(modules[rel] + ':' + qual for qual in prior.keys() - {row['qual'] for row in now['nodes']})
-            for row in current_nodes[rel].values():
-                ident = modules[rel] + ':' + row['qual']
-                fingerprint = _function_fingerprint(row)
-                if prior_functions[fingerprint]:
-                    prior_functions[fingerprint] -= 1
-                elif ident not in wanted:
-                    name = _member_name(row) or row['qual']
-                    wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
+            if homes:
+                for row in current_nodes[rel].values():
+                    ident = modules[rel] + ':' + row['qual']
+                    fingerprint = _function_fingerprint(row)
+                    if prior_functions[fingerprint]:
+                        prior_functions[fingerprint] -= 1
+                    elif ident in homes and ident not in wanted:
+                        name = _member_name(row) or row['qual']
+                        wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
             names = _constants_changed(before, now, _const_reads(old, renamed.get(rel, rel)) if old is not None else {}, constants[rel])
-            if names:               # like the pytest side: a function reading a changed constant changed too
+            if names:               # a planned function of a file reading a changed constant compares its sealed source
                 readers.setdefault(rel, set()).update(names)
                 for file, alias in graph.named_import_aliases(modules[rel], names):
                     readers.setdefault(file, set()).add(alias)
-        for rel, names in readers.items():
+        # A possible rule's home that reads a constant this change alters, in its own file or through an import (also
+        # through a constant of its file that reads it, CAP = LIMIT + 1), is planned as an edit of its code is, as
+        # pytest observes a rule's home that reads one (`plugin.Observations`). No other function is planned for it.
+        home_files = {anchor.file for anchor in index.entries if anchor.target in homes}
+        for rel in sorted(readers.keys() & home_files):
             if rel not in modules or is_test_rel(rel):
                 continue
-            # an importing file's own constants that read an imported changed one changed too (CAP = LIMIT + 1)
-            names = _derived(names, constants[rel] if rel in constants else _const_reads((cfg.root / rel).read_bytes(), rel))
+            names = _derived(readers[rel], constants[rel] if rel in constants else _const_reads((cfg.root / rel).read_bytes(), rel))
             lines = (cfg.root / rel).read_text(encoding='utf-8').split('\n')
             spelled = re.compile(r'\b(?:' + '|'.join(map(re.escape, sorted(names))) + r')\b')
             for row in source_nodes(rel).values():
                 ident = modules[rel] + ':' + row['qual']
-                if ident in wanted:
+                if ident not in homes or ident in wanted:
                     continue
                 read = sorted(set(spelled.findall('\n'.join(lines[row['line'] - 1:row['end']]))))
                 if read:
@@ -1012,19 +991,22 @@ def plan(cfg, commit, changed, key):
             if member and skip:
                 recordable = recordable and anchored and skip not in ('reads this', 'reads super') and not skip.startswith(BINDING)
             code_changed = why == 'its code changed' or ident in touched
-            test_entry = (_test_entry(sources[rel], found)
-                          if code_changed and found['is_async'] and not (found['generator'] or member or anchored) else None)
+            changed_source = (rel in changed or rel in readers) and (old is None or closed != prior)
+            # this change writes its `same NAME` mark: its file is changed and lacked the mark
+            newly_marked = anchored and rel in marked and (name, display) not in marked[rel]
+            binding_edited = _binding_edited(cfg, graph, rel, skip, old_sources, modules)
             points.append(dict(id=ident, name=name, anchored=anchored, why=why, owner=ident in owners, rel=rel, file=(cfg.root / rel).as_posix(), fn=display,
                                line=found['line'], target_line=line, form=found['form'], params=found['params'],
                                returns=found['returns'], skip=skip, recordable=recordable, insert=found['insert'],
-                               code_changed=code_changed, test_entry=test_entry, test_coverage=code_changed and recordable,
+                               # the tests that entered it: `judge` names an agreement this change edits that no
+                               # test reached, as only a recorder installed in a test's worker can tell
+                               code_changed=code_changed, test_coverage=recordable and (
+                                   code_changed or changed_source or newly_marked or binding_edited),
                                const_at=found.get('const_at'), holder=found.get('holder'), key=found.get('key'),
                                call=MEMBER_CALL if member else display,
-                               binding_edited=_binding_edited(cfg, graph, rel, skip, old_sources, modules),
+                               binding_edited=binding_edited,
                                source=closed, old_source=prior, old_skip=old_skip, old_params=was['params'] if was else [],
-                               changed=((rel in changed or rel in readers) and (old is None or closed != prior)),
-                               # this change writes its `same NAME` mark: its file is changed and lacked the mark
-                               marked=anchored and rel in marked and (name, display) not in marked[rel],
+                               changed=changed_source, marked=newly_marked,
                                consts=numbers.get((rel, qual), []) + extra_numbers, labels=sorted(set(strings.get((rel, qual), [])))))
         known, inputs = _catalog(cfg, graph)
     groups = {}
@@ -1097,11 +1079,27 @@ def _issue(fields):
                         detail=tuple(fields['detail']), parts=parts))
 
 
+# Why a vitest run observes nothing: a `same NAME` mark in a test file is observed only as a rule's possible home, when
+# this change edits it or a constant it reads.
+OFF = 'no functions to observe in this change (no flowguard: same NAME mark outside test code, and no edited one in it)'
+
+
+def _unloadable(cfg):
+    """Whether an intent file of the project does not load (`loader.load`'s errors, the red load lines of `judge`)."""
+    from .config import intent_files
+    from .loader import load
+    return bool(intent_files(cfg)) and bool(load(cfg).errors)
+
+
 def prepare(root, package=None):
     """{'status': 'on', 'plan', 'adapter', 'seconds'} with the plan of this vitest run, or {'status': 'off', 'reason',
-    'seconds'} for a run that has nothing to observe (no same-name copy, no changed module-level function), a baseline
-    commit, and no static test wired in its package (`package`, the folder of its vitest config; the root when not
-    given). The first line is always printed (D12): a run whose package has the static test wired prints that test's
+    'seconds'} for a run that has nothing to observe (no `same NAME` mark outside test code, and no test-side one
+    this change edits or whose constant it alters, which a rule may bind: `OFF`), a baseline commit, no static test
+    wired in its package (`package`, the folder of its vitest config; the root when not given) and nothing else only
+    its report says for this change: an invalid known.toml or rules.toml, or a known entry whose sites the change
+    touches, which then gets a report without observations when the change edits TS/JS declarations, and an intent
+    file that does not load (`judge`'s red load line) when the change edits TS/JS declarations or an intent file.
+    The first line is always printed (D12): a run whose package has the static test wired prints that test's
     map checks in its block (design 4.7), and a run without a baseline commit (outside Git, before the first commit, a
     recorded task start this repository lacks) compares its same-name copies as pytest does and says in its title
     that nothing was compared with a baseline (D13). A run that is on notes its start in its package's slot of the last
@@ -1119,7 +1117,8 @@ def prepare(root, package=None):
     since = len(LOCK_WAITS)             # this run's waits for the cache's write lock are those after these
     cfg = load_config(root)
     commit, label, kind = _baseline(cfg)
-    changed = _changed(cfg, commit) if commit else []
+    differs = _differs(cfg, commit) if commit else []
+    changed = [rel for rel in differs if _ecma(rel)]
     # Same-name functions are always planned, including runs without a source change.
     key = _key(cfg, commit or label or '', changed, kind or 'none')
     path = cfg.cache / 'vitest' / f'plan-{key}.json'
@@ -1129,7 +1128,16 @@ def prepare(root, package=None):
         data = plan(cfg, commit, changed, key)
         data.update(baseline=label, baseline_kind=kind)
         path.parent.mkdir(parents=True, exist_ok=True)
-    on = bool(data['files'] or data['unplanned'] or commit is None or _wired(cfg, package))
+    # In a package without the static test only the report says these for an edit of TS/JS declarations, as it did
+    # when every changed function was observed.
+    touched, files = set(data['touched']), set(differs)
+    reported = bool(touched) and bool(data['inputs'] or any(touched.intersection(entry['nodes']) or files.intersection(entry['files'])
+                                                            for entry in data['known']))
+    on = bool(data['files'] or data['unplanned'] or reported or commit is None or _wired(cfg, package))
+    if not on and (touched or any((cfg.root / rel).is_relative_to(cfg.intent) for rel in differs)):
+        # an intent file that does not load is a red line only the report says (`judge`), read again on each run as
+        # the plan holds no intent file
+        on = _unloadable(cfg)
     scope = cache.vitest_scope(cfg, package)
     # The run's report replaces its start note; one that never reports (killed, timed out) leaves it, and show --last
     # says so above the package's earlier lines. Each active run leases this plan, independent of the package note.
@@ -1137,8 +1145,7 @@ def prepare(root, package=None):
     data['prepare_seconds'] = time.perf_counter() - started
     atomic_write_text(path, json.dumps(data, ensure_ascii=False))
     if not on:
-        return dict(status='off', reason='no functions to observe in this change (anchors or changed module-level functions)',
-                    seconds=data['prepare_seconds'])
+        return dict(status='off', reason=OFF, seconds=data['prepare_seconds'])
     return dict(status='on', plan=path.as_posix(), adapter=(ADAPTER / 'index.mjs').as_posix(), seconds=data['prepare_seconds'])
 
 
@@ -1177,8 +1184,9 @@ MODULE = GENERATED + '''
 // config): `vite build`, `vite` and `vite preview` get no plugin and start no Python, nor does a build or server
 // that a test starts (in a vitest worker, VITEST_WORKER_ID is set, also for its child processes), and the plugin
 // applies only to the servers vitest itself starts, so the software itself is never changed. In a vitest run it
-// records functions marked `flowguard: same NAME` and changed functions; without either it adds nothing, unless
-// flowguard.static.test.mjs is next to this file or there is no baseline commit: then it adds the block only.
+// records functions marked `flowguard: same NAME`; without one it adds nothing, unless flowguard.static.test.mjs is
+// next to this file, there is no baseline commit, known.toml or rules.toml has a line for the change or an intent
+// file does not load: then it adds the block only.
 // Comparison runs after the tests, and FlowGuard's lines follow the test summary. Python is found as flowguard.static.test.mjs finds it: FLOWGUARD_PYTHON, then the
 // interpreter that ran `flowguard init` on this machine, recorded in @RECORDED@ (git-ignored), then `python3`,
 // `python` and, on Windows, `py -3`. When none finds the FlowGuard project package, the
@@ -1815,17 +1823,26 @@ def _rule_shown(item):
     return _shown(item) if item is None or type(item) in (bool, datetime) else show_value(item)
 
 
-def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None, static_reported=False):
+def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None, static_reported=False,
+          recording_complete=True, tests_ran=False):
     """What this run found, as the 4.3 block reads it (`delivered`): `delivery` holds same-name copies as family
     'same' (one member per input: red where this change broke a pair that agreed at the baseline, before where the
-    copies already differed on that input, `signals.copy_partition`), the changed line of each changed function whose
-    sealed run answers a recorded input differently than its baseline does, the rules bound to observed points (red
+    copies already differed on that input, `signals.copy_partition`), the changed line of each planned function (a
+    same-name function, or a rule's home) whose sealed run answers a recorded input differently than its baseline
+    does, the rules bound to observed points (red
     where the code disagrees; their source through the gate of `Engine.run_rules`: red where this change broke it,
     before where it already failed at task start), an intent file that does not load and an invalid known.toml or
     rules.toml (red), one not compared item per point, copy group or rule that could not be compared, with its
     reasons, and what the change touches. `known` are the plan's known entries; `agreed` the same names whose copies
     this run compared on every copy and found to agree. A same-name function no test reached is listed as unreached,
-    or with the reason its source cannot be sealed, only when this change edits it or writes its mark (R99). `package`
+    or with the reason its source cannot be sealed, only when this change edits it or writes its mark (R99); so is a
+    rule's home this change edits. Unreached is one `not checked in this run` line per function, `NAME (file:line) not
+    reached by any test`, named as pytest names it (`same:NAME`, else `rule:ID`, its detail the rules whose home it is),
+    where the run proves it: every worker's recording was complete (`recording_complete`), and either the recorder of
+    the function was installed in a worker whose tests ran and none of them entered it (`function_tests`), or a
+    worker reported the tests it ran (`tests_ran`) and none loaded the module of a function whose recorder that module
+    installs (its `test_coverage`); otherwise it stays the not compared item it was. A test-side mark the plan holds as a possible rule's home (`plan`) is judged
+    only where a loaded rule binds it. `package`
     is the folder of the vitest run: a point in another package cannot be reached by its tests and is not listed as
     unreached. `named` are the same names whose copies this run's map checks already name as taking different
     parameters (`anchors._index`, `static_lines`): their red is that line alone, and no line of this run says it again.
@@ -1837,10 +1854,42 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     from .health import LINES_ONLY, Issue
     from .loader import load
     from .sources import cited, parse, source_state, source_text
+    model = load(cfg)
+    homed = {}          # function -> the rules whose home it is
+    for rule in model.rules.values():
+        for home in rule.homes:
+            if getattr(home, 'anchor', None) is not None:
+                homed.setdefault(home.anchor.target, set()).add(rule.id)
+    # A test-side mark is planned as a possible rule's home (`plan`): only one a loaded rule binds is a point here.
+    data = dict(data, files={file: dict(entry, points=[point for point in entry['points']
+                                                         if point['anchored'] or point['id'] in homed])
+                             for file, entry in data['files'].items()},
+                unplanned=[item for item in data['unplanned'] if item.get('anchored', False) or item['id'] in homed])
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
     function_tests = function_tests or {}
     function_tests = {ident: tests for ident, tests in function_tests.items()
                       if ident in points and _inside(cfg, points[ident]['rel'], package)}
+    said_unreached = set()
+
+    def unreached(ident):
+        # The recorder of the function was installed in a worker that ran tests, and none of them entered it; or no
+        # worker that ran tests loaded its module, which would have installed it. Without a complete recording, or a
+        # worker that reported its tests, an absent entry may be a lost recording, never evidence of no call.
+        if not recording_complete or calls.get(ident):
+            return False
+        if ident in function_tests:
+            return not function_tests[ident]
+        return tests_ran and bool(points[ident].get('test_coverage'))
+
+    def not_reached(ident):
+        # one line per function, by the identity pytest gives it (`plugin._unreached`): its same group, else the
+        # first rule whose home it is; the detail names every rule whose home it is
+        if ident in said_unreached:
+            return
+        said_unreached.add(ident)
+        point, rules = points[ident], sorted(homed.get(ident, ()))
+        name = f'same:{point["name"]}' if point['anchored'] else f'rule:{rules[0]}'
+        lines.append(signals.unreached(name, ident, point['name'], f'{point["rel"]}:{point["target_line"]}', rules))
     started = time.perf_counter()
     rows, reasons_by_point, real_reasons, cuts, jobs = closed_rows(data, records)
     sealed_seconds = time.perf_counter() - started
@@ -1884,7 +1933,10 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             elif point['skip'] and _inside(cfg, point['rel'], package):
                 skipped(subject, [point['skip']], function=ident, places=(where,))
             elif point['anchored'] and not copy_only and _inside(cfg, point['rel'], package):
-                skipped(subject, ['not reached by any test'], function=ident, places=(where,))
+                if unreached(ident):
+                    not_reached(ident)
+                else:
+                    skipped(subject, [signals.UNREACHED], function=ident, places=(where,))
             continue
         if not collected or not point['changed']:
             # Unchanged, it is compared only as a copy: when some of its inputs ran, a copy neighbour that did not
@@ -1996,7 +2048,6 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                                f'same {point["name"]} compared on {count} input{"s" if count != 1 else ""}: agree')
             comparisons.extend(f'    ({inputs})' for inputs in compared_inputs)
     # rules on the observed calls and replayed classes, as the pytest side checks a reading
-    model = load(cfg)
     engine = Engine(model)
     # a rule's source is judged with this run's comparison commit, as in pytest: none outside Git, before the first
     # commit or for a recorded task start this repository lacks (whose commit the title still names)
@@ -2041,8 +2092,11 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                     skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) observation lacks the inputs this rule reads ({", ".join(rule.fields)})'],
                             places=(declared, site), needs_review=True)
                 elif point.get('code_changed') and _inside(cfg, point['rel'], package):
-                    skipped(f'rule {rule.id}', [f'no comparable observation of {point["name"]} ({site})'],
-                            places=(declared, site), needs_review=True)
+                    if unreached(ident) and not rows.get(ident):
+                        not_reached(ident)
+                    else:
+                        skipped(f'rule {rule.id}', [f'no comparable observation of {point["name"]} ({site})'],
+                                places=(declared, site), needs_review=True)
                 continue
             compared_rule = False
             for inputs, actual in usable:
@@ -2073,11 +2127,6 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                                           places=tuple(dict.fromkeys((declared, *at, *sites))), files=(model.file_of[rule.id],),
                                           detail=[*steps, f'{rule.id} source: {source_text(source, cfg, engine.archive)}']))
     issues += [_issue(fields) for fields in data['inputs']]
-    for ident, tests in function_tests.items():
-        point = points[ident]
-        if not tests and point.get('code_changed') and not (point['anchored'] or ident in rule_targets):
-            where = f'{point["rel"]}:{point["target_line"]}'
-            skipped(f'{point["name"]} ({where})', [signals.NO_OBSERVED_CALL], function=ident, places=(where,))
     for (_, function), entry in unchecked.items():
         if function in compared_new:
             entry['reasons'] = [reason for reason in entry['reasons'] if reason != 'baseline: ' + ABSENT]
@@ -2085,15 +2134,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         if entry['reasons']:
             point = points.get(function, {})
             hard = entry['needs_review'] or function in rule_targets or point.get('anchored', False)
-            tests = function_tests.get(function)
-            # A different baseline signature or a failed comparison still needs its own reason. Actual project
-            # tests suffice for this background line only when the function could not be sealed or encoded.
-            nonpure = point.get('skip') or any(
-                reason.startswith(('uses ', 'holds ', 'reads ', 'only JSON data ', 'negative zero '))
-                for reason in entry['reasons'])
-            count = len(tests) if tests is not None and (not tests or nonpure) and not hard else None
             lines.append(signals.not_compared(subject, entry['reasons'], function=function, places=entry['places'],
-                                              needs_review=hard, tests=count))
+                                              needs_review=hard))
     # What the change touches: the files it changed (read now: an intent file's or a document's change does not
     # change the plan), the TS/JS declarations whose code it added, changed or removed (not a change of what a function
     # reads alone, which changes its sealed text), and the members of same-name copies one of whose files it changed
@@ -2291,7 +2333,8 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
             lines=[signals.not_compared(PLAN_GONE, [f'its plan was removed after its preparation ({rel})'], places=(rel,))]))
     else:
         result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
-                       function_tests=_observed_tests(cfg, records), static_reported=static is not None)
+                       function_tests=_observed_tests(cfg, records), static_reported=static is not None,
+                       recording_complete=not reasons, tests_ran=any('function_tests' in record for record in records))
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if reasons:
@@ -2314,6 +2357,8 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
                                 if phase['name'] == anchors.COVERAGE_PHASE), 0.0)
     started_coverage = time.perf_counter()
     if unchecked:
+        # a function this run already says no test reached keeps that one line (`judge`, `signals.unchecked_agreements`),
+        # which names its rules
         candidates = [line for line in unchecked if _inside(cfg, signals._path_of(line.places[0]), package)]
         checked = {f'same:{name}' for name in result['agreed']} | set(result.get('checked_rules', ()))
         from .cli import _agreement_steps

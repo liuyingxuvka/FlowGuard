@@ -376,7 +376,8 @@ def test_the_sentinel_counts_the_ledger_reds_it_lists_and_leaves_a_removed_secti
     from tests.intent_engine._cli_fixture import block
 
     title, *rows = block(failed)
-    assert ': 2 red,' in title, title
+    # the appended `lookup` is no agreement: the title counts the two reds alone
+    assert re.search(r': 2 red; \d+\.\d s$', title), title
     compact, = [said for said in rows if said.startswith('red: ')]
     step = 'python -m flowguard ledger check prints what to change'
     assert compact.startswith('red: ledger: New unregistered fallback:'), compact

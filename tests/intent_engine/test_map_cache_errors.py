@@ -209,5 +209,5 @@ def test_failed_incremental_map_keeps_the_last_snapshot_and_one_diagnostic(tmp_p
     line = map_red(tmp_path, result, message='database or disk is full', size=size)
     assert 'store app/m0.py' in line
     assert 'no partial build was accepted' in cli.last(tmp_path)
-    assert 'not run: changed-function comparison, writers agreements' in cli.last(tmp_path)
+    assert 'not run: same-name and rule-home comparisons, writers agreements' in cli.last(tmp_path)
     assert map_contents(path) == before

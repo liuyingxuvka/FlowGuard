@@ -84,7 +84,7 @@ def test_fixture_late_import_and_cached_alias_keep_actual_findings(tmp_path):
     write(root, '.gitignore', '.flowguard/cache/\n__pycache__/\n')
     write(root, 'src/charges/__init__.py', '')
     reference = ('# flowguard: same SHIPPING ref\ndef shipping(quantity: int) -> bool:\n'
-                 '    return quantity >= 8\n\n\ndef total(quantity: int) -> int:\n    return quantity * 3\n')
+                 '    return quantity >= 8\n\n\n# flowguard: same TOTAL\ndef total(quantity: int) -> int:\n    return quantity * 3\n')
     duplicate = '# flowguard: same SHIPPING\ndef shipping(quantity: int) -> bool:\n    return quantity >= 8\n'
     write(root, 'src/charges/reference.py', reference)
     write(root, 'src/charges/duplicate.py', duplicate)
@@ -121,7 +121,7 @@ def charge(request):
     assert any(line.startswith('red: same SHIPPING: on quantity=8:') and 'returns True' in line
                and 'returns False' in line for line in lines), lines
     saved = last(root)
-    assert 'changed: total (src/charges/reference.py:6): (quantity=12) was 36, now 48; 1/1 inputs differ' in saved, saved
+    assert 'changed: total (src/charges/reference.py:7): (quantity=12) was 36, now 48; 1/1 inputs differ' in saved, saved
 
 
 @pytest.mark.parametrize('copy, act, changed', [
