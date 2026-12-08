@@ -1778,13 +1778,14 @@ FEES = {
 }
 
 
-@pytest.mark.parametrize('old, new', [
-    ('    return (days - 3) * ', '    late = days - 3\n    return late * '),         # both copies' code, not their answers
-    ('        return 0\n', '        return 0  # on time\n'),                           # a comment in each copy
+@pytest.mark.parametrize('old, new, static_gap', [
+    ('    return (days - 3) * ', '    late = days - 3\n    return late * ', True),  # both copies' code, not their answers
+    ('        return 0\n', '        return 0  # on time\n', False),                 # a comment in each copy
 ])
-def test_copies_that_disagreed_at_task_start_are_the_known_entry_s_in_pytest_check_and_check_static_alike(tmp_path, old, new):
-    """A known entry names the same-name disagreement the task started with, and the change touches both copies: each
-    run says `known` with the entry's step and nothing red; check compares the copies at the task start too."""
+def test_copies_that_disagreed_at_task_start_are_the_known_entry_s_in_pytest_check_and_check_static_alike(
+        tmp_path, old, new, static_gap):
+    """All runs retain the old known disagreement. Static lists code edits it cannot compare, while pytest and
+    check already compared the copies."""
     from tests.intent_engine.test_unverified_outcome import _cli, _project, _pytest
     from tests.intent_engine._cli_fixture import block
     root = _project(tmp_path / 'p', FEES)
@@ -1798,7 +1799,11 @@ def test_copies_that_disagreed_at_task_start_are_the_known_entry_s_in_pytest_che
                              ('check --static', _cli(root, 'check', '--static'))):
         shown = block(result)
         assert result.returncode == 0 and ': 0 red, 1 known; ' in shown[0], (run, shown)
-        assert shown[1:] == [known], (run, result.stdout)
+        expected = [known]
+        if run == 'check --static' and static_gap:
+            expected.append('not checked in this run: same FEE (fees.py:10) | same FEE (fees.py:2) '
+                            '-> the project tests with the FlowGuard plugin compare them')
+        assert shown[1:] == expected, (run, result.stdout)
 
 
 # An invalid entry and one whose site names nothing: input findings, red in every run (D4).
@@ -1915,4 +1920,6 @@ def test_copies_that_agree_again_make_their_known_entry_known_fixed_in_pytest_an
     result, _ = _cli(root, 'check', '--static')
     assert result.returncode == 0 and block(result)[1:] == [
         'known: known.fee-copies at fees.py:preview_fee (1 of 2 places): Which daily late fee is right, 2 or 3? -> an open '
-        'question for the owner, not asked yet'], result.stdout
+        'question for the owner, not asked yet',
+        'not checked in this run: same FEE (fees.py:9) -> the project tests with the FlowGuard plugin compare them',
+    ], result.stdout

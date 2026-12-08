@@ -2453,10 +2453,10 @@ def check(cfg, *, everything=False, deep=False, base=None):
     compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
     compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
     copy_updates = {}
-    issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
-                                                      found.old_parameters, memos=cache.sealed_copy_results(cfg),
-                                                      updates=copy_updates)
-    own.issues += issues
+    same_issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
+                                                           found.old_parameters, memos=cache.sealed_copy_results(cfg),
+                                                           updates=copy_updates)
+    own.issues += same_issues
     own.lines += lines
     own.ran |= ran
     own.touched |= members
@@ -2469,6 +2469,8 @@ def check(cfg, *, everything=False, deep=False, base=None):
         lines, ignored = signals.collect([*deliveries, own.delivery()], found, everything=everything)
     coverage_started = time.perf_counter()
     checked = reports.agreement_results | {name for name in own.ran if name.startswith('same:')}
+    # A comparison's finding can be printed under a known entry's name.
+    checked.update(issue.name for issue in same_issues if issue.family == 'same')
     if own.cached_intent is not None:
         checked.update(_cached_agreement_results(own.cached_intent[0], own.cached_intent[1], found.unchecked))
     lines.extend(_agreement_steps(cfg, signals.unchecked_agreements(found.unchecked, lines, checked=checked)))
