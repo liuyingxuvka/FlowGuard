@@ -4326,6 +4326,37 @@ def test_copies_whose_recording_stopped_at_twenty_inputs_are_never_summarised_as
         'only JSON data arguments and results are recorded'], shown
 
 
+def test_a_recursive_copy_whose_outer_call_returns_after_twenty_inputs_is_not_said_to_agree(vitest_home):
+    """Review of the 7.0 candidate: the recorder wraps a copy's own recursive calls too. depth(25) enters every level
+    while fewer than twenty inputs are recorded; on the way back inputs 0 to 19 are recorded and the outer calls, the
+    test's own among them, returned after the cap and were dropped without a word. The new copies, which answer
+    apart only at 25 (written 5 * 5, so no number of theirs is compared there), were said to agree on every
+    compared input. Now those calls stop the recording as a call made
+    after the cap does, and the comparison note gives no agreement."""
+    root = vitest_home / 'recursive-cap'
+    _commit(root, {
+        'package.json': '{"name":"recursive-cap","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'README.md': 'fixture\n',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired')
+    left = "// flowguard: same DEPTH\nexport function depth(n: number): number {\n  return n <= 0 ? 0 : 1 + depth(n - 1);\n}\n"
+    _write(root, {
+        'left/depth.ts': left,
+        'right/depth.ts': left.replace('1 + depth', '(n === 5 * 5 ? 2 : 1) + depth'),
+        'tests/depth.test.ts': ("import { it } from 'vitest';\nimport { depth as left } from '../left/depth';\n"
+                                "import { depth as right } from '../right/depth';\n"
+                                "it('measures the depth', () => {\n  left(25);\n  right(25);\n});\n"),
+    })
+    code, text = _vitest(root, vitest_home)
+    shown = _cli_fixture.last(root)
+    notes = [line for line in shown.splitlines() if 'same DEPTH compared on' in line]
+    assert code == 0 and len(notes) == 1, text + shown
+    note, = notes
+    assert note.endswith("a copy's recording stopped at 20 inputs, its later calls not compared"), shown
+    assert 'agree' not in note, shown
+
+
 def test_nonprimitive_arguments_are_untouched_and_the_real_value_is_returned(vitest_home):
     root = vitest_home / 'primitive-only'
     _commit(root, {
@@ -4489,6 +4520,26 @@ def test_new_copies_whose_recording_stopped_are_not_said_to_agree(tmp_path):
     result, _ = _judged(tmp_path, records, recording_stopped={other})
     assert result['comparisons'] == [new + "same LABEL compared on 1 input: a copy's recording stopped at 20 inputs, "
                                            "its later calls not compared", "    (value='ok')"], result
+
+
+def test_copies_whose_recording_stopped_never_read_a_known_disagreement_as_fixed_in_vitest(tmp_path):
+    """Review of the 7.0 candidate, as in pytest: the copies disagree on 'zz' and a known entry leaves that on
+    purpose. With 'zz' recorded the entry stays `known`. Where twenty other inputs were recorded first and the
+    recorder says the copy's recording stopped, 'zz' was never compared: the entry read `copies of LABEL now agree`;
+    now it stays `known`, though the group still counts as checked."""
+    a = '// flowguard: same LABEL\nexport function label(value: string) { return value; }\n'
+    b = "// flowguard: same LABEL\nexport function label(value: string) { return value === 'zz' ? 'other' : value; }\n"
+    known = ('[known.labels]\nsites = ["src/a.ts:label", "src/b.ts:label"]\nwhy = "the copies disagree on zz"\n'
+             'act = "leave"\nfinding = "same:LABEL"\n')
+    _commit(tmp_path, {'src/a.ts': a, 'src/b.ts': b, '.flowguard/known.toml': known})
+    _write(tmp_path, {'src/a.ts': a.replace('return value;', 'return (value);')})
+    target = 'typescript/src/a.ts:label'
+    records = [dict(id=target, args=[f'a{index}'], result=f'a{index}') for index in range(20)]
+    result, lines = _judged(tmp_path, [*records[:19], dict(id=target, args=['zz'], result='zz')])
+    assert [line.kind for line in lines if line.name == 'known.labels'] == ['known'], lines
+    result, lines = _judged(tmp_path, records, recording_stopped={target})
+    assert result['agreed'] == {'LABEL'} and 'same:LABEL' not in result['delivery']['ran'], result
+    assert [line.kind for line in lines if line.name == 'known.labels'] == ['known'], lines
 
 
 def test_a_returned_call_whose_sealed_versions_both_raise_is_not_compared(tmp_path):

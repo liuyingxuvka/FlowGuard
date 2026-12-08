@@ -722,6 +722,46 @@ def test_check_says_known_fixed_for_same_name_copies_it_compared_and_found_agree
         'known fixed?: known.limit: copies of LIMIT now agree -> the owner has not answered known.limit: if this change settles it, say so in your report'], text
 
 
+KNOWN_LABELS = (
+    '[known.labels]\nsites = ["policy.py:due", "policy.py:preview"]\nwhy = "the copies disagree on zz"\nact = "leave"\n'
+    'finding = "same:LABEL"\n')
+
+
+def test_copies_whose_recording_stopped_never_read_a_known_disagreement_as_fixed(tmp_path):
+    """Review of the 7.0 candidate: the copies disagree on 'zz' and a known entry leaves that on purpose. A test calls
+    due with 20 distinct strings, then 'zz': the hook has recorded its twenty inputs, so 'zz' is neither recorded nor
+    compared. The copies agree on every compared input, and the entry read `copies of LABEL now agree` (`ran`). Now it
+    stays `known`, as where 'zz' is compared; with five strings before 'zz' the two runs agree."""
+    source = """
+        # flowguard: same LABEL
+        def due(value):
+            return value
+
+        # flowguard: same LABEL
+        def preview(value):
+            return 'other' if value == 'zz' else value
+    """
+    test = """
+        from policy import due
+
+        def test_labels():
+            for index in range(COUNT):
+                assert due(f'a{index}') == f'a{index}'
+            assert due('zz') == 'zz'
+    """
+    for count in (5, 20):
+        root = tmp_path / str(count)
+        root.mkdir()
+        _project(root, {'policy.py': source, '.flowguard/known.toml': KNOWN_LABELS,
+                        'tests/test_labels.py': test.replace('COUNT', str(count))})
+        policy = root / 'policy.py'
+        policy.write_text(policy.read_text().replace('    return value\n', '    return (value)\n', 1), encoding='utf-8')
+        result = _pytest(root)
+        block = _block(_text(result))
+        assert result.returncode == 0 and not [line for line in block if line.startswith('known fixed?')], block
+        assert [line for line in block if line.startswith('known: known.labels')], block
+
+
 # Round 22 F1, second review: chart is the owner, report already differs from it at days=3 (`days < 3`), and this
 # task changes calendar only (`days <= 4`). The red named the first copy that differs and listed report with the
 # owner on that input (`2 份得 F（负责人 limits.py:2 chart、limits.py:12 report）`); 4.2.0 named both.

@@ -38,7 +38,7 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   findings within 200 characters besides paths and ends with `+N more: python -m flowguard show --last`, N counting the
   findings it leaves out; `loosened` and `recorded` name at most two. A line whose only finding does not fit shortens
   it and ends with ` more: python -m flowguard show --last`, without a count, after `...`, which says the finding
-  was shortened; where its middle gave way, `...` stands there too and its step stays whole
+  was shortened; where its middle gave way, `...` stands there too, and its step can give way as well
   (`(structural similarity 1.00)... more: python -m flowguard show --last`). 6.3 printed every red in full; now a
   second red can move to `show --last`
   (`red: ledger: Form cannot be registered: ... +1 more: python -m flowguard show --last`), which keeps every line with
@@ -55,7 +55,8 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   `DELIVERY_WINDOW: compared on 2 inputs: agree; 40 calls not recorded (non-JSON arguments)`. Such calls never take
   one of the 20 distinct inputs a function records, and the count is exact. Calls after those 20 are neither recorded
   nor counted, so where a copy's recording stopped there, no count is given and those calls keep their `not compared`
-  items; in pytest and Vitest nothing then says that the copies agree.
+  items; in pytest and Vitest nothing then says that the copies agree, nor that a `known` entry for their
+  disagreement may be fixed.
 - An edit of one of several similar same-named functions that no `same` mark registers names the others:
   `impact: app/fees.py:total changed; same-named peers: web/fees.py:total -> check whether they need the same edit`.
 - The brief and the `show --last` time line count changed agreement functions (an edited `event` step is none). A 6.3

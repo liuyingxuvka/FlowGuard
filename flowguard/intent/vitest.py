@@ -2009,7 +2009,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             details, followup = _copy_cut_followup(cfg, package, left, static_reported=static_reported)
             lines.append(signals.unfinished_copy_comparison(name, [cut.removeprefix(name + ': '), *details],
                                                             followup, places=places))
-    handled, agreed, compared_new = set(), set(), set()
+    handled, agreed, compared_new, stopped_agreed = set(), set(), set(), set()
     comparisons = []
     missing = lambda answer: isinstance(answer, dict) and '$missing' in answer
     threw = lambda answer: isinstance(answer, dict) and '$threw' in answer
@@ -2087,6 +2087,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         if fresh or old or unknown or differ:
             continue
         agreed.add(name)
+        if recording_stopped.intersection(group):
+            stopped_agreed.add(name)    # checked, but a call after a copy's twenty inputs went uncompared: not `ran`
         summary = ''
         if (compared_keys and name not in named and name not in unplanned_groups
                 and not recording_stopped.intersection(group)
@@ -2218,7 +2220,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     return dict(baseline=data['baseline'], baseline_kind=kind,
                 baseline_ahead=start[2] if start[:2] == (data['baseline'], 'task') else None,
                 delivery=signals.delivery(issues, lines, touched_functions=touched, touched_files=touched_files,
-                                          ran={f'same:{name}' for name in agreed}),
+                                          ran={f'same:{name}' for name in agreed - stopped_agreed}),
                 known=[_known(fields) for fields in data['known']], agreed=agreed, checked_rules=checked_rules,
                 comparisons=comparisons, function_tests=function_tests,
                 jobs=jobs, sealed_seconds=sealed_seconds,

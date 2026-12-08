@@ -217,7 +217,10 @@ export function wrap(point, fn) {
           write({ id: point.id, reason: 'only JSON data arguments and results are recorded' }, 'write an observation');
           unsupported = true;
         }
-      } else if (seen.size < 20 && !seen.has(key)) {
+      } else if (!seen.has(key) && seen.size >= 20) {
+        // a call that started under the cap and returned after it (a recursive copy's outer call): not recorded
+        S.recordingStopped.add(point.id);
+      } else if (!seen.has(key)) {
         seen.add(key);
         const record = { id: point.id, test: testState().currentTestName ?? '', args: encoded };
         const current = point.sameGroup && S.testContext?.getStore();

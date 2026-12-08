@@ -835,6 +835,7 @@ class Observations:
         self.fresh_copies = set()
         self.unverified_copies = set()
         self.checked_copies = set()
+        self.partly_ran = set()     # same groups compared where a copy's recording stopped (`_compare`): not in `ran`
         self.function_tests = {}
         self.observed_hooks, self.entry_coverage_gaps = set(), set()
         self.loaded_files = set()   # the files of points whose module a test (or FlowGuard) loaded (`_bind_module`)
@@ -1259,12 +1260,13 @@ class Observations:
             # counts those calls (`Reading.calls`). Not where a copy's recording stopped at twenty distinct inputs
             # (`Runtime.full`): its later calls were neither compared nor counted, and each refused call keeps its line.
             refusals = refused_calls.get(name)
+            stopped = any(point['target'] in self.unhooked or 'fn' in point and self.runtime.full(point['fn'])
+                          for point in points)
             if (fresh and found.agreed_inputs and len(available) == len(points)
                     and refusals and all(reading.unrecorded_arguments for reading in refusals.values())
                     and 'ended early' not in self.state.selection
                     and not self.state.session_errors
-                    and not any(point['target'] in self.unhooked or 'fn' in point and self.runtime.full(point['fn'])
-                                for point in points)):
+                    and not stopped):
                 self.summarized_argument_calls.update(refusals)
                 self.copy_comparisons.append(signals.copy_recording_summary(
                     name, found.agreed_inputs, sum(reading.calls for reading in refusals.values())))
@@ -1275,7 +1277,10 @@ class Observations:
             self.grey.extend(found.grey)
             if found.issue is not None:
                 self.copies.append(found.issue)
-            if found.ran:
+            if found.ran and stopped:
+                # its later calls went uncompared: checked, but a known entry of the group is not read as fixed (`ran`)
+                self.partly_ran.add(f'same:{name}')
+            elif found.ran:
                 self.ran.add(f'same:{name}')        # every copy answered every compared input sealed
         return items
 
@@ -1709,7 +1714,7 @@ class Observations:
 
         # an agreement this run's tests did not reach keeps the one line that says so (`_unreached`), which also names the
         # rules whose home it is (`signals.unchecked_agreements`)
-        checked = self.agreement_results | {name for name in self.ran if name.startswith('same:')}
+        checked = self.agreement_results | self.partly_ran | {name for name in self.ran if name.startswith('same:')}
         for result in self.state.results.values():
             if result.get('target') and signals.verified_rule_home(result):
                 checked.add((f'rule:{result.get("rule")}', result['target']))
