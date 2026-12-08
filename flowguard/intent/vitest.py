@@ -6,6 +6,7 @@ reader, passes extracted functions to a separate Node vm, and reports through th
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import math
@@ -874,14 +875,16 @@ def plan(cfg, commit, changed, key):
         wanted = {}                     # id -> (name, anchored, rel, qual, why a possible rule home is planned)
         # A `same NAME` mark in a test-side file names no copy here, but a rule may bind it as its home
         # (`loader.load` binds a rule's anchor to every sensor of that name). Only the report loads the rules: such a
-        # mark is planned when this change edits its code, and `judge` keeps it only when a rule binds it.
-        homes = set()
+        # mark is planned when this change edits its code, and `judge` keeps it only when a rule binds it. A file that
+        # holds one is read wherever it lies, in a tests/ or test/ folder too, as pytest observes a rule's home.
+        homes, home_files = set(), set()
         for anchor in index.entries:
             if anchor.kind == 'sensor' and _ecma(anchor.file):
                 if anchor.source_role != 'test':
                     wanted[anchor.target] = (anchor.name, True, anchor.file, anchor.qual, '')
                 else:
                     homes.add(anchor.target)
+                    home_files.add(anchor.file)
         old_sources, readers, touched, constants = {}, {}, set(), {}
         sources, current_nodes = {}, {}
 
@@ -895,7 +898,7 @@ def plan(cfg, commit, changed, key):
         marked = {}         # the `same NAME` marks of each changed file at the baseline, as (name, function)
         renamed = git_renames(cfg.root, commit) if commit else {}    # a moved file's baseline version is at its old path
         for rel in changed:
-            if rel not in modules or is_test_rel(rel) or not (cfg.root / rel).is_file():
+            if rel not in modules or (is_test_rel(rel) and rel not in home_files) or not (cfg.root / rel).is_file():
                 continue
             if (cfg.root / rel).read_text(encoding='utf-8-sig').startswith(INIT_MARK):
                 continue  # FlowGuard's generated wiring is not an application probe.
@@ -933,9 +936,8 @@ def plan(cfg, commit, changed, key):
         # A possible rule's home that reads a constant this change alters, in its own file or through an import (also
         # through a constant of its file that reads it, CAP = LIMIT + 1), is planned as an edit of its code is, as
         # pytest observes a rule's home that reads one (`plugin.Observations`). No other function is planned for it.
-        home_files = {anchor.file for anchor in index.entries if anchor.target in homes}
         for rel in sorted(readers.keys() & home_files):
-            if rel not in modules or is_test_rel(rel):
+            if rel not in modules:
                 continue
             names = _derived(readers[rel], constants[rel] if rel in constants else _const_reads((cfg.root / rel).read_bytes(), rel))
             lines = (cfg.root / rel).read_text(encoding='utf-8').split('\n')
@@ -1972,9 +1974,15 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             reasons.append('both versions raised the same exception')
         changes = [row for row in compared if not _same(row['old'], row['now'])]
         if changes:
-            lines.append(signals.changed_line(point['fn'], ident, point['rel'], point['target_line'],
-                                              [({name: _plain(item) for name, item in row['in']}, _plain(row['old']), _plain(row['now']))
-                                               for row in changes], len(compared), why=point['why'], ecma=True))
+            line = signals.changed_line(point['fn'], ident, point['rel'], point['target_line'],
+                                        [({name: _plain(item) for name, item in row['in']}, _plain(row['old']), _plain(row['now']))
+                                         for row in changes], len(compared), ecma=True)
+            if point['why']:
+                # a rule's home is a test-side mark here (`plan`), not pytest's home that no flowguard comment names:
+                # the detail's last line names the rules whose home it is and why it was compared
+                bound = ', '.join(f'rule {identifier}' for identifier in sorted(homed[ident]))
+                line = dataclasses.replace(line, detail=(*line.detail, f'the home of {bound}: compared because {point["why"]}'))
+            lines.append(line)
         elif reasons or {row['label'] for row in compared} != {row['label'] for row in actual_rows}:
             # a replayed case class none of whose inputs could be compared is no evidence that it did not change
             skipped(subject, reasons or ['a case class could not be compared at the baseline'], function=ident, places=(where,))

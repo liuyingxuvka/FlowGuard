@@ -218,8 +218,8 @@ Start each task with `python -m flowguard new-task`, then read the closing block
 - A `red` line marks a blocking FlowGuard finding. Fix the issue it names. Ordinary test failures can also fail the run.
 - `before` / `known`: pre-existing issues, stating what is known and who decides.
 - `before: standing backlog`: a nonblocking count of remaining historical structure issues and unreviewed production legacy fallbacks. Setup and the task brief show examples. Review unrelated old code when the owner asks for a cleanup.
-- A `loosened` line means your change weakened a recorded agreement. This warning is nonblocking. Only the owner can approve the change.
-- `changed`: a function with an agreement (a `same` mark or a rule's home) returns another value for an input a test used. `impact`: related writers or docs worth a quick check.
+- A `loosened` line means your change weakened a recorded agreement. This warning is nonblocking. Only the owner can approve the change. A `recorded` line names a new project rule. Report both kinds to the owner.
+- `changed`: a function with an agreement (a `same` mark or a rule's home) returns another value for an input a test used. `impact`: related writers, docs or same-named copies worth a quick check.
 - `not compared`: unverified agreements and unchecked ledger files for the agent to check. `not checked in this run`: agreements this run did not verify, such as an edited one no test reached. Neither fails the run.
 
 Run `python -m flowguard show "what it decides"` to inspect any symbol or rule, and `python -m flowguard show --last` for full details and phase timings.

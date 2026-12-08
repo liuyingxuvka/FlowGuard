@@ -1285,18 +1285,21 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
     head = _pemel_mod(tmp_path)
     untimed = lambda line: line.rpartition('; ')[0]
     first = f'FlowGuard {VERSION} (since {head}): 0 red'
-    # the agreement AREA, edited and imported, that the one test -x ran never reached: named once, never counted
+    # the agreement AREA, edited and imported, that the one test -x ran never reached: test_two and test_three, which
+    # call it, never ran, so that run is no evidence that no test reaches it (U5 review). It stays counted not compared,
+    # its calls not observable in this run, and no run says it is not reached by any test.
+    unobserved = 'not compared: area (mod.py:6) (its calls were not observable in this run) -> not a failure'
     uncalled = 'not checked in this run: AREA (mod.py:6) not reached by any test -> run or add a test that calls it'
     for mode, options, code, ran, heading in (
         ('internal', (), 3, 2, f'FlowGuard {VERSION} (since {head}, recorded by this run): 0 red'),
         ('interrupt', (), 2, 1, first),
-        ('fail', ('-x',), 1, 1, first),
+        ('fail', ('-x',), 1, 1, first + ', 1 not compared'),
     ):
         result = run(tmp_path, '-p', 'no:randomly', *options, env=dict(os.environ, MODE=mode))
         shown = block(result)
         assert result.returncode == code and untimed(shown[0]) == (
             f'{heading}; run ended early (exit {code}): {ran} of 3 selected tests ran, the rest not checked'), (mode, result.stdout)
-        assert (uncalled in shown[1:]) == (mode == 'fail'), (mode, result.stdout)
+        assert (unobserved in shown[1:]) == (mode == 'fail') and uncalled not in shown[1:], (mode, result.stdout)
         assert untimed(last(tmp_path).splitlines()[2]) == untimed(shown[0]), mode
     environment = {name: value for name, value in os.environ.items() if name != 'MODE'}
     for options in ((), ('--collect-only',)):

@@ -334,13 +334,13 @@ Read the FlowGuard block after the tests. Its first line counts each kind and Fl
   - **Meaning.** A changed function writes another set of fields, or an automatic structure check found something new. A field line counts the other writers of its first field and its readers: a database model's (`2 readers of Entry`), or the functions that read a Python class's field as `show Class.field` lists them (`5 readers (untyped reads not counted)`). A field it no longer writes reads as the code shows it: `writes AbsencePhase.? where it wrote endDate (fields not visible: ...)`
     while it writes that model with data whose fields are not visible, `set_default's writes of Prefs.model moved to _apply, which it calls (model.py:7)` when a function it calls through a resolved call on every path writes it now on every path of its own (one line for both, whose block line keeps each clause of what changed while the other callers and counts give way, and counts field lists only where that brings it within 200 characters; a call or helper write that is unresolved, not seen on
     every path (under a condition, in a `try`, in or after a `with` on a call not seen never to suppress, or on a name or attribute where the project has a suppressing class or keeps a suppress object outside a `with`; elsewhere a name or attribute runs its block), or not placed by the path queries keeps two, and the caller's line then names a helper whose call or write was found but not seen on every path:
-    `it calls G (place), which writes them where FlowGuard did not see the writes run every time`), else `no longer writes`, with `now deletes Assignment (...)` for a new delete of that model. A new `uncreated` reader says `no creator found` in the files FlowGuard reads and whether the model was read so at task start; its step names `known add` for a creator outside the repository.
+    `it calls G (place), which writes them where FlowGuard did not see the writes run every time`), else `no longer writes`, with `now deletes Assignment (...)` for a new delete of that model. A new `uncreated` reader says `no creator found` in the files FlowGuard reads and whether the model was read so at task start; its step names `known add` for a creator outside the repository. Editing one of similar same-named functions no `same` mark registers names the rest: `a.ts:total changed; same-named peers: b.ts:total`.
 
 - `loosened`
-  - **Meaning.** An `except=`, a removed or narrowed agreement, a non-`ask` addition or an edit or removal in
-    `known.toml`, or a rule's removed or changed source. It also names ledger additions, higher counts, revised reasons,
-    rules or reviews, and handlers that stopped passing errors on. Handler records come from Python, JS and TS.
-    C, C++ and C# readers supply structure.
+  - **Meaning.** An `except=`, a removed or narrowed agreement, a new `known.toml` entry whose act is not `ask` or
+    `reviewed`, an edited one unless `reviewed` before and after, a removed one unless `reviewed`, or a rule's
+    removed or changed source. It also names ledger additions, higher counts, revised reasons, rules or reviews, and
+    handlers that stopped passing errors on. Handler records come from Python, JS and TS only.
 
 - `recorded`
   - **Meaning.** A new project rule. Its saved details cite its source.
@@ -350,7 +350,7 @@ Read the FlowGuard block after the tests. Its first line counts each kind and Fl
 
 - `not compared`
   - **Meaning.** An agreement's comparison was due but could not run in the closed environment, or its file was saved, deleted or loaded by path during the run; unverified, not success.
-    A vitest run whose static test did not report has its own line, `not compared: flowguard.static.test.mjs (map checks did not report to this vitest run)`: the map checks did not run.
+    A vitest run whose static test did not report has its own item, `flowguard.static.test.mjs (map checks did not report to this vitest run)`: the map checks did not run.
 
 - `not checked in this run`
   - **Meaning.** An agreement this change touches that the run did not verify, such as an edited one no test reached (`LIMIT (billing.py:42) not reached by any test`); never red.
@@ -359,11 +359,11 @@ Report every `loosened` and `recorded:` line to the owner. Use ordinary regressi
 outside FlowGuard agreements.
 
 The step after `->` says what is known and who decides; you choose when to raise an open question with the owner. A `copies` line's step says how its copies resemble (`they resemble (structural similarity 0.87)`), what makes them agree and the entry that records copies meant to stay separate; a before line keeps that step in its detail.
-When a change adds every copy of a two-file finding, one impact line names both (`app/psp.py:display_ancestry and web/psp.py:display_ancestry differ`); its detail lists each copy's signature and resolved callers and the first line where the bodies differ (`first difference: app/psp.py:5 break | web/psp.py:5 raise ValueError("cycle")`), which locates the difference; what each copy answers is for the tests.
-`python -m flowguard show --last` prints every line of the last run with its details: the last run of each vitest package and the last full pytest or `check`, plus a newer partial pytest run or standalone `check --static` when present, newest first, with the full version, pytest's own outcome (`pytest: exit 1, 1 failed, stopped early (-x)`), a vitest run that started and did not report, the red intent results with the complete collection they come from (the brief counts them as
+When a change adds every copy of a two-file finding, one impact line names both (`app/psp.py:display_ancestry and web/psp.py:display_ancestry differ`); its detail lists each copy's signature and resolved callers and the first line where the bodies differ (`first difference: app/psp.py:5 break | web/psp.py:5 raise ValueError("cycle")`); what each copy answers is for the tests.
+`python -m flowguard show --last` prints every line of the last run with its details: the last run of each vitest package and the last full pytest or `check`, plus a newer partial pytest run or standalone `check --static`, newest first, with the full version, pytest's own outcome (`pytest: exit 1, 1 failed, stopped early (-x)`), a vitest run that started and did not report, the red intent results with the complete collection they come from (the brief counts them as
 `2 red in the intent results (complete collection at 2026-11-23 12:54:36)` unless the last run made it, and a run that selects no intent item adds no red), and the failed tests the brief counts (`1 test failed when last run and has not run since: tests/test_a.py::test_x`, never called red), each with when it ran and whether the last pytest run selected it.
-Runs on one repository may go at the same time (two packages' checks, vitest beside `check --static`): each waits only for another's short write to the cache, and a wait longer than 5 s prints `flowguard: waiting for .flowguard/cache/map.sqlite (another FlowGuard run is writing it; ...)` on stderr; a vitest run's first line says its preparation's wait instead (`0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it); 9.4 s`).
-Use `python -m flowguard show "what it decides"` for registered functions, fields, copies and rules; use `python -m flowguard check --static --all` for a deliberate structure review.
+Runs on one repository may go at the same time (two packages' checks, vitest beside `check --static`): each waits only for another's short write to the cache, and a wait longer than 5 s prints `flowguard: waiting for .flowguard/cache/map.sqlite (another FlowGuard run is writing it; ...)` on stderr; a vitest run's first line says its preparation's wait instead (`0 red; waited 9 s for .flowguard/cache/map.sqlite (...); 9.4 s`).
+Use `python -m flowguard check --static --all` for a deliberate structure review.
 The brief counts all open historical issues as `check --static --all` does. A run's `before` count covers its own findings.
 
 The CLI prepares the project's import context. Direct Model/Engine instances remain fixed snapshots.

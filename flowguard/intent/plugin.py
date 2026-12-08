@@ -451,7 +451,10 @@ def _sealed_numbers(tree, qual):
     return list({(type(number), number): number for number in [*numbers, *read]}.values())
 
 
-def compare_copies(name, points, recorded, source, run, place, *, no_inputs='no recorded JSON inputs', said=False,
+NO_RECORDED_INPUTS = 'no recorded JSON inputs'      # why a same-name group the run reached was not compared at all
+
+
+def compare_copies(name, points, recorded, source, run, place, *, no_inputs=NO_RECORDED_INPUTS, said=False,
                    took=False):
     """The sealed comparison of the copies of one same name (design 4.5), in pytest and in check alike: the copies
     (`points`: anchor, target, file, module, qual of each) run in the closed environment, never imported, on the
@@ -1169,7 +1172,7 @@ class Observations:
             if reading.sample is not None:
                 samples.setdefault(point['target'], {})[json.dumps(reading.sample, sort_keys=True)] = reading.sample
             elif point['anchor'] and point['kind'] == 'sensor':
-                refused_calls.setdefault(point['name'], {})[index] = reading.unrecorded_arguments
+                refused_calls.setdefault(point['name'], {})[index] = reading
         for target, calls in samples.items():
             calls = list(calls.values())
             point = self.points[target]
@@ -1250,15 +1253,21 @@ class Observations:
                         for sample in samples.get(point['target'], {}).values()]
             with timed_step('same-name copies'):
                 found = compare_copies(name, available, recorded, source, run, self._place,
-                                       no_inputs='no recorded JSON inputs' if fresh else '', said=name in apart,
+                                       no_inputs=NO_RECORDED_INPUTS if fresh else '', said=name in apart,
                                        took=name in self._parameters_then())
+            # The copies agreed on every input and their other calls only had arguments that are no JSON data: one line
+            # counts those calls (`Reading.calls`). Not where a copy's recording stopped at twenty distinct inputs
+            # (`Runtime.full`): its later calls were neither compared nor counted, and each refused call keeps its line.
             refusals = refused_calls.get(name)
             if (fresh and found.agreed_inputs and len(available) == len(points)
-                    and refusals and all(refusals.values()) and 'ended early' not in self.state.selection
+                    and refusals and all(reading.unrecorded_arguments for reading in refusals.values())
+                    and 'ended early' not in self.state.selection
                     and not self.state.session_errors
-                    and not any(point['target'] in self.unhooked for point in points)):
+                    and not any(point['target'] in self.unhooked or 'fn' in point and self.runtime.full(point['fn'])
+                                for point in points)):
                 self.summarized_argument_calls.update(refusals)
-                self.copy_comparisons.append(signals.copy_recording_summary(name, found.agreed_inputs, len(refusals)))
+                self.copy_comparisons.append(signals.copy_recording_summary(
+                    name, found.agreed_inputs, sum(reading.calls for reading in refusals.values())))
             if fresh or found.ran:
                 self.checked_copies.add(name)
             if fresh and found.grey:
@@ -1445,6 +1454,7 @@ class Observations:
         from . import cache, signals, sources
         from .imports import imported_hash, loaded_outside
         model, items = self.state.model, []
+        unrecorded = {}         # {same name: {copy: its not compared line of calls that gave no JSON input}}
         if not self.state.no_test:
             with self.state.timed('verification'):
                 self._rule_signals()
@@ -1473,13 +1483,16 @@ class Observations:
                 missing = reading.sample is None and index not in self.summarized_argument_calls
                 if missing and (point['changed'] or copies[point['name']] > 1 and point['name'] not in self.old_copies):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
-                    self._unchecked_point(point, line, reading.reasons or ['no comparable JSON result'])
+                    said = self._unchecked_point(point, line, reading.reasons or ['no comparable JSON result'])
+                    if point['anchor']:
+                        unrecorded.setdefault(point['name'], {})[point['target']] = said
             # An agreement this change edits (a `same NAME` function, a rule's home) that no selected test called: its
             # hook was in place in every test that imported it, or every selected test ran and none imported its
             # module, so no test of this run reached it (`unreached`), unless a same-name comparison of its copies or
             # its rule's own intent item ran it, which settles it. One whose module was loaded but whose calls were not
             # observable (no hook of its own code, or a copy of its file loaded by path), or whose module no test
-            # imported in a run that ended before its selected tests had all run, keeps that reason.
+            # imported in a run that ended before its selected tests had all run, keeps that reason. So does every
+            # other one such a run left unsettled: a selected test that never ran may call it.
             finished = not _unrun(self.state)
             already_reported = {function for _, function in self.unchecked if function}
             entered = {result['target'] for result in self.state.results.values()
@@ -1489,10 +1502,12 @@ class Observations:
                         and target not in already_reported and point['file'] not in outside
                         and not (point['anchor'] and point['name'] in self.unverified_copies)):
                     line = getattr(point['anchor'], 'target_line', 0) or getattr(point['node'], 'lineno', 0)
+                    settled = target in entered or bool(point['anchor'] and point['name'] in self.checked_copies)
                     if (target in self.entry_coverage_gaps or point['file'] in by_path
-                            or target not in self.observed_hooks and (point['file'] in self.loaded_files or not finished)):
+                            or target not in self.observed_hooks and (point['file'] in self.loaded_files or not finished)
+                            or not (finished or settled)):
                         self._unchecked_point(point, line, ['its calls were not observable in this run'])
-                    elif target not in entered and not (point['anchor'] and point['name'] in self.checked_copies):
+                    elif not settled:
                         self._unreached(point, line)
             for item, result in self.state.results.items():
                 if result.get('verdict') == 'grey':
@@ -1635,8 +1650,14 @@ class Observations:
                     self._unchecked(label, [why], function=function, places=entry['places'])
                     continue
             if subject in self.unverified_copies:
-                copies = self.index.named(subject, 'sensor')
-                self._unchecked(subject, [why], places=tuple(self._place(copy.target) for copy in copies), needs_review=True)
+                # A copy whose calls gave no JSON input has its own line, which says why: that line takes the group's
+                # `no recorded JSON inputs`, and the group's line names the other copies, so no copy is named twice.
+                own = unrecorded.get(subject, {}) if why == NO_RECORDED_INPUTS else {}
+                for label, function in own.values():
+                    self._unchecked(label, [why], function=function)
+                if places := tuple(self._place(copy.target) for copy in self.index.named(subject, 'sensor')
+                                   if copy.target not in own):
+                    self._unchecked(subject, [why], places=places, needs_review=True)
             else:
                 self._unchecked_declaration(subject or why, subject, [why])
         report = dict(baseline=self.missing or self.runtime.baseline, baseline_kind=self.baseline_kind,
@@ -1670,7 +1691,7 @@ class Observations:
             collector.deliveries.append(delivery)
             collector.agreement_seconds += self.state.phase_seconds[COVERAGE_PHASE]
             collector.changed_points.update((target, point['file']) for target, point in self.points.items()
-                                            if point.get('changed'))
+                                            if point.get('changed') and point['kind'] == 'sensor')
             collector.copy_comparisons.extend(self.copy_comparisons)
             collector.ledger_phase_seconds.update(fallbacks.phase_seconds)
         else:
@@ -1767,7 +1788,7 @@ class Observations:
         phases['map checks'] = max(0.0, phases['map checks'] - sum(self.state.map_subphases.values()))
         phases.update(self.state.map_subphases)
         phases['report'] = max(0.0, seconds - sum(phases.values()))
-        changed = [point for point in self.points.values() if point.get('changed')]
+        changed = [point for point in self.points.values() if point.get('changed') and point['kind'] == 'sensor']
         timing = signals.run_timing(phases, jobs={key: self.replay_jobs[key] for key in ('baseline runs', 'current runs')},
                                     changed=len(changed), files=len({point['file'] for point in changed}),
                                     hooked=len(self.hooked_methods), observations=self.runtime.observation_seconds,
@@ -1794,11 +1815,12 @@ class Observations:
         return name, function
 
     def _unchecked(self, subject, reasons, *, function='', places=(), needs_review=False, scope=False):
-        """Add why `subject` (a function when `function`, its id) was not compared."""
+        """Add why `subject` (a function when `function`, its id) was not compared; returns its key."""
         entry = self.unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[], needs_review=False, scope=False))
         entry['reasons'].extend(reason for reason in reasons if reason not in entry['reasons'])
         entry['needs_review'] |= needs_review
         entry['scope'] |= scope
+        return subject, function
 
     def _unchecked_declaration(self, label, identifier, reasons):
         model = self.state.model
@@ -1825,7 +1847,7 @@ class Observations:
 
     def _unchecked_point(self, point, line, reasons):
         place = f'{point["file"]}:{line}'
-        self._unchecked(f'{point["name"]} ({place})', reasons, function=point['target'], places=(place,))
+        return self._unchecked(f'{point["name"]} ({place})', reasons, function=point['target'], places=(place,))
 
     def _site(self, target):
         """A function's place as the 4.3 lines spell one: `path:qualified name`."""

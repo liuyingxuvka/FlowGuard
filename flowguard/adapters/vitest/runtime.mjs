@@ -126,12 +126,6 @@ function recordTest(tests) {
   if (current?.open) tests.set(current.id, current.location);
 }
 
-S.trackTest = testSite;
-S.observeTest = (id) => {
-  const tests = testSite(id);
-  if (tests) recordTest(tests);
-};
-
 if (enabled) runner.afterAll(function flush({}, suite) {
   try {
     const result = { record_seconds: S.seconds, hook_seconds: S.hookSeconds, observation_seconds: [...S.observationSeconds] };

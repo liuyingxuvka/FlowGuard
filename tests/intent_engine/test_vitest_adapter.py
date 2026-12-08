@@ -294,18 +294,21 @@ RULE_HOMES = """
 """
 
 
+@pytest.mark.parametrize('folder', ['__tests__', 'tests'])
 @pytest.mark.parametrize('edit', ['imported', 'same file'])
-def test_a_test_side_rule_home_reading_a_changed_constant_is_observed_as_in_pytest(tmp_path, edit):
-    """Review of 7.0 (U5): moved and local, in __tests__/helper.mjs, carry only test-side `same` marks that rules
-    INCREMENT and LOCALINC bind as their homes. This change alters only a constant one of them reads, imported (STEP)
-    or of its own file (LOCAL): that home is planned with why, the run is on, and the rule's red and the changed line
-    are 6.3.0's, as pytest observes such a home (test_observed_test_coverage.
-    test_a_rule_home_no_flowguard_comment_names_keeps_its_6_3_lines). The other home reads no changed constant and is
-    not planned. Before the edit the run is off, and its reason does not say that no mark exists."""
+def test_a_test_side_rule_home_reading_a_changed_constant_is_observed_as_in_pytest(tmp_path, edit, folder):
+    """Review of 7.0 (U5): moved and local, in __tests__/helper.mjs or tests/helper.mjs, carry only test-side `same`
+    marks that rules INCREMENT and LOCALINC bind as their homes. This change alters only a constant one of them reads,
+    imported (STEP) or of its own file (LOCAL): that home is planned with why, the run is on, and the rule's red and
+    the changed line are 6.3.0's, as pytest observes such a home (test_observed_test_coverage.
+    test_a_rule_home_no_flowguard_comment_names_keeps_its_6_3_lines); its detail names the rule whose home it is and
+    why it was compared. The other home reads no changed constant and is not planned. Before the edit the run is off,
+    and its reason does not say that no mark exists. Review of the U5 merge (V0): a home in a tests/ folder was never
+    planned, and the run said nothing."""
     _commit(tmp_path, {
         'package.json': '{"name":"homes","private":true,"type":"module"}\n',
         'src/step.mjs': 'export const STEP = 1;\n',
-        '__tests__/helper.mjs': RULE_HOMES.format(local=1),
+        f'{folder}/helper.mjs': RULE_HOMES.format(local=1),
         'tests/intent/increment.py': '''
             from flowguard.intent import rule
             @rule('INCREMENT', decides='the next number', fields={'x': int}, anchor='TEST_SIDE', source='assumed: one more')
@@ -322,17 +325,59 @@ def test_a_test_side_rule_home_reading_a_changed_constant_is_observed_as_in_pyte
         _write(tmp_path, {'src/step.mjs': 'export const STEP = 2;\n'})
         fn, rule, name, line = 'moved', 'INCREMENT', 'STEP', 4
     else:
-        _write(tmp_path, {'__tests__/helper.mjs': RULE_HOMES.format(local=2)})
+        _write(tmp_path, {f'{folder}/helper.mjs': RULE_HOMES.format(local=2)})
         fn, rule, name, line = 'local', 'LOCALINC', 'LOCAL', 6
     answer = _prepare(tmp_path)
     assert answer['status'] == 'on', answer
     plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
     assert [(point['fn'], point['anchored'], point['why'], point['changed']) for entry in plan['files'].values()
             for point in entry['points']] == [(fn, False, f'a constant it reads changed: {name}', True)], plan['files']
-    code, text = _report(tmp_path, answer['plan'], records=[dict(id=f'javascript/__tests__/helper.mjs:{fn}', args=[5], result=7)])
+    code, text = _report(tmp_path, answer['plan'], records=[dict(id=f'javascript/{folder}/helper.mjs:{fn}', args=[5], result=7)])
     assert code == 1 and _cli_fixture.block(text)[1:] == [
         f'red: rule {rule}: x=5: rule 6, code 7 at helper.mjs:{fn} -> change the code so helper.mjs:{fn} follows rule {rule}',
         f'changed: {fn} (helper.mjs:{line}): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'], text
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    changed = f'changed: {fn} ({folder}/helper.mjs:{line}): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert shown[shown.index(changed) + 1] == f'    the home of rule {rule}: compared because a constant it reads changed: {name}', shown
+    assert 'no flowguard comment' not in '\n'.join(shown), shown
+
+
+@pytest.mark.parametrize('folder', ['__tests__', 'tests', 'test'])
+def test_an_edited_test_side_rule_home_is_observed_in_every_test_folder(tmp_path, folder):
+    """Review of the U5 merge (V0, V1): moved, in a helper of the project's test code, carries only a test-side
+    `same TEST_SIDE` mark that the rule INCREMENT binds as its home. This change edits its code: it is planned with
+    why wherever the helper lies (a tests/ or test/ folder as well as __tests__/), the run is on, the rule is red on
+    its recorded call and its changed line is said, as pytest observes a rule's home. The changed line's detail names
+    the rule whose home it is and why it was compared; the home has a flowguard comment, so it never says it has
+    none. Before the edit the run is off."""
+    helper = '// flowguard: same TEST_SIDE\nexport function moved(x) {{ return x + {}; }}\n'
+    _commit(tmp_path, {
+        'package.json': '{"name":"homes","private":true,"type":"module"}\n',
+        f'{folder}/helper.mjs': helper.format(1),
+        'tests/intent/increment.py': '''
+            from flowguard.intent import rule
+            @rule('INCREMENT', decides='the next number', fields={'x': int}, anchor='TEST_SIDE', source='assumed: one more')
+            def expected(x):
+                return x + 1
+        ''',
+    })
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    _write(tmp_path, {f'{folder}/helper.mjs': helper.format(2)})
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    assert [(point['id'], point['anchored'], point['why'], point['changed']) for entry in plan['files'].values()
+            for point in entry['points']] == [(f'javascript/{folder}/helper.mjs:moved', False, 'its code changed', True)], plan
+    code, text = _report(tmp_path, answer['plan'], records=[dict(id=f'javascript/{folder}/helper.mjs:moved', args=[5], result=7)])
+    assert code == 1 and _cli_fixture.block(text)[1:] == [
+        'red: rule INCREMENT: x=5: rule 6, code 7 at helper.mjs:moved -> change the code so helper.mjs:moved follows rule INCREMENT',
+        'changed: moved (helper.mjs:2): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'], text
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    changed = f'changed: moved ({folder}/helper.mjs:2): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert shown[shown.index(changed) + 1:shown.index(changed) + 3] == [
+        '    the home of rule INCREMENT: compared because its code changed', f'    at {folder}/helper.mjs:2'], shown
+    assert 'no flowguard comment' not in '\n'.join(shown), shown
 
 
 def test_an_unwired_package_reports_an_intent_file_that_does_not_load(tmp_path):
@@ -3359,22 +3404,24 @@ HELPER = ('// flowguard: same TEST_SIDE\nexport function moved(x) {{ return x + 
           '// flowguard: same SPARE\nexport function spare(x) {{ return x + {}; }}\n')
 
 
-def test_vitest_observes_agreements_only_and_a_rule_home_without_a_production_comment_as_before(vitest_home):
+@pytest.mark.parametrize('folder', ['__tests__', 'tests'])
+def test_vitest_observes_agreements_only_and_a_rule_home_without_a_production_comment_as_before(vitest_home, folder):
     """7.0 (U5), D2-D4 and the old valid example of a rule's home. plain (no mark, its result changed, a test calls it)
     and idle (no mark, changed, never called) are not planned and say nothing. kept, the one function of its same
     group, changed and called, keeps its changed line (D3). moved has no flowguard comment in the production code:
     its only mark is a test-side `same TEST_SIDE` that the rule INCREMENT binds as its home; this change edits it and
-    a test calls it, and the rule is red on it as in 6.3.0, with the changed line of its edit. spare, another
-    test-side mark no rule binds, edited and called, says nothing."""
-    root = vitest_home / 'agreements-only'
+    a test calls it, and the rule is red on it as in 6.3.0, with the changed line of its edit, whose detail names the
+    rule whose home it is. spare, another test-side mark no rule binds, edited and called, says nothing. Review of the
+    U5 merge (V0): the same in a helper under tests/, which was never planned and said nothing."""
+    root = vitest_home / f'agreements-only-{folder}'
     _commit(root, {
         'package.json': '{"name":"agreements-only","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
         'src/kept.ts': '// flowguard: same KEPT\nexport function kept(x: number): number { return x + 1; }\n',
         'src/plain.ts': 'export function plain(x: number): number { return x * 2; }\n'
                         'export function idle(x: number): number { return x - 1; }\n',
-        '__tests__/helper.mjs': HELPER.format(1, 1),
+        f'{folder}/helper.mjs': HELPER.format(1, 1),
         'tests/app.test.ts': ("import { expect, it } from 'vitest';\nimport { kept } from '../src/kept';\n"
-                              "import { plain } from '../src/plain';\nimport { moved, spare } from '../__tests__/helper.mjs';\n"
+                              f"import {{ plain }} from '../src/plain';\nimport {{ moved, spare }} from '../{folder}/helper.mjs';\n"
                               "it('calls them', () => { expect(kept(2)).toBeGreaterThan(0); expect(plain(3)).toBeGreaterThan(0); "
                               "expect(moved(5)).toBeGreaterThan(0); expect(spare(5)).toBeGreaterThan(0); });\n"),
         'tests/intent/increment.py': '''
@@ -3389,7 +3436,7 @@ def test_vitest_observes_agreements_only_and_a_rule_home_without_a_production_co
     _write(root, {'src/kept.ts': '// flowguard: same KEPT\nexport function kept(x: number): number { return x + 2; }\n',
                   'src/plain.ts': 'export function plain(x: number): number { return x * 3; }\n'
                                   'export function idle(x: number): number { return x - 2; }\n',
-                  '__tests__/helper.mjs': HELPER.format(2, 3)})
+                  f'{folder}/helper.mjs': HELPER.format(2, 3)})
     plan = json.loads(Path(_prepare(root)['plan']).read_text(encoding='utf-8'))
     planned = {point['fn']: (point['anchored'], point['why']) for entry in plan['files'].values() for point in entry['points']}
     # the test-side marks are possible homes; the report keeps the one a rule binds
@@ -3402,10 +3449,12 @@ def test_vitest_observes_agreements_only_and_a_rule_home_without_a_production_co
     shown = _cli_fixture.last(root)
     lines = shown.splitlines()
     assert 'changed: kept (src/kept.ts:2): (x=2) was 3, now 4; 1/1 inputs differ -> if you meant it, say so' in lines, shown
-    assert 'changed: moved (__tests__/helper.mjs:2): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so' in lines, shown
+    changed = f'changed: moved ({folder}/helper.mjs:2): (x=5) was 6, now 7; 1/1 inputs differ -> if you meant it, say so'
+    assert lines[lines.index(changed) + 1] == '    the home of rule INCREMENT: compared because its code changed', shown
+    assert 'no flowguard comment' not in shown, shown
     # spare was recorded (only the report loads the rules), so its recording time is listed, and nothing else
     [slowest] = [line for line in lines if line.startswith('slowest observations: ')]
-    assert '__tests__/helper.mjs:spare ' in slowest, slowest
+    assert f'{folder}/helper.mjs:spare ' in slowest, slowest
     said = '\n'.join(line for line in lines if line != slowest)
     assert 'plain' not in said and 'idle' not in said and 'spare' not in said and 'ran in' not in said, shown
 

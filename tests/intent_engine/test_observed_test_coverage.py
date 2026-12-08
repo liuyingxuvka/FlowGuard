@@ -395,6 +395,25 @@ def grace(days):
                                  '-> if you meant it, say so'], result.stdout
 
 
+def test_an_edited_event_is_no_changed_agreement_function_in_the_run_s_size(tmp_path, capsys):
+    """Review of 7.0 (U5): STEP is an event, no agreement; this change edits it and a test calls it. A run's size counts
+    the changed agreement functions it observed: none, in the pytest receipt and in check's, which its pytest batch
+    gives (`SignalReports.changed_points`)."""
+    event = '# flowguard: event STEP(x: int)\ndef step(x):\n    return x + 1\n'
+    project(tmp_path, {'steps.py': event,
+                       'tests/test_steps.py': 'from steps import step\n\ndef test_step():\n    assert step(1) in (2, 3)\n'})
+    write(tmp_path, 'steps.py', event.replace('x + 1', 'x + 2'))
+    result = _pytest(tmp_path)
+    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+    timing = cache.read_last(load_config(tmp_path))['timing']
+    assert (timing['changed'], timing['files'], timing['counted']) == (0, 0, 'agreements'), timing
+    assert ' for 0 changed agreement functions in 0 files ' in last(tmp_path), last(tmp_path)
+    assert main(['check', '--all'], cwd=tmp_path) == 0
+    capsys.readouterr()
+    timing = cache.read_last(load_config(tmp_path))['timing']
+    assert (timing['changed'], timing['files'], timing['counted']) == (0, 0, 'agreements'), timing
+
+
 def test_an_edited_agreement_whose_module_no_test_imports_is_not_reached_once_every_selected_test_ran(tmp_path):
     """Review of 7.0 (U5): no selected test imports fees.py, whose GRACE this change edits. Once every selected test
     ran, that run is the evidence that no test reached it: the one not-checked line, as for a module a test imported,
@@ -417,6 +436,55 @@ def test_an_edited_agreement_whose_module_no_test_imports_is_not_reached_once_ev
     assert ': 0 red, 1 not compared; run ended early (exit 1): 1 of 2 selected tests ran, the rest not checked;' in first, first
     assert rest == ['not compared: late_fee (fees.py:2) (its calls were not observable in this run) -> not a failure'], \
         result.stdout
+
+
+LIMIT_RULE_FILES = {
+    'pyproject.toml': '[tool.pytest.ini_options]\naddopts = "-p flowguard.intent.plugin"\n\n'
+                      '[tool.flowguard]\nauthority_docs = ["policy.txt"]\n',
+    'policy.txt': 'More than three.\n',
+    'tests/intent/limit.py': '''\
+from flowguard.intent import rule
+
+
+@rule('OVER_LIMIT', decides='more than three', fields={'x': int}, anchor='LIMIT',
+      source='doc policy.txt "More than three."')
+def OVER_LIMIT(x):
+    return x > 3
+'''}
+
+
+@pytest.mark.parametrize('home, edit, files, said', [
+    ('def other(x):\n    return x\n\n# flowguard: same GRACE\ndef grace(days):\n    return days <= 3\n',
+     ('days <= 3', 'days <= 4'), {}, ['grace (home.py:5)']),
+    ('def other(x: int) -> int:\n    return x\n\n\n# flowguard: same LIMIT\ndef over(x: int) -> bool:\n    return x > 3\n',
+     ('x > 3', '3 < x'), LIMIT_RULE_FILES,
+     ['over (home.py:6)', 'not checked in this run: rule OVER_LIMIT (home.py:6) '
+                          '-> the project tests with the FlowGuard plugin compare them'])], ids=['same mark', 'rule home'])
+def test_an_edited_agreement_whose_calling_test_never_ran_stays_not_compared(tmp_path, home, edit, files, said):
+    """Review of 7.0 (U5): both tests import home.py at their top, so the edited agreement's hook is in place; test_a
+    fails and -x ends the run before test_b, the one test that calls it. That run is no evidence that no test reaches
+    it: a same mark (GRACE) and a rule's home (LIMIT, the home of OVER_LIMIT) stay counted not compared, their calls
+    not observable in this run, never `not reached by any test`; the rule's own line says it was not checked in this
+    run, as where no test imported the home's module. The run that reaches test_b compares it."""
+    test = ('from home import *\n\ndef test_a():\n    assert other(1) == 2\n\n'
+            f'def test_b():\n    assert {"grace(2)" if "grace" in home else "over(5)"} is True\n')
+    project(tmp_path, {**files, 'home.py': home, 'tests/test_home.py': test})
+    write(tmp_path, 'home.py', home.replace(*edit))
+    result = _pytest(tmp_path, '-x')
+    assert result.returncode == 1 and '1 failed' in result.stdout and 'passed' not in result.stdout, \
+        result.stdout + result.stderr
+    first, *rest = block(result)
+    assert ': 0 red, 1 not compared; run ended early (exit 1): 1 of 2 selected tests ran, the rest not checked;' in first, first
+    assert rest == [f'not compared: {said[0]} (its calls were not observable in this run) -> not a failure', *said[1:]], \
+        result.stdout
+    assert 'not reached by any test' not in result.stdout and 'not reached by any test' not in last(tmp_path), \
+        last(tmp_path)
+    saved = cache.read_last(load_config(tmp_path), cache.PARTIAL)     # the run ended early
+    line, *_ = [line for line in saved['lines'] if line['function'] == 'home:' + said[0].partition(' ')[0]]
+    assert (line['kind'], line['detail']) == ('not compared', ['its calls were not observable in this run']), line
+    result = _pytest(tmp_path)        # the rule's intent items pass beside test_b
+    assert result.returncode == 1 and '1 failed' in result.stdout, result.stdout + result.stderr
+    assert block(result)[1:] == [], result.stdout
 
 
 def test_an_agreement_a_test_also_loads_by_path_is_not_said_to_be_unreached(tmp_path):

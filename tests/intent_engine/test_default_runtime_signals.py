@@ -525,6 +525,71 @@ def test_compared_copies_with_a_drift_keep_the_red_and_arguments_refusal(tmp_pat
     assert 'DELIVERY_WINDOW: compared on' not in _last(tmp_path)
 
 
+FORTY_REFUSED = '''
+    from policy import due, preview
+
+    def test_delivery_window():
+        assert due('late') is True
+        assert preview('late') is True
+        for _ in range(40):
+            assert due(object()) is False
+
+    def test_more():
+        due('early')
+'''
+
+
+@pytest.mark.parametrize('expression', ["'late' == value", "value in ('late', 'early')"])
+def test_refused_calls_leave_later_calls_recorded_and_are_counted_exactly(tmp_path, expression):
+    """Review of 7.0 (U5): forty calls whose argument is no JSON data, then test_more's JSON call. A refused call is no
+    distinct input and never uses up the twenty recorded ones, so test_more's call is compared too. Where the copies
+    agree on it, the one line counts all forty calls (6.3 gave each refused call its own slot: 19 counted and
+    test_more's call neither compared nor counted); where the edit makes them disagree on it, the red says so and no
+    line claims they agree."""
+    _argument_refusal_project(tmp_path, FORTY_REFUSED, new_expression=expression)
+    result = _run(tmp_path)
+    text = _text(result)
+    saved = _last(tmp_path)
+    if expression == "'late' == value":
+        assert result.returncode == 0 and '2 passed' in result.stdout, text
+        assert _block(result)[1:] == [], text
+        assert 'DELIVERY_WINDOW: compared on 2 inputs: agree; 40 calls not recorded (non-JSON arguments)' in saved, saved
+        return
+    assert result.returncode == 1 and '2 passed' in result.stdout, text
+    assert _block(result)[1:] == [
+        "red: same DELIVERY_WINDOW: on value='early', passthrough=False: policy.py:due returns True, policy.py:preview "
+        "returns False -> decide which copy is right, then make the other agree",
+        "changed: due (policy.py:2): (value='early', passthrough=False) was False, now True; 1/2 inputs differ "
+        "-> if you meant it, say so",
+        'not compared: due (policy.py:2) (argument value: object is not JSON data) -> not a failure'], text
+    assert 'compared on' not in saved, saved
+
+
+def test_copies_are_not_said_to_agree_once_a_copy_s_recording_stopped_at_twenty_inputs(tmp_path):
+    """Review of 7.0 (U5): three refused calls, then twenty distinct JSON inputs take due's hook off, so
+    test_after_cap's call is neither recorded nor counted. No line says the copies agree on calls the run did not
+    record: the refused calls keep their counted not compared line, as in 6.3."""
+    _argument_refusal_project(tmp_path, '''
+        from policy import due, preview
+
+        def test_many():
+            for _ in range(3):
+                assert due(object()) is False
+            assert due('late') is preview('late') is True
+            for day in range(19):
+                assert due(f'day {day}') is False
+
+        def test_after_cap():
+            assert due('early') in (True, False)
+    ''', new_expression="value in ('late', 'early')")
+    result = _run(tmp_path)
+    text = _text(result)
+    assert result.returncode == 0 and '2 passed' in result.stdout, text
+    assert _block(result)[1:] == [
+        'not compared: due (policy.py:2) (argument value: object is not JSON data) -> not a failure'], text
+    assert 'compared on' not in _last(tmp_path), _last(tmp_path)
+
+
 def test_same_name_copies_try_zero_and_keep_the_existing_baseline_partition(tmp_path):
     source = '''
         # flowguard: same IS_ROOT
