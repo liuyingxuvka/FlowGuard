@@ -5254,8 +5254,7 @@ def test_prepare_replaces_cached_timing_and_old_and_new_wrappers_share_one_value
         const options = {plan: @PLAN@, python: ['python'], root: @ROOT@};
         const measured = (settings) => {
             flowguardPlugin(settings).config();
-            return [Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS),
-                    Number(process.env.FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS)];
+            return Number(process.env.FLOWGUARD_VITEST_PREPARE_SECONDS);
         };
         const legacy = measured(options);
         const current = measured({...options, prepareSeconds: @SECONDS@});
@@ -5266,8 +5265,9 @@ def test_prepare_replaces_cached_timing_and_old_and_new_wrappers_share_one_value
         console.log(JSON.stringify([legacy, current, overlapping, measured(options)]));
     '''.replace('@INDEX@', json.dumps((ADAPTER / 'index.mjs').as_uri())).replace('@PLAN@', json.dumps(str(path))).replace('@ROOT@', json.dumps(str(tmp_path))).replace('@SECONDS@', json.dumps(second['seconds']))
     run = subprocess.run([_tool('node'), '--input-type=module', '-e', script], text=True, capture_output=True, check=True, timeout=30)
-    assert json.loads(run.stdout) == [[second['seconds'], metadata], [second['seconds'], metadata],
-                                      [second['seconds'] + 1, 0], [second['seconds'], 0]], run.stdout + run.stderr
+    # the report takes the plan's subdivision only while the plan's preparation time is this run's (test_run_timing)
+    assert json.loads(run.stdout) == [second['seconds'], second['seconds'], second['seconds'] + 1,
+                                      second['seconds']], run.stdout + run.stderr
 
 
 def test_existing_wrapper_without_the_timing_argument_receives_this_preparations_time(vitest_home):

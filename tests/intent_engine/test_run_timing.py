@@ -199,6 +199,7 @@ def test_managed_task_baseline_metadata_is_timed_only_when_used(tmp_path):
 
 
 def test_vitest_accounts_for_baseline_metadata_from_static_preparation_and_report(tmp_path, monkeypatch):
+    from pathlib import Path
     from flowguard.intent import vitest
 
     root = commit_vitest(tmp_path / 'project', {
@@ -212,8 +213,16 @@ def test_vitest_accounts_for_baseline_metadata_from_static_preparation_and_repor
     assert static_phases[cache.BASELINE_METADATA_PHASE] > 0
 
     plan = _prepare(root)['plan']
+
+    def planned(seconds, metadata):
+        data = json.loads(Path(plan).read_text(encoding='utf-8'))
+        data.update(prepare_seconds=seconds, prepare_baseline_metadata_seconds=metadata)
+        Path(plan).write_text(json.dumps(data), encoding='utf-8')
+
+    # the preparation's own baseline metadata seconds come from its plan; FLOWGUARD_VITEST_PREPARE_SECONDS is the
+    # preparation time the vitest plugin hands the report, as in 6.3
+    planned(0.5, 0.25)
     monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', '0.5')
-    monkeypatch.setenv('FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS', '0.25')
     code, text = _report(root, plan, static=static)
     assert code == 0, text
     shown, timing, _ = _timing(root, 'vitest', _cli_fixture.block(text),
@@ -226,13 +235,15 @@ def test_vitest_accounts_for_baseline_metadata_from_static_preparation_and_repor
     assert phases[cache.BASELINE_METADATA_PHASE] > 0.25 + static_phases[cache.BASELINE_METADATA_PHASE], shown
     assert cache.BASELINE_METADATA_PHASE in timing, shown
 
-    for value in ('', 'malformed', 'nan', '-0.25', '1e999', '0.75'):
-        monkeypatch.setenv('FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS', value)
+    # another preparation's plan (its own preparation time), or a subdivision that is no part of this preparation
+    for seconds, value in ((0.6, 0.25), (0.5, ''), (0.5, 'malformed'), (0.5, None), (0.5, True), (0.5, float('nan')),
+                           (0.5, -0.25), (0.5, float('inf')), (0.5, 0.75)):
+        planned(seconds, value)
         verdict = vitest._report_once(root, plan, tmp_path, None)
         assert verdict['status'] == code and verdict['text'].splitlines()[1:] == text.splitlines()[1:], (value, verdict)
         observed, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'vitest']
         measured = {phase['name']: phase['seconds'] for phase in observed['timing']['phases']}
-        assert measured['prepare'] == 0.5, (value, measured)
+        assert measured['prepare'] == 0.5, (seconds, value, measured)
 
 
 def test_pytest_measures_baseline_and_current_work_without_more_block_lines(tmp_path):

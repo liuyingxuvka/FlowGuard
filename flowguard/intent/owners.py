@@ -264,6 +264,27 @@ class Change:
         now = read_source(self.graph.root / file).splitlines()
         return now[node['line'] - 1:node['end_line']] != then.splitlines()[old['line'] - 1:old['end']]
 
+    def renames_only(self, ident):
+        """Whether this change edits the Python or JS/TS function `ident` (map id) only by respelling its own local
+        names: the baseline's and the working tree's `local_names_print` of it agree."""
+        from flowguard.structure.readers.registry import ECMA, language_for
+        node = self.graph.node(ident)
+        if node is None or node['file'] not in self.files:
+            return False
+        file, language = node['file'], language_for(node['file'])
+        old = next((item for item in self.old_part(file, 'nodes') or () if item['qual'] == node['qual']), None)
+        if old is None or language not in ('python', *ECMA):
+            return False
+        if language == 'python':
+            from flowguard.structure.extract import local_names_print
+            before = local_names_print(self.old_text(file), node['qual'], file)
+            after = local_names_print(read_source(self.graph.root / file), node['qual'], file)
+        else:
+            from flowguard.structure.readers.ecma import local_names_print
+            before = local_names_print(self.graph._baseline_bytes(self.baseline, file), language, old['line'], old['end'])
+            after = local_names_print((self.graph.root / file).read_bytes(), language, node['line'], node['end_line'])
+        return before is not None and before == after
+
     def delta(self, files):
         """The map's delta rows of these files against the baseline, in their order; each file's rows are read
         once per check."""
@@ -2585,7 +2606,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
     copy_peer_started = time.perf_counter()
     if change.files and copies.issues:
-        found.lines.extend(health.copy_peer_impacts(found.issues, change.touched(), found.known))
+        found.lines.extend(health.copy_peer_impacts(found.issues, change.touched(), found.known, change.renames_only))
     found.phase_seconds[health.COPY_PEER_PHASE] = time.perf_counter() - copy_peer_started
     found.old_parameters = old_parameters(change, index)
     if coverage:

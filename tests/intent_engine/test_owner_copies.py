@@ -1900,3 +1900,38 @@ def {name}(items, rate):
     cues = [line for line in _cli_fixture.last(tmp_path).splitlines() if 'same-named peers:' in line]
     assert cues == ['impact: a.py:round_shipping changed; same-named peers: b.py:round_shipping, c.py:round_shipping '
                     '-> check whether they need the same edit'], cues
+
+
+def test_copy_peer_impact_leaves_out_an_edit_that_only_respells_the_copys_own_locals(tmp_path):
+    # Round 31 control K5: renaming `sum` to `subtotal` in one of two similar `bandTotal` functions changes nothing it
+    # does, yet 7.0's candidate said `impact: preview-total.ts:bandTotal changed; same-named peers: ...`. A respelled
+    # parameter (a Python caller may pass it by name) or a changed value still names the peers.
+    ts = ("export function total(items: number[], rate: number): number {{\n  let sum = 0;\n"
+          "  for (const item of items) {{\n    if (item > {limit}) {{ sum += item * rate; }} else {{ sum += item; }}\n  }}\n"
+          "  try {{ sum += 0; }} catch (err) {{ console.log(err); }}\n  return Math.round(sum * 100) / 100;\n}}\n")
+    py = ("def charge(items, rate):\n    total_ = 0\n    for item in items:\n"
+          "        total_ += item * rate if item > {limit} else item\n    keep = lambda value: value + total_\n"
+          "    return round(keep(0), 2)\n")
+    _project(tmp_path, {'src/a.ts': ts.format(limit=10), 'src/b.ts': ts.format(limit=20),
+                        'a.py': py.format(limit=10), 'b.py': py.format(limit=20)})
+
+    def cues(ts_text, py_text):
+        (tmp_path / 'src/a.ts').write_text(ts_text, encoding='utf-8')
+        (tmp_path / 'a.py').write_text(py_text, encoding='utf-8')
+        code, text = _check(tmp_path, '--static')
+        assert code == 0 and ': 0 red' in _block(text)[0], text
+        return [line.partition(' changed;')[0] for line in _cli_fixture.last(tmp_path).splitlines()
+                if 'same-named peers:' in line]
+
+    def respell(text, *pairs):
+        for old, new in pairs:
+            text = re.sub(rf'\b{old}\b', new, text)
+        return text
+
+    respelled_ts = respell(ts.format(limit=10), ('sum', 'subtotal'), ('item', 'entry'), ('err', 'error'))
+    respelled_py = respell(py.format(limit=10), ('total_', 'subtotal'), ('item', 'entry'), ('value', 'v'))
+    assert cues(respelled_ts, respelled_py) == []
+    assert cues(respelled_ts.replace('rate', 'factor'), respelled_py.replace('rate', 'factor')) == [
+        'impact: a.py:charge', 'impact: src/a.ts:total']
+    assert cues(respelled_ts.replace('> 10', '> 30'), respelled_py.replace('> 10', '> 30')) == [
+        'impact: a.py:charge', 'impact: src/a.ts:total']

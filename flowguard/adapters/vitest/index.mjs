@@ -78,10 +78,6 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
   if (typeof preparation !== 'number' || !Number.isFinite(preparation) || preparation < 0) {
     throw new Error('flowguard: this plan has no current preparation timing; run prepare again');
   }
-  // Another run can reuse the plan. Only take its subdivision when both times belong to this preparation.
-  const metadata = plan.prepare_baseline_metadata_seconds;
-  const baselineMetadata = typeof metadata === 'number' && metadata >= 0 && metadata <= preparation
-    && preparation === plan.prepare_seconds ? metadata : 0;
   const windows = process.platform === 'win32';
   const files = new Map(Object.entries(plan.files).map(([file, entry]) => [normalize(file, windows), { file, ...entry }]));
   const own = new Set([RUNTIME, GLOBAL_SETUP].map((file) => normalize(file, windows)));
@@ -106,7 +102,6 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
       process.env.FLOWGUARD_VITEST_PYTHON = JSON.stringify(python);
       process.env.FLOWGUARD_VITEST_ROOT = root;
       process.env.FLOWGUARD_VITEST_PREPARE_SECONDS = String(preparation);
-      process.env.FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS = String(baselineMetadata);
       return { test: { globalSetup: [GLOBAL_SETUP] } };
     },
     configResolved(config) {

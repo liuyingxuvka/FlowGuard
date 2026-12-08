@@ -95,6 +95,91 @@ def constant_like(name):
     return name.strip('_').isupper()
 
 
+JSX_NAMES = {'jsx_opening_element', 'jsx_closing_element', 'jsx_self_closing_element', 'nested_identifier'}
+
+
+def local_names_print(data, language, line, end):
+    """The fingerprint of the function with a body on lines `line` to `end` of `data` with each of its own local
+    names numbered by its first use instead of spelled: two versions with the same print differ only in what they call
+    their locals. A local is a `const`, `let` or `var` variable, a `for` or `catch` variable or a nested function's
+    parameter, declared once in the function and used only where that declaration reaches. Its own parameters, a name
+    a function or class value takes (`const total = () => ...` is named `total`), a nested function's or class's name,
+    a destructured name, a TS parameter property and a JSX tag keep their spelling. None when no such function spans
+    those lines or it reaches names by spelling (`eval`, `with`)."""
+    import hashlib
+
+    source, tree = parse(data, language)
+    found = next((node for node in walk(tree.root_node) if node.type in FUNCTIONS and node.child_by_field_name('body')
+                  and (node.start_point.row + 1, node.end_point.row + 1) == (line, end)), None)
+    if found is None:
+        return None
+    spelled = lambda node: text(node, source)
+    names = lambda node: {spelled(item) for item in walk(node) if item.type == 'identifier'} if node else set()
+    kept = names(found.child_by_field_name('parameters')) | names(found.child_by_field_name('parameter'))
+    declared, uses = {}, {}
+
+    def declare(node, scope):
+        if node is not None and node.type == 'identifier':
+            declared.setdefault(spelled(node), []).append(scope)
+        else:
+            kept.update(names(node))
+
+    def function_of(node):
+        node = node.parent
+        while node.type not in FUNCTIONS:
+            node = node.parent
+        return node
+
+    for item in walk(found):
+        if item.type == 'with_statement':
+            return None
+        if item.type == 'identifier':
+            uses.setdefault(spelled(item), []).append(item)
+            if item.parent.type in JSX_NAMES:
+                kept.add(spelled(item))
+        elif item.type == 'variable_declarator':
+            declare(item.child_by_field_name('name'), function_of(item) if item.parent.type == 'variable_declaration'
+                    else item.parent.parent)
+        elif item.type == 'catch_clause':
+            declare(item.child_by_field_name('parameter'), item)
+        elif item.type == 'for_in_statement' and (kind := item.child_by_field_name('kind')) is not None:
+            declare(item.child_by_field_name('left'), function_of(item) if kind.type == 'var' else item)
+        elif item.type in CLASSES or item.type == 'class':
+            kept.update(names(item.child_by_field_name('name')))
+        elif item.type in FUNCTIONS and item != found:
+            kept.update(names(item.child_by_field_name('name')))
+            parameters = item.child_by_field_name('parameters')
+            for parameter in parameters.named_children if parameters else [item.child_by_field_name('parameter')]:
+                if any(child.type in ('accessibility_modifier', 'override_modifier', 'readonly')
+                       for child in parameter.children):
+                    kept.update(names(parameter))
+                elif parameter.type in ('required_parameter', 'optional_parameter', 'assignment_pattern'):
+                    declare(parameter.child_by_field_name('pattern') or parameter.child_by_field_name('left'), item)
+                else:
+                    declare(parameter, item)
+        if item.type in FUNCTIONS or item.type == 'class':
+            target = next((item.parent.child_by_field_name(key) for key in ('name', 'left', 'pattern')
+                           if item.parent.child_by_field_name(key) is not None), None)
+            kept.update(names(target) if target is not None and target.type == 'identifier' else ())
+    if 'eval' in uses:
+        return None
+    local = {name for name, scopes in declared.items() if len(scopes) == 1 and name not in kept
+             and all(scopes[0].start_byte <= use.start_byte and use.end_byte <= scopes[0].end_byte for use in uses[name])}
+    numbers, parts, stack = {}, [], [found]
+    while stack:
+        item = stack.pop()
+        if item.type in COMMENTS:
+            continue
+        if item.children:
+            stack.extend(reversed(item.children))
+            continue
+        value = spelled(item)
+        if item.type == 'identifier' and value in local:
+            value = numbers.setdefault(value, f'\0{len(numbers)}')
+        parts.append((item.type, value))
+    return hashlib.sha256(repr(parts).encode('utf-8')).hexdigest()[:20]
+
+
 COMMENTS = {'comment', 'line_comment', 'block_comment', 'html_comment'}
 WRAPPERS = {'parenthesized_expression', 'as_expression', 'satisfies_expression', 'non_null_expression',
             'type_assertion', 'await_expression'}

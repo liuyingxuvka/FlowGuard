@@ -87,6 +87,68 @@ def _fingerprint(parts, name):
     return hashlib.sha256(text.encode()).hexdigest()[:20]
 
 
+NAME_READERS = frozenset({"locals", "vars", "eval", "exec", "dir"})     # they see a function's locals by spelling
+
+
+def local_names_print(source: str, qual: str, path: str) -> str | None:
+    """The `fingerprint` of the module function or method `qual` of `source` (the text of `path`) with each of its
+    own local names numbered by its first use instead of spelled: two versions with the same print differ only in what
+    they call their locals. A local is a name that a function scope inside it binds (a variable, a nested function's
+    or lambda's parameter, a comprehension variable). Its own parameters (a caller may pass them by name), the names a
+    nested def, class or import binds, a class body's names (attributes) and every name some scope inside reads from
+    outside keep their spelling, as do its decorators, defaults and annotations, which run outside it. None when
+    `source` has no such function or the function reads names it cannot see by spelling (`locals()`, `eval`)."""
+    import symtable
+
+    def functions(body, prefix=""):
+        for item in body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield prefix + item.name, item
+            elif isinstance(item, ast.ClassDef):
+                yield from functions(item.body, prefix + item.name + ".")
+
+    node = dict(functions(ast.parse(source).body)).get(qual)
+    if node is None:
+        return None
+    stack, table = [symtable.symtable(source, path, "exec")], None
+    while stack and table is None:
+        scope = stack.pop()
+        if scope.get_type() == "function" and (scope.get_name(), scope.get_lineno()) == (node.name, node.lineno):
+            table = scope
+        stack.extend(scope.get_children())
+    kept, local, stack = set(table.get_parameters()), set(), [table]
+    while stack:
+        scope = stack.pop()
+        stack.extend(scope.get_children())
+        for symbol in scope.get_symbols():
+            name = symbol.get_name()
+            if (scope.get_type() != "function" or symbol.is_global() or symbol.is_namespace() or symbol.is_imported()
+                    or (scope is table and (symbol.is_free() or symbol.is_nonlocal()))):
+                kept.add(name)
+            elif symbol.is_local():
+                local.add(name)
+    if kept & NAME_READERS:
+        return None
+    numbers = {}
+
+    def number(name):
+        return numbers.setdefault(name, f"\0{len(numbers)}") if name in local and name not in kept else name
+
+    for statement in node.body:
+        for item in ast.walk(statement):
+            if isinstance(item, ast.Name):
+                item.id = number(item.id)
+            elif isinstance(item, ast.arg):
+                item.arg = number(item.arg)
+            elif isinstance(item, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and item.name:
+                item.name = number(item.name)
+            elif isinstance(item, ast.MatchMapping) and item.rest:
+                item.rest = number(item.rest)
+            elif isinstance(item, ast.Nonlocal):
+                item.names = [number(name) for name in item.names]
+    return fingerprint(node, node.name)
+
+
 def shape(nodes: list) -> list[int]:
     return fgs.shape_of(nodes)[:SHAPE_K]       # fgmap's sorted 3-gram hashes, cut to the smallest 64
 

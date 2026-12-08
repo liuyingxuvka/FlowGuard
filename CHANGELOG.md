@@ -59,6 +59,8 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   disagreement may be fixed.
 - An edit of one of several similar same-named functions that no `same` mark registers names the others:
   `impact: app/fees.py:total changed; same-named peers: web/fees.py:total -> check whether they need the same edit`.
+  An edit that only renames the function's own local variables (`sum` to `subtotal`) names none; a renamed parameter
+  or a changed value still does.
 - The brief and the `show --last` time line count changed agreement functions (an edited `event` step is none). A 6.3
   receipt keeps its own words, including `ran in N test(s)`. The time line also gives the phases `agreement coverage`,
   `copy peer impact`, `task baseline metadata`, `agreement record changes` and `ledger fallback routing` where they ran:
@@ -71,6 +73,8 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   own file, or one it imports by name from the file that declares it, a test helper too
   (`import { STEP } from './limits.mjs'`). Its `changed` detail in `show --last` ends with
   `the home of rule INCREMENT: compared because its code changed` (or `because a constant it reads changed: STEP`).
+  Corrected bug: 6.3 observed such a mark only in a `__tests__` folder; the same edit in `tests/` or `test/` printed
+  nothing, so a rule broken there can now make the run red.
 - Exact copy findings and full static reports guide readers to a review tied to the source they inspected when every
   member of the historical group can be verified. An ignore remains available when the group cannot be reviewed.
 - `loosened` names new ledger entries, increased counts, changes to reasons or rules, and new known entries whose

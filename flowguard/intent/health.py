@@ -831,8 +831,9 @@ def copies(change, index, *, before=False, reuse=False, grouped=None):
     return found
 
 
-def copy_peer_impacts(issues, touched, known):
-    """Name all existing peers when exactly one member of an unregistered copy group was edited."""
+def copy_peer_impacts(issues, touched, known, renames_only):
+    """Name all existing peers when exactly one member of an unregistered copy group was edited, by more than a
+    respelling of its own local names (`renames_only(id)`)."""
     from .signals import COPY_PEER_NOTICE, Line, ignore_covers
 
     for issue in issues:
@@ -851,7 +852,7 @@ def copy_peer_impacts(issues, touched, known):
             function, place, difference, _ = edited[0]
             peers = tuple(site for ident, site, _, _ in members if ident != function)
             # A new member's existing impact already names these locations when it differs from every peer.
-            if function in issue.fresh and difference == f'and {", ".join(peers)} differ':
+            if function in issue.fresh and difference == f'and {", ".join(peers)} differ' or renames_only(function):
                 continue
             yield Line('impact', COPY_PEER_NOTICE + issue.name, function,
                        f'{place} changed; same-named peers: {", ".join(peers)}',

@@ -2447,9 +2447,10 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
     metadata_phase = cache.BASELINE_METADATA_PHASE
     prepare = float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0))
-    raw_metadata = os.environ.get('FLOWGUARD_VITEST_BASELINE_METADATA_SECONDS', '')
-    prepare_metadata = float(raw_metadata) if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', raw_metadata) else 0.0
-    if not (math.isfinite(prepare_metadata) and 0 <= prepare_metadata <= prepare):
+    # The part of the preparation that read the task baseline, as its plan holds it. Another preparation can reuse the
+    # plan: its subdivision counts only when the plan's preparation time is this run's.
+    prepare_metadata = data and data['prepare_seconds'] == prepare and data['prepare_baseline_metadata_seconds']
+    if not (type(prepare_metadata) in (int, float) and math.isfinite(prepare_metadata) and 0 <= prepare_metadata <= prepare):
         prepare_metadata = 0.0
     static_seconds = static['seconds'] - sum(static_phases.values()) if static else 0
     static_metadata = static_phases.pop(metadata_phase, 0.0)

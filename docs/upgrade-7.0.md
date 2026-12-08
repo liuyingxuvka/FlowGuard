@@ -51,3 +51,5 @@ changed: late_fee (fees.py:2): (days=5) was 4, now 6; 1/1 inputs differ -> if yo
 ```
 
 **Removed (a counterexample).** 6.3 also printed `changed: plain_fee (fees.py:6): (days=5) was 4, now 6; 1/1 inputs differ`. 7.0 prints no `changed`, `not compared` or `not checked in this run` line for `plain_fee`; only `known` and `impact` lines may name it, such as an impact line naming its `same-named peers`. If `plain_fee` must stay at 4 for five days, mark it with the copy it must match, bind a rule to it, or write an ordinary test such as `assert plain_fee(5) == 4`.
+
+**Corrected (an old bug).** In Vitest, 6.3 observed a test-side `same NAME` mark that a rule binds only in a `__tests__` folder. 7.0 observes it in a `tests` or `test` folder too, so an edit there that breaks the rule now prints its `red` line and fails the run, as it already did in `__tests__`.
