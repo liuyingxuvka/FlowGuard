@@ -108,3 +108,7 @@ source = 'R20261208-bc24 "能不能用我听得懂的话说？"'
 [rule.release-7-1-without-asking]
 text = "When the 7.1 round that follows 7.0 is finished and all its release checks pass, the implementing AI publishes 7.1.0 and merges it to main without asking the owner again."
 source = 'R20261208-7736 picked "直接发布"'
+
+[rule.narrow-but-irreplaceable]
+text = "FlowGuard may stay narrow: it is a good tool when the AI using it knows what it can do with it, finds it convenient, is really helped by it and gets something nothing else gives; it need not do everything."
+source = 'R20261208-50cc "即使它最后的功能是比较窄的，并不是说万能的或者怎么样"'
