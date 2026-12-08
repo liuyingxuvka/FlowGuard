@@ -198,6 +198,48 @@ def test_health_lists_ledger_entries_and_exact_details_without_a_saved_run(backl
     assert 'open' not in current, current
 
 
+@pytest.mark.parametrize('historical', [True, False], ids=['historical', 'new-member'])
+def test_exact_and_grouped_copy_guidance_offer_one_action(tmp_path, historical):
+    preview, export = 'src/preview-total.ts', 'src/export-total.ts'
+    source = '''
+        export function bandTotal(items: number[], rate: number): number {
+          let sum = 0;
+          for (const item of items) {
+            if (item > 10) { sum += item * rate; } else { sum += item; }
+          }
+          return Math.round(sum * 100) / 100;
+        }
+    '''
+    other = {export: source.replace('> 10', '> 20')}
+    files = {preview: source, **other} if historical else {preview: source}
+    root = _commit(tmp_path, files)
+    code, output = _flowguard(root, 'new-task')
+    assert code == 0, output
+    if not historical:
+        _commit(root, other, message='Add another copy after the task starts')
+
+    code, grouped = _flowguard(root, 'check', '--static', '--all')
+    assert code == 0 and grouped.count('python -m flowguard known add ') == 1, grouped
+    code, saved = _flowguard(root, 'show', '--last', '--full')
+    assert code == 0 and saved.count('python -m flowguard known add ') == 1, saved
+    code, exact = _flowguard(root, 'show', 'copies:bandTotal')
+    assert code == 0 and exact.count('python -m flowguard known add ') == 1, exact
+
+    if historical:
+        assert 'copies:bandTotal *' in grouped and '--act reviewed' in grouped, grouped
+        for output in (exact, saved):
+            assert 'known add "copies:bandTotal" --act reviewed --why TEXT --evidence TEXT' in output, output
+    else:
+        assert 'the finding has a member this task introduced' in exact, exact
+        for output in (grouped, exact, saved):
+            assert 'known add copies:bandTotal --act ignore --why TEXT' in output, output
+        code, output = _flowguard(root, 'known', 'add', 'copies:bandTotal', '--act', 'reviewed',
+                                  '--why', 'Preview and export use separate thresholds.',
+                                  '--evidence', 'Read both members and compared their thresholds.')
+        assert code == 2 and 'the finding has a member this task introduced' in output, output
+        assert not (root / '.flowguard/known.toml').exists()
+
+
 def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(tmp_path):
     import tomllib
 
@@ -237,12 +279,15 @@ def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(t
     code, output = _flowguard(root, 'show', 'copies:total2')
     assert code == 0 and 'reviewed, kept with the same evidence' in output, output
     assert row['why'] in output and row['evidence'] in output and row['reviewed_at'] in output, output
+    assert 'python -m flowguard known add ' not in output, output
 
     peer = 'src/copy2_b.ts'
     _write(root, {peer: copies[peer].replace('sum += item * rate;', 'sum += (item * rate);')})
     assert standing() == {'copies:total2'}
-    code, output = _flowguard(root, 'show', 'known.copies-total2')
-    assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
+    for query in ('known.copies-total2', 'copies:total2'):
+        code, output = _flowguard(root, 'show', query)
+        assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
+        assert '--act ignore' not in output, output
 
     # A missing or unreadable member invalidates the historical review without creating a catalog red.
     (root / peer).unlink()

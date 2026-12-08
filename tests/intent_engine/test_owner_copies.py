@@ -1604,10 +1604,13 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
              pyproject='[tool.pytest.ini_options]\npythonpath = ["src", "."]\n')
     step = _decides('copies:_literal', 'they resemble (structural similarity 1.00)',
                     'keeping one implementation or marking each copy same LITERAL makes them agree')
+    review_step = step.replace('1.00', '0.89').replace(
+        'known add copies:_literal --act ignore --why TEXT',
+        'known add "copies:_literal" --act reviewed --why TEXT --evidence TEXT')
     code, text = _static_details(tmp_path)
     assert code == 0 and _block(text)[1:] == [
         'before: copies _literal at build_runtime.py:_literal differed from model_source.py:_literal at task start -> '
-        + step.replace('1.00', '0.89')], text
+        + review_step], text
     brief = brief_lines(load_config(tmp_path))
     assert brief == ['1 open structure issue; highest severity: copy _literal (last check; check --static --all lists each '
                      'with its next step, check --all also copies that drifted apart)'], brief

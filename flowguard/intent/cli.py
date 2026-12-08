@@ -1420,15 +1420,18 @@ def _show_current_structure(cfg, query, entries):
         if not issues:
             return False
         proof, reason = health.review_proof(graph, issues) if start else ('', 'there is no recorded comparison base')
+    can_review = bool(proof) and not entries
+    review_copies = can_review and issues[0].family == 'copies'
     lines = [f'{query}: current structural finding']
     for issue in issues:
         places = dict.fromkeys((*issue.review_sites, *health.finding_places(issue)))
         lines.extend((issue.text, *issue.detail, *(f'    site {site}' for site in places)))
         if issue.step:
-            lines.append(f'    Next: {issue.step}')
+            step = health.copies_review_step(query, issue.step) if review_copies else issue.step
+            lines.append(f'    Next: {step}')
     lines.extend(_known_line(entry) for entry in entries)
-    if proof and not entries:
-        lines.append(f'python -m flowguard known add "{query}" --act reviewed --why TEXT --evidence TEXT records a review')
+    if can_review and not review_copies:
+        lines.append(f'{health.review_command(query)} records a review')
     elif reason:
         lines.append(f'Current review evidence: {reason}')
     display('\n'.join(lines))
@@ -2545,6 +2548,7 @@ def static_check(cfg, *, everything=False, base=None):
     1 for a red line only. Without `base` the first run of a task records HEAD as its baseline when none is recorded; a
     recorded one stays, as in pytest (`cache.task_start`); the title names it as pytest does."""
     started, timing = time.time(), time.perf_counter()
+    from dataclasses import replace
     from . import anchors, health, ledger as fallbacks, owners, signals, sources
     if base is not None and (problem := cache.base_problem(cfg, base)):
         raise MapError(problem)
@@ -2571,6 +2575,10 @@ def static_check(cfg, *, everything=False, base=None):
         if everything and not target:
             catalog = sources.catalog(cfg)
             inventory = health.inventory_items(graph, found, catalog.known.values(), reviewable=bool(baseline) and base is None)
+            reviewable_copies = {item.name for item in inventory if item.category == 'copies' and item.can_review}
+            if reviewable_copies:
+                lines = [replace(line, step=health.copies_review_step(line.name, line.step))
+                         if line.kind == 'before' and line.name in reviewable_copies else line for line in lines]
             active = {entry.finding: entry for entry in catalog.known.values() if entry.act == 'reviewed'}
             for item in inventory:
                 if item.state == 'reviewed':

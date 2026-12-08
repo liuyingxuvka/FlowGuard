@@ -1,5 +1,21 @@
 # Changelog
 
+## v7.0.0 - TBD - Keep decision records visible
+
+- Exact copy findings and full static reports guide readers to a review tied to the source they inspected when every
+  member of the historical group can be verified. An ignore remains available when the group cannot be reviewed.
+
+### Addendum to the 6.3.0 release notes
+
+- The SQL Server reader recognizes string sets constrained by `COLLATE ... IN (...)`. This surfaced three existing
+  `before` findings in a project migration.
+- Ordinary reports count historical fields with multiple writers in the standing backlog. The measured project
+  had 36 open historical structure findings in 6.2.0 and 114 in 6.3.0.
+- Ledger advisories compare a changed handler's reason and review against the same task start (#29). The ledger
+  labels an unmatched entry separately and reserves `Code disappeared` for a verified removal (#36).
+- The task brief distinguishes a map rebuild performed by the current command from a prior map upgrade (#30).
+  It also distinguishes a saved ledger red from the result of a current ledger recheck (#32).
+
 ## v6.3.0 - 2026-12-06 - Keep project tests runnable and scope checks to changes
 
 **Minor release.** Existing check families, command entry points and saved project records remain supported.

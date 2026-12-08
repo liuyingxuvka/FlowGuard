@@ -618,13 +618,27 @@ def _module_functions(change, *, before=False):
     return sorted(rows, key=lambda row: (row[1], row[4], row[0]))
 
 
+def _copies_ignore_command(name):
+    return f'python -m flowguard known add {name} --act ignore --why TEXT'
+
+
 def copies_step(name, resemble, agree):
-    """The step of a `copies` finding (R101): how its copies resemble (`resemble`), what makes them agree (`agree`),
-    that whether they must stay separate is the owner's decision, and the known.toml entry that records it, the one
-    that also takes the finding out of the brief's count (`assess`): PEMEL Studio's build script must not import the
-    app whose helper it copies. Its impact line states it, and its before line's detail (`signals.deliver`)."""
+    """Explain resemblance, agreement and the owner's decision about keeping copies separate (R101).
+
+    Use the ignore command when no proof-bound review is available. The impact line states this guidance,
+    and the before line keeps it in its detail (`signals.deliver`).
+    """
     return (f"{resemble}; {agree}; whether they must stay separate is the owner's decision; "
-            f'if they must: python -m flowguard known add {name} --act ignore --why TEXT')
+            f'if they must: {_copies_ignore_command(name)}')
+
+
+def review_command(name):
+    return f'python -m flowguard known add "{name}" --act reviewed --why TEXT --evidence TEXT'
+
+
+def copies_review_step(name, step):
+    """Use the evidence-bound review command once the current group has been proved reviewable."""
+    return step.replace(_copies_ignore_command(name), review_command(name))
 
 
 DIFF_LINES = 400            # lines of each body `_first_difference` compares at most
