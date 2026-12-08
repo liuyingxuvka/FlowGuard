@@ -65,7 +65,7 @@ def _pick(source):
 def source_text(source, cfg, archive=None):
     """The words a line prints for a source: its quote, or its text when it has none. Words of an option the owner
     picked are printed as what they are, the agent's option and the owner's pick, while the source holds
-    (`catalog_authority`); one that does not hold is printed as the rule writes it, never as his pick, and its red
+    (`catalog_authority`); one that does not hold is printed as the rule writes it, never as their pick, and its red
     says why (R105)."""
     if source.kind == 'picked':
         if catalog_authority(source, cfg, archive)[0]:
@@ -201,16 +201,16 @@ class Archive:
 SELECTED_STEP = 'quote the option: {rid} picked "words"'     # a selected reply holds the option, not the owner's words
 STORE_STEP = "store the owner's words with python -m flowguard req add - --id {rid}"   # a request not stored
 # A pick not stored: a plain request under its id would close the choice route there (the archive is write-once).
-CHOICE_STEP = ('store his reply with the options you offered: python -m flowguard req add REPLY --id {rid} --offer FILE '
+CHOICE_STEP = ('store their reply with the options you offered: python -m flowguard req add REPLY --id {rid} --offer FILE '
                '--picked "TEXT"')
 # A record whose bytes are no text FlowGuard reads (an older `req add` stored any bytes): the archive keeps them
-# (written once) and FlowGuard cannot know which encoding they were meant in, so the route is his original message
+# (written once) and FlowGuard cannot know which encoding they were meant in, so the route is their original message
 # stored again, which supersedes it. The block keeps the fact whole beside such a step (`signals._cap`).
-REREAD_STEP = ('store his original message again as UTF-8 text: python -m flowguard req add FILE --id R<n> '
+REREAD_STEP = ('store their original message again as UTF-8 text: python -m flowguard req add FILE --id R<n> '
                '--supersedes {rid}')
 # Of a choice, the options are the agent's (R105); `as text` keeps the line within the block's WIDTH for a short rule
 # name, so its cut keeps `is no UTF-8 or UTF-16 text` (`req add` takes UTF-8, or UTF-16 with a byte order mark).
-REREAD_CHOICE_STEP = ('store his reply and the options you offered as text: python -m flowguard req add REPLY '
+REREAD_CHOICE_STEP = ('store their reply and the options you offered as text: python -m flowguard req add REPLY '
                       '--id R<n> --offer FILE --picked "TEXT" --supersedes {rid}')
 
 
@@ -227,7 +227,7 @@ def _unreadable(rid, raw, choice, path=None):
 
 def unreadable_reason(reasons):
     """The first of `reasons` (`what -> step`, a result's grey reasons) that is a cited record's bytes being no text
-    (`_unreadable`: its step stores his words again), or None: check --all gives a rule grey for it that step
+    (`_unreadable`: its step stores their words again), or None: check --all gives a rule grey for it that step
     (`cli._owner_rules_unverified`), as no restored observability makes such bytes readable."""
     steps = tuple(step.format(rid='') for step in (REREAD_STEP, REREAD_CHOICE_STEP))
     return next((reason for reason in reasons if reason.rpartition(' -> ')[2].startswith(steps)), None)
@@ -627,7 +627,7 @@ def _request_problem(cfg, archive, rid, quote, matches, revision, baseline, pick
     request, its sidecar, a choice's offer and its retire record as that commit holds them, and the requests of today's
     supersession that it holds); None when it holds. `baseline` only words a supersession this task stored. With
     `picked` (`R106 picked "words"`) the words are those of an option the owner picked in a choice (`_picked_problem`);
-    the owner's own words of a choice are its reply, which a reply he selected without typing does not hold. The step
+    the owner's own words of a choice are its reply, which a reply they selected without typing does not hold. The step
     of a record not stored names the route its form needs: `req add --offer --picked` for a pick (CHOICE_STEP). Bytes
     the quote is compared with that are no UTF-8 or UTF-16 text are this source's problem (`_unreadable`)."""
     row = archive.row(rid)
@@ -791,14 +791,14 @@ def conflict_owners(declarations, cfg, archive):
     """The tail of a conflict between two rules (`declarations`, in the order the line names them) whose sources both
     name a record of the owner (OWNER_KINDS, `rule.<id>` by its entry's source), or '' when one does not: only the owner
     can settle which holds. Each side is judged by `authority` and named by what its source holds (R105); the `(owner
-    ...)` list names only sides that hold: his typed words by the id, `(owner R1, R2) -> the owner's words of the two
-    rules disagree`; a pick by its words, `R1 picked "Three days."`, and `owner R5` on a record whose reply he selected
-    without typing as `R5 selected`, with `CHOICE_NOTE`, never as his words. A side whose source does not hold is named
+    ...)` list names only sides that hold: their typed words by the id, `(owner R1, R2) -> the owner's words of the two
+    rules disagree`; a pick by its words, `R1 picked "Three days."`, and `owner R5` on a record whose reply they selected
+    without typing as `R5 selected`, with `CHOICE_NOTE`, never as their words. A side whose source does not hold is named
     outside that list as the rule writes it, `THREE cites R2 picked "Three days.", which does not hold`, and is neither
-    his choice nor his words (its red says why): `the pick THREE cites` for the picked form or `owner R5` on a selected
+    their choice nor their words (its red says why): `the pick THREE cites` for the picked form or `owner R5` on a selected
     record, `the words THREE cites` for any other, quoted words included (`owner R5` with `quote=`, `THREE cites owner
     R5 "B. Four days.", which does not hold`). Whether a side is a choice follows its source's form, never the record
-    alone: `R5 "words"` and `owner R5` with `quote=` quote his words, which a selected record refuses."""
+    alone: `R5 "words"` and `owner R5` with `quote=` quote their words, which a selected record refuses."""
     sides = []
     for declaration in declarations:
         src = cited(parse(declaration.source), cfg)
@@ -827,7 +827,7 @@ def conflict_owners(declarations, cfg, archive):
     for rule_id, _, choice, holds in sides:
         if holds:
             nouns.append(f"{whose} {'choice' if choice else 'words'} behind {rule_id}")
-            whose = 'his'
+            whose = 'their'
         else:
             nouns.append(f"the {'pick' if choice else 'words'} {rule_id} cites")
     return f"({named}) -> {' and '.join(nouns)} disagree; {settle}"

@@ -8,6 +8,11 @@
   action is other than `ask`. It also names a registered handler that stops passing an error on when its reason and
   rule are unchanged. These notices do not affect the exit code. A new project rule has its own `recorded` line.
 
+### Migration
+
+- If an older FlowGuard rules block treats a one-place bug fix as an agreement, run `python -m flowguard init`
+  to refresh it, or update the block by hand.
+
 ### Addendum to the 6.3.0 release notes
 
 - The SQL Server reader recognizes string sets constrained by `COLLATE ... IN (...)`. This surfaced three existing

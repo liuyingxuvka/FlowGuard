@@ -2788,7 +2788,7 @@ def finish_verified(session, exitstatus):
     the transaction kept the run for show --last), whose lines junit's flowguard::session case carries.
 
     FlowGuard's own error anywhere in this verdict never replaces pytest's outcome (R85): the owner allowed this one
-    broad handler (R106, his pick of option 1A), and only here. The run gives pytest's own summary as usual, then the
+    broad handler (R106, their pick of option 1A), and only here. The run gives pytest's own summary as usual, then the
     block with one line, `red: session: FlowGuard internal error: KeyError: 'app/x.py' (flowguard/intent/owners.py:1342
     stated_now)`, exits non-zero, and keeps the whole traceback for show --last (`_internal_error`). Every other error
     of FlowGuard keeps its own route."""

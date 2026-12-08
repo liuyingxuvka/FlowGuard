@@ -19,7 +19,7 @@ description: Give a coding AI a read-only project check and guard agreements in 
    ```
 
    To pin the source, see the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest).
-   Copy the pinned install command if available, or use the full source commit in place of the tag above.
+   Use its pinned command or the full source commit in place of the tag.
 
 2. Make a disposable copy outside the project. Copy source, tests and relevant settings as ordinary files.
    Exclude `.git`, caches, dependencies, private data, symlinks and junctions. Keep settings and output paths
@@ -42,19 +42,20 @@ description: Give a coding AI a read-only project check and guard agreements in 
 
 ## Daily work
 
-Start with `python -m flowguard new-task`. Read the owner's rules and open items, then run ordinary tests.
-When there are no tests, run `python -m flowguard check --static` and explain that runtime behavior remains untested.
-Use `python -m flowguard show --last` for details. Fix new broken agreements, explain intended changes and say
-who decides open questions.
+Start with `python -m flowguard new-task`. Read owner rules and open items. Run ordinary tests.
+Without tests, run `python -m flowguard check --static` and explain that runtime behavior remains untested.
+Use `python -m flowguard show --last`. Fix new broken agreements, explain intended changes and say who decides.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
 Follow up on named unverified agreements, unchecked ledger files and changed functions that ran in zero tests.
 Run the relevant tests or inspect that code. `ran in project tests` means the project exercised the function.
 `not compared` means “not success”. Only the owner can loosen an agreement.
+Report every `loosened` and `recorded:` line to the owner.
+Cover one-place bug fixes with ordinary regression tests outside agreements.
 
 Handle commands for the owner. Do not model the development task. Use `show "what it decides"` before adding
 a copy. Put independent rules in real test context. Archive only actual owner words. AI handoffs keep their authorship.
-Ask before sharing project material. The [local reference](reference.md) has the next steps.
+Ask before sharing project material. See the [reference](reference.md).
 
 - [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).
 - [Record decisions](reference.md#owner-rules-and-open-items) or [document fallbacks](reference.md#sources-and-fallback-reasons).

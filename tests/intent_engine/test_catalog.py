@@ -1814,7 +1814,7 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
     assert cli.show(cfg, 'rules') == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == 'FlowGuard rules: 22 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
-    # the owner's pick of an option the agent offered holds as his pick, never as his words (R105)
+    # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
     assert sum(line.startswith('rule.') for line in lines) == 22
     assert sum('(quote found in R' in line for line in lines) == 19
     assert sum(line.endswith("picked: the agent's option, the owner's pick)") for line in lines) == 3, lines

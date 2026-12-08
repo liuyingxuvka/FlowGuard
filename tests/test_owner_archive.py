@@ -116,7 +116,7 @@ def test_damaged_retired_sidecar_stays_retired_and_names_the_sidecar(tmp_path, c
     assert retired_requests(root) == {'R1': None}
     row = next(row for row in owner_words(root)['rows'] if row['id'] == 'R1')
     assert row['id'] == 'R1' and row['retired'] and row['edited']
-    assert 'R1.json' in row['edited'] and 'first_line' not in row      # a row holds no words of his
+    assert 'R1.json' in row['edited'] and 'first_line' not in row      # a row holds no owner words
 
 
 def test_show_does_not_present_retired_ai_prose_as_owner_words(tmp_path, capsys):
@@ -197,7 +197,7 @@ def test_stored_request_bytes_have_one_decoder_and_a_row_holds_no_words_of_them(
         _legacy_match((root / '.flowguard/requests/R2.md').read_bytes(), 'four d\u00e4ys')
     assert archive.status('R2', 'four d\u00e4ys') == (
         False, "R2: .flowguard/requests/R2.md is no UTF-8 or UTF-16 text: 'utf-8' codec can't decode byte 0xe4 in "
-               'position 17: invalid continuation byte -> store his original message again as UTF-8 text: python -m '
+               'position 17: invalid continuation byte -> store their original message again as UTF-8 text: python -m '
                'flowguard req add FILE --id R<n> --supersedes R2')
     for row in owner_words(root)['rows']:
         assert 'first_line' not in row and 'extra_lines' not in row, row

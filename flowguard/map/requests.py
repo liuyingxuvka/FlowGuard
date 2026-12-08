@@ -23,7 +23,7 @@ REQUEST_ID = re.compile(r'[A-Za-z][A-Za-z0-9_-]*\Z')
 # offered (`store_choice`, kind `choice`).
 KINDS = ('request', 'glossary', 'adoption', 'choice')
 CHOICE_FIELDS = ('offer', 'picked', 'reply')        # a choice's own sidecar fields; no other kind has one of them
-REPLIES = ('typed', 'selected')     # the owner typed his reply, or picked an option with no words of his own
+REPLIES = ('typed', 'selected')     # the owner typed their reply, or picked an option with no words of their own
 RETIRE_FIELDS = {'id', 'kind', 'not_owner', 'request_sha256', 'retired'}
 
 
@@ -51,12 +51,12 @@ def _occurrences(text: str, part: str) -> int:
 def store_choice(root: Path, reply: bytes, offer: bytes, picked: tuple | list, *, identifier: str | None = None,
                  selected: bool = False, supersedes: tuple | list = (), name: str = 'the reply',
                  offer_name: str = 'the offer') -> dict:
-    """Store the owner's pick among options the agent offered, once, byte for byte (kind `choice`): `reply` is his
-    answer as it reached the agent (with `selected`, the answer an interface returned for a pick he did not type),
-    `offer` the exact text the agent showed him, the agent's words, kept apart in `offers/<id>.md`, and `picked` the
-    whole text of each option he picked as the offer spells it, each occurring exactly once in it (compared after
-    `normalize_newlines`). The mapping from his reply to an option is the agent's statement; it is stored beside the
-    reply, never as his words. A reply or an offer that is no text is refused before anything is written, named by
+    """Store the owner's pick among options the agent offered, once, byte for byte (kind `choice`): `reply` is their
+    answer as it reached the agent (with `selected`, the answer an interface returned for a pick they did not type),
+    `offer` the exact text the agent showed them, the agent's words, kept apart in `offers/<id>.md`, and `picked` the
+    whole text of each option they picked as the offer spells it, each occurring exactly once in it (compared after
+    `normalize_newlines`). The mapping from their reply to an option is the agent's statement; it is stored beside the
+    reply, never as their words. A reply or an offer that is no text is refused before anything is written, named by
     `name` or `offer_name` (`_text_problem`)."""
     if not offer:
         raise MapError('choice_offer_empty: the offer is empty; pass the exact question and options the owner saw, '
@@ -67,7 +67,7 @@ def store_choice(root: Path, reply: bytes, offer: bytes, picked: tuple | list, *
     picked = list(picked)
     if not picked:
         raise MapError('choice_picked_missing: name the option the owner picked with --picked TEXT, its whole text as '
-                       'the offer spells it (once for each option he picked)')
+                       'the offer spells it (once for each option they picked)')
     for number, option in enumerate(picked):
         if not isinstance(option, str) or not option.strip():
             raise MapError(f'choice_picked_empty: a picked option is its text, not {option!r}')
