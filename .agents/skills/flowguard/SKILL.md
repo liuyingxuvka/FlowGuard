@@ -14,8 +14,8 @@ description: Give a coding AI a read-only project check and guard agreements in 
    Use `[languages]` for TS/JS or C, C++ and C#. The C, C++ and C# readers still await real-project validation.
 
    ```bash
-   python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.3.0"
-   python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v6.3.0"
+   python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
+   python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
    ```
 
    To pin the source, see the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest).

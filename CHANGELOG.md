@@ -1,6 +1,6 @@
 # Changelog
 
-## v7.0.0 - TBD - Keep decision records visible
+## v7.0.0 - 2026-12-09 - Keep decision records visible
 
 **Major release.** pytest and Vitest record, replay and report only agreements: functions with a `same NAME` mark, and
 rule homes. An edited function without an agreement is no longer compared before and after.
