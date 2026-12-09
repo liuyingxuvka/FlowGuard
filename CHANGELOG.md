@@ -77,8 +77,8 @@ required. The [upgrade guide](docs/upgrade-7.0.md) gives the migration and examp
   nothing, so a rule broken there can now make the run red.
 - Exact copy findings and full static reports guide readers to a review tied to the source they inspected when every
   member of the historical group can be verified. An ignore remains available when the group cannot be reviewed.
-- `loosened` names new ledger entries, increased counts, changes to reasons or rules, and new known entries whose
-  action is other than `ask` or `reviewed`. It also names a registered handler that stops passing an error on when its
+- `loosened` names new ledger entries, increased counts, changes to reasons, rules or reviews, and new known entries
+  whose action is other than `ask` or `reviewed`. It also names a registered handler that stops passing an error on when its
   reason and rule are unchanged. These notices do not affect the exit code. A new project rule has its own `recorded`
   line.
 - Corrected: in pytest, a call whose arguments are not JSON data no longer counts toward the 20 distinct inputs a

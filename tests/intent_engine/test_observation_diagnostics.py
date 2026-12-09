@@ -1,4 +1,6 @@
 """Refusals name the real Python value and its location without retaining it."""
+from pathlib import Path
+
 from tests._pure_helpers import git, write
 from tests.intent_engine._cli_fixture import calls, last, main, unchecked
 from tests.intent_engine.test_session_finish import _pytest
@@ -63,7 +65,7 @@ def test_current():
     shown = last(tmp_path)
     assert ("changed: dimensions (preview.py:9): () was (5, 6), now (7, 6); 1/1 inputs differ -> if you meant it, say so"
             in shown.splitlines()), shown
-    assert ("changed: basename (preview.py:14): (path=PosixPath('Example.txt')) was 'Example.txt', now 'example.txt'; "
+    assert (f"changed: basename (preview.py:14): (path={Path('Example.txt')!r}) was 'Example.txt', now 'example.txt'; "
             "1/1 inputs differ -> if you meant it, say so") in shown.splitlines(), shown
     # One row per refused subject, with its own reason; `current` is new, so its arguments are never blamed.
     assert unchecked(tmp_path) == {
