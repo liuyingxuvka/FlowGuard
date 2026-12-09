@@ -322,11 +322,13 @@ ACTS = ('leave', 'ask', 'fix', 'ignore', 'reviewed')
 
 @dataclass(frozen=True)
 class CatalogRule:
-    """`[rule.<id>]` of rules.toml: a rule in force, its one-line text and its source (`R<n> "words"`)."""
+    """`[rule.<id>]` of rules.toml: a rule in force, its one-line text and its source (`R<n> "words"`); `every_task`
+    (8.0, `every_task = true`): the rule applies in every task, whatever code the task touches."""
     id: str
     text: str
     source: str
     line: int
+    every_task: bool = False
 
 
 @dataclass(frozen=True)
@@ -367,7 +369,8 @@ def catalog_files(cfg):
 
 RULES, KNOWN = CATALOG_FILES
 PREFIX = {'rule': 'rules', 'known': 'known'}         # the input findings: rules-entry:rule.<id>, known-file:<path>, ...
-RULE_KEYS = ('text', 'source')
+RULE_KEYS = ('text', 'source')         # each one a rule must hold: `_rule_entry` names a missing one
+RULE_OPTIONAL = ('every_task',)        # 8.0: the keys a rule may hold besides them; absent keeps a 7.0 rule's meaning
 REVIEW_KEYS = ('evidence', 'reviewed_at', 'fingerprint')
 KNOWN_KEYS = ('sites', 'why', 'act', 'ask', 'asked', 'fix', 'source', 'finding', *REVIEW_KEYS)
 SHA = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')     # a commit id: what it names never changes
@@ -471,15 +474,19 @@ def _site_problem(cfg, site, revision, *, defer_missing=False):
 
 
 def _rule_entry(value):
-    """(CatalogRule fields, problems) of one `[rule.<id>]` table."""
-    problems = [f'unknown key {key} (a rule has only text and source)' for key in value if key not in RULE_KEYS]
+    """(CatalogRule fields, problems) of one `[rule.<id>]` table. `every_task` has one spelling, `true`; absent, the
+    rule keeps its 7.0 meaning; any other value (`false` too) is a problem of the entry, never read as absent."""
+    shape = f'a rule has {", ".join(RULE_KEYS)} and optionally {" and ".join(RULE_OPTIONAL)}'
+    problems = [f'unknown key {key} ({shape})' for key in value if key not in RULE_KEYS + RULE_OPTIONAL]
     problems += [f'missing {key}' for key in RULE_KEYS if key not in value]
     text, source = value.get('text'), value.get('source')
     if 'text' in value and (not isinstance(text, str) or not text.strip() or '\n' in text or '\r' in text):
         problems.append('text is one line of words')
     if 'source' in value:
         problems.extend(_source_problems(source))
-    return dict(text=text, source=source), problems
+    if 'every_task' in value and value['every_task'] is not True:
+        problems.append(f'every_task is true or absent, not {value["every_task"]!r}')
+    return dict(text=text, source=source, every_task=value.get('every_task') is True), problems
 
 
 def _source_problems(source):
@@ -597,7 +604,8 @@ def _read_catalog(cfg, revision):
                 result.issues.append(_input(f'{PREFIX[table]}-entry:{subject}', subject, place, problems,
                                             f'correct [{subject}] in {name}', [name]))
             elif table == 'rule':
-                result.rules[identifier] = CatalogRule(identifier, fields['text'], fields['source'], lines.get(identifier, 0))
+                result.rules[identifier] = CatalogRule(identifier, fields['text'], fields['source'], lines.get(identifier, 0),
+                                                       every_task=fields['every_task'])
             else:
                 result.known[identifier] = Known(identifier, line=lines.get(identifier, 0), **fields)
     return result

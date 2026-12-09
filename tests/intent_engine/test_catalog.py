@@ -109,7 +109,7 @@ def _problems(found, name):
 
 
 @pytest.mark.parametrize('entry, problem', [
-    ('text = "x"\nsource = \'R1 "w"\'\nwhy = "y"\n', 'unknown key why (a rule has only text and source)'),
+    ('text = "x"\nsource = \'R1 "w"\'\nwhy = "y"\n', 'unknown key why (a rule has text, source and optionally every_task)'),
     ('source = \'R1 "w"\'\n', 'missing text'),
     ('text = "x"\n', 'missing source'),
     ('text = """two\nlines"""\nsource = \'R1 "w"\'\n', 'text is one line of words'),
