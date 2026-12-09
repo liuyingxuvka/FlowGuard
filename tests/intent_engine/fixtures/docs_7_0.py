@@ -6,8 +6,12 @@ was, and where it cannot, the upgrade note says what 7.0 does. Test data, not pr
 Source: commit 1978ef770b86001ab427941ea8888c304fefbe3d ("Release FlowGuard v7.0.0"). Each block below is the line
 range its comment names, byte for byte (`reference_7_0.json` keeps each range's SHA-256): `MARKER` (docs.py:31),
 `_marker_start` and `markers` (docs.py:87-117) and what `markers` needs to run. 7.0 reads a document's bytes with
-`document` (docs.py:63-68): `decode_text` (a BOM selects UTF-8 or UTF-16, else UTF-8), then CRLF and CR become LF,
-and `markers` reads that text: `markers(decode_text(data)[0].replace('\r\n', '\n').replace('\r', '\n'))`.
+`document` (docs.py:64-69), whose text comes from `document_text` (common.py:774-784): `decode_text` (a BOM selects
+UTF-8 or UTF-16, else UTF-8), then CRLF and CR become LF. The copy holds `decode_text` but neither `document` nor
+`document_text`, so it reads decodable text only, as
+`markers(decode_text(data)[0].replace('\r\n', '\n').replace('\r', '\n'))`. On bytes that no such codec reads, the
+copy raises UnicodeDecodeError, where 7.0's `document` gives no text and a problem naming the file
+(`x.md is no UTF-8 or UTF-16 text: ...`), so 7.0 reads no marker in them.
 """
 import re
 
