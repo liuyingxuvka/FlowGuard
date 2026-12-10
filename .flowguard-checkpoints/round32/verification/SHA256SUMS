@@ -7,6 +7,12 @@ aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic
 e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
 dc6006a9a7c87af1eb484a19be31309c9aba812b964b0aa6a36dd32b904ac949  ./r2/per_home_flow_fixture.py
 dac59b1ecbb10cfae888ac790de45359aa53d4a03b6556722597e9a7ab970ae6  ./r2/reference-and-controls.sh
+21400c6d25214ec6ce22fcd02060fd0673dd70445cfb9b6352d5b51ae7d12c52  ./r4-and-r6-prep/README.md
+6a3cf899ee9596865eeda3f1ae9c710942aba7cdafa2edacc3d0faab5e2d181a  ./r4-and-r6-prep/budget-observed.json
+ff41bcc93c27267707ed0595e820503dac42b4bf953b9cc7cfd7c3cb4ebf013e  ./r4-and-r6-prep/census-counts.json
+7c989b6b9e3a58e3dd29bd8a782feab1703e4cd1240c8204fcc01c7408318867  ./r4-and-r6-prep/compare-budget.py
+001db44539d8a0ca84fd89e6b17c0cbc518abb98d1bdd657ea277f5c7eb02e53  ./r4-and-r6-prep/make-fixtures.py
+f50634ca46acca0a8026e5d1d07a6012ba6c2ba71c81cc299f4671a8b1f4abde  ./r4-and-r6-prep/vitest-option-status.json
 43cb65d54a4e14b1e66f38ef5ee905eef33599e7a14d2b661c4da27416f82ed7  ./release-gates/collection-checklist.md
 de9e36a381109b219efd56958a120207765e2bb7ace17d54741b3e46f2fefddc  ./release-gates/static_preflight.py
 990c3719c509303d902770f563f99ef385d20ba28510ad1aa26f18ebfd2bc567  ./removals/checklist.md
