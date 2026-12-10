@@ -38,7 +38,7 @@ from .anchor_syntax import (Anchor, FIELDS_HELP, Issue, Parameter, _DATA_OWNER, 
                             _kind, _lines, _literal_assignment, _literal_member, _locator,
                             _parameter_role, _parts, _position, _projection_path, _removed,
                             _return_type, _source_types, _split_fields, _status, _tokens, _type_id,
-                            _type_node, _unit, foreign_owners, source_facts)
+                            _type_node, _unit, foreign_owners, retired_comment_issues, source_facts)
 
 
 @dataclass
@@ -586,6 +586,22 @@ def parameters_then(index, touched, then):
     return frozenset(old)
 
 
+def retired_source_issues(root, files=None):
+    """Read the former readers' directives without adding those files to the map."""
+    from ..map.inventory import list_files
+    from ..structure.paths import project_files
+    from ..structure.readers.registry import retired_source
+    from ..structure.store import mapped
+
+    candidates = [file for file in (list_files(root) if files is None else files) if retired_source(file)]
+    if not candidates:
+        return ()
+    candidates = mapped(root, candidates)
+    owned = project_files([str(root / file) for file in candidates], root)
+    return tuple(issue for file, inside in zip(candidates, owned) if inside and (root / file).is_file()
+                 for issue in retired_comment_issues(file, (root / file).read_bytes()))
+
+
 def collect(graph):
     """Read the single stored source index, including anchored project tests."""
     entries, problems, field_types = [], [], []
@@ -614,7 +630,7 @@ def collect(graph):
     if table:      # one value gate over the assignment facts of the files that assign a declared field
         problems.extend(value_gate(table, [graph._folded(row) for row in graph.assignments_to(table)
                                            if row['field'] in table]))
-    index = _index(entries, problems)
+    index = _index(entries, [*problems, *retired_source_issues(graph.root)])
     index.root_origins = tuple((item['path'], item['how']) for item in graph.roots())
     return index
 

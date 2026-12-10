@@ -8,20 +8,26 @@ from flowguard.map.common import MapError
 SUFFIXES = {
     '.py':'python', '.js':'javascript', '.jsx':'javascript', '.mjs':'javascript', '.cjs':'javascript',
     '.ts':'typescript', '.mts':'typescript', '.cts':'typescript', '.tsx':'tsx',
-    '.c':'c', '.h':'c', '.cpp':'cpp', '.cc':'cpp', '.cxx':'cpp', '.hpp':'cpp', '.hh':'cpp', '.hxx':'cpp',
-    '.cs':'csharp', '.prisma':'prisma', '.sql':'sql',
+    '.prisma':'prisma', '.sql':'sql',
 }
 SCHEMA_LANGUAGES = ('prisma', 'sql')        # read by FlowGuard's own text readers, no grammar package
 ECMA = ('javascript', 'typescript', 'tsx')
 OTHER_SOURCE = {'.go', '.rs', '.java', '.kt', '.swift', '.m', '.rb', '.php'}
+RETIRED_SOURCE_REASON = 'C, C++ and C# support was removed in 8.0'
+RETIRED_SOURCE_STEP = 'keep the agreement in a supported language, or stay on FlowGuard 7.x for that project'
+_RETIRED_SUFFIXES = {'.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.hpp', '.hxx', '.cs'}
+
+
+def retired_source(path):
+    """Whether an explicit agreement names one of the files the old readers claimed."""
+    return Path(path).suffix.lower() in _RETIRED_SUFFIXES
 
 
 @lru_cache(maxsize=1 << 16)
 def language_for(path):
     """The reader language of a path by its suffix (None for none); a path's answer is kept, as every check asks
     again for the same files."""
-    suffix = Path(path).suffix
-    return 'cpp' if suffix == '.C' else SUFFIXES.get(suffix.lower())
+    return SUFFIXES.get(Path(path).suffix.lower())
 
 
 def module_name(rel):
@@ -36,10 +42,6 @@ def extract(root, rel, data, module, is_test):
         from .prisma import extract as read
     elif language == 'sql':
         from .sql import extract as read
-    elif language in ('c', 'cpp'):
-        from .cfamily import extract as read
-    elif language == 'csharp':
-        from .csharp import extract as read
     else:
         raise ValueError('no source reader for ' + rel)
     return read(root, rel, data, module, is_test)
@@ -59,7 +61,7 @@ def extract_source(root: Path, rel: str, data: bytes, module: str, is_test: bool
             return extract(root, rel, data, module, is_test)
         except (PackageNotFoundError, ModuleNotFoundError) as error:
             missing = getattr(error, 'name', None)
-            if missing not in {'tree-sitter', 'tree_sitter', *GRAMMARS[language][:2]}:
+            if language not in GRAMMARS or missing not in {'tree-sitter', 'tree_sitter', *GRAMMARS[language][:2]}:
                 raise
             raise OptionalReaderUnavailable(f'{rel}: {language} reader unavailable: missing {missing} -> pip install '
                                             '"flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git", '
@@ -76,10 +78,10 @@ def available():
     """Installed delivery, without importing any foreign parser or grammar."""
     from .common import GRAMMARS, optional_version
     result = {'python': dict(installed=True, grammar='stdlib ast', native_home=True, suffixes=['.py'], queries=query_support('python'))}
+    reader_exists = Path(__file__).with_name('ecma.py').is_file()
     for language, (_, package, _) in GRAMMARS.items():
         installed = optional_version(package)
-        reader = 'ecma' if language in ('javascript','typescript','tsx') else 'cfamily' if language in ('c','cpp') else 'csharp'
-        result[language] = dict(queries=query_support(language), installed=installed is not None and Path(__file__).with_name(reader+'.py').is_file(),
+        result[language] = dict(queries=query_support(language), installed=installed is not None and reader_exists,
             grammar=package, grammar_version=installed, native_home=False,
             suffixes=sorted(suffix for suffix, value in SUFFIXES.items() if value == language))
     return result               # prisma/sql need no optional package: their readers ship with FlowGuard
@@ -98,6 +100,5 @@ SUPPORT = {
 
 def query_support(language):
     """A grammar's existence never grants unimplemented fixed-query coverage."""
-    implemented = SUPPORT.get(language, {'nodes','functions','keys','assignments','calls','imports'}
-                              if language in SUFFIXES.values() else set())
+    implemented = SUPPORT.get(language, ())
     return {name: name in implemented for name in QUERIES}

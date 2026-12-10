@@ -11,6 +11,8 @@
   to pin required cases. Explicit Flow readings and request archive supersession keep their existing meaning.
 - Removed `[tool.flowguard] check_lines`. Valid values never changed the report. Delete it and rerun the check, then
   use `python -m flowguard show --last --full` for the full findings.
+- Removed the C, C++ and C# readers. Move explicit agreements to a supported language or keep the project on
+  FlowGuard 7.x. The readers can be restored later from the 7.0.0 source if a project needs them.
 
 ## v7.0.0 - 2026-12-09 - Keep decision records visible
 

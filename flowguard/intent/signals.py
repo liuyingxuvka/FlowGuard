@@ -1967,10 +1967,13 @@ def load_step(message):
     what to do instead (`api.removed`), any other refusal to correct the declaration; until then none of the file is
     checked. A removed name the file reaches only when it runs (`api.distinct(...)`, `flow(**options)`) comes as the
     loader's `IntentError: [line N: ]` text and reads as the static refusal's line."""
+    from ..structure.readers.registry import RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP
     from .api import is_retired_message
     text = ascii_text(message)
     refusal = re.sub(r'\AIntentError: (?:line \d+: )?', '', text)
     what, step = split_step(refusal)
+    if step == RETIRED_SOURCE_STEP and what.endswith(': ' + RETIRED_SOURCE_REASON):
+        return what, step
     if step and is_retired_message(refusal):
         return what, step + '; until then none of its file is checked'
     return text, 'correct this declaration; until then none of its file is checked'
@@ -1978,7 +1981,13 @@ def load_step(message):
 
 def load_finding_name(place, what):
     """Keep distinct migrations on one line of source, sharing the identity across runners."""
+    from ..structure.readers.registry import RETIRED_SOURCE_REASON
     from .api import REMOVED
+
+    subject = what.removesuffix(': ' + RETIRED_SOURCE_REASON)
+    if subject != what:
+        file = place.rpartition(':')[0] or place
+        return f'load:{file}:{subject}'
 
     label, marker, rest = what.partition(' was removed in 8.0')
     if marker and not rest and label.startswith('rule(..., ') and label in REMOVED:

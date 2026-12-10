@@ -2715,7 +2715,8 @@ def static_check(cfg, *, everything=False, base=None):
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
         legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []
-        lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds],
+        retired_declarations = cache.retired_declaration_inputs(cfg)
+        lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds, *retired_declarations],
                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
         standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy)

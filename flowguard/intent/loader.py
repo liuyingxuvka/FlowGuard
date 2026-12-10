@@ -122,13 +122,45 @@ def _retired_rule_call(call):
     return retired_rule_arguments(positional_count, names)
 
 
-def _direct_retirements(tree):
-    """Resolve obsolete SDK calls at module statements and decorators as their names are bound."""
+def sdk_statement_aliases(tree):
+    """SDK names each top-level statement can resolve before its own assignments."""
     from ..structure.query import bindings
 
     aliases = {}
     definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    supported = {'@module', 'rule', 'flow', 'Node', 'Read', 'Relation'}
     for statement in tree.body:
+        yield statement, aliases
+        value = statement.value if isinstance(statement, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
+        introduced = {}
+        if isinstance(statement, definitions):
+            shadowed = {statement.name}
+        elif isinstance(statement, ast.AnnAssign) and value is None:
+            shadowed = set()
+        else:
+            shadowed = bindings(statement)
+        if isinstance(statement, ast.Import) or isinstance(statement, ast.ImportFrom) and not statement.level:
+            imports = api_aliases(ast.Module(body=[statement], type_ignores=[]))
+            introduced.update((name, kind) for name, kind in imports.items() if kind in supported)
+            if isinstance(statement, ast.ImportFrom) and statement.module == 'flowguard.intent':
+                introduced.update((alias.asname or alias.name, '@module') for alias in statement.names
+                                  if alias.name == 'api')
+        else:
+            kind = api_call_name(value, aliases, function=True)
+            if kind in supported:
+                targets = statement.targets if isinstance(statement, ast.Assign) else (
+                    (statement.target,) if isinstance(statement, ast.AnnAssign) else ())
+                introduced.update((target.id, kind) for target in targets if isinstance(target, ast.Name))
+        # Other writes, including conditional assignments and wildcard imports, cannot prove the SDK name.
+        aliases = {name: kind for name, kind in aliases.items()
+                   if name.partition('.')[0] not in shadowed and '*' not in shadowed}
+        aliases.update(introduced)
+
+
+def _direct_retirements(tree):
+    """Resolve obsolete SDK calls at module statements and decorators as their names are bound."""
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    for statement, aliases in sdk_statement_aliases(tree):
         value = statement.value if isinstance(statement, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
         expressions = statement.decorator_list if isinstance(statement, definitions) else (value,)
         for expression in expressions:
@@ -140,30 +172,6 @@ def _direct_retirements(tree):
             elif name == 'rule' and call:
                 for label in _retired_rule_call(expression):
                     yield expression.lineno, expression.col_offset, label
-
-        introduced = {}
-        if isinstance(statement, definitions):
-            shadowed = {statement.name}
-        elif isinstance(statement, ast.AnnAssign) and value is None:
-            shadowed = set()
-        else:
-            shadowed = bindings(statement)
-        if isinstance(statement, ast.Import) or isinstance(statement, ast.ImportFrom) and not statement.level:
-            imports = api_aliases(ast.Module(body=[statement], type_ignores=[]))
-            introduced.update((name, kind) for name, kind in imports.items() if kind in ('@module', 'rule'))
-            if isinstance(statement, ast.ImportFrom) and statement.module == 'flowguard.intent':
-                introduced.update((alias.asname or alias.name, '@module') for alias in statement.names
-                                  if alias.name == 'api')
-        else:
-            kind = api_call_name(value, aliases, function=True)
-            if kind in ('@module', 'rule'):
-                targets = statement.targets if isinstance(statement, ast.Assign) else (
-                    (statement.target,) if isinstance(statement, ast.AnnAssign) else ())
-                introduced.update((target.id, kind) for target in targets if isinstance(target, ast.Name))
-        # Other writes, including conditional assignments and wildcard imports, cannot prove the SDK name.
-        aliases = {name: kind for name, kind in aliases.items()
-                   if name.partition('.')[0] not in shadowed and '*' not in shadowed}
-        aliases.update(introduced)
 
 
 def _removed_names(tree, aliases):
@@ -528,6 +536,7 @@ def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: o
 
 def _validate(model):
     from .cells import kind_of
+    from .sources import _retired_site_problem
 
     def refuse(item, message, line=None):
         model.errors.append(dict(file=model.file_of[item.id], line=line or item.line, msg=f'{item.id}: {message}'))
@@ -537,6 +546,10 @@ def _validate(model):
             parse_source(item.source)
         except IntentError as error:
             refuse(item, str(error))
+        references = item.anchors if isinstance(item, Rule) else (getattr(node, 'reference', None) for node in item.nodes)
+        for reference in references:
+            if isinstance(reference, str) and (problem := _retired_site_problem(reference, reference.rpartition(':')[0])):
+                refuse(item, problem)
     for rule in model.rules.values():
         for name, spec in rule.fields.items():
             try:
