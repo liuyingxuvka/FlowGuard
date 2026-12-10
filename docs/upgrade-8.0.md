@@ -38,3 +38,9 @@ def test_dispatch(approved, rush, expected):
 
 For the owner's archived words, `flowguard req add --supersedes` continues to record that a newer request replaces an
 older one.
+
+## Remove the old check report setting
+
+Delete `check_lines = ...` from `[tool.flowguard]` in `pyproject.toml`. FlowGuard used a fixed report budget even when
+this setting was present. Rerun your check and use `python -m flowguard show --last --full` to see every finding.
+`screen_lines` still controls the compact output of `show NAME`.

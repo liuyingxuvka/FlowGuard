@@ -24,6 +24,7 @@ from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, r
                                     store_choice, store_request)
 from flowguard.structure import build
 from flowguard.structure.query import may_share, tokens
+from flowguard.structure.store import RemovedConfigKey
 from . import cache
 from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON, find_root, load_config
 from .run_report import (BASELINE_FAMILIES as BASELINE_FAMILIES, BRIEF_WIDTH as BRIEF_WIDTH, KNOWN_ORDER as KNOWN_ORDER, KNOWN_WORDS,
@@ -4748,5 +4749,13 @@ def main(argv=None):
     except ClosedOutputPipe:
         raise               # The command entry exits quietly when the consumer closes stdout.
     except (ValueError, MapError, OSError) as error:
+        if isinstance(error, RemovedConfigKey) and (options.command == 'check' or
+                                                   (options.command == 'ledger' and options.operation == 'check')):
+            from . import signals
+            text, _, step = str(error).partition(' -> ')
+            line = signals.Line('red', 'input:pyproject.toml', text=text, step=step, family='input')
+            heading = f'FlowGuard {signals.version()} (configuration refused): 1 red; checks did not run'
+            _show_signals(signals.render_block((line,), title=heading), 1)
+            return 1
         print(f'flowguard: {error}', file=sys.stderr)
         return 2

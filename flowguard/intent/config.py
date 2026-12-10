@@ -51,7 +51,6 @@ class Config:
     exclude: list[str] = field(default_factory=list)
     authority_docs: list[str] = field(default_factory=list)
     screen_lines: int = 40
-    check_lines: int = 20
     skip_policy: str = 'platform'
     ledger_paths: list[str] = field(default_factory=lambda: ['**'])
     ledger_exclude: list[str] = field(default_factory=list)
@@ -86,13 +85,12 @@ def load_config(root=None):
     cfg = Config(root, [root / value for value in settings.get('roots', [])],
                  root / settings.get('intent', 'tests/intent'),
                  list(settings.get('exclude', [])), list(settings.get('authority_docs', [])),
-                 settings.get('screen_lines', 40), settings.get('check_lines', 20), settings.get('skip_policy', 'platform'),
+                 settings.get('screen_lines', 40), settings.get('skip_policy', 'platform'),
                  archives=settings.get('archives'))
     if not cfg.roots and (root / 'src').is_dir():
         cfg.roots = [root / 'src']
-    for value in (cfg.screen_lines, cfg.check_lines):
-        if type(value) is not int or value < 1:
-            raise ValueError('screen_lines and check_lines must be positive whole numbers')
+    if cfg.screen_lines < 1:
+        raise ValueError('screen_lines must be a positive whole number')
     if cfg.skip_policy not in ('platform', 'no_skip', 'forbid'):
         raise ValueError('skip_policy must be platform, no_skip or forbid')
     if 'ledger' in settings:
