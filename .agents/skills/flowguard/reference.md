@@ -199,7 +199,7 @@ FlowGuard 5.0 removed the 4.2 spellings (`sensor`, `owner`): each is red at its 
 
 ## Intent rules and real context
 
-Rules have an ID, decision key, typed fields, source and independent predicate. Literal rows provide inputs, `expect` and `why`; `retired` explains an inapplicable old case. Returning `None` means no opinion. `total=True` makes an uncovered decision an error. `Refused(ValueError, contains="...")` expects a real program exception; a tool error is not that exception.
+Rules have an ID, decision key, typed fields, source and independent predicate. Literal rows provide inputs, `expect` and `why`; `retired` explains an inapplicable old case. Returning `None` means no opinion. Use ordinary tests to cover the input cases that must have a result. `Refused(ValueError, contains="...")` expects a real program exception; a tool error is not that exception.
 
 Boolean and closed-enum domains can be enumerated. Supported numeric, date and duration domains use the current partition reader. Unknown domains remain unverified; a supported result type does not make that type an enumerable input domain.
 

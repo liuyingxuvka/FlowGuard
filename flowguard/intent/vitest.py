@@ -2140,7 +2140,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     for error in model.errors:
         place = f'{error["file"]}:{error["line"]}'
         what, step = signals.load_step(error['msg'])
-        issues.append(signals.finding('input', f'load:{place}', f'load {place}', [what], step,
+        issues.append(signals.finding('input', signals.load_finding_name(place, what), f'load {place}', [what], step,
                                       places=(place,), files=(error['file'],)))
     rule_targets, checked_rules = set(), set()
     for rule in model.rules.values():
@@ -2155,7 +2155,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         # gone, a request superseded in this task) is red, one already broken at task start before; the rule's
         # expectations are checked as pytest's intent items check them. An unconfirmed source (assumed:, a request
         # not stored) adds nothing here, as before.
-        state, reason = source_state(engine, rule, rule.confirmed, rule.quote)
+        state, reason = source_state(engine, rule, rule.quote)
         if state == 'red':
             whats.append(signals.ascii_text(reason))
         elif state == 'before':

@@ -154,7 +154,7 @@ def test_every_reader_of_a_cited_document_decodes_it_as_the_brief_does(tmp_path,
     cfg = load_config(tmp_path)
     assert _authority(cfg, 'doc AGENTS.md "Add numbers exactly."') == (True, 'doc AGENTS.md')
     archive = sources.shared_archive(tmp_path)
-    assert sources.authority(sources.parse('doc AGENTS.md "Add   numbers exactly."'), None, cfg, archive) == (
+    assert sources.authority(sources.parse('doc AGENTS.md "Add   numbers exactly."'), cfg, archive) == (
         True, 'doc AGENTS.md')
     assert ledger._sentence_problem(cfg, ('AGENTS.md', 'One route per function.'), {}) == ''
     assert cli.show(cfg, 'rules') == 0
@@ -170,7 +170,7 @@ def test_every_reader_of_a_cited_document_decodes_it_as_the_brief_does(tmp_path,
                   "continuation byte")
     step = 'save it as UTF-8, or as UTF-16 with its byte order mark'
     assert _authority(cfg, 'doc AGENTS.md "Add numbers exactly."') == (False, f'{unreadable} -> {step}')
-    assert sources.authority(sources.parse('doc AGENTS.md "Add numbers exactly."'), None, cfg, archive) == (
+    assert sources.authority(sources.parse('doc AGENTS.md "Add numbers exactly."'), cfg, archive) == (
         False, f'{unreadable} -> {step}')
     assert ledger._sentence_problem(cfg, ('AGENTS.md', 'One route per function.'), {}) == f'rule file {unreadable}'
 
@@ -188,7 +188,7 @@ def test_rule_id_resolves_to_the_current_entry_whose_own_source_is_checked_stric
         [rule.broken]
         text = "x"
     ''')
-    check = lambda text: sources.authority(sources.parse(text), None, cfg, None)
+    check = lambda text: sources.authority(sources.parse(text), cfg, None)
     assert check('rule.days') == (True, 'rule.days')
     # The permissive matcher would accept the folded whitespace; a strict miss never falls back to it.
     assert check('rule.loose') == (False, 'rule.loose: docs/spec.md does not contain "Weekly  totals." -> quote the document exactly')
@@ -364,7 +364,7 @@ def _engine(tmp_path, source, baseline):
 
 def _state(tmp_path, source, baseline):
     engine, rule = _engine(tmp_path, source, baseline)
-    return sources.source_state(engine, rule, rule.confirmed, rule.quote)
+    return sources.source_state(engine, rule, rule.quote)
 
 
 def test_an_intent_rule_citing_a_rule_is_red_when_this_change_broke_it_and_before_when_it_was_broken(tmp_path):
@@ -388,7 +388,7 @@ def test_an_intent_rule_citing_a_rule_is_red_when_this_change_broke_it_and_befor
     engine = Engine(load(load_config(tmp_path)))
     engine.baseline = base
     rule = engine.m.rules['DAYS2']
-    assert sources.source_state(engine, rule, rule.confirmed, rule.quote)[0] == 'red'
+    assert sources.source_state(engine, rule, rule.quote)[0] == 'red'
     # Without a baseline nothing is compared (plan 2.3, D13, as the static findings): a broken strict source is grey.
     assert _state(tmp_path, 'rule.days', None) == ('grey', reason)
     assert _state(tmp_path, 'R9 "x"', None) == ('grey', "R9 is not stored -> store the owner's words with python -m flowguard req add - --id R9")
@@ -663,7 +663,7 @@ def test_stored_owner_bytes_that_are_no_text_are_the_problem_of_the_source_that_
     unreadable = f"{UNREADABLE.format(rid='R1')} -> {REREAD.format(rid='R1')}"
     assert _authority(cfg, 'R1 "three"') == (False, unreadable)
     assert archive.status('R1', 'three') == (False, unreadable)
-    assert sources.authority(sources.parse('owner R1'), None, cfg, archive, 'three') == (False, unreadable)
+    assert sources.authority(sources.parse('owner R1'), cfg, archive, 'three') == (False, unreadable)
     reply = ("R2: .flowguard/requests/R2.md is no UTF-8 or UTF-16 text: 'utf-8' codec can't decode byte 0xe4 in "
              f"position 12: invalid continuation byte -> {REREAD_CHOICE.format(rid='R2')}")
     assert _authority(cfg, 'R2 "Drei"') == (False, reply)
@@ -690,7 +690,7 @@ def test_stored_owner_bytes_that_are_no_text_are_the_problem_of_the_source_that_
     engine = Engine(load(load_config(tmp_path)))
     engine.baseline = base
     rule = engine.m.rules['THREE']
-    assert sources.source_state(engine, rule, rule.confirmed, rule.quote) == ('grey', unreadable)
+    assert sources.source_state(engine, rule, rule.quote) == ('grey', unreadable)
     # Following the step: their words stored again as UTF-8 text supersede R1, and the source names the new record.
     store_request(tmp_path, 'Loans last three däys.\n'.encode(), identifier='R7', supersedes=['R1'])
     assert _authority(cfg, 'R1 "three"') == (False, "R1 is superseded by R7 -> update it from R7's words")

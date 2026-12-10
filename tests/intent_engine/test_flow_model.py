@@ -575,7 +575,7 @@ def test_capture_plan_rechecks_all_source_digests_during_and_between_cases(tmp_p
          for anchor in index.entries]
 
 
-def replacement_flow(tmp_path, *, wrong=False, overrides=False, conflict=False):
+def replacement_flow(tmp_path, *, wrong=False, conflict=False):
     from flowguard.intent.config import load_config
     from flowguard.intent.loader import load
     from flowguard.intent.engine import Engine
@@ -586,16 +586,14 @@ def replacement_flow(tmp_path, *, wrong=False, overrides=False, conflict=False):
     (tmp_path/'tests/intent').mkdir(parents=True)
     (tmp_path/'pyproject.toml').write_text('[tool.flowguard]\nauthority_docs=["policy.txt"]\n')
     (tmp_path/'policy.txt').write_text('The corrected window permits seven days.\n')
-    relation_key='overrides'if overrides else'supersedes'
     (tmp_path/'tests/intent/policy.py').write_text('''from flowguard.intent import rule,row
-@rule('OLD',decides='window',fields={'days':int},source='doc policy.txt "The corrected window permits seven days."')
-def OLD(days): return days <= 3
-OLD.rows(row(days=3,expect=True,why='old still applicable boundary'),
-         row(days=4,expect=False,why='old fourth day',retired='current owner explicitly permits seven days'))
-@rule('NEW',decides='window',fields={'days':int},source='doc policy.txt "The corrected window permits seven days."',RELATION=[OLD])
-def NEW(days): return days <= 7
-NEW.rows(row(days=4,expect=True,why='new owner permits fourth day'),row(days=8,expect=False,why='eighth day still refused'))
-'''.replace('RELATION',relation_key))
+@rule('LIMIT',decides='window',fields={'days':int},source='doc policy.txt "The corrected window permits seven days."')
+def LIMIT(days): return days <= 7
+LIMIT.rows(row(days=3,expect=True,why='old still applicable boundary'),
+           row(days=4,expect=False,why='old fourth day',retired='current owner explicitly permits seven days'),
+           row(days=4,expect=True,why='new owner permits fourth day'),
+           row(days=8,expect=False,why='eighth day still refused'))
+''')
     if conflict:
         policy=tmp_path/'tests/intent/policy.py'
         policy.write_text(policy.read_text()+"\n@rule('OTHER',decides='window',fields={'days':int},source='doc policy.txt \"The corrected window permits seven days.\"')\ndef OTHER(days): return False\n")
@@ -604,28 +602,32 @@ NEW.rows(row(days=4,expect=True,why='new owner permits fourth day'),row(days=8,e
     native=__import__(module)
     index=collect_sources(tmp_path,[(path.name,module)])
     flow=Flow('WINDOW','doc policy.txt "The corrected window permits seven days."',(Node('accept',phase='return'),),(),
-        relations=(Relation(model.rules['OLD'],{'days':Read('accept','arg.days')},Read('accept'),'accept'),))
+        relations=(Relation(model.rules['LIMIT'],{'days':Read('accept','arg.days')},Read('accept'),'accept'),))
     with Capture(tmp_path,index,'four')as first:native.accept(4)
     with Capture(tmp_path,index,'eight')as second:native.accept(8)
     return flow,index,[*first.events,*second.events],engine
 
 
-@pytest.mark.parametrize('overrides',[False,True])
-def test_flow_relation_uses_current_effective_policy_after_legitimate_replacement(tmp_path,overrides):
-    flow,index,events,engine=replacement_flow(tmp_path,overrides=overrides)
-    old=engine.m.rules['OLD'];new=engine.m.rules['NEW']
-    assert old.eval({'days':4}) is False and engine.effective(old,{'days':4}) is True
-    assert old.all_rows[1].retired=='current owner explicitly permits seven days'
-    if not overrides:
-        assert any(cell=={'days':3} for cell,_,_ in engine._cases_of(new,'rows'))
-    result=runtime_check(flow,events,index,engine=engine)
-    assert result['verdict']=='ok',result
+def test_flow_relation_checks_the_updated_rule_and_retains_its_rows(tmp_path):
+    flow, index, events, engine = replacement_flow(tmp_path)
+    limit = engine.m.rules['LIMIT']
+    retired, = [row for row in limit.all_rows if row.retired]
+    assert (retired.inputs, retired.expect, retired.retired) == (
+        {'days': 4}, False, 'current owner explicitly permits seven days',
+    )
+    assert [(case['days'], expect) for case, expect, _ in engine._cases_of(limit, 'rows')] == [
+        (3, True), (4, True), (8, False),
+    ]
+    result = runtime_check(flow, events, index, engine=engine)
+    assert result['verdict'] == 'ok' and result['checked_relations'] == 2, result
 
 
 def test_wrong_native_code_still_red_under_replacement_policy(tmp_path):
     flow,index,events,engine=replacement_flow(tmp_path,wrong=True)
     result=runtime_check(flow,events,index,engine=engine)
-    assert result['verdict']=='red' and any('NEW' in r or 'OLD' in r for r in result['red']),result
+    assert result['verdict'] == 'red' and result['red'] == [
+        'eight: relation LIMIT disagrees at accept: expected False, actual True',
+    ], result
 
 
 def test_active_rule_conflict_is_red_instead_of_an_arbitrary_expected_value(tmp_path):

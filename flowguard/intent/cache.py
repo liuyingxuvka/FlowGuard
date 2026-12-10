@@ -486,7 +486,7 @@ def scan(cfg, texts=None):
     """Static screen/history facts, using the loader's literal-row validation."""
     texts = texts if texts is not None else {cfg.rel(p): p.read_text(encoding='utf-8-sig') for p in intent_files(cfg)}
     rules, errors, lines = {}, [], 0
-    references, identifiers, flow_calls = [], {}, []
+    identifiers, flow_calls = {}, []
     def expanded(node, bindings, seen=()):
         if isinstance(node, ast.Name) and node.id in bindings and node.id not in seen:
             return expanded(bindings[node.id], bindings, (*seen, node.id))
@@ -537,12 +537,10 @@ def scan(cfg, texts=None):
                 rules[identifier] = dict(id=identifier, decides=values.get('decides', ''), source=values.get('source', ''),
                     kind='rule', file=relative, line=function.lineno, quote=values.get('quote'),
                     doc=ast.get_docstring(function) or '', rows=0, retired=0, homes=[], row_records=[],
-                    uses=[], supersedes=[], overrides=[], total=values.get('total', False),
                     anchors=anchor_names(next((k.value for k in decorator.keywords if k.arg == 'anchor'), None), bindings))
                 field_node = next((k.value for k in decorator.keywords if k.arg == 'fields'), None)
                 rules[identifier]['fields'] = {_literal(key): ast.unparse(value) for key, value in zip(field_node.keys, field_node.values)} if isinstance(field_node, ast.Dict) else {}
                 rules[identifier]['direct_anchors'] = list(rules[identifier]['anchors'])
-                references.append((identifier, names, imported, {k.arg: k.value for k in decorator.keywords}))
         for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
             if api_call_name(call, aliases) == 'flow':
                 keywords = {key.arg: key.value for key in call.keywords}
@@ -554,7 +552,7 @@ def scan(cfg, texts=None):
                     errors.append(dict(file=relative, line=call.lineno, msg=f'duplicate declaration {identifier}'))
                 rules[identifier] = dict(id=identifier, decides='flow', source=_literal(keywords.get('source'), ''),
                     kind='flow', file=relative, line=call.lineno, doc='', rows=0, retired=0,
-                    homes=[], anchors=[], fields={}, row_records=[], uses=[], supersedes=[], overrides=[], total=False)
+                    homes=[], anchors=[], fields={}, row_records=[])
                 flow_calls.append((identifier, names, imported, keywords, bindings, aliases))
             if not isinstance(call.func, ast.Attribute) or not isinstance(call.func.value, ast.Name):
                 continue
@@ -593,9 +591,6 @@ def scan(cfg, texts=None):
         if isinstance(node, ast.Name):
             return [names.get(node.id) or identifiers.get(imported.get(node.id)) or 'unresolved:' + node.id]
         return ['unresolved:' + ast.unparse(node)] if node is not None else []
-    for identifier, names, imported, keywords in references:
-        for field in ('uses', 'supersedes', 'overrides'):
-            rules[identifier][field] = refs(keywords.get(field), names, imported)
     for identifier, names, imported, keywords, bindings, aliases in flow_calls:
         item = rules[identifier]
         nodes = {}
@@ -656,10 +651,6 @@ def scan(cfg, texts=None):
                 rule['anchors'] = list(dict.fromkeys(rule.get('anchors', []) + anchors))
                 rule.setdefault('flows', []).append(identifier)
         item['navigation_unknown'] = list(dict.fromkeys(unknown))
-    for item in rules.values():
-        for old in item.get('supersedes', []):
-            if old in rules:
-                rules[old]['superseded_by'] = item['id']
     return dict(rules=rules, errors=errors, files=sorted(texts), intent_lines=lines)
 
 

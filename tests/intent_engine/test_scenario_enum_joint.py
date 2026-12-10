@@ -46,7 +46,7 @@ def test_case(left_flag: bool, left_detail: Detail, right_flag: bool, right_deta
     app.right_gate(right_flag,int(right_detail))
     assert type(app.approve(left,right)) is bool
 '''
-    intent += '''@rule('TOP',decides='approved',fields={'left_ok':bool,'right_ok':bool},uses=[LEFT,RIGHT],source='doc SPEC.txt "Approval is their conjunction."')
+    intent += '''@rule('TOP',decides='approved',fields={'left_ok':bool,'right_ok':bool},source='doc SPEC.txt "Approval is their conjunction."')
 def TOP(left_ok,right_ok): return left_ok and right_ok
 TOP.rows(row(left_ok=True,right_ok=True,expect=True,why='all true outcomes license approval'))
 flow('JOINT',source='doc SPEC.txt "Approval is their conjunction."',

@@ -43,7 +43,7 @@ def test_quote_anchor_case(quote: QuoteCase):
 def test_authority_anchor_case(quote: QuoteCase):
     with quoted_document(quote.value) as (source, config):
         assert (config.root / 'contract.txt').read_text(encoding='utf-8') == 'alpha beta gamma'
-        answer = authority(source, None, config, None)
+        answer = authority(source, config, None)
         assert type(answer) is tuple and type(answer[0]) is bool
 
 

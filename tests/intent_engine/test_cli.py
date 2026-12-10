@@ -571,15 +571,7 @@ LONGER = """@rule('LONGER',decides='acceptance',fields={'days':int},source='doc 
 def LONGER(days):
     return days <= 4
 """
-# A rule that decides the fourth day over LIMIT, against LIMIT's own row there (`the decision of ... is`).
-FOURTH = """@rule('FOURTH',decides='acceptance',fields={'days':int},overrides=('LIMIT',),source='doc policy.txt "At most three days."')
-def FOURTH(days):
-    return True if days == 4 else None
-"""
-
-
-# Round 22 F2, second review: `gap in` and `row X ... the decision of Y is ...` were sorted by reading the code only.
-@pytest.mark.parametrize('kind', ['code', 'own row', 'conflict', 'gap', 'decision of'])
+@pytest.mark.parametrize('kind', ['code', 'own row', 'conflict'])
 def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check(tmp_path, capsys, kind):
     # Round 22 F2: pytest said "改代码……；需求确实变了：先 req add……再改规则", while check added its own English
     # step to a red without one ("-> show the rule and correct its source, binding or regression rows"): on
@@ -594,13 +586,6 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
         policy.write_text(policy.read_text().replace('row(days=4,expect=False', 'row(days=2,expect=False'))
     if kind == 'conflict':
         policy.write_text(policy.read_text() + LONGER)
-    if kind == 'gap':          # a total rule that decides no negative day
-        policy.write_text(policy.read_text().replace('"At most three days."\')', '"At most three days."\',total=True)')
-                          .replace('    return days <= 3\n', '    return days <= 3 if days >= 0 else None\n'))
-    if kind == 'decision of':  # the code agrees with what decides: only LIMIT's row is red
-        policy.write_text(policy.read_text() + FOURTH)
-        code = root / (root.name + '.py')
-        code.write_text(code.read_text().replace('return days <= 3', 'return days <= 3 or days == 4'))
     # Ordinary runs print one compact red row, with the first action. The receipt keeps each exact red and action.
     steps = {'code': [f'change the code so {root.name}.py:accept follows rule LIMIT', REQ_ADD.strip()],
              'own row': ['correct regression rows or rule tests/intent/policy.py:2 so the rule and its regression rows agree', REQ_ADD.strip()],
@@ -608,9 +593,7 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
              'conflict': ['rules LIMIT and LONGER conflict; only the owner can choose which holds',
                           'when the owner decides, first store their typed words with python -m flowguard req add - --id R<n>, '
                           'or their pick among options you offered with python -m flowguard req add REPLY --id R<n> --offer '
-                          'FILE --picked "TEXT", then update rule tests/intent/policy.py:2'],
-             'gap': ['add rules or regression rows at tests/intent/policy.py:2 so undecided cells have a rule result', REQ_ADD.strip()],
-             'decision of': ['correct regression rows or rule tests/intent/policy.py:2 so the rule and its regression rows agree', REQ_ADD.strip()]}[kind]
+                          'FILE --picked "TEXT", then update rule tests/intent/policy.py:2']}[kind]
     cli.init(cfg)
     capsys.readouterr()
     red_count = 2 if kind == 'conflict' else 1
@@ -639,8 +622,6 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
     assert all(red.endswith(' -> ' + steps[0].replace('tests/intent/policy.py', 'policy.py')) for red in reds), reds
     _, full = detail()
     assert reds == [line.replace('tests/intent/policy.py', 'policy.py') for line in full], reds
-    assert kind not in ('gap', 'decision of') or ('gap in acceptance (total=True)' if kind == 'gap' else
-                                                  'the decision of an overriding rule is T') in full[0], full
     for run in ('check reuses the result pytest saved', 'check again', 'check --all reruns the rule'):
         everything = run.startswith('check --all')
         assert cli_fixture.check(cfg, everything=everything) == 1

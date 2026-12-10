@@ -6,6 +6,9 @@
 
 - Removed the Python `states()` declaration. To migrate it, exercise the field's writers in an ordinary test or
   express the decision in a rule with rows. The source comment for allowed field values remains supported.
+- Removed the rule options `overrides`, `supersedes`, `total`, `uses` and `confirmed`. Each retired option names its
+  migration. Related rules must agree on overlaps, and undecided cases remain visible in `show RULE`. Use ordinary tests
+  to pin required cases. Explicit Flow readings and request archive supersession keep their existing meaning.
 
 ## v7.0.0 - 2026-12-09 - Keep decision records visible
 

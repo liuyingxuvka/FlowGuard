@@ -128,17 +128,13 @@ def test_predicate_error_is_owned_by_its_rule_and_does_not_discard_other_receipt
     assert any(value.get('own_contract') is not None for value in saved.values()), saved
 
 
-def test_failed_lower_predicate_leaves_its_peers_and_dependents_unverified(tmp_path):
+def test_failed_predicate_leaves_its_decision_peers_unverified(tmp_path):
     _commit(tmp_path, {
         'pyproject.toml': PYTEST, 'tests/test_flowguard_intent.py': SENTINEL,
         'policy.py': '''
             # flowguard: same PEER_CHECK(ready)
             def peer(ready: bool) -> bool:
                 return ready
-
-            # flowguard: same PARENT_CHECK(health)
-            def parent(health: bool) -> bool:
-                return health
         ''',
         'tests/intent/ruleset.py': '''
             from flowguard.intent import row, rule
@@ -154,11 +150,6 @@ def test_failed_lower_predicate_leaves_its_peers_and_dependents_unverified(tmp_p
                 return ready
 
             PEER.rows(row(ready=True, expect=True, why='readiness is preserved'))
-
-            @rule('PARENT', decides='opinion', fields={'health': bool}, uses=[BAD],
-                  anchor='PARENT_CHECK', source='assumed: PARENT')
-            def PARENT(health):
-                return health
         ''',
     })
     result = run(tmp_path)
@@ -166,14 +157,13 @@ def test_failed_lower_predicate_leaves_its_peers_and_dependents_unverified(tmp_p
     assert result.returncode == 1 and 'session: FlowGuard internal error' not in text, text
     shown = last(tmp_path)
     assert 'red: rule BAD:' in shown and 'RuntimeError: broken lower input' in shown, shown
-    assert 'red: rule PEER:' not in shown and 'red: rule PARENT:' not in shown, shown
+    assert 'red: rule PEER:' not in shown, shown
     saved = cache.read(load_config(tmp_path))['results']
-    for identifier, reason in [('PEER', 'shared decision is unverified'), ('PARENT', 'BAD lower outcomes are unverified')]:
-        items = saved[identifier]['items'].values()
-        rules, = [value for value in items if value['kind'] == 'rules']
-        assert rules['verdict'] == 'grey' and any(reason in message for message in rules['grey']), rules
-        assert rules['own_contract']['verdict'] == 'grey', rules
-        assert all(value['verdict'] != 'red' for value in items), items
+    items = saved['PEER']['items'].values()
+    rules, = [value for value in items if value['kind'] == 'rules']
+    assert rules['verdict'] == 'grey' and any('shared decision is unverified' in message for message in rules['grey']), rules
+    assert rules['own_contract']['verdict'] == 'grey', rules
+    assert all(value['verdict'] != 'red' for value in items), items
 
 
 def test_fields_mismatch_names_the_other_test_and_data_only_change(tmp_path):

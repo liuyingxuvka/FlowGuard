@@ -26,7 +26,7 @@ from _pytest.python import importtestmodule, path_matches_patterns
 from ..map.common import begin_write, steps_active, timed_step
 from .config import load_config, project_code
 from .engine import Engine
-from .loader import load
+from .loader import load, scenario_plan_edges
 from .readings import classify, classify_collection
 
 SENTINEL = 'test_flowguard_intent'
@@ -287,10 +287,10 @@ class Session:
                 continue
             seen.add(identifier)
             rule = model.rules[identifier]
-            pending.extend(rule.uses)
             pending.extend(other.id for other in model.key(rule.decides) if other.id not in seen)
             for binding in rule.homes:
                 if hasattr(binding, 'scenario'):
+                    pending.extend(child for _, child in scenario_plan_edges(identifier, binding.argument_plan))
                     _prepare_scenario(self.cfg.root, binding)
                 elif getattr(binding, 'anchor', None) and binding.anchor.calibrated_by and not binding.anchor.fields:
                     # A `fields` anchor is checked on its tests' calls; its calibrated test is not rerun.
@@ -1432,7 +1432,7 @@ class Observations:
                         guards[active.id] = ([f'refused by the loader ({self._declared_at(active.id)})'], active.source)
                     elif active.id not in guards:
                         source = self._parsed(active)
-                        valid, reason = authority(source, active.confirmed, self.cfg, state.engine.archive, active.quote)
+                        valid, reason = authority(source, self.cfg, state.engine.archive, active.quote)
                         borrowed = state.engine.borrowed(active)
                         guards[active.id] = (([reason] if not valid else []) + borrowed,
                                              source_text(source, self.cfg, state.engine.archive))
@@ -1445,7 +1445,7 @@ class Observations:
             observed = runtime_check(replace(model, relations=tuple(relations)), state.events, self.index,
                                      rules=state.model.rules, engine=state.engine, _observed_only=True)
             source = self._parsed(model)
-            valid, reason = authority(source, None, self.cfg, state.engine.archive, None)
+            valid, reason = authority(source, self.cfg, state.engine.archive)
             observed['grey'].extend([*grey, *([] if valid else [reason])])
             self.grey.extend(identifier + ': ' + reason for reason in observed['grey'])
             if observed['red']:
@@ -1613,7 +1613,8 @@ class Observations:
                                                               issue.places, old=issue.name in old, detail=issue.detail))
         for error in model.errors:
             place = f'{error["file"]}:{error["line"]}'
-            self._found('input', f'load:{place}', f'load {place}', *signals.load_step(error['msg']), places=(place,),
+            what, step = signals.load_step(error['msg'])
+            self._found('input', signals.load_finding_name(place, what), f'load {place}', what, step, places=(place,),
                         files=(error['file'],))
         from .api import removed
         for place in self.state.marked:
@@ -1912,7 +1913,7 @@ class Observations:
         entry.setdefault('at', []).extend([place] if place and place not in entry['at'] else [])
         # where the code disagrees, else every home (a scenario rule: the places its reds name)
         homes = entry['at'] or sites or [rule.id + ' binding']
-        entry['whats'].sort(key=lambda text: not text.startswith(('self: ', 'row ', 'conflict ', 'gap in ')))
+        entry['whats'].sort(key=lambda text: not text.startswith(('self: ', 'row ', 'conflict ')))
         changed = self.touched if self.baseline_kind == 'task' and sites and not any(
             site.partition(':')[0] in self.touched for site in sites) else ()
         steps = [step.rstrip('; ') for step in signals.rule_steps(rule.id, homes, where, entry['said'], changed_files=changed)]

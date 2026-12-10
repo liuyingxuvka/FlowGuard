@@ -795,10 +795,12 @@ def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys
             def available(days: int) -> bool:
                 return days <= 3
         ''',
+    })
+    _commit(tmp_path, {
         'tests/intent/window.py': '''
             from flowguard.intent import rule, row
 
-            @rule('WINDOW', decides='availability', source='rule.window', fields={'days': int}, anchor='WINDOW', confirmed='R1')
+            @rule('WINDOW', decides='availability', source='rule.window', fields={'days': int}, anchor='WINDOW')
             def WINDOW(days):
                 return days <= 3
 

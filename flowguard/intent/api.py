@@ -31,6 +31,26 @@ def _declare(namespace, item):
 # file that names one before running it (`loader.literal_problems`); in Python, reading the name raises the same text.
 _FLOW_ORDER = 'declare the order as flow(ID, source=..., nodes=[Node(...), ...], edges=[...])'
 _NO_STATE_CHANGES = "delete it; use an ordinary test to check the state change"
+# In their 7.x positional order, including options that used to be legal by keyword.
+_RETIRED_RULE_OPTIONS = {
+    'overrides': 'write the agreed exception in the predicates so overlapping rules agree',
+    'supersedes': 'keep the rule ID and its homes, update its source, and use row(retired=...) for a retired case',
+    'total': 'exercise the required cases in an ordinary test',
+    'uses': 'declare the lower reading with a Flow Node and Relation, or cover it with an ordinary test',
+    'confirmed': 'cite the recorded owner words, choice or authorized document directly',
+}
+
+
+def _rule_form(name):
+    return f'rule(..., {name}=...)'
+
+
+def retired_rule_arguments(positional_count, keyword_names):
+    """The retired options present in a call, in the old signature's order."""
+    return tuple(_rule_form(name) for index, name in enumerate(_RETIRED_RULE_OPTIONS, 4)
+                 if positional_count > index or name in keyword_names)
+
+
 REMOVED = {
     'precedes': _FLOW_ORDER,
     'guarded_by': _FLOW_ORDER,
@@ -38,19 +58,21 @@ REMOVED = {
     'Transition': _NO_STATE_CHANGES,
     'flow(transitions=)': "delete transitions= from this flow; 5.0 checks no state changes",
     'checks': 'bind the rule to its scenario test with flow(ID, ..., relations=[Relation(RULE, {...}, Read(...))])',
-    'distinct': ('delete it; two rules of one decides= key must agree unless one overrides= the other, and '
+    'distinct': ('delete it; make rules sharing a decides= key agree where they overlap, and '
                  'python -m flowguard known add copies:NAME --act ignore --why TEXT records copies that are meant to differ '
                  'once python -m flowguard check --all lists them'),
     'structure_rule': 'delete it; use the ledger for a fallback or an ordinary test for the source fact',
     'allow': 'delete it with its structure_rule',
     'states': 'write an ordinary test, or a rule with rows',
+    **{_rule_form(name): step for name, step in _RETIRED_RULE_OPTIONS.items()},
     'pytest.mark.rule': 'delete the marker; a rule is checked at its anchors, not through marked tests',
 }
 
 
 def removed(name):
     """The diagnostic shared by the SDK and the loader for a retired name."""
-    label, version = ('states()', '8.0') if name == 'states' else (name, '5.0')
+    label = 'states()' if name == 'states' else name
+    version = '8.0' if name == 'states' or name.startswith('rule(..., ') else '5.0'
     return f'{label} was removed in {version} -> {REMOVED[name]}'
 
 
@@ -154,14 +176,8 @@ class _AnchorBinding:
         return self.target.replace(':', '.')
 
 
-def _ids(value) -> tuple:
-    values = value if isinstance(value, (list, tuple, set, frozenset)) else [value] if value else []
-    return tuple(v.id if isinstance(v, Rule) else v for v in values)
-
-
 class Rule:
-    def __init__(self, id, decides, source, fields, pred, overrides=(), supersedes=(), total=False, uses=(),
-                 confirmed=None, equivalent=(), quote=None, anchor=()):
+    def __init__(self, id, decides, source, fields, pred, *, equivalent=(), quote=None, anchor=()):
         line = pred.__code__.co_firstlineno
         if not isinstance(id, str) or not ID.match(id):
             raise IntentError(f"line {line}: rule id must be a word such as STANDING, got {id!r}")
@@ -177,8 +193,7 @@ class Rule:
             raise IntentError(f"line {line}: rule {id}: the predicate's parameters {params} must be the fields "
                               f"{sorted(fields)}")
         self.id, self.decides, self.source, self.fields, self.pred = id, decides, source, dict(fields), pred
-        self.overrides, self.supersedes, self.uses = _ids(overrides), _ids(supersedes), _ids(uses)
-        self.total, self.confirmed, self.line = bool(total), confirmed, line
+        self.line = line
         self.quote = quote
         self.equivalent = equivalents(equivalent, line)
         self.file = pred.__code__.co_filename
@@ -215,12 +230,17 @@ class Rule:
         return f"<rule {self.id} decides {self.decides}>"
 
 
-def rule(id, decides, source, fields, overrides=(), supersedes=(), total=False, uses=(), confirmed=None,
-         equivalent=(), quote=None, anchor=()):
+def rule(id, decides, source, fields, *legacy, equivalent=(), quote=None, anchor=(), **options):
     """Declare a rule on a partial predicate; the predicate's parameters are the fields."""
+    if retired := retired_rule_arguments(4 + len(legacy), options):
+        raise IntentError(removed(retired[0]))
+    if options:
+        raise TypeError(f'rule() got an unexpected keyword argument {next(iter(options))!r}')
+
     def wrap(pred):
-        r = Rule(id, decides, source, fields, pred, overrides, supersedes, total, uses, confirmed, equivalent, quote, anchor)
-        return _declare(sys._getframe(1).f_globals, r)
+        item = Rule(id, decides, source, fields, pred, equivalent=equivalent, quote=quote, anchor=anchor)
+        return _declare(sys._getframe(1).f_globals, item)
+
     return wrap
 
 

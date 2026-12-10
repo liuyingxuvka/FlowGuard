@@ -67,7 +67,7 @@ def {middle}(flag: bool, detail: {detail_type}, spare: bool) -> bool:
         return True
     return False
 '''
-            intent += f'''@rule('{middle.upper()}',decides='{middle}_ok',source='doc SPEC.txt "Each gate returns flag; detail is incidental."',fields={{'{leaf}_ok':bool,'spare':bool}},uses=[{leaf.upper()}])
+            intent += f'''@rule('{middle.upper()}',decides='{middle}_ok',source='doc SPEC.txt "Each gate returns flag; detail is incidental."',fields={{'{leaf}_ok':bool,'spare':bool}})
 def {middle.upper()}({leaf}_ok,spare): return {leaf}_ok
 '''
     gates = ' and '.join((f'{level}({leaf}.flag, {leaf}.detail, {leaf}.spare)' if nested
@@ -98,7 +98,7 @@ def approve({', '.join(name + ': object' for name in names)}) -> bool:
     schema = ','.join(repr(name + '_ok') + ':bool' for name in levels)
     arguments = ','.join(name + '_ok' for name in levels)
     condition = ' and '.join(name + '_ok' for name in levels)
-    intent += f'''@rule('TOP',decides='approved',source='doc SPEC.txt "Approval is exactly the conjunction of the gate outcomes."',fields={{{schema}}},uses=[{','.join(name.upper()for name in levels)}])
+    intent += f'''@rule('TOP',decides='approved',source='doc SPEC.txt "Approval is exactly the conjunction of the gate outcomes."',fields={{{schema}}})
 def TOP({arguments}): return {condition}
 TOP.rows(row({','.join(name + '_ok=True'for name in levels)},expect=True,why='approved outcomes are sufficient together'))
 '''
@@ -153,6 +153,44 @@ def parts(model, engine, identifier):
 
 
 
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_only_a_proved_lower_range_restricts_its_own_generated_cases(tmp_path, partial, source_sessions):
+    model, _ = project(tmp_path)
+    module = model.rules['LEFT'].homes[0].target.partition(':')[0]
+    source = model.cfg.root / (module + '.py')
+    original = source.read_text()
+    gate = 'def left_gate(flag: bool, detail: bool) -> bool:\n    if flag:\n        return True\n    return False\n'
+    assert gate in original
+    source.write_text(original.replace(gate, 'def left_gate(flag: bool, detail: bool) -> bool:\n    return True\n') + """
+# flowguard: same DIRECT_APPROVAL(left_ok: left_ok, right_ok: right_ok) -> accepted: bool
+def direct_approval(left_ok: bool, right_ok: bool) -> bool:
+    return left_ok and right_ok
+""")
+    policy = model.cfg.root / 'tests/intent/policy.py'
+    original = policy.read_text()
+    old = 'def LEFT(flag,detail): return flag'
+    assert old in original
+    predicate = 'True if flag else None' if partial else 'True'
+    modified = original.replace(old, 'def LEFT(flag,detail): return ' + predicate)
+    modified = modified.replace(",row(flag=False,detail=False,expect=False,why='refusal with baseline detail')", '', 1)
+    old = "fields={'left_ok':bool,'right_ok':bool})"
+    assert old in modified
+    modified = modified.replace(old, "fields={'left_ok':bool,'right_ok':bool},anchor='DIRECT_APPROVAL')")
+    modified += "TOP.rows(row(left_ok=False,right_ok=True,expect=False,why='explicit refusal remains an input'))\n"
+    policy.write_text(modified)
+    model = load(model.cfg)
+    assert not model.errors, model.errors
+    engine = Engine(model)
+    top = model.rules['TOP']
+    scenario_home, = [home for home in top.homes if hasattr(home, 'argument_plan')]
+    direct_home, = [home for home in top.homes if not hasattr(home, 'argument_plan')]
+    with native(engine):
+        assert len(engine.cases(top, direct_home, 'cells')) == 4
+        assert len(engine.cases(top, scenario_home, 'cells')) == (4 if partial else 2)
+        rows = engine.cases(top, scenario_home, 'rows')
+    assert any(not inputs['left_ok'] and expected is False for inputs, expected, _ in rows), rows
 
 
 def test_an_unreadable_lower_domain_does_not_claim_joint_coverage(tmp_path):

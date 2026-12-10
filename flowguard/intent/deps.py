@@ -733,7 +733,7 @@ def record(cfg, model, rule, results, graph, now=None, found=None):
             source = cited(source, cfg, now.catalog())
         if source.kind == 'doc':
             seeds.add(source.path)
-        for rid in source.rids + ((declaration.confirmed,) if getattr(declaration, 'confirmed', None) else ()):
+        for rid in source.rids:
             seeds.update('.flowguard/requests/' + rid + suffix for suffix in ('.md', '.json'))
             seeds.add(offer_path(rid).as_posix())        # a choice's offered options ('gone' for any other record)
             authorities.add(rid)
@@ -772,11 +772,15 @@ def reusable(data, identifier, now):
 
 
 def affected(data, model, now):
+    from .loader import scenario_plan_edges
     chosen = {identifier for identifier in model.rules if not reusable(data, identifier, now)}
+    children = {rule.id: {child for home in rule.homes if hasattr(home, 'argument_plan')
+                          for _, child in scenario_plan_edges(rule.id, home.argument_plan)}
+                for rule in model.rules.values()}
     while True:
         before = set(chosen)
         keys = {model.rules[identifier].decides for identifier in chosen}
-        chosen.update(rule.id for rule in model.rules.values() if rule.decides in keys or set(rule.uses) & chosen)
+        chosen.update(rule.id for rule in model.rules.values() if rule.decides in keys or children[rule.id] & chosen)
         if chosen == before:
             return sorted(chosen)
 

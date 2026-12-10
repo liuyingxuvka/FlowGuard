@@ -15,7 +15,7 @@ from flowguard.intent.flow import Capture, check_flow
 from flowguard.intent.loader import load
 
 
-def project(tmp_path, *, supersedes=False):
+def project(tmp_path):
     root = tmp_path / ('projection_' + uuid.uuid4().hex)
     (root / 'tests/intent').mkdir(parents=True)
     module = 'projection_app_' + uuid.uuid4().hex
@@ -49,7 +49,7 @@ def test_case(flag: bool, detail: bool, stock: bool):
 @rule('LOWER',decides='allowed',fields={'flag':bool,'detail':bool},source='doc SPEC.txt "Lower allows flag, detail is incidental."')
 def LOWER(flag,detail): return flag
 LOWER.rows(row(flag=True,detail=False,expect=True,why='flag permits'),row(flag=False,detail=False,expect=False,why='flag blocks'))
-@rule('TOP',decides='top',fields={'allowed':bool,'stock':bool},uses=[LOWER],source='doc SPEC.txt "Upper requires lower and stock."')
+@rule('TOP',decides='top',fields={'allowed':bool,'stock':bool},source='doc SPEC.txt "Upper requires lower and stock."')
 def TOP(allowed,stock): return allowed and stock
 TOP.rows(row(allowed=True,stock=True,expect=True,why='both are necessary'))
 flow('GATES',source='doc SPEC.txt "Upper requires lower and stock."',
@@ -58,27 +58,19 @@ flow('GATES',source='doc SPEC.txt "Upper requires lower and stock."',
  relations=[Relation('LOWER',{'flag':Read('case','arg.flag'),'detail':Read('case','arg.detail')},Read('lower',equals=None),on='lower'),
             Relation('TOP',{'allowed':Read('lower',equals=None),'stock':Read('case','arg.stock')},Read('upper'),on='upper')])
 ''')
-    if supersedes:
-        path = root / 'tests/intent/policy.py'
-        path.write_text(path.read_text() + """
-@rule('CURRENT',decides='allowed',fields={'flag':bool,'detail':bool},supersedes=[LOWER],source='doc SPEC.txt \"Lower allows flag, detail is incidental.\"')
-def CURRENT(flag,detail): return flag
-""")
     model = load(root=root)
     assert not model.errors, model.errors
     return model, Engine(model), module, native
 
 
-def verified(tmp_path, *, flag=True, detail=False, stock=True, supersedes=False):
-    model, _, module, native = project(tmp_path, supersedes=supersedes)
+def verified(tmp_path, *, flag=True, detail=False, stock=True):
+    model, _, module, native = project(tmp_path)
     engine = source_engine(model)
     with _execution_session(model.cfg.root), calibration._execution_session(model.cfg.root):
         for rule in model.rules.values():
             for home in rule.homes:
                 assert calibration._prepare_scenario(model.cfg.root, home)['status'] == 'ok'
         for rule in model.rules.values():
-            if rule not in model.active(rule.decides):
-                continue
             home = rule.homes[0]
             parts = [engine.run_rules(rule), *(dict(engine.run_home(rule, home, part), target=home.target)
                        for part in ('rows', 'cells')), dict(engine.run_live(rule, home), target=home.target)]
@@ -118,12 +110,16 @@ def captured_case(model, *, flag=True, detail=False, stock=True):
 
 
 
-def test_complete_cli_checks_the_same_projected_lower_flow(tmp_path):
-    from flowguard.intent import cli
+def test_complete_cli_reports_an_unverified_projected_lower_flow(tmp_path):
+    from flowguard.intent import cache
     model, _, _, _ = project(tmp_path)
     (model.cfg.root / 'tests/test_flowguard_intent.py').write_text(
         'def test_flowguard_intent(request):\n from flowguard.intent.plugin import sentinel\n sentinel(request.config)\n')
     assert run_check(model.cfg, everything=True) == 0
+    flow = cache.read(model.cfg)['results']['GATES']['items']['tests/intent/policy.py::GATES[flow]']
+    assert flow['verdict'] == 'grey' and not flow['red'], flow
+    assert 'lower: lower model LOWER has no verified finite output contract' in flow['grey'], flow
+    assert any('lower output cannot be exported from an incomplete contract' in reason for reason in flow['grey']), flow
 
 
 def test_complete_cli_keeps_a_real_wrong_projected_lower_result_red(tmp_path):
