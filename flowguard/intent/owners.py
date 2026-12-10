@@ -2560,7 +2560,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     with timed_step('map owner pairs'):
         found.extend(stage('owner pairs', lambda: owner_pairs(change, index)))
     with timed_step('map rule sources'):
-        found.extend(sources.findings(cfg, graph, change))
+        found.extend(sources.findings(cfg, graph, change, everything=everything))
         found.extend(stage('loosened', lambda: loosened(change, index)))
     with timed_step('map values and declarations'):
         found.extend(stage('literals', lambda: literal_findings(change, index)))

@@ -1331,9 +1331,15 @@ class Observations:
         return calls, list(dict.fromkeys(reasons))
 
     def _named_test(self, nodeid, selector):
-        file, _, name = selector.partition('::')
+        """Whether the pytest node id `nodeid` is the test a `calibrated_by=` name (`selector`, read by
+        `sources.parse_test_name`) names, as 7.0 compares them: the whole name after the path exactly (`test_y` is not
+        `test_y[a]`), and the same file, each path resolved from its own root (pytest's rootpath may differ from the
+        project's). A name the parser refuses names no test, on every platform: a backslash in its path too."""
+        from .sources import parse_test_name
+        named, problem = parse_test_name(selector)
         test_file, _, test_name = nodeid.partition('::')
-        return test_name == name and (self.state.config.rootpath / test_file).resolve() == (self.cfg.root / file).resolve()
+        return not problem and test_name == named.member \
+            and (self.state.config.rootpath / test_file).resolve() == (self.cfg.root / named.path).resolve()
 
     def _rule_signals(self):
         """Check already observed values; partial pytest never invents full receipts."""
@@ -1386,7 +1392,8 @@ class Observations:
                     if expected is not None and not outcome_eq(expected, actual):
                         said = f'{C.show_cell(inputs)} -> rule {C.show_value(expected)}, code {C.show_value(actual)}'
                         selector = point['anchor'].calibrated_by if point['anchor'] else ''
-                        named = tuple(rule_call_detail(test, inputs, selector) for test in sorted(reading.tests) if test)
+                        named = tuple(rule_call_detail(test, inputs, bool(selector) and not self._named_test(test, selector))
+                                      for test in sorted(reading.tests) if test)
                         self._rule_red(rule, f'{said} at {self._site(point["target"])}', place=self._site(point['target']),
                                        detail=named)
                         break
@@ -2319,6 +2326,7 @@ def _finish_collection(session, state):
     with _uncollected():
         state.observations = Observations(state)
     state.engine.call_sites = state.observations.rule_calls
+    state.engine.named_test = state.observations._named_test
     state.engine.baseline = state.observations.runtime.baseline
     state.engine.parameters_then = state.observations._parameters_then
     state.source_items = tuple(item for item in session.items if not isinstance(item, IntentItem) and item.name != SENTINEL)

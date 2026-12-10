@@ -322,11 +322,20 @@ ACTS = ('leave', 'ask', 'fix', 'ignore', 'reviewed')
 
 @dataclass(frozen=True)
 class CatalogRule:
-    """`[rule.<id>]` of rules.toml: a rule in force, its one-line text and its source (`R<n> "words"`)."""
+    """`[rule.<id>]` of rules.toml: a rule in force, its one-line text and its source (`R<n> "words"`); `every_task`
+    (8.0, `every_task = true`): the rule applies in every task, whatever code the task touches. `sites` (8.0) are the
+    places (`path:symbol`, as a known entry's) whose code the rule governs; `nodes`, `files` and `resolved` are those
+    sites resolved on the map, as `Known` holds them (`catalog_sites`), a site that names nothing resolving to no node
+    and no file."""
     id: str
     text: str
     source: str
     line: int
+    every_task: bool = False
+    sites: tuple = ()
+    nodes: frozenset = frozenset()
+    files: frozenset = frozenset()
+    resolved: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -367,7 +376,8 @@ def catalog_files(cfg):
 
 RULES, KNOWN = CATALOG_FILES
 PREFIX = {'rule': 'rules', 'known': 'known'}         # the input findings: rules-entry:rule.<id>, known-file:<path>, ...
-RULE_KEYS = ('text', 'source')
+RULE_KEYS = ('text', 'source')         # each one a rule must hold: `_rule_entry` names a missing one
+RULE_OPTIONAL = ('every_task',)        # 8.0: the keys a rule may hold besides them; absent keeps a 7.0 rule's meaning
 REVIEW_KEYS = ('evidence', 'reviewed_at', 'fingerprint')
 KNOWN_KEYS = ('sites', 'why', 'act', 'ask', 'asked', 'fix', 'source', 'finding', *REVIEW_KEYS)
 SHA = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')     # a commit id: what it names never changes
@@ -427,15 +437,19 @@ def _load(raw):
         return None, str(error)
 
 
-def _input(name, subject, place, problems, step, files):
+def _input(name, subject, place, problems, step, files, *, fresh=True, touched=False):
     """The input finding of an invalid catalog file or entry: red in every run (D4), it closes and checks nothing.
     Its line names the file or entry once, as its subject (`red: known.x: act is one of ...`): `place` (the file, or
-    `file:table.id`) is the line's place without being repeated in its text."""
+    `file:table.id`) is the line's place without being repeated in its text. A rule site that names nothing
+    (`catalog_sites`) is new (`fresh`) only when this change caused it, else `before`, a line of the daily block when
+    this change touches one of `files` or, `touched`, its rule's entry or what the site names otherwise
+    (`Issue.record_touched`)."""
     from .health import Issue
     what = '; '.join(problems)
     # Rank 0 (health.LINES_ONLY): the 4.3 lines report it, and the brief's count of structure problems leaves it out.
     return Issue(name, 0, subject, f'{subject}: {what}', step, files=frozenset(files), family='input',
-                 subject=subject, parts=(('', (place,), what, step),), fresh=frozenset({''}), detail=tuple(problems))
+                 subject=subject, parts=(('', (place,), what, step),), fresh=frozenset({''}) if fresh else frozenset(),
+                 detail=tuple(problems), record_touched=touched)
 
 
 def _date_problem(text):
@@ -452,7 +466,7 @@ def _date_problem(text):
 def _site_problem(cfg, site, revision, *, defer_missing=False):
     """'' for a site spelt `path:symbol`, its path relative to the repository (and a file of the working tree), or for
     a Markdown file's path alone (a document), else what is wrong. Which function, method, holder.method, constant
-    or Model.field it names is read on the map (`known_sites`)."""
+    or Model.field it names is read on the map (`catalog_sites`)."""
     if not isinstance(site, str) or not site:
         return f'a site is a string path:symbol, not {site!r}'
     path, colon, symbol = site.rpartition(':')
@@ -470,16 +484,51 @@ def _site_problem(cfg, site, revision, *, defer_missing=False):
     return ''
 
 
+@dataclass(frozen=True)
+class NamedTest:
+    """One test as a `calibrated_by=` name spells it (`parse_test_name`)."""
+    path: str           # its file as spelt before the first `::`; the run and the map read it from the project root
+    member: str         # everything after that `::`, as pytest's node id spells it: `Class::name[param]`
+    names: tuple        # the `::` parts before the parameter id: the classes, outermost first, then the function
+    param: str | None   # the parameter id between the brackets ('' for pytest's empty id `[]`), or None without one
+
+
+def parse_test_name(text):
+    """(NamedTest, '') of a test named as `calibrated_by=` names it, pytest's node id from the project root:
+    `path::name` or `path::Class::name` (a class may hold classes), either with `[parameter id]`; else (None, what is
+    wrong). It refuses only what names no test on any platform, and a backslash in the path, which named the test on
+    Windows only: 7.0 compared every other spelling, so `./x`, `a/../b`, `a//b`, an absolute path inside the project,
+    pytest's empty parameter id `[]` and a doctest's `module.function` keep naming their test. The one reader of such a
+    name: the plugin's match (`Observations._named_test`), the calibrated test's lookup (`calibration._context`) and
+    `named_test`."""
+    path, separator, member = text.partition('::')
+    if not separator or not path:
+        return None, f'{text} names no test: write path::name, the path relative to the project'
+    if '\\' in path:
+        return None, f'{text} spells its path with a backslash: write it with forward slashes, as pytest does'
+    head, bracket, rest = member.partition('[')
+    names = tuple(head.split('::'))
+    if not all(names):
+        return None, f'{text} needs a test name after the path: name or Class::name, either with [parameter id]'
+    if bracket and not rest.endswith(']'):
+        return None, f'{text} opens a [parameter id] that does not end the name'
+    return NamedTest(path, member, names, rest[:-1] if bracket else None), ''
+
+
 def _rule_entry(value):
-    """(CatalogRule fields, problems) of one `[rule.<id>]` table."""
-    problems = [f'unknown key {key} (a rule has only text and source)' for key in value if key not in RULE_KEYS]
+    """(CatalogRule fields, problems) of one `[rule.<id>]` table. `every_task` has one spelling, `true`; absent, the
+    rule keeps its 7.0 meaning; any other value (`false` too) is a problem of the entry, never read as absent."""
+    shape = f'a rule has {", ".join(RULE_KEYS)} and optionally {" and ".join(RULE_OPTIONAL)}'
+    problems = [f'unknown key {key} ({shape})' for key in value if key not in RULE_KEYS + RULE_OPTIONAL]
     problems += [f'missing {key}' for key in RULE_KEYS if key not in value]
     text, source = value.get('text'), value.get('source')
     if 'text' in value and (not isinstance(text, str) or not text.strip() or '\n' in text or '\r' in text):
         problems.append('text is one line of words')
     if 'source' in value:
         problems.extend(_source_problems(source))
-    return dict(text=text, source=source), problems
+    if 'every_task' in value and value['every_task'] is not True:
+        problems.append(f'every_task is true or absent, not {value["every_task"]!r}')
+    return dict(text=text, source=source, every_task=value.get('every_task') is True), problems
 
 
 def _source_problems(source):
@@ -557,7 +606,7 @@ def catalog(cfg, revision=None):
     rules and known entries by id in file order, and one input finding (family 'input') per file that is not UTF-8
     TOML, per table outside `[rule.<id>]` / `[known.<id>]` and per invalid entry, which is left out (fail-closed: a
     valid site beside an invalid one does not make the entry count). A missing file is an empty part. The sites are
-    resolved on the map by `known_sites`; the words of the sources are checked by `catalog_authority`."""
+    resolved on the map by `catalog_sites`; the words of the sources are checked by `catalog_authority`."""
     return _held(cfg, revision, 'catalog', lambda: _read_catalog(cfg, revision))
 
 
@@ -597,7 +646,8 @@ def _read_catalog(cfg, revision):
                 result.issues.append(_input(f'{PREFIX[table]}-entry:{subject}', subject, place, problems,
                                             f'correct [{subject}] in {name}', [name]))
             elif table == 'rule':
-                result.rules[identifier] = CatalogRule(identifier, fields['text'], fields['source'], lines.get(identifier, 0))
+                result.rules[identifier] = CatalogRule(identifier, fields['text'], fields['source'], lines.get(identifier, 0),
+                                                       every_task=fields['every_task'])
             else:
                 result.known[identifier] = Known(identifier, line=lines.get(identifier, 0), **fields)
     return result
@@ -947,16 +997,97 @@ def _declaration_edited(change, path, symbol, now):
     return _declarations(old, data, symbol) != [now]
 
 
+def _plain(path, symbol):
+    """Whether a site's symbol is a plain name of a Python or TS/JS file: a constant site may name its module-level
+    declaration (`_declarations`), which a file that does not parse cannot give."""
+    from ..structure.readers.registry import ECMA, language_for
+    return '.' not in symbol and language_for(path) in ('python', *ECMA)
+
+
+def _site_names(path, symbol, functions, constants, declarations, schemas, models, class_field):
+    """(functions, declarations, fields, tables): what one `path:symbol` site names in one version of its file, the one
+    reading of a site's symbol for the map now (`site_resolver`) and for the baseline (`_named_at_baseline`); the site
+    names one declaration when the first three hold one item in all. `functions` maps the declared name of each
+    function or method of the file (`anchors._Positions`) to its ids; `constants` are the ids of the file's constant
+    nodes whose qualified name is the symbol, counted as functions for a dotted symbol or a file of another language;
+    `declarations()` gives a plain name's module-level declarations (`_declarations`; the caller has refused a file
+    that does not parse, `_plain`); `schemas` are the file's Prisma or SQL schema facts and `models()` the Prisma
+    models a SQL site may name a table or column through (`_sql_site`); `class_field(model, name)` says whether a
+    class of the file named `model` has its field `name` written, as the map binds writes to it. `tables` are the
+    tables and columns the file's SQL statements name (`sql.named`)."""
+    from ..structure.readers.sql import named as named_sql
+    found, declared = list(functions.get(symbol, ())), []
+    if _plain(path, symbol):
+        declared = declarations()
+    else:
+        found += constants
+    model, dot, name = symbol.rpartition('.')
+    sql = [schema for schema in schemas if schema['kind'] == 'sql']
+    fields = [symbol for schema in schemas if schema['kind'] == 'prisma' for item in schema['models']
+              if dot and item['name'] == model and any(column['name'] == name for column in item['fields'])]
+    tables = {}
+    for schema in sql:
+        tables.update(named_sql(schema))
+    if sql:
+        fields += sorted(_sql_site(tables, symbol, models()))
+    if dot and not fields and '.' not in model and class_field(model, name):
+        fields.append(symbol)
+    return found, declared, fields, tables
+
+
+def _named_at_baseline(change, site):
+    """Whether `site` named exactly one declaration at the change's baseline: `_site_names` read on the facts the
+    map's extractor reads from its file's baseline bytes (`Change.old_facts`, the same record for a file this change
+    leaves alone, whose map record holds its nodes apart), the module-level declarations of those bytes, the
+    baseline's Prisma models and its writes (`Change.baseline_writes`). A file this change's exclude takes out of the
+    map (`Change.newly_excluded`) is read with the module the baseline's map gave it, as `owners.loosened` reads its
+    agreements, and its own writes join the baseline's (which read the map for a file the change leaves alone). A
+    document's path alone named that document when the baseline held it; a file absent there, one the
+    map did not read, or one whose baseline does not parse for a plain name named nothing. Read only for a broken rule
+    site that the rule already had at the baseline (`catalog_sites`)."""
+    from flowguard.map.common import is_test_file
+    from ..structure.api import _schema_rows_of
+    from .anchor_syntax import _declared_name
+    graph = change.graph
+    path, colon, symbol = site.rpartition(':')
+    if not colon:
+        return graph._baseline_bytes(change.baseline, site) is not None
+    excluded = change.newly_excluded()[0]
+    facts = graph._baseline_facts(change.baseline, path, excluded[path], is_test_file(path)) if path in excluded \
+        else change.old_facts(path)
+    if not facts or _plain(path, symbol) and facts['parse_error']:
+        return False
+    module, nodes = facts['module'], facts['nodes']
+    functions = {}
+    for node in nodes:
+        if node['kind'] in ('function', 'method'):
+            functions.setdefault(_declared_name(path, node['qual'], node['raw']), []).append(f'{module}:{node["qual"]}')
+    constants = [f'{module}:{symbol}' for node in nodes if node['kind'] == 'const' and node['qual'] == symbol]
+
+    def declarations():
+        return _declarations(path, graph._baseline_bytes(change.baseline, path), symbol)
+
+    def class_field(model, name):
+        if not any(node['kind'] == 'class' and node['qual'] == model for node in nodes):
+            return False
+        rows = list(change.baseline_writes(symbol))
+        if path in excluded:        # no map holds its writes now; its baseline facts give those it made then
+            rows += graph.writes(symbol, facts=[dict(facts, file=path)], definitions=change.baseline_definitions())
+        return any(row['model'] == model and row['field'] == name for row in rows)
+    found, declared, fields, _ = _site_names(path, symbol, functions, constants, declarations,
+                                             [schema for _, schema in _schema_rows_of([(path, facts)])],
+                                             lambda: change.baseline_definitions().models, class_field)
+    return len(found) + len(declared) + len(fields) == 1
+
+
 def site_resolver(graph, change=None):
-    """`resolve(site)` -> (nodes, files, problem) of one `path:symbol` site on the map, as `known_sites` reads a
-    known.toml site and `docs` a Markdown file's `about` marker (one reading of a site for both). A site that is a
+    """`resolve(site)` -> (nodes, files, problem) of one `path:symbol` site on the map, as `catalog_sites` reads a
+    known.toml or rules.toml site and `docs` a Markdown file's `about` marker (one reading of a site for all). A site that is a
     Markdown file's path alone (`docs/setup.md`) names that document: no node, the file itself. `problem` is '' when
     the site names exactly one function, method, object.method, constant or Model.field of its file; on a .sql file,
     one table or table.column its statements name (`_sql_site`)."""
     from .anchors import _agreement_positions
     from .owners import row_function
-    from ..structure.readers.registry import ECMA, language_for
-    from ..structure.readers.sql import named as named_sql
     modules, errors = {}, {}
     for path, module, error in graph.con.execute('SELECT path, module, parse_error FROM file'):
         modules[path], errors[path] = module, error
@@ -991,29 +1122,20 @@ def site_resolver(graph, change=None):
                            else f'{path} is not a file of this repository')
                 return nodes, files, f'site {site}: {problem}'
             return nodes, files, f'site {site}: the map reads no {path} (excluded, or no source or schema file)'
-        found = list(positions[module].get(symbol, ()))
         mapped = [row[0] for row in graph.con.execute("SELECT id FROM node WHERE module=? AND kind='const' AND qual=?",
                                                       (module, symbol))]
-        declared = []
-        if '.' in symbol or language_for(path) not in ('python', *ECMA):
-            found += mapped
-        elif errors[path]:
+        if _plain(path, symbol) and errors[path]:
             return nodes, files, f'site {site}: {path} does not parse ({errors[path]})'
-        else:
-            declared = _declarations(path, (graph.root / path).read_bytes(), symbol)
-        model, dot, name = symbol.rpartition('.')
-        sql = [schema for schema in schemas.get(path, ()) if schema['kind'] == 'sql']
-        fields = [symbol for schema in schemas.get(path, ()) if schema['kind'] == 'prisma' for item in schema['models']
-                  if dot and item['name'] == model and any(column['name'] == name for column in item['fields'])]
-        tables = {}
-        for schema in sql:
-            tables.update(named_sql(schema))
-        if sql:
-            fields += sorted(_sql_site(tables, symbol, graph._models()))
-        if dot and not fields and '.' not in model and graph.con.execute(
-                "SELECT 1 FROM node WHERE module=? AND kind='class' AND qual=?", (module, model)).fetchone() \
-                and any(row['model'] == model and row['field'] == name for row in writes(symbol)):
-            fields.append(symbol)
+
+        def class_field(model, name):
+            return bool(graph.con.execute("SELECT 1 FROM node WHERE module=? AND kind='class' AND qual=?",
+                                          (module, model)).fetchone()) \
+                and any(row['model'] == model and row['field'] == name for row in writes(symbol))
+        found, declared, fields, tables = _site_names(
+            path, symbol, positions[module], mapped, lambda: _declarations(path, (graph.root / path).read_bytes(), symbol),
+            schemas.get(path, ()), graph._models, class_field)
+        sql = any(schema['kind'] == 'sql' for schema in schemas.get(path, ()))
+        dot = '.' in symbol
         count = len(found) + len(declared) + len(fields)
         if count != 1:
             extra = ''
@@ -1057,6 +1179,53 @@ def site_resolver(graph, change=None):
     return resolve
 
 
+def named_test(graph, name):
+    """(node, '') of the pytest test a `calibrated_by=` name names (`parse_test_name`): the test function or method of
+    its file on the map, each class part a class directly holding the next part; the `[parameter id]` is left to the
+    run, as pytest makes the ids when it collects. The path is read as the run reads it, from the project root, so
+    `./x`, `a/../b` and an absolute path inside the project name the file of its project-relative path, which is then
+    looked up on the map as a site's file is (`site_resolver`). Else (None, what is wrong): `tests/x.py::test_y, which
+    does not exist` when the file holds no such test; a file outside the project, missing, excluded or not parsed says
+    so. Not looked up, and said so: a name in a file that is no Python file (a Vitest `file::describe > name` is parsed,
+    and the Vitest run checks it), and a name that is no function or method (a doctest's `module.function`, an item a
+    plugin collects). Not on the map, so named as not existing: a test a class inherits from its base class, and one
+    a test module imports."""
+    from ..structure.readers.registry import language_for
+    named, problem = parse_test_name(name)
+    if problem:
+        return None, problem
+    root = Path(graph.root).resolve()
+    file = (root / named.path).resolve()
+    if not file.is_relative_to(root):
+        return None, f'{name} names a file outside the project'
+    path = file.relative_to(root).as_posix()
+    if language_for(path) != 'python':
+        return None, f'{name}: {path} is no Python file, so the map does not look the test up'
+    if not all(part.isidentifier() for part in named.names):
+        return None, (f'{name} names no function or method of {path}, so the map does not look it up '
+                      '(a doctest, or an item a plugin collects)')
+    row = graph.con.execute('SELECT parse_error FROM file WHERE path=?', (path,)).fetchone()
+    if row is None:
+        if not file.is_file():
+            return None, f'{name}, which does not exist: {path} is not a file of this repository'
+        return None, f'{name}: the map reads no {path} (excluded, or no source file)'
+    if row[0]:
+        return None, f'{name}: {path} does not parse ({row[0]})'
+    quals = ['.'.join(named.names[:end]) for end in range(1, len(named.names) + 1)]
+    found = {qual: (ident, kind, holder) for ident, qual, kind, holder in graph.con.execute(
+        f'SELECT id, qual, kind, cls FROM node WHERE file=? AND qual IN ({",".join("?" * len(quals))})',
+        (path, *quals))}
+    # A class part is a class held by the part before it (a top-level class holds no `cls`); the test is a function or
+    # method of the last class (`test` in a test file); a function nested in a function is no test.
+    chain = [found.get(qual) for qual in quals]
+    if all(item is not None and item[1] == 'class' and item[2] == (quals[index - 1] if index else '')
+           for index, item in enumerate(chain[:-1])) \
+            and chain[-1] is not None and chain[-1][1] in ('test', 'function', 'method') \
+            and chain[-1][2] == (quals[-2] if len(quals) > 1 else ''):
+        return graph.node(chain[-1][0]), ''
+    return None, f'{name}, which does not exist'
+
+
 def _sql_site(tables, symbol, models):
     """The tables (`table`) or columns (`table.column`) of one SQL file that a site's symbol names, by the names its
     statements spell (`sql.named`, casefolded as SQL compares them) or through the Prisma model mapped to that table
@@ -1078,63 +1247,118 @@ def _sql_site(tables, symbol, models):
     return found
 
 
-def known_sites(graph, entries, change=None):
-    """(entries, input findings): the known entries with their sites resolved on the map (`site_resolver`), and one
-    input finding per entry with a site that names no single function, method, object.method, constant or Model.field
-    of its file (that entry is left out). A Model.field is a field of a Prisma model of that file, or of a class the
+def catalog_sites(graph, entries, change=None):
+    """(entries, findings): the entries of known.toml and rules.toml with their sites resolved on the map by one
+    resolver (`site_resolver`), and the findings of the sites that name no single function, method, object.method,
+    constant or Model.field of their file. A Model.field is a field of a Prisma model of that file, or of a class the
     file declares that the map binds writes to (a Python class written as `order.status = ...`); on a .sql file a site
     names a table or table.column its statements name (`sql.named`; also as the Prisma Model.field mapped to it). A constant
     is any module-level declaration of a TS/JS or Python file (`_declarations`), whatever its value, or a constant
-    node of the map. A Markdown file's path alone names that document. `Known.nodes` holds the node of each function,
+    node of the map. A Markdown file's path alone names that document. `nodes` holds the node of each function,
     method or constant site the map keeps a node for and, for a Model.field site, the functions that write that field
-    (or table or table.column) now and (with `change`) at its baseline; `Known.files` the schema or class file of
+    (or table or table.column) now and (with `change`) at its baseline; `files` the schema or class file of
     each Model.field, table or table.column site, each
     document site, the file of each other constant site whose declaration this change edits, and the file of each
     function or method site whose text this change edits although its code is the same (a comment or blank line
-    inside it: `Change.edited`) (D31: a site is touched when its node changes, or that file changes)."""
-    entries = [entry for entry in entries if entry.act != 'reviewed']
+    inside it: `Change.edited`) (D31: a site is touched when its node changes, or that file changes).
+
+    A known entry (`Known`; a reviewed one is left out) with such a site is left out and gives one input finding,
+    `known-entry:known.<id>`, red in every run (7.0). A rule (`CatalogRule`) stays in force: each site of it that
+    names nothing is its own finding, `rule-site:rule.<id>:<site>`, with the same text and hints (`its code is now
+    ...` where the map proves the code moved), red only when this change caused it (R126): it adds or edits that
+    site, or the site named one declaration at the baseline (`_named_at_baseline`: this change renames, moves,
+    deletes or excludes it); otherwise, and without a baseline, `before`, a line where this change touches the site's
+    file, edits the rule's entry (`_rule_edited`) or takes the site's file out of the map (`Change.newly_excluded`), and
+    with `--all`. Its other sites keep their resolution (`resolved`, in the order of `sites`)."""
+    entries = [entry for entry in entries if isinstance(entry, CatalogRule) or entry.act != 'reviewed']
     if not entries:
         return [], []
     resolve = site_resolver(graph, change)
     resolved, issues = [], []
+    then = None             # the rules as the baseline held them, read for the first rule site that names nothing
+    excluded = {}           # with them, the files this change's exclude takes out of the map
     for entry in entries:
+        rule = isinstance(entry, CatalogRule)
         nodes, files, problems, each, remaining = set(), set(), [], [], []
         for site in entry.sites:
             found, held, problem = resolve(site)
             if problem:
-                problems.append(problem)
+                problems.append((site, problem))
             else:
                 remaining.append(site)
             nodes.update(found)
             files.update(held)
             each.append((frozenset(found), frozenset(held)))
-        if problems:
-            for index, problem in enumerate(problems):
-                if 'was deleted in this change' in problem:
-                    if len(entry.sites) == 1:
-                        problems[index] += "; it was the entry's only site"
-                    else:
-                        verb = 'remains' if len(remaining) == 1 else 'remain'
-                        places = ': ' + ', '.join(remaining) if remaining else ''
-                        problems[index] += f'; {len(remaining)} of {len(entry.sites)} sites {verb}' + places
-            issues.append(_input(f'known-entry:known.{entry.id}', f'known.{entry.id}', f'{KNOWN}:known.{entry.id}', problems,
-                                 f'correct the sites of [known.{entry.id}] in {KNOWN}', [KNOWN]))
+        for index, (site, problem) in enumerate(problems):
+            if 'was deleted in this change' in problem:
+                if len(entry.sites) == 1:
+                    problem += f"; it was the {'rule' if rule else 'entry'}'s only site"
+                else:
+                    verb = 'remains' if len(remaining) == 1 else 'remain'
+                    places = ': ' + ', '.join(remaining) if remaining else ''
+                    problem += f'; {len(remaining)} of {len(entry.sites)} sites {verb}' + places
+                problems[index] = site, problem
+        if rule:
+            for site, problem in problems:
+                if then is None and change is not None and change.baseline:
+                    then = catalog(change.cfg, change.baseline).rules
+                    excluded = change.newly_excluded()[0]
+                before = then.get(entry.id) if then is not None else None
+                caused = then is not None and (before is None or site not in before.sites
+                                               or _named_at_baseline(change, site))
+                file = site.rpartition(':')[0] or site
+                touched = not caused and then is not None and (_rule_edited(before, entry) or file in excluded)
+                issues.append(_input(f'rule-site:rule.{entry.id}:{site}', f'rule.{entry.id}', f'{RULES}:rule.{entry.id}',
+                                     [problem], f'correct the sites of [rule.{entry.id}] in {RULES}',
+                                     [RULES, file], fresh=caused, touched=touched))
+            resolved.append(replace(entry, nodes=frozenset(nodes), files=frozenset(files), resolved=tuple(each)))
+        elif problems:
+            issues.append(_input(f'known-entry:known.{entry.id}', f'known.{entry.id}', f'{KNOWN}:known.{entry.id}',
+                                 [problem for _, problem in problems], f'correct the sites of [known.{entry.id}] in {KNOWN}',
+                                 [KNOWN]))
         else:
             resolved.append(replace(entry, nodes=frozenset(nodes), files=frozenset(files), resolved=tuple(each)))
     return resolved, issues
 
 
+def _rule_edited(then, now):
+    """Whether this change edits a rule's entry of rules.toml (`then` as the baseline held it): any key it saves, its
+    text, source, `every_task` or sites; neither its line nor what the map resolves its sites to."""
+    return replace(then, line=now.line, nodes=now.nodes, files=now.files, resolved=now.resolved) != now
+
+
+def _rule_sites_touched(cfg, change, rules):
+    """Whether this change touches `.flowguard/rules.toml` or a file a site of `rules` names (edits, deletes or
+    renames it away, or its exclude takes it out of the map: `Change.newly_excluded`): only then, or with `--all`, does
+    a run resolve rule sites (`findings`). rules.toml is compared with its newlines normalized (`normalize_newlines`),
+    so a checkout that writes CRLF (Git's `core.autocrlf`) touches nothing. Without a baseline nothing is touched. A
+    site bound through another file, a Model.field whose writes are elsewhere or a SQL site read through a Prisma model,
+    is not touched by an edit of that other file alone; `--all` resolves it then."""
+    from flowguard.map.common import normalize_newlines
+    if not change.baseline:
+        return False
+    then, now = (_bytes_at(cfg, revision, RULES) for revision in (change.baseline, None))
+    if (then is None) != (now is None) or then is not None and normalize_newlines(then) != normalize_newlines(now):
+        return True
+    paths = {site.rpartition(':')[0] or site for rule in rules for site in rule.sites}
+    if paths & (change.files | set(change.newly_excluded()[0])):
+        return True
+    gone = {path for path in paths if not (cfg.root / path).exists()}      # a file renamed away is no path of `files`
+    return bool(gone & change.baseline_paths())
+
+
 def input_findings(cfg, mapped):
     """The input findings of rules.toml and known.toml that are red in every run, with or without a baseline or a
-    source change (D4): an invalid file or entry (`catalog`), and an entry with a site that names no single
-    declaration on the map (`known_sites`). `mapped()` gives the map; it is read only when known.toml has valid
-    entries whose sites need resolving. A run whose map checks do not run (no baseline, no source change) reports
-    these, as `findings` does where they run."""
+    source change (D4): an invalid file or entry (`catalog`), and a known entry with a site that names no single
+    declaration on the map (`catalog_sites`). `mapped()` gives the map; it is read only when known.toml has valid
+    entries whose sites need resolving, never for a rule's sites (those are resolved only where the map checks run,
+    `findings`). A run whose map checks do not run (no baseline, no source change) reports these, as `findings` does
+    where they run."""
     now = catalog(cfg)
     ordinary = [entry for entry in now.known.values() if entry.act != 'reviewed']
     if not ordinary:
         return list(now.issues)
-    return [*now.issues, *known_sites(mapped(), ordinary)[1]]
+    return [*now.issues, *catalog_sites(mapped(), ordinary)[1]]
 
 
 def remaining_finding_sites(cfg, graph, issues):
@@ -1184,10 +1408,13 @@ def _source_issue(identifier, file, entry, source, what, step, fresh):
                  fresh=frozenset({''}) if fresh else frozenset(), detail=(f'{identifier} source: {entry.source}',))
 
 
-def findings(cfg, graph, change):
+def findings(cfg, graph, change, *, everything=False):
     """The catalog's findings for `owners.static_findings`: the input findings of rules.toml and known.toml (an
     invalid file or entry, a known site that names no single declaration), one `source:` finding per rule or known
-    entry whose source does not hold, and the valid known entries with their sites resolved (`Findings.known`). A
+    entry whose source does not hold, and the valid known entries with their sites resolved (`Findings.known`). The
+    sites of the rules are resolved only when this change touches rules.toml or a file one of them names, or with
+    `everything` (`--all`; `_rule_sites_touched`): a site that names nothing is a `rule-site:` finding, red only when
+    this change caused it (`catalog_sites`). A
     source finding is new (fresh, so red) unless the same source of the same entry already failed at the baseline,
     judged with that commit's archive, documents and authority_docs (design 4.7: a request stored in this task that
     supersedes or retires the cited one makes it new, D27); without a baseline none is new (D13). A source whose state
@@ -1208,7 +1435,11 @@ def findings(cfg, graph, change):
         found.phase_seconds[RECORD_CHANGES] = perf_counter() - started
     if not present:
         return found
-    found.known, unresolved = known_sites(graph, now.known.values(), change)
+    governed = [rule for rule in now.rules.values() if rule.sites]
+    if governed and not (everything or _rule_sites_touched(cfg, change, governed)):
+        governed = []
+    resolved, unresolved = catalog_sites(graph, [*now.known.values(), *governed], change)
+    found.known = [entry for entry in resolved if isinstance(entry, Known)]
     found.issues = [*now.issues, *unresolved]
     if any(entry.act == 'reviewed' for entry in now.known.values()):
         found.review_entries = list(now.known.values())

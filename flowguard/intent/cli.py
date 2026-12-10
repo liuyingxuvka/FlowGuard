@@ -685,7 +685,7 @@ def show_catalog(cfg, query, full=False):
     map, its finding and what the last run said of it, its source), then the input problems of both files; `show
     rule.<id>` and `show known.<id>` one entry. Exit 1 when an input problem is listed (or the entry is missing)."""
     from .differences import display
-    from .sources import KNOWN, RULES, catalog, catalog_authority, citing, known_sites, parse, shared_archive
+    from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive
     found = catalog(cfg)
     if query.startswith('known.') and (entry := found.known.get(query.partition('.')[2])) and entry.act == 'reviewed':
         return _show_review(cfg, entry.finding, (entry,))
@@ -693,7 +693,7 @@ def show_catalog(cfg, query, full=False):
     if found.known:                     # only a known entry's sites need the map
         with closing(build(cfg.root, roots=cfg.roots)) as graph:
             from .owners import Change, baseline
-            resolved, unresolved = known_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
+            resolved, unresolved = catalog_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
     sites = {entry.id: entry for entry in resolved}
     problems = [*found.issues, *unresolved]
     archive, data, runs = shared_archive(cfg.root), cache.read(cfg), cache.read_runs(cfg)

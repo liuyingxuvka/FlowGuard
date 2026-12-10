@@ -109,7 +109,7 @@ def _problems(found, name):
 
 
 @pytest.mark.parametrize('entry, problem', [
-    ('text = "x"\nsource = \'R1 "w"\'\nwhy = "y"\n', 'unknown key why (a rule has only text and source)'),
+    ('text = "x"\nsource = \'R1 "w"\'\nwhy = "y"\n', 'unknown key why (a rule has text, source and optionally every_task)'),
     ('source = \'R1 "w"\'\n', 'missing text'),
     ('text = "x"\n', 'missing source'),
     ('text = """two\nlines"""\nsource = \'R1 "w"\'\n', 'text is one line of words'),
@@ -226,7 +226,7 @@ def test_a_missing_known_site_is_refused_when_the_map_can_check_its_history(tmp_
     cfg = _project(tmp_path, rules=None, known='[known.x]\n' + entry + '\n[known.ok]\n' + BASE)
     found = sources.catalog(cfg)
     with closing(build(tmp_path)) as graph:
-        known, issues = sources.known_sites(graph, found.known.values())
+        known, issues = sources.catalog_sites(graph, found.known.values())
     assert [entry.id for entry in known] == ['ok']
     assert len(issues) == 1 and issues[0].name == 'known-entry:known.x'
     assert 'site src/gone.py:fee: src/gone.py is not a file of this repository' in issues[0].parts[0][2]
@@ -286,7 +286,7 @@ def _resolved(tmp_path, sites, files=SITES):
     found = sources.catalog(cfg)
     assert found.issues == [], found.issues
     with closing(build(tmp_path, workers=1)) as graph:
-        return sources.known_sites(graph, found.known.values())
+        return sources.catalog_sites(graph, found.known.values())
 
 
 @pytest.mark.parametrize('site, node', [

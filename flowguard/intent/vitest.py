@@ -1062,14 +1062,14 @@ def _binding_edited(cfg, graph, rel, skip, old_sources, modules):
 
 def _catalog(cfg, graph):
     """(known entries, input findings) of .flowguard/known.toml and rules.toml for the plan: the valid entries with
-    their sites resolved on the map (`sources.known_sites`) and the findings of an invalid file, entry or site, both
+    their sites resolved on the map (`sources.catalog_sites`) and the findings of an invalid file, entry or site, both
     as JSON (`_known`, `_issue` read them back)."""
     from dataclasses import asdict
     from . import sources
     if not sources.catalog_files(cfg):
         return [], []
     found = sources.catalog(cfg)
-    entries, unresolved = sources.known_sites(graph, found.known.values())
+    entries, unresolved = sources.catalog_sites(graph, found.known.values())
     known = [dict(asdict(entry), sites=list(entry.sites), nodes=sorted(entry.nodes), files=sorted(entry.files),
                   resolved=[[sorted(nodes), sorted(files)] for nodes, files in entry.resolved]) for entry in entries]
     inputs = [dict(asdict(issue), nodes=sorted(issue.nodes), files=sorted(issue.files), fresh=sorted(issue.fresh))

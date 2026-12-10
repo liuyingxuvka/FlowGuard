@@ -95,9 +95,12 @@ FAMILIES = {
 BEFORE_STEP = 'there at task start; yours to change if your task is about it'
 # What a before line says of an old member, unless its finding says it (`Issue.broken`); else 'was broken at task start'.
 # A structural resemblance breaks nothing. A before line of these families whose text names its places reads on after a
-# colon (`rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: ...`).
+# colon (`rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: ...`). The one input finding that can be
+# before is a rule site that named nothing at task start (`sources.catalog_sites`): `rule.x was broken at task start:
+# site app/fees.py:late_fee names nothing ...`.
 BROKEN = {'same': 'disagreed at task start', 'copies': 'differed from its same-named copies at task start',
-          'rule': 'was broken at task start', 'ledger': 'was already inconsistent at task start'}
+          'rule': 'was broken at task start', 'ledger': 'was already inconsistent at task start',
+          'input': 'was broken at task start'}
 IMPACT_STEP = 'fix it, or say why in your report'
 # The family whose members are copies of one another. Its finding's own step says how they resemble and who decides
 # (`health.copies_step`, R101): its impact line states it in place of IMPACT_STEP, and its before line, whose step is
@@ -197,10 +200,11 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     names its finding (the entry goes into the line's detail: an entry never silences a new finding); otherwise
     it gets its family's new kind (impact), unless an ignore entry covers it. Every other member counts when this
     change touches it (its function; for a file-level member, one of the finding's files, as for the parameters of
-    same-name copies, PARAMETERS, which their files hold), and with `everything`
-    always: a known entry naming its finding gives a `known` line when the change also touches the entry's sites
-    (else nothing: `known` needs the entry's sites touched, `before` no entry), naming the finding's places this
-    change touches with their count (`_finding_places`), an ignore entry alone counts it,
+    same-name copies, PARAMETERS, which their files hold; or the saved record the finding is about,
+    `Issue.record_touched`), and with `everything` always: a known entry naming its finding gives a `known` line when
+    the change also touches the entry's sites (else nothing: `known` needs the entry's sites touched, `before` no
+    entry), naming the finding's places this change touches with their count (`_finding_places`), an ignore entry
+    alone counts it,
     and without an entry it is `before`, whose step is BEFORE_STEP, a finding's own step in its detail (a rule's
     finding begins its detail with its `rule_steps`, a copies line adds it). An ignore entry covers only a family that
     may be ignored, and an entry of another act beside it keeps the member shown. Fields several files write without an agreement (family 'writers')
@@ -280,8 +284,9 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
                                       step if issue.family in OWN_STEP else IMPACT_STEP, held, issue.detail))
             elif ignoring:
                 ignored.add((issue.name, function))
-            elif shown and (everything or (function in touched_functions if function and function != PARAMETERS
-                                           else bool(issue.files & touched_files))):
+            elif shown and (everything or issue.record_touched
+                            or (function in touched_functions if function and function != PARAMETERS
+                                else bool(issue.files & touched_files))):
                 for entry in speaking:
                     if everything or entry.nodes & touched_functions or entry.files & touched_files:
                         named, counted = _finding_places(entry, places, touched_functions, touched_files)
@@ -2200,9 +2205,10 @@ STORE_ROUTES = ('typed words with python -m flowguard req add - --id R<n>, or th
                 'python -m flowguard req add REPLY --id R<n> --offer FILE --picked "TEXT"')
 
 
-def rule_call_detail(test, inputs, calibrated_by):
-    return (f'at the call of {test} ({C.show_cell(inputs)})'
-            + ('; not the calibrated_by test' if calibrated_by and test != calibrated_by else ''))
+def rule_call_detail(test, inputs, other):
+    """The call of `test` with `inputs` at which a rule disagrees; `other`: the anchor names a calibrated_by test and
+    `test` is not it, by the plugin's one match of that name (`Observations._named_test`)."""
+    return f'at the call of {test} ({C.show_cell(inputs)})' + ('; not the calibrated_by test' if other else '')
 
 
 def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
