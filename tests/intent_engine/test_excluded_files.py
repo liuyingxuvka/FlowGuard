@@ -298,19 +298,17 @@ def test_a_newly_excluded_same_copy_is_loosened_in_pytest_and_check(tmp_path):
     (root / 'pyproject.toml').write_text(PYPROJECT.format(flowguard='[tool.flowguard]\nexclude = ["app/b.py"]\n'),
                                          encoding='utf-8')
     remaining = '; same RATE still marks 1 function: app/a.py:rate (ref)'
-    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-    compact = (f'loosened: same RATE removed from b.py:rate{EXCLUDED}{remaining}'
-               '... more: python -m flowguard show --last')
     saved = f'loosened: same RATE removed from app/b.py:rate{EXCLUDED}{remaining} -> {signals.LOOSENED_STEP}'
+    displayed = saved.replace('from app/b.py', 'from b.py')
     result = _pytest(root)
     text = display_text(result)
     assert result.returncode == 0 and '1 passed' in text and ': 0 red, 1 loosened;' in text, text
-    assert [line for line in text.splitlines() if line.startswith('loosened: ')] == [compact], text
+    assert [line for line in text.splitlines() if line.startswith('loosened: ')] == [displayed], text
     assert _last_loosened(root, 'pytest') == [saved]
     static = _flowguard(root, 'check', '--static')
     text = display_text(static)
     assert static.returncode == 0 and ': 0 red, 1 loosened;' in text, text
-    assert [line for line in text.splitlines() if line.startswith('loosened: ')] == [compact], text
+    assert [line for line in text.splitlines() if line.startswith('loosened: ')] == [displayed], text
     assert _last_loosened(root, 'check --static') == [saved]
     assert _loosened(root) == ['same RATE removed from app/b.py:rate' + EXCLUDED + remaining]
 
@@ -458,16 +456,15 @@ def test_a_wrong_baseline_key_that_exclude_s_reader_does_not_read_keeps_the_exac
     assert _flowguard(root, 'new-task').returncode == 0
     (root / 'app/b.py').write_text('# flowguard: same RATE\ndef rate(x):\n    return x * 3\n', encoding='utf-8')
     evidence = f'{EXCLUDED}; same RATE still marks 1 function: app/a.py:rate'
-    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-    compact = f'loosened: same RATE removed from b.py:rate{evidence}... more: python -m flowguard show --last'
     saved = f'loosened: same RATE removed from app/b.py:rate{evidence} -> {signals.LOOSENED_STEP}'
+    displayed = saved.replace('from app/b.py', 'from b.py')
     for runner, arguments, kind in ((_pytest, (), 'pytest'), (_flowguard, ('check', '--static'), 'check --static')):
         run = runner(root, *arguments)
         shown = display_text(run).splitlines()
         assert run.returncode == 0 and 'Traceback' not in run.stdout + run.stderr, run.stdout + run.stderr
         title = next(line for line in shown if line.startswith('FlowGuard '))
         assert title.startswith(f'FlowGuard {signals.version()} (since {sha}): 0 red, 1 loosened;'), shown
-        assert [line for line in shown if line.startswith('loosened: ')] == [compact], shown
+        assert [line for line in shown if line.startswith('loosened: ')] == [displayed], shown
         assert not [line for line in shown if line.startswith(('red: ', 'not compared: '))], shown
         assert _last_loosened(root, kind) == [saved]
 

@@ -87,10 +87,11 @@ Offline CSV row for the same invoice: INV-42,6
 开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致和异常捕获过宽。
 
 ```console
-red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together +1 more: python -m flowguard show --last
+red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
+red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 ```
 
-演示还会用 `show --last` 打印两条红灯的完整说明。
+演示最后用 `show --last` 显示这次测试保存的记录。
 
 > **AI 可以这样用大白话汇报**
 > *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0。”*

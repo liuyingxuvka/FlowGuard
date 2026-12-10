@@ -22,7 +22,7 @@ def _lines(root, kind):
 
 
 def _show_findings(root, output, *, kinds=('red', 'before')):
-    """Check compact totals and return the complete findings from the newest saved run."""
+    """Check terminal counts and return the complete findings from the newest saved run."""
     headline, *compact = block(output)
     counts = headline.rsplit('): ', 1)[1].partition(';')[0].split(', ')
     shown = last(root).splitlines()
@@ -32,7 +32,8 @@ def _show_findings(root, output, *, kinds=('red', 'before')):
         prefix = kind + ': '
         total = sum(line.startswith(prefix) and not line.startswith('before: standing backlog: ') for line in receipt)
         assert (f'{total} {kind}' in counts) == (kind == 'red' or bool(total)), (headline, receipt)
-        assert sum(line.startswith(prefix) for line in compact) == any(line.startswith(prefix) for line in receipt), compact
+        displayed = min(total, 5) + int(total > 5) if kind == 'red' else int(any(line.startswith(prefix) for line in receipt))
+        assert sum(line.startswith(prefix) for line in compact) == displayed, compact
     return [line for line in receipt if line.partition(': ')[0] in kinds]
 
 
@@ -812,9 +813,7 @@ def test_copies_whose_comments_show_other_parameters_are_one_red_in_check_static
     assert [line for line in last(tmp_path).splitlines() if line.startswith('red: ')] == [TYPED_RED], last(tmp_path)
     result = _run(tmp_path)
     assert result.returncode == 1 and _show_findings(tmp_path, result, kinds=('red',)) == [TYPED_RED], _text(result)
-    red, = [line for line in block(result)[1:] if line.startswith('red: ')]
-    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-    assert red == TYPED_RED.partition(' -> ')[0] + '... more: python -m flowguard show --last', red
+    assert [line for line in block(result)[1:] if line.startswith('red: ')] == [TYPED_RED], _text(result)
     assert main(['--root', str(tmp_path), 'check'], cwd=tmp_path) == 1
     assert [line for line in last(tmp_path).splitlines() if line.startswith('red: ')] == [TYPED_RED], last(tmp_path)
     # a Python copy keeps the mapping it can write, in the detail; no line offers a `//` comment

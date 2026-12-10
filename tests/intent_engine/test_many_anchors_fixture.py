@@ -140,13 +140,16 @@ def test_a_copy_that_drifts_from_its_owner_is_red_at_both_places(shop):
     assert result.returncode == 1, text
     # The owner reads GRACE_DAYS from shop.settings, a literal read from its source: all three copies run
     # sealed, and the owner is the reference the drifting copy must agree with.
-    headline, red, _ = block(text)
-    assert ': 2 red, 22 not compared;' in headline and red.startswith('red: rule STANDING_RULE: '), text
-    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    headline, rule, copy, review = block(text)
+    assert ': 2 red, 22 not compared;' in headline and review.startswith('not compared: '), text
+    assert rule.startswith('red: rule STANDING_RULE: '), text
+    assert rule.endswith('-> change the code so preview.py:preview_allows follows rule STANDING_RULE'), text
+    expected = ('red: same STANDING: on days_after_expiry=4, suspended=False, owed=0: shop/kiosk.py:kiosk_allows and the reference '
+                'shop/policy.py:standing_allows return False, shop/preview.py:preview_allows returns True '
+                '-> make shop/preview.py:preview_allows agree with the reference')
+    assert copy == expected.replace('shop/', ''), text
     saved = last(shop)
-    assert ('red: same STANDING: on days_after_expiry=4, suspended=False, owed=0: shop/kiosk.py:kiosk_allows and the reference '
-            'shop/policy.py:standing_allows return False, shop/preview.py:preview_allows returns True '
-            '-> make shop/preview.py:preview_allows agree with the reference') in saved.splitlines(), saved
+    assert expected in saved.splitlines(), saved
     with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         items = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['items']['items']
     assert not any('uses unavailable binding' in reason for item in items for reason in item.get('reasons', ())), items

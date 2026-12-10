@@ -5,7 +5,7 @@ from flowguard.intent import anchors, ledger, sources
 from flowguard.intent.config import load_config
 from flowguard.structure import build
 from tests.intent_engine.test_static_check import (
-    _block, _commit, _compact_red_receipt, _flowguard, _git, _last, _static, _write,
+    _block, _commit, _daily_red_receipt, _flowguard, _git, _last, _static, _write,
 )
 
 
@@ -140,12 +140,11 @@ def test_same_worktree_outer_document_backs_rules_and_ledger_at_their_boundaries
     _write(project, {'docs/escape.md': '<!-- flowguard: about ../AGENTS.md -->\nA nearby note.\n'})
     status, text = _static(project, '--base', baseline)
     assert status == 1, text
-    (lost_authority, _), (outside, detail) = _compact_red_receipt(project, text, 2)
+    (lost_authority, _), (outside, detail) = _daily_red_receipt(project, text, 2)
     assert lost_authority.startswith('red: ledger: Fallback ledger entry ') and 'is missing from ../AGENTS.md' in lost_authority
     assert outside == ('red: about ../AGENTS.md: site ../AGENTS.md: no such file in this repository -> '
                        'name one function, constant or Model.field, a file or a folder (path/), in the marker at '
                        'docs/escape.md:1'), outside
     assert 'site ../AGENTS.md: no such file in this repository' in detail, detail
-    compact, = [line for line in _block(text) if line.startswith('red: ')]
-    assert 'is missing from ../AGENTS.md' in compact and compact.endswith(
-        '+1 more: python -m flowguard show --last'), compact
+    assert [line for line in _block(text) if line.startswith('red: ')] == [
+        lost_authority, outside.replace('docs/escape.md', 'escape.md')], text

@@ -2218,10 +2218,10 @@ export async function renumberSapNumber(prisma: any, id: string, oldNumber: numb
 """})
     code, text = _flowguard(tmp_path, 'check', '--static')
     red, = [line for line in text.splitlines() if line.startswith('red: ')]
-    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-    compact = ('red: writers Project.lifecycleStatusId: proposal.service.ts:finalizeProposal writes Project.lifecycleStatusId outside '
-               'projectService.create, projectService.update... more: python -m flowguard show --last')
-    assert code == 1 and red == compact and signals._width(red, ('proposal.service.ts',)) <= 200, text
+    assert code == 1 and red == (
+        'red: writers Project.lifecycleStatusId: proposal.service.ts:finalizeProposal writes Project.lifecycleStatusId outside '
+        'projectService.create, projectService.update -> call projectService.create or projectService.update instead'
+    ), text
     code, receipt = _flowguard(tmp_path, 'show', '--last')
     assert code == 0 and (
         'red: writers Project.lifecycleStatusId: backend/src/services/proposal.service.ts:finalizeProposal writes '

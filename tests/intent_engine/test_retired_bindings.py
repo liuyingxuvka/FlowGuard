@@ -120,9 +120,10 @@ def test_a_removed_name_and_a_rule_marker_are_red_lines_of_the_block_in_pytest_a
         result, text = command(root, '-q') if command is _pytest else command(root, 'check', '--all')
         assert result.returncode == 1, text
         if command is _pytest:
-            headline, red = block(result)
-            assert ': 3 red;' in headline and red.startswith('red: load order_rules.py:1: '), text
-            assert red.endswith('python -m flowguard show --last'), text
+            headline, *daily = block(result)
+            assert ': 3 red;' in headline
+            assert sorted(daily) == [line.replace('tests/intent/', '').replace('tests/test_orders.py', 'test_orders.py')
+                                     for line in lines], text
         saved = last(root)
         assert sorted(line for line in saved.splitlines() if line.startswith('red: ')) == lines, saved
         assert 'deprecated' not in result.stderr and 'PytestUnknownMarkWarning' not in text, text

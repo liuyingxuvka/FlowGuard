@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 import json
 import re
 from decimal import Decimal, InvalidOperation
@@ -41,6 +41,7 @@ def _ordered(values):
 
 NOT_CHECKED = 'not checked in this run'
 AGREEMENT_PLUGIN_STEP = 'the project tests with the FlowGuard plugin compare them'
+RUN_FULL_SUITE = 'run the full suite before reporting the tests as passed'
 # The not checked line of an agreement this change edits that no test of the run reached (`unreached`), as pytest
 # (`plugin.Observations._unreached`) and vitest (`vitest.judge`) both say it.
 UNREACHED = 'not reached by any test'
@@ -62,6 +63,15 @@ class Line:
     places: tuple = ()          # the repository-relative places `text` names; a copies line's also those of the
                                 # finding's other copies, which its text may leave unnamed (`deliver`)
     detail: tuple = ()          # further lines only `show --last` prints
+    family: str = field(default='', kw_only=True)  # red finding family when the name does not identify it
+
+
+def line_data(line, *, include_family=False):
+    """The saved line shape, optionally with its family for a pending combined report."""
+    data = asdict(line)
+    if not include_family or not line.family:
+        data.pop('family')
+    return data
 
 
 @dataclass(frozen=True)
@@ -270,7 +280,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
             if function in issue.fresh and red:
                 lines.append(Line('red', issue.name, function, text, step, places,
                                   issue.detail + tuple(f'known.{entry.id} names this finding; this change added it, '
-                                                       'so it stays red' for entry in naming)))
+                                                       'so it stays red' for entry in naming),
+                                  family=issue.family if family_of(issue.name) != issue.family else ''))
                 said.update(entry.id for entry in naming)
             elif function in issue.fresh:
                 if ignoring:
@@ -376,7 +387,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
 # builds its delivery from its judged points the same way (`changed_line`, `copy_says` through `copy_partition`).
 
 MORE = 'python -m flowguard show --last'
-WIDTH = 200                 # characters of one line, its paths not counted
+WIDTH = 200                 # characters of one compact line, its paths not counted
+RED_LINES = 5
 _COMPACT_ORDER = ('red', 'changed', 'loosened', 'recorded', 'known', 'known fixed?', 'resolved', 'impact',
                   'not compared', NOT_CHECKED, 'before')
 _RECORD_NOTICES = ('loosened', 'recorded')
@@ -551,35 +563,65 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
             + (f'; {_one_line(note)}' if note else '') + f'; {seconds:.1f} s')
 
 
-def render_block(lines, *, title, everything=False, files=()):
-    """The unchanged headline, then one bounded line per kind in ordinary runs.
+def _impact_priority(line):
+    if line.name.startswith(('rule.', 'rules:rule.', 'rule-site:rule.')):
+        return 0
+    return 1 if line.name.startswith(COPY_PEER_NOTICE) else 2
 
-    Full reports keep the existing inventory view. The complete findings are saved before this presentation.
-    Untouched runtime refusals stay in the run's receipt.
+
+def _daily_reds(lines, names):
+    """Show one complete finding from each family first, then the remaining findings in their original order."""
+    first, rest = {}, []
+    for line in lines:
+        family = line.family or family_of(line.name) or 'other'
+        if family in first:
+            rest.append((family, line))
+        else:
+            first[family] = line
+    ordered = [*first.items(), *rest]
+    for _, line in ordered[:RED_LINES]:
+        yield _said(line, names, cap=False)
+    if hidden := ordered[RED_LINES:]:
+        counts = ', '.join(f'{count} {family}' for family, count in Counter(family for family, _ in hidden).items())
+        yield f'red: +{len(hidden)} more ({counts}) -> {MORE}'
+
+
+def render_block(lines, *, title, everything=False, files=(), tests_line=''):
+    """Render the headline, an existing tests-status line if supplied, and the findings.
+
+    Ordinary reports show up to five complete reds, every loosening, and a compact line per remaining kind.
+    Full reports keep all reds. The complete findings and untouched runtime refusals stay in the receipt.
     """
     lines = tuple(lines)
     snapshot = next((line for line in lines if line.name == STANDING_BACKLOG), None)
     lines = sorted((line for line in lines if line.name != STANDING_BACKLOG and not _untouched(line)),
                    key=lambda line: KINDS.index(line.kind))
     names = _short_paths((path for line in lines for path in map(_path_of, line.places) if path), files, rooted=not everything)
-    out = [title]
-    if everything:
-        backlog = _standing_line(snapshot, lines)
-        for kind in KINDS[:-1]:
-            rows = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == kind]
-            out.extend([_compact_kind(kind, rows, names, None)] if rows and kind in (*_RECORD_NOTICES, NOT_CHECKED)
-                       else [text for text, _ in rows])
-            if kind == 'before' and backlog:
-                out.append(backlog)
-        out += _not_compared_block([line for line in lines if line.kind == 'not compared'], names, everything=True)
-        return '\n'.join(out)
     groups = defaultdict(list)
     for line in lines:
         groups[line.kind].append(line)
-    if impacts := groups.get('impact'):
-        # Keep the locations that may need the same edit visible before longer structural explanations.
-        impacts.sort(key=lambda line: not line.name.startswith(COPY_PEER_NOTICE))
+    groups['impact'].sort(key=_impact_priority)
+    out = [title, tests_line] if tests_line else [title]
+    test_step = RUN_FULL_SUITE if tests_line.endswith(' -> ' + RUN_FULL_SUITE) else ''
+    if everything:
+        backlog = _standing_line(snapshot, lines)
+        for kind in KINDS[:-1]:
+            rows = [(_said(line, names, cap=False), (line,)) for line in groups[kind]]
+            if rows and kind in ('recorded', NOT_CHECKED):
+                out.append(_compact_kind(kind, rows, names, None, step_reported=test_step if kind == NOT_CHECKED else ''))
+            else:
+                out.extend(text for text, _ in rows)
+            if kind == 'before' and backlog:
+                out.append(backlog)
+        out += _not_compared_block(groups['not compared'], names, everything=True)
+        return '\n'.join(out)
     for kind in _COMPACT_ORDER:
+        if kind == 'red':
+            out.extend(_daily_reds(groups[kind], names))
+            continue
+        if kind == 'loosened':
+            out.extend(_said(line, names, cap=False) for line in groups[kind])
+            continue
         if kind == 'not compared':
             sections = _not_compared_block(groups[kind], names, with_sources=True)
         else:
@@ -588,11 +630,12 @@ def render_block(lines, *, title, everything=False, files=()):
         if standing:
             sections.insert(0, (standing, ()))
         if sections:
-            out.append(_compact_kind(kind, sections, names, snapshot if standing else None))
+            out.append(_compact_kind(kind, sections, names, snapshot if standing else None,
+                                     step_reported=test_step if kind == NOT_CHECKED else ''))
     return '\n'.join(out)
 
 
-def _compact_kind(kind, sections, names, snapshot, *, details=MORE):
+def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reported=''):
     """Fit whole findings in order and leave any overflow in the existing receipt. `+N more: CMD` counts the findings
     the line does not show at all (`_more`); a first finding too long for the line on its own is cut to fit. Where it
     is the line's only finding, it ends with `...` and the pointer, never a count (a cut finding read `+1 more`):
@@ -605,14 +648,16 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE):
     for text, findings in sections:
         body = text.removeprefix(prefix)
         evidence, arrow, step = body.rpartition(' -> ')
-        if mixed_routes and arrow:
+        if step_reported and arrow and step == step_reported:
+            body = evidence
+        elif mixed_routes and arrow and step != RUN_FULL_SUITE:
             body = f'{evidence} [{_ROUTES.get(step, "check by hand")}]'
         elif arrow and len(sections) > 1:
             if kind == 'not compared' and step in _COMPARISON_STEPS:
                 body = evidence
                 if not comparison_action and step in _COMPARISON_ACTIONS:
                     comparison_action = step
-            elif kind in ('loosened', NOT_CHECKED) and step in steps:
+            elif kind == NOT_CHECKED and step in steps:
                 body = evidence
             steps.add(step)
         paths = {path for line in findings for place in line.places if (path := _path_of(place))}
@@ -621,7 +666,7 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE):
 
     separator = ' | '
     total_width = len(prefix) + sum(width for _, width, _, _ in parts) + len(separator) * (len(parts) - 1)
-    limit_names = kind in _RECORD_NOTICES and len(parts) > 2
+    limit_names = kind == 'recorded' and len(parts) > 2
     if total_width <= WIDTH and not limit_names:
         text = prefix + _compact_steps(body for body, _, _, _ in parts)
         if comparison_action and ' -> ' not in text and total_width + 4 + len(comparison_action) <= WIDTH:
@@ -675,13 +720,13 @@ def _more(unshown, details):
 
 
 def render_record_changes(lines, *, names=None, details=MORE):
-    """The two record-change notices, including in the standalone ledger view."""
+    """Render every loosening and the compact record summary for the standalone ledger and full static views."""
     if names is None:
         names = _short_paths(path for line in lines for place in line.places if (path := _path_of(place)))
-    for kind in _RECORD_NOTICES:
-        notices = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == kind]
-        if notices:
-            yield _compact_kind(kind, notices, names, None, details=details)
+    yield from (_said(line, names, cap=False) for line in lines if line.kind == 'loosened')
+    notices = [(_said(line, names, cap=False), (line,)) for line in lines if line.kind == 'recorded']
+    if notices:
+        yield _compact_kind('recorded', notices, names, None, details=details)
 
 
 # How a `not checked in this run` item of a line whose items have different steps says who checks it.
@@ -1707,17 +1752,17 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_w
 
 
 def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
-             selection=None, timing=None, function_tests=None):
+             selection=None, timing=None, function_tests=None, include_families=False):
     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
     points it compared and, for a pytest session, pytest's own outcome (`plugin.session_outcome`: exit, failed, errors,
-    stopped) and its selection reasons (empty for full pytest runs). A run that measures its phases includes `timing`."""
-    from dataclasses import asdict
+    stopped) and its selection reasons (empty for full pytest runs). A run that measures its phases includes `timing`.
+    `include_families` retains otherwise implicit families in the temporary static result Vitest will render."""
     from flowguard import __version__
     payload = dict(scope=scope, version=__version__, stamp=stamp, run=run, baseline=baseline, baseline_kind=kind,
-                   title=title, seconds=seconds, lines=[asdict(line) for line in lines], ignored=ignored,
-                   compared=list(compared), pytest=pytest)
+                   title=title, seconds=seconds, lines=[line_data(line, include_family=include_families) for line in lines],
+                   ignored=ignored, compared=list(compared), pytest=pytest)
     if selection is not None:
         payload['selection'] = list(selection)
     if timing is not None:

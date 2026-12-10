@@ -142,7 +142,7 @@ def test_the_first_line_shortens_a_commit_id_and_names_a_ref_as_it_was_given():
         'since --base 6e18a86f', 'since --base ccccccc', 'since --base ddddddd']
 
 
-def test_the_compact_guard_keeps_one_line_per_kind_and_the_headline_counts_every_finding():
+def test_the_guard_counts_every_finding_and_folds_only_the_compact_kinds():
     lines = ([_line('red', number) for number in range(15)] + [_line('loosened', number) for number in range(4)]
              + [_line('known fixed?', number) for number in range(3)] + [_line('changed', number) for number in range(5)]
              + [_line('before', number) for number in range(4)] + [_line('known', number) for number in range(2)]
@@ -150,19 +150,18 @@ def test_the_compact_guard_keeps_one_line_per_kind_and_the_headline_counts_every
     block = _block(lines)
     assert block[0] == f'FlowGuard {VERSION} (since aaaaaaa): 15 red, 4 before, 2 known, 3 known fixed?, 5 changed, 6 impact, 4 loosened, 9 not compared; 1.2 s'
     assert [line.partition(': ')[0] for line in block[1:]] == [
-        'red', 'changed', 'loosened', 'known', 'known fixed?', 'impact', 'not compared', 'before']
-    assert block[1].startswith('red: subject 0: file0.py:f0 broke') and ' -> do it' in block[1]
-    assert block[1].endswith('more: python -m flowguard show --last')
+        *(['red'] * 6), 'changed', *(['loosened'] * 4), 'known', 'known fixed?', 'impact', 'not compared', 'before']
+    assert block[1:6] == [f'red: subject {n}: file{n}.py:f{n} broke -> do it' for n in range(5)]
+    assert block[6] == f'red: +10 more (10 other) -> {signals.MORE}'
     for line in block[1:]:
-        assert signals._width(line, [f'file{number}.py:f{number}' for number in range(15)]) <= 200, line
+        if not line.startswith(('red: ', 'loosened: ')):
+            assert signals._width(line, [f'file{number}.py:f{number}' for number in range(15)]) <= 200, line
     complete = _block(lines, everything=True)
-    # every finding has its own line, but the record changes (U4 a): loosened, recorded) are one line in any mode,
-    # naming two and counting the rest; show --last lists them all
-    assert len(complete) == len(lines) + 1 - 3 and complete[1:16] == [
+    assert len(complete) == len(lines) + 1 and complete[1:16] == [
         f'red: subject {number}: file{number}.py:f{number} broke -> do it' for number in range(15)]
-    [loosened] = [line for line in complete if line.startswith('loosened: ')]
-    assert loosened.startswith('loosened: subject 0: file0.py:f0 broke | subject 1: file1.py:f1 broke') \
-        and loosened.endswith(' +2 more: python -m flowguard show --last'), loosened
+    expected = [f'loosened: subject {number}: file{number}.py:f{number} broke -> do it' for number in range(4)]
+    for view in (block, complete):
+        assert [line for line in view if line.startswith('loosened: ')] == expected
 
     ordinary = _block([_line('before', 0)] + [_line('known', number) for number in range(4)])
     assert len(ordinary) == 3 and '1 before, 4 known' in ordinary[0]
@@ -175,7 +174,69 @@ def test_the_compact_guard_keeps_one_line_per_kind_and_the_headline_counts_every
     assert ordinary[1] == ('known: subject 9: file9.py:f9 broke'
                            ' -> an open question for the owner, not asked yet')
     assert ordinary[2].startswith('before: ')
+
+
+def test_clean_run_is_title_only():
     assert _block([]) == [f'FlowGuard {VERSION} (since aaaaaaa): 0 red; 1.2 s']
+
+
+def test_clean_run_with_backlog_is_two_lines_and_keeps_both_counts():
+    backlog = signals.standing_backlog([('labels:Order', 'labels Order')], {'total': 4, 'broad': 2})
+    assert _block([backlog]) == [
+        f'FlowGuard {VERSION} (since aaaaaaa): 0 red; 1.2 s',
+        'before: standing backlog: 1 open structure issue (labels Order), '
+        '4 unreviewed legacy fallbacks (2 broad except) -> not blocking; flowguard check --static --all',
+    ]
+
+
+def test_red_budget_reserves_each_family_before_stable_remainders():
+    names = ('ledger:first', 'ledger:second', 'ledger:third', 'same:first', 'same:second', 'rule:limit', 'input:path')
+    reds = [Line('red', name, text=f'{name} failed', step=f'fix {name}') for name in names]
+    daily = _block(reds)
+    assert '7 red' in daily[0]
+    assert daily[1:] == [
+        *(f'red: {name} failed -> fix {name}' for name in ('ledger:first', 'same:first', 'rule:limit', 'input:path',
+                                                        'ledger:second')),
+        f'red: +2 more (1 ledger, 1 same) -> {signals.MORE}',
+    ]
+    expected = [f'red: {name} failed -> fix {name}' for name in names]
+    assert _block(reds, everything=True)[1:] == expected
+    assert signals.render_health_block(reds, title='result').splitlines() == ['result', *expected]
+
+
+def test_loosened_reports_complete_items_in_every_view():
+    clauses = [f'exception {n} now returns without an error: ' + 'original rationale ' * 18 for n in range(8)]
+    steps = [f'ask the owner before allowing exception {n}' for n in range(8)]
+    lines = [Line('loosened', f'loosened:ledger:{n}', text=text, step=step)
+             for n, (text, step) in enumerate(zip(clauses, steps))]
+    lines += [Line('recorded', f'recorded:r{n}', text=f'agreement {n} stored') for n in range(3)]
+    expected = [f'loosened: {text} -> {step}' for text, step in zip(clauses, steps)]
+    recorded = f'recorded: agreement 0 stored | agreement 1 stored +1 more: {signals.MORE}'
+    assert _block(lines)[1:] == expected + [recorded]
+    assert _block(lines, everything=True)[1:] == expected + [recorded]
+    assert signals.render_health_block(lines, title='result').splitlines() == ['result', *expected, recorded]
+    assert list(signals.render_record_changes(lines)) == expected + [recorded]
+
+
+def test_run_full_suite_printed_exactly_once():
+    full_suite = 'run the full suite before reporting the tests as passed'
+    status = f'tests: 2 selected tests ran (-k fee) -> {full_suite}'
+    lines = [
+        Line('red', 'same:FEE', text='fee copies disagree', step='make the copies agree'),
+        Line(signals.NOT_CHECKED, 'same:FEE', text='FEE not reached by the selected tests', step=signals.RUN_FULL_SUITE),
+        Line(signals.NOT_CHECKED, 'ledger:fee', text='ledger fee test did not run', step=signals.RUN_FULL_SUITE),
+    ]
+    unchecked = 'not checked in this run: FEE not reached by the selected tests | ledger fee test did not run'
+    for everything in (False, True):
+        assert _block(lines, tests_line=status, everything=everything)[1:] == [
+            status, 'red: fee copies disagree -> make the copies agree', unchecked]
+        assert _block(lines, everything=everything)[-1] == f'{unchecked} -> {full_suite}'
+    unrelated = 'tests: selected test failed -> fix the test'
+    assert _block(lines, tests_line=unrelated)[-1] == f'{unchecked} -> {full_suite}'
+    # A complete run's other route remains visible even beside a partial-run item.
+    lines.append(Line(signals.NOT_CHECKED, 'same:DISCOUNT', text='discount not reached', step=signals.UNREACHED_STEP))
+    assert _block(lines, tests_line=status)[-1] == f'{unchecked} | discount not reached [run or add a test]'
+    assert _block(lines)[-1] == f'{unchecked} | discount not reached [run or add a test] -> {full_suite}'
 
 
 def test_standing_backlog_counts_the_same_inventory_when_findings_are_shown():
@@ -308,10 +369,8 @@ def test_compact_findings_shorten_text_and_the_full_report_keeps_the_evidence():
     assert said.endswith('... more: ' + signals.MORE), said
     assert '...' in said and deep not in said and len(said) - len('policy.py:standing') <= 200, said
     red = replace(line, kind='red')
-    [compact] = _block([red])[1:]
-    assert 'policy.py:standing' in compact and compact.endswith('... more: ' + signals.MORE)
-    assert _block([red], everything=True)[1:] == [
-        f'red: rule R: {"a" * 150} at policy.py:standing and {"b" * 150} -> change the code']
+    expected = [f'red: rule R: {"a" * 150} at policy.py:standing and {"b" * 150} -> change the code']
+    assert _block([red])[1:] == _block([red], everything=True)[1:] == expected
     # Project text on several lines stays on one line of the block.
     broken = Line('red', 'rule:S', '', 'rule S: "first\nsecond"\r\nthird', 'x')
     assert _block([broken])[1:] == ['red: rule S: "first second" third -> x']
@@ -364,9 +423,7 @@ def test_changed_shortens_a_long_input_first_and_red_keeps_both_complete_answers
     assert shown.endswith('... more: ' + signals.MORE), shown
     same = Line('red', 'same:N', 'a|b', f'same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2',
                 'decide which copy is right, then make the other agree', ('a.py:f', 'b.py:g'))
-    said, = _block([same])[1:]
-    assert 'a.py:f returns 1, b.py:g returns 2' in said and said.endswith('... more: ' + signals.MORE), said
-    assert _block([same], everything=True)[1] == (
+    assert _block([same])[1] == _block([same], everything=True)[1] == (
         f'red: same N: on (text={text!r}): a.py:f returns 1, b.py:g returns 2 '
         '-> decide which copy is right, then make the other agree')
 
@@ -768,10 +825,13 @@ def test_a_line_of_copies_that_take_different_parameters_never_cuts_inside_a_sig
         assert whole == f'{kind}: {line.text} -> {line.step}'.replace(service, shown[service]).replace(
             registry, shown[registry]).replace(planning, shown[planning])
         compact = _block([line])[1]
-        paths = tuple(value.partition(':')[0] for value in shown.values())
-        assert signals._width(compact, paths) <= signals.WIDTH, compact
-        # one finding cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
-        assert 'take different parameters' in compact and compact.endswith('... more: ' + signals.MORE), compact
+        if kind == 'red':
+            assert compact == whole
+        else:
+            paths = tuple(value.partition(':')[0] for value in shown.values())
+            assert signals._width(compact, paths) <= signals.WIDTH, compact
+            # One advisory cut to fit ends with the pointer and no omitted-item count.
+            assert 'take different parameters' in compact and compact.endswith('... more: ' + signals.MORE), compact
         names = {path.partition(':')[0]: place.partition(':')[0] for path, place in shown.items()}
         return signals._said(line, names, cap=True)
     tail = 'take different parameters -> ' + signals.PARAMETERS_STEP
@@ -1195,8 +1255,8 @@ def test_every_block_line_has_one_shape_and_each_entry_point_counts_a_situation_
         block = _shaped(stdout, stderr)
         assert code == 1, (run, stdout, stderr)
         # the 4.2 spelling the project uses (`sensor`) is red at its line with its rewrite, in each entry point
-        assert sum(line.startswith('red: ') for line in block) == 1, (run, block)
-        assert 'red: comment policy.py:11: sensor was removed in 5.0 -> write # flowguard: same AVAILABLE' in last(root), run
+        comment = 'red: comment policy.py:11: sensor was removed in 5.0 -> write # flowguard: same AVAILABLE'
+        assert comment in block and comment in last(root), (run, block)
         seen[run] = _counted(root, block)
     assert {'red', 'changed', 'impact', 'not compared'} <= {kind for kind, _ in seen['pytest']}, seen
     every, tests = ('pytest', 'check', 'check --static'), ('pytest', 'check')
@@ -1549,7 +1609,8 @@ def test_a_rule_whose_source_does_not_parse_is_a_red_input_line_of_the_session_n
                           (('tests/test_case.py',), [])):          # with and without the rule's own items
         result = _run(tmp_path, *options)
         assert result.returncode == 1 and 'Traceback' not in result.stderr, result.stdout + result.stderr
-        assert sum(line.startswith('red: ') for line in block(result)) == 1, result.stdout
+        daily = [line for line in block(result) if line.startswith('red: ')]
+        assert len(daily) == 1 + len(rule) and any(line.startswith('red: load ') for line in daily), result.stdout
         [latest, *_] = cache.read_runs(load_config(tmp_path))
         reds = [line['text'] for line in latest['lines'] if line['kind'] == 'red']
         assert ['red: ' + line.partition(' (')[0] for line in reds if line.startswith('rule ')] == rule, reds
@@ -1602,7 +1663,7 @@ def test_a_rule_red_spells_both_results_and_its_step_names_the_copy_that_disagre
            '-> change the code so orders.py:preview_accept follows rule WINDOW')
     for run in ('pytest', 'check'):
         result, _ = _pytest(root, '-q') if run == 'pytest' else _cli(root, 'check')
-        assert result.returncode == 1 and sum(line.startswith('red: ') for line in block(result)) == 1, (run, result.stdout)
+        assert result.returncode == 1 and red in block(result), (run, result.stdout)
         assert red in last(root).splitlines(), (run, last(root))
 
 
@@ -1641,7 +1702,7 @@ def test_every_line_has_one_arrow_before_its_step_whatever_the_project_spells(tm
         lines = result.stdout.splitlines()          # as printed: `block` would undo the escape of a display
         shown = lines[next(number for number, line in enumerate(lines) if line.startswith('FlowGuard ')):]
         assert result.returncode == 1 and all(line.count(' -> ') <= 1 for line in shown[1:]), (run, shown)
-        [red] = [line for line in shown[1:] if line.startswith('red: ')]
+        [red] = [line for line in shown[1:] if line.startswith('red: comment ')]
         assert 'anchor return type bool->extra != source bool' in red, (run, shown)
         if run == 'pytest':
             receipt, _ = _cli(root, 'show', '--last')
@@ -1671,10 +1732,9 @@ def test_unchecked_receipt_details_keep_known_test_counts_separate_from_legacy_u
     still read exactly, a missing, invalid or conflicting count is unknown, not zero, and the scope and review markers
     decide the group whatever count such a receipt holds."""
     import json
-    from dataclasses import asdict
 
     line = signals.not_compared('fee (fees.py:2)', ['is async'], function='fees:fee', places=('fees.py:2',))
-    receipt = json.loads(json.dumps(asdict(line)))
+    receipt = json.loads(json.dumps(signals.line_data(line)))
     assert set(receipt) == {'kind', 'name', 'function', 'text', 'step', 'places', 'detail'}
     assert receipt['detail'] == ['is async']
     assert signals.not_compared_details(receipt['detail']) == ('unknown', None, ('is async',))

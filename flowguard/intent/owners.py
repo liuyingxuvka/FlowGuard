@@ -2501,9 +2501,11 @@ def _historical_proof(change, paths):
 
 def _saved_map_stage(found):
     """Keep the internal finding shape and order inside the existing compressed map cache."""
+    from .signals import line_data
+
     issues = [dict(asdict(issue), nodes=sorted(issue.nodes), files=sorted(issue.files), fresh=sorted(issue.fresh))
               for issue in found.issues]
-    return dict(issues=issues, lines=[asdict(line) for line in found.lines], stats=found.stats.copy(),
+    return dict(issues=issues, lines=[line_data(line, include_family=True) for line in found.lines], stats=found.stats.copy(),
                 ran=sorted(found.ran))
 
 

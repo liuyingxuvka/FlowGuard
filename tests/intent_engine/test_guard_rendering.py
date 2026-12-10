@@ -1,4 +1,4 @@
-"""The compact guard keeps one line for each kind and full findings in the receipt."""
+"""The compact guard budgets findings and preserves details in the receipt."""
 
 from flowguard.intent import signals
 from flowguard.intent.signals import Line, not_compared, render_block, standing_backlog, unreached
@@ -99,7 +99,7 @@ def test_many_guard_items_keep_all_required_names_and_keep_unreached_agreements_
     assert all(f'    at {place}' in saved for place in write_places), saved
 
 
-def test_guard_caps_long_red_text_but_full_report_keeps_every_location_and_step():
+def test_guard_and_full_report_keep_long_red_text_with_every_location_and_step():
     files = [f'path{index}/same.py' for index in range(6)]
     places = tuple(f'{file}:answer' for file in files)
     evidence = 'changes for input ' * 45 + ', '.join(places)
@@ -107,11 +107,9 @@ def test_guard_caps_long_red_text_but_full_report_keeps_every_location_and_step(
     uncalled = unreached('same:SAVE', 'storage:save', 'SAVE', 'storage/save.py:2')
     history = standing_backlog([('copies:factor', 'copy factor')])
     output = _render([red, uncalled, history], files=files)
-    assert signals._width(output[1], files) <= 200 and output[1].startswith("red: changes for input")
-    assert all(place in output[1] for place in places), output[1]
-    # the one red, cut to fit: it ends with `...` and the pointer, never a count (it read `+1 more`)
-    assert output[1].endswith("answer... more: " + signals.MORE), output[1]
-    assert _render([red], files=files, everything=True)[1] == f'red: {evidence} -> restore ' + ', '.join(places)
+    expected = f'red: {evidence} -> restore ' + ', '.join(places)
+    assert output[1] == expected
+    assert _render([red], files=files, everything=True)[1] == expected
     assert output[2] == 'not checked in this run: SAVE (save.py:2) not reached by any test -> run or add a test that calls it'
     assert output[3].startswith('before: standing backlog: 1 open structure issue')
 
@@ -131,16 +129,17 @@ def test_guard_keeps_one_long_scope_diagnostic_without_counting_untouched_refusa
     assert signals._width(output[1], ("select.py",)) <= 200 and output[1].endswith(signals.MORE)
 
 
-def test_grouped_loosened_decisions_show_their_ids_without_repeating_the_kind():
+def test_each_loosening_names_the_decision_and_its_step():
     first = Line('loosened', 'loosened:rule.cancellable-long-steps', text='rule.cancellable-long-steps changed',
                  step=signals.LOOSENED_STEP)
     second = Line('loosened', 'loosened:known.calibration', text='known.calibration changed', step=signals.LOOSENED_STEP)
     history = standing_backlog([('copies:old', 'old copies')])
     output = _render([history, first, second])
-    assert len(output) == 3
-    assert output[1].startswith('loosened: rule.cancellable-long-steps changed'), output
-    assert 'known.calibration changed' in output[1], output
-    assert output[1].count('loosened:') == 1 and signals.LOOSENED_STEP in output[1], output
+    assert len(output) == 4
+    assert output[1:3] == [
+        f'loosened: rule.cancellable-long-steps changed -> {signals.LOOSENED_STEP}',
+        f'loosened: known.calibration changed -> {signals.LOOSENED_STEP}',
+    ], output
     assert first.name == 'loosened:rule.cancellable-long-steps' and second.name == 'loosened:known.calibration'
 
 

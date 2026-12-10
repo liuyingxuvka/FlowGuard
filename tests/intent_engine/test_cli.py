@@ -633,15 +633,12 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
     ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q'], cwd=root, capture_output=True, text=True, timeout=120)
     assert ran.returncode == 1, ran.stdout + ran.stderr
     headline, *rows = cli_fixture.block(ran)
-    red, = [line for line in rows if line.startswith('red: ')]
+    reds = [line for line in rows if line.startswith('red: ')]
     assert re.search(rf'\): {red_count} red(?:,|;)', headline), headline
-    assert red.startswith('red: rule LIMIT: ') and 'show the rule' not in ran.stdout and 'correct its source' not in ran.stdout, ran.stdout
-    # a conflict's red counts its second finding; the one finding of `decision of`, cut to fit, ends with `...` and the
-    # pointer, no count: it read `+1 more` (U5 review)
-    suffix = {'conflict': ' +1 more: python -m flowguard show --last',
-              'decision of': '... more: python -m flowguard show --last'}.get(kind, '')
-    assert red.endswith(' -> ' + steps[0].replace('tests/intent/policy.py', 'policy.py') + suffix), red
+    assert reds[0].startswith('red: rule LIMIT: ') and 'show the rule' not in ran.stdout and 'correct its source' not in ran.stdout, ran.stdout
+    assert all(red.endswith(' -> ' + steps[0].replace('tests/intent/policy.py', 'policy.py')) for red in reds), reds
     _, full = detail()
+    assert reds == [line.replace('tests/intent/policy.py', 'policy.py') for line in full], reds
     assert kind not in ('gap', 'decision of') or ('gap in acceptance (total=True)' if kind == 'gap' else
                                                   'the decision of an overriding rule is T') in full[0], full
     for run in ('check reuses the result pytest saved', 'check again', 'check --all reruns the rule'):
@@ -658,7 +655,7 @@ def test_a_violated_rule_has_the_next_step_of_its_kind_in_pytest_and_every_check
         else:
             headline, *rows = cli_fixture.block(text)
             assert headline == header[1] and re.search(rf'\): {red_count} red(?:,|;)', headline), (run, text)
-            assert [line for line in rows if line.startswith('red: ')] == [red], (run, text)
+            assert [line for line in rows if line.startswith('red: ')] == reds, (run, text)
 
 
 def test_check_names_a_ledger_change_when_it_reuses_the_intent_batch(tmp_path, capsys, monkeypatch):
@@ -743,9 +740,7 @@ def test_a_red_that_is_no_rule_keeps_a_next_step_in_pytest_and_check(tmp_path, c
             text = capsys.readouterr().out
         headline, red = cli_fixture.block(text)
         assert ': 1 red; ' in headline and red.startswith('red: states states:decision:Hire.status: '), text
-        # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-        assert red.endswith(' -> correct the code or states states:decision:Hire.status at policies.py:2'
-                            '... more: python -m flowguard show --last'), red
+        assert red.endswith(' -> correct the code or states states:decision:Hire.status at policies.py:2'), red
         receipt = cli_fixture.last(tmp_path).splitlines()
         assert headline in receipt, receipt
         assert [line for line in receipt if line.startswith('red: ')] == [

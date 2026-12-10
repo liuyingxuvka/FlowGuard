@@ -6,7 +6,7 @@ Planning Tool's docs had 40 of 91 checkable claims out of date: they were true o
 code they describe changed.
 """
 from tests.intent_engine.test_static_check import (
-    _block, _commit, _compact_red_receipt, _last, _static, _static_details, _write,
+    _block, _commit, _daily_red_receipt, _last, _static, _static_details, _write,
 )
 
 # The block shortens a path to its file name when no other file of the repository has that name.
@@ -604,13 +604,15 @@ def test_a_region_this_change_writes_that_cannot_be_generated_is_red(tmp_path):
                                       '<!-- flowguard: generate routes app -->\n<!-- flowguard: end -->\n\n'
                                       '<!-- flowguard: generate values JobKind -->\nno end\n'})
     code, text = _static(tmp_path)
-    reds = [line for line in _block(text) if line.startswith('red:')]
-    assert code == 1 and ': 3 red' in text and len(reds) == 1, text
-    status, shown = _flowguard(tmp_path, 'show', '--last')
-    assert status == 0 and [line for line in shown.splitlines() if line.startswith('red:')] == [
+    expected = [
         'red: generate fields Missing: no Prisma model Missing -> correct the marker at docs/jobs.md:3',
         'red: generate routes app: the kinds are fields, values, functions, constants -> correct the marker at docs/jobs.md:6',
-        'red: generate values JobKind: no <!-- flowguard: end --> marker ends it -> correct the marker at docs/jobs.md:9'], shown
+        'red: generate values JobKind: no <!-- flowguard: end --> marker ends it -> correct the marker at docs/jobs.md:9']
+    assert code == 1 and ': 3 red' in text, text
+    assert [line for line in _block(text) if line.startswith('red: ')] == [
+        line.replace('docs/jobs.md', 'jobs.md') for line in expected], text
+    status, shown = _flowguard(tmp_path, 'show', '--last')
+    assert status == 0 and [line for line in shown.splitlines() if line.startswith('red: ')] == expected, shown
 
 
 def test_a_values_region_reads_the_sets_show_lists_and_leaves_out_what_only_tests_or_unused_schemas_declare(tmp_path):
@@ -920,16 +922,14 @@ def test_show_says_a_text_describes_a_name_only_through_a_marker_check_accepts_o
     _write(tmp_path, {'docs/FUNCTION_INVENTORY.md': PT_GATE_INVENTORY, 'docs/schema.md': PT_GATE_SCHEMA_DOC})
     code, text = _static(tmp_path)
     assert code == 1, text
-    [(red, _)] = _compact_red_receipt(tmp_path, text, 1)
+    [(red, _)] = _daily_red_receipt(tmp_path, text, 1)
     site = f'{capacity}:getHolidayOverlap'
     member = f'{capacity}:capacityService.getHolidayOverlap'
     assert red == (f'red: about {site}: site {site} names nothing in {capacity}; '
                    f'{member} is the one member of that name -> '
                    'the marker at docs/FUNCTION_INVENTORY.md:5 needs an exact member name'), red
-    compact, = [line for line in _block(text) if line.startswith('red: ')]
-    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-    assert compact.startswith(f'red: about {site}: site ') and compact.endswith(
-        '... more: python -m flowguard show --last'), compact
+    assert [line for line in _block(text) if line.startswith('red: ')] == [
+        red.replace('docs/FUNCTION_INVENTORY.md', 'FUNCTION_INVENTORY.md')], text
 
     def described(query):
         code, out = _flowguard(tmp_path, 'show', query)

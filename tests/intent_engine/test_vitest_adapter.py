@@ -524,13 +524,12 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
     code, text = _report(tmp_path, plan, package='web', records=records)
     block = _cli_fixture.block(text)
     assert code == 1 and ': 2 red,' in block[0], text
-    assert block[1].startswith(red.partition(' -> ')[0]) and block[1].endswith(
-        '+1 more: python -m flowguard show --last'), text
-    assert block[2:] == [
-        'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure'], text
-    shown = _cli_fixture.last(tmp_path)
-    assert full_red in shown.splitlines(), shown
-    assert any(line.startswith(entry) for line in shown.splitlines()), shown
+    shown = _cli_fixture.last(tmp_path).splitlines()
+    assert full_red in shown, shown
+    [entry_red] = [line for line in shown if line.startswith(entry)]
+    daily_entry = entry_red.replace('.flowguard/known.toml', 'known.toml')
+    assert block[1:] == [red, daily_entry,
+                         'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure'], text
     # the static test's map checks: a red of their own, and the input red of known.toml this run found too
     static = last_run([Line('red', 'known-entry:known.gone', '', 'known.gone: the map checks found it too', 'correct it'),
                        Line('red', 'pair:Order.total>Order.tax', 'shop/orders.ts:save',
@@ -546,14 +545,12 @@ def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_o
     assert sorted(saved) == ['red', 'status', 'text'], saved          # what the teardown reads
     title = re.fullmatch(rf'FlowGuard {re.escape(signals.version())} \(since HEAD {head[:7]}\): 3 red, 1 not compared; ([0-9.]+) s', block[0])
     assert title and float(title[1]) >= 2.5, block                               # the static test's time counts
-    assert block[1].startswith(red.partition(' -> ')[0]) and block[1].endswith(
-        '+2 more: python -m flowguard show --last'), block
-    assert block[2:] == ['not compared: legacy.ts (cannot be parsed: line 3) -> not a failure'], block
+    pair_red = ('red: together Order.total: shop/orders.ts:save writes Order.total without Order.tax '
+                '-> also write Order.tax in save')
+    assert block[1:] == [red, daily_entry, pair_red.replace('shop/', ''),
+                         'not compared: legacy.ts (cannot be parsed: line 3) -> not a failure'], block
     shown = _cli_fixture.last(tmp_path)
-    assert full_red in shown.splitlines(), shown
-    assert any(line.startswith(entry) for line in shown.splitlines()), shown
-    assert ('red: together Order.total: shop/orders.ts:save writes Order.total without Order.tax '
-            '-> also write Order.tax in save') in shown.splitlines(), shown
+    assert all(line in shown.splitlines() for line in (full_red, entry_red, pair_red)), shown
     # the package's own slot, with the full version (5.0: `FlowGuard last run: vitest at`)
     assert shown.splitlines()[0].startswith(f'FlowGuard {__version__} last run: vitest web/ at ') and shown.splitlines()[1] == block[0], shown
     assert 'ignored: 1 entry (2 members) (act = "ignore")' in shown, shown
@@ -2597,17 +2594,16 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
         in block, block
     # the copies agreed at 3 at the baseline and differ there now: the pair is red (its old difference at 4 is no line)
     assert ': 2 red, 1 changed;' in block[0], block
-    assert block[1] == ('red: same LATE_FEE: on days=3, member=false: late-fee.ts:lateFee returns 5, fee-preview.ts:lateFee returns 0 '
-                        '-> decide which copy is right, then make the other agree +1 more: python -m flowguard show --last'), block
+    copy_red = ('red: same LATE_FEE: on days=3, member=false: src/fees/late-fee.ts:lateFee returns 5, '
+                'src/preview/fee-preview.ts:lateFee returns 0 -> decide which copy is right, then make the other agree')
+    rule_red = ('red: rule FEE_WINDOW: days=3 member=false: rule 0, code 5 at src/fees/late-fee.ts:lateFee (+1 more) -> '
+                'change the code so src/fees/late-fee.ts:lateFee and src/preview/fee-preview.ts:lateFee follow rule FEE_WINDOW')
+    assert block[1:3] == [line.replace('src/fees/', '').replace('src/preview/', '') for line in (copy_red, rule_red)], block
     assert 'Error: FlowGuard: 2 red, see the FlowGuard block at the end' in text, text
     shown = _cli_fixture.last(root)
-    assert 'before: same LATE_FEE' not in shown, shown
-    assert ('red: same LATE_FEE: on days=3, member=false: src/fees/late-fee.ts:lateFee returns 5, src/preview/fee-preview.ts:lateFee '
-            'returns 0 -> decide which copy is right, then make the other agree') in shown, shown
+    assert 'before: same LATE_FEE' not in shown and copy_red in shown.splitlines(), shown
     # One finding per rule: the changed copy's red first and the preview still named in the detail.
-    assert ('red: rule FEE_WINDOW: days=3 member=false: rule 0, code 5 at src/fees/late-fee.ts:lateFee (+1 more) -> change the code so '
-            'src/fees/late-fee.ts:lateFee and src/preview/fee-preview.ts:lateFee follow rule FEE_WINDOW\n'
-            '    days=5 member=true: rule 7, code 9 at src/preview/fee-preview.ts:lateFee') in shown, shown
+    assert (rule_red + '\n    days=5 member=true: rule 7, code 9 at src/preview/fee-preview.ts:lateFee') in shown, shown
     # the unchanged copy compared on every replayed class says nothing of its own
     assert not [what for what in _cli_fixture.unchecked(root) if 'fee-preview.ts' in what], shown
 
@@ -2915,16 +2911,16 @@ def test_same_name_copies_whose_parameters_differ_where_an_input_fills_them_are_
     block = _block(text)
     assert code == 1 and 'TypeError' not in '\n'.join(block), text
     assert ': 2 red;' in block[0], block
-    [red] = [line for line in block[1:] if line.startswith('red: ')]
-    assert 'same LATE: on days=3: late.ts:late returns false, late.ts:overdueLate returns true' in red, block
-    assert red.endswith('+1 more: ' + signals.MORE), block
+    late_red = ('red: same LATE: on days=3: src/late.ts:late returns false, src/late.ts:overdueLate returns true -> '
+                'decide which copy is right, then make the other agree')
+    scope_red = ('red: same PROJECT_SCOPE: src/scope.ts:canView(user, project): boolean and src/scope.ts:visibleProjects(user, '
+                 'projects): { org: number }[] take different parameters -> check whether these are copies of one decision, '
+                 'then correct the code or the marks')
+    assert [line for line in block[1:] if line.startswith('red: ')] == [
+        line.replace('src/', '') for line in (late_red, scope_red)], block
     # The receipt preserves both map signatures and the exact replay, with their corrective steps.
     saved = _cli_fixture.last(root)
-    assert 'red: same PROJECT_SCOPE: src/scope.ts:canView(user, project): boolean and src/scope.ts:visibleProjects(user, ' \
-           'projects): { org: number }[] take different parameters -> check whether these are copies of one decision, ' \
-           'then correct the code or the marks' in saved.splitlines(), saved
-    assert 'red: same LATE: on days=3: src/late.ts:late returns false, src/late.ts:overdueLate returns true -> ' \
-           'decide which copy is right, then make the other agree' in saved.splitlines(), saved
+    assert all(line in saved.splitlines() for line in (late_red, scope_red)), saved
     assert not [line for line in block if line.startswith('not compared: ')], block
     assert not _cli_fixture.unchecked(root), _cli_fixture.last(root)
 
@@ -2952,8 +2948,10 @@ def _assert_project_scope_finding(root, shown, expected):
     kind = expected.partition(': ')[0]
     [row] = [line for line in shown if line.startswith(kind + ': ')]
     assert all(word in row for word in ('PROJECT_SCOPE', 'canView', 'visibleProjects', 'take different parameters')), row
-    if row != expected:
-        # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
+    if kind == 'red':
+        assert row == expected
+    elif row != expected:
+        # the advisory's one finding, cut to fit, ends with `...` and the pointer, no count
         assert row.endswith('... more: ' + signals.MORE), row
     saved = _cli_fixture.last(root).splitlines()
     assert expected.replace('scope.ts:', 'api/src/scope.ts:') in saved, saved
@@ -3011,13 +3009,15 @@ def test_typescript_copies_that_take_different_parameters_are_one_red_in_check_s
         encoding='utf-8')
     code, text = _flowguard(root, 'check', '--static')
     assert code == 1 and ': 2 red;' in text, text
-    [references] = [line for line in text.splitlines() if line.startswith('red: ')]
-    assert 'PROJECT_SCOPE has 2 references (scope.ts:4, scope.ts:9)' in references, text
-    saved = _cli_fixture.last(root).splitlines()
-    assert [line for line in saved if line.startswith('red: comment ')] == [
+    references = [
         f'red: comment api/src/scope.ts:{line}: PROJECT_SCOPE has 2 references '
         '(api/src/scope.ts:4, api/src/scope.ts:9): keep one reference; mark the copies '
-        '// flowguard: same PROJECT_SCOPE -> correct this flowguard comment' for line in (4, 9)], saved
+        '// flowguard: same PROJECT_SCOPE -> correct this flowguard comment' for line in (4, 9)
+    ]
+    assert [line for line in text.splitlines() if line.startswith('red: ')] == [
+        line.replace('api/src/', '') for line in references], text
+    saved = _cli_fixture.last(root).splitlines()
+    assert [line for line in saved if line.startswith('red: comment ')] == references, saved
 
 
 def test_typescript_copies_that_take_different_parameters_are_judged_against_the_task_start(vitest_home):
@@ -3274,10 +3274,7 @@ def test_a_vitest_run_says_each_removed_spelling_red_at_its_line_with_its_rewrit
         block = _block(out)
         red_rows = [line for line in block[1:] if line.startswith('red: ')]
         assert done.returncode == code and f': {len(wanted)} red' in block[0], (arguments, out, err)
-        if wanted:
-            assert len(red_rows) == 1 and all(step.partition(' -> ')[-1] in red_rows[0] for step in wanted), block
-        else:
-            assert not red_rows, block
+        assert red_rows == wanted, block
         saved = _cli_fixture.last(root)
         assert [line for line in saved.splitlines() if line.startswith('red: comment ')] == [
             line.replace('red: comment ', 'red: comment src/') for line in wanted], saved
@@ -3718,13 +3715,15 @@ def test_the_observations_folder_reaches_every_worker_and_its_map_checks_join_th
     other.write_text(other.read_text().replace('x > 3', 'x >= 3'))
     code, text = _vitest(root, vitest_home, f'--pool={pool}')
     assert code == 1 and re.search(r'Tests +1 failed \| 2 passed \(3\)', text), text      # only the session test fails
-    headline, red = _block(text)
-    assert ': 2 red;' in headline and red.startswith(
-        'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true'), text
-    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    headline, *reds = _block(text)
+    assert ': 2 red;' in headline, text
+    copy_red = ('red: same LIMIT: on x=3: src/a.ts:over returns false, src/b.ts:enough returns true -> '
+                'decide which copy is right, then make the other agree')
+    pair_red = ('red: together Order.total: shop/orders.ts:save writes Order.total without Order.tax '
+                '-> also write Order.tax in save')
+    assert reds == [copy_red.replace('src/', ''), pair_red.replace('shop/', '')], text
     shown = _cli_fixture.last(root)
-    assert ('red: together Order.total: shop/orders.ts:save writes Order.total without Order.tax '
-            '-> also write Order.tax in save') in shown.splitlines(), shown
+    assert all(line in shown.splitlines() for line in (copy_red, pair_red)), shown
     assert 'Error: FlowGuard: 1 red, see the FlowGuard block at the end' in text, text
 
 

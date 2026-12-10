@@ -91,7 +91,7 @@ KINDS = ('red', 'changed', 'loosened', 'recorded', 'known', 'known fixed?', 'res
 
 def block(output):
     """The FlowGuard block a pytest run printed last on stdout (`output` the run, its stdout, or its stdout followed by
-    its stderr). The compact rows follow the order of the finding kinds, each printed at most once."""
+    its stderr). Rows follow the finding-kind order, with up to five reds plus their overflow and all loosenings."""
     text = output.stdout if hasattr(output, 'stdout') else output
     lines = display_text(text).splitlines()
     start = next(index for index, line in enumerate(lines) if re.match(r'FlowGuard \d+\.\d+ \(', line))
@@ -100,7 +100,9 @@ def block(output):
     history = [line for line in lines[1:] if line.startswith('before: standing backlog: ')]
     assert not history or history == lines[-1:], lines
     kinds = [line.partition(': ')[0] for line in lines[1:]]
-    assert kinds == [kind for kind in KINDS if kind in kinds], lines
+    assert kinds == sorted(kinds, key=KINDS.index), lines
+    assert all(kinds.count(kind) <= 1 for kind in KINDS if kind not in ('red', 'loosened')), lines
+    assert kinds.count('red') <= 5 + any(line.startswith('red: +') for line in lines), lines
     return lines
 
 

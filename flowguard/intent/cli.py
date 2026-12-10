@@ -2759,7 +2759,7 @@ def static_check(cfg, *, everything=False, base=None):
         heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context)
         scope = cache.REPO if target else cache.STATIC
         payload = signals.last_run(lines, ignored, scope=scope, run='check --static', stamp=started, baseline=start[0],
-                                   kind=start[1], title=heading, seconds=seconds,
+                                   kind=start[1], title=heading, seconds=seconds, include_families=bool(target),
                                    timing=_agreement_timing(coverage_seconds, seconds, 'static', found, {}))
         with graph.con:
             cache.save_structure(graph.con, found.summary)

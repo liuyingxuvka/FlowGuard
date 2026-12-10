@@ -42,9 +42,9 @@ description: Give a coding AI a read-only project check and guard agreements in 
 
 ## Daily work
 
-Start with `python -m flowguard new-task`. Read owner rules and open items. Run ordinary tests.
-Without tests, run `python -m flowguard check --static` and explain that runtime behavior remains untested.
-Use `python -m flowguard show --last`. Fix new broken agreements, explain intended changes and say who decides.
+Run `python -m flowguard new-task`. Read rules and open items. Run ordinary tests. Read the end block.
+Without tests, run `python -m flowguard check --static` and report untested behavior. Fix new broken agreements.
+For `+N more` or details, use `python -m flowguard show --last`. Explain changes and who decides.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
 Follow up on named unverified agreements, unchecked ledger files and agreements `not checked in this run`.

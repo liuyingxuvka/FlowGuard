@@ -134,9 +134,9 @@ def _last(root, prefix):
             for index, line in enumerate(shown) if line.startswith(prefix)]
 
 
-def _compact_red_receipt(root, text, count):
+def _daily_red_receipt(root, text, count):
     headline, *lines = _cli_fixture.block(text)
-    assert f': {count} red' in headline and sum(line.startswith('red: ') for line in lines) == 1, text
+    assert f': {count} red' in headline and sum(line.startswith('red: ') for line in lines) == count, text
     found = _last(root, 'red: ')
     assert len(found) == count, found
     return found
@@ -416,7 +416,7 @@ def test_a_guessed_schema_fills_only_models_no_schema_in_use_defines_and_each_of
     code, text = _static(tmp_path)
     guessed = ', generator schema not found; checked against all schemas in this package'
     postgres, sqlite = (f'enum Tone (admin/prisma/schema.{name}.prisma:11{guessed})' for name in ('postgres', 'sqlite'))
-    assert code == 1 and _compact_red_receipt(tmp_path, text, 2) == [
+    assert code == 1 and _daily_red_receipt(tmp_path, text, 2) == [
         ("red: values Note.tone: admin/src/notes.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {postgres}']),
         ("red: values Note.tone: admin/src/notes.ts:note writes 'Y', 'Z' outside 'X' -> use a declared value", [f'declared at {sqlite}'])], text
     # A further set keeps its name when it is the only one broken and when its lines move.
@@ -484,7 +484,7 @@ def test_a_guessed_schema_judges_the_writes_of_its_own_package_and_of_a_package_
     code, text = _static(tmp_path)
     guessed = ', generator schema not found; checked against all schemas in this package'
     admin, web = f'enum Tone (admin/prisma/schema.postgres.prisma:1{guessed})', f'enum Tone (web/prisma/schema.sqlite.prisma:1{guessed})'
-    assert code == 1 and _compact_red_receipt(tmp_path, text, 3) == [
+    assert code == 1 and _daily_red_receipt(tmp_path, text, 3) == [
         ("red: values Note.tone: admin/src/a.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {admin}']),
         ("red: values Note.tone: scripts/seed.ts:note writes 'W' outside 'X'|'Y' -> use a declared value", [f'declared at {admin}']),
         ("red: values Note.tone: scripts/seed.ts:note writes 'W' outside 'X'|'Z' -> use a declared value", [f'declared at {web}'])], text
@@ -500,7 +500,7 @@ def test_guessed_templates_with_the_same_enum_share_one_set_that_names_every_fil
     guessed = ', generator schema not found; checked against all schemas in this package'
     one = f'enum Tone (prisma/schema.mysql.prisma:1{guessed})'
     three = f'enum Tone (prisma/schema.postgres.prisma:1, prisma/schema.sqlite.prisma:1, prisma/schema.sqlserver.prisma:1{guessed})'
-    assert code == 1 and _compact_red_receipt(tmp_path, text, 2) == [
+    assert code == 1 and _daily_red_receipt(tmp_path, text, 2) == [
         ("red: values Note.tone: src/notes.ts:note writes 'Y', 'Z' outside 'X' -> use a declared value", [f'declared at {one}']),
         ("red: values Note.tone: src/notes.ts:note writes 'Z' outside 'X'|'Y' -> use a declared value", [f'declared at {three}'])], text
     with closing(build(tmp_path)) as graph:
@@ -587,7 +587,7 @@ def test_a_generator_output_under_node_modules_is_the_client_by_its_package_name
     })
     code, text = _static(tmp_path)
     role, tier = 'enum Role (backend/prisma/schema.prisma:6)', 'enum Tier (backend/prisma/central/schema.prisma:6)'
-    assert code == 1 and _compact_red_receipt(tmp_path, text, 3) == [
+    assert code == 1 and _daily_red_receipt(tmp_path, text, 3) == [
         ("red: values Person.role: backend/src/b.ts:2 writes 'N2' outside 'X'|'Y' -> use a declared value", [f'declared at {tier}']),
         ("red: values User.role: backend/src/a.ts:2 writes 'N1' outside 'A'|'B' -> use a declared value", [f'declared at {role}']),
         ("red: values User.role: backend/src/c.ts:2 writes 'N3' outside 'A'|'B' -> use a declared value", [f'declared at {role}'])], text
@@ -652,14 +652,15 @@ def test_a_type_from_one_schemas_client_output_is_judged_by_that_schema_and_a_gu
     """})
     code, text = _static(root)
     # 'C' at a.ts:3 is db2's own value
-    assert code == 1 and _compact_red_receipt(root, text, 2) == [
+    assert code == 1 and _daily_red_receipt(root, text, 2) == [
         ("red: values User.role: backend/src/a.ts:5 writes 'C' outside 'A'|'B' -> use a declared value",
          ['declared at enum Role (backend/prisma/db1/schema.prisma:6)']),
         ("red: values User.role: backend/src/a.ts:4 writes 'B' outside 'A'|'C' -> use a declared value",
          ['declared at enum Role (backend/prisma/db2/schema.prisma:6)'])], text
     assert _lines(text, 'red: values ') == [
-        "red: values User.role: a.ts:5 writes 'C' outside 'A'|'B' | values User.role: a.ts:4 writes 'B' outside 'A'|'C' "
-        '-> use a declared value'], text
+        "red: values User.role: a.ts:5 writes 'C' outside 'A'|'B' -> use a declared value",
+        "red: values User.role: a.ts:4 writes 'B' outside 'A'|'C' -> use a declared value",
+    ], text
     root = tmp_path / 'guess'
     note = 'enum Tone {\n  X\n  Y\n}\n\nmodel Note {\n  id   String @id\n  tone Tone\n}\n'
     _commit(root, {
@@ -687,22 +688,25 @@ def _role_schema(values, output=None, source=None):
 
 
 def _red_values(root, text):
-    """Each value red of the last run in `root` as `show --last` prints it, paths in full: `Model.field: place writes
-    values outside allowed (where they are declared)`, without its step. The compact block counts them on one row."""
-    shown, step, out = _cli_fixture.last(root).splitlines(), ' -> use a declared value', []
-    for index, line in enumerate(shown):
+    """Check that the daily report shows each value red with its fix, then return the full receipt evidence."""
+    def evidence(row):
+        field_and_place, _, write_and_action = row.removeprefix('red: values ').partition(' writes ')
+        field, _, place = field_and_place.partition(': ')
+        return field, place.rsplit('/', 1)[-1], write_and_action
+
+    saved, step, results, red = _cli_fixture.last(root).splitlines(), ' -> use a declared value', [], []
+    for index, line in enumerate(saved):
         if line.startswith('red: values '):
             assert line.endswith(step), line
-            declared = [said.strip().removeprefix('declared at ') for said in shown[index + 1:index + 2] if said.startswith('    declared at ')]
-            out.append(line[len('red: values '):-len(step)] + ''.join(f' ({where})' for where in declared))
+            red.append(line)
+            declared = [said.strip().removeprefix('declared at ') for said in saved[index + 1:index + 2] if said.startswith('    declared at ')]
+            results.append(line[len('red: values '):-len(step)] + ''.join(f' ({where})' for where in declared))
     headline = _cli_fixture.block(text)[0]
-    assert f': {len(out)} red' in headline, headline
-    compact, = _lines(text, 'red: ')
-    assert compact.startswith('red: values '), compact
-    omitted = len(out) - (1 + compact.count(' | values '))
-    if omitted:
-        assert compact.endswith(f' +{omitted} more: python -m flowguard show --last'), compact
-    return out
+    assert f': {len(results)} red' in headline, headline
+    daily = _lines(text, 'red: ')
+    assert all(line.startswith('red: values ') for line in daily), daily
+    assert [evidence(line) for line in daily] == [evidence(line) for line in red], (daily, red)
+    return results
 
 
 def test_a_schema_that_lacks_the_field_or_a_template_that_types_it_as_text_keeps_the_enum_judging(tmp_path):
@@ -1405,7 +1409,7 @@ def test_the_pair_reds_of_two_owners_are_two_lines(tmp_path):
         }
     '''})
     code, text = _static(tmp_path)
-    assert code == 1 and [line for line, _ in _compact_red_receipt(tmp_path, text, 2)] == [
+    assert code == 1 and [line for line, _ in _daily_red_receipt(tmp_path, text, 2)] == [
         'red: together Central.orgUnitId: src/admin.ts:editCentral writes Central.orgUnitId without Local.unitId -> also write Local.unitId in editCentral',
         'red: together Project.leaderId: src/admin.ts:lead writes Project.leaderId without Member.* -> also write Member in lead'], text
 
@@ -1670,9 +1674,8 @@ def test_a_pair_operation_stays_in_production_code_and_in_its_own_package(tmp_pa
     expected = [
         f'red: together Unit.managerId: backend/src/unit.service.ts:{name} writes Unit.managerId without Unit.managerSap '
         f'-> also write Unit.managerSap in {name}' for name in ('removeManager', 'dropManager')]
-    assert [line for line, _ in _compact_red_receipt(tmp_path, text, 2)] == expected, text
-    assert _lines(text, 'red: ') == [expected[0].replace('backend/src/', '') +
-                                   ' +1 more: python -m flowguard show --last'], text
+    assert [line for line, _ in _daily_red_receipt(tmp_path, text, 2)] == expected, text
+    assert _lines(text, 'red: ') == [line.replace('backend/src/', '') for line in expected], text
 
 
 def test_show_of_a_field_names_the_fields_its_writers_also_write_as_with_candidates(tmp_path):
@@ -2573,8 +2576,6 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     output = _text(run.stdout + run.stderr)
     # the planning_tool_static files are new in this change as well: their own 'WARN' is red too
     assert run.returncode == 1 and 'FAIL FlowGuard check --static: FlowGuard: 2 red, see the FlowGuard block at the end' in output, output
-    assert len(_lines(output, 'red: ')) == 1, output
-    assert any("notice writes 'WARN' outside" in line for line, _ in _last(root, 'red: ')), output
     assert _lines(output, 'before: standing backlog:') == [standing], output
     assert not run.stderr, run
     details = [
@@ -2582,6 +2583,10 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
         "'WARN' outside 'INFO'|'WARNING'|'ERROR'|'CRITICAL'",
         "values AuditEvent.severity: backend/src/services/notice.service.ts:notice writes 'WARN' outside 'INFO'|'WARNING'|'ERROR'|'CRITICAL'",
     ]
+    full_reds = [f'red: {detail} -> use a declared value' for detail in details]
+    assert [line for line, _ in _last(root, 'red: ')] == full_reds, output
+    daily = [line.replace('backend/src/services/authority/', '').replace('backend/src/services/', '') for line in full_reds]
+    assert _lines(output, 'red: ') == daily, output
     # An observed run prints the red details immediately and keeps them in static.json for the final block.
     observations = tmp_path / 'obs'
     run = _run_generated(root, generated, env=dict(FLOWGUARD_VITEST_OBS=str(observations)))
@@ -2973,7 +2978,7 @@ def test_check_static_reports_a_new_typescript_fallback_and_a_write_outside_its_
     '''})
     code, text = _static(tmp_path)
     # the handler that hands its error to next() is no fallback; the entry to copy is the red's detail
-    assert code == 1 and [line for line, _ in _compact_red_receipt(tmp_path, text, 2)] == [
+    assert code == 1 and [line for line, _ in _daily_red_receipt(tmp_path, text, 2)] == [
         'red: ledger: New unregistered fallback: backend/src/services/rogue.ts:9 catch any can end without raising -> python -m flowguard ledger check prints what to change',
         'red: writers Employee.organizationalUnitId: backend/src/services/rogue.ts:moveEmployee writes Employee.organizationalUnitId outside transferEmployee '
         '-> call transferEmployee instead'], text

@@ -62,11 +62,10 @@ def _reds(text):
     return [line for line in _block(text) if line.startswith('red: ')]
 
 
-def _compact_red(text, count):
-    report = _cli_fixture.block(text)
-    reds = [line for line in report[1:] if line.startswith('red: ')]
-    assert f'): {count} red' in report[0] and len(reds) == 1, text
-    return reds[0]
+def _daily_reds(text, count):
+    headline, *lines = _cli_fixture.block(text)
+    assert f'): {count} red' in headline, text
+    return [line for line in lines if line.startswith('red: ')]
 
 
 def test_a_class_body_default_is_no_write_outside_a_writers_agreement(tmp_path):
@@ -97,13 +96,14 @@ def test_a_method_that_writes_the_field_outside_the_agreement_stays_red(tmp_path
                             '        def rename(self, name):\n            self.name = name\n            self.dirty = True')
     _write(root, {'app/domain.py': writes, 'tests/test_domain.py': TEST})
     code, text = _static(root)
-    assert code == 1 and _compact_red(text, 2).endswith('+1 more: python -m flowguard show --last'), text
-    reds = [line for line, _ in _last(root, 'red: ')]
-    assert reds == [
+    assert code == 1, text
+    expected = [
         'red: writers Project.dirty: app/domain.py:Project.__post_init__ writes Project.dirty outside Project.mark_changed, '
         'Project.mark_saved -> call Project.mark_changed or Project.mark_saved instead',
         'red: writers Project.dirty: app/domain.py:Project.rename writes Project.dirty outside Project.mark_changed, '
-        'Project.mark_saved -> call Project.mark_changed or Project.mark_saved instead'], reds
+        'Project.mark_saved -> call Project.mark_changed or Project.mark_saved instead']
+    assert _daily_reds(text, 2) == [line.replace('app/domain.py:', 'domain.py:') for line in expected], text
+    assert [line for line, _ in _last(root, 'red: ')] == expected
 
 
 def test_an_agreement_holds_only_the_writes_of_its_own_class(tmp_path):
@@ -136,10 +136,11 @@ def test_an_agreement_holds_only_the_writes_of_its_own_class(tmp_path):
             project.dirty = True
     '''})
     code, text = _static(root)
-    assert code == 1 and _compact_red(text, 2).endswith('+1 more: python -m flowguard show --last'), text
+    assert code == 1, text
     reds = [line for line, _ in _last(root, 'red: ')]
     assert [line.partition(' writes ')[0] for line in reds] == [
         'red: writers Project.dirty: app/work.py:exported', 'red: writers Project.dirty: app/work.py:untyped'], reds
+    assert _daily_reds(text, 2) == [line.replace('app/work.py:', 'work.py:') for line in reds], text
 
 
 def test_the_view_of_a_field_no_agreement_names_marks_a_test_double_as_a_fixture(tmp_path):
@@ -263,10 +264,13 @@ def test_type_checking_imports_and_any_type_writes_and_reads_as_the_class_they_n
                  'runtime_typed']
     for run in (_static, _pytest):
         code, text = run(root)
-        assert code == 1 and _compact_red(text, 7).endswith('+6 more: python -m flowguard show --last'), text
+        assert code == 1, text
         reds = [line for line, _ in _last(root, 'red: ')]
         assert [line.partition(' writes ')[0] for line in reds] == [
             f'red: writers Project.dirty: app/work.py:{function}' for function in functions], reds
+        assert _daily_reds(text, 7) == [
+            *(line.replace('app/work.py:', 'work.py:') for line in reds[:5]),
+            'red: +2 more (2 writer) -> python -m flowguard show --last'], text
     code, shown = _flowguard(root, 'show', '--last')
     impact = [line for line in shown.splitlines() if line.startswith('impact: ')]
     assert not [line for line in impact if 'Any.' in line or 'object.' in line], impact
