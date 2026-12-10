@@ -206,17 +206,6 @@ def _expectation(rule, inputs, engine=None):
     return expected
 
 
-def _current_rule(engine, reference):
-    identifier = getattr(reference, 'id', reference)
-    seen = set()
-    while identifier in engine.m.superseded_by:
-        if identifier in seen:
-            raise Unverified(f'lower replacement cycle at {identifier}')
-        seen.add(identifier)
-        identifier = engine.m.superseded_by[identifier]
-    return engine.m.rules.get(identifier)
-
-
 def _invariant(relation, rules, engine=None):
     """A relation that reads only `$state` and no actual is a finite invariant. The finite model is the graph alone
     (5.0 checks no state changes), so an invariant that reads a state field is unverified; one without inputs is
@@ -393,12 +382,13 @@ def _engine_contracts(model, engine, contracts, rules):
     for relation in model.relations:
         try:
             rule = _rule(relation, rules)
-            if rule.uses:
-                needed[rule.id] = rule.id
-            if isinstance(engine, Engine):
-                needed.update((q.id, q.id) for q in engine.m.active(rule.decides) if q.uses)
         except Unverified as error:
             grey.append(str(error))
+            continue
+        peers = engine.m.active(rule.decides) if isinstance(engine, Engine) else (rule,)
+        for peer in peers:
+            if any(getattr(home, 'flow', None) is model and home.argument_plan['children'] for home in peer.homes):
+                needed[peer.id] = peer.id
     if not needed:
         return supplied, red, grey
     if not isinstance(engine, Engine):
@@ -409,11 +399,11 @@ def _engine_contracts(model, engine, contracts, rules):
             child = _registered_flow(reference, engine.m.flows)
             if child is not None:
                 exported, _, _ = _flow_export(child, rules)
-                current = _current_rule(engine, exported)
+                current = engine.m.rules.get(exported.id)
             elif isinstance(reference, Flow) or not isinstance(identifier, str) or identifier not in engine.m.rules:
                 raise Unverified(f'{identifier}: lower model is not a registered Rule or child Flow')
             else:
-                current = _current_rule(engine, identifier)
+                current = engine.m.rules[identifier]
             if current is None:
                 raise Unverified(f'{identifier}: lower model has no registered active rule')
             contract = supplied[identifier] = dict(engine.contract_summary(current))
@@ -442,7 +432,7 @@ def _lower_reading(node, event, engine, contracts, *, model=None, events=(), ind
         exported, export_relation, export_node = _flow_export(child, engine.m.rules)
         if (node.reference, node.phase) != (export_node.reference, export_node.phase):
             raise Unverified(f'{node.name}: parent anchor does not identify the child end-node output')
-        rule = _current_rule(engine, exported)
+        rule = engine.m.rules.get(exported.id)
         scopes = _child_scopes(child, model, node, cases, index)
         key = child.id, tuple((case, tuple(id(e) for e in scope)) for case, scope in scopes.items())
         if key not in context['proofs']:
@@ -460,10 +450,10 @@ def _lower_reading(node, event, engine, contracts, *, model=None, events=(), ind
             raise Unverified(f'{node.name}: recursive Flow export is not verified by a same-named Rule')
         if not isinstance(engine, Engine) or identifier not in engine.m.rules:
             raise Unverified(f'{node.name}: actual lower input has no current Engine witness verification')
-        rule = _current_rule(engine, identifier)
+        rule = engine.m.rules[identifier]
         projection_model = model
     contract = contracts.get(identifier, {})
-    if contract.get('verdict') != 'ok' or not contract.get('complete'):
+    if rule is None or contract.get('verdict') != 'ok' or not contract.get('complete'):
         raise Unverified(f'{node.name}: lower output cannot be exported from an incomplete contract')
     if event.site not in set(contract.get('homes', ())) | set(contract.get('footprint', ())):
         raise Unverified(f'{node.name}: actual site {event.site} is outside the verified lower contract')
@@ -474,7 +464,7 @@ def _lower_reading(node, event, engine, contracts, *, model=None, events=(), ind
     declared = []
     for position, relation in enumerate(projection_model.relations if projection_model is not None else ()):
         reference = getattr(relation.rule, 'id', relation.rule)
-        if reference in engine.m.rules and _current_rule(engine, reference).id == rule.id:
+        if reference == rule.id:
             declared.append((position, reference, relation))
     if declared:
         candidates = []

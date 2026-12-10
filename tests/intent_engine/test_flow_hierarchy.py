@@ -72,7 +72,7 @@ def test_case(flag: bool, detail: bool, stock: bool):
 @rule('DONE',decides='done',fields={'flag':bool,'detail':bool},source='doc SPEC.txt "Child checks, saves and publishes before exporting flag."')
 def DONE(flag,detail): return flag
 DONE.rows(row(flag=True,detail=False,expect=True,why='flag permits'),row(flag=False,detail=False,expect=False,why='flag blocks'))
-@rule('TOP',decides='accepted',fields={'done':bool,'stock':bool},uses=[DONE],source='doc SPEC.txt "Parent forwards the child outcome; stock is incidental."')
+@rule('TOP',decides='accepted',fields={'done':bool,'stock':bool},source='doc SPEC.txt "Parent forwards the child outcome; stock is incidental."')
 def TOP(done,stock): return done
 TOP.rows(row(done=True,stock=True,expect=True,why='completed child is forwarded'))
 '''

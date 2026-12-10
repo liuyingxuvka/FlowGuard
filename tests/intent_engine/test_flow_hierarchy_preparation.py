@@ -11,22 +11,32 @@ from flowguard.intent.plugin import IntentItem, Session
 
 
 def preparation(tmp_path, monkeypatch, *, probing=False):
-    def make_rule(identifier, *, decides=None, uses=(), direct=False):
-        item = Rule(identifier, decides or identifier, 'assumed: calibration order',
-                    {'flag': bool}, lambda flag: flag, uses=uses)
-        anchor = SimpleNamespace(calibrated_by='tests/test_native.py::test_case', name=identifier, fields=())
-        item.homes = [SimpleNamespace(anchor=anchor) if direct else SimpleNamespace(scenario=object(), name=identifier)]
+    def make_rule(identifier, *, decides=None, direct=False):
+        item = Rule(identifier, decides or identifier, 'assumed: calibration order', {'flag': bool}, lambda flag: flag)
+        if direct:
+            home = SimpleNamespace(calibrated_by='tests/test_native.py::test_case', name=identifier, fields=())
+            item.homes = [SimpleNamespace(anchor=home)]
+        else:
+            item.homes = [SimpleNamespace(scenario=object(), name=identifier,
+                                          argument_plan={'fields': {'flag': 'flag'}, 'children': {}})]
         return item
 
     leaf = make_rule('LEAF', direct=True)
-    done = make_rule('DONE', decides='done', uses=[leaf])
+    done = make_rule('DONE', decides='done')
+    # The loader derives this binding from the real lower relation below.
+    done.homes[0].argument_plan = {
+        'fields': {},
+        'children': {'LEAF': {'field': 'flag', 'plan': {'fields': {'flag': 'flag'}, 'children': {}}}},
+    }
     peer = make_rule('PEER', decides='done')
     extra = make_rule('EXTRA')
     outside = make_rule('OUTSIDE')
     child = Flow('CHILD', 'assumed: selected child',
-                 (Node('entry', 'ENTRY'), Node('output', 'OUTPUT', phase='return', end=True)),
-                 (('entry', 'output'),),
-                 relations=(Relation(done, {'flag': Read('entry', 'arg.flag')}, Read('output'), 'output'),
+                 (Node('entry', 'ENTRY'), Node('leaf', 'LEAF', phase='return', model=leaf),
+                  Node('output', 'OUTPUT', phase='return', end=True)),
+                 (('entry', 'leaf'), ('leaf', 'output')),
+                 relations=(Relation(leaf, {'flag': Read('entry', 'arg.flag')}, Read('leaf'), 'leaf'),
+                            Relation(done, {'flag': Read('leaf')}, Read('output'), 'output'),
                             Relation(extra, {'flag': Read('entry', 'arg.flag')}, on='entry')))
     parent = Flow('PARENT', 'assumed: selected parent',
                   (Node('entry', 'PARENT_ENTRY'), Node('child', 'OUTPUT', phase='return', model=child, end=True)),
@@ -99,7 +109,7 @@ def test_unregistered_same_named_flow_does_not_prepare_registered_child(tmp_path
     assert calls == []
 
 
-def test_selected_rule_still_prepares_uses_and_same_key_contracts(tmp_path, monkeypatch):
+def test_selected_rule_prepares_its_bound_child_and_same_key_contracts(tmp_path, monkeypatch):
     state, _, _, calls = preparation(tmp_path, monkeypatch)
     state.prepare_declaration(state.model.rules['DONE'])
     assert sorted(calls) == [('prepare', name) for name in ('DONE', 'LEAF', 'PEER')]

@@ -254,8 +254,8 @@ def shared_archive(root):
 UNREADABLE_STEP = 'save it as UTF-8, or as UTF-16 with its byte order mark'     # a document `document_text` cannot read
 
 
-# flowguard: same SOURCE_AUTHORITY(src: source, rule_confirmed: request, cfg: config, archive: archive, quote: words) -> answer: tuple[bool, str] calibrated_by=tests/test_anchor_self_rules.py::test_authority_anchor_case[EXACT]
-def authority(src: Source, rule_confirmed: str | None, cfg: object, archive: object, quote: str | None = None) -> tuple[bool, str]:
+# flowguard: same SOURCE_AUTHORITY(src: source, cfg: config, archive: archive, quote: words) -> answer: tuple[bool, str] calibrated_by=tests/test_anchor_self_rules.py::test_authority_anchor_case[EXACT]
+def authority(src: Source, cfg: object, archive: object, quote: str | None = None) -> tuple[bool, str]:
     if src.strict:
         return catalog_authority(src, cfg, archive)
     if src.kind == 'owner':
@@ -272,8 +272,6 @@ def authority(src: Source, rule_confirmed: str | None, cfg: object, archive: obj
         if not quote_matches(decoded[0], src.quote):
             return False, f'doc quote gone: {src.path} -> update the rule from the original'
         return True, f'doc {src.path}'
-    if rule_confirmed:
-        return archive.status(rule_confirmed)
     for rid in src.rids:
         valid, reason = archive.status(rid)
         if valid:
@@ -975,7 +973,7 @@ def conflict_owners(declarations, cfg, archive):
         row = archive.row(rid) if src.kind == 'owner' and not quoted else None
         selected = row is not None and row['kind'] == 'choice' and row['reply'] == 'selected'
         choice = src.kind == 'picked' or selected
-        holds = authority(src, declaration.confirmed, cfg, archive, declaration.quote)[0]
+        holds = authority(src, cfg, archive, declaration.quote)[0]
         name = _pick(src) if src.kind == 'picked' else f'{rid} selected' if selected else rid
         written = f'{src.text} "{declaration.quote}"' if quoted else src.text
         sides.append((declaration.id, name if holds else f'{declaration.id} cites {written}, which does not hold',
@@ -1007,7 +1005,7 @@ def _declarations_at(cfg, revision):
     return _held(cfg, revision, 'intent', lambda: scan(cfg, _texts(cfg, revision, cfg.rel(cfg.intent)))['rules'])
 
 
-def source_state(engine, declaration, confirmed=None, quote=None, *, gone_red=True):
+def source_state(engine, declaration, quote=None):
     """(state, reason) of an intent declaration's source for the engine's verdict: 'ok'; 'grey' for a source that
     cannot be confirmed (a missing request, an unlisted document, an assumption, ...); 'red' when this change broke it;
     'before' when the same citation (the declaration's source and quote unchanged) already failed at the session's
@@ -1015,20 +1013,20 @@ def source_state(engine, declaration, confirmed=None, quote=None, *, gone_red=Tr
     Judged so are every failure of a strict source (`rule.<id>`, `R74 "words"`) and a quote gone or a request no
     longer current of the forms `owner` and `doc`; a request stored in this task that supersedes or retires the cited
     one makes it red (D27). Without a baseline nothing is compared (D13): a strict source is grey, and the intent
-    forms keep their 4.2.1 colours, a gone quote red where `gone_red` (rules and flows; 4.2.1 left the source of states
-    and structure rules grey) and the rest grey. A citation the change kept whose state at the baseline is not known,
+    forms keep their 4.2.1 colours. A gone quote is red, and the rest are grey. A citation that has the same text as
+    before but whose state at the baseline is not known,
     as that commit's document holds its words but its pyproject.toml cannot be read for authority_docs (`_doc_problem`),
     is grey with both texts (`unknown_at_baseline`)."""
     cfg = engine.m.cfg
     src = parse(declaration.source)
-    valid, reason = authority(src, confirmed, cfg, engine.archive, quote)
+    valid, reason = authority(src, cfg, engine.archive, quote)
     if valid:
         return 'ok', reason
     judged = src.strict or src.kind in ('owner', 'doc') and ('quote gone' in reason or 'no longer current' in reason)
     if not judged:
         return 'grey', reason
     if engine.baseline is None:
-        return ('red' if gone_red and not src.strict and 'quote gone' in reason else 'grey'), reason
+        return ('red' if not src.strict and 'quote gone' in reason else 'grey'), reason
     if src.strict:
         what, step = _problem(src, cfg, engine.archive, baseline=engine.baseline)
         reason = f'{what} -> {step}'

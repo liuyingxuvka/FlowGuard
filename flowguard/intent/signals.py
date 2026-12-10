@@ -1976,6 +1976,16 @@ def load_step(message):
     return text, 'correct this declaration; until then none of its file is checked'
 
 
+def load_finding_name(place, what):
+    """Keep distinct migrations on one line of source, sharing the identity across runners."""
+    from .api import REMOVED
+
+    label, marker, rest = what.partition(' was removed in 8.0')
+    if marker and not rest and label.startswith('rule(..., ') and label in REMOVED:
+        return f'load:{place}:{label}'
+    return f'load:{place}'
+
+
 def ascii_text(text):
     """A FlowGuard text written before 4.3 with its full-width punctuation and arrows in ASCII."""
     from .owners import _ascii
@@ -2285,17 +2295,16 @@ def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
     """The next step of a violated rule by what its red `messages` say, in the same words in pytest, `check` and
     the vitest report (no messages: the code disagrees). The code disagrees with the rule (`-> rule X, code Y`):
     correct the code at `homes`, the places where it disagrees (`change the code so a.py:f follows rule R`, `so
-    a.py:f and b.py:g follow rule R`). The rule disagrees with its own regression rows (`self:`, `row`): correct the rows
-    or the rule at `where`; it leaves cells undecided (`gap in`): add the rule or rows. Two rules decide a cell
+    a.py:f and b.py:g follow rule R`). The rule disagrees with its own regression rows (`self:`): correct the rows
+    or the rule at `where`. Two rules decide a cell
     differently (`conflict A vs B`): one of them stays, which only the owner can choose; their decision is stored first,
     by either route of the FlowGuard rules block (their typed words, or their pick among options the agent offered), then
     the rule changes. Any other red without a step of its own: correct the rule's source, binding or rows. When the
     need changed, the owner's new decision is stored first, by either route (STORE_ROUTES), then the rule changes."""
     kinds, conflicts, shadowed = set(), [], []
-    # A row the rule itself contradicts (`self:`), or the rule that decides over it (`row X L6 ... the decision of`),
-    # also fails against the code that agrees with what decides (`(row L6)`): that is the row's red, not the code's.
+    # A row the rule itself contradicts also fails against code that agrees with the rule. Keep the row direction.
     said = '\n'.join(map(str, messages))
-    wrong_rows = set(re.findall(r'^self: .*? on its own row (L\d+) ', said, re.M)) | set(re.findall(r'^row \S+ (L\d+) ', said, re.M))
+    wrong_rows = set(re.findall(r'^self: .*? on its own row (L\d+) ', said, re.M))
     for message in messages or ('-> rule',):
         text = str(message)
         pair = re.match(r'conflict (\S+) vs (\S+) at ', text)
@@ -2308,10 +2317,8 @@ def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
             shadowed.append(f'{match[1]} is shadowed on the import path; ')
         elif 'predicate raised ' in text:
             kinds.add('predicate')
-        elif text.startswith(('self: ', 'row ')):
+        elif text.startswith('self: '):
             kinds.add('rows')
-        elif text.startswith('gap in '):
-            kinds.add('gap')
         elif '-> rule ' in text:
             kinds.add('code')
         elif ' -> ' not in text:
@@ -2326,7 +2333,6 @@ def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):
         ('predicate', "the rule's author decides its value there; "),
         ('code', code),
         ('rows', f'correct regression rows or rule {where} so the rule and its regression rows agree; '),
-        ('gap', f'add rules or regression rows at {where} so undecided cells have a rule result; '),
         ('other', f'inspect rule {where} and correct its source, binding or regression rows; ')) if kind in kinds]
     if conflicts:
         steps.append(f'when the owner decides, first store their {STORE_ROUTES}, then update rule {where}')

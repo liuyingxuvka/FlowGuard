@@ -196,7 +196,8 @@ def {identifier}(flag,detail): return flag
     native += '    assert type(app.approve(' + ','.join(members) + ')) is bool\n'
     outcomes = ','.join(part + '_ok' for part in members)
     schema = ','.join(repr(part + '_ok') + ':bool' for part in members)
-    intent += f"@rule('TOP',decides='approved',fields={{{schema}}},uses=[" + ','.join(part.upper() for part in members) + '],source=\'doc SPEC.txt "Approval is their conjunction."\')\n'
+    intent += f'''@rule('TOP',decides='approved',fields={{{schema}}},source='doc SPEC.txt "Approval is their conjunction."')
+'''
     intent += 'def TOP(' + outcomes + '): return ' + ' and '.join(part + '_ok' for part in members) + '\n'
     intent += 'TOP.rows(row(' + ','.join(part + '_ok=True' for part in members) + ',expect=True,why="all true outcomes license approval"))\n'
     nodes = ["Node('case','CASE')"] + [f"Node('{part}','{part.upper()}',phase='return',model='{part.upper()}',caller='case')" for part in members] + ["Node('approval','APPROVAL',phase='return',caller='case')", "Node('done','CASE',phase='return')"]

@@ -176,8 +176,6 @@ def _coverage_rule_homes(cfg, groups, model):
     if model is not None:
         edited = {anchor.target: anchor for group in groups.values() for anchor in group}
         for identifier, rule in model.rules.items():
-            if identifier in model.superseded_by:
-                continue
             for target in dict.fromkeys(home.target for home in rule.homes if not hasattr(home, 'scenario')):
                 if target in edited:
                     yield identifier, edited[target], f'{model.file_of[identifier]}:{rule.line}'
@@ -185,7 +183,7 @@ def _coverage_rule_homes(cfg, groups, model):
         from . import cache
 
         for identifier, rule in cache.scan(cfg)['rules'].items():
-            if rule.get('kind') != 'rule' or rule.get('superseded_by'):
+            if rule.get('kind') != 'rule':
                 continue
             for name in dict.fromkeys(rule.get('direct_anchors', ())):
                 for anchor in groups.get(name, ()):

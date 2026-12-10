@@ -9,20 +9,24 @@ def test_empty_rows_do_not_invent_or_require_a_verified_parent_call(tmp_path, mo
         raise AssertionError('ordinary empty rows must not start a decision probe')
     monkeypatch.setattr(engine, 'probe', forbidden_probe)
     rule = model.rules['FIRST']
+    home, = rule.homes
+    assert not rule.live_rows and set(home.argument_plan['children']) == {'LEFT'}
     with native(engine):
-        result = engine.run_home(rule, rule.homes[0], 'rows')
+        result = engine.run_home(rule, home, 'rows')
     assert result['verdict'] == 'ok', result
     assert result['n'] == result['composition']['parent_calls'] == 0
     assert not result['entered']
-    assert not engine._used_witnesses.get('FIRST')
+    assert not engine._used_witnesses.get((rule.id, home.target))
     assert result['contracts']['LEFT']['verdict'] == 'ok'
 
 
 def test_empty_rows_keep_a_rejected_lower_contract_unavailable(tmp_path):
     model, engine = project(tmp_path, nested=True, unreadable=True)
     rule = model.rules['FIRST']
+    home, = rule.homes
+    assert not rule.live_rows and set(home.argument_plan['children']) == {'LEFT'}
     with native(engine):
-        result = engine.run_home(rule, rule.homes[0], 'rows')
+        result = engine.run_home(rule, home, 'rows')
     assert result['n'] == result['composition']['parent_calls'] == 0
     assert result['verdict'] == 'grey', result
     # This real fixture's nonlinear rule rejects detail >= 2, while its code

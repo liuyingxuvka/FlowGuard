@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ast
-import copy
 from enum import Enum
 import importlib.util
 from pathlib import Path
@@ -10,7 +9,7 @@ import sys
 import traceback
 
 from . import api
-from .api import REMOVED, IntentError, Rule, is_retired_message, removed
+from .api import REMOVED, IntentError, Rule, is_retired_message, removed, retired_rule_arguments
 from .flow import Read, Relation, _UNSET
 from .config import intent_files, load_config, setup_path
 from .imports import prepare, source_spec
@@ -99,19 +98,51 @@ def literal_problems(tree: ast.AST, rel: str) -> list[dict]:
     return problems
 
 
-def _retired_state_reads(tree):
-    """Resolve direct module-body SDK reads before a later binding can shadow them."""
+def _retired_rule_call(call):
+    """Read explicit argument positions and literal expansions without evaluating a declaration."""
+    arguments = list(call.args)
+    positional_count = 0
+    while arguments:
+        argument = arguments.pop()
+        if not isinstance(argument, ast.Starred):
+            positional_count += 1
+        elif isinstance(argument.value, (ast.List, ast.Tuple)):
+            arguments.extend(argument.value.elts)
+
+    names = {keyword.arg for keyword in call.keywords if keyword.arg is not None}
+    mappings = [keyword.value for keyword in call.keywords
+                if keyword.arg is None and isinstance(keyword.value, ast.Dict)]
+    while mappings:
+        mapping = mappings.pop()
+        for key, value in zip(mapping.keys, mapping.values):
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                names.add(key.value)
+            elif key is None and isinstance(value, ast.Dict):
+                mappings.append(value)
+    return retired_rule_arguments(positional_count, names)
+
+
+def _direct_retirements(tree):
+    """Resolve obsolete SDK calls at module statements and decorators as their names are bound."""
     from ..structure.query import bindings
 
-    modules = set()
+    aliases = {}
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     for statement in tree.body:
         value = statement.value if isinstance(statement, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
-        callee = value.func if isinstance(value, ast.Call) else value
-        if isinstance(callee, ast.Attribute) and callee.attr == 'states' and ast.unparse(callee.value) in modules:
-            yield callee
+        expressions = statement.decorator_list if isinstance(statement, definitions) else (value,)
+        for expression in expressions:
+            call = isinstance(expression, ast.Call)
+            target = expression.func if call else expression
+            name = api_call_name(target, aliases, function=True)
+            if name == 'states' and isinstance(target, ast.Attribute):
+                yield target.lineno, target.col_offset, name
+            elif name == 'rule' and call:
+                for label in _retired_rule_call(expression):
+                    yield expression.lineno, expression.col_offset, label
 
-        introduced = set()
-        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        introduced = {}
+        if isinstance(statement, definitions):
             shadowed = {statement.name}
         elif isinstance(statement, ast.AnnAssign) and value is None:
             shadowed = set()
@@ -119,16 +150,21 @@ def _retired_state_reads(tree):
             shadowed = bindings(statement)
         if isinstance(statement, ast.Import) or isinstance(statement, ast.ImportFrom) and not statement.level:
             imports = api_aliases(ast.Module(body=[statement], type_ignores=[]))
-            introduced.update(name for name, kind in imports.items() if kind == '@module')
+            introduced.update((name, kind) for name, kind in imports.items() if kind in ('@module', 'rule'))
             if isinstance(statement, ast.ImportFrom) and statement.module == 'flowguard.intent':
-                introduced.update(alias.asname or alias.name for alias in statement.names if alias.name == 'api')
-        elif isinstance(value, (ast.Name, ast.Attribute)) and ast.unparse(value) in modules:
-            targets = statement.targets if isinstance(statement, ast.Assign) else (
-                (statement.target,) if isinstance(statement, ast.AnnAssign) else ())
-            introduced.update(target.id for target in targets if isinstance(target, ast.Name))
+                introduced.update((alias.asname or alias.name, '@module') for alias in statement.names
+                                  if alias.name == 'api')
+        else:
+            kind = api_call_name(value, aliases, function=True)
+            if kind in ('@module', 'rule'):
+                targets = statement.targets if isinstance(statement, ast.Assign) else (
+                    (statement.target,) if isinstance(statement, ast.AnnAssign) else ())
+                introduced.update((target.id, kind) for target in targets if isinstance(target, ast.Name))
         # Other writes, including conditional assignments and wildcard imports, cannot prove the SDK name.
-        modules = {name for name in modules if name.partition('.')[0] not in shadowed and '*' not in shadowed}
-        modules.update(introduced)
+        aliases = {name: kind for name, kind in aliases.items()
+                   if name.partition('.')[0] not in shadowed and '*' not in shadowed}
+        aliases.update(introduced)
+
 
 def _removed_names(tree, aliases):
     """(line, name) of each use of a retired intent API (`api.REMOVED`), read from the file's AST before it runs:
@@ -153,16 +189,13 @@ def _removed_names(tree, aliases):
         module_nodes = set(own_nodes(tree.body))
         module_bound = bound_names(module_nodes)
         bound = bound_names(nodes)
-    state_reads = set(_retired_state_reads(tree)) if any(
-        isinstance(node, ast.Attribute) and node.attr == 'states' for node in nodes) else ()
-    found = []
+    found = list(_direct_retirements(tree)) if aliases else []
     for node in nodes:
         if isinstance(node, ast.ImportFrom) and node.module in modules:
             found.extend((a.lineno, a.col_offset, a.name) for a in node.names if a.name in REMOVED)
-        elif isinstance(node, ast.Attribute) and node.attr in REMOVED:
-            reached = node in state_reads if node.attr == 'states' else aliases.get(ast.unparse(node.value)) == '@module'
-            if reached:
-                found.append((node.lineno, node.col_offset, node.attr))
+        elif (isinstance(node, ast.Attribute) and node.attr != 'states' and node.attr in REMOVED
+              and aliases.get(ast.unparse(node.value)) == '@module'):
+            found.append((node.lineno, node.col_offset, node.attr))
         elif (isinstance(node, ast.Name) and star and node.id in REMOVED and isinstance(node.ctx, ast.Load)
               and node.id not in (module_bound if node in module_nodes else bound)):
             found.append((node.lineno, node.col_offset, node.id))
@@ -192,7 +225,7 @@ class Model:
         self.map_error = None
         self.scenario_issues = {}
         self.errors, self.files = [], []
-        self.file_of, self.kinds, self.superseded_by = {}, {}, {}
+        self.file_of, self.kinds = {}, {}
         self.intent_lines = 0
         self.literal_rows = set()
         self.test_modules = {}
@@ -204,18 +237,7 @@ class Model:
         return sorted({r.decides for r in self.rules.values()})
 
     def active(self, key):
-        return [r for r in self.key(key) if r.id not in self.superseded_by]
-
-    def overrides(self, winner, loser):
-        todo, seen = list(self.rules[winner].overrides), set()
-        while todo:
-            other = todo.pop()
-            if other == loser:
-                return True
-            if other in self.rules and other not in seen:
-                seen.add(other)
-                todo.extend(self.rules[other].overrides)
-        return False
+        return self.key(key)
 
     def items_of(self, rule):
         return item_names(rule.id, [h.target for h in rule.homes], deep=self.deep)
@@ -260,6 +282,16 @@ class ScenarioBinding(api._AnchorBinding):
     @property
     def targets(self):
         return tuple(anchor.target for anchor in self.measurement_anchors)
+
+
+def scenario_plan_edges(identifier, plan):
+    """Dependencies of a scenario's explicit child argument plans."""
+    pending = [(identifier, plan)]
+    while pending:
+        parent, arguments = pending.pop()
+        for child, binding in arguments['children'].items():
+            yield parent, child
+            pending.append((child, binding['plan']))
 
 
 def _bind_scenarios(model):
@@ -310,8 +342,8 @@ def _bind_scenarios(model):
                             exported[1].actual.view, exported[1].actual.equals):
                         raise ValueError('parent lower reading must preserve the explicit child export projection')
                 child = model.rules.get(child_id)
-                if child is None or child_id not in rule.uses:
-                    raise ValueError('a non-argument input needs an explicit lower Rule node and uses=')
+                if child is None:
+                    raise ValueError('a non-argument input needs an explicit lower Rule node')
                 sources = [other for other in owner.relations if isinstance(other, Relation)
                            and getattr(other.rule, 'id', other.rule) == child_id and same_read(other.actual, read)]
                 nested_owner = owner
@@ -514,16 +546,6 @@ def _validate(model):
                     refuse(rule, f'field {name} has incompatible types under one decides key')
             except ValueError as error:
                 refuse(rule, f'field {name}: {error}')
-        for other in rule.overrides + rule.supersedes + rule.uses:
-            if other not in model.rules:
-                refuse(rule, f'unknown rule {other}')
-            elif other in rule.overrides + rule.supersedes and model.rules[other].decides != rule.decides:
-                refuse(rule, f'{other} has a different decides key')
-        for old in rule.supersedes:
-            if old in model.rules:
-                if old in model.superseded_by:
-                    refuse(rule, f'{old} is already superseded by {model.superseded_by[old]}')
-                model.superseded_by[old] = rule.id
         for row in rule.all_rows:
             if row.origin not in model.literal_rows:
                 refuse(rule, 'row must come from a verified literal row(...) call in the intent files', row.line)
@@ -541,34 +563,22 @@ def _validate(model):
                         refuse(rule, 'row is outside the predicate domain (the predicate returned None, which means no opinion)', row.line)
                 except Exception as error:
                     refuse(rule, f'predicate raises {type(error).__name__}: {error}', row.line)
-    for relation in ('overrides', 'supersedes', 'uses'):
-        for rule in model.rules.values():
-            todo, seen = list(getattr(rule, relation)), set()
-            while todo:
-                other = todo.pop()
-                if other == rule.id:
-                    refuse(rule, f'{relation} cycle')
-                    break
-                if other in model.rules and other not in seen:
-                    seen.add(other)
-                    todo.extend(getattr(model.rules[other], relation))
+
+    # Individual plans reject recursion while they are built. Check their shared graph as well:
+    # separate Flow bindings can each supply an otherwise valid half of the same cycle.
+    children = {}
     for rule in model.rules.values():
-        for old in rule.supersedes:
-            if old not in model.rules:
-                continue
-            for home in model.rules[old].homes:
-                if not any(h.target == home.target for h in rule.homes):
-                    if isinstance(home, ScenarioBinding):
-                        inherited = copy.copy(home)
-                        inherited.rule = rule
-                        rule.homes.append(inherited)
-                    elif isinstance(home, api._AnchorBinding):
-                        rule.homes.append(api._AnchorBinding(rule, home.anchor, name=home.name, equivalent=home.equivalent))
-        used = []
-        for other in rule.uses:
-            seen = set()
-            while other in model.superseded_by and other not in seen:
-                seen.add(other)
-                other = model.superseded_by[other]
-            used.append(other)
-        rule.uses = tuple(used)
+        for home in rule.homes:
+            if isinstance(home, ScenarioBinding):
+                for parent, child in scenario_plan_edges(rule.id, home.argument_plan):
+                    children.setdefault(parent, set()).add(child)
+    for identifier in model.rules:
+        pending, seen = list(children.get(identifier, ())), set()
+        while pending:
+            child = pending.pop()
+            if child == identifier:
+                refuse(model.rules[identifier], 'scenario witness mapping contains a rule cycle')
+                break
+            if child not in seen:
+                seen.add(child)
+                pending.extend(children.get(child, ()))
