@@ -247,11 +247,9 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
     assert 'baselines' not in plan and 'copy_files' not in plan  # no executable project-module imports
     frozen = json.loads(Path(answer['plan']).read_text())
     frozen.pop('prepare_seconds')
-    frozen.pop('prepare_baseline_metadata_seconds')
     again = _prepare(tmp_path)
     current = json.loads(Path(answer['plan']).read_text())
     assert again['plan'] == answer['plan'] and again['seconds'] == current.pop('prepare_seconds')
-    current.pop('prepare_baseline_metadata_seconds')
     assert current == frozen  # source plan is cached; timing belongs to this invocation
 
 
@@ -465,7 +463,7 @@ def test_the_plan_says_head_until_a_task_baseline_is_recorded(tmp_path):
     assert again['plan'] != answer['plan'] and (plan['baseline'], plan['baseline_kind']) == (head, 'task'), plan
 
 
-def _report(root, plan, *, package=None, records=(), static=None, in_test=False):
+def _report(root, plan, *, package=None, records=(), static=None, in_test=False, prepare_seconds=1):
     """What the vitest plugin prints after the tests, here for a run whose tests made `records` (by default none) and
     whose static test saved `static` (a `signals.last_run` payload) or nothing. `in_test`: the session test's report,
     which saves the block, its status and its own reds for the teardown; then (code, that saved report)."""
@@ -479,7 +477,7 @@ def _report(root, plan, *, package=None, records=(), static=None, in_test=False)
     run = subprocess.run([sys.executable, '-m', 'flowguard.intent.vitest', 'report', '--root', str(root), '--plan', plan,
                           '--observations', str(observations), *(['--package', str(root / package)] if package else []),
                           *(['--in-test'] if in_test else [])], cwd=root, capture_output=True, encoding='utf-8',
-                         timeout=180, env=_environment())
+                         timeout=180, env=dict(_environment(), FLOWGUARD_VITEST_PREPARE_SECONDS=str(prepare_seconds)))
     if in_test:
         assert not run.stdout, run.stdout           # the teardown prints the block
         return run.returncode, json.loads((observations / 'report.json').read_text(encoding='utf-8'))
@@ -1757,6 +1755,7 @@ def test_worker_verdict_keeps_static_red_when_its_receipt_cannot_be_saved(tmp_pa
 
     monkeypatch.setattr(cache, 'keep_last', disk_error)
     faults = [{'phase': 'write the observation', 'message': f'{storage_fault}: original recorder storage failure', 'file': ''}]
+    monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', str(prepared['seconds']))
     status = vitest.report(tmp_path, prepared['plan'], observations, worker_faults=faults)
     verdict = json.loads(capsys.readouterr().out)
     assert (status, verdict['status'], verdict['red']) == (1, 1, 0), verdict
@@ -5265,15 +5264,11 @@ def test_prepare_replaces_cached_timing_and_old_and_new_wrappers_share_one_value
     path = Path(first['plan'])
     data = json.loads(path.read_text())
     data['prepare_seconds'] = 9999
-    data['prepare_baseline_metadata_seconds'] = 8888
     path.write_text(json.dumps(data))
     second = _prepare(tmp_path)
     data = json.loads(path.read_text())
     assert second['plan'] == first['plan'] and second['seconds'] == data['prepare_seconds'] and 0 <= second['seconds'] < 9999
-    metadata = data['prepare_baseline_metadata_seconds']
-    assert 0 < metadata <= second['seconds']
     script = '''
-        import fs from 'node:fs';
         import {flowguardPlugin} from @INDEX@;
         const options = {plan: @PLAN@, python: ['python'], root: @ROOT@};
         const measured = (settings) => {
@@ -5283,15 +5278,10 @@ def test_prepare_replaces_cached_timing_and_old_and_new_wrappers_share_one_value
         const legacy = measured(options);
         const current = measured({...options, prepareSeconds: @SECONDS@});
         const overlapping = measured({...options, prepareSeconds: @SECONDS@ + 1});
-        const plan = JSON.parse(fs.readFileSync(options.plan, 'utf8'));
-        delete plan.prepare_baseline_metadata_seconds;
-        fs.writeFileSync(options.plan, JSON.stringify(plan));
-        console.log(JSON.stringify([legacy, current, overlapping, measured(options)]));
+        console.log(JSON.stringify([legacy, current, overlapping]));
     '''.replace('@INDEX@', json.dumps((ADAPTER / 'index.mjs').as_uri())).replace('@PLAN@', json.dumps(str(path))).replace('@ROOT@', json.dumps(str(tmp_path))).replace('@SECONDS@', json.dumps(second['seconds']))
     run = subprocess.run([_tool('node'), '--input-type=module', '-e', script], text=True, capture_output=True, check=True, timeout=30)
-    # the report takes the plan's subdivision only while the plan's preparation time is this run's (test_run_timing)
-    assert json.loads(run.stdout) == [second['seconds'], second['seconds'], second['seconds'] + 1,
-                                      second['seconds']], run.stdout + run.stderr
+    assert json.loads(run.stdout) == [second['seconds'], second['seconds'], second['seconds'] + 1], run.stdout + run.stderr
 
 
 def test_existing_wrapper_without_the_timing_argument_receives_this_preparations_time(vitest_home):
@@ -5495,19 +5485,21 @@ def test_each_package_s_first_line_says_how_long_its_own_preparation_waited_for_
     assert api['status'] == web['status'] == 'on' and api['plan'] == web['plan'], (api, web)
     capsys.readouterr()
     titles = {}
-    for package in ('api', 'web'):
+    for package, preparation in (('api', api), ('web', web)):
         observations = tmp_path / f'obs-{package}'
         observations.mkdir()
-        vitest.report(str(root), web['plan'], str(observations), str(root / package))
+        monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', str(preparation['seconds']))
+        vitest.report(str(root), preparation['plan'], str(observations), str(root / package))
         titles[package] = capsys.readouterr().out.splitlines()[0]
     assert 'waited' not in titles['api'], titles
     found = WAITED.search(titles['web'])
     assert found and titles['web'].startswith('FlowGuard ') and int(found[1]) <= 2, titles
 
 
-def _titles(root, tmp_path, capsys, plan, run):
+def _titles(root, tmp_path, monkeypatch, capsys, plan, run):
     """The first line of each package's report of one run of the change."""
     from flowguard.intent import vitest
+    monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', '1')
     capsys.readouterr()
     titles = {}
     for package in ('web', 'api'):
@@ -5557,7 +5549,7 @@ def test_both_packages_whose_preparations_waited_for_the_cache_say_so_each(tmp_p
             holder.communicate(timeout=30)
     web = prepared['web']
     assert api['status'] == web['status'] == 'on' and api['plan'] == web['plan'] and Path(web['plan']).is_file(), (api, web)
-    titles = _titles(root, tmp_path, capsys, web['plan'], 1)
+    titles = _titles(root, tmp_path, monkeypatch, capsys, web['plan'], 1)
     for package, title in titles.items():
         found = WAITED.search(title)
         assert found and int(found[1]) <= 2, (package, titles)
@@ -5581,7 +5573,7 @@ def test_a_package_whose_preparation_did_not_wait_says_none_when_another_prepare
     finally:
         holder.communicate(timeout=30)
     vitest.prepare(str(root), str(root / 'api'))
-    first = _titles(root, tmp_path, capsys, web['plan'], 1)
+    first = _titles(root, tmp_path, monkeypatch, capsys, web['plan'], 1)
     assert WAITED.search(first['web']) and 'waited' not in first['api'], first
     written = common.atomic_write_text
     def interleaved(path, text, *args, **kwargs):      # run 2: web prepares inside api's write of the plan
@@ -5590,11 +5582,11 @@ def test_a_package_whose_preparation_did_not_wait_says_none_when_another_prepare
         return written(path, text, *args, **kwargs)
     monkeypatch.setattr(common, 'atomic_write_text', interleaved)
     vitest.prepare(str(root), str(root / 'api'))
-    second = _titles(root, tmp_path, capsys, web['plan'], 2)
+    second = _titles(root, tmp_path, monkeypatch, capsys, web['plan'], 2)
     assert 'waited' not in second['web'] and 'waited' not in second['api'], second
 
 
-def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_path, capsys):
+def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_path, monkeypatch, capsys):
     """Round A of 5.1, FD2 open 2 (R85: a project's vitest run must not fail because of FlowGuard): web's vitest run is
     in its tests when an edit lands and api's run prepares the new state of the change. api's preparation removed every
     other plan-*.json, and web's report then stopped with `FileNotFoundError: ... plan-....json` (with real vitest:
@@ -5620,6 +5612,7 @@ def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_p
     observations.mkdir()            # a test called the marked function: its edit gives the same answer
     (observations / 'obs-1-1.jsonl').write_text(json.dumps(dict(id='typescript/web/src/limit.ts:over', args=[4], result=True)) + '\n',
                                                encoding='utf-8')
+    monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', str(web['seconds']))
     assert vitest.report(str(root), web['plan'], str(observations), str(root / 'web')) == 0
     shown = capsys.readouterr().out.splitlines()
     assert ': 0 red; ' in shown[0] and not [line for line in shown if line.startswith('not compared')], shown
@@ -5629,6 +5622,7 @@ def test_a_later_preparation_never_removes_the_plan_a_running_report_reads(tmp_p
     Path(api['plan']).unlink()          # gone anyway: the run's calls are not compared, said once
     observations = tmp_path / 'obs-api'
     observations.mkdir()
+    monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', str(api['seconds']))
     assert vitest.report(str(root), api['plan'], str(observations), str(root / 'api'), in_test=True) == 0
     saved = json.loads((observations / vitest.SESSION).read_text(encoding='utf-8'))
     name = Path(api['plan']).name

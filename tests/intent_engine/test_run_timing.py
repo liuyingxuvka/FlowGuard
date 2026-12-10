@@ -198,9 +198,8 @@ def test_managed_task_baseline_metadata_is_timed_only_when_used(tmp_path):
         assert (metadata > 0) == (expected_kind == 'task') and cache.BASELINE_METADATA_PHASE in timing, shown
 
 
-def test_vitest_accounts_for_baseline_metadata_from_static_preparation_and_report(tmp_path, monkeypatch):
+def test_prepare_phase_is_env_value(tmp_path):
     from pathlib import Path
-    from flowguard.intent import vitest
 
     root = commit_vitest(tmp_path / 'project', {
         'src/a.ts': '// flowguard: same LIMIT\nexport function f(x: number) { return x > 3; }\n',
@@ -210,40 +209,54 @@ def test_vitest_accounts_for_baseline_metadata_from_static_preparation_and_repor
     assert code == 0 and not text, text
     static = json.loads(static_path.read_text(encoding='utf-8'))
     static_phases = {phase['name']: phase['seconds'] for phase in static['timing']['phases']}
-    assert static_phases[cache.BASELINE_METADATA_PHASE] > 0
 
     plan = _prepare(root)['plan']
+    data = json.loads(Path(plan).read_text(encoding='utf-8'))
+    assert 'prepare_baseline_metadata_seconds' not in data
+    # A legacy subdivision, even when its total matches this run, does not own any part of prepare.
+    data.update(prepare_seconds=0.5, prepare_baseline_metadata_seconds=0.25)
+    Path(plan).write_text(json.dumps(data), encoding='utf-8')
 
-    def planned(seconds, metadata):
-        data = json.loads(Path(plan).read_text(encoding='utf-8'))
-        data.update(prepare_seconds=seconds, prepare_baseline_metadata_seconds=metadata)
-        Path(plan).write_text(json.dumps(data), encoding='utf-8')
-
-    # the preparation's own baseline metadata seconds come from its plan; FLOWGUARD_VITEST_PREPARE_SECONDS is the
-    # preparation time the vitest plugin hands the report, as in 6.3
-    planned(0.5, 0.25)
-    monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', '0.5')
-    code, text = _report(root, plan, static=static)
+    code, text = _report(root, plan, static=static, prepare_seconds=0.5)
     assert code == 0, text
     shown, timing, _ = _timing(root, 'vitest', _cli_fixture.block(text),
                               ['prepare', 'hooks', 'recording', 'sealed compare', 'static', 'verification',
                                'agreement coverage', cache.BASELINE_METADATA_PHASE, 'report'])
     receipt, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'vitest']
     phases = {phase['name']: phase['seconds'] for phase in receipt['timing']['phases']}
-    assert phases['prepare'] == 0.25, shown
+    assert phases['prepare'] == 0.5, shown
     assert phases['static'] == pytest.approx(static_phases['static']), shown
-    assert phases[cache.BASELINE_METADATA_PHASE] > 0.25 + static_phases[cache.BASELINE_METADATA_PHASE], shown
+    assert phases[cache.BASELINE_METADATA_PHASE] > static_phases[cache.BASELINE_METADATA_PHASE], shown
     assert cache.BASELINE_METADATA_PHASE in timing, shown
 
-    # another preparation's plan (its own preparation time), or a subdivision that is no part of this preparation
-    for seconds, value in ((0.6, 0.25), (0.5, ''), (0.5, 'malformed'), (0.5, None), (0.5, True), (0.5, float('nan')),
-                           (0.5, -0.25), (0.5, float('inf')), (0.5, 0.75)):
-        planned(seconds, value)
-        verdict = vitest._report_once(root, plan, tmp_path, None)
-        assert verdict['status'] == code and verdict['text'].splitlines()[1:] == text.splitlines()[1:], (value, verdict)
-        observed, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'vitest']
-        measured = {phase['name']: phase['seconds'] for phase in observed['timing']['phases']}
-        assert measured['prepare'] == 0.5, (seconds, value, measured)
+    code, text = _report(root, plan, static=static, prepare_seconds=0.75)
+    assert code == 0, text
+    receipt, = [item for item in cache.read_runs(load_config(root)) if item['run'] == 'vitest']
+    phases = {phase['name']: phase['seconds'] for phase in receipt['timing']['phases']}
+    assert phases['prepare'] == 0.75, phases
+
+
+def test_missing_prepare_env_raises_with_its_text(tmp_path, monkeypatch, capsys):
+    from flowguard.intent.vitest import _report_once, main
+
+    root = commit_vitest(tmp_path / 'project', {
+        'src/a.ts': '// flowguard: same LIMIT\nexport function f(x: number) { return x > 3; }\n',
+    })
+    plan = _prepare(root)['plan']
+    variable = 'FLOWGUARD_VITEST_PREPARE_SECONDS'
+    monkeypatch.delenv(variable, raising=False)
+
+    with pytest.raises(ValueError, match=variable):
+        _report_once(root, plan, tmp_path, None)
+
+    args = ['report', '--root', str(root), '--plan', plan, '--observations', str(tmp_path)]
+    for value in (None, '', 'not-a-number', 'nan', 'inf', '-1'):
+        if value is not None:
+            monkeypatch.setenv(variable, value)
+        assert main(args) == 2, value
+        shown = capsys.readouterr()
+        assert shown.err == f'flowguard: {variable} must be set to a finite nonnegative number\n', shown
+        assert not shown.out, shown
 
 
 def test_pytest_measures_baseline_and_current_work_without_more_block_lines(tmp_path):
