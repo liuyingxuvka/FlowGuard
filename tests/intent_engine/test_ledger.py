@@ -707,6 +707,30 @@ def test_an_unreadable_source_is_not_checked_rather_than_read_as_empty(tmp_path)
     assert len(result.grey) == 1 and result.grey[0].startswith('_tmp_x.py:broken:KeyError is unverified: source parse failed')
 
 
+def test_unreadable_file_step_names_reader(tmp_path):
+    write(tmp_path, 'app/broken.py', 'def broken(:\n')
+    write(tmp_path, ledger.LEDGER, '')
+    result = evaluate(tmp_path)
+    [line] = ledger.extra_lines(result)
+    assert line.step == ('FlowGuard could not read this file\'s handlers: review its exceptional paths by reading the code')
+    assert line.places[0] == 'app/broken.py'
+    assert any('source parse failed' in reason for reason in line.detail), line.detail
+    assert 'source parse failed' not in line.text
+
+
+def test_ledger_impact_folds_into_loosened():
+    first, second = 'app.py:read:OSError', 'app.py:read:ValueError'
+    same = f'{first} handler body changed since task start. The reason changed too.'
+    different = f'{second} handler body changed since task start. Its reason is unchanged.'
+    result = ledger.Result(present=True, loosened=[ledger.LedgerChange(first, 'entry changed')],
+                           impacts=[ledger.Finding(same, file='app.py', key=first),
+                                    ledger.Finding(different, file='app.py', key=second)])
+    loosened, impact = ledger.extra_lines(result)
+    assert loosened.kind == 'loosened' and loosened.detail == (same,)
+    assert impact.kind == 'impact' and impact.text == f'ledger: {different}'
+    assert ledger.lines(result) == [f'impact: {same}', f'impact: {different}']
+
+
 def test_other_languages_supply_rows_through_the_same_fields(tmp_path):
     """A foreign reader's handler rows get the same key and their language; no Python-only refusal applies.
     A JS/TS row names its enclosing named function, so an anonymous callback's line never enters the key."""

@@ -648,13 +648,8 @@ def test_a_document_without_the_words_at_the_baseline_is_before_whatever_its_aut
     result = _pytest(root)
     assert '2 passed, 1 unverified' in result.stdout, result.stdout
     mapping = [f'not compared: the files this change takes out of the map ({_head(CAUSE[kind])}) -> not a failure'] if mapped else []
-    compact, = lines(result, 'red: ', 'before: ', 'not compared: ')
-    if mapped:
-        assert compact.startswith(DOC_CHECK.partition(' -> ')[0]), compact
-        assert mapping[0].removeprefix('not compared: ').partition(' -> ')[0] in compact or (
-            compact.endswith('more: python -m flowguard show --last')), compact
-    else:
-        assert compact == DOC_CHECK, compact
+    # The unchanged source stays in the detailed receipt. Only the unrelated scope gap can require a daily line.
+    assert lines(result, 'red: ', 'before: ', 'not compared: ') == mapping
     last = _flowguard(root, 'show', '--last').stdout.splitlines()
     full = ['not compared: DOC[rules] -> not a failure']
     if mapped:

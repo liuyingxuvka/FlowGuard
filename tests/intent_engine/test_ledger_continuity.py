@@ -223,7 +223,15 @@ def test_changed_legacy_body_reports_the_reason_and_review_against_the_same_base
             terminal = capsys.readouterr().out
             assert '0 red' in terminal
             impacts = [line for line in terminal.splitlines() if line.startswith('impact: ')]
-            if claim:
+            if argv[0] == 'check' and (why != reason or checked != review):
+                assert not impacts and len([line for line in terminal.splitlines() if line.startswith('loosened: ')]) == 1, terminal
+                assert cli.main(['show', '--last'], cwd=tmp_path) == 0
+                details = capsys.readouterr().out
+                evidence = f'{key} handler body changed since task start.'
+                assert bool(claim) == (evidence in details), details
+                if claim:
+                    assert claim in details
+            elif claim:
                 assert len(impacts) == 1 and 'handler body changed since task start.' in impacts[0] and claim in impacts[0], terminal
             else:
                 assert not impacts, terminal
@@ -318,7 +326,8 @@ def test_static_receipt_names_each_unverified_ledger_source(tmp_path, capsys):
     assert cli.main(['show', '--last'], cwd=tmp_path) == 0
     last = capsys.readouterr().out
     assert all(f'ledger {file}' in last for file in (first, second)), last
-    assert 'review exceptional paths in this file' in last and 'flowguard:not-compared:' not in last, last
+    assert "FlowGuard could not read this file's handlers: review its exceptional paths by reading the code" in last, last
+    assert 'flowguard:not-compared:' not in last, last
 
     write(tmp_path, first, 'def restored():\n    return 1\n')
     assert cli.main(['check', '--static', '--all'], cwd=tmp_path) == 0

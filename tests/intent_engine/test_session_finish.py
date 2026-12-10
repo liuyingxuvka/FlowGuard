@@ -231,9 +231,13 @@ def test_a_test_that_loads_a_project_file_by_path_keeps_pytests_outcome(tmp_path
         assert result.returncode == without.returncode == 0, output
         assert ('2 passed, 3 unverified' if rule else '1 passed') in result.stdout, output
         lines = block(result)
-        # the rule's home is grey, never red: its own observation imports the file and says why it cannot
-        assert lines[0].split(': ', 1)[1].startswith('0 red, 3 not compared;' if rule else '0 red;'), lines
+        # The unchanged rule's grey observations stay in the receipt, with their original reasons.
+        assert lines[0].split(': ', 1)[1].startswith('0 red;'), lines
         assert not [line for line in lines if line.startswith('red: ')], lines
+        if rule:
+            shown = last(root)
+            assert len([line for line in shown.splitlines() if line.startswith('not compared: CITATION')]) == 3, shown
+            assert 'module initialization import is unresolved: tools.model_manual' in shown, shown
     # The CLI's own process, which imports project code by itself, still refuses a module another loader made.
     script = textwrap.dedent(f'''\
         import importlib.util, sys
