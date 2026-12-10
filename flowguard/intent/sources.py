@@ -1211,13 +1211,11 @@ def site_resolver(graph, change=None):
     schemas = {}
     for schema in graph.schemas():
         schemas.setdefault(schema['file'], []).append(schema)
-    written = {}            # Model.field -> its write rows now, all read once (`graph.writes_to`)
+    written = {}
 
     def writes(symbol):
         if symbol not in written:
-            if not written:
-                written[None] = graph.writes()
-            written[symbol] = graph.writes_to(written[None], symbol)
+            written[symbol] = graph.writes(symbol, fold=False)
         return written[symbol]
 
     def resolve(site):
