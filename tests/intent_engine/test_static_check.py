@@ -111,6 +111,24 @@ def _block(text, *, everything=False):
     return lines[1:]
 
 
+def test_all_still_lists_untouched_items(tmp_path):
+    from flowguard.intent.ledger import LEDGER
+
+    root = _commit(tmp_path, {
+        LEDGER: '', 'legacy/old_handler.py': 'def broken(:\n', 'app/active_handler.py': 'def broken(:\n',
+    })
+    assert _flowguard(root, 'new-task')[0] == 0
+    _write(root, {'app/active_handler.py': 'def still_broken(:\n'})
+    code, daily = _static(root)
+    assert code == 0 and '3 not compared' in daily, daily
+    assert 'ledger active_handler.py' in daily and 'ledger old_handler.py' not in daily, daily
+    _, saved = _flowguard(root, 'show', '--last')
+    assert 'ledger legacy/old_handler.py' in saved and 'source parse failed' in saved, saved
+    code, full = _static(root, '--all')
+    assert code == 0 and '4 not compared' in full, full
+    assert 'ledger old_handler.py' in full and 'ledger active_handler.py' in full, full
+
+
 def _reds(root, text, prefix='red: '):
     """[(line, detail)] of each line of the block in `text` that starts with `prefix`, with the detail `show --last`
     prints under the same line of that run in `root` (not the `finding NAME` line it adds for `known add`)."""

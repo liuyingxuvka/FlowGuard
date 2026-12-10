@@ -65,6 +65,18 @@ class Index:
 COVERAGE_PHASE = 'agreement coverage'
 
 
+def declaration_sites(model, identifier, declared):
+    """The places and function IDs of the rule or flow declaration and its bindings."""
+    if identifier in model.rules:
+        anchors = [home.anchor for home in model.rules[identifier].homes if home.anchor is not None]
+    else:
+        by_name = model.anchor_index.by_name if model.anchor_index is not None else {}
+        anchors = [anchor for node in model.flows[identifier].nodes for anchor in by_name.get(node.reference, ())]
+    places = [declared] if declared else []
+    places.extend(f'{anchor.file}:{anchor.target_line}' for anchor in anchors)
+    return tuple(dict.fromkeys(places)), {anchor.target for anchor in anchors}
+
+
 def unchecked_agreements(change, index, touched, *, model=None):
     """Find existing explicit agreements affected by a source edit, without executing their declarations."""
     from collections import defaultdict

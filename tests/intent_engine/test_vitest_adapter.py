@@ -2471,7 +2471,8 @@ def test_vitest_same_name_copies_ignore_equal_errors_on_synthetic_inputs(vitest_
     """})
     code, text = _vitest(root, vitest_home)
     assert code == 0 and 'not compared: RATE' in text and '(unverified agreements or checks)' in text, text
-    assert 'all copies raised the same exception' in _cli_fixture.last(root)
+    saved = _cli_fixture.last(root)
+    assert 'all copies raised the same exception' in saved and 'at tests/rate.test.ts' in saved, saved
 
 
 def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
