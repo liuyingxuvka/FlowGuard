@@ -1423,6 +1423,103 @@ def test_known_add_names_check_all_which_reports_the_look_alike_of_a_reference_t
     assert code == 0 and 'sites fees.py:preview_fee' in out, out
 
 
+COPY_TOTAL_PYTHON = """def total(items, rate):
+    subtotal = 0
+    for item in items:
+        if item > {limit}:
+            subtotal += item * rate
+        else:
+            subtotal += item
+    return round(subtotal, 2)
+"""
+COPY_TOTAL_TYPESCRIPT = """export function {name}(items: number[], rate: number): number {{
+    let subtotal = 0;
+    for (const item of items) {{
+        if (item > {limit}) {{ subtotal += item * rate; }}
+        else {{ subtotal += item; }}
+    }}
+    return Math.round(subtotal * 100) / 100;
+}}
+"""
+COPY_UNRELATED_TYPESCRIPT = """export function discoveredTotal(source: Record<string, string>): string {
+    const labels = Object.entries(source)
+        .filter(([name, value]) => name.length && value.startsWith('item:'))
+        .map(([name, value]) => ({ name, parts: value.split(':').slice(1) }));
+    return labels.map(label => label.parts.join(label.name)).join('|');
+}
+"""
+
+
+def _structural_copy_groups(root):
+    from contextlib import closing
+    from flowguard.intent import health, owners
+    from flowguard.intent.config import load_config
+    from flowguard.structure import build
+
+    cfg = load_config(root)
+    with closing(build(root, roots=cfg.roots, workers=1)) as graph:
+        baseline = _git(root, 'rev-parse', 'HEAD').strip()
+        return health.copies(owners.Change(cfg, graph, baseline), anchors.collect(graph)).issues
+
+
+def test_python_and_ts_copies_both_checked(tmp_path):
+    root = _project(tmp_path, {
+        'a_python.py': COPY_TOTAL_PYTHON.format(limit=10), 'b_python.py': COPY_TOTAL_PYTHON.format(limit=20),
+        'c_typescript.ts': COPY_TOTAL_TYPESCRIPT.format(name='total', limit=30),
+        'd_typescript.ts': COPY_TOTAL_TYPESCRIPT.format(name='total', limit=40),
+    })
+    previous, discovered = _structural_copy_groups(root)
+    assert previous.name == 'copies:total' and previous.review_sites == ('a_python.py:total', 'b_python.py:total')
+    assert discovered.name.startswith('copies:total@')
+    assert discovered.review_sites == ('c_typescript.ts:total', 'd_typescript.ts:total')
+    assert not previous.fresh and not discovered.fresh
+
+    edited = root / 'c_typescript.ts'
+    edited.write_text(edited.read_text(encoding='utf-8').replace('item > 30', 'item > 35'), encoding='utf-8')
+    refreshed = _structural_copy_groups(root)
+    assert [(issue.name, issue.review_sites) for issue in refreshed] == [
+        (previous.name, previous.review_sites), (discovered.name, discovered.review_sites)]
+
+    marked = root / 'd_typescript.ts'
+    marked.write_text('// flowguard: same TOTAL\n' + marked.read_text(encoding='utf-8'), encoding='utf-8')
+    [remaining] = _structural_copy_groups(root)
+    assert remaining.name == previous.name and remaining.review_sites == previous.review_sites
+
+
+def test_existing_group_name_unchanged_with_new_cluster_on_same_files(tmp_path):
+    for symbol, label in (('discoveredTotal', 'discoveredTotal'), ('$discoveredTotal', '_discoveredTotal')):
+        root = _project(tmp_path / label, {
+            'a_unrelated.ts': COPY_UNRELATED_TYPESCRIPT.replace('discoveredTotal', symbol),
+            'b_amounts.ts': '\n'.join(COPY_TOTAL_TYPESCRIPT.format(name=name, limit=limit)
+                                     for name, limit in (('retainedTotal', 10), (symbol, 30))),
+            'c_amounts.ts': '\n'.join(COPY_TOTAL_TYPESCRIPT.format(name=name, limit=limit)
+                                     for name, limit in (('retainedTotal', 20), (symbol, 40))),
+        })
+        previous, discovered = _structural_copy_groups(root)
+        assert previous.name == 'copies:retainedTotal'
+        assert previous.review_sites == ('b_amounts.ts:retainedTotal', 'c_amounts.ts:retainedTotal')
+        assert re.fullmatch(rf'copies:{label}@[0-9a-f]{{32}}', discovered.name), discovered.name
+        assert discovered.review_sites == (f'b_amounts.ts:{symbol}', f'c_amounts.ts:{symbol}')
+        assert previous.files == discovered.files == {'b_amounts.ts', 'c_amounts.ts'}
+
+
+def test_equal_bodies_never_enter_a_second_copy_search(monkeypatch):
+    from flowguard.intent import health
+
+    shape = set(range(8))
+    rows = [(f'module_{number}:total', f'module_{number}.py', 'equal-body', 1, shape) for number in range(50)]
+    original = health._copy_members
+    searches = []
+
+    def count(candidates):
+        searches.append(len(candidates))
+        return original(candidates)
+
+    monkeypatch.setattr(health, '_copy_members', count)
+    assert health._copy_clusters(rows) == []
+    assert searches == [len(rows)]
+
+
 def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(tmp_path):
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
