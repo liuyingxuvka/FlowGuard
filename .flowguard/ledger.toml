@@ -1057,18 +1057,6 @@ count = 1
 reason = "An unreadable or invalid closest TypeScript config keeps alias resolution explicitly unknown with the configuration path and original error. Its link identity carries that diagnostic so later readable input gets a fresh resolution. Relative imports retain their independent lookup."
 rule = { file = ".agents/skills/flowguard/reference.md", text = "Unsupported readers and observations remain explicit." }
 
-["flowguard/structure/readers/csharp.py:_literal:(ValueError, SyntaxError)"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "legacy"
-reviewed = "Unsupported string syntax supplies no literal, and variable-width C Sharp hexadecimal escapes cannot acquire Python meanings."
-
-["flowguard/structure/readers/csharp.py:_literal:ValueError"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "legacy"
-reviewed = "A real-number token the narrow decoder cannot read remains unknown, while a finite real number is represented."
-
 ["flowguard/structure/readers/ecma.py:scalar_literal:(ValueError, SyntaxError)"]
 count = 1
 reason = "A scalar outside shared syntax remains unknown for assignments and constant queries, and shared syntax retains its value."

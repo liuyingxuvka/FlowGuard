@@ -11,7 +11,7 @@ description: Give a coding AI a read-only project check and guard agreements in 
    Run `python -m flowguard --version`
    outside the project. If missing, check Python 3.11+ and Git. Ask before a removable install in a virtual
    environment outside the project for development and tests. The base install reads Python, Prisma and SQL.
-   Use `[languages]` for TS/JS or C, C++ and C#. The C, C++ and C# readers still await real-project validation.
+   Use `[languages]` for JavaScript and TypeScript.
 
    ```bash
    python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"

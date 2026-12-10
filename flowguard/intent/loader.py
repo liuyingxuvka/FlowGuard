@@ -528,6 +528,7 @@ def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: o
 
 def _validate(model):
     from .cells import kind_of
+    from .sources import _retired_site_problem
 
     def refuse(item, message, line=None):
         model.errors.append(dict(file=model.file_of[item.id], line=line or item.line, msg=f'{item.id}: {message}'))
@@ -537,6 +538,10 @@ def _validate(model):
             parse_source(item.source)
         except IntentError as error:
             refuse(item, str(error))
+        references = item.anchors if isinstance(item, Rule) else (getattr(node, 'reference', None) for node in item.nodes)
+        for reference in references:
+            if isinstance(reference, str) and (problem := _retired_site_problem(reference, reference.rpartition(':')[0])):
+                refuse(item, problem)
     for rule in model.rules.values():
         for name, spec in rule.fields.items():
             try:

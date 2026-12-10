@@ -78,9 +78,7 @@ def test_indexed_declarations_keep_their_order_fields_and_link_updates(tmp_path)
             graph.con.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, old_limit)
         [python_row] = graph.imports(declarations=True, language='python')
         assert 'alias' not in python_row and 'language' not in python_row
-        [cpp_row] = graph.imports(declarations=True, language='cpp')
-        assert cpp_row['kind'] == 'include' and 'end_column' not in cpp_row
-        assert graph.imports(declarations=True, language='csharp')[0]['alias'] == 'Tool'
+        assert {row['file'] for row in graph.imports(declarations=True)} == {'app.ts', 'app.py'}
         assert not graph.query_coverage()['complete']  # A parse error remains visible with no declaration row.
 
     provider.unlink()

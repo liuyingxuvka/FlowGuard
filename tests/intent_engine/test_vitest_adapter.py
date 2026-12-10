@@ -3282,6 +3282,97 @@ def test_a_vitest_run_says_each_removed_spelling_red_at_its_line_with_its_rewrit
     assert _block(out)[-1] == 'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure', out
 
 
+@pytest.mark.parametrize('wired', [False, True], ids=['unwired', 'wired'])
+def test_vitest_rechecks_retired_language_inputs_without_a_typescript_change(vitest_home, wired):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    root = vitest_home / f'retired-reader-{wired}'
+    relative = 'retired/legacy.C'
+    source = 'int allowance() { return 5; }\n'
+    _commit(root, {
+        'package.json': '{"name":"retired-reader","private":true,"type":"module",'
+                        '"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/allowance.ts': 'export function allowance() { return 5; }\n',
+        'tests/app.test.ts': "import { it, expect } from 'vitest';\nimport { allowance } from '../src/allowance';\n"
+                             "it('checks the allowance', () => expect(allowance()).toBe(5));\n",
+        relative: source,
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    static = root / 'flowguard.static.test.mjs'
+    assert static.is_file()
+    if not wired:
+        static.unlink()
+    _commit(root, message='Vitest fixture with the final test configuration')
+
+    reason = 'C, C++ and C# support was removed in 8.0'
+    step = 'keep the agreement in a supported language, or stay on FlowGuard 7.x for that project'
+    red = f'red: comment legacy.C:2: {reason} -> {step}'
+    expected = {'checks the allowance': ('passed', [])}
+    literal = source + 'const char *guide = "// flowguard: same DEMO";\n'
+    marked = source + '// flowguard: same DEMO\n'
+    for edit, status in ((source, 0), (literal, 0), (marked, 1), (literal, 0)):
+        _write(root, {relative: edit})
+        code, text, outcomes = _vitest_project_outcomes(root, vitest_home, 'tests/app.test.ts')
+        assert (code, outcomes) == (status, expected), text
+        if status:
+            block = _block(text)
+            assert ': 1 red' in block[0] and [line for line in block if line.startswith('red: ')] == [red], text
+            saved = _cli_fixture.last(root)
+            assert [line for line in saved.splitlines() if line.startswith('red: ')] == [
+                red.replace('legacy.C', relative)], saved
+            if wired:
+                # The static test and the execution side both found the same comment in the same run.
+                code, text, outcomes = _vitest_project_outcomes(root, vitest_home)
+                assert (code, outcomes) == (1, expected), text
+                block = _block(text)
+                assert ': 1 red' in block[0] and [line for line in block if line.startswith('red: ')] == [red], text
+        else:
+            assert reason not in text and bool(TITLE.search(text)) == wired, text
+
+    if not wired:
+        # A saved site must also turn the execution side on by itself.
+        _write(root, {'.flowguard/known.toml': f'''[known.retired]
+            sites = ["{relative}:allowance"]
+            why = "remember the exported allowance"
+            act = "leave"
+        '''})
+        code, text, outcomes = _vitest_project_outcomes(root, vitest_home, 'tests/app.test.ts')
+        assert (code, outcomes) == (1, expected), text
+        block = _block(text)
+        assert ': 1 red' in block[0], text
+        [line] = [line for line in block if line.startswith('red: ')]
+        assert line.startswith('red: known.retired: ') and line.endswith(f'{reason} -> {step}'), line
+        (root / '.flowguard/known.toml').unlink()
+
+    # The explicit SDK home was already present at the start of the task. No runnable copy or TS edit can enable the report.
+    _commit(root, {'tests/intent/retired_home.py': f'''
+        from flowguard.intent import rule
+
+        @rule('ALLOWANCE', decides='allowance', fields={{'days': int}},
+              source='assumed: remember the exported allowance', anchor='{relative}:allowance')
+        def allowance(days):
+            return 5 if days >= 0 else 0
+    '''}, message='fixture with an unchanged retired-language rule home')
+    baseline = _git(root, 'rev-parse', 'HEAD').strip()
+    cache._record_baseline(load_config(root), baseline)
+    assert _git(root, 'status', '--porcelain') == ''
+    assert cache.task_baseline(load_config(root)) == (baseline, 'task')
+    selections = [('tests/app.test.ts',)]
+    if wired:
+        selections.append(())
+    for arguments in selections:
+        code, text, outcomes = _vitest_project_outcomes(root, vitest_home, *arguments)
+        assert (code, outcomes) == (1, expected), text
+        block = _block(text)
+        assert ': 1 red' in block[0], text
+        [line] = [line for line in block if line.startswith('red: ')]
+        assert line.startswith('red: load retired_home.py:') and f'site {relative}:allowance: {reason} -> {step}' in line, line
+        if not arguments:
+            assert 'FlowGuard map checks finished' in text, text
+
+
 def test_a_filtered_vitest_run_keeps_the_missing_map_check_visible_alongside_tested_functions(vitest_home):
     """Planning Tool (V1-27, PTWF-3e): `vitest run tests/more.test.ts` after an edit of four functions printed
     `not compared: 4 items (only JSON data arguments and results are recorded, uses imported or mutable binding counter,

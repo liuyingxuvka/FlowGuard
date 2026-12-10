@@ -654,6 +654,36 @@ def scan(cfg, texts=None):
     return dict(rules=rules, errors=errors, files=sorted(texts), intent_lines=lines)
 
 
+def retired_declaration_inputs(cfg):
+    """Report literal retired code sites without importing project declarations."""
+    from ..structure.readers.registry import _RETIRED_SUFFIXES
+    from .signals import finding, load_finding_name, load_step
+    from .sources import _retired_site_problem
+
+    endings = tuple(suffix.encode('ascii') + b':' for suffix in _RETIRED_SUFFIXES)
+    texts = {}
+    for path in intent_files(cfg):
+        raw = path.read_bytes()
+        lower = raw.lower()
+        if b'\\' in raw or any(ending in lower for ending in endings):
+            texts[cfg.rel(path)] = raw.decode('utf-8-sig')
+    if not texts:
+        return []
+    findings = []
+    for entry in scan(cfg, texts)['rules'].values():
+        references = entry.get('direct_anchors', entry.get('nodes', {}).values())
+        file, place = entry['file'], f'{entry["file"]}:{entry["line"]}'
+        for reference in references:
+            if reference.startswith('unresolved:'):
+                continue
+            problem = _retired_site_problem(reference, reference.rpartition(':')[0])
+            if problem:
+                what, step = load_step(f'{entry["id"]}: {problem}')
+                findings.append(finding('input', load_finding_name(place, what), f'load {place}', [what], step,
+                                        places=(place,), files=(file,)))
+    return findings
+
+
 def declaration_names(cfg, summary, *, deep=False):
     """Known failure-diagnostic items, without executing intent or application code.
 

@@ -1,20 +1,17 @@
 """Link file facts once into the existing graph; uncertain dispatch is an explicit edge."""
-from pathlib import PurePosixPath
 import posixpath
 from .context import typescript_paths
 
 
-def resolve_module(root, files, spelling, importer, kind, *, typescript_configs=None):
+def resolve_module(root, files, spelling, importer, *, typescript_configs=None):
     """Read a local module spelling using the source path and configured TypeScript aliases."""
-    return _module_resolution(root, files, spelling, importer, kind, typescript_configs=typescript_configs)[0]
+    return _module_resolution(root, files, spelling, importer, typescript_configs=typescript_configs)[0]
 
 
-def _module_resolution(root, files, spelling, importer, kind, *, typescript_configs=None):
+def _module_resolution(root, files, spelling, importer, *, typescript_configs=None):
     bases, reason = [], ''
-    if spelling.startswith('.') or kind == 'include':
+    if spelling.startswith('.'):
         bases.append(posixpath.normpath(posixpath.join(posixpath.dirname(importer), spelling)))
-        if kind == 'include':
-            bases.append(posixpath.normpath(spelling))
     else:
         aliases, reason = (typescript_paths(root, importer) if typescript_configs is None
                            else typescript_configs.paths(importer))
@@ -47,12 +44,12 @@ def link(con, lk, file, data):
     declarations = [(ident, qual, kind, unpack(raw)) for ident, qual, kind, raw in rows]
     callable_names = {}
     for ident, qual, kind, raw in declarations:
-        if kind in ('function', 'method') and (data['language'] not in ('javascript', 'typescript', 'tsx') or kind != 'method'):
+        if kind == 'function':
             callable_names.setdefault(raw.get('declared_qual', qual), []).append(ident)
     edges = []
 
-    def resolve(spelling, importer, kind):
-        return resolve_module(lk.root, files, spelling, importer, kind, typescript_configs=configs)
+    def resolve(spelling, importer):
+        return resolve_module(lk.root, files, spelling, importer, typescript_configs=configs)
 
     def exported(path, name, seen=frozenset()):
         if (path,name) in seen:
@@ -60,7 +57,7 @@ def link(con, lk, file, data):
         facts = lk.data(path)
         value = facts.get('exports', {}).get(name)
         if isinstance(value, dict):
-            target = resolve(value['module'],path,'reexport')
+            target = resolve(value['module'], path)
             return exported(target,value['name'],seen | {(path,name)}) if target else None
         if isinstance(value, str):
             target = lk.primary[path]+':'+value
@@ -78,12 +75,12 @@ def link(con, lk, file, data):
                 return target
             for binding in facts.get('bindings',[]):
                 if binding.get('alias') == value:
-                    source = resolve(binding['module'],path,'import')
+                    source = resolve(binding['module'], path)
                     return exported(source,binding['name'],seen | {(path,name)}) if source else None
         matches = []
         for item in facts.get('dependencies',[]):
             if item['kind'] == 'reexport' and item.get('name') == '*':
-                source = resolve(item['module'],path,'reexport')
+                source = resolve(item['module'], path)
                 if source and (result := exported(source,name,seen | {(path,name)})):
                     matches.append(result)
         return matches[0] if len(set(matches)) == 1 else None
@@ -99,7 +96,7 @@ def link(con, lk, file, data):
         item.pop('resolved_name', None)
         target, detail = (None, '')
         if item['module'] and not item.get('reason'):
-            target, detail = _module_resolution(lk.root, files, item['module'], file, item['kind'],
+            target, detail = _module_resolution(lk.root, files, item['module'], file,
                                                 typescript_configs=configs)
         if target:
             item['resolved'] = lk.primary[target]
