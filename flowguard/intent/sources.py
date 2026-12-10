@@ -475,13 +475,47 @@ def _site_problem(cfg, site, revision, *, defer_missing=False):
         path = site
     elif not colon:
         return f'site {site} is a bare name: write path:symbol, the path relative to the repository'
-    if not path or path.startswith('/') or '\\' in path or ':' in path or any(part in ('', '.', '..') for part in path.split('/')):
+    if not _relative_path(path):
         return f'site {site} needs a repository-relative path before the colon (forward slashes, no ..)'
     if not document and not re.fullmatch(r'(?:[^\W\d]|\$)[\w$]*(?:\.(?:[^\W\d]|\$)[\w$]*)*', symbol):
         return f'site {site} needs a function, object.method, constant or Model.field after the colon'
     if revision is None and not defer_missing and not (cfg.root / path).is_file():
         return f'site {site}: {path} is not a file of this repository'
     return ''
+
+
+def _relative_path(path):
+    """Whether a saved record spells a file's path as a site does: relative to the project, with forward slashes and no
+    empty, `.` or `..` part and no drive, so the same text names the same file on every platform."""
+    return bool(path) and not path.startswith('/') and '\\' not in path and ':' not in path \
+        and not any(part in ('', '.', '..') for part in path.split('/'))
+
+
+@dataclass(frozen=True)
+class NamedTest:
+    """One pytest test as a `calibrated_by=` name spells it (`parse_test_name`)."""
+    path: str           # its file, relative to the project
+    member: str         # everything after the path's `::`, as pytest's node id spells it: `Class::name[param]`
+    names: tuple        # the classes, outermost first, then the function
+    param: str          # the parameter id between the brackets, or ''
+
+
+def parse_test_name(text):
+    """(NamedTest, '') of a test named as `calibrated_by=` names it, pytest's node id from the project root:
+    `path::name` or `path::Class::name` (a class may hold classes), either with `[parameter id]`; else (None, what is
+    wrong). The path is spelt as a site's (`_relative_path`), so a name means one file on every platform: a backslash
+    is refused everywhere, not only where it is no separator. The one reader of such a name: the plugin's match
+    (`Observations._named_test`), the calibrated test's lookup (`calibration._context`) and `named_test`."""
+    path, separator, member = text.partition('::')
+    if not separator:
+        return None, f'{text} names no test: write path::name, the path relative to the project'
+    if not _relative_path(path):
+        return None, f'{text} needs a project-relative path before :: (forward slashes, no ..)'
+    names, bracket, param = member.partition('[')
+    parts = tuple(names.split('::'))
+    if not all(part.isidentifier() for part in parts) or bracket and (len(param) < 2 or not param.endswith(']')):
+        return None, f'{text} needs a pytest test name after the path: name or Class::name, either with [parameter id]'
+    return NamedTest(path, member, parts, param[:-1]), ''
 
 
 def _rule_entry(value):
@@ -1146,6 +1180,43 @@ def site_resolver(graph, change=None):
             files.add(path)
         return nodes, files, ''
     return resolve
+
+
+def named_test(graph, name):
+    """(node, '') of the pytest test a `calibrated_by=` name names (`parse_test_name`): the test function or method of
+    its file on the map, that file looked up as a site's file is (`site_resolver`: by the map's project-relative path),
+    each class part a class directly holding the next part; the `[parameter id]` is left to the run, as pytest makes
+    the ids when it collects. Else (None, what is wrong): `tests/x.py::test_y, which does not exist` when the file holds no such
+    test. A Vitest test is never looked up, even where the map holds a function of its name: calibrated_by is read in
+    the pytest run only, so its `file::describe > name` is refused by the parser and a name in a .ts or .js file is
+    no pytest test. Not on the map, so named as not existing: a test a class inherits from its base class, and one a
+    test module imports."""
+    from ..structure.readers.registry import language_for
+    named, problem = parse_test_name(name)
+    if problem:
+        return None, problem
+    if language_for(named.path) != 'python':
+        return None, f'{name} is no pytest test: calibrated_by names a test of a .py file'
+    row = graph.con.execute('SELECT parse_error FROM file WHERE path=?', (named.path,)).fetchone()
+    if row is None:
+        if not (graph.root / named.path).is_file():
+            return None, f'{name}, which does not exist: {named.path} is not a file of this repository'
+        return None, f'{name}: the map reads no {named.path} (excluded, or no source file)'
+    if row[0]:
+        return None, f'{name}: {named.path} does not parse ({row[0]})'
+    quals = ['.'.join(named.names[:end]) for end in range(1, len(named.names) + 1)]
+    found = {qual: (ident, kind, holder) for ident, qual, kind, holder in graph.con.execute(
+        f'SELECT id, qual, kind, cls FROM node WHERE file=? AND qual IN ({",".join("?" * len(quals))})',
+        (named.path, *quals))}
+    # A class part is a class held by the part before it (a top-level class holds no `cls`); the test is a function or
+    # method of the last class (`test` in a test file); a function nested in a function is no test.
+    chain = [found.get(qual) for qual in quals]
+    if all(item is not None and item[1] == 'class' and item[2] == (quals[index - 1] if index else '')
+           for index, item in enumerate(chain[:-1])) \
+            and chain[-1] is not None and chain[-1][1] in ('test', 'function', 'method') \
+            and chain[-1][2] == (quals[-2] if len(quals) > 1 else ''):
+        return graph.node(chain[-1][0]), ''
+    return None, f'{name}, which does not exist'
 
 
 def _sql_site(tables, symbol, models):

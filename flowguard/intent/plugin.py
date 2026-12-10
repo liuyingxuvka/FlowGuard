@@ -1331,9 +1331,14 @@ class Observations:
         return calls, list(dict.fromkeys(reasons))
 
     def _named_test(self, nodeid, selector):
-        file, _, name = selector.partition('::')
+        """Whether the pytest node id `nodeid` is the test a `calibrated_by=` name (`selector`, read by
+        `sources.parse_test_name`) names: the whole name after the path exactly as 7.0 compares it (`test_y` is not
+        `test_y[a]`), in the same file. A name the parser refuses names no test, on every platform."""
+        from .sources import parse_test_name
+        named, problem = parse_test_name(selector)
         test_file, _, test_name = nodeid.partition('::')
-        return test_name == name and (self.state.config.rootpath / test_file).resolve() == (self.cfg.root / file).resolve()
+        return not problem and test_name == named.member \
+            and (self.state.config.rootpath / test_file).resolve() == (self.cfg.root / named.path).resolve()
 
     def _rule_signals(self):
         """Check already observed values; partial pytest never invents full receipts."""
