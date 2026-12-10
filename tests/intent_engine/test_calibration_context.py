@@ -51,10 +51,12 @@ def test_each_session_reads_its_own_items_through_its_file_lookup(request, tmp_p
         with pytest.raises(ValueError) as error:
             calibration._context(root / 'tests', 'test_alpha.py::test_two')
         assert str(error.value) == 'calibrated observation needs the existing collected pytest session'
-        # 8.0: the selector is read by the one parser of test names (`sources.parse_test_name`); 7.0 said of both
-        # 'calibration test does not belong to the indexed project source'.
-        for selector, reason in (('tests/test_alpha.py', 'names no test: write path::name, the path relative to the project'),
-                                 ('../outside.py::test_two', 'needs a project-relative path before :: (forward slashes, no ..)')):
+        # 8.0: the selector is read by the one parser of test names (`sources.parse_test_name`), which says what a name
+        # without `::` lacks; 7.0 said of it 'calibration test does not belong to the indexed project source', the words
+        # both keep for a path that leads outside the project.
+        for selector, reason in (('tests/test_alpha.py', 'calibration test tests/test_alpha.py names no test: write '
+                                                         'path::name, the path relative to the project'),
+                                 ('../outside.py::test_two', 'calibration test does not belong to the indexed project source')):
             with pytest.raises(ValueError) as error:
                 calibration._context(root, selector)
-            assert str(error.value) == f'calibration test {selector} {reason}'
+            assert str(error.value) == reason

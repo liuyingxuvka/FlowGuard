@@ -85,7 +85,7 @@ def _context(root, selector):
         raise ValueError('calibration test ' + problem)
     file, selected = named.path, named.member
     expected = (Path(root) / file).resolve()
-    if not expected.is_relative_to(Path(root).resolve()):       # a link inside the project to a file outside it
+    if not expected.is_relative_to(Path(root).resolve()):       # `../x.py`, or a link that leads outside the project
         raise ValueError('calibration test does not belong to the indexed project source')
     if scope.files is None:
         # `items` is fixed for the session: resolve each collected file once, not every item per selector.

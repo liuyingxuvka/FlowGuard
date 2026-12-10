@@ -214,8 +214,9 @@ class Engine:
         self._used_witnesses = {}
         self._provisional = {}
         self._proven_rows = {}
-        # The calls a `fields` anchor's tests reached: set by the pytest plugin for its session.
-        self.call_sites = None
+        # The calls a `fields` anchor's tests reached, and whether a test is the one a calibrated_by name names
+        # (`Observations._named_test`): both set by the pytest plugin for its session.
+        self.call_sites = self.named_test = None
         # The session's comparison commit, which a source judged at the baseline reads; set by the pytest plugin.
         self.baseline = None
         # The same names whose copies took their different parameters at the session's task start, a callable the
@@ -1355,7 +1356,8 @@ class Engine:
         info = [f'checked on {checked} calls the tests reached ({len(tests)} tests); fields {names} are read from each '
                 'call\'s own arguments, and classes the tests did not reach are not checked']
         files = sorted({test.partition('::')[0] for test in tests} | {home.anchor.file})
-        details = list(dict.fromkeys(rule_call_detail(test, cell, home.anchor.calibrated_by)
+        selector = home.anchor.calibrated_by
+        details = list(dict.fromkeys(rule_call_detail(test, cell, bool(selector) and not self.named_test(test, selector))
                                      for cell, _, _, _, test in bad if test))
         return dict(kind=part, verdict='red' if red else 'grey' if grey else 'ok', red=red, grey=grey, info=info,
                     n=cases, bad=len(bad), entered=bool(calls), label=f'{checked} calls', tests=tests,

@@ -1332,8 +1332,9 @@ class Observations:
 
     def _named_test(self, nodeid, selector):
         """Whether the pytest node id `nodeid` is the test a `calibrated_by=` name (`selector`, read by
-        `sources.parse_test_name`) names: the whole name after the path exactly as 7.0 compares it (`test_y` is not
-        `test_y[a]`), in the same file. A name the parser refuses names no test, on every platform."""
+        `sources.parse_test_name`) names, as 7.0 compares them: the whole name after the path exactly (`test_y` is not
+        `test_y[a]`), and the same file, each path resolved from its own root (pytest's rootpath may differ from the
+        project's). A name the parser refuses names no test, on every platform: a backslash in its path too."""
         from .sources import parse_test_name
         named, problem = parse_test_name(selector)
         test_file, _, test_name = nodeid.partition('::')
@@ -1391,7 +1392,8 @@ class Observations:
                     if expected is not None and not outcome_eq(expected, actual):
                         said = f'{C.show_cell(inputs)} -> rule {C.show_value(expected)}, code {C.show_value(actual)}'
                         selector = point['anchor'].calibrated_by if point['anchor'] else ''
-                        named = tuple(rule_call_detail(test, inputs, selector) for test in sorted(reading.tests) if test)
+                        named = tuple(rule_call_detail(test, inputs, bool(selector) and not self._named_test(test, selector))
+                                      for test in sorted(reading.tests) if test)
                         self._rule_red(rule, f'{said} at {self._site(point["target"])}', place=self._site(point['target']),
                                        detail=named)
                         break
@@ -2324,6 +2326,7 @@ def _finish_collection(session, state):
     with _uncollected():
         state.observations = Observations(state)
     state.engine.call_sites = state.observations.rule_calls
+    state.engine.named_test = state.observations._named_test
     state.engine.baseline = state.observations.runtime.baseline
     state.engine.parameters_then = state.observations._parameters_then
     state.source_items = tuple(item for item in session.items if not isinstance(item, IntentItem) and item.name != SENTINEL)

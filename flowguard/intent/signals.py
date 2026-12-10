@@ -2205,9 +2205,10 @@ STORE_ROUTES = ('typed words with python -m flowguard req add - --id R<n>, or th
                 'python -m flowguard req add REPLY --id R<n> --offer FILE --picked "TEXT"')
 
 
-def rule_call_detail(test, inputs, calibrated_by):
-    return (f'at the call of {test} ({C.show_cell(inputs)})'
-            + ('; not the calibrated_by test' if calibrated_by and test != calibrated_by else ''))
+def rule_call_detail(test, inputs, other):
+    """The call of `test` with `inputs` at which a rule disagrees; `other`: the anchor names a calibrated_by test and
+    `test` is not it, by the plugin's one match of that name (`Observations._named_test`)."""
+    return f'at the call of {test} ({C.show_cell(inputs)})' + ('; not the calibrated_by test' if other else '')
 
 
 def rule_steps(rule_id, homes, where, messages=(), *, changed_files=()):

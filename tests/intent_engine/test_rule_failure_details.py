@@ -221,6 +221,93 @@ def test_fields_mismatch_names_the_other_test_and_data_only_change(tmp_path):
     assert 'change the code so app.py:label follows rule LABEL_RULE' in shown, shown
 
 
+def test_calibrated_by_label_uses_the_one_match_of_its_name(tmp_path):
+    """`not the calibrated_by test` is said of a call by the plugin's one match of the name (`_named_test`), not by
+    comparing the texts: the calibrated test named as `./tests/...`, which names it in the run as in 7.0, is not called
+    another test, at a `fields` anchor's calls (the engine's rule items) and at a plain anchor's readings (the
+    session's rule signals)."""
+    _commit(tmp_path, {
+        'pyproject.toml': PYTEST, 'tests/test_flowguard_intent.py': SENTINEL,
+        'resources/labels.json': '{"real": "Known", "en empirical": "Known"}\n',
+        'app.py': '''
+            import json
+            from pathlib import Path
+
+            LABELS = json.loads(Path('resources/labels.json').read_text(encoding='utf-8'))
+
+            # flowguard: same LABEL fields word=term calibrated_by=./tests/test_manual.py::test_real
+            def label(term: str) -> str:
+                return LABELS[term]
+        ''',
+        'tests/test_manual.py': '''
+            from app import label
+
+            def test_real():
+                assert label('real') in ('Known', 'Unknown')
+
+            def test_synthetic_catalogue():
+                assert label('en empirical') in ('Known', 'Unknown')
+        ''',
+        'tests/intent/label_rule.py': '''
+            from flowguard.intent import rule
+
+            @rule('LABEL_RULE', decides='label', fields={'word': str}, anchor='LABEL', source='assumed: these words are known')
+            def LABEL_RULE(word):
+                return 'Known' if word in ('real', 'en empirical') else None
+        ''',
+    })
+    assert _flowguard(tmp_path, 'new-task')[0] == 0
+    _write(tmp_path, {'resources/labels.json': '{"real": "Unknown", "en empirical": "Unknown"}\n'})
+    result = run(tmp_path)
+    assert result.returncode == 1, result.stdout + result.stderr
+    shown = last(tmp_path)
+    assert "at the call of tests/test_manual.py::test_real (word='real')" in shown, shown
+    assert "tests/test_manual.py::test_real (word='real'); not the calibrated_by test" not in shown, shown
+    assert ("at the call of tests/test_manual.py::test_synthetic_catalogue (word='en empirical'); not the calibrated_by "
+            'test') in shown, shown
+
+    plain = tmp_path / 'plain'
+    plain.mkdir()
+    _commit(plain, {
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["policy.txt"]\n\n' + PYTEST,
+        'tests/test_flowguard_intent.py': SENTINEL, 'limit.json': '{"limit": 3}\n', 'policy.txt': 'At most three days.\n',
+        'policy.py': '''
+            import json
+            from pathlib import Path
+
+            _CONF = Path(__file__).with_name('limit.json')
+
+            # flowguard: same LIMIT(days: day) -> allowed: bool calibrated_by=./tests/test_policy.py::test_accept
+            def accept(days: int) -> bool:
+                return days <= json.loads(_CONF.read_text())['limit']
+        ''',
+        'tests/test_policy.py': '''
+            from policy import accept
+
+            def test_accept():
+                assert accept(4) in (True, False)
+
+            def test_other():
+                assert accept(4) in (True, False)
+        ''',
+        'tests/intent/decisions.py': '''
+            from flowguard.intent import rule
+
+            @rule('LIMIT', decides='acceptance', fields={'days': int}, anchor='LIMIT',
+                  source='doc policy.txt "At most three days."')
+            def LIMIT(days):
+                return days <= 3
+        ''',
+    })
+    assert _flowguard(plain, 'new-task')[0] == 0
+    _write(plain, {'limit.json': '{"limit": 4}\n'})
+    result = run(plain)
+    assert result.returncode == 1, result.stdout + result.stderr
+    shown = last(plain).splitlines()
+    assert '    at the call of tests/test_policy.py::test_accept (days=4)' in shown, shown
+    assert '    at the call of tests/test_policy.py::test_other (days=4); not the calibrated_by test' in shown, shown
+
+
 def test_home_import_shadow_names_the_loaded_module_and_map_root(tmp_path):
     _commit(tmp_path, {
         'pyproject.toml': PYTEST, 'tests/test_flowguard_intent.py': SENTINEL,
