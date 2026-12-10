@@ -476,7 +476,7 @@ def test_a_wrong_baseline_key_that_exclude_s_reader_does_not_read_keeps_the_exac
     (b'[tool.flowguard]\nroots = ["src", ["lib"]]\n', 'tool.flowguard.roots[1] is an array (not a string)'),
     (b'[tool.flowguard]\nintent = 5\nexclude = 5\n', 'tool.flowguard.intent is an integer (not a string)'),
     (b'[tool.flowguard]\nledger = []\n', 'tool.flowguard.ledger is an array (not a table)'),
-    (b'[tool.flowguard]\ncheck_lines = true\n', 'tool.flowguard.check_lines is a boolean (not an integer)'),
+    (b'[tool.flowguard]\nscreen_lines = true\n', 'tool.flowguard.screen_lines is a boolean (not an integer)'),
 ])
 def test_project_config_names_the_file_the_key_and_the_type_found_at_a_baseline_and_in_the_project(tmp_path, broken, words):
     from flowguard.structure.store import UnreadableConfig, project_config
@@ -509,9 +509,27 @@ def test_a_reader_of_some_keys_judges_and_returns_only_those():
         project_config(None, data=b'[tool]\nflowguard = "x"\n', keys=('exclude',))
 
 
+def test_retired_check_lines_is_refused_only_when_a_live_reader_requests_it(tmp_path):
+    from flowguard.structure.store import UnreadableConfig, project_config
+
+    old = b'[tool.flowguard]\ncheck_lines = 20\nexclude = ["archive/**"]\n'
+    assert project_config(None, data=old, keys=('exclude',)) == {'exclude': ['archive/**']}
+    assert project_config(None, data=old, keys=('check_lines',)) == {'check_lines': 20}
+    with pytest.raises(UnreadableConfig, match='baseline pyproject.toml: tool.flowguard.check_lines is a boolean'):
+        project_config(None, data=old.replace(b'20', b'true'))
+    (tmp_path / 'pyproject.toml').write_bytes(old)
+    assert project_config(tmp_path, keys=('exclude',)) == {'exclude': ['archive/**']}
+    for keys in (None, ('check_lines',)):
+        with pytest.raises(ValueError, match=r'unknown key check_lines was removed in 8\.0 -> '):
+            project_config(tmp_path, keys=keys)
+    with pytest.raises(ValueError, match=r'unknown key check_lines was removed in 8\.0 -> '):
+        with closing(build(tmp_path, store_path=tmp_path / 'map.sqlite', workers=1)):
+            pytest.fail('the active map accepted a retired setting')
+
+
 def test_the_block_line_of_a_baseline_config_keeps_the_key_and_the_type_found_for_every_key():
     # FD2 open 3: the reason was `pyproject.toml at the baseline a8f702a sets tool.flowguard.authority_docs to ...`, and
-    # the block's 80-character head cut the type found for authority_docs, screen_lines, check_lines and skip_policy
+    # the block's 80-character head cut the type found for authority_docs, screen_lines and skip_policy
     # even for a plain scalar. Each key with the longest type a value can have (a date-time, or an array holding one)
     # keeps its key and that type on the block line, for the map's line and for a source's, and the line's detail,
     # which `show --last` prints, keeps the type it needs too.
@@ -748,3 +766,36 @@ def test_the_projects_own_pyproject_of_another_type_is_refused_with_its_text_as_
     assert (prepare.returncode, prepare.stdout, prepare.stderr) == (2, '', said), prepare
     static = _flowguard(root, 'check', '--static')
     assert (static.returncode, static.stdout, static.stderr) == (2, '', said), static
+
+
+def test_a_previously_valid_check_lines_is_a_red_input_with_a_migration(tmp_path, monkeypatch):
+    original = PYPROJECT.format(flowguard='[tool.flowguard]\nscreen_lines = 30\n')
+    root = _commit(tmp_path, {'pyproject.toml': original, **CORE})
+    finding = ('pyproject.toml: unknown key check_lines was removed in 8.0 -> '
+               'remove the key, rerun the check, then use python -m flowguard show --last --full to see all findings')
+    (root / 'pyproject.toml').write_text(original.replace('screen_lines = 30', 'screen_lines = 30\ncheck_lines = 2'),
+                                       encoding='utf-8')
+    for arguments in (('check',), ('check', '--static'), ('ledger', 'check')):
+        result = _flowguard(root, *arguments)
+        assert result.returncode == 1 and 'Traceback' not in result.stdout + result.stderr, result
+        assert result.stdout.splitlines()[0].endswith('(configuration refused): 1 red; checks did not run'), result
+        assert [line for line in result.stdout.splitlines() if line.startswith('red: ')] == [f'red: {finding}']
+    assert not (root / '.flowguard' / 'cache' / 'task.sqlite').exists()
+    for arguments in (('show', 'total'), ('init',)):
+        result = _flowguard(root, *arguments)
+        assert (result.returncode, result.stdout, result.stderr) == (2, '', f'flowguard: {finding}\n'), result
+    result = _pytest(root)
+    assert result.returncode == 4 and 'Traceback' not in result.stdout + result.stderr, result
+    assert f'ERROR: {finding}' in result.stderr.splitlines(), result
+    native = _pytest(root, '-p', 'no:flowguard.intent.plugin')
+    assert native.returncode == 0 and '1 passed' in native.stdout, native
+    adapter = ABSENT + 'from flowguard.intent.vitest import main\nraise SystemExit(main(sys.argv[1:]))\n'
+    monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', '0')
+    for arguments in (('prepare',), ('report', '--plan', 'missing.json', '--observations', 'observations')):
+        result = _run(root, adapter, *arguments, '--root', str(root))
+        assert (result.returncode, result.stdout, result.stderr) == (2, '', f'flowguard: {finding}\n'), result
+    (root / 'pyproject.toml').write_text(original, encoding='utf-8')
+    assert load_config(root).screen_lines == 30
+    normal = _pytest(root)
+    assert normal.returncode == 0 and '1 passed' in normal.stdout, normal
+    assert _flowguard(root, 'check', '--static').returncode == 0

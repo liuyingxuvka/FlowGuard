@@ -138,5 +138,7 @@ def test_flowguard_43_adds_no_configuration_key_that_421_refuses():
     now = (ROOT / 'flowguard/intent/config.py').read_text(encoding='utf-8')
     # 5.1 keeps the keys load_config accepts in the table of their TOML types, store.FLOWGUARD_KEYS
     assert 'allowed = set(FLOWGUARD_KEYS)' in now and load_config.__module__ == 'flowguard.intent.config'
-    assert set(FLOWGUARD_KEYS) == _allowed(old) == {'roots', 'intent', 'exclude', 'authority_docs', 'screen_lines',
-                                              'check_lines', 'skip_policy', 'ledger', 'propagate', 'archives'}
+    legacy = _allowed(old)
+    assert legacy == {'roots', 'intent', 'exclude', 'authority_docs', 'screen_lines', 'check_lines',
+                      'skip_policy', 'ledger', 'propagate', 'archives'}
+    assert set(FLOWGUARD_KEYS) == legacy - {'check_lines'}

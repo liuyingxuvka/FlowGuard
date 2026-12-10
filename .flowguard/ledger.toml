@@ -246,7 +246,7 @@ reviewed = "A verification result and its saved record already exist when termin
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "legacy"
-reviewed = "At the command boundary a failed operation prints the original error text to stderr and exits with status two."
+reviewed = "At the command boundary checks report a retired setting as a red input finding and exit one. Other failures print the original error text to stderr and exit two."
 
 ["flowguard/intent/debug.py:show_observation:Unverified"]
 count = 1

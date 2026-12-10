@@ -343,17 +343,22 @@ class UnreadableConfig(ValueError):
     line sums a reason up by its head before a parenthesis, which keeps the key and the type found for every key."""
 
 
+class RemovedConfigKey(UnreadableConfig):
+    """A previously valid setting in an active pyproject.toml that needs migration."""
+
+
 _HOLDS = {'a table': lambda value: type(value) is dict, 'a string': lambda value: type(value) is str,
           'an integer': lambda value: type(value) is int, 'an array': lambda value: type(value) is list,
           'an array of strings': lambda value: type(value) is list and all(type(item) is str for item in value),
           'a string or an array': lambda value: type(value) in (str, list)}
 _ABSENT = object()      # a dotted key the file does not hold (`_wrong_type`)
 # The keys [tool.flowguard] takes and the TOML type of each; their readers check what a value of that type may be
-# (`load_config`: positive line counts, a skip policy's names, the ledger's keys; `archived`, `propagate_names`).
+# (`load_config`: positive screen_lines, a skip policy's names, the ledger's keys; `archived`, `propagate_names`).
 FLOWGUARD_KEYS = {'roots': 'an array of strings', 'intent': 'a string', 'exclude': 'an array of strings',
-                  'authority_docs': 'an array of strings', 'screen_lines': 'an integer', 'check_lines': 'an integer',
+                  'authority_docs': 'an array of strings', 'screen_lines': 'an integer',
                   'skip_policy': 'a string', 'ledger': 'a table', 'propagate': 'an array of strings',
                   'archives': 'an array of strings'}
+_HISTORICAL_FLOWGUARD_KEYS = {**FLOWGUARD_KEYS, 'check_lines': 'an integer'}
 
 
 def _toml_type(value) -> str:
@@ -365,7 +370,7 @@ def _toml_type(value) -> str:
 
 def _wrong_type(document: dict, section: str, keys) -> str:
     """What of a parsed pyproject.toml has another TOML type than FlowGuard reads, the first in the file's order: its
-    `tool` table, the table `tool.<section>`, and for [tool.flowguard] each of `keys` (keys of FLOWGUARD_KEYS) it
+    `tool` table, the table `tool.<section>`, and for [tool.flowguard] each of the keys and types in `keys` it
     holds: `tool.flowguard.exclude is an integer (not an array of strings)`, an array's item that is no string by its
     position, `tool.flowguard.exclude[1] is an integer (not a string)`; for another section `keys` maps each dotted key
     its reader reads to the type it reads (`{'ini_options': 'a table', 'ini_options.pythonpath': 'a string or an
@@ -376,7 +381,7 @@ def _wrong_type(document: dict, section: str, keys) -> str:
         settings = tool.get(section, {})
         found.append((f'tool.{section}', settings, 'a table'))
         if section == 'flowguard' and type(settings) is dict:
-            found += [(f'tool.flowguard.{key}', value, FLOWGUARD_KEYS[key]) for key, value in settings.items()
+            found += [(f'tool.flowguard.{key}', value, keys[key]) for key, value in settings.items()
                       if key in keys]
         elif type(settings) is dict and isinstance(keys, dict):
             for key, expected in keys.items():
@@ -404,7 +409,9 @@ def project_config(root: Path, *, section='flowguard', data=None, keys=None, pat
     (`_wrong_type`); the section it returns holds only those keys (of a dotted key, its first part). Bytes that do not
     decode or parse, or a value of another type, raise UnreadableConfig, whose text names the file (`path`, or
     `baseline pyproject.toml` for `data`) with what is wrong; a key the reader does not read is not judged, so a wrong
-    one there never stops it. A file that cannot be opened raises its OSError."""
+    one there never stops it. An active reader of a retired setting gets RemovedConfigKey and a migration step.
+    Historical reads keep the old value and check its old type when requested. A file that cannot be opened raises
+    its OSError."""
     import tomllib
     subject = 'baseline pyproject.toml'
     if data is None:
@@ -417,11 +424,18 @@ def project_config(root: Path, *, section='flowguard', data=None, keys=None, pat
         raise UnreadableConfig(f'{subject} is no UTF-8 text: {error}') from error
     except tomllib.TOMLDecodeError as error:
         raise UnreadableConfig(f'{subject} does not parse: {error}') from error
-    judged = keys if keys is not None else FLOWGUARD_KEYS if section == 'flowguard' else {}
+    if section == 'flowguard':
+        types = FLOWGUARD_KEYS if data is None else _HISTORICAL_FLOWGUARD_KEYS
+        judged = types if keys is None else {key: types[key] for key in keys if key in types}
+    else:
+        judged = keys if keys is not None else {}
     if problem := _wrong_type(document, section, judged):
         raise UnreadableConfig(f'{subject}: {problem}')
     settings = document.get('tool', {}).get(section, {})
     read = None if keys is None else {key.partition('.')[0] for key in keys}
+    if section == 'flowguard' and data is None and 'check_lines' in settings and (read is None or 'check_lines' in read):
+        raise RemovedConfigKey(f'{subject}: unknown key check_lines was removed in 8.0 -> remove the key, rerun the '
+                               'check, then use python -m flowguard show --last --full to see all findings')
     return settings if read is None else {key: value for key, value in settings.items() if key in read}
 
 

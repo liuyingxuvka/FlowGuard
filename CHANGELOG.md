@@ -9,6 +9,8 @@
 - Removed the rule options `overrides`, `supersedes`, `total`, `uses` and `confirmed`. Each retired option names its
   migration. Related rules must agree on overlaps, and undecided cases remain visible in `show RULE`. Use ordinary tests
   to pin required cases. Explicit Flow readings and request archive supersession keep their existing meaning.
+- Removed `[tool.flowguard] check_lines`. Valid values never changed the report. Delete it and rerun the check, then
+  use `python -m flowguard show --last --full` for the full findings.
 
 ## v7.0.0 - 2026-12-09 - Keep decision records visible
 
