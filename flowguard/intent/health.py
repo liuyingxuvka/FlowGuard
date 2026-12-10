@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+import re
 
 from flowguard.map.common import is_test_file, read_source
 
@@ -728,7 +729,7 @@ def _copies_detail(change, items, similar, *, groups=None):
 
 
 def _copy_members(rows):
-    """Whole qualified-name bucket, including candidates the first member excludes."""
+    """Indexes and similarity of members that match the first row in structure but differ in body."""
     first = rows[0]
     members = []
     for position, row in enumerate(rows[1:], 1):
@@ -736,6 +737,32 @@ def _copy_members(rows):
         if row[1] != first[1] and row[2] != first[2] and share >= SIMILAR_COPY:
             members.append([position, share])
     return members
+
+
+def _copy_clusters(rows):
+    """Keep the original first-member group and find disjoint groups among the remaining rows."""
+    matched = _copy_members(rows)
+    groups = [(0, matched)] if matched else []
+    remaining = set(range(1, len(rows)))
+    remaining.difference_update(position for position, _ in matched)
+    if len(remaining) < 2 or len({rows[position][2] for position in remaining}) == 1:
+        return groups
+
+    by_shape = {}
+    for position in remaining:
+        for feature in rows[position][4]:
+            by_shape.setdefault(feature, set()).add(position)
+    for first in sorted(remaining):
+        if first not in remaining:
+            continue
+        remaining.remove(first)
+        candidates = set().union(*(by_shape[feature] for feature in rows[first][4])) & remaining
+        positions = [first, *sorted(candidates)]
+        matched = [[positions[position], share] for position, share in _copy_members([rows[index] for index in positions])]
+        if matched:
+            remaining.difference_update(position for position, _ in matched)
+            groups.append((first, matched))
+    return groups
 
 
 class _HealthGroups:
@@ -765,14 +792,15 @@ class _HealthGroups:
 
 def copies(change, index, *, before=False, reuse=False, grouped=None):
     """Module-level functions with one name in different files, almost the same structure (3-gram shape
-    similarity SIMILAR_COPY or more) but different bodies: copies that drifted apart. One issue per set of
-    files (two files that share several such functions are one issue), its members compared with the one
-    in the first file by path. A registered sensor is not listed. `before`: the problems as they stood at the change's
+    similarity SIMILAR_COPY or more) but different bodies: copies that drifted apart. The groups rooted at each
+    name's first file retain their existing issues by file set. Other matching groups get their own issues.
+    A registered sensor is not listed. `before`: the problems as they stood at the change's
     baseline (`_module_functions`). A member's impact line names the copies whose bodies differ from its own
     (`app/report_c.py:_section and app/report_a.py:_section, app/report_b.py:_section differ`); when this change added
     every member of a finding of two files (`Issue.joint`), its one impact line names both, `app/psp.py:display_ancestry
     and web/psp.py:display_ancestry differ`. The step says how they resemble and who decides (`copies_step`); the
     detail (`_copies_detail`) locates the difference, and is read only for the problems as they stand now."""
+    from flowguard.map.common import sha256_bytes
     from flowguard.structure.store import shape_list
     from .owners import STRUCTURAL_COPIES
     found = _findings()
@@ -788,27 +816,36 @@ def copies(change, index, *, before=False, reuse=False, grouped=None):
     own_groups = reuse and grouped is None and not before
     if own_groups:
         grouped = _HealthGroups(change.graph, 'copy_groups')
-    by_files, similar = {}, {}          # similar: {member: its shape similarity to the first member}
+    by_files, discovered, similar = {}, [], {}  # similar: {member: its shape similarity to the first member}
     for name, rows in sorted(groups.items()):
         if len(rows) < 2:
             continue
-        matched = (_copy_members(rows) if grouped is None else grouped.result(
-            ('members', before, name, [(*row[:4], sorted(row[4])) for row in rows]), lambda: _copy_members(rows)))
-        members = [rows[0], *(rows[position] for position, _ in matched)]
-        similar.update((rows[position][0], share) for position, share in matched)
-        if len(members) > 1:
-            by_files.setdefault(frozenset(row[1] for row in members), []).append((name, members))
+        clusters = (_copy_clusters(rows) if grouped is None else grouped.result(
+            ('clusters', before, name, [(*row[:4], sorted(row[4])) for row in rows]), lambda: _copy_clusters(rows)))
+        for first, matched in clusters:
+            members = [rows[first], *(rows[position] for position, _ in matched)]
+            similar.update((rows[position][0], share) for position, share in matched)
+            files = frozenset(row[1] for row in members)
+            if first == 0:
+                by_files.setdefault(files, []).append((name, members))
+            else:
+                # Use the full qualifier in the digest, even when its display label has shell metacharacters.
+                label = re.sub(r'[^A-Za-z0-9_]', '_', name)
+                anchor = sha256_bytes(f'{name}\0{rows[first][1]}'.encode('utf-8'))[:32]
+                discovered.append((files, [(name, members)], f'copies:{label}@{anchor}'))
+    ordered = [(files, items, 'copies:' + '+'.join(name for name, _ in items))
+               for files, items in sorted(by_files.items(), key=lambda item: sorted(item[0]))]
+    ordered.extend(discovered)
     then = None
-    if not before and by_files and change.baseline and change.baseline_paths():
+    if not before and ordered and change.baseline and change.baseline_paths():
         # The problems at the baseline, read once per change (`static_findings` asks for them too); a change that
         # alters no file has the baseline's code, so none of its members is new (`then` stays None).
         then = {issue.name: issue.nodes for issue in change.held(
             'copies before', lambda: copies(change, index, before=True, grouped=grouped)).issues}
-    for files, items in sorted(by_files.items(), key=lambda item: sorted(item[0])):
-        names = [name for name, _ in items]
+    for files, items, name in ordered:
+        names = [qual for qual, _ in items]
         text = (f'Same-named functions have different bodies (structural similarity at least {SIMILAR_COPY:g}): '
-                + '; '.join(f'{name} ' + '  '.join(f'{file}:{line}' for _, file, _, line, _ in members) for name, members in items))
-        name = 'copies:' + '+'.join(names)
+                + '; '.join(f'{qual} ' + '  '.join(f'{file}:{line}' for _, file, _, line, _ in members) for qual, members in items))
         shares = sorted({round(similar[row[0]], 2) for _, members in items for row in members[1:]})
         labels = [qual.strip('_').upper() for qual in names]
         step = copies_step(name, f'they resemble (structural similarity {shares[0]:.2f}' + (f' to {shares[-1]:.2f})' if len(shares) > 1 else ')'),
