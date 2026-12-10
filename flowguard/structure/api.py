@@ -16,6 +16,7 @@ import os
 import posixpath
 import re
 import sqlite3
+from copy import deepcopy
 from pathlib import Path
 
 from flowguard.map.common import CACHE_TIMEOUT, MapError, archive_patterns, cache_dir, git_blob, git_common_directory, git_path_object, git_run, is_archived, is_test_file, sha256_bytes
@@ -158,17 +159,27 @@ class MapHandle:
     def canonical(self, ident: str) -> str | None:
         """The map's id for `module:Qual.name` written with any importable name of its file (a rule's home
         may say `pkg.tools.calendar:isleap` where the map's primary name is `calendar`), or None."""
-        if self.node(ident):
-            return ident
-        module, sep, qual = ident.partition(":")
-        rel = module.replace(".", "/")
-        for r in [x["path"] for x in self.roots()]:
-            for cand in (posixpath.join(r, rel + ".py"), posixpath.join(r, rel, "__init__.py")):
-                row = self.con.execute("SELECT module FROM file WHERE path = ?", (cand,)).fetchone()
+        node = self._canonical_node(ident)
+        return node['id'] if node else None
+
+    def _canonical_node(self, ident, classes=None):
+        if node := self._binding_node(ident, classes):
+            return node
+        module, sep, qual = ident.partition(':')
+        relative = module.replace('.', '/')
+        for root in (record['path'] for record in self.roots()):
+            for path in (posixpath.join(root, relative + '.py'), posixpath.join(root, relative, '__init__.py')):
+                row = self.con.execute('SELECT module FROM file WHERE path = ?', (path,)).fetchone()
                 if row:
-                    other = row[0] + sep + qual
-                    return other if self.node(other) else None
+                    return self._binding_node(row[0] + sep + qual, classes)
         return None
+
+    def _binding_node(self, ident, classes):
+        """Use a batched class identity for a receiver lookup. Other names follow the ordinary node query."""
+        if classes is not None and ident in classes:
+            self._mark_query('nodes', files=[classes[ident]])
+            return {'id': ident, 'kind': 'class'}
+        return self.node(ident)
 
     def defining_class(self, ident: str) -> str | None:
         """The map's id of the Python class `module:Class` names (a write row's `owner` and `model`, a data agreement's
@@ -176,18 +187,19 @@ class MapHandle:
         (`canonical`), else the class an import of that module binds the name to, a package's re-export too (`from
         app.domain import Project` in app/__init__.py makes `app:Project` the class `app.domain:Project`), followed
         through at most four imports; None when no class of the map is reached. Read once per id."""
+        return self._defining_class(ident)
+
+    def _defining_class(self, ident, classes=None):
         held = self._derived.setdefault('defining_class', {})
         if ident not in held:
             if 'module_imports' not in self._derived:
                 imports = store.parts(self.con, ('facts.imports',))['facts.imports']
                 self._derived['module_imports'] = {module: imports.get(path) or {} for path, module in
-                                                   self.con.execute('SELECT path, module FROM file')}
+                                                   self.con.execute('SELECT path, module FROM file ORDER BY rowid')}
             imports, spelled, found = self._derived['module_imports'], ident, None
             for _ in range(5):
-                own = self.canonical(spelled)
-                if own is not None:
-                    node = self.node(own)
-                    found = own if node is not None and node['kind'] == 'class' else None
+                if node := self._canonical_node(spelled, classes):
+                    found = node['id'] if node['kind'] == 'class' else None
                     break
                 module, _, qual = spelled.partition(':')
                 head, dot, rest = qual.partition('.')
@@ -364,11 +376,16 @@ class MapHandle:
     def _value_env(self, module):
         """The module's folded constants for its own code: own constants and imported ones."""
         from . import decide
-        envs = self.__dict__.setdefault('_value_envs', {})
+        envs = self._derived.setdefault('value_envs', {})
         if module not in envs:
-            envs[module] = {}
-            envs[module] = decide.module_env(decide.own_env(self._const_rows(module)), self._module_imports(module),
-                                             lambda name: decide.own_env(self._const_rows(name)))
+            own = self._derived.setdefault('own_value_envs', {})
+
+            def own_env(name):
+                if name not in own:
+                    own[name] = decide.own_env(self._const_rows(name))
+                return own[name]
+
+            envs[module] = decide.module_env(own_env(module), self._module_imports(module), own_env)
         return envs[module]
 
     def _const_rows(self, module):
@@ -419,11 +436,20 @@ class MapHandle:
         return Definitions(self, replaced)
 
     def _receiver_types(self, records):
+        # Receiver binding mostly looks up actual class nodes. Batch just those identities, while the public
+        # canonical lookup and any non-class or missing name still read the live node table.
+        if 'receiver_classes' not in self._derived:
+            self._derived['receiver_classes'] = dict(self.con.execute("SELECT id, file FROM node WHERE kind='class'"))
+        classes = self._derived['receiver_classes']
+
         def canonical(ident):
-            return self.defining_class(ident) or self.canonical(ident)
+            if owner := self._defining_class(ident, classes):
+                return owner
+            node = self._canonical_node(ident, classes)
+            return node['id'] if node else None
 
         def is_class(ident):
-            return self.defining_class(ident) is not None
+            return self._defining_class(ident, classes) is not None
 
         return ReceiverTypes(records, canonical, is_class)
 
@@ -475,10 +501,10 @@ class MapHandle:
         return None
 
     def _python_write_receiver(self, row, types):
-        owner, _, written = row['field'].partition(':')
-        spelling, dot, field = written.rpartition('.')
-        if not dot or '[' in field:
+        target = _python_assignment_target(row['field'])
+        if target is None:
             return None
+        owner, spelling, field = target
         if hint := row.get('receiver_type'):
             if resolved := types.resolve(*hint):
                 owner, _, spelling = resolved.partition(':')
@@ -501,38 +527,49 @@ class MapHandle:
         set names and folds Python constants with other definitions than the map's, such as the baseline's.
         Never execution evidence."""
         from .readers.prisma import bind, bind_sql
-        from .readers.registry import ECMA, language_for
+        from .readers.registry import ECMA
         self._mark_query('writes', language)
         models = self._models() if definitions is None else definitions.models
         sets = None if definitions is None else definitions.sets
         env_of = None if definitions is None else definitions.env
         rows = []
-        if facts is None:
-            listed = self._kinds('language', 'writes')
-            if by_name or any(data.get('language', 'python') in ('python', *ECMA) for _, _, data in listed):
-                listed = self.write_records()      # only these rows read assignments
-            records = [data for _, _, data in listed]
-            if 'receivers' not in self._derived:
-                self._derived['receivers'] = self._receiver_types(records)
-            receivers = self._derived['receivers']
-        else:
-            records = list(facts)
-            receivers = self._receiver_types(records)
-        ecma_files = {record['file']: record for record in records
-                      if record.get('language') in ECMA and record.get('file')}
-        for facts in records:
+        mapped = facts is None
+        records = self._mapped_write_records() if mapped else list(facts)
+        receivers = self._derived.get('receivers') if mapped else None
+        _, dot, wanted = target.casefold().rpartition('.') if target is not None else ('', '', '')
+        indexed = self._mapped_write_assignments(records, wanted) if dot and mapped else None
+        indices = range(len(records)) if indexed is None else sorted(self._derived['write_fact_indices'] | indexed.keys())
+        ecma_files = self._derived.get('write_ecma_files') if mapped else None
+        # Bind the map's Prisma and SQL facts once even when several site lookups use distinct targets.
+        cached = mapped and definitions is None
+        bound_writes = self._derived.setdefault('bound_writes', {}) if cached else {}
+        for index in indices:
+            facts = records[index]
             kind = facts.get('language', 'python')
             if language is not None and kind != language:
                 continue
-            writes = facts.get('writes', [])
-            rows += [self._resolved(dict(row, language=kind), sets) for row in bind([w for w in writes if w.get('via') == 'prisma'], models)]
-            rows += [dict(row, language=kind) for row in bind_sql([w for w in writes if w.get('via') == 'sql'], models)]
-            for row in facts.get('assignments', []):
+            if index not in bound_writes and (writes := facts.get('writes')):
+                prisma = bind([write for write in writes if write.get('via') == 'prisma'], models)
+                sql = bind_sql([write for write in writes if write.get('via') == 'sql'], models)
+                bound_writes[index] = [self._resolved(dict(row, language=kind), sets) for row in prisma]
+                bound_writes[index].extend(dict(row, language=kind) for row in sql)
+            # Name-only assignments are deduplicated against every bound write before the final target filter.
+            rows.extend(deepcopy(row) if cached else row for row in bound_writes.get(index, ())
+                        if by_name or target is None or _writes_target(row, target, models))
+            assignments = facts.get('assignments', ()) if indexed is None else indexed.get(index, ())
+            for row in assignments:
+                if indexed is None and dot and _assignment_field(row, kind) != wanted:
+                    continue
                 row = self._folded(row, env_of) if kind == 'python' and fold else row
                 if kind in ECMA and row.get('operation') == 'inplace':
                     model = row.get('model')
                     owner = row['node'].partition(':')[0]
                     if row.get('declared_type'):
+                        if ecma_files is None:
+                            ecma_files = {record['file']: record for record in records
+                                          if record.get('language') in ECMA and record.get('file')}
+                            if mapped:
+                                self._derived['write_ecma_files'] = ecma_files
                         resolved = self._ecma_mutation_class(facts, row, ecma_files)
                         if resolved is None:
                             continue
@@ -551,6 +588,10 @@ class MapHandle:
                                      nested=False, unclear=False, schema=None, receiver=row['target'].rpartition('.')[0],
                                      reason='property assignment matched by field name only', language=kind))
                 elif kind == 'python':
+                    if receivers is None and (row.get('receiver_type') or row.get('operation') == 'inplace'):
+                        receivers = self._receiver_types(records)
+                        if mapped:
+                            self._derived['receivers'] = receivers
                     receiver = self._python_write_receiver(row, receivers)
                     if receiver is None or receiver[-1] and not by_name:
                         continue
@@ -578,6 +619,30 @@ class MapHandle:
         if target is not None:
             rows = [row for row in rows if _writes_target(row, target, models)]
         return Rows(sorted(rows, key=lambda row: (row['file'], row['line'], row.get('column') or 0, str(row['field']))))
+
+    def _mapped_write_records(self):
+        """The stable inputs reused by targeted writes on this map snapshot."""
+        from .readers.registry import ECMA
+        if 'write_records' not in self._derived:
+            listed = self._kinds('language', 'writes')
+            if any(data.get('language', 'python') in ('python', *ECMA) for _, _, data in listed):
+                listed = self.write_records()      # only these rows read assignments
+            records = [data for _, _, data in listed]
+            self._derived['write_records'] = records
+            self._derived['write_fact_indices'] = {index for index, record in enumerate(records) if record.get('writes')}
+        return self._derived['write_records']
+
+    def _mapped_write_assignments(self, records, wanted):
+        """Index dotted write targets once, skipping assignments without an attribute field."""
+        if 'write_assignments_by_field' not in self._derived:
+            by_field = {}
+            for index, record in enumerate(records):
+                kind = record.get('language', 'python')
+                for row in record.get('assignments', ()):
+                    if field := _assignment_field(row, kind):
+                        by_field.setdefault(field, {}).setdefault(index, []).append(row)
+            self._derived['write_assignments_by_field'] = by_field
+        return self._derived['write_assignments_by_field'].get(wanted, {})
 
     def write_records(self):
         """(path, parse error, record) of every mapped file in path order, its record as `writes(facts=)` reads it: its
@@ -2619,6 +2684,21 @@ def _schema_rows_of(listed):
 def _models_of(rows):
     from .readers.prisma import Models
     return Models([(path, schema) for path, schema in rows if schema.get('kind') == 'prisma'])
+
+
+def _python_assignment_target(field):
+    owner, _, written = field.partition(':')
+    spelling, dot, name = written.rpartition('.')
+    return (owner, spelling, name) if dot and '[' not in name else None
+
+
+def _assignment_field(row, kind):
+    """A dotted write's field is fixed even if the receiver type is unresolved."""
+    field = row.get('field') or ''
+    if kind == 'python':
+        target = _python_assignment_target(field)
+        field = target[2] if target is not None else ''
+    return field.casefold()
 
 
 def _write_names(row):

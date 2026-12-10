@@ -260,6 +260,81 @@ def test_rule_site_broken_at_baseline_is_before_not_red(tmp_path, rule_sites):
     assert _site_lines(lines)['rule.k0:app/fees.py:late_fee'][0] == 'before'
 
 
+def test_looking_up_class_sites_does_not_resolve_unrelated_writes(tmp_path, monkeypatch):
+    from flowguard.structure import api
+    from flowguard.structure.readers import prisma
+
+    bind_sql = prisma.bind_sql
+    bound = []
+    assignment_field = api._assignment_field
+    other_assignments = []
+
+    def counted_bind(rows, models):
+        if rows:
+            bound.append(len(rows))
+        return bind_sql(rows, models)
+
+    def counted_field(row, kind):
+        field = assignment_field(row, kind)
+        if field == 'other':
+            other_assignments.append(row['file'])
+        return field
+
+    monkeypatch.setattr(prisma, 'bind_sql', counted_bind)
+    monkeypatch.setattr(api, '_assignment_field', counted_field)
+    files = {
+        'target.py': 'class Target:\n    def accept(self): return True\n    def explain(self): return True\n'
+                     '    def collision(self): return True\n',
+        'exported.py': 'from target import Target\n',
+        'limits.py': 'VALUE = 3\n',
+        'write.py': 'from exported import Target as Alias\nfrom limits import VALUE\n'
+                    'def update(value: Alias):\n    value.collision = VALUE\n',
+        'persist.py': 'def save(db):\n    db.execute("UPDATE audit SET total = 1")\n',
+    }
+    unrelated = {
+        f'noise{number}.py': f'from limits import VALUE\nclass Noise{number}:\n'
+                             '    def __init__(self): self.other = VALUE\n'
+                             f'def change(item: Noise{number}): item.other = VALUE\n'
+        for number in range(24)
+    }
+    measured = []
+    for ordinal, noise in enumerate(({}, unrelated)):
+        root = tmp_path / str(ordinal)
+        _write(root, {**files, **noise})
+        with closing(build(root, workers=1)) as graph:
+            resolve = sources.site_resolver(graph)
+            statements = []
+            bound.clear()
+            other_assignments.clear()
+            graph.con.set_trace_callback(statements.append)
+            assert resolve('target.py:Target.accept') == ({'target:Target.accept'}, set(), '')
+            assert resolve('target.py:Target.explain') == ({'target:Target.explain'}, set(), '')
+            nodes, paths, problem = resolve('target.py:Target.collision')
+            assert (nodes, paths, problem) == (
+                set(), set(), 'site target.py:Target.collision names 2 declarations in target.py: ' + WHAT,
+            )
+            assert sorted(other_assignments) == sorted(list(noise) * 2)
+            measured.append(len(statements))
+            graph.con.set_trace_callback(None)
+            assert bound == [1], bound
+            [saved] = graph.writes('audit.total')
+            assert saved['value'] == 1
+            saved['value'] = 7
+            assert [row['value'] for row in graph.writes('audit.total')] == [1]
+            assert bound == [1], bound
+
+            [written] = graph.writes('TARGET.COLLISION')
+            assert (written['owner'], written['model'], written['file'], written['value']) == (
+                'target', 'Target', 'write.py', 3,
+            )
+            _write(root, {'limits.py': 'VALUE = 8\n', 'arrived.py': 'def added(): return True\n'})
+            with closing(build(root, workers=1)):
+                assert graph.canonical('arrived:added') == 'arrived:added'
+            graph.refresh()
+            assert [row['value'] for row in graph.writes('Target.collision')] == [8]
+    assert measured[0] == measured[1] > 0, measured
+
+
 def test_rule_site_rename_hint_names_new_place(tmp_path, rule_sites):
     """A site whose code this change renamed in its file names the new place, as a known site does, in the same words:
     `its code is now late_charge (app/fees.py:5)`; a member spelt without its holder names the one member."""
