@@ -444,26 +444,6 @@ class Engine:
                        if all(any(outcome_eq(cell[name], value) for value in values) for name, values in allowed.items())]
         return space
 
-    def run_states(self, declaration):
-        from flowguard.structure import build
-        from contextlib import closing
-        from .sources import source_state
-        source, why = source_state(self, declaration, gone_red=False)
-        valid = source == 'ok'
-        red, grey = ([why] if source == 'red' else []), ([why] if source == 'grey' else [])
-        from .anchors import value_gate
-        with closing(build(self.m.cfg.root, roots=self.m.cfg.roots)) as graph:
-            writes = [row for row in graph.assignments(include_unknown=True) if row['field'] == declaration.target
-                      and (row.get('literal') or row.get('values'))]
-            table = {declaration.target: dict(name=declaration.target, values=tuple(declaration.values),
-                                              where=f'states() {self.m.file_of.get(declaration.id, "")}:{declaration.line}')}
-            red.extend(issue.message for issue in value_gate(table, writes))
-        if not writes:
-            grey.append(f'no literal writes found for {declaration.target} -> check the field binding')
-        return dict(kind='states', verdict='red' if red else 'grey' if grey else 'ok', red=red, grey=grey,
-                    info=[], n=len(writes), files=sorted({write['file'] for write in writes}), provisional=valid and self.provisional(declaration),
-                    **self._judged(source, why))
-
     # ------------------------------------------------------------ cells
 
     def kinds(self, key: str) -> dict:

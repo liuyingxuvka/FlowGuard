@@ -556,12 +556,6 @@ def scan(cfg, texts=None):
                     kind='flow', file=relative, line=call.lineno, doc='', rows=0, retired=0,
                     homes=[], anchors=[], fields={}, row_records=[], uses=[], supersedes=[], overrides=[], total=False)
                 flow_calls.append((identifier, names, imported, keywords, bindings, aliases))
-            if api_call_name(call, aliases) == 'states':
-                target = _literal(call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == 'target'), None))
-                if isinstance(target, str):
-                    values = {k.arg: _literal(k.value) for k in call.keywords}
-                    rules['states:' + target] = dict(id='states:' + target, decides=target, source=values.get('source', ''), kind='states',
-                        file=relative, line=call.lineno, doc='', rows=0, retired=0, homes=[target], row_records=[], uses=[], supersedes=[])
             if not isinstance(call.func, ast.Attribute) or not isinstance(call.func.value, ast.Name):
                 continue
             item = rules.get(names.get(call.func.value.id))

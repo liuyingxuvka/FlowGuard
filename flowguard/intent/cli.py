@@ -2219,7 +2219,7 @@ def _legacy_item_line(item):
 
 def _declared_at(model, identifier):
     """`file:line` of the declaration `identifier` (as a pytest session names it), '' when the model has none."""
-    declaration = model.rules.get(identifier) or model.states.get(identifier) or model.flows.get(identifier)
+    declaration = model.rules.get(identifier) or model.flows.get(identifier)
     return f'{model.file_of[identifier]}:{declaration.line}' if declaration is not None and identifier in model.file_of else ''
 
 
@@ -2315,7 +2315,7 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
     for message in attempt.get('errors', []):
         own.red('input', f'verification:{message}', 'verification', *_step_of(message, 'correct the reported error and run check'))
     own.history(data.get('history', []))
-    kinds = {'flow': 'flow', 'states': 'states'}
+    kinds = {'flow': 'flow'}
     for rid, item in summary['rules'].items():
         if item.get('superseded_by'):
             continue
@@ -2822,7 +2822,7 @@ def _check_selection(cfg: Config, model: object, data: dict, everything: bool, s
         commit = None if base is None else git_run(cfg.root, 'rev-parse', '--verify', base + '^{commit}').stdout.decode().strip()
         now = deps.Now(cfg, graph, baseline=commit)
         selected = set(model.rules) if everything else set(deps.affected(data, model, now))
-        flows = {identifier for identifier in [*model.flows, *model.states]
+        flows = {identifier for identifier in model.flows
                  if everything or not deps.reusable(data, identifier, now)}
         selected.update(identifier for identifier, rule in model.rules.items() if not {
             model.file_of[identifier] + '::' + name for name in model.items_of(rule)
@@ -2839,7 +2839,7 @@ def _check_selection(cfg: Config, model: object, data: dict, everything: bool, s
         if opaque:
             ordinary = set(candidates)
             selected.update(model.rules)
-            flows.update([*model.flows, *model.states])
+            flows.update(model.flows)
             if not everything:
                 implicated = set().union(*(analysis['unresolved'][file] for file in opaque))
                 analysis['opaque'] = {file: sorted(set(analysis['contributions'][file][2])) for file in sorted(implicated)}

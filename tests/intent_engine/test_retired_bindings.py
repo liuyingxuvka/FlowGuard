@@ -31,7 +31,7 @@ def test_old_binding_is_refused_before_intent_execution_with_a_rebuild_route(tmp
 
 # 5.0 removed the intent API 4.3 announced; each name says what to do instead (design 4.7: never ignored silently).
 FLOW_ORDER = 'declare the order as flow(ID, source=..., nodes=[Node(...), ...], edges=[...])'
-NO_STATE_CHANGES = 'delete it; 5.0 checks no state changes, states(...) still checks the values a field is given'
+NO_STATE_CHANGES = 'delete it; use an ordinary test to check the state change'
 REMOVED = {
     'precedes': 'precedes was removed in 5.0 -> ' + FLOW_ORDER,
     'guarded_by': 'guarded_by was removed in 5.0 -> ' + FLOW_ORDER,
@@ -42,9 +42,10 @@ REMOVED = {
     'distinct': ('distinct was removed in 5.0 -> delete it; two rules of one decides= key must agree unless one overrides= the '
                  'other, and python -m flowguard known add copies:NAME --act ignore --why TEXT records copies that are meant to differ '
                  'once python -m flowguard check --all lists them'),
-    'structure_rule': ('structure_rule was removed in 5.0 -> delete it; states(...) checks the literal values a field is given, '
-                       'an ordinary test can check any other source fact'),
+    'structure_rule': ('structure_rule was removed in 5.0 -> delete it; use the ledger for a fallback '
+                       'or an ordinary test for the source fact'),
     'allow': 'allow was removed in 5.0 -> delete it with its structure_rule',
+    'states': 'states() was removed in 8.0 -> write an ordinary test, or a rule with rows',
 }
 
 
@@ -61,6 +62,19 @@ REMOVED = {
      "def own(checks): return checks\n", [(3, 'structure_rule')]),
     ("from flowguard.intent import flow, Node\nflow('F', source='assumed: f', nodes=[Node('a')], edges=[], transitions=[])\n",
      [(3, 'flow(transitions=)')]),
+    ("from flowguard.intent.api import states as values\n", [(2, 'states')]),
+    ("import flowguard.intent as fg\nfg.states('orders:Order.level', ['open'], source='assumed: fixture')\n",
+     [(3, 'states')]),
+    ("from flowguard.intent import *\nstates('orders:Order.level', ['open'], source='assumed: fixture')\n",
+     [(3, 'states')]),
+    ("from flowguard.intent import api as intent_api\n"
+     "intent_api.states('orders:Order.level', ['open'], source='assumed: fixture')\n", [(3, 'states')]),
+    ("from flowguard.intent import *\ndef f(states): return states\n"
+     "states('orders:Order.level', ['open'], source='assumed: fixture')\n", [(4, 'states')]),
+    ("fg = None\nimport flowguard.intent as fg\n"
+     "fg.states('orders:Order.level', ['open'], source='assumed: fixture')\n", [(4, 'states')]),
+    ("import flowguard.intent as fg\nfg.states('orders:Order.level', ['open'], source='assumed: fixture')\n"
+     "fg = None\n", [(3, 'states')]),
 ])
 def test_a_removed_intent_name_is_refused_before_the_file_runs_with_what_to_do(tmp_path, old, found):
     (tmp_path/'tests/intent').mkdir(parents=True)
@@ -72,9 +86,33 @@ def test_a_removed_intent_name_is_refused_before_the_file_runs_with_what_to_do(t
     assert cache.scan(load_config(tmp_path))['errors'] == expected        # the static screen and history read the same
 
 
+def test_a_local_states_name_is_still_ordinary_python(tmp_path):
+    intent = tmp_path / 'tests/intent'
+    intent.mkdir(parents=True)
+    (intent / 'policy.py').write_text(
+        'from flowguard.intent import *\n'
+        'from flowguard.intent import api, api as typed, api as local_class, api as conditional\n'
+        'from types import SimpleNamespace\n'
+        'def states(): return 1\n'
+        'api = SimpleNamespace(states=lambda: 2)\n'
+        'typed: object = SimpleNamespace(states=lambda: 3)\n'
+        'class local_class:\n'
+        '    @staticmethod\n'
+        '    def states(): return 4\n'
+        'if True:\n'
+        '    conditional = SimpleNamespace(states=lambda: 5)\n'
+        'direct = api.states()\n'
+        'annotated = typed.states()\n'
+        'from_class = local_class.states()\n'
+        'from_conditional = conditional.states()\n'
+        'assert (states(), direct, annotated, from_class, from_conditional) == (1, 2, 3, 4, 5)\n')
+    model = load(root=tmp_path)
+    assert model.errors == [] and model.declared_items() == []
+
+
 def test_a_removed_name_read_in_python_raises_what_to_do():
     import flowguard.intent as fg
-    for name in ('precedes', 'guarded_by', 'transitions', 'Transition', 'checks', 'distinct', 'structure_rule', 'allow'):
+    for name in ('precedes', 'guarded_by', 'transitions', 'Transition', 'checks', 'distinct', 'structure_rule', 'allow', 'states'):
         for module in (fg, api):
             with pytest.raises(api.IntentError) as raised:
                 getattr(module, name)
@@ -109,11 +147,16 @@ def test_a_removed_name_and_a_rule_marker_are_red_lines_of_the_block_in_pytest_a
         # a removed name the file reaches only when it runs: the same line, its replacement the step, nothing cut
         'tests/intent/same_rules.py': '''
             from flowguard.intent import api
-            api.distinct('A', 'B')
+            getattr(api, 'distinct')('A', 'B')
+        ''',
+        'tests/intent/states_rules.py': '''
+            from flowguard.intent import states
+            states('orders:Order.level', ['open'], source='assumed: fixture')
         '''})
     lines = ['red: load tests/intent/order_rules.py:1: precedes was removed in 5.0 -> ' + FLOW_ORDER
              + '; until then none of its file is checked',
              'red: load tests/intent/same_rules.py:2: ' + REMOVED['distinct'] + '; until then none of its file is checked',
+             'red: load tests/intent/states_rules.py:1: ' + REMOVED['states'] + '; until then none of its file is checked',
              'red: marker tests/test_orders.py:4: pytest.mark.rule was removed in 5.0 -> delete the marker; a rule is checked at '
              'its anchors, not through marked tests']
     for command in (_pytest, _cli):
@@ -121,12 +164,43 @@ def test_a_removed_name_and_a_rule_marker_are_red_lines_of_the_block_in_pytest_a
         assert result.returncode == 1, text
         if command is _pytest:
             headline, *daily = block(result)
-            assert ': 3 red;' in headline
+            assert ': 4 red;' in headline
             assert sorted(daily) == [line.replace('tests/intent/', '').replace('tests/test_orders.py', 'test_orders.py')
                                      for line in lines], text
         saved = last(root)
         assert sorted(line for line in saved.splitlines() if line.startswith('red: ')) == lines, saved
         assert 'deprecated' not in result.stderr and 'PytestUnknownMarkWarning' not in text, text
+
+
+def test_a_retired_states_api_in_a_collected_test_file_refuses_before_import(tmp_path):
+    from tests.intent_engine._cli_fixture import last
+    from tests.intent_engine.test_unverified_outcome import _cli, _project, _pytest
+
+    root = _project(tmp_path / 'project', {
+        'tests/intent/test_old_states.py': """
+            from pathlib import Path
+            Path('old-module-ran').touch()
+            from flowguard.intent import states
+
+            def test_would_run():
+                assert False
+        """,
+        'tests/intent/test_retained.py': """
+            from pathlib import Path
+
+            def test_an_ordinary_test_runs():
+                Path('ordinary-ran').touch()
+        """,
+    })
+    for command, arguments in ((_pytest, ('-q',)), (_cli, ('check', '--all'))):
+        result, text = command(root, *arguments)
+        assert result.returncode == 1, text
+        assert not (root / 'old-module-ran').exists()
+        assert (root / 'ordinary-ran').exists()
+        (root / 'ordinary-ran').unlink()
+        assert [line for line in last(root).splitlines() if line.startswith('red: ')] == [
+            'red: load tests/intent/test_old_states.py:3: ' + REMOVED['states'] + '; until then none of its file is checked'
+        ]
 
 
 def test_source_contract_change_invalidates_with_Map_function_and_file_scope(tmp_path):

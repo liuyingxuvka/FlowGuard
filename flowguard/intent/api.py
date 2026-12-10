@@ -13,11 +13,10 @@ from itertools import islice
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 
-__all__ = ["rule", "row", "states", "flow", "Node", "Read", "Relation", "Refused", "IntentError", "D", "date",
+__all__ = ["rule", "row", "flow", "Node", "Read", "Relation", "Refused", "IntentError", "D", "date",
            "datetime", "timedelta"]
 
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
-TARGET = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_][\w.]*\Z")
 WHERE = re.compile(r"[^:\s][^:]*\.py:[1-9][0-9]*\Z")
 _MISSING = object()
 
@@ -28,10 +27,10 @@ def _declare(namespace, item):
     namespace.setdefault('_flowguard_declarations', []).append(item)
     return item
 
-# The intent API 5.0 removed (FlowGuard 4.3 announced it), each with what to do instead. The loader refuses an intent
+# Retired intent APIs and their replacements. The loader refuses an intent
 # file that names one before running it (`loader.literal_problems`); in Python, reading the name raises the same text.
 _FLOW_ORDER = 'declare the order as flow(ID, source=..., nodes=[Node(...), ...], edges=[...])'
-_NO_STATE_CHANGES = "delete it; 5.0 checks no state changes, states(...) still checks the values a field is given"
+_NO_STATE_CHANGES = "delete it; use an ordinary test to check the state change"
 REMOVED = {
     'precedes': _FLOW_ORDER,
     'guarded_by': _FLOW_ORDER,
@@ -42,20 +41,26 @@ REMOVED = {
     'distinct': ('delete it; two rules of one decides= key must agree unless one overrides= the other, and '
                  'python -m flowguard known add copies:NAME --act ignore --why TEXT records copies that are meant to differ '
                  'once python -m flowguard check --all lists them'),
-    'structure_rule': ('delete it; states(...) checks the literal values a field is given, an ordinary test can check '
-                       'any other source fact'),
+    'structure_rule': 'delete it; use the ledger for a fallback or an ordinary test for the source fact',
     'allow': 'delete it with its structure_rule',
+    'states': 'write an ordinary test, or a rule with rows',
     'pytest.mark.rule': 'delete the marker; a rule is checked at its anchors, not through marked tests',
 }
 
 
 def removed(name):
-    """`NAME was removed in 5.0 -> what to do`: the one text of each removed name (`REMOVED`)."""
-    return f'{name} was removed in 5.0 -> {REMOVED[name]}'
+    """The diagnostic shared by the SDK and the loader for a retired name."""
+    label, version = ('states()', '8.0') if name == 'states' else (name, '5.0')
+    return f'{label} was removed in {version} -> {REMOVED[name]}'
+
+
+def is_retired_message(text):
+    name = text.partition(' was removed in ')[0].removesuffix('()')
+    return name in REMOVED and text == removed(name)
 
 
 def __getattr__(name):
-    """A name 5.0 removed (`REMOVED`): importing or reading it raises IntentError with what to do instead."""
+    """Importing or reading a retired name raises IntentError with its replacement."""
     if name in REMOVED:
         raise IntentError(removed(name))
     raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
@@ -233,19 +238,3 @@ def flow(identifier, *, source, nodes, edges, relations=(), transitions=_MISSING
 
 
 from .flow import Node, Read, Relation
-
-
-class States:
-    """Only a real field's allowed literals; no state-machine execution."""
-    def __init__(self, target, values, source):
-        self.id = 'states:' + target
-        self.target, self.values, self.source = target, tuple(values), source
-        self.line = sys._getframe(2).f_lineno
-
-
-def states(target, values, *, source):
-    if not isinstance(target, str) or not TARGET.fullmatch(target) or '.' not in target.split(':')[1]:
-        raise IntentError('states needs module:Class.field')
-    if not isinstance(values, (list, tuple)) or not values:
-        raise IntentError('states needs an explicit nonempty list of literals')
-    return _declare(sys._getframe(1).f_globals, States(target, values, source))

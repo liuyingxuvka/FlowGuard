@@ -445,26 +445,9 @@ def test_unreached_second_site_is_not_a_false_green(tmp_path):
     assert any('unreached site' in line for line in result['grey'])
 
 
-@pytest.mark.parametrize('value,expected', [('open', 'ok'), ('held', 'red')])
-def test_declared_allowed_states_against_real_writers(tmp_path, value, expected):
-    code = f'class Hire:\n    def create(self): self.status = {value!r}\n'
-    text = '''
-    from flowguard.intent import states
-    states('PKG:Hire.status', ['open', 'returned'], source='doc policy.txt "Only open and returned"')
-    '''
-    model, _, _ = project(tmp_path, code, text)
-    cfg = model.cfg
-    (cfg.root / 'policy.txt').write_text('Only open and returned\n')
-    cfg.authority_docs = ['policy.txt']
-    result = Engine(model).run_states(next(iter(model.states.values())))
-    assert result['verdict'] == expected
-    if expected == 'red':
-        assert 'held' in result['red'][0]
-
-
 def test_unmodelled_status_writes_do_not_create_rules(tmp_path):
     model, _, _ = project(tmp_path, "class Hire:\n def create(self): self.status='held'", '')
-    assert model.declared_items() == [] and not model.states
+    assert model.declared_items() == []
 
 
 @pytest.mark.parametrize('decoration', ['classmethod', 'staticmethod'])
@@ -492,6 +475,18 @@ def test_row_alias_cannot_turn_a_computation_into_a_literal(tmp_path, imports, c
     declaration = imports + '\n' + SINGLE.replace('row(days=4', call + '(days=int("4")')
     model, _, _ = project(tmp_path, 'def accept(days): return days <= 3', declaration)
     assert any('must be a literal' in error['msg'] for error in model.errors)
+
+
+@pytest.mark.parametrize('before,after', [('fg = None\n', ''), ('', 'fg = None\n')])
+def test_qualified_literal_rules_and_rows_survive_an_unrelated_assignment(tmp_path, before, after):
+    from flowguard.intent import cache
+
+    declaration = (before + 'import flowguard.intent as fg\n'
+                   + SINGLE.replace('@rule(', '@fg.rule(').replace('.rows(row(', '.rows(fg.row(') + after)
+    model, _, _ = project(tmp_path, 'def accept(days): return days <= 3', declaration)
+    assert model.errors == [], model.errors
+    assert len(model.rules['LIMIT'].live_rows) == 1
+    assert cache.scan(model.cfg)['rules']['LIMIT']['rows'] == 1
 
 
 def test_a_computed_row_from_an_outside_helper_is_refused(tmp_path):

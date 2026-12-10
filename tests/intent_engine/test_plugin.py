@@ -724,16 +724,3 @@ def test_explicit_collection_code_defects_are_not_environment_failures(sample, t
     with database(sample) as connection:
         kind, message = connection.execute("SELECT kind,reason FROM reading WHERE test='tests/test_broken.py'").fetchone()
         assert kind == 'code' and reason in message
-
-
-@pytest.mark.parametrize('value,exit_code', [('open', 0), ('held', 1)])
-def test_state_literal_item_is_collected_and_checked(sample, value, exit_code):
-    (sample / 'src/sample/models.py').write_text(f'class Hire:\n    def __init__(self):\n        self.status={value!r}\n')
-    (sample / 'tests/intent/states.py').write_text('from flowguard.intent import states\nstates("sample.models:Hire.status",["open","returned"],source="assumed: available states")\n')
-    result = run(sample)
-    assert result.returncode == exit_code, result.stdout + result.stderr
-    with database(sample) as connection:
-        row = connection.execute("SELECT verdict,payload FROM result WHERE item LIKE '%[states]'").fetchone()
-        assert row is not None and (row[0] == 'red') is (exit_code == 1)
-
-
