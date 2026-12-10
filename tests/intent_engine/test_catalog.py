@@ -549,8 +549,12 @@ def test_the_static_findings_carry_what_the_change_loosened_in_the_catalog(tmp_p
         'loosened:rule.three-days', 'loosened:rule.members', 'loosened:known.scale', 'loosened:known.weeks'], found.lines
 
 
-def _lines(old, new):
-    return [(line.kind, line.name, line.text, line.step) for line in sources.loosened(old, new)]
+def _loosened(cfg, old, new):
+    return sources.loosened(old, new, cfg=cfg)
+
+
+def _lines(cfg, old, new):
+    return [(line.kind, line.name, line.text, line.step) for line in _loosened(cfg, old, new)]
 
 
 def test_what_a_change_loosens_in_the_catalog(tmp_path):
@@ -563,7 +567,7 @@ def test_what_a_change_loosens_in_the_catalog(tmp_path):
     _commit(tmp_path)
     head = _git(tmp_path, 'rev-parse', 'HEAD').strip()
     old = sources.catalog(cfg, head)
-    assert sources.loosened(old, sources.catalog(cfg)) == []
+    assert _loosened(cfg, old, sources.catalog(cfg)) == []
     step = "name it in your report; loosening an agreement is the owner's decision"
     # Current wording over the same source emits impact. Removing a rule emits loosened.
     _write(tmp_path, {'.flowguard/rules.toml': RULES.replace('Members pay less.', 'Members pay less, always.').replace(
@@ -583,7 +587,7 @@ def test_what_a_change_loosens_in_the_catalog(tmp_path):
         why = "w"
         act = "leave"
     '''})
-    assert _lines(old, sources.catalog(cfg)) == [
+    assert _lines(cfg, old, sources.catalog(cfg)) == [
         ('loosened', 'loosened:rule.three-days', 'rule.three-days removed from .flowguard/rules.toml', step),
         ('impact', 'rules:rule.members', 'rules: rule.members text changed since task start (source R1 unchanged)', ''),
         ('loosened', 'loosened:known.weeks', 'known.weeks changed (why)', step),
@@ -591,9 +595,9 @@ def test_what_a_change_loosens_in_the_catalog(tmp_path):
         ('loosened', 'loosened:known.deferred', 'known.deferred added with act = "leave"', step)]
     # An entry that is invalid now is an input finding, not a loosening as well.
     _write(tmp_path, {'.flowguard/known.toml': KNOWN.replace('act = "leave"', 'act = "later"')})
-    assert _lines(old, sources.catalog(cfg))[-1:] == [('loosened', 'loosened:known.gone', 'known.gone removed from .flowguard/known.toml', step)]
+    assert _lines(cfg, old, sources.catalog(cfg))[-1:] == [('loosened', 'loosened:known.gone', 'known.gone removed from .flowguard/known.toml', step)]
     _write(tmp_path, {'.flowguard/rules.toml': '[rule.x\n'})
-    assert [name for _, name, _, _ in _lines(old, sources.catalog(cfg))] == ['loosened:known.gone']
+    assert [name for _, name, _, _ in _lines(cfg, old, sources.catalog(cfg))] == ['loosened:known.gone']
 
 
 def test_a_static_check_compares_the_catalog_with_the_baseline_s_and_without_a_baseline_compares_nothing(tmp_path):
@@ -639,7 +643,7 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
     # a new leave entry silences a finding: loosened. A new review of a historical finding is bound to the reviewed
     # source and never waives a red, so it is not a loosening (as in 6.3.0; test_standing_backlog.py keeps the review flow)
     assert [(line.kind, line.name, line.text) for line in sources.catalog_changes(cfg, baseline)] == [
-        ('recorded', 'recorded:rule.three-days', 'rule.three-days added'),
+        ('recorded', 'recorded:rule.three-days', 'rule.three-days added (AI summary of SPEC.md; quote verified)'),
         ('loosened', 'loosened:known.legacy', 'known.legacy added with act = "leave"'),
     ]
     _commit(tmp_path, message='new recorded agreements')
@@ -653,12 +657,13 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
     lines = [line for line in output.splitlines() if line.startswith(('loosened: ', 'recorded: '))]
     assert lines == [
         'loosened: known.legacy added with act = "leave" -> ' + signals.LOOSENED_STEP,
-        'recorded: rule.three-days added',
+        'recorded: rule.three-days added (AI summary of SPEC.md; quote verified)',
     ], output
     assert 'known.fees' not in output, output
     assert cli.show_last(cfg, full=True) == 0
     shown = capsys.readouterr().out
-    assert 'recorded: rule.three-days added' in shown and 'source: doc SPEC.md "At most three days."' in shown, shown
+    assert 'recorded: rule.three-days added (AI summary of SPEC.md; quote verified)' in shown, shown
+    assert 'source: doc SPEC.md "At most three days."' in shown, shown
     assert 'loosened: known.legacy added with act = "leave"' in shown, shown
     assert 'known.fees added' not in shown, shown
     assert 'agreement record changes ' in shown, shown
@@ -714,13 +719,13 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
     assert lines == [
         'FlowGuard rules: 2 in .flowguard/rules.toml, 3 known in .flowguard/known.toml, 1 input problems',
         'rule.three-days:',
-        '    text (rules.toml wording, not archived words; only its source quote is checked): A loan lasts at most three days.',
-        '    source: doc SPEC.md "At most three days." (sentence found in SPEC.md)',
+        '    summary (AI wording; the source quote below is from SPEC.md): A loan lasts at most three days.',
+        '    source: doc SPEC.md: "At most three days." (sentence found in SPEC.md)',
         '    cited by tests/intent/days.py:5 DAYS',
         '      last run: no result recorded',
         'rule.members:',
-        '    text (rules.toml wording, not archived words; only its source quote is checked): Members pay less.',
-        '    source: R1 "Members pay less than others." (quote found in R1)',
+        "    summary (AI wording; only the source quote below is the owner's): Members pay less.",
+        '    source: owner R1: "Members pay less than others." (quote found in R1)',
         '    original: Git first commit',
         '    cited by no intent test: nothing checks this rule against code',
         'known.scale: act ask, not asked yet',
@@ -778,7 +783,7 @@ def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys
     uncited = capsys.readouterr().out
     assert uncited.count('(quote found in R1)') == 2, uncited
     assert uncited.count('cited by no intent test: nothing checks this rule against code') == 2, uncited
-    assert 'text (rules.toml wording, not archived words; only its source quote is checked):' in uncited
+    assert uncited.count("summary (AI wording; only the source quote below is the owner's):") == 2, uncited
     assert 'your summary' not in uncited
 
     _commit(tmp_path, {
@@ -1147,9 +1152,9 @@ RAW = ('known.raw-sql: asked the owner on 2026-11-15, no answer yet: Should the 
 RENUMBER = ('known.renumber-order: left as it is: employeeService.update hands the employee it loaded before the renumbering '
             'to the home-unit change (python -m flowguard show known.renumber-order)')
 RULE = 'rule ISO_WEEKS: iso weeks in a year'
-CITED = ('rule.iso-weeks: Weekly capacity is aggregated by calendar weeks KW 1 to 53. '
+CITED = ('rule.iso-weeks (AI summary): Weekly capacity is aggregated by calendar weeks KW 1 to 53. '
          '(python -m flowguard show rule.iso-weeks)')
-HOURS = 'rule.hours: A working day has 8 hours. (python -m flowguard show rule.hours)'
+HOURS = 'rule.hours (AI summary): A working day has 8 hours. (python -m flowguard show rule.hours)'
 SAME = 'same ISO_WEEKS_IN_YEAR backend/src/utils/calendar-iso.ts:2'
 NOTICE = 'Map: prisma 1/1 parsed; typescript 7/7 parsed; static facts, foreign native-home execution not verified.'
 
@@ -1830,7 +1835,10 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
     # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
     assert sum(line.startswith('rule.') for line in lines) == 28
     assert sum('(quote found in R' in line for line in lines) == 24
-    assert sum(line.endswith("picked: the agent's option, the owner's pick)") for line in lines) == 4, lines
+    picked = [line for line in lines if line.startswith('    source: owner ') and ' picked: "' in line]
+    assert len(picked) == 4, lines
+    assert all("(the agent's option, the owner's pick) (quote found in the option " in line and line.endswith(' picked)')
+               for line in picked), picked
 
 
 FEES = {

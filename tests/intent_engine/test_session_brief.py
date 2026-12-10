@@ -178,7 +178,7 @@ def test_brief_does_not_build_map_or_execute_project_and_records_session_start(t
     lines = capsys.readouterr().out.splitlines()
     head = git(root, 'rev-parse', 'HEAD')
     assert lines == [brief_head(head), f'task start recorded now at HEAD {head[:7]} (none was recorded)',
-                     'rule.limit: The fourth day stays refused.'], lines
+                     'rule.limit (AI summary): The fourth day stays refused.'], lines
     assert cache.session_baseline(cfg) == git(root,'rev-parse','HEAD')
 
 
@@ -214,7 +214,7 @@ def test_only_the_rule_text_is_displayed_never_archive_words_and_archive_bytes_a
     result(cfg,messages=['days=4: expected False, actual True'])
     assert cli.screen(cfg) == 0
     output = capsys.readouterr().out
-    assert 'rule.fourth-day: A fourth day is refused.' in output and phrase not in output
+    assert 'rule.fourth-day (AI summary): A fourth day is refused.' in output and phrase not in output
     assert 'Unrelated private fixture preface' not in output and 'Other unrelated' not in output
     assert (root/'.flowguard/requests/RSource.md').read_bytes() == raw
     summary = cache.scan(cfg)
@@ -740,8 +740,9 @@ def test_the_brief_lists_the_first_rules_in_file_order_and_counts_the_rest(tmp_p
     rules_toml(root, [(f'r{n}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."') for n in range(6)])
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[2:] == ['rule.r0: Rule number 0.', 'rule.r1: Rule number 1.', 'rule.r2: Rule number 2.',
-                         'rule.r3: Rule number 3; +2 more: python -m flowguard show rules'], lines
+    assert lines[2:] == ['rule.r0 (AI summary): Rule number 0.', 'rule.r1 (AI summary): Rule number 1.',
+                         'rule.r2 (AI summary): Rule number 2.',
+                         'rule.r3 (AI summary): Rule number 3; +2 more: python -m flowguard show rules'], lines
 
 
 def test_the_brief_names_what_the_owner_must_decide_first_and_never_an_ignored_entry(tmp_path, capsys):
@@ -776,7 +777,7 @@ def test_the_brief_stays_within_eight_lines_with_every_part_present(tmp_path, ca
     assert cli.screen(cfg) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 8, lines
-    assert [line.partition(':')[0] for line in lines[1:5]] == ['rule.r0', 'rule.r1', 'rule.r2', 'rule.r3']
+    assert [line.partition(': ')[0] for line in lines[1:5]] == [f'rule.r{n} (AI summary)' for n in range(4)]
     assert lines[4].endswith('; +6 more: python -m flowguard show rules (1 invalid)')
     assert lines[6].endswith('; +2 more: python -m flowguard show rules')
     assert lines[7] == ('1 red in the intent results: python -m flowguard show --last; 1 invalid entries in .flowguard/rules.toml or '

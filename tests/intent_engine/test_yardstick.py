@@ -62,7 +62,7 @@ def test_new_task_accounts_for_every_owner_rule_under_brief_pressure(tmp_path, c
     rules = [line for line in lines if line.startswith('rule.')]
     extra = re.search(r'\+(\d+) more: python -m flowguard show rules', rules[-1]) if rules else None
     assert len(rules) + (int(extra[1]) if extra else 0) == len(expected), lines
-    assert rules[0].startswith(f'rule.{next(iter(expected))}:') and '(1 invalid)' in rules[-1], lines
+    assert rules[0].startswith(f'rule.{next(iter(expected))} (AI summary):') and '(1 invalid)' in rules[-1], lines
     assert len(lines) == 8 and all('differs from the one FlowGuard' not in line for line in lines), lines
     assert any('5 red from the previous task are now before; 3 tests failed' in line for line in lines), lines
     assert cli.show_catalog(cfg, 'rules') == 1

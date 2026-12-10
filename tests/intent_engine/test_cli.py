@@ -67,7 +67,7 @@ def test_a_fresh_screen_lists_rules_without_executing_them(tmp_path, capsys):
     assert cli.screen(cfg) == 0
     text = capsys.readouterr().out
     # The rules in force are those of rules.toml (design 4.4); the intent rule that checks one is not listed.
-    assert text.splitlines()[1:] == ['rule.three-days: A loan lasts at most three days.'], text
+    assert text.splitlines()[1:] == ['rule.three-days (AI summary): A loan lasts at most three days.'], text
 
 
 def test_no_rules_is_one_quiet_line_without_building_a_map(tmp_path, capsys, monkeypatch):

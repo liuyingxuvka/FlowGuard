@@ -29,7 +29,7 @@ from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON, find_root, lo
 from .run_report import (BASELINE_FAMILIES as BASELINE_FAMILIES, BRIEF_WIDTH as BRIEF_WIDTH, KNOWN_ORDER as KNOWN_ORDER, KNOWN_WORDS,
                          _brief_backlog_details, _brief_line, _brief_reds, _brief_selection, _catalog_result, _failed_tail, _finding_line,
                          _finding_state, _kept_lines, _known_brief, _known_line, _known_order, _last_reds,
-                         _past_ledger_tail, _past_static_ledger, _red_tail, _rule_colour, _run_lines, _when)
+                         _past_ledger_tail, _past_static_ledger, _red_tail, _rule_colour, _rule_line, _run_lines, _when)
 
 
 # The collection test init writes, in the style black and ruff format leave as it is. init accepts a file whose syntax
@@ -171,7 +171,8 @@ BRIEF_KNOWN = 2
 
 def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_ledger=None, current_ledger=None):
     """The brief (design 4.7, at most BRIEF_LINES lines, no map, no project code): the baseline with its note; the
-    first rules of .flowguard/rules.toml in file order; the open matters of .flowguard/known.toml (ask, not asked yet;
+    first rules of .flowguard/rules.toml in file order, each saying whose words its text is (`sources.wording`: the
+    owner's quoted, the agent's marked `(AI summary)`); the open matters of .flowguard/known.toml (ask, not asked yet;
     ask, asked; fix; leave; never ignore); the last check's lines (`health.brief_lines`: one count of the open
     structure problems, one of the generated regions out of date); and what
     the last runs left (`cache.read_runs`, one per slot): the reds new-task's moved baseline turned into before, the
@@ -180,7 +181,7 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
     the one `init` writes now (`_stale_rules`), never a line of the block, and one line naming each of those files
     that is no UTF-8 or UTF-16 text, with the decoder's error. Reserve a line for the owner rules even when
     the other findings fill the brief. The stale rules-block notice has the lowest priority."""
-    from .sources import catalog
+    from .sources import catalog, rule_wordings
     version = '.'.join(__version__.split('.')[:2])
     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
     if baseline:
@@ -222,9 +223,9 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
     known = [_brief_line(_known_brief(entry, runs), len(waiting) - known_slots if index == known_slots - 1 else 0)
              for index, entry in enumerate(waiting[:known_slots])]
     slots = min(BRIEF_RULES, len(rules), available - len(known))
-    shown = [_brief_line(f'rule.{rule.id}: {rule.text}', rule_count - slots if index == slots - 1 else 0,
-                         invalid_note if index == slots - 1 else '')
-             for index, rule in enumerate(rules[:slots])]
+    shown = [_rule_line(said, rule_count - slots if index == slots - 1 else 0,
+                        invalid_note if index == slots - 1 else '')
+             for index, said in enumerate(rule_wordings(rules[:slots], cfg))]
     if rule_count and not shown:
         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
     lines = [*head, *shown, *known, *fixed]
@@ -646,10 +647,10 @@ def show_last(cfg, full=False):
     return 0
 
 
-def _source_lines(text, valid, reason, archive):
-    """Display what the source established and how the archive protects the cited bytes."""
-    from .sources import CHOICE_NOTE, parse
-    source = parse(text, strict=True)
+def _source_lines(source, valid, reason, archive, *, label_quote=False):
+    """Display the source verdict and how the archive protects the cited bytes. An invalid source is shown
+    as entered for repair. Verified rule quotes name whose words they are."""
+    from .sources import CHOICE_NOTE, quote_label
     row = archive.row(source.rids[0]) if source.kind in ('request', 'picked') else None
     if not valid:
         verdict = f'(does not hold: {reason})'
@@ -657,12 +658,14 @@ def _source_lines(text, valid, reason, archive):
         label = 'picked option' if source.kind == 'picked' else 'quote'
         verdict = f'({label} found in {row["id"]}; original unverifiable here)'
     elif source.kind == 'picked':
-        verdict = f'(quote found in the option {source.rids[0]} picked: {CHOICE_NOTE})'
+        note = '' if label_quote else f': {CHOICE_NOTE}'
+        verdict = f'(quote found in the option {source.rids[0]} picked{note})'
     elif source.kind == 'request':
         verdict = f'(quote found in {source.rids[0]})'
     else:
         verdict = f'(sentence found in {source.path})'
-    lines = [f'    source: {text} {verdict}']
+    label = quote_label(source) if valid and label_quote and not (row and row['unverified']) else source.text
+    lines = [f'    source: {label} {verdict}']
     if row and valid:
         if row['protection'] and not row['unverified']:
             lines.append(f'    original: {row["protection"]}')
@@ -685,7 +688,7 @@ def show_catalog(cfg, query, full=False):
     map, its finding and what the last run said of it, its source), then the input problems of both files; `show
     rule.<id>` and `show known.<id>` one entry. Exit 1 when an input problem is listed (or the entry is missing)."""
     from .differences import display
-    from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive
+    from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive, wording
     found = catalog(cfg)
     if query.startswith('known.') and (entry := found.known.get(query.partition('.')[2])) and entry.act == 'reviewed':
         return _show_review(cfg, entry.finding, (entry,))
@@ -708,10 +711,11 @@ def show_catalog(cfg, query, full=False):
     lines = [f'FlowGuard rules: {len(found.rules)} in {RULES}, {len(found.known)} known in {KNOWN}, '
              f'{len(problems)} input problems'] if query == 'rules' else []
     for rule in rules:
-        valid, reason = catalog_authority(parse(rule.source, strict=True), cfg, archive)
+        source = parse(rule.source, strict=True)
+        valid, reason = catalog_authority(source, cfg, archive)
         lines.append(f'rule.{rule.id}:')
-        lines.append(f'    text (rules.toml wording, not archived words; only its source quote is checked): {rule.text}')
-        lines.extend(_source_lines(rule.source, valid, reason, archive))
+        lines.append('    ' + wording(rule, source, valid, archive).shown())
+        lines.extend(_source_lines(source, valid, reason, archive, label_quote=True))
         declarations = cited.get(rule.id, ())
         if not declarations:
             lines.append('    cited by no intent test: nothing checks this rule against code')
@@ -733,8 +737,9 @@ def show_catalog(cfg, query, full=False):
                      else _finding_state(runs, entry))
             lines.append(f'    finding {entry.finding}: {state}')
         if entry.source:
-            valid, reason = catalog_authority(parse(entry.source, strict=True), cfg, archive)
-            lines.extend(_source_lines(entry.source, valid, reason, archive))
+            source = parse(entry.source, strict=True)
+            valid, reason = catalog_authority(source, cfg, archive)
+            lines.extend(_source_lines(source, valid, reason, archive))
     for issue in problems:
         _, (place,), what, step = issue.parts[0]
         lines.append(f'input {issue.name}: {place} {what} -> {step}')
@@ -833,7 +838,7 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
     from flowguard.map.common import is_test_file
     from .owners import agreement_heads, field_spellings, model_known
     from .signals import family_of
-    from .sources import RULE_FORM, catalog, parse
+    from .sources import RULE_FORM, catalog, parse, rule_wordings
     node = node or (graph.node(graph.canonical(query) or query) if ':' in query else None)
     folder = path                   # `_repository_path`: './app/' is 'app'
     name = symbol or query          # what a site's symbol, a finding or an agreement's name is compared with
@@ -926,8 +931,8 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
             if match:
                 cited.add(match[1])
     lines += [f'rule {rid}: {data["summary"]["rules"][rid]["decides"]}' for rid in rules]
-    lines += [_brief_line(f'rule.{rule.id}: {rule.text}', tail=f' (python -m flowguard show rule.{rule.id})')
-              for rule in found.rules.values() if rule.id in cited or quoted(rule.source)]
+    visible_rules = (rule for rule in found.rules.values() if rule.id in cited or quoted(rule.source))
+    lines += [_rule_line(said, pointer=True) for said in rule_wordings(visible_rules, cfg)]
     for agreement, line, file, names in heads:
         if agreement in anchored:
             continue

@@ -27,14 +27,59 @@ BRIEF_WIDTH = 200
 BASELINE_FAMILIES = frozenset({'pair', 'writer', 'values', 'same', 'changed-alone', 'source', 'ledger'})
 
 
+def _brief_suffix(more, tail):
+    return f'; +{more} more: python -m flowguard show rules{tail}' if more else tail
+
+
 def _brief_line(text, more=0, tail=''):
     """A rule or known line of the brief or of `show`: at most BRIEF_WIDTH characters with `tail` (show's place to
     read the whole entry) kept whole; in the brief the last of its kind ends with the count of the entries `show
     rules` lists besides."""
     if more:
-        tail, text = f'; +{more} more: python -m flowguard show rules{tail}', text.removesuffix('.')
+        text = text.removesuffix('.')
+    tail = _brief_suffix(more, tail)
     width = BRIEF_WIDTH - len(tail)
     return (text if len(text) <= width else text[:width - 3] + '...') + tail
+
+
+def _rule_line(said, more=0, tail='', *, pointer=False):
+    """A rules.toml rule's line in the brief (`more` and `tail` as `_brief_line`) and, with `pointer`, in `show NAME`,
+    where it ends with the command that shows the whole entry. One formatter names whose words its text is
+    (`sources.Wording.heading`): the owner's own words are quoted whole, and where they do not fit the line says where to
+    read them instead, never a cut quote (a cut can invert them)."""
+    name = f'rule.{said.rule.id}'
+    command = f'python -m flowguard show {name}'
+    catalog = 'python -m flowguard show rules'
+    available = BRIEF_WIDTH - len(_brief_suffix(more, tail))
+    show = f' ({command})' if pointer else ''
+    if said.request_quote:
+        text = f'{said.heading(name)} "{said.rule.text}"'
+        if len(text) + len(show) <= available and len(text.splitlines()) == 1:
+            return _brief_line(text, more, tail + show)
+        quote_pointer = f' (quote: {command})'
+        notice = f': {said.quote_notice()}'
+        short_notice = f': {said.quote_notice(include_id=False)}'
+        room = available - len('rule....')
+        if len(quote_pointer) + len(short_notice) > room:
+            quote_pointer = f' (quote: {catalog})'
+        if len(quote_pointer) + len(notice) > room:
+            notice = short_notice
+        name_width = available - len(notice) - len(quote_pointer)
+        if len(name) > name_width:
+            name = name[:name_width - 3] + '...'
+        return _brief_line(name + notice, more, quote_pointer + tail)
+
+    label_width = len(said.heading(''))
+    if len(show) + len('rule.... ...') + label_width > available:
+        show = f' ({catalog})'
+    name_width = available - len(show) - label_width - len(' ...')
+    if len(name) > name_width and not show:
+        show = f' ({catalog})'
+        name_width -= len(show)
+    if len(name) > name_width:
+        name = name[:name_width - 3] + '...'
+    text = ' '.join(said.rule.text.splitlines())
+    return _brief_line(f'{said.heading(name)} {text}', more, tail + show)
 
 
 KNOWN_ORDER = {'ask': 0, 'fix': 2, 'leave': 3, 'ignore': 4, 'reviewed': 5}

@@ -816,12 +816,127 @@ def catalog_authority(src, cfg, archive, *, revision=None, baseline=None):
     the commit `revision`: the request is stored, neither retired nor superseded, and holds the words exactly after
     `normalize_newlines`; the document is listed in that commit's `authority_docs` and holds them; `rule.<id>` is a
     valid rule of that commit's rules.toml whose own source holds. No permissive comparison follows a strict miss."""
-    problem = _problem(src, cfg, shared_archive(cfg.root) if archive is None else archive, revision=revision, baseline=baseline)
+    if archive is None and src.kind != 'doc':
+        archive = shared_archive(cfg.root)
+    problem = _problem(src, cfg, archive, revision=revision, baseline=baseline)
     if problem is not None:
         return False, f'{problem[0]} -> {problem[1]}'
     return True, (f'rule.{src.rule}' if src.kind == 'rule' else f'owner {src.rids[0]}' if src.kind == 'request'
                   else f'owner {src.rids[0]} picked "{_short(src.quote)}" ({CHOICE_NOTE})' if src.kind == 'picked'
                   else f'doc {src.path}')
+
+
+# ---- whose words a rule's text is: one grammar for every line that prints a rule of rules.toml (8.0, U3a) ----------
+
+AI_SUMMARY = 'AI summary'           # how a line marks a rule's text that is not the owner's own words
+SOURCE_FAILS = 'its source does not hold'       # what a line that would quote a source's words says of one that fails
+ORIGINAL_UNVERIFIED = 'original unverifiable here'
+
+
+def quote_label(source, holds=True):
+    """How a line names the words the strict source `source` (`R5 "words"`, `R23 picked "words"`, `doc PATH "words"`)
+    quotes, whole and never cut: `owner R5: "words"`; `owner R23 picked: "words" (the agent's option, the owner's pick)`
+    (CHOICE_NOTE: the option's words are the agent's, only the pick is the owner's, also where a rule's text equals
+    them); `doc docs/x.md: "words"`. A source that does not hold (`holds` False, as `catalog_authority` judged it)
+    quotes nothing: `its source does not hold`."""
+    if not holds:
+        return SOURCE_FAILS
+    if source.kind == 'picked':
+        return f'owner {source.rids[0]} picked: "{source.quote}" ({CHOICE_NOTE})'
+    if source.kind == 'doc':
+        return f'doc {source.path}: "{source.quote}"'
+    if source.kind == 'request':
+        return f'owner {source.rids[0]}: "{source.quote}"'
+    raise ValueError(f'a {source.kind} source quotes no words of rules.toml or known.toml')
+
+
+@dataclass(frozen=True)
+class Wording:
+    """Whose words the text of a rules.toml rule is (`wording`), and the lines that say so: the brief's and `show
+    NAME`'s rule heading (`heading`), `show rules`'s text line (`shown`) and the `recorded:` item of a rule this task added
+    (`added`)."""
+    rule: CatalogRule
+    source: Source              # the rule's source, `parse(rule.source, strict=True)`
+    request_quote: bool        # exact match to a stored request quote that holds, even if its original is unverified
+    holds: bool | None = None   # the source holds (`catalog_authority`); None where nobody judged it: the text differs
+                                # from its request's words, which alone decides that it is a summary
+    unverified: bool = False   # the stored quote holds, but its original is beyond the available Git history
+
+    def origin(self):
+        """Where the source's words come from: `R5`, `the option R23 picked` or `docs/x.md`."""
+        if self.source.kind == 'doc':
+            return self.source.path
+        rid = self.source.rids[0]
+        if self.source.kind == 'picked':
+            return f'the option {rid} picked' if self.holds and not self.unverified else f'cited {rid}'
+        return rid
+
+    def heading(self, name):
+        """The brief's heading marks a paraphrase before the text that may be shortened."""
+        if self.request_quote and self.unverified:
+            return f'{name} (stored quote; {ORIGINAL_UNVERIFIED}):'
+        return f'{name}:' if self.request_quote else f'{name} ({AI_SUMMARY}):'
+
+    def quote_notice(self, *, include_id=True):
+        """What a brief says when it cannot include the full quote."""
+        rid = ' ' + self.source.rids[0] if include_id else ''
+        return f'stored quote{rid}; {ORIGINAL_UNVERIFIED}' if self.unverified else f'owner{rid}'
+
+    def shown(self):
+        """`show rules`'s line of the text, above the source line that quotes the words: `text (the owner's words,
+        R5): "words"`, or `summary (AI wording; ...): words` saying whose the quote below is: the owner's, the agent's
+        option the owner picked, a document's, or none where the source does not hold."""
+        if self.request_quote:
+            rid = self.source.rids[0]
+            whose = f'stored words, {rid}; {ORIGINAL_UNVERIFIED}' if self.unverified else f"the owner's words, {rid}"
+            return f'text ({whose}): "{self.rule.text}"'
+        if self.holds is False:
+            whose = quote_label(self.source, holds=False)
+        elif self.unverified:
+            whose = f'source quote found; {ORIGINAL_UNVERIFIED}'
+        elif self.source.kind == 'picked':
+            whose = f'the source quote below is {CHOICE_NOTE}'
+        elif self.source.kind == 'doc':
+            whose = f'the source quote below is from {self.source.path}'
+        else:
+            whose = "only the source quote below is the owner's"
+        return f'summary (AI wording; {whose}): {self.rule.text}'
+
+    def added(self):
+        """The `recorded:` item of a rule this task added, its source judged (`holds`): `rule.no-timing added (AI
+        summary of R5; quote verified)`, `(... quote does not hold)`, or `(the owner's words from R5; quote verified)`."""
+        state = 'quote verified' if self.holds else 'quote does not hold'
+        if self.unverified:
+            state = f'quote found; {ORIGINAL_UNVERIFIED}'
+        origin = self.origin()
+        whose = f"the owner's words from {origin}" if self.request_quote else f'{AI_SUMMARY} of {origin}'
+        if self.request_quote and self.unverified:
+            whose = f'stored words from {origin}'
+        return f'rule.{self.rule.id} added ({whose}; {state})'
+
+
+def _quotes_owner(rule, source):
+    return source.kind == 'request' and rule.text == source.quote
+
+
+def wording(rule, source, holds, archive):
+    """Classify a rule's text for the brief, show and record notices. Only a text equal to a verified request
+    quote is the owner's own wording. A selected option or document quote remains an AI summary even if it matches
+    the rule text. The caller passes None when it did not need to verify the source to classify the text."""
+    row = archive.row(source.rids[0]) if holds and source.rids else None
+    return Wording(rule, source, _quotes_owner(rule, source) and bool(holds), holds, bool(row and row['unverified']))
+
+
+def rule_wordings(rules, cfg):
+    """Attribute rule text in a brief or an overview without validating unrelated source quotes."""
+    entries = [(rule, parse(rule.source, strict=True)) for rule in rules]
+    requests = [source.rids[0] for rule, source in entries if _quotes_owner(rule, source)]
+    archive = shared_archive(cfg.root) if requests else None
+    if archive is not None:
+        archive.read(requests)
+    for rule, source in entries:
+        holds = catalog_authority(source, cfg, archive)[0] if _quotes_owner(rule, source) else None
+        yield wording(rule, source, holds, archive)
 
 
 def cited(src, cfg, found=None):
@@ -1428,10 +1543,15 @@ def findings(cfg, graph, change, *, everything=False):
     present = catalog_files(cfg)
     now = catalog(cfg) if present else Catalog()
     then, found = Catalog(), Findings()
+    archive = shared_archive(cfg.root) if present else None
+    words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
+             for entry in entries.values() if entry.source}
+    if archive is not None:
+        archive.read([source.rids[0] for source in words.values() if source.rids])
     if baseline and (present or any(_bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
         then = catalog(cfg, baseline)
         started = perf_counter()
-        found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now))
+        found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now, archive=archive))
         found.phase_seconds[RECORD_CHANGES] = perf_counter() - started
     if not present:
         return found
@@ -1443,10 +1563,6 @@ def findings(cfg, graph, change, *, everything=False):
     found.issues = [*now.issues, *unresolved]
     if any(entry.act == 'reviewed' for entry in now.known.values()):
         found.review_entries = list(now.known.values())
-    archive = shared_archive(cfg.root)
-    words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
-             for entry in entries.values() if entry.source}
-    archive.read([source.rids[0] for source in words.values() if source.kind in ('request', 'picked')])  # one listing
     for file, table, entries, before in ((RULES, 'rule', now.rules, then.rules), (KNOWN, 'known', now.known, then.known)):
         for entry in entries.values():
             if not entry.source:
@@ -1472,10 +1588,12 @@ def findings(cfg, graph, change, *, everything=False):
     return found
 
 
-def loosened(old, new, *, authority_state=None):
+def loosened(old, new, *, cfg, baseline=None, archive=None):
     """Catalog changes since the baseline, keeping a known removal's finding for the complete delivery.
 
-    A new rule records an agreement. It has its own line; its source is checked independently.
+    A new rule records an agreement. It has its own line, which says whose words its text is and whether its source
+    holds (`Wording.added`); its source is also checked independently. A caller that has already loaded catalog
+    sources passes its archive.
     """
     from .signals import LOOSENED_STEP, KnownRemoval, Line
     invalid = {issue.name for issue in new.issues}
@@ -1508,11 +1626,19 @@ def loosened(old, new, *, authority_state=None):
                 lines.append(Line('impact', f'rules:{subject}', '', f'rules: {subject} text changed since task start '
                                   f'(source {origin} unchanged)', places=(f'{RULES}:{subject}',)))
         if f'rules-file:{RULES}' not in baseline_invalid:
-            for identifier, entry in new.rules.items():
-                subject = f'rule.{identifier}'
-                if identifier not in old.rules and f'rules-entry:{subject}' not in baseline_invalid:
-                    lines.append(Line('recorded', f'recorded:{subject}', '', f'{subject} added',
-                                      places=(f'{RULES}:{subject}',), detail=(f'source: {entry.source}',)))
+            additions = [(entry, parse(entry.source, strict=True)) for identifier, entry in new.rules.items()
+                         if identifier not in old.rules and f'rules-entry:rule.{identifier}' not in baseline_invalid]
+            requests = [source.rids[0] for _, source in additions if source.rids]
+            if archive is None and requests:
+                archive = shared_archive(cfg.root)
+            if archive is not None:
+                archive.read(requests)
+            for entry, source in additions:
+                subject = f'rule.{entry.id}'
+                valid, _ = catalog_authority(source, cfg, archive, baseline=baseline)
+                said = wording(entry, source, valid, archive)
+                lines.append(Line('recorded', f'recorded:{subject}', '', said.added(),
+                                  places=(f'{RULES}:{subject}',), detail=(f'source: {entry.source}',)))
     if f'known-file:{KNOWN}' not in invalid:
         for identifier, entry in old.known.items():
             if identifier in new.known:
@@ -1525,8 +1651,10 @@ def loosened(old, new, *, authority_state=None):
                               for key in changed]
                     if 'finding' not in changed:
                         detail.append(f'finding: {current.finding or "-"}')
-                    if current.source and authority_state is not None:
-                        detail.append(authority_state(current.source))
+                    if current.source:
+                        source = parse(current.source, strict=True)
+                        valid, reason = catalog_authority(source, cfg, archive, baseline=baseline)
+                        detail.append(f'source: {current.source} ({"quote verified" if valid else "does not hold: " + reason})')
                     add(f'known.{identifier}', KNOWN, f'known.{identifier} changed ({", ".join(changed)})',
                         detail=tuple(detail))
             elif entry.act != 'reviewed' and f'known-entry:known.{identifier}' not in invalid:
@@ -1542,7 +1670,7 @@ def loosened(old, new, *, authority_state=None):
     return lines
 
 
-def catalog_changes(cfg, baseline, *, before=None, current=None):
+def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None):
     """Changes against a known baseline, without rereading a caller's catalog snapshots."""
     if not baseline:
         return []
@@ -1554,10 +1682,7 @@ def catalog_changes(cfg, baseline, *, before=None, current=None):
     if current is None:
         current = catalog(cfg)
 
-    def authority_state(text):
-        valid, reason = catalog_authority(parse(text, strict=True), cfg, None, baseline=baseline)
-        return f'source: {text} ({"quote verified" if valid else "does not hold: " + reason})'
-    return loosened(before, current, authority_state=authority_state)
+    return loosened(before, current, cfg=cfg, baseline=baseline, archive=archive)
 
 
 def catalog_loosened(cfg, change):
