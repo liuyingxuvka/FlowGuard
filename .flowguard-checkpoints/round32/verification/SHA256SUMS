@@ -1,6 +1,7 @@
 ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-prep/u10-preflight.md
 9e23b34021f34372f30a3cb1fe2cf74ddeb078126bdb2a3dc62345604776f5e1  ./c-report-prep/u11-preflight.md
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
+79e368d0b2f0948ae9b2139000aa2d4f8865a19c9d37ec56fedb7e04a96d1927  ./c-report/outcome-parity.md
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
 04e7e989a17e53e59e32eec00d9a81e6de41df07d0aada6a9030cbaba326d9e0  ./r2/candidate-and-migration.sh
 e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
@@ -20,7 +21,10 @@ ec95520e6f137ea1cdbd955e2a92a10163d8d83414f78fe43c8e32121bbdecea  ./removals/r1-
 48aeb3162e68675f820f45dda56ae6a2fa2df97d0038d110dd582e031cd06d5d  ./removals/r2-witness/fixture/tests/test_dispatch.py
 8d55f8a52aab6255ecf02c00c37aded9b1c2a1769f231beb1e380845c2d0d466  ./removals/r2-witness/fixture/tests/test_flowguard_intent.py
 c4fddd7d409e39e6b3c90d2bf44dc14fe6abc823dba8d321ee240f65932d33a3  ./removals/r2-witness/migration/test_dispatch_exhaustive.py
+f10c3f97ed16f2a8f919b4377701dbb51a3d1ef7dd30e7e0f2d9e9c6a5be24f5  ./removals/r4-census-probe.py
+bb2b0f60c3a9bd557a1bac98828f0caa16abc9b7f9c08067b24b007e16d5acd7  ./removals/r4-check-paths.md
 622a2f6a67eb2016435f9c0e2e9130aa7f8cb4cdd1358bdc8debe888dece7785  ./removals/r4-options.md
+8033850b7d633f6d667621aa75fc1247052b4042f65e1f2a1089dc0a0d409650  ./removals/r6-input-paths.md
 c56678481537e53de50acd1409dd2abd97b763c65394ff8364e50a748fb124ab  ./removals/r6-paths.md
 da1c5c67aa4178291eda03e9154f203ff752422c8240c6192ec7766a6a9580a1  ./s6-candidate-counts.json
 ae90f921847456faf32e9268138002dc3a0446df62affcb47692899bafaab817  ./u6/count-reference-pair.py
@@ -35,3 +39,7 @@ b3be9d0701767ebe04f5816233cd6e0a558649038c12d9d94db0318e83dcab24  ./u8/README.md
 9c084801a392f1fa563fb4881077f018910c0e57e179027bb507090095b80494  ./v1/offline-controller.py
 de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-sandbox.py
 5ffd5c9cd5ae0ab2aad27f5b190a4ccb6dc1373c8760b56f58825dd1886e2339  ./v1/synthetic-cases-draft.md
+cec86d50ba899158722cc97b8552a43f40977aad42aee46611451e514ac4bed9  ./weight/cli-forms-review.md
+22862a06911519533d9bc489d05e6d79687a2854816cc1600bd7ca1f8cca3660  ./weight/cli_70.draft.json
+bd375cae415b525f473292e90db18dca9ce61052324dfa94b52ffb781cd2c116  ./weight/d3-comparison.md
+f05d480801d1569e9275ba084493551ba1a00499c677065ccf8bf8d17509e820  ./weight/forms_70.draft.json
