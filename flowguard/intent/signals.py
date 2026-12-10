@@ -95,9 +95,12 @@ FAMILIES = {
 BEFORE_STEP = 'there at task start; yours to change if your task is about it'
 # What a before line says of an old member, unless its finding says it (`Issue.broken`); else 'was broken at task start'.
 # A structural resemblance breaks nothing. A before line of these families whose text names its places reads on after a
-# colon (`rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: ...`).
+# colon (`rule SCOPE was broken at task start: same anchor PROJECT_SCOPE: ...`). The one input finding that can be
+# before is a rule site that named nothing at task start (`sources.catalog_sites`): `rule.x was broken at task start:
+# site app/fees.py:late_fee names nothing ...`.
 BROKEN = {'same': 'disagreed at task start', 'copies': 'differed from its same-named copies at task start',
-          'rule': 'was broken at task start', 'ledger': 'was already inconsistent at task start'}
+          'rule': 'was broken at task start', 'ledger': 'was already inconsistent at task start',
+          'input': 'was broken at task start'}
 IMPACT_STEP = 'fix it, or say why in your report'
 # The family whose members are copies of one another. Its finding's own step says how they resemble and who decides
 # (`health.copies_step`, R101): its impact line states it in place of IMPACT_STEP, and its before line, whose step is

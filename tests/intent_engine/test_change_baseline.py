@@ -136,7 +136,8 @@ def test_static_findings_take_the_catalog_loosened_and_impact_findings_and_carry
         entry = sources.Known('k', ('app/a.ts:setState',), 'why', 'leave')
         catalog = Issue('input:known.k', 1, 'known.k', 'text', 'step', family='input', subject='known.k',
                         parts=(('', '.flowguard/known.toml:1', 'is invalid', 'fix it'),), fresh=frozenset({''}))
-        monkeypatch.setattr(sources, 'findings', lambda cfg, graph, change: owners.Findings(issues=[catalog], known=[entry]))
+        monkeypatch.setattr(sources, 'findings', lambda cfg, graph, change, *, everything: owners.Findings(issues=[catalog],
+                                                                                                 known=[entry]))
         loosened = Line('loosened', 'loosened:x', '', 'x loosened', 'name it')
         impact = Line('impact', 'impact:f', 'app/a.ts:f', 'f now writes F', 'check them')
         monkeypatch.setattr(owners, 'loosened', lambda change, index: owners.Findings(lines=[loosened]))

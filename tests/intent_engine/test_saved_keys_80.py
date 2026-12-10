@@ -20,8 +20,9 @@ from flowguard.map.requests import store_request
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE_7_0 = '1978ef770b86001ab427941ea8888c304fefbe3d'      # "Release FlowGuard v7.0.0"
 SHAPE = 'a rule has text, source and optionally every_task'
-# The fields 8.0 adds to what 7.0 parses, with the value a file without the new key reads as.
-ADDED = {'rules': {'every_task': False}, 'known': {}, 'ledger': {}}
+# The fields 8.0 adds to what 7.0 parses, with the value a file without the new key reads as: a rule's `every_task`
+# (U1a), and its sites with their resolution, none until a rule names sites (U2a's `catalog_sites`).
+ADDED = {'rules': {'every_task': False, 'sites': [], 'nodes': [], 'files': [], 'resolved': []}, 'known': {}, 'ledger': {}}
 # One reader for both versions: what `sources.catalog` and `ledger.parse` give for a project, as JSON. It names only
 # what 7.0 also has, so the same text runs on either package.
 READ = r'''
