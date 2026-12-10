@@ -224,9 +224,11 @@ def test_calling_a_rebound_function_does_not_cover_the_original_edit(tmp_path):
     assert signals.not_compared_details(line['detail']) == ('unknown', None, ('result: bytes is not JSON data',))
 
 
-def test_real_rule_grey_is_reviewed_for_full_or_touched_runs(tmp_path):
-    original = '# flowguard: same LIMIT\ndef limit(days): return days <= 3\n'
+@pytest.mark.parametrize('edit', ('declaration', 'binding'))
+def test_real_rule_grey_is_reviewed_when_touched_and_kept_when_untouched(tmp_path, edit):
+    original = 'from config import DAYS\n# flowguard: same LIMIT\ndef limit(days): return days <= DAYS\n'
     project(tmp_path, {
+        'config.py': 'DAYS = 3\n',
         'policy.py': original,
         'tests/test_plain.py': 'def test_plain(): assert 1 + 1 == 2\n',
         'tests/test_flowguard_intent.py': 'def test_flowguard_intent(request):\n'
@@ -249,10 +251,14 @@ LIMIT_RULE.rows(row(days=4, expect=False, why='the next day is refused'))
         return [line for line in result.stdout.splitlines()
                 if '(unverified agreements or checks)' in line and 'LIMIT_RULE' in line]
 
-    complete, = run()
-    assert 'limit.py:' in complete
+    assert not run()
+    saved = last(tmp_path)
+    assert 'not compared: LIMIT_RULE[rules]' in saved and 'confirm against actual owner words' in saved, saved
     assert not run('-k', 'LIMIT_RULE')
-    write(tmp_path, 'policy.py', original.replace('<= 3', '< 4'))
+    if edit == 'declaration':
+        write(tmp_path, 'policy.py', original.replace('<= DAYS', '< DAYS + 1'))
+    else:
+        write(tmp_path, 'config.py', 'DAYS = 4\n')
     touched, = run('-k', 'LIMIT_RULE')
     assert 'limit.py:' in touched
 

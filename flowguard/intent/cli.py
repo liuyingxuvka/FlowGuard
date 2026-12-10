@@ -2272,7 +2272,7 @@ def _rule_finding(model, rid, values, *, old=False):
                    fresh=not old)
 
 
-def _cache_findings(cfg, model, data, *, everything=False, touched_files=(), touched_functions=()):
+def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
     """check's own findings from the intent results it ran or reused (`cache.read`), in the words of a pytest
     session, as (issues, lines): intent load errors, an unfinished verification or collection and a removed rule
     or row (red, D3, D4); each red intent rule (`_rule_finding`) or other declaration, and a rule whose only problem is
@@ -2280,6 +2280,7 @@ def _cache_findings(cfg, model, data, *, everything=False, touched_files=(), tou
     already failed at the baseline (before); a failed test of pytest's scope (red); and each grey intent item, or a
     rule without results, not compared."""
     from dataclasses import replace
+    from .anchors import declaration_sites
     from .deps import test_scope
     from .health import LINES_ONLY, Issue
     from .plugin import FLOW_STEP
@@ -2297,16 +2298,9 @@ def _cache_findings(cfg, model, data, *, everything=False, touched_files=(), tou
         # Deep mutation probes are separate from verification of the declaration itself.
         if probe or rid not in model.rules and rid not in model.flows:
             return not_compared(label, reasons)
-        if rid in model.rules:
-            anchors = [home.anchor for home in model.rules[rid].homes if home.anchor is not None]
-        else:
-            by_name = model.anchor_index.by_name
-            anchors = [anchor for node in model.flows[rid].nodes for anchor in by_name.get(node.reference, ())]
-        if not (everything or model.file_of[rid] in touched_files or any(anchor.target in touched_functions for anchor in anchors)):
-            return not_compared(label, reasons)
-        places = tuple(dict.fromkeys([_declared_at(model, rid), *(f'{anchor.file}:{anchor.target_line}' for anchor in anchors)]))
+        places, bindings = declaration_sites(model, rid, _declared_at(model, rid))
         return replace(not_compared(label, reasons, places=places, needs_review=True),
-                       step='restore observability and rerun its tests')
+                       step='restore observability and rerun its tests', coverage_affected=bool(bindings & touched_functions))
     for value in values(None):              # an intent file that does not load: its `load` item
         for message in value.get('red') or ['reported red']:
             found = re.match(r'(.+?):(\d+): (.*)', str(message), re.S)
@@ -2520,8 +2514,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
     if own.cached_intent is not None:
         model, data = own.cached_intent
         members = set(found.touched_functions).union(*(part['touched_functions'] for part in deliveries))
-        issues, lines = _cache_findings(cfg, model, data, everything=everything, touched_files=touched,
-                                        touched_functions=members)
+        issues, lines = _cache_findings(cfg, model, data, touched_functions=members)
         own.issues += issues + (_owner_rules_unverified(cfg, data) if everything else [])
         own.lines += lines
         own.ran |= _judged_names(model, data)
@@ -2564,7 +2557,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
     # An explicit --base is named as it was given (`since --base release/task-start`), as check --static names it,
     # also where the pytest batch resolved it to its commit.
     heading = signals.title(lines, baseline=baseline if base is None else base, kind=kind, ahead=ahead, option='--base',
-                           seconds=seconds, baseline_context=cache.baseline_context(cfg, kind, ahead))
+                           seconds=seconds, baseline_context=cache.baseline_context(cfg, kind, ahead), everything=everything)
     function_tests = {}
     for part in reports:
         for target, tests in part.get('function_tests', {}).items():
@@ -2756,7 +2749,7 @@ def static_check(cfg, *, everything=False, base=None):
                              for item in result.legacy_inventory)
         seconds = time.perf_counter() - timing
         parts = dict(baseline=start[0], kind=start[1], ahead=start[2], option='--base')
-        heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context)
+        heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context, everything=everything)
         scope = cache.REPO if target else cache.STATIC
         payload = signals.last_run(lines, ignored, scope=scope, run='check --static', stamp=started, baseline=start[0],
                                    kind=start[1], title=heading, seconds=seconds, include_families=bool(target),
@@ -2776,7 +2769,7 @@ def static_check(cfg, *, everything=False, base=None):
     else:
         if saved:
             lines = [*lines, *saved]
-            heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context)
+            heading = signals.title(lines, **parts, seconds=seconds, baseline_context=baseline_context, everything=everything)
         rendered = (signals.render_health_block(lines, title=heading, files=files, inventory=inventory) if everything else
                     signals.render_block(lines, title=heading, files=files))
         _show_signals(rendered, status)

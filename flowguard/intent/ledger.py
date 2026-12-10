@@ -126,6 +126,7 @@ class Finding:
     fix: tuple[str, ...] = ()
     file: str = ''
     step: str = ''
+    key: str = field(default='', kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -1069,7 +1070,7 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
                                           ('quote an exact written rule that occurs in that file',)))
         if entry and key in old and len(items) == len(old[key]) == listed and _bodies(items) != _bodies(old[key]):
             reason = _rationale_change(entry, old_entries.get(key), rationale_problem)
-            result.impacts.append(Finding(f'{key} handler body changed since task start. {reason}', file=file))
+            result.impacts.append(Finding(f'{key} handler body changed since task start. {reason}', file=file, key=key))
             if file not in unread:
                 changed_handlers.append((entry, old_entries.get(key), old[key], items))
         if len(items) > listed:
@@ -1161,11 +1162,20 @@ def extra_lines(result):
     unchecked = {}
     for note in result.grey:
         unchecked.setdefault(result.unchecked_files.get(note, ''), []).append(ascii_text(note))
-    return [*loosened_lines(result), *(Line('impact', f'ledger:{item.text}', '', f'ledger: {ascii_text(item.text)}', '', (item.file,))
-              for item in result.impacts),
-            *(replace(not_compared(f'ledger {file}', reasons, places=(file, LEDGER), needs_review=True),
-                      step='review exceptional paths in this file') if file else not_compared('ledger', reasons, places=(LEDGER,))
-              for file, reasons in unchecked.items())]
+    impacts = {item.key: item.text for item in result.impacts if item.key}
+    folded = set()
+    lines = []
+    for item, line in zip(result.loosened, loosened_lines(result), strict=True):
+        if item.key in impacts and item.key not in folded:
+            line = replace(line, detail=(*line.detail, ascii_text(impacts[item.key])))
+            folded.add(item.key)
+        lines.append(line)
+    lines.extend(Line('impact', f'ledger:{item.text}', '', f'ledger: {ascii_text(item.text)}', '', (item.file,))
+                 for item in result.impacts if item.key not in folded)
+    review = "FlowGuard could not read this file's handlers: review its exceptional paths by reading the code"
+    lines.extend(replace(not_compared(f'ledger {file}', reasons, places=(file, LEDGER), needs_review=True), step=review)
+                 if file else not_compared('ledger', reasons, places=(LEDGER,)) for file, reasons in unchecked.items())
+    return lines
 
 
 def own_list_tests(cfg, graph):
