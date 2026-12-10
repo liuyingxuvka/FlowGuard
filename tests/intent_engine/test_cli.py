@@ -713,40 +713,26 @@ def test_check_says_known_fixed_for_a_rule_whose_results_pass_also_when_it_reuse
         observed.clear()
 
 
-def test_a_red_that_is_no_rule_keeps_a_next_step_in_pytest_and_check(tmp_path, capsys):
-    # Round 22 F2 review: with the rule steps only for rules, check printed a broken distinct with no step at all.
-    # 5.0 removed distinct; a states declaration the code breaks is such a red too.
-    import subprocess
-    import sys
-    (tmp_path / 'POLICY.md').write_text('A hire is open or returned.\n')
-    (tmp_path / 'pyproject.toml').write_text('[tool.flowguard]\nauthority_docs=["POLICY.md"]\n')
-    (tmp_path / 'decision.py').write_text("class Hire:\n    def hold(self):\n        self.status = 'held'\n")
-    (tmp_path / 'tests/intent').mkdir(parents=True)
-    (tmp_path / 'tests/intent/policies.py').write_text(
-        "from flowguard.intent import states\nstates('decision:Hire.status', ['open', 'returned'], "
-        "source='doc POLICY.md \"A hire is open or returned.\"')\n")
-    cfg = load_config(tmp_path)
-    cli.init(cfg)
-    capsys.readouterr()
-    bootstrap = 'import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))'
-    for run in ('pytest', 'check'):
-        if run == 'pytest':
-            ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q'], cwd=tmp_path,
-                                 capture_output=True, text=True, timeout=120)
-            assert ran.returncode == 1, ran.stdout + ran.stderr
-            text = ran.stdout
-        else:
-            assert cli_fixture.check(cfg) == 1
-            text = capsys.readouterr().out
+def test_a_red_that_is_no_rule_keeps_a_next_step_in_pytest_and_check(tmp_path):
+    from tests.intent_engine.test_unverified_outcome import _cli, _owner_flow, _pytest
+
+    root = _owner_flow(tmp_path / 'red', tmp_path, ['ship', 'store'])
+    last_red = None
+    step = ' -> make the observed path follow flow STORE_THEN_SHIP'
+    for command, args in ((_pytest, ('-q',)), (_cli, ('check', '--all'))):
+        result, text = command(root, *args)
+        assert result.returncode == 1, text
         headline, red = cli_fixture.block(text)
-        assert ': 1 red; ' in headline and red.startswith('red: states states:decision:Hire.status: '), text
-        assert red.endswith(' -> correct the code or states states:decision:Hire.status at policies.py:2'), red
-        receipt = cli_fixture.last(tmp_path).splitlines()
-        assert headline in receipt, receipt
-        assert [line for line in receipt if line.startswith('red: ')] == [
-            "red: states states:decision:Hire.status: code writes decision:Hire.status='held'; allowed: 'open' | 'returned' "
-            '(decision.py:3): write a declared value; to add one, change the declaration first (states() tests/intent/policies.py:2) '
-            '-> correct the code or states states:decision:Hire.status at tests/intent/policies.py:2'], receipt
+        assert ': 1 red; ' in headline and red.startswith('red: flow STORE_THEN_SHIP: '), text
+        assert red.endswith(step), red
+        receipt = cli_fixture.last(root).splitlines()
+        detailed, = [line for line in receipt if line.startswith('red: ')]
+        assert headline in receipt and detailed.startswith('red: flow STORE_THEN_SHIP: '), receipt
+        assert 'runtime starts at shipped, outside declared entries' in detailed and detailed.endswith(step), receipt
+        assert any('runtime path shipped:' in line for line in receipt), receipt
+        if last_red is not None:
+            assert detailed == last_red
+        last_red = detailed
 
 
 def test_check_uses_real_pytest_items_and_finds_the_regression(tmp_path, capsys):

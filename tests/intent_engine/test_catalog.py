@@ -1435,7 +1435,7 @@ def test_show_lists_the_flowguard_comment_agreements_that_concern_a_function_fil
     assert any('PspElement.title is written by 2 of the 2 functions' in line for line in candidates), lines
 
 
-# Rules named after the constant and the agreement they decide, a Python states rule and a flow (TD1, TD8).
+# Rules named after a constant and agreements with code homes, and a flow (TD1, TD8).
 LIMITS = {
     'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/spec.md"]\n',
     'docs/spec.md': 'A share is at most 2.\nA late day costs 2.\nA hire is open or returned.\n',
@@ -1459,11 +1459,13 @@ LIMITS = {
     ''',
     'app/decision.py': '''
         class Hire:
-            def hold(self):
-                self.status = 'open'
+            # flowguard: same HIRE_STATUS(status: status) -> accepted: bool
+            def hold(self, status: str) -> bool:
+                self.status = status
+                return status in ('open', 'returned')
     ''',
     'tests/intent/policies.py': '''
-        from flowguard.intent import Node, flow, rule, states
+        from flowguard.intent import Node, flow, rule
 
 
         @rule('MAX_SHARE', decides='largest share', fields={'share': float}, source='rule.max-share')
@@ -1476,7 +1478,12 @@ LIMITS = {
             return 2 * days
 
 
-        states('app.decision:Hire.status', ['open', 'returned'], source='doc docs/spec.md "A hire is open or returned."')
+        @rule('HIRE_STATUS', decides='hire status', fields={'status': str},
+              source='doc docs/spec.md "A hire is open or returned."', anchor='HIRE_STATUS')
+        def HIRE_STATUS(status):
+            return status in ('open', 'returned')
+
+
         flow('INVOICE', source='assumed: an invoice charges the late fee', nodes=[Node('fee', 'FEE', phase='return')],
              edges=[])
     ''',
@@ -1519,7 +1526,7 @@ PREVIEW = ('known.preview-share: left as it is: The preview rounds the share bef
            '(python -m flowguard show known.preview-share)')
 INVOICE = ('known.invoice-order: left as it is: The invoice flow reads the fee before the discount '
            '(python -m flowguard show known.invoice-order)')
-STATES = 'rule states:app.decision:Hire.status: app.decision:Hire.status'
+HIRE_STATUS = 'rule HIRE_STATUS: hire status'
 
 
 def test_a_rule_or_flow_view_and_a_python_rule_home_begin_with_what_concerns_them(tmp_path, capsys):
@@ -1539,17 +1546,17 @@ def test_a_rule_or_flow_view_and_a_python_rule_home_begin_with_what_concerns_the
     # line left out.
     lines = shown('INVOICE')
     assert lines[:5] == ['FLOW INVOICE', FEE_COPIES, INVOICE, 'source: assumed: an invoice charges the late fee',
-                         'tests/intent/policies.py:15'] and lines[5].startswith('anchor FEE -> ') and \
+                         'tests/intent/policies.py:20'] and lines[5].startswith('anchor FEE -> ') and \
         'rule INVOICE: flow' not in lines, lines
-    # A states rule is listed by its home `module:Class.field`, read as its file's site, once and without the word
-    # look-alike's trailing space.
-    lines = shown('Hire.status')
-    assert lines[:2] == ['show Hire.status', STATES] and lines.count(STATES) == 1 and STATES + ' ' not in lines, lines
-    assert shown('app/decision.py')[:3] == ['show app/decision.py', STATES, 'module app/decision.py: 1 file, 1 function']
+    # A Python method's exact home view lists its rule once. The module and folder views carry the same rule and site.
+    lines = shown('app.decision:Hire.hold')
+    assert lines[:2] == ['show app.decision:Hire.hold', HIRE_STATUS] and lines.count(HIRE_STATUS) == 1, lines
+    assert shown('app/decision.py')[:4] == ['show app/decision.py', HIRE_STATUS, 'same HIRE_STATUS app/decision.py:3',
+                                           'module app/decision.py: 1 file, 1 function']
     for query in ('app', 'app/', './app'):
-        assert shown(query)[:11] == [f'show {query}', SHARE, FEE_COPIES, PREVIEW, INVOICE,
-                                     'rule FEE: late fee', STATES, 'rule INVOICE: flow', 'same FEE app/fees.py:2',
-                                     'same FEE app/fees.py:7', 'module app/: 4 files, 4 functions'], query
+        assert shown(query)[:12] == [f'show {query}', SHARE, FEE_COPIES, PREVIEW, INVOICE,
+                                     'rule FEE: late fee', HIRE_STATUS, 'rule INVOICE: flow', 'same HIRE_STATUS app/decision.py:3',
+                                     'same FEE app/fees.py:2', 'same FEE app/fees.py:7', 'module app/: 4 files, 4 functions'], query
     # A file at the repository's root is a PATH query too.
     (tmp_path / 'fees.py').write_text('# flowguard: same FEE\ndef old_fee(days):\n    return 2 * days\n', encoding='utf-8')
     assert shown('fees.py')[:5] == ['show fees.py', 'rule FEE: late fee', 'rule INVOICE: flow', 'same FEE fees.py:2',

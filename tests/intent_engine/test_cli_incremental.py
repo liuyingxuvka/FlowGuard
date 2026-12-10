@@ -349,17 +349,30 @@ def test_the_scenario_test_body_runs_once_while_sealed_points_complete_its_flow(
         assert any(part.get('own_contract', {}).get('complete') for part in items), (rule, items)
 
 
-def test_states_are_rechecked_even_without_any_decision_rules(tmp_path):
-    root, cfg = project(tmp_path)
-    intent = cfg.intent / 'policy.py'
-    intent.write_text(f'from flowguard.intent import states\nstates("{root.name}:Hire.status", ["open", "returned"], source="assumed: status vocabulary")\n')
-    source = root / (root.name + '.py')
-    source.write_text('class Hire:\n def open(self): self.status="open"\n')
-    cli.init(cfg)
+def test_flows_are_rechecked_even_without_any_decision_rules(tmp_path, capsys):
+    from flowguard.intent.config import load_config
+    from tests.intent_engine.test_unverified_outcome import _owner_flow
+
+    root = _owner_flow(tmp_path / 'project', tmp_path, ['store', 'ship'])
+    cfg = load_config(root)
+    source = root / 'docs_mod.py'
+    before = source.read_text() + '\n\ndef cycle(doc):\n    store(doc)\n    ship(doc)\n'
+    source.write_text(before)
+    (root / 'tests/test_docs.py').write_text(
+        'from docs_mod import Doc, cycle\n\n'
+        'def test_cycle():\n'
+        '    doc = Doc()\n'
+        '    cycle(doc)\n'
+        '    assert doc.state\n')
     assert cli_fixture.check(cfg) == 0
-    source.write_text(source.read_text().replace('status="open"', 'status="held"'))
+    saved, = cache.read(cfg)['results']['STORE_THEN_SHIP']['items'].values()
+    assert saved['verdict'] == 'ok', saved
+    capsys.readouterr()
+
+    source.write_text(before.replace('    store(doc)\n    ship(doc)\n', '    ship(doc)\n    store(doc)\n'))
     assert cli_fixture.check(cfg) == 1
-    assert 'code writes' in (cfg.cache / 'check-output.txt').read_text()
+    output = capsys.readouterr().out
+    assert 'red: flow STORE_THEN_SHIP:' in output and 'runtime starts at shipped' in output, output
 
 
 @pytest.mark.parametrize('changed', ['source', 'helper', 'test'])

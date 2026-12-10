@@ -37,7 +37,7 @@ _SIGNALS = ContextVar('flowguard_signals', default=None)
 _COMMAND_PHASES = {'hooks': 'pytest hooks', 'baseline runs': 'pytest baseline runs',
                    'current runs': 'pytest current runs', 'verification': 'pytest verification'}
 # the finding family of a declaration's intent items by their kind (a rule's are `rule:`)
-ITEM_KINDS = {'flow': 'flow', 'states': 'states'}
+ITEM_KINDS = {'flow': 'flow'}
 
 
 class SignalReports(list):
@@ -1873,7 +1873,7 @@ class Observations:
 
     def _declared_at(self, identifier):
         model = self.state.model
-        declaration = model.rules.get(identifier) or model.states.get(identifier) or model.flows.get(identifier)
+        declaration = model.rules.get(identifier) or model.flows.get(identifier)
         return f'{model.file_of[identifier]}:{declaration.line}' if declaration is not None and identifier in model.file_of else ''
 
     def _parsed(self, declaration):
@@ -1938,7 +1938,7 @@ class Observations:
                 kinds.setdefault(result['rule'], result.get('kind'))
         model = self.state.model
         for identifier, found in verdicts.items():
-            declaration = model.rules.get(identifier) or model.states.get(identifier) or model.flows.get(identifier)
+            declaration = model.rules.get(identifier) or model.flows.get(identifier)
             if 'grey' in found or any(str(reason).startswith(identifier + ': ') for reason in self.grey) \
                     or declaration is not None and _refused(model, declaration):
                 continue
@@ -2212,7 +2212,9 @@ class IntentModule(IntentFile, pytest.Module):
 
     def collect(self):
         yield from super().collect()
-        yield from pytest.Module.collect(self)
+        model = self.config._flowguard_intent.get_model(self.session)
+        if model.test_modules.get(model.cfg.rel(self.path), self) is not None:
+            yield from pytest.Module.collect(self)
 
 
 class IntentItem(pytest.Item):
@@ -2238,7 +2240,7 @@ class IntentItem(pytest.Item):
     def evaluate_verified(self):
         state = self.config._flowguard_intent
         model, engine = state.model, state.engine
-        declaration = model.rules.get(self.rule_id) or model.states.get(self.rule_id) or model.flows.get(self.rule_id)
+        declaration = model.rules.get(self.rule_id) or model.flows.get(self.rule_id)
         if declaration is not None:
             state.prepare_declaration(declaration)
         if self.kind == 'load':
@@ -2249,8 +2251,6 @@ class IntentItem(pytest.Item):
             # events and its rules' contracts are complete here: the item itself is red, grey or green.
             state.rule_contracts()
             result = engine.run_flow(model.flows[self.rule_id], state.events, state.anchor_issues)
-        elif self.kind == 'states':
-            result = engine.run_states(model.states[self.rule_id])
         else:
             rule = model.rules[self.rule_id]
             if self.kind == 'rules':
@@ -2266,7 +2266,7 @@ class IntentItem(pytest.Item):
     def reportinfo(self):
         state = self.config._flowguard_intent
         model = state.model
-        declaration = model.rules.get(self.rule_id) or model.states.get(self.rule_id) or model.flows.get(self.rule_id)
+        declaration = model.rules.get(self.rule_id) or model.flows.get(self.rule_id)
         return self.path, max(0, declaration.line - 1) if declaration else 0, self.name
 
 
@@ -3028,7 +3028,7 @@ def _verify(session, exitstatus):
             now, found = Now(state.cfg, mapping), {}    # one session's digests for every result
             now.archive = state.engine.archive
             for rid in fresh:
-                declaration = model.rules.get(rid) or model.states.get(rid) or model.flows.get(rid)
+                declaration = model.rules.get(rid) or model.flows.get(rid)
                 if _refused(model, declaration):
                     continue
                 records[rid] = record(state.cfg, model, declaration,

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Major release.** See the [8.0 upgrade guide](docs/upgrade-8.0.md) for migration.
+
+- Removed the Python `states()` declaration. To migrate it, exercise the field's writers in an ordinary test or
+  express the decision in a rule with rows. The source comment for allowed field values remains supported.
+
 ## v7.0.0 - 2026-12-09 - Keep decision records visible
 
 **Major release.** pytest and Vitest record, replay and report only agreements: functions with a `same NAME` mark, and

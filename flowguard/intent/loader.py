@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from . import api
-from .api import REMOVED, IntentError, Rule, States, removed
+from .api import REMOVED, IntentError, Rule, is_retired_message, removed
 from .flow import Read, Relation, _UNSET
 from .config import intent_files, load_config, setup_path
 from .imports import prepare, source_spec
@@ -29,7 +29,7 @@ def api_aliases(tree):
         if isinstance(node, ast.ImportFrom) and node.module in modules:
             for name in node.names:
                 if name.name == '*':
-                    aliases.update({key: key for key in ('rule', 'row', 'states', 'flow', 'Node', 'Read', 'Relation')})
+                    aliases.update({key: key for key in ('rule', 'row', 'flow', 'Node', 'Read', 'Relation')})
                 else:
                     aliases[name.asname or name.name] = name.name
         elif isinstance(node, ast.ImportFrom) and node.module == 'flowguard':
@@ -99,27 +99,72 @@ def literal_problems(tree: ast.AST, rel: str) -> list[dict]:
     return problems
 
 
+def _retired_state_reads(tree):
+    """Resolve direct module-body SDK reads before a later binding can shadow them."""
+    from ..structure.query import bindings
+
+    modules = set()
+    for statement in tree.body:
+        value = statement.value if isinstance(statement, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
+        callee = value.func if isinstance(value, ast.Call) else value
+        if isinstance(callee, ast.Attribute) and callee.attr == 'states' and ast.unparse(callee.value) in modules:
+            yield callee
+
+        introduced = set()
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            shadowed = {statement.name}
+        elif isinstance(statement, ast.AnnAssign) and value is None:
+            shadowed = set()
+        else:
+            shadowed = bindings(statement)
+        if isinstance(statement, ast.Import) or isinstance(statement, ast.ImportFrom) and not statement.level:
+            imports = api_aliases(ast.Module(body=[statement], type_ignores=[]))
+            introduced.update(name for name, kind in imports.items() if kind == '@module')
+            if isinstance(statement, ast.ImportFrom) and statement.module == 'flowguard.intent':
+                introduced.update(alias.asname or alias.name for alias in statement.names if alias.name == 'api')
+        elif isinstance(value, (ast.Name, ast.Attribute)) and ast.unparse(value) in modules:
+            targets = statement.targets if isinstance(statement, ast.Assign) else (
+                (statement.target,) if isinstance(statement, ast.AnnAssign) else ())
+            introduced.update(target.id for target in targets if isinstance(target, ast.Name))
+        # Other writes, including conditional assignments and wildcard imports, cannot prove the SDK name.
+        modules = {name for name in modules if name.partition('.')[0] not in shadowed and '*' not in shadowed}
+        modules.update(introduced)
+
 def _removed_names(tree, aliases):
-    """(line, name) of each use of the intent API 5.0 removed (`api.REMOVED`), read from the file's AST before it runs:
+    """(line, name) of each use of a retired intent API (`api.REMOVED`), read from the file's AST before it runs:
     a removed name imported from the SDK or read from its module (`fg.precedes`), `flow(..., transitions=...)`, and
     after `from flowguard.intent import *` a removed name the file reads without defining it."""
     modules = {'flowguard.intent', 'flowguard.intent.api'}
+    nodes = list(ast.walk(tree))
     star = any(isinstance(node, ast.ImportFrom) and node.module in modules and any(a.name == '*' for a in node.names)
-               for node in ast.walk(tree))
-    bound = {name for node in ast.walk(tree) for name in (
-        [node.name] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-        else [a.asname or a.name.partition('.')[0] for a in node.names if a.name != '*']
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-        else [node.id] if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
-        else [node.arg] if isinstance(node, ast.arg) else [])}
+               for node in nodes)
+    if star:
+        from ..structure.extract import own_nodes
+
+        def bound_names(scope):
+            return {name for node in scope for name in (
+                [node.name] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                else [a.asname or a.name.partition('.')[0] for a in node.names if a.name != '*']
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+                else [node.id] if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+                else [node.arg] if isinstance(node, ast.arg) else [])}
+
+        # A parameter of another function cannot shadow a use in the module's own body.
+        module_nodes = set(own_nodes(tree.body))
+        module_bound = bound_names(module_nodes)
+        bound = bound_names(nodes)
+    state_reads = set(_retired_state_reads(tree)) if any(
+        isinstance(node, ast.Attribute) and node.attr == 'states' for node in nodes) else ()
     found = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.ImportFrom) and node.module in modules:
             found.extend((a.lineno, a.col_offset, a.name) for a in node.names if a.name in REMOVED)
-        elif isinstance(node, ast.Attribute) and node.attr in REMOVED and aliases.get(ast.unparse(node.value)) == '@module':
-            found.append((node.lineno, node.col_offset, node.attr))
-        elif (isinstance(node, ast.Name) and star and node.id in REMOVED and node.id not in bound
-              and isinstance(node.ctx, ast.Load)):
+        elif isinstance(node, ast.Attribute) and node.attr in REMOVED:
+            reached = node in state_reads if node.attr == 'states' else aliases.get(ast.unparse(node.value)) == '@module'
+            if reached:
+                found.append((node.lineno, node.col_offset, node.attr))
+        elif (isinstance(node, ast.Name) and star and node.id in REMOVED and isinstance(node.ctx, ast.Load)
+              and node.id not in (module_bound if node in module_nodes else bound)):
             found.append((node.lineno, node.col_offset, node.id))
         elif (isinstance(node, ast.Call) and api_call_name(node, aliases) == 'flow'
               and any(key.arg == 'transitions' for key in node.keywords)):
@@ -139,7 +184,7 @@ class Model:
     def __init__(self, cfg):
         self.cfg = cfg
         self.deep = False
-        self.rules, self.states, self.flows = {}, {}, {}
+        self.rules, self.flows = {}, {}
         self.anchor_index = None
         self.map_seconds = 0.0          # the build that loads the anchors, if this model needed one
         self.map_work = {}
@@ -178,8 +223,8 @@ class Model:
     def declared_items(self):
         result = [f'{rel}::load' for rel in self.files if any(e['file'] == rel for e in self.errors)]
         result += [f'{self.file_of[r.id]}::{name}' for r in self.rules.values() for name in self.items_of(r)]
-        result += [f'{self.file_of[r.id]}::{name}' for items, part in ((self.states, 'states'), (self.flows, 'flow'))
-                   for r in items.values() for name in item_names(r.id, kind=part)]
+        result += [f'{self.file_of[flow.id]}::{name}' for flow in self.flows.values()
+                   for name in item_names(flow.id, kind='flow')]
         return sorted(result)
 
 
@@ -385,6 +430,10 @@ def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: o
         model.errors.extend(errors)
         if import_test is None and (tree is None or errors):
             continue
+        if import_test is not None and any(is_retired_message(error['msg']) for error in errors):
+            # Pytest still collects the load item. An obsolete SDK name must stop the file before import.
+            model.test_modules[rel] = None
+            continue
         try:
             module = import_test() if import_test is not None else _private_module(path)
         except BaseException as error:
@@ -409,7 +458,7 @@ def load(cfg: Config | None = None, root: Path | None = None, *, anchor_index: o
             if item.id in model.file_of:
                 model.errors.append(dict(file=rel, line=item.line, msg=f'duplicate declaration {item.id}'))
                 continue
-            owner = model.rules if isinstance(item, Rule) else model.states if isinstance(item, States) else model.flows
+            owner = model.rules if isinstance(item, Rule) else model.flows
             owner[item.id], model.file_of[item.id] = item, rel
     needs_anchors = model.flows or any(rule.anchors for rule in model.rules.values())
     if needs_anchors:
@@ -451,7 +500,7 @@ def _validate(model):
     def refuse(item, message, line=None):
         model.errors.append(dict(file=model.file_of[item.id], line=line or item.line, msg=f'{item.id}: {message}'))
 
-    for item in [*model.rules.values(), *model.states.values(), *model.flows.values()]:
+    for item in [*model.rules.values(), *model.flows.values()]:
         try:
             parse_source(item.source)
         except IntentError as error:

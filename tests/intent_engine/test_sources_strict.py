@@ -421,39 +421,20 @@ def test_an_intent_owner_source_superseded_in_this_task_is_red_and_one_supersede
     base = _commit(tmp_path, {'tests/intent/days.py': INTENT.format(source='owner R1')})
     assert _state(tmp_path, 'owner R1', base)[0] == 'ok'
     store_request(tmp_path, b'Four days.\n', identifier='R2', supersedes=['R1'])
-    assert _state(tmp_path, 'owner R1', base) == ('red', 'R1 is no longer current -> cite the current request')
-    assert _state(tmp_path, 'owner R1', None) == ('grey', 'R1 is no longer current -> cite the current request')   # 4.2.1
+    gone = 'R1 is no longer current -> cite the current request'
+    assert _state(tmp_path, 'owner R1', base) == ('red', gone)
+    engine, rule = _engine(tmp_path, 'owner R1', base)
+    result = engine.run_rules(rule)
+    assert gone in result['red'] and result['source_baseline'] == base, result
+    assert _state(tmp_path, 'owner R1', None) == ('grey', gone)   # 4.2.1
+    engine, rule = _engine(tmp_path, 'owner R1', None)
+    result = engine.run_rules(rule)
+    assert gone in result['grey'] and gone not in result['red'], result
     base = _commit(tmp_path, message='R2 stored')
     assert _state(tmp_path, 'owner R1', base)[0] == 'before'
-
-
-STATES = '''
-    from flowguard.intent import states
-    states('shop:Hire.status', ['open'], source={source!r})
-'''
-
-
-def _declarations(tmp_path, source, baseline):
-    _write(tmp_path, {'tests/intent/days.py': STATES.format(source=source)})
-    engine = Engine(load(load_config(tmp_path)))
-    engine.baseline = baseline
-    return [engine.run_states(engine.m.states['states:shop:Hire.status'])]
-
-
-def test_states_judge_their_source_against_the_baseline_too(tmp_path):
-    _project(tmp_path, **{'shop.py': 'class Hire:\n    def open(self):\n        self.status = "open"\n'})
-    store_request(tmp_path, b'Only open.\n', identifier='R1')
-    base = _commit(tmp_path, {'tests/intent/days.py': STATES.format(source='owner R1')})
-    assert [result['verdict'] for result in _declarations(tmp_path, 'owner R1', base)] == ['ok']
-    store_request(tmp_path, b'Open or held.\n', identifier='R2', supersedes=['R1'])
-    gone = 'R1 is no longer current -> cite the current request'
-    # D27: a request stored in this task supersedes the cited one: red, as for a rule.
-    assert all(gone in result['red'] and result['source_baseline'] == base for result in _declarations(tmp_path, 'owner R1', base))
-    # Without a baseline 4.2.1's colour stays: grey.
-    assert all(gone in result['grey'] and gone not in result['red'] for result in _declarations(tmp_path, 'owner R1', None))
-    base = _commit(tmp_path, message='R2 stored')
-    for result in _declarations(tmp_path, 'owner R1', base):
-        assert gone not in result['red'] + result['grey'] and result['before'] == [gone], result
+    engine, rule = _engine(tmp_path, 'owner R1', base)
+    result = engine.run_rules(rule)
+    assert gone not in result['red'] + result['grey'] and result['before'] == [gone], result
 
 
 # ---- dependency records ------------------------------------------------------------------------------------------
