@@ -745,6 +745,7 @@ def test_a_rule_citing_a_request_that_is_no_text_keeps_the_conflict_of_the_other
     conflict = ('conflict THREE vs FOUR at days=4: F vs T (1 of 6 shared cells) (owner R3; THREE cites '
                 + ('R1 "three"' if three.startswith('R1') else 'owner R1 "three"') + ", which does not hold) -> the words "
                 "THREE cites and the owner's words behind FOUR disagree; only the owner can settle which holds")
+    step = ' -> rules THREE and FOUR conflict; only the owner can choose which holds'
     unreadable = f"{UNREADABLE.format(rid='R1')} -> {REREAD.format(rid='R1')}"
     bootstrap = 'import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))'
     ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q', '-rf', '-p', 'no:cacheprovider'],
@@ -756,9 +757,11 @@ def test_a_rule_citing_a_request_that_is_no_text_keeps_the_conflict_of_the_other
     assert [line[:len('FAILED tests/intent/days.py::THREE[rules] - conflict THREE vs FOUR at days=4:')] for line in failed] \
         == ['FAILED tests/intent/days.py::FOUR[rules] - conflict THREE vs FOUR at days=4: ',
             'FAILED tests/intent/days.py::THREE[rules] - conflict THREE vs FOUR at days=4:'], output
-    headline, red = cli_fixture.block(ran)
-    assert ': 2 red;' in headline and red.startswith('red: rule FOUR: conflict'), output
-    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    headline, red_four, red_three = cli_fixture.block(ran)
+    assert ': 2 red;' in headline, output
+    evidence = conflict.replace(' -> ', ': ')
+    assert red_four.startswith(f'red: rule FOUR: {evidence}') and red_four.endswith(step), output
+    assert red_three.startswith(f'red: rule THREE: {evidence}') and red_three.endswith(step), output
     shown = cli_fixture.last(root)
     assert f'    FOUR: {conflict}' in shown.splitlines() and f'    THREE: {conflict}' in shown.splitlines(), shown
     assert (f'    THREE: {unreadable}' in shown.splitlines()) is three.startswith('R1'), shown   # red; owner R1 grey
@@ -766,9 +769,10 @@ def test_a_rule_citing_a_request_that_is_no_text_keeps_the_conflict_of_the_other
     assert cli_fixture.block(capsys.readouterr().out)[1:] == []      # intent rules run in pytest, not in the static check
     assert cli_fixture.check(cfg) == 1
     text = capsys.readouterr().out
-    headline, red = cli_fixture.block(text)
-    assert ': 2 red;' in headline and red.startswith('red: rule THREE: conflict'), text
-    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    headline, checked_three, checked_four = cli_fixture.block(text)
+    assert ': 2 red;' in headline, text
+    assert checked_three.startswith(f'red: rule THREE: {evidence}') and checked_three.endswith(step), text
+    assert checked_four.startswith(f'red: rule FOUR: {evidence}') and checked_four.endswith(step), text
     for rule_id in ('FOUR', 'THREE'):
         assert cli_fixture.main(['--root', root, 'show', rule_id], cwd=root) == 0
         lines = capsys.readouterr().out.splitlines()
@@ -835,14 +839,12 @@ def test_a_record_that_is_no_text_keeps_its_fact_on_the_block_line_and_its_own_s
     assert ran.returncode == 1, ran.stdout + ran.stderr
     def verify(lines):
         assert ': 1 red, 1 not compared;' in lines[0], lines
-        three = next(line for line in lines if line.startswith('red: rule THREE: '))
-        assert 'R2.md is no UTF-8 or UTF-16 text' in three, lines
-        # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-        assert three.endswith('... more: python -m flowguard show --last'), lines
+        red = f"red: rule THREE: {reply} -> {REREAD_CHOICE.format(rid='R2')}"
+        assert [line for line in lines[1:] if line.startswith('red: ')] == [red], lines
         assert any(line.startswith('not compared: WEEKS[rules] (R1: .flowguard/requests/R1.md is no UTF-8 or UTF-16 text')
                    for line in lines), lines
         shown = cli_fixture.last(root)
-        assert f"red: rule THREE: {reply} -> {REREAD_CHOICE.format(rid='R2')}" in shown.splitlines(), shown
+        assert red in shown.splitlines(), shown
 
     verify(cli_fixture.block(ran))
     assert cli_fixture.check(cfg) == 1

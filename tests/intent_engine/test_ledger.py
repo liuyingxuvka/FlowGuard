@@ -46,6 +46,7 @@ def lookup(values, key, strict):
         return None
 '''
 REASON = 'a missing key in lenient mode is the answer: the caller shows the value as unknown'
+LOOSENING_ACTION = "name it in your report; loosening an agreement is the owner's decision"
 
 
 def evaluate(root, baseline=None):
@@ -183,10 +184,16 @@ def test_ledger_summary_distinguishes_archives_from_production(tmp_path, capsys,
         out = capsys.readouterr().out.splitlines()
         assert out[0] == f'FlowGuard fallback ledger: 3 entries (3 legacy: {labels}), 3 code handlers; 0 red, 0 unverified'
         if archives is None:
-            # U4 a): the ledger written after the task start adds three entries, named once in one loosened line
-            [added] = out[1:]
-            assert added.startswith('loosened: ledger: ') and ':old_reader:Exception entry added -> ' in added, out
-            assert added.endswith(' +2 more: run check --static, then show --last'), out
+            # The ledger written after the task start adds three entries, each with its own action.
+            display_paths = {
+                'docs/releases/fallback_example.py': 'releases/fallback_example.py',
+                'src/fallback_example.py': 'src/fallback_example.py',
+                test_file: Path(test_file).name,
+            }
+            assert out[1:] == [
+                f'loosened: ledger: {display_paths[file]}:old_reader:Exception entry added -> {LOOSENING_ACTION}'
+                for file in sorted(display_paths)
+            ], out
         else:
             assert out[1:] == [], out
         assert main(['new-task'], cwd=tmp_path) == 0
@@ -385,14 +392,13 @@ def test_the_sentinel_counts_the_ledger_reds_it_lists_and_leaves_a_removed_secti
     title, *rows = block(failed)
     # the appended `lookup` is no agreement: the title counts the two reds alone
     assert re.search(r': 2 red; \d+\.\d s$', title), title
-    compact, = [said for said in rows if said.startswith('red: ')]
     step = 'python -m flowguard ledger check prints what to change'
-    assert compact.startswith('red: ledger: New unregistered fallback:'), compact
-    assert compact.endswith(f' -> {step} +1 more: python -m flowguard show --last'), compact
+    fallback = f'red: ledger: {listed[0].removeprefix("red: ")} -> {step}'
+    assert [said for said in rows if said.startswith('red: ')] == [
+        fallback.replace('src/shop/stock.py', 'stock.py'), 'red: ' + line], rows
     report = last(shop)
     assert [said for said in report.splitlines() if said.startswith('red: ')] == [
-        f'red: ledger: {listed[0].removeprefix("red: ")} -> {step}',
-        'red: .flowguard/' + line], report
+        fallback, 'red: .flowguard/' + line], report
 
 
 def test_word_count_reads_latin_words_and_cjk_characters():
@@ -1415,9 +1421,10 @@ def test_a_reviewed_legacy_entry_of_a_qt_slot_is_counted_as_reviewed_and_its_for
         assert ledger.open_legacy(cfg, graph) == []            # a reviewed handler is no longer listed as unreviewed
     checked = cli(pemel, 'ledger', 'check')
     assert checked.returncode == 0 and ledger.summary(result) in checked.stdout.splitlines(), checked.stdout
-    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
-    assert 'MainWindow.on_export_clicked:Exception entry changed (review changed)' in advisory
-    assert '+1 more: run check --static, then show --last' in advisory
+    assert [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')] == [
+        f'loosened: ledger: {key.removeprefix("src/pemel/")} entry changed (review changed) -> {LOOSENING_ACTION}'
+        for key in (SLOT, WORKER)
+    ], checked.stdout
     assert [(item.key, item.text) for item in result.loosened] == [
         (key, 'entry changed (review changed)') for key in (SLOT, WORKER)]
     # It stays legacy: the count cannot grow, and a second catch-all in the slot is red.
@@ -1468,10 +1475,10 @@ def test_a_named_suppress_is_listed_as_except_pass_is_and_a_broad_or_untyped_one
     assert checked.returncode == 0 and (
         'FlowGuard fallback ledger: 4 entries (2 legacy), 4 code handlers; 0 red, 0 unverified'
     ) in checked.stdout.splitlines(), checked.stdout
-    advisory, = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
-    assert 'cleanup_plain:FileNotFoundError entry added' in advisory
-    assert ('cleanup_staging:suppress(FileNotFoundError) entry added' in advisory
-            or '+1 more: run check --static, then show --last' in advisory)
+    assert [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')] == [
+        f'loosened: ledger: staging.py:{handler} entry added -> {LOOSENING_ACTION}'
+        for handler in ('cleanup_plain:FileNotFoundError', 'cleanup_staging:suppress(FileNotFoundError)')
+    ], checked.stdout
     # The same count, reason and rule as an except entry: a second one in the function is red until the count says 2.
     write(pemel, 'src/pemel/staging.py', PEMEL_STAGING.replace('        path.unlink()\n\n\ndef cleanup_plain',
           '        path.unlink()\n    with contextlib.suppress(FileNotFoundError):\n        path.with_suffix(".tmp").unlink()\n\n\ndef cleanup_plain'))

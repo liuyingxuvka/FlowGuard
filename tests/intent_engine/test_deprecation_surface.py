@@ -73,12 +73,15 @@ def test_a_pytest_session_says_each_removed_spelling_red_at_its_line_with_its_re
                    check=True, capture_output=True)
     done = run('-q', '-p', 'no:cacheprovider', pytest_run=True)
     assert done.returncode == 1 and ' passed' in done.stdout and 'failed' not in done.stdout, done.stdout + done.stderr
-    headline, red = _cli_fixture.block(done)
-    assert ': 2 red;' in headline and red.startswith('red: comment app.py:1: sensor was removed in 5.0'), done.stdout
-    saved = _cli_fixture.last(root)
-    assert [line for line in saved.splitlines() if line.startswith('red: ')] == [
+    headline, *daily = _cli_fixture.block(done)
+    assert ': 2 red;' in headline, done.stdout
+    reds = [
         'red: comment app.py:1: sensor was removed in 5.0 -> write # flowguard: same LIMIT',
-        'red: comment grace.py:1: owner NAME above a function was removed in 5.0 -> write # flowguard: same GRACE ref'], saved
+        'red: comment grace.py:1: owner NAME above a function was removed in 5.0 -> write # flowguard: same GRACE ref',
+    ]
+    assert daily == reds, done.stdout
+    saved = _cli_fixture.last(root)
+    assert [line for line in saved.splitlines() if line.startswith('red: ')] == reds, saved
     assert 'deprecated' not in done.stdout + done.stderr, done.stdout + done.stderr
 
 
@@ -148,8 +151,8 @@ def test_each_entry_point_rewrites_a_removed_spelling_with_every_file_and_the_re
         result, text = call()
         headline, *rows = block(result)
         compact = [line for line in rows if line.startswith('red: ')]
-        assert result.returncode == 1 and ': 3 red;' in headline and len(compact) == 1, (run, text)
-        assert 'python -m flowguard show --last' in compact[0], (run, text)
+        assert result.returncode == 1 and ': 3 red;' in headline and len(compact) == 3, (run, text)
+        assert sorted(line.rpartition(' -> ')[2] for line in compact) == sorted(step for _, step in wanted), (run, text)
         saved = last(root)
         _, current, *_ = saved.split(' last run: ')
         reds = sorted((line.removeprefix('red: comment ').partition(': ')[0], line.rpartition(' -> ')[2])

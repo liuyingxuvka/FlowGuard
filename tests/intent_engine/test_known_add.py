@@ -149,10 +149,7 @@ def test_a_site_on_a_sql_file_is_written_read_and_refused_as_a_site_of_any_other
     code, text = _static(tmp_path)
     assert code == 1 and 'Traceback' not in text and ': 1 red,' in text.splitlines()[0], text
     red, = [line for line in _block(text) if line.startswith('red: ')]
-    assert red.startswith('red: known.by-hand: '), red
-    # the line's one finding, cut to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5 review)
-    assert red.endswith(' -> correct the sites of [known.by-hand] in known.toml'
-                        '... more: python -m flowguard show --last'), red
+    assert red == f'red: known.by-hand: {nothing} -> correct the sites of [known.by-hand] in known.toml', red
     code, saved = _flowguard(tmp_path, 'show', '--last', '--full')
     assert code == 0 and [line for line in saved.splitlines() if line.startswith('red: ')] == [
         f'red: known.by-hand: {nothing} -> correct the sites of [known.by-hand] in .flowguard/known.toml'], saved

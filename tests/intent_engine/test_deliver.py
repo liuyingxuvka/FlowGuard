@@ -37,6 +37,23 @@ def test_a_fresh_member_of_a_family_that_can_be_red_is_red_with_its_subject_plac
     assert ignored == 0
 
 
+def test_daily_red_budget_uses_the_finding_family_when_the_name_differs():
+    members = (('m:f', 'src/a.py:f'),)
+    pairs = [('known-entry:known.limit', 'input'), ('comment:policy.py:1', 'input'), ('docs:policy.md:1', 'input'),
+             ('unverified:OWNER_RULE', 'rule'), ('same:FEE', 'same'), ('rule:ANOTHER_RULE', 'rule'), ('ledger:new', 'ledger')]
+    issues = [issue(name, family, *members, fresh=['m:f']) for name, family in pairs]
+    lines, _ = deliver(issues, touched_functions=(), touched_files=())
+    assert all('family' not in signals.line_data(line) for line in lines)
+    saved = [signals.line_data(line, include_family=True) for line in lines]
+    assert saved[0]['family'] == 'input' and saved[3]['family'] == 'rule' and 'family' not in saved[4]
+    headline, *daily = signals.render_block([Line(**data) for data in saved], title='result').splitlines()
+    assert headline == 'result'
+    assert daily == [
+        *(f'red: subject {pairs[index][0]}: a.py:f writes A -> fix m:f' for index in (0, 3, 4, 6, 1)),
+        f'red: +2 more (1 input, 1 rule) -> {signals.MORE}',
+    ]
+
+
 def test_an_old_member_is_before_only_when_the_change_touches_its_function_or_with_everything():
     assert kinds(deliver([PAIR], touched_functions={'m:g'}, touched_files=())[0]) == [
         ('red', 'pair:A>B', 'm:f'), ('before', 'pair:A>B', 'm:g')]
@@ -58,6 +75,24 @@ def test_a_known_entry_never_silences_a_fresh_red_and_is_named_in_its_detail(act
     lines, ignored = deliver([PAIR], touched_functions={'m:f'}, touched_files=(), known=known)
     assert kinds(lines) == [('red', 'pair:A>B', 'm:f')] and ignored == 0
     assert any('known.k' in text for text in lines[0].detail), lines[0].detail
+
+
+@pytest.mark.parametrize('name', ['rule.fee', 'rules:rule.fee', 'rule-site:rule.fee:fees.py:charge'])
+def test_crowded_impact_owner_rule_first(name):
+    rule = Line('impact', name, text='rule.fee governs settlement', step='review the owner rule')
+    copy = Line('impact', 'copy-peers:charge', text='the export has a separate fee copy', step='check the copy')
+    doc = Line('impact', 'doc:fees', text='fee document has an example: ' + 'context ' * 25)
+    reader = Line('impact', 'reader:fees', text='the export reads the rate')
+    known = Line('impact', 'known.fee', text='an older fee question may apply')
+    kinds = [doc, copy, reader, known, rule]
+    output = signals.render_block(kinds, title='result').splitlines()
+    assert output == [
+        'result',
+        'impact: rule.fee governs settlement | the export has a separate fee copy -> review the owner rule; '
+        f'check the copy +3 more: {signals.MORE}',
+    ]
+    assert signals.render_block(kinds, title='result', everything=True).splitlines()[1:] == [
+        f'impact: {line.text}' + (f' -> {line.step}' if line.step else '') for line in (rule, copy, doc, reader, known)]
 
 
 def test_a_fresh_member_of_a_structure_family_is_impact_and_keeps_the_finding_detail():

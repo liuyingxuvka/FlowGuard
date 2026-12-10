@@ -130,16 +130,11 @@ def test_legacy_rename_is_one_red_and_committing_cannot_authorize_the_new_key(tm
     assert cli.main(['check', '--static', '--base', original], cwd=tmp_path) == 1
     title, *rows = cli.block(capsys.readouterr().out)
     assert ': 1 red;' in title, title
-    compact, = [line for line in rows if line.startswith('red: ')]
     step = 'keep it in dispatch, catch named types and list them with their reason and rule, or let the error propagate'
-    assert compact.startswith('red: ledger: legacy entry'), compact
-    # the line's one finding, shortened to fit, ends with `...` and the pointer, no count: it read `+1 more` (U5
-    # review); its middle gave way, so `...` stands there too, and the step stays whole
-    assert compact.endswith(f' -> {step}... more: python -m flowguard show --last'), compact
-    assert '...' in compact.partition(' -> ')[0], compact
+    expected = f'red: ledger: {moved.red[0].text} -> {step}'
+    assert [line for line in rows if line.startswith('red: ')] == [expected], rows
     receipt = cli.last(tmp_path)
-    assert [line for line in receipt.splitlines() if line.startswith('red: ')] == [
-        f'red: ledger: {moved.red[0].text} -> {step}'], receipt
+    assert [line for line in receipt.splitlines() if line.startswith('red: ')] == [expected], receipt
     path = ledger.path(cfg)
     path.write_text(path.read_text(encoding='utf-8').replace('policy.py:dispatch:', 'policy.py:run_command:'), encoding='utf-8')
     refused = evaluate(cfg, original)

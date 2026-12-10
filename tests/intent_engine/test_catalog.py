@@ -165,9 +165,8 @@ def test_the_red_of_an_invalid_entry_or_file_names_it_once(tmp_path, capsys):
     ''')
     _commit(tmp_path)
     assert cli.main(['--root', str(tmp_path), 'check', '--static']) == 1
-    headline, red = capsys.readouterr().out.splitlines()
-    assert ': 2 red;' in headline and red.startswith('red: rules.toml:'), (headline, red)
-    assert red.endswith('+1 more: python -m flowguard show --last'), red
+    headline, *daily = capsys.readouterr().out.splitlines()
+    assert ': 2 red;' in headline and len(daily) == 2, (headline, daily)
     assert cli.show_last(cfg) == 0
     findings = [line for line in capsys.readouterr().out.splitlines() if line.startswith('red: ')]
     assert findings == [
@@ -175,6 +174,7 @@ def test_the_red_of_an_invalid_entry_or_file_names_it_once(tmp_path, capsys):
         '-> move each entry under [rule.<id>] in .flowguard/rules.toml',
         "red: known.night-transfer: act is one of leave, ask, fix, ignore, reviewed, not 'later' "
         '-> correct [known.night-transfer] in .flowguard/known.toml']
+    assert daily == [line.replace('.flowguard/', '') for line in findings]
 
 BASE = 'sites = ["src/fees.py:fee"]\nwhy = "w"\nact = "leave"\n'
 
@@ -981,9 +981,11 @@ def test_untouched_known_result_and_changed_catalog_wording_are_explicit(tmp_pat
     _write(tmp_path, {'.flowguard/rules.toml': rules.replace('use the setter', 'for flags')})
     assert cli.static_check(cfg) == 0
     brief = capsys.readouterr().out
-    assert len([line for line in brief.splitlines() if line.startswith('loosened: ')]) == 1, brief
-    assert 'loosened: rule.flag changed source' in brief, brief
-    assert "loosening an agreement is the owner's decision" in brief, brief
+    loosened = [line for line in brief.splitlines() if line.startswith('loosened: ')]
+    assert loosened == [
+        f'loosened: rule.flag changed source -> {signals.LOOSENED_STEP}',
+        f'loosened: known.preview changed (act) -> {signals.LOOSENED_STEP}',
+    ], brief
     assert cli.show_last(cfg) == 0
     shown = capsys.readouterr().out
     assert 'loosened: rule.flag changed source' in shown and 'rules: rule.flag text changed' not in shown, shown
@@ -1953,9 +1955,9 @@ def _without_baseline(root, state):
 def _assert_broken_known_reports(root, block):
     from tests.intent_engine._cli_fixture import last
 
-    headline, red = block
-    assert red == (BROKEN_REDS[0].replace('.flowguard/known.toml', 'known.toml')
-                   + ' +1 more: python -m flowguard show --last'), red
+    headline, *reds = block
+    assert reds == [BROKEN_REDS[0].replace('.flowguard/known.toml', 'known.toml'),
+                    BROKEN_REDS[1].replace('.flowguard/known.toml', 'known.toml')], reds
     receipt = last(root).splitlines()
     starts = [index for index, line in enumerate(receipt) if line.startswith('FlowGuard ') and ' last run: ' in line]
     newest = receipt[starts[0] + 1:starts[1] if len(starts) > 1 else len(receipt)]

@@ -87,10 +87,11 @@ Offline CSV row for the same invoice: INV-42,6
 With FlowGuard enabled, the same two tests run and the command exits `1`. The report shows the fee mismatch and the broad fallback.
 
 ```console
-red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together +1 more: python -m flowguard show --last
+red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
+red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 ```
 
-The demo also prints both red findings in full with `show --last`.
+The demo ends by showing the saved run with `show --last`.
 
 > **An example of how your AI could explain it**
 > *“The two tests passed. For a bill five days overdue, checkout adds 4 and the CSV job adds 6. The new helper can hide an error by returning 0.”*

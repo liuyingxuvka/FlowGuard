@@ -8,7 +8,7 @@ reports what the working tree adds, `--all` also what the baseline already had.
 """
 import pytest
 
-from tests.intent_engine.test_class_writers import _compact_red
+from tests.intent_engine.test_class_writers import _daily_reds
 from tests.intent_engine.test_static_check import _commit, _flowguard, _last, _lines, _static, _static_details, _write
 
 SCHEMA = '''
@@ -83,14 +83,17 @@ def test_a_typescript_true_holds_a_together_value_spelled_true_or_True(tmp_path,
     seed = (tmp_path / 'prisma/seed.ts').read_text(encoding='utf-8')
     _write(tmp_path, {'src/employee.service.ts': service + IMPORT + DISABLED, 'prisma/seed.ts': seed + SEED_TEAM})
     code, text = _static(tmp_path)
-    assert code == 1 and _compact_red(text, 2).endswith('+1 more: python -m flowguard show --last'), text
-    reds = [line for line, _ in _last(tmp_path, 'red: ')]
-    assert sorted(reds) == [
+    assert code == 1, text
+    expected = [
         f'red: together Employee.name: prisma/seed.ts:seedTeam writes Employee.name without '
         f'Employee.planningEnabled={spelled} (creates only) -> also write Employee.planningEnabled={spelled} in seedTeam',
         f'red: together Employee.name: src/employee.service.ts:addDisabled writes Employee.name without '
         f'Employee.planningEnabled={spelled} (creates only) -> also write Employee.planningEnabled={spelled} in addDisabled',
-    ], reds
+    ]
+    assert sorted(line for line, _ in _last(tmp_path, 'red: ')) == expected
+    assert sorted(_daily_reds(text, 2)) == [
+        expected[1].replace('src/employee.service.ts:', 'employee.service.ts:'),
+        expected[0].replace('prisma/seed.ts:', 'seed.ts:')], text
 
 
 JOB = '''
@@ -142,13 +145,14 @@ def test_a_python_or_sql_bool_or_none_holds_a_together_value_in_either_spelling(
     _commit(tmp_path, {'jobs.py': JOB % (true, null, true)})
     _write(tmp_path, {'jobs.py': (JOB % (true, null, true)) + JOB_CHANGES})
     code, text = _static(tmp_path)
-    assert code == 1 and _compact_red(text, 3).endswith('+2 more: python -m flowguard show --last'), text
-    reds = [line for line, _ in _last(tmp_path, 'red: ')]
-    assert sorted(reds) == [
+    assert code == 1, text
+    expected = [
         f'red: together Job.phase: jobs.py:claim writes Job.phase without Job.owner={null} -> also write Job.owner={null} in claim',
         f'red: together Job.phase: jobs.py:pause writes Job.phase without Job.active={true} -> also write Job.active={true} in pause',
         f'red: together jobs.phase: jobs.py:stop writes jobs.phase without jobs.active={true} -> also write jobs.active={true} in stop',
-    ], reds
+    ]
+    assert sorted(line for line, _ in _last(tmp_path, 'red: ')) == expected
+    assert sorted(_daily_reds(text, 3)) == expected, text
 
 
 RUNNER = '''

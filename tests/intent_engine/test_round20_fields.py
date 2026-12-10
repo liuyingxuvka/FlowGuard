@@ -174,15 +174,14 @@ def test_the_scenario_route_with_a_calibrated_event_anchor_still_checks_its_rule
     assert 'FAILED tests/intent/notices.py::NOTICE[shop.notices.send_notice:rows]' in text, text
     notice = ('red: rule NOTICE: days=4: rule True, code False at shop/notices.py:send_notice (1 of 6 cells disagree) (+1 more) '
               '-> change the code so shop/notices.py:send_notice follows rule NOTICE')
+    flow = ('red: flow NOTICE_SENT: tests/test_notices.py::test_notice/NOTICE_CASE#1: relation NOTICE disagrees at answer: '
+            'expected True, actual False -> make the observed path follow flow NOTICE_SENT')
     title, *summary = block(result)
     assert ': 2 red,' in title, title
-    assert [line for line in summary if line.startswith('red: ')] == [
-        notice + ' +1 more: python -m flowguard show --last'], summary
+    assert [line for line in summary if line.startswith('red: ')] == [notice, flow], summary
     shown = last(shop).splitlines()
-    assert notice in shown, shown
+    assert [line for line in shown if line.startswith('red: ')] == [notice, flow], shown
     assert '    days=4: rule True, code False at shop/notices.py:send_notice (1 of 1 rows disagree, row L10)' in shown, shown
-    assert ('red: flow NOTICE_SENT: tests/test_notices.py::test_notice/NOTICE_CASE#1: relation NOTICE disagrees at answer: '
-            'expected True, actual False -> make the observed path follow flow NOTICE_SENT') in shown, shown
 
 
 # ---- the comment syntax ------------------------------------------------------------------------------

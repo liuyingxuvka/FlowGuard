@@ -427,8 +427,7 @@ def _assert_package_reds(root, text):
         for package in ('api', 'web')
     ]
     assert any(line.startswith('FlowGuard ') and ': 2 red;' in line for line in text.splitlines()), text
-    assert [line for line in text.splitlines() if line.startswith('red: ')] == [
-        exact[0] + ' +1 more: python -m flowguard show --last'], text
+    assert [line for line in text.splitlines() if line.startswith('red: ')] == exact, text
     saved = cli(root, 'show', '--last')
     assert saved.returncode == 0, saved.stdout + saved.stderr
     assert [line for line in saved.stdout.splitlines() if line.startswith('red: ')] == exact, saved.stdout

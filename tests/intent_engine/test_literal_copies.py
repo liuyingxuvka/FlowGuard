@@ -28,14 +28,13 @@ def test_marked_constants_compare_across_types_and_keep_baseline_history(tmp_pat
     _write(root, {'app/package.py': 'DEVELOPER_FILES = ("tests", ".git", ".venv")\n'})
     code, shown = _flowguard(root, 'check', '--static', '--base', 'HEAD')
     assert code == 0 and ': 0 red, 2 loosened;' in shown.splitlines()[0], shown
-    assert _block(shown) == [
-        'loosened: same DEVFILES removed from package.py:DEVELOPER_FILES; '
-        'same DEVFILES still marks 0 constants -> name it in your report +1 more: python -m flowguard show --last'], shown
-    code, receipt = _flowguard(root, 'show', '--last', '--full')
-    assert code == 0 and [line for line in receipt.splitlines() if line.startswith('loosened: ')] == [
+    recorded = [
         f'loosened: same DEVFILES removed from app/{file}:DEVELOPER_FILES; same DEVFILES still marks 0 constants '
         "-> name it in your report; loosening an agreement is the owner's decision"
-        for file in ('package.py', 'scan.py')], receipt
+        for file in ('package.py', 'scan.py')]
+    assert _block(shown) == [line.replace('from app/', 'from ') for line in recorded], shown
+    code, receipt = _flowguard(root, 'show', '--last', '--full')
+    assert code == 0 and [line for line in receipt.splitlines() if line.startswith('loosened: ')] == recorded, receipt
 
 
 def test_nonliteral_assignment_cannot_hold_a_same_agreement(tmp_path):

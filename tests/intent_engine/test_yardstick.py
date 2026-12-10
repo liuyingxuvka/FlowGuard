@@ -364,8 +364,12 @@ def preview(values):
                     + fallback_runs.entry(new_key), encoding='utf-8')
     checked = fallback_runs.cli(shop, 'check', '--static')
     assert checked.returncode == 0 and 'red: ledger:' not in checked.stdout, checked.stdout + checked.stderr
-    advisory = _one_loosening(checked.stdout)
-    assert 'stock.py:lookup:KeyError entry changed (count +1)' in advisory
+    advisories = [row for row in checked.stdout.splitlines() if row.startswith('loosened: ')]
+    step = "name it in your report; loosening an agreement is the owner's decision"
+    assert advisories == [
+        f'loosened: ledger: stock.py:lookup:KeyError entry changed (count +1) -> {step}',
+        f'loosened: ledger: stock.py:preview:KeyError entry added -> {step}',
+    ], checked.stdout
     full = _cli_fixture.last(shop)
     assert f'{new_key} entry added' in full and 'count: 1 to 2' in full
 

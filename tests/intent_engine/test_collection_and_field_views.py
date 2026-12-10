@@ -49,7 +49,7 @@ def test_agreements_include_typed_collection_changes_and_preserve_baseline(tmp_p
             journal.tags.append(note)
     '''})
     code, text = _static(root)
-    assert code == 1 and ': 2 red' in text and sum(line.startswith('red: ') for line in text.splitlines()) == 1, text
+    assert code == 1 and ': 2 red' in text and sum(line.startswith('red: ') for line in text.splitlines()) == 2, text
     saved = show(root, '--last')
     assert any(line.startswith('red: writers Journal.items: journal.py:slip changes Journal.items in place (extend) outside')
                for line in saved), saved
@@ -65,7 +65,7 @@ def test_agreements_include_typed_collection_changes_and_preserve_baseline(tmp_p
             journal.total += 1
     '''})
     code, text = _static(root)
-    assert code == 1 and ': 2 red' in text and sum(line.startswith('red: ') for line in text.splitlines()) == 1, text
+    assert code == 1 and ': 2 red' in text and sum(line.startswith('red: ') for line in text.splitlines()) == 2, text
     saved = show(root, '--last')
     assert {line for line in saved if line.startswith('red: ')} == {
         'red: writers Journal.items: journal.py:append_outside changes Journal.items in place (append) '

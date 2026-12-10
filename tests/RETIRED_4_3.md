@@ -479,7 +479,7 @@ the removed mechanism and the design section. Every assertion of such a test tha
 - `tests/intent_engine/test_static_check.py::test_the_overflow_of_a_pytest_session_against_flowguard_base_keeps_that_base_as_base` (renamed)
   - **Removed mechanism.** the `lead: plus N entries: python -m flowguard check --static --base X --leads` overflow line of a pytest session (label-spelling leads are 5.0-deprecated and get no line; the block's overflow is `+N more: python -m flowguard show --last`)
   - **Design.** 4.7 budgets, 3.4, D6, D14
-  - **Still covered by.** `test_static_check.py::test_a_pytest_session_against_flowguard_base_names_that_base`, `test_signals.py::test_the_compact_guard_keeps_one_line_per_kind_and_the_headline_counts_every_finding`
+  - **Still covered by.** `test_static_check.py::test_a_pytest_session_against_flowguard_base_names_that_base`, `test_signals.py::test_the_guard_counts_every_finding_and_folds_only_the_compact_kinds`
 
 - `tests/intent_engine/test_signals.py::test_path_changes_use_named_order_and_quiet_runs_print_nothing` (renamed)
   - **Removed mechanism.** the `path` line of a test whose observed event path changed (a report's `paths`, empty in every run since stage 2 removed the event replay)

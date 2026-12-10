@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from flowguard.intent import cache, cli, signals
+from flowguard.intent import cache, cli
 from flowguard.intent.config import load_config
 from tests.intent_engine._cli_fixture import block, last
 from tests.intent_engine.test_static_check import _commit, _flowguard, _write
@@ -43,10 +43,13 @@ def test_partial_run_keeps_runtime_reds_and_a_known_finding_discoverable(tmp_pat
     _write(tmp_path, {'src/app/fees.py': before + 'amount + 2' + after})
     complete = run(tmp_path)
     compact = block(complete)
-    [red] = [line for line in compact if line.startswith('red: ')]
     assert complete.returncode == 1 and '2 red, 1 changed;' in compact[0], complete.stdout
-    assert red.startswith('red: rule WINDOW: days=4: rule False, code True at orders.py:accept'), complete.stdout
-    assert red.endswith(' +1 more: python -m flowguard show --last') and signals._width(red, ('orders.py',)) <= 200, red
+    assert [line for line in compact if line.startswith('red: ')] == [
+        'red: rule WINDOW: days=4: rule False, code True at orders.py:accept (1 of 6 cells disagree) (+1 more) '
+        '-> orders.py:accept is unchanged since the task start; this change edits src/app/fees.py',
+        'red: same FEE: on amount=10: the reference fees.py:fee returns 11, fees.py:preview returns 12 '
+        '-> make fees.py:preview agree with the reference',
+    ], complete.stdout
     receipt = last(tmp_path)
     assert [line for line in receipt.splitlines() if line.startswith('red: ')] == [
         'red: rule WINDOW: days=4: rule False, code True at src/app/orders.py:accept (1 of 6 cells disagree) (+1 more) '
