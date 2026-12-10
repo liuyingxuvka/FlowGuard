@@ -64,11 +64,13 @@ class Line:
                                 # finding's other copies, which its text may leave unnamed (`deliver`)
     detail: tuple = ()          # further lines only `show --last` prints
     family: str = field(default='', kw_only=True)  # red finding family when the name does not identify it
+    coverage_affected: bool = field(default=False, kw_only=True)  # a verified edit to a binding this site reads
 
 
 def line_data(line, *, include_family=False):
     """The saved line shape, optionally with its family for a pending combined report."""
     data = asdict(line)
+    del data['coverage_affected']
     if not include_family or not line.family:
         data.pop('family')
     return data
@@ -226,7 +228,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     entry with `everything`) and that has no line yet is `known`, naming the sites this change touches (every site
     when it touches none) and how many sites the entry has. A known line of an ask entry gives its question after
     its places. `extra` are lines already of their kind
-    (changed, impact, loosened, not compared), and pending known removals. A removed entry without an open question
+    (changed, impact, loosened, not compared), and pending known removals. Located reviews and unfinished comparisons
+    outside the change stay in the receipt but leave the ordinary title and block. A removed entry without an open question
     whose finding was checked and is absent becomes `resolved`. Lines are unique by (kind, name, function), the first one kept.
     A part's place is one 'path:symbol' (the line reads `{subject}: {place} {what}`, before `{subject} at {place} was
     broken at task start`) or a tuple of them that `what` names itself (`{subject}: {what}`; before: `{subject}
@@ -369,7 +372,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
                 line = Line(line.kind, line.name, line.function, line.text, line.step, line.places, line.detail)
         if line.kind not in KINDS:
             raise ValueError(f'{line.name}: kind {line.kind!r} is not one of signals.KINDS')
-        lines.append(line)
+        lines.append(_coverage_visibility(line, touched_functions, touched_files, everything))
     unique = {}
     for line in lines:
         unique.setdefault((line.kind, line.name, line.function), line)
@@ -474,6 +477,25 @@ def _untouched(line):
     return line.kind == 'not compared' and UNTOUCHED_COMPARISON in line.detail
 
 
+def _coverage_visibility(line, functions, files, everything):
+    """Keep old, located coverage gaps for inspection without including them in the ordinary block."""
+    if line.kind != 'not compared':
+        return line
+    detail = line.detail
+    marked = _untouched(line)
+    if not marked and NOT_COMPARED_REVIEW not in detail and NOT_COMPARED_UNFINISHED not in detail:
+        return line
+    paths = {_path_of(place) for place in line.places if place}
+    scope = NOT_COMPARED_SCOPE in detail or MAP_CHECKS_NOT_RUN in detail
+    # An existing mark on a specific function comes from the producer's comparison of that function.
+    touched = line.function in functions or (not (marked and line.function) and bool(paths & files))
+    if scope or line.coverage_affected or touched:
+        return replace(line, detail=tuple(item for item in detail if item != UNTOUCHED_COMPARISON)) if marked else line
+    if not everything and not marked and (line.function or paths):
+        return replace(line, detail=(*detail, UNTOUCHED_COMPARISON))
+    return line
+
+
 def standing_backlog(structure, legacy=None):
     """One snapshot of open structure issues (ID and short name, priority order) and unreviewed legacy fallbacks.
 
@@ -546,10 +568,11 @@ def saved_backlog(snapshot, shown):
             *(f'    {name}: {_unarrowed(short)}' for name, short in structure)]
 
 
-def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note='', baseline_context=''):
+def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', seconds, note='', baseline_context='',
+          everything=False):
     """The first line of a run: `FlowGuard 4.3 (since 99f025e): 1 red, 2 known; 3.4 s`. Every kind is counted before
     the budget, red always, the others when there are any. The standing backlog, the `not checked in this run` lines and
-    refusals of comparisons this change does not touch are outside the counts. `seconds` is FlowGuard's own work in the
+    untouched comparisons of ordinary reports are outside the counts. `seconds` is FlowGuard's own work in the
     run.
     `note` says what the run did not cover before the time, for a pytest session that ended before its selected tests had all run
     (`plugin.ended_early`: `0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`),
@@ -557,7 +580,8 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
     (`common.waited_note`: `0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it);
     8.5 s`); '' for a run that finished without either."""
     counts = Counter(line.kind for line in lines
-                     if line.name != STANDING_BACKLOG and line.kind != NOT_CHECKED and not _untouched(line))
+                     if line.name != STANDING_BACKLOG and line.kind != NOT_CHECKED
+                     and (everything or not _untouched(line)))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
     return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option, baseline_context)}): {", ".join(told)}'
             + (f'; {_one_line(note)}' if note else '') + f'; {seconds:.1f} s')
@@ -594,7 +618,7 @@ def render_block(lines, *, title, everything=False, files=(), tests_line=''):
     """
     lines = tuple(lines)
     snapshot = next((line for line in lines if line.name == STANDING_BACKLOG), None)
-    lines = sorted((line for line in lines if line.name != STANDING_BACKLOG and not _untouched(line)),
+    lines = sorted((line for line in lines if line.name != STANDING_BACKLOG and (everything or not _untouched(line))),
                    key=lambda line: KINDS.index(line.kind))
     names = _short_paths((path for line in lines for path in map(_path_of, line.places) if path), files, rooted=not everything)
     groups = defaultdict(list)

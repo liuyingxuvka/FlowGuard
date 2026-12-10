@@ -130,9 +130,11 @@ def test_width():
         assert 'not touched by this change' not in vitest_output.read_text(encoding='utf-8')
     assert not pytest_calls
 
-    for options in ((), ('--all',)):
-        assert main(['check', *options], cwd=tmp_path) == 0
-        assert 'not compared: WIDTH' not in capsys.readouterr().out
+    assert main(['check'], cwd=tmp_path) == 0
+    assert 'not compared: WIDTH' not in capsys.readouterr().out
+    assert main(['check', '--all'], cwd=tmp_path) == 0
+    complete = capsys.readouterr().out
+    assert '1 not compared' in complete and 'not compared: WIDTH (preview.py:8)' in complete, complete
     assert 'not touched by this change' in unchecked(tmp_path)['WIDTH (preview.py:8)']
     assert 'saved by check at ' in static('--all')
 

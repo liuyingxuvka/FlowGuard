@@ -1891,6 +1891,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                              for file, entry in data['files'].items()},
                 unplanned=[item for item in data['unplanned'] if item.get('anchored', False) or item['id'] in homed])
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
+    affected = {ident for ident, point in points.items() if point['changed'] or point.get('binding_edited')}
     argument_refusals = argument_refusals or {}
     function_tests = function_tests or {}
     function_tests = {ident: tests for ident, tests in function_tests.items()
@@ -1925,10 +1926,12 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     called = calls.keys() | argument_refusals.keys()
     issues, lines, unchecked = [], [], {}
     edited = set(data['touched'])           # the declarations this change adds, edits or removes
-    def skipped(subject, reasons, *, function='', places=(), needs_review=False):
-        entry = unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[], needs_review=False))
+    def skipped(subject, reasons, *, function='', places=(), needs_review=False, members=()):
+        entry = unchecked.setdefault((subject, function), dict(places=(), reasons=[], needs_review=False, affected=False))
+        entry['places'] = tuple(dict.fromkeys((*entry['places'], *places)))
         entry['reasons'].extend(reason for reason in reasons if reason not in entry['reasons'])
         entry['needs_review'] |= needs_review
+        entry['affected'] |= function in affected or any(member in affected for member in members)
     for item in data['unplanned']:
         if _inside(cfg, item['rel'], package):
             where = f'{item["rel"]}:{item["line"]}'
@@ -2004,11 +2007,12 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     # baseline: an old disagreement on one input cannot hide a pair newly broken on another (design 4.5).
     for name, left in cuts.items():
         if cut := signals.copy_cut(name, LIMIT, left):
-            places = tuple(f'{point["rel"]}:{point["target_line"]}' for point in points.values()
-                           if point['name'] == name and point['anchored'])
+            members = [point for point in points.values() if point['name'] == name and point['anchored']]
+            places = tuple(f'{point["rel"]}:{point["target_line"]}' for point in members)
             details, followup = _copy_cut_followup(cfg, package, left, static_reported=static_reported)
-            lines.append(signals.unfinished_copy_comparison(name, [cut.removeprefix(name + ': '), *details],
-                                                            followup, places=places))
+            line = signals.unfinished_copy_comparison(name, [cut.removeprefix(name + ': '), *details],
+                                                       followup, places=places)
+            lines.append(dataclasses.replace(line, coverage_affected=any(point['id'] in affected for point in members)))
     handled, agreed, compared_new, stopped_agreed = set(), set(), set(), set()
     comparisons = []
     missing = lambda answer: isinstance(answer, dict) and '$missing' in answer
@@ -2023,8 +2027,16 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         places = {target: f'{points[target]["rel"]}:{points[target]["fn"]}' for target in group}     # the 4.3 places
         reference = next((places[target] for target in group if points[target].get('owner')), None)
         samples = [row for row in rows.get(ident, ()) if row['same']]
-        recorded_keys = {json.dumps(record['args'], sort_keys=True) for target in group
-                         for record in calls.get(target, ()) if 'args' in record}
+        recorded_inputs = {}
+        for target in group:
+            for record in calls.get(target, ()):
+                if 'args' not in record:
+                    continue
+                key = json.dumps(record['args'], sort_keys=True)
+                files = recorded_inputs.setdefault(key, set())
+                file = record.get('test_file')
+                if isinstance(file, str) and file.isprintable():
+                    files.add(file)
         current_rows, compared_inputs = [], []
         rejected = (sum(argument_refusals.get(target, 0) for target in group)
                     if argument_refusals and recording_complete else 0)
@@ -2048,8 +2060,14 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             if len(answers) < 2:
                 continue
             if all(threw(answer) for _, answer in answers) and all(_same(answer, answers[0][1]) for _, answer in answers):
-                if row['call_key'] in recorded_keys:
-                    skipped(point['name'], ['all copies raised the same exception'], places=tuple(places.values()), needs_review=True)
+                if row['call_key'] in recorded_inputs:
+                    test_files = []
+                    for file in sorted(recorded_inputs[row['call_key']]):
+                        path = Path(file)
+                        if path.is_absolute() and '..' not in path.parts and path.is_relative_to(cfg.root):
+                            test_files.append(path.relative_to(cfg.root).as_posix())
+                    skipped(point['name'], ['all copies raised the same exception'], places=(*places.values(), *test_files),
+                            needs_review=True, members=group)
                     continue
             if len(answers) == len(group):
                 compared_inputs.append(inputs)
@@ -2078,7 +2096,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                                                files={points[target]['rel'] for target in group}))
         if unknown:
             skipped(point['name'], [f'the baseline of a copy could not run; now on {where}: {text}' for where, text, _, _ in unknown],
-                    places=tuple(places.values()), needs_review=True)
+                    places=tuple(places.values()), needs_review=True, members=group)
         if not compared_inputs:
             continue
         new = all(points[target]['old_skip'] == ABSENT for target in group)
@@ -2158,13 +2176,13 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             if not usable:
                 if ident in called or function_tests.get(ident):
                     skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) observation lacks the inputs this rule reads ({", ".join(rule.fields)})'],
-                            places=(declared, site), needs_review=True)
+                            places=(declared, site), needs_review=True, members=(ident,))
                 elif point.get('code_changed') and _inside(cfg, point['rel'], package):
                     if unreached(ident) and not rows.get(ident):
                         not_reached(ident)
                     else:
                         skipped(f'rule {rule.id}', [f'no comparable observation of {point["name"]} ({site})'],
-                                places=(declared, site), needs_review=True)
+                                places=(declared, site), needs_review=True, members=(ident,))
                 continue
             compared_rule = False
             for inputs, actual in usable:
@@ -2202,8 +2220,9 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         if entry['reasons']:
             point = points.get(function, {})
             hard = entry['needs_review'] or function in rule_targets or point.get('anchored', False)
-            lines.append(signals.not_compared(subject, entry['reasons'], function=function, places=entry['places'],
-                                              needs_review=hard))
+            line = signals.not_compared(subject, entry['reasons'], function=function, places=entry['places'],
+                                        needs_review=hard)
+            lines.append(dataclasses.replace(line, coverage_affected=entry['affected']))
     # What the change touches: the files it changed (read now: an intent file's or a document's change does not
     # change the plan), the TS/JS declarations whose code it added, changed or removed (not a change of what a function
     # reads alone, which changes its sealed text), and the members of same-name copies one of whose files it changed
