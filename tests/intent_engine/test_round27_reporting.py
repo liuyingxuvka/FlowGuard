@@ -50,10 +50,11 @@ def test_brief_keeps_multiple_writers_separate_from_open_structure_issues(monkey
     delete = replace(issue('delete:person', 'delete', member), short='delete Person')
     summary = health.summary([writers], 0, 0)
     monkeypatch.setattr(cache, 'structure_summary', lambda cfg: summary)
-    assert health.brief_lines(None) == [
-        '1 field has multiple writers and no writer agreement: Controller.dialog (last check; check --static --all lists each)']
+    assert health.brief_content(None) == ([
+        '1 field has multiple writers and no writer agreement: Controller.dialog (last check; check --static --all lists each)'], '')
     summary = health.summary([writers, delete], 0, 0)
-    lines = health.brief_lines(None)
+    lines, records = health.brief_content(None)
+    assert not records
     assert any('highest severity: delete Person' in line and 'Controller.dialog' not in line for line in lines), lines
     assert any('Controller.dialog' in line and 'highest severity' not in line for line in lines), lines
 

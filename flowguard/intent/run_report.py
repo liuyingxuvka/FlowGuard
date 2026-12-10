@@ -42,34 +42,35 @@ def _brief_line(text, more=0, tail=''):
     return (text if len(text) <= width else text[:width - 3] + '...') + tail
 
 
-def _rule_line(said, more=0, tail='', *, pointer=False):
+def _rule_line(said, more=0, tail='', *, pointer=False, every_task=False):
     """A rules.toml rule's line in the brief (`more` and `tail` as `_brief_line`) and, with `pointer`, in `show NAME`,
     where it ends with the command that shows the whole entry. One formatter names whose words its text is
     (`sources.Wording.heading`): the owner's own words are quoted whole, and where they do not fit the line says where to
     read them instead, never a cut quote (a cut can invert them)."""
     name = f'rule.{said.rule.id}'
+    delivery = ' (every task, not in AGENTS.md yet)' if every_task else ''
     command = f'python -m flowguard show {name}'
     catalog = 'python -m flowguard show rules'
     available = BRIEF_WIDTH - len(_brief_suffix(more, tail))
     show = f' ({command})' if pointer else ''
     if said.request_quote:
-        text = f'{said.heading(name)} "{said.rule.text}"'
+        text = f'{said.heading(name + delivery)} "{said.rule.text}"'
         if len(text) + len(show) <= available and len(text.splitlines()) == 1:
             return _brief_line(text, more, tail + show)
         quote_pointer = f' (quote: {command})'
         notice = f': {said.quote_notice()}'
         short_notice = f': {said.quote_notice(include_id=False)}'
-        room = available - len('rule....')
+        room = available - len('rule....') - len(delivery)
         if len(quote_pointer) + len(short_notice) > room:
             quote_pointer = f' (quote: {catalog})'
         if len(quote_pointer) + len(notice) > room:
             notice = short_notice
-        name_width = available - len(notice) - len(quote_pointer)
+        name_width = available - len(notice) - len(quote_pointer) - len(delivery)
         if len(name) > name_width:
             name = name[:name_width - 3] + '...'
-        return _brief_line(name + notice, more, quote_pointer + tail)
+        return _brief_line(name + delivery + notice, more, quote_pointer + tail)
 
-    label_width = len(said.heading(''))
+    label_width = len(said.heading(delivery))
     if len(show) + len('rule.... ...') + label_width > available:
         show = f' ({catalog})'
     name_width = available - len(show) - label_width - len(' ...')
@@ -79,7 +80,7 @@ def _rule_line(said, more=0, tail='', *, pointer=False):
     if len(name) > name_width:
         name = name[:name_width - 3] + '...'
     text = ' '.join(said.rule.text.splitlines())
-    return _brief_line(f'{said.heading(name)} {text}', more, tail + show)
+    return _brief_line(f'{said.heading(name + delivery)} {text}', more, tail + show)
 
 
 KNOWN_ORDER = {'ask': 0, 'fix': 2, 'leave': 3, 'ignore': 4, 'reviewed': 5}

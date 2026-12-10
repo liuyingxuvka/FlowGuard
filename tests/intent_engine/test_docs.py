@@ -389,7 +389,7 @@ def test_a_stale_region_is_named_only_when_this_change_edits_its_source_or_the_r
     constants, fields, values = (f'impact: FRONTEND_DOCUMENTATION.md:{line} generate {what} is out of date -> '
                                  'python -m flowguard docs rewrites it' for line, what in
                                  zip(lines, [f'constants {colors}', 'fields Customer', 'values GRANULARITIES']))
-    count = '3 generated regions are out of date (last check or docs run): python -m flowguard docs rewrites them'
+    count = 'records: 3 generated regions are out of date (last check or docs run): python -m flowguard docs rewrites them'
     def said(*options):
         code, text = _static(tmp_path, *options)
         assert code == 0, text
@@ -1424,7 +1424,7 @@ def test_an_old_values_region_is_named_by_a_file_that_declares_its_set_then_or_n
         assert code == 0, text
         return [line for line in text.splitlines() if 'generated region' in line]
     assert said() == []
-    assert brief() == ['2 generated regions are out of date, 1 of them cannot be written (last check or docs run): '
+    assert brief() == ['records: 2 generated regions are out of date, 1 of them cannot be written (last check or docs run): '
                        'python -m flowguard docs rewrites the others and says why']
     # Files that hold the set's or the field's name and declare no set say nothing.
     for path, old, new in ((health, "'degraded'", "'impaired'"), (alert, '{props.text}', '{props.text.trim()}'),
@@ -1455,13 +1455,13 @@ def test_an_old_values_region_is_named_by_a_file_that_declares_its_set_then_or_n
     assert code == 1 and out.splitlines() == [
         'docs/data.md:3 generate values Assignment.status: rewritten',
         'docs/data.md:8 generate values GRANULARITIES: 2 different value sets have that name'], out
-    assert brief() == ['1 generated region cannot be written (last check or docs run): python -m flowguard docs says why']
-    assert brief('new-task') == ['1 generated region cannot be written (last check or docs run): python -m flowguard docs says why']
+    assert brief() == ['records: 1 generated region cannot be written (last check or docs run): python -m flowguard docs says why']
+    assert brief('new-task') == ['records: 1 generated region cannot be written (last check or docs run): python -m flowguard docs says why']
     # One region out of date is counted alone (the first region now lists five values); after docs none is.
     _write(tmp_path, {month: 'export function monthly(): number { return 4; }\n'})
     assert said() == ['impact: docs/data.md:11 generate values GRANULARITIES is out of date '
                       '-> python -m flowguard docs rewrites it']
-    assert brief() == ['1 generated region is out of date (last check or docs run): python -m flowguard docs rewrites it']
+    assert brief() == ['records: 1 generated region is out of date (last check or docs run): python -m flowguard docs rewrites it']
     code, out = _flowguard(tmp_path, 'docs')
     assert code == 0 and out.splitlines() == ['docs/data.md:11 generate values GRANULARITIES: rewritten'], out
     assert brief() == [] and brief('new-task') == []

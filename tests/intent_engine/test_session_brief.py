@@ -784,6 +784,186 @@ def test_the_brief_stays_within_eight_lines_with_every_part_present(tmp_path, ca
                         'known.toml: python -m flowguard show rules'), lines
 
 
+def test_brief_layout_crowded_every_producer_fires(tmp_path, monkeypatch):
+    root, cfg = project(tmp_path, rules=0)
+    rules_toml(root, [(f'r{n}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."') for n in range(3)])
+    _known(root, [('fee', 'ask', 'Which fee applies?', ''), ('hold', 'ask', 'When may we hold it?', '')])
+    (root / 'AGENTS.md').write_text(RULES_43, encoding='utf-8')
+    monkeypatch.setattr(cli, '_brief_selection', lambda *args: ('last selection', ()))
+    head = git(root, 'rev-parse', 'HEAD')
+    lines = cli._brief(cfg, cache.read(cfg), head, '', runs=(),
+                       records='1 review expired',
+                       structure=['structure one', 'structure two', 'structure three', 'structure four'])
+    assert lines == [
+        brief_head(head),
+        'rule.r0 (AI summary): Rule number 0; +2 more: python -m flowguard show rules',
+        'records: 1 review expired',
+        'structure one',
+        'structure two',
+        'structure three',
+        'structure four',
+        f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
+        'python -m flowguard init rewrites it; rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs; '
+        '+3 more: 2 known (python -m flowguard show rules), 1 last-run fact (python -m flowguard show --last)',
+    ]
+
+
+def test_brief_never_drops_a_producer_silently(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    rules_toml(root, [(f'r{n}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."') for n in range(3)])
+    _known(root, [('ask', 'ask', 'Which fee applies?', '')])
+    (root / 'AGENTS.md').write_text(RULES_43, encoding='utf-8')
+    baseline, data = git(root, 'rev-parse', 'HEAD'), cache.read(cfg)
+    # A full brief has just enough space for every producer. For each smaller budget, retain the reading order
+    # and account for the omitted material with an existing command.
+    for budget in range(1, 9):
+        lines = cli._brief(cfg, data, baseline, '', runs=(), notices=('Task note',), records='1 review expired',
+                           structure=('Structure fact',), budget=budget)
+        assert len(lines) == budget, lines
+        assert lines[0].startswith(brief_head(baseline)), lines
+        rule_rows = [line for line in lines if line.startswith('rule.')]
+        if budget == 1:
+            assert '3 owner rules (python -m flowguard show rules)' in lines[0], lines
+        else:
+            assert rule_rows[0].startswith('rule.r0'), lines
+            if len(rule_rows) < 3:
+                assert f'+{3 - len(rule_rows)} more: python -m flowguard show rules' in rule_rows[-1], lines
+        assert any('FlowGuard rules block that differs' in line for line in lines) == (budget >= 3), lines
+        if budget < 3:
+            assert '1 instruction (python -m flowguard show AGENTS.md)' in lines[-1], lines
+        assert any(line.startswith('records: 1 review expired') for line in lines) == (budget >= 4), lines
+        if budget < 4:
+            assert '1 records note (python -m flowguard check --static --all)' in lines[-1], lines
+        assert any(line.startswith('Task note') for line in lines) == (budget >= 5), lines
+        if budget < 5:
+            assert '; Task note' in lines[0], lines
+        assert any(line.startswith('Structure fact') for line in lines) == (budget >= 6), lines
+        if budget < 6:
+            assert '1 structure note (python -m flowguard check --static --all)' in lines[-1], lines
+        assert any(line.startswith('known.ask:') for line in lines) == (budget >= 7), lines
+        if budget < 7:
+            assert '1 known (python -m flowguard show rules)' in lines[-1], lines
+
+
+def test_every_task_rules_reaching_agents_not_repeated(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    rules_toml(root, [('fee', 'Rule for fee edits.', 'doc SPEC.txt "The fourth day stays refused."'),
+                     ('always', 'Rule for every task.', 'doc SPEC.txt "The fourth day stays refused."')])
+    path = root / '.flowguard/rules.toml'
+    path.write_text(path.read_text(encoding='utf-8').replace('[rule.always]\n', '[rule.always]\nevery_task = true\n'),
+                    encoding='utf-8')
+    baseline, data = git(root, 'rev-parse', 'HEAD'), cache.read(cfg)
+    lines = cli._brief(cfg, data, baseline, '', runs=())
+    assert lines[1:] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task.',
+                         'rule.fee (AI summary): Rule for fee edits.']
+    lines = cli._brief(cfg, data, baseline, '', runs=(), budget=2)
+    assert lines[1:] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task; '
+                         '+1 more: python -m flowguard show rules']
+    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always'})
+    assert lines[1:] == ['rule.fee (AI summary): Rule for fee edits; +1 more: python -m flowguard show rules']
+    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always', 'fee'}, budget=2)
+    assert lines[1:] == ['rule.fee (AI summary): Rule for fee edits; +1 more: python -m flowguard show rules']
+    path.write_text('[rule.always]' + path.read_text(encoding='utf-8').partition('[rule.always]')[2], encoding='utf-8')
+    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always'})
+    assert lines[1:] == ['1 owner rules: python -m flowguard show rules']
+
+
+def test_brief_keeps_long_every_task_rule_label(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    name = 'fee-' * 60 + 'cap'
+    rules_toml(root, [(name, 'The same rate applies every time.', 'doc SPEC.txt "The fourth day stays refused."')])
+    path = root / '.flowguard/rules.toml'
+    path.write_text(path.read_text(encoding='utf-8') + 'every_task = true\n', encoding='utf-8')
+    baseline = git(root, 'rev-parse', 'HEAD')
+    [line] = cli._brief(cfg, cache.read(cfg), baseline, '', runs=())[1:]
+    assert '... (every task, not in AGENTS.md yet) (AI summary):' in line
+    assert line.endswith('(python -m flowguard show rules)') and len(line) <= cli.BRIEF_WIDTH
+
+
+def test_brief_overflow_names_the_right_rules_file(tmp_path, capsys):
+    root, cfg = project(tmp_path, rules=0)
+    (root / 'AGENTS.md').write_bytes(b'Bad \xe9 text\n')
+    (root / 'CLAUDE.md').write_text(RULES_43, encoding='utf-8')
+    assert cli.screen(cfg) == 0
+    note = capsys.readouterr().out.splitlines()[-1]
+    assert note.startswith('AGENTS.md is no UTF-8 or UTF-16 text:'), note
+    assert note.endswith('(+1 more: python -m flowguard show CLAUDE.md)'), note
+    baseline = git(root, 'rev-parse', 'HEAD')
+    [heading] = cli._brief(cfg, cache.read(cfg), baseline, '', runs=(), budget=1)
+    assert heading.endswith('+2 more: 2 instructions (python -m flowguard show AGENTS.md; '
+                            'python -m flowguard show CLAUDE.md)'), heading
+
+    # The named command shows the CLAUDE.md differences before the project-wide preview reports the unreadable file.
+    assert cli.main(['--root', str(root), 'show', 'CLAUDE.md']) == 2
+    output = capsys.readouterr()
+    assert output.out.startswith('show CLAUDE.md\nrule 3 differs'), output
+    assert 'AGENTS.md is no UTF-8 or UTF-16 text:' in output.err, output
+
+
+@pytest.mark.parametrize('content', ('<!-- flowguard:start --><!-- flowguard:end -->',
+                                     '## FlowGuard rules for the project agent\n'))
+def test_stale_empty_claude_block_has_a_working_preview(tmp_path, capsys, content):
+    root, cfg = project(tmp_path, rules=0)
+    path = root / 'CLAUDE.md'
+    path.write_text(content, encoding='utf-8', newline='\n')
+    assert cli.screen(cfg) == 0
+    assert 'CLAUDE.md holds a FlowGuard rules block that differs' in capsys.readouterr().out
+    assert cli.main(['--root', str(root), 'show', 'CLAUDE.md']) == 0
+    assert capsys.readouterr().out.startswith('show CLAUDE.md\nrule 1 differs\n  current: 1. (absent)'), content
+    assert path.read_text(encoding='utf-8') == content
+
+
+def test_brief_never_hides_transient_startup_details(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    rules_toml(root, [('limit', 'Keep the limit.', 'doc SPEC.txt "The fourth day stays refused."')])
+    (root / 'AGENTS.md').write_text(RULES_43, encoding='utf-8')
+    baseline = git(root, 'rev-parse', 'HEAD')
+    notices = tuple(f'Startup notice {number}' for number in range(1, 7))
+    lines = cli._brief(cfg, cache.read(cfg), baseline, '', runs=(),
+                       notices=notices, records='1 review expired')
+    assert len(lines) == 8, lines
+    assert all(any(note in line for line in lines) for note in notices), lines
+    assert lines[4] == 'Startup notice 4; Startup notice 5; Startup notice 6', lines
+    assert lines[5].startswith('rule.limit (AI summary):'), lines
+
+
+def test_hidden_ledger_fact_points_to_the_saved_result_and_the_current_check(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    baseline = git(root, 'rev-parse', 'HEAD')
+    past_ledger = {'stamp': None, 'lines': [{'kind': 'red', 'name': 'ledger:entry'}]}
+    [line] = cli._brief(cfg, cache.read(cfg), baseline, '', runs=(), past_ledger=past_ledger, budget=1)
+    assert line.endswith('+1 more: 1 last-run fact (python -m flowguard show --last; python -m flowguard ledger check)')
+
+
+def test_archive_location_newline_does_not_consume_another_row(tmp_path, monkeypatch):
+    root, cfg = project(tmp_path, rules=0)
+    baseline = git(root, 'rev-parse', 'HEAD')
+    monkeypatch.setattr(cli, 'request_checkout_lines', lambda _: ['Archive in worktree/one\ntwo'])
+    lines = cli._brief(cfg, cache.read(cfg), baseline, '', runs=(), budget=2)
+    assert len('\n'.join(lines).splitlines()) == 2
+    assert lines[-1] == repr('Archive in worktree/one\ntwo')
+
+
+def test_multiline_known_text_is_flat_only_in_the_brief(tmp_path, capsys):
+    root, cfg = project(tmp_path, rules=0)
+    path = root / '.flowguard/known.toml'
+    path.parent.mkdir()
+    raw = (b'[known.rate]\nsites = ["app.py:eligible"]\nact = "ask"\nwhy = "Need the amount."\n'
+           b'ask = """Which fee\napplies?"""\n'
+           b'[known.docs]\nsites = ["app.py:eligible"]\nact = "leave"\n'
+           b'why = """Keep the original policy.\nThe export still reads it."""\n')
+    path.write_bytes(raw)
+    assert cli.screen(cfg) == 0
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        'known.rate: open question for the owner: Which fee applies?',
+        'known.docs: left as it is: Keep the original policy. The export still reads it.']
+    assert cli.show_catalog(cfg, 'rules') == 0
+    detailed = capsys.readouterr().out
+    assert '    ask: Which fee\napplies?' in detailed
+    assert '    why: Keep the original policy.\nThe export still reads it.' in detailed
+    assert path.read_bytes() == raw
+
+
 def _last_run(cfg, baseline, lines, *, intent_collection=False):
     from dataclasses import asdict
     from flowguard.intent.signals import Line

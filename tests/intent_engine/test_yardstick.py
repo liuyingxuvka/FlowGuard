@@ -26,7 +26,7 @@ from tests.intent_engine.test_ledger import shop
 # A. Keep every owner decision in view.
 
 
-def test_new_task_accounts_for_every_owner_rule_under_brief_pressure(tmp_path, capsys):
+def test_stale_block_notice_kept_in_full_brief(tmp_path, capsys):
     root, cfg = brief.project(tmp_path, rules=0)
     start = cache.session_baseline(cfg, remember=True)
     brief.rules_toml(root, [
@@ -63,7 +63,8 @@ def test_new_task_accounts_for_every_owner_rule_under_brief_pressure(tmp_path, c
     extra = re.search(r'\+(\d+) more: python -m flowguard show rules', rules[-1]) if rules else None
     assert len(rules) + (int(extra[1]) if extra else 0) == len(expected), lines
     assert rules[0].startswith(f'rule.{next(iter(expected))} (AI summary):') and '(1 invalid)' in rules[-1], lines
-    assert len(lines) == 8 and all('differs from the one FlowGuard' not in line for line in lines), lines
+    assert len(lines) == 8, lines
+    assert lines[-1].startswith('AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard'), lines
     assert any('5 red from the previous task are now before; 3 tests failed' in line for line in lines), lines
     assert cli.show_catalog(cfg, 'rules') == 1
     catalog = capsys.readouterr().out

@@ -346,9 +346,9 @@ def test_init_rewrites_a_5_0_1_rules_block_beside_a_sentinel_a_formatter_rewrote
     (root / 'tests/test_flowguard_intent.py').write_text(held, encoding='utf-8')
     (root / 'AGENTS.md').write_text('# Project\n\n' + cli.PROJECT_RULES.replace(
         next(line for line in cli.PROJECT_RULES.splitlines() if line.startswith('7. ')), RULE_7_501), encoding='utf-8')
-    assert cli._stale_rules(cfg) == (['AGENTS.md'], [])
+    assert cli._stale_rules(cfg) == ({'AGENTS.md': (7,)}, {})
     assert cli.init(cfg) == 0, capsys.readouterr()
-    assert cli._stale_rules(cfg) == ([], [])
+    assert cli._stale_rules(cfg) == ({}, {})
     assert (root / 'AGENTS.md').read_text(encoding='utf-8') == '# Project\n\n' + cli.PROJECT_RULES
     assert (root / 'tests/test_flowguard_intent.py').read_text(encoding='utf-8') == held
     assert ast.dump(ast.parse(cli.SENTINEL)) == ast.dump(ast.parse(SENTINEL_FORMATTED)) and cli.SENTINEL == SENTINEL_FORMATTED

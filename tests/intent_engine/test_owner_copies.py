@@ -1722,7 +1722,7 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
     # nowhere, a new copy's impact line said `fix it, or say why in your report`, `known add` from a run that touched one
     # copy recorded that copy alone, and every brief said `1 open structure issues; highest severity: copy _literal`.
     from flowguard.intent.config import load_config
-    from flowguard.intent.health import brief_lines
+    from flowguard.intent.health import brief_content
     from tests.intent_engine.test_static_check import _flowguard, _static_details
     _project(tmp_path, {'src/app/__init__.py': '', 'src/app/model_source.py': LITERAL.format(missing='KeyError(name)'),
                         'packaging/build_runtime.py': LITERAL.format(missing='LookupError("missing " + name)'),
@@ -1738,7 +1738,8 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
     assert code == 0 and _block(text)[1:] == [
         'before: copies _literal at build_runtime.py:_literal differed from model_source.py:_literal at task start -> '
         + review_step], text
-    brief = brief_lines(load_config(tmp_path))
+    brief, records = brief_content(load_config(tmp_path))
+    assert not records
     assert brief == ['1 open structure issue; highest severity: copy _literal (last check; check --static --all lists each '
                      'with its next step, check --all also copies that drifted apart)'], brief
     source = tmp_path / 'src/app/model_source.py'
@@ -1770,7 +1771,7 @@ def test_a_copy_that_must_stay_separate_is_recorded_by_the_route_its_step_names_
     code, text = _check(tmp_path, '--static', '--all')
     assert code == 0 and _block(text)[1:] == ['loosened: known.copies-_literal added with act = "ignore" -> name it in your '
                                               "report; loosening an agreement is the owner's decision"], text
-    assert brief_lines(load_config(tmp_path)) == []
+    assert brief_content(load_config(tmp_path)) == ([], '')
 
 
 SECTION = '''

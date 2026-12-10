@@ -1370,15 +1370,12 @@ def review_matches(graph, issues, entries):
     return result
 
 
-def brief_lines(cfg, *, include_structure=True):
-    """The brief's lines from the last check or `python -m flowguard docs` run (`cache.structure_summary`): the open
-    structure problems and the generated regions out of date, those that cannot be written counted among them, each
-    when there is one, the regions' line saying it is the last check's or docs run's count (an edit since then is
-    not counted until the next one); none when neither recorded them."""
+def brief_content(cfg, *, include_structure=True):
+    """Read the cached structure facts and generated-region record once for the task brief."""
     from . import cache
     data = cache.structure_summary(cfg)
     if not data:
-        return []
+        return [], ""
     from .owners import _counted
     lines = []
     if include_structure:
@@ -1396,16 +1393,16 @@ def brief_lines(cfg, *, include_structure=True):
     regions, unwritable = data['regions'], data['unwritable']
     counted, when = f'{regions} generated region{"s" * (regions != 1)}', '(last check or docs run)'
     if not regions:
-        return lines
+        return lines, ''
     if not unwritable:
-        lines.append(f'{counted} {"are" if regions != 1 else "is"} out of date {when}: '
-                     f'python -m flowguard docs rewrites {"them" if regions != 1 else "it"}')
+        record = (f'{counted} {"are" if regions != 1 else "is"} out of date {when}: '
+                  f'python -m flowguard docs rewrites {"them" if regions != 1 else "it"}')
     elif regions == unwritable:
-        lines.append(f'{counted} cannot be written {when}: python -m flowguard docs says why')
+        record = f'{counted} cannot be written {when}: python -m flowguard docs says why'
     else:
-        lines.append(f'{counted} are out of date, {unwritable} of them cannot be written {when}: '
-                     'python -m flowguard docs rewrites the others and says why')
-    return lines
+        record = (f'{counted} are out of date, {unwritable} of them cannot be written {when}: '
+                  'python -m flowguard docs rewrites the others and says why')
+    return lines, record
 
 
 def assess(found):

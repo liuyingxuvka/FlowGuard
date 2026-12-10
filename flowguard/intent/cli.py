@@ -169,18 +169,23 @@ BRIEF_RULES = 4
 BRIEF_KNOWN = 2
 
 
-def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_ledger=None, current_ledger=None):
-    """The brief (design 4.7, at most BRIEF_LINES lines, no map, no project code): the baseline with its note; the
-    first rules of .flowguard/rules.toml in file order, each saying whose words its text is (`sources.wording`: the
-    owner's quoted, the agent's marked `(AI summary)`); the open matters of .flowguard/known.toml (ask, not asked yet;
-    ask, asked; fix; leave; never ignore); the last check's lines (`health.brief_lines`: one count of the open
-    structure problems, one of the generated regions out of date); and what
-    the last runs left (`cache.read_runs`, one per slot): the reds new-task's moved baseline turned into before, the
-    reds that still stand (`_red_tail`), the failed tests kept from their last runs (`_failed_tail`), and invalid
-    entries of the two files; then one line when AGENTS.md or CLAUDE.md holds a FlowGuard rules block other than
-    the one `init` writes now (`_stale_rules`), never a line of the block, and one line naming each of those files
-    that is no UTF-8 or UTF-16 text, with the decoder's error. Reserve a line for the owner rules even when
-    the other findings fill the brief. The stale rules-block notice has the lowest priority."""
+def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRIEF_LINES):
+    """Choose the space each producer gets without rendering text or reading project data."""
+    available = dict(head=head, rules=rules, instructions=instructions, records=records, facts=facts, known=known)
+    slots = dict.fromkeys(available, 0)
+    # The first rule competes only with the baseline heading, followed by instructions and records. Extra
+    # startup notes share the priority of other facts but still appear next to the heading.
+    for group, limit in (('head', 1), ('rules', 1), ('instructions', 1), ('records', 1),
+                         ('head', max(0, head - 1)), ('facts', facts), ('known', BRIEF_KNOWN), ('rules', BRIEF_RULES - 1)):
+        used = min(budget, limit, available[group] - slots[group])
+        slots[group] += used
+        budget -= used
+    return slots
+
+
+def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(), delivered_rules=(),
+           past_ledger=None, current_ledger=None, budget=BRIEF_LINES):
+    """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
     from .sources import catalog, rule_wordings
     version = '.'.join(__version__.split('.')[:2])
     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
@@ -192,8 +197,6 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
     last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
     if note.startswith('baseline: task start,') and last and (metrics := last.get('timing')):
         head.append(_covered(metrics, last['seconds']))
-    if _partial_installation(cfg):
-        head.append(NO_RULES_BLOCK)
     reds, failed = _brief_reds(cfg, data)
     before, still = _last_reds(cfg, baseline, runs, data['collection'], reds['result_rules'], past_ledger=past_ledger)
     selection, current = _brief_selection(last, data['attempt'], failed)
@@ -201,39 +204,88 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), notices=(), past_le
     tail += [text for text in (_red_tail(still, runs, last, reds, data['collection']), _failed_tail(current)) if text]
     if history := _past_ledger_tail(past_ledger, current_ledger):
         tail.append(history)
+    has_last_run_fact = bool(tail)
+    fact_commands = ['python -m flowguard show --last'] if has_last_run_fact else []
+    if history:
+        fact_commands.append('python -m flowguard ledger check')
     if found.issues:
+        fact_commands.append('python -m flowguard show rules')
         tail.append(f'{len(found.issues)} invalid entries in .flowguard/rules.toml or known.toml: python -m flowguard show rules')
-    # The project's copy of the rules may still say what this FlowGuard no longer does.
-    stale, unreadable = _stale_rules(cfg)
     elsewhere = request_checkout_lines(cfg.root)
-    location = elsewhere[:1]
-    if len(elsewhere) > 1:
-        location[0] += f' (+{len(elsewhere) - 1} other locations: python -m flowguard req list)'
-    fixed = [*location, *structure, *([selection] if selection else []), *(['; '.join(tail)] if tail else []),
-             *(f'{error}; its FlowGuard rules block is not compared' for error in unreadable)]
-    rules = list(found.rules.values())
+    facts = []
+    if elsewhere:
+        location = elsewhere[0]
+        if len(location.splitlines()) > 1:
+            location = repr(location)
+        if len(elsewhere) > 1:
+            location += f' (+{len(elsewhere) - 1} other locations: python -m flowguard req list)'
+        facts.append((location, 'archive location', 'python -m flowguard req list'))
+    facts.extend((line, 'structure note', 'python -m flowguard check --static --all') for line in structure)
+    if selection:
+        facts.append((selection, 'last-run fact', 'python -m flowguard show --last'))
+    if tail:
+        facts.append(('; '.join(tail), 'last-run fact' if has_last_run_fact else 'catalog error',
+                      '; '.join(fact_commands)))
+
+    stale, unreadable = _stale_rules(cfg)
+    instructions = [(f'{error}; its FlowGuard rules block is not compared', f'python -m flowguard show {file}')
+                    for file, error in unreadable.items()]
+    if stale:
+        changed = dict.fromkeys(number for numbers in stale.values() for number in numbers)
+        differences = '; ' + ', '.join(f'rule {number} differs' for number in changed) if changed else ''
+        instructions.append((
+            f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
+            f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
+            f'rewrites {"them" if len(stale) > 1 else "it"}' + differences,
+            '; '.join(f'python -m flowguard show {file}' for file in stale)))
+    if _partial_installation(cfg):
+        instructions.append((NO_RULES_BLOCK, 'python -m flowguard show AGENTS.md'))
+
+    rules = sorted((rule for rule in found.rules.values() if not rule.every_task or rule.id not in delivered_rules),
+                   key=lambda rule: not rule.every_task)
     invalid = sum(issue.name.startswith('rules-entry:') for issue in found.issues)
-    rule_count = len(rules) + invalid
+    rule_count = len(found.rules) + invalid
     invalid_note = f' ({invalid} invalid)' if invalid else ''
-    reserved = bool(rule_count)
-    room = max(0, BRIEF_LINES - len(head))
-    fixed = fixed[:max(0, room - reserved)]
-    available = room - len(fixed)
-    known_slots = min(BRIEF_KNOWN, max(0, available - reserved))
-    known = [_brief_line(_known_brief(entry, runs), len(waiting) - known_slots if index == known_slots - 1 else 0)
-             for index, entry in enumerate(waiting[:known_slots])]
-    slots = min(BRIEF_RULES, len(rules), available - len(known))
-    shown = [_rule_line(said, rule_count - slots if index == slots - 1 else 0,
-                        invalid_note if index == slots - 1 else '')
-             for index, said in enumerate(rule_wordings(rules[:slots], cfg))]
-    if rule_count and not shown:
+    slots = brief_layout(head=len(head), rules=len(rules) or bool(rule_count), instructions=len(instructions),
+                         records=bool(records), facts=len(facts), known=len(waiting), budget=budget)
+    rule_slots = slots['rules']
+    shown = [_rule_line(said, rule_count - rule_slots if index == rule_slots - 1 else 0,
+                        invalid_note if index == rule_slots - 1 else '', every_task=said.rule.every_task)
+             for index, said in enumerate(rule_wordings(rules[:rule_slots], cfg))]
+    if rule_slots and not shown:
         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
-    lines = [*head, *shown, *known, *fixed]
-    if stale and len(lines) < BRIEF_LINES:
-        lines.append(f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
-                     f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
-                     f'rewrites {"them" if len(stale) > 1 else "it"}' + _stale_rule_numbers(cfg, stale))
-    return lines
+    known_slots = slots['known']
+    known = [_brief_line(' '.join(_known_brief(entry, runs).splitlines()),
+                         len(waiting) - known_slots if index == known_slots - 1 else 0)
+             for index, entry in enumerate(waiting[:known_slots])]
+    heading = head[:slots['head']]
+    if slots['head'] < len(head):
+        # The reason for recording the baseline and its context may be visible only during this brief.
+        heading[-1] += '; ' + '; '.join(head[slots['head']:])
+    lines = [*heading, *shown, *known]
+    if slots['records']:
+        lines.append('records: ' + records)
+    lines.extend(line for line, _, _ in facts[:slots['facts']])
+    hidden_instructions = instructions[slots['instructions']:]
+    instruction_commands = '; '.join(dict.fromkeys(command for _, command in hidden_instructions))
+    if slots['instructions']:
+        suffix = f' (+{len(hidden_instructions)} more: {instruction_commands})' if hidden_instructions else ''
+        lines.append(instructions[0][0] + suffix)
+
+    hidden = Counter((label, command) for _, label, command in facts[slots['facts']:])
+    omitted = [
+        (rule_count if not rule_slots else 0, 'owner rule', 'python -m flowguard show rules'),
+        (len(waiting) if not known_slots else 0, 'known', 'python -m flowguard show rules'),
+        (bool(records) - slots['records'], 'records note', 'python -m flowguard check --static --all'),
+        (len(hidden_instructions) if not slots['instructions'] else 0, 'instruction', instruction_commands),
+        *((count, label, command) for (label, command), count in hidden.items()),
+    ]
+    total = sum(count for count, _, _ in omitted)
+    if total:
+        details = ', '.join(f'{count} {label}{"s" if count != 1 and label != "known" else ""} ({command})'
+                            for count, label, command in omitted if count)
+        lines[-1] += f'; +{total} more: {details}'
+    return [' '.join(line.splitlines()) for line in lines]
 
 
 def _covered(metrics, seconds):
@@ -457,7 +509,7 @@ def _task_backlog(cfg, baseline, *, refresh, ledger_recheck=None):
 def screen(cfg, *, new_task=False):
     """The brief. It keeps the task baseline while HEAD descends from it, and on a detached HEAD moves or records
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
-    from .health import brief_lines
+    from .health import brief_content
     from ..structure.store import MapCacheError
     map_upgrade, task_notice = [], []
     with timed_step('task baseline'):
@@ -475,10 +527,11 @@ def screen(cfg, *, new_task=False):
         ledger_recheck = [] if past_ledger is not None else None
         from .differences import display
         risks, merged = _task_backlog(cfg, baseline, refresh=new_task, ledger_recheck=ledger_recheck)
-        structure = (*risks, *brief_lines(cfg, include_structure=not merged))
+        structure, records = brief_content(cfg, include_structure=not merged)
         notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
-        display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=structure, notices=notices,
-                                 past_ledger=past_ledger, current_ledger=ledger_recheck[0] if ledger_recheck else None)))
+        display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
+                                 notices=notices, past_ledger=past_ledger,
+                                 current_ledger=ledger_recheck[0] if ledger_recheck else None)))
     if vacuum:
         print(vacuum, file=sys.stderr)
     return int(bool(data['summary']['errors']))
@@ -1617,7 +1670,7 @@ def show(cfg, query=None, *, full=False, last=False):
             raise ValueError('show --last takes no NAME: python -m flowguard show --last')
         return show_last(cfg, full)
     if query == 'AGENTS.md' or (query in RULES_FILES and (cfg.root / query).is_file()
-                                and _rules_block(_readable_rules(cfg.root / query)[0])):
+                                and _rules_block(_readable_rules(cfg.root / query)[0]) is not None):
         return _show_init_preview(cfg, query)
     from .sources import catalog, catalog_files
     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
@@ -4259,30 +4312,21 @@ def _readable_rules(path):
 
 
 def _rules_block(content):
-    """The installed FlowGuard block in any of the forms init recognizes."""
+    """The installed block's text, or None if none of init's forms is present."""
     if '<!-- flowguard:start -->' in content:
         return content.partition('<!-- flowguard:start -->')[2].partition('<!-- flowguard:end -->')[0]
     if heading := RULES_HEADING.search(content):
         return re.split(r'^## ', content[heading.end():], maxsplit=1, flags=re.M)[0]
     owner = OWNER_BLOCK.search(content)
-    return owner.group(0) if owner else ''
+    return owner.group(0) if owner else None
 
 
 def _rule_differences(content):
     def numbered(text):
         return {int(number): line.rstrip('\r') for number, line in re.findall(r'^(\d+)\. (.+)$', text, flags=re.M)}
-    now, expected = numbered(_rules_block(content)), numbered(PROJECT_RULES)
+    now, expected = numbered(_rules_block(content) or ''), numbered(PROJECT_RULES)
     return [(number, now.get(number, ''), expected.get(number, ''))
             for number in sorted(now.keys() | expected.keys()) if now.get(number) != expected.get(number)]
-
-
-def _stale_rule_numbers(cfg, stale):
-    lines = []
-    for name in stale:
-        decoded, _ = _rules_text(cfg.root / name)
-        if decoded:
-            lines.extend(f'rule {number} differs' for number, _, _ in _rule_differences(decoded[0]))
-    return '; ' + ', '.join(dict.fromkeys(lines)) if lines else ''
 
 
 def _partial_installation(cfg):
@@ -4309,25 +4353,23 @@ def _show_init_preview(cfg, name):
 
 
 def _stale_rules(cfg):
-    """(stale, unreadable): the files of RULES_FILES whose FlowGuard rules block is not the one init writes now (the
-    marked block with other words, newlines compared normalized, `normalize_newlines`, or a block written without the
-    markers, or an owner's level-one block beside it), and the `_rules_text` problem of each file it cannot read, which
-    the brief names in a line of its own instead of failing."""
+    """Files with outdated FlowGuard blocks and the differing rule numbers, plus unreadable files."""
     from flowguard.map.common import normalize_newlines
-    stale, unreadable = [], []
+    stale, unreadable = {}, {}
     for name in RULES_FILES:
         decoded, problem = _rules_text(cfg.root / name)
         if problem:
-            unreadable.append(problem)
+            unreadable[name] = problem
             continue
         text = normalize_newlines(decoded[0].encode('utf-8')).decode('utf-8')
         if '<!-- flowguard:start -->' in text:
             block = '<!-- flowguard:start -->' + text.partition('<!-- flowguard:start -->')[2].partition(
                 '<!-- flowguard:end -->')[0] + '<!-- flowguard:end -->'
-            if block != PROJECT_RULES.rstrip('\n') or OWNER_BLOCK.search(text):
-                stale.append(name)
-        elif RULES_HEADING.search(text) or OWNER_BLOCK.search(text):
-            stale.append(name)
+            outdated = block != PROJECT_RULES.rstrip('\n')
+        else:
+            outdated = RULES_HEADING.search(text)
+        if outdated or OWNER_BLOCK.search(text):
+            stale[name] = tuple(number for number, _, _ in _rule_differences(text))
     return stale, unreadable
 
 
