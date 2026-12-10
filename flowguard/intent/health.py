@@ -62,6 +62,10 @@ class Issue:
     held_files: tuple = ()       # files that established `held` at task start, including any removed since then
     review_sites: tuple = ()    # complete member sites supplied by the structural finding's owner
     review_facts: tuple = ()    # position-independent bindings supporting those sites
+    record_touched: bool = False  # this change touches the saved record a before finding is about, or what it names,
+                                  # where `files` cannot show it (a rule whose entry it edits: `.flowguard/` is no file
+                                  # of a change; a site file its exclude takes out of the map): the before line shows in
+                                  # the daily block (8.0 severity policy; `sources.catalog_sites`)
 
 
 def _findings():

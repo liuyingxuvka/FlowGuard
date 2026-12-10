@@ -437,17 +437,19 @@ def _load(raw):
         return None, str(error)
 
 
-def _input(name, subject, place, problems, step, files, *, fresh=True):
+def _input(name, subject, place, problems, step, files, *, fresh=True, touched=False):
     """The input finding of an invalid catalog file or entry: red in every run (D4), it closes and checks nothing.
     Its line names the file or entry once, as its subject (`red: known.x: act is one of ...`): `place` (the file, or
     `file:table.id`) is the line's place without being repeated in its text. A rule site that names nothing
-    (`catalog_sites`) is new (`fresh`) only when this change caused it, else `before`."""
+    (`catalog_sites`) is new (`fresh`) only when this change caused it, else `before`, a line of the daily block when
+    this change touches one of `files` or, `touched`, its rule's entry or what the site names otherwise
+    (`Issue.record_touched`)."""
     from .health import Issue
     what = '; '.join(problems)
     # Rank 0 (health.LINES_ONLY): the 4.3 lines report it, and the brief's count of structure problems leaves it out.
     return Issue(name, 0, subject, f'{subject}: {what}', step, files=frozenset(files), family='input',
                  subject=subject, parts=(('', (place,), what, step),), fresh=frozenset({''}) if fresh else frozenset(),
-                 detail=tuple(problems))
+                 detail=tuple(problems), record_touched=touched)
 
 
 def _date_problem(text):
@@ -1006,17 +1008,22 @@ def _named_at_baseline(change, site):
     """Whether `site` named exactly one declaration at the change's baseline: `_site_names` read on the facts the
     map's extractor reads from its file's baseline bytes (`Change.old_facts`, the same record for a file this change
     leaves alone, whose map record holds its nodes apart), the module-level declarations of those bytes, the
-    baseline's Prisma models and its writes (`Change.baseline_writes`). A document's path alone named that document
-    when the baseline held it; a file absent there, one the map does not read, or one whose baseline does not parse
-    for a plain name named nothing. Read only for a broken rule site that the rule already had at the baseline
-    (`catalog_sites`)."""
+    baseline's Prisma models and its writes (`Change.baseline_writes`). A file this change's exclude takes out of the
+    map (`Change.newly_excluded`) is read with the module the baseline's map gave it, as `owners.loosened` reads its
+    agreements, and its own writes join the baseline's (which read the map for a file the change leaves alone). A
+    document's path alone named that document when the baseline held it; a file absent there, one the
+    map did not read, or one whose baseline does not parse for a plain name named nothing. Read only for a broken rule
+    site that the rule already had at the baseline (`catalog_sites`)."""
+    from flowguard.map.common import is_test_file
     from ..structure.api import _schema_rows_of
     from .anchor_syntax import _declared_name
     graph = change.graph
     path, colon, symbol = site.rpartition(':')
     if not colon:
         return graph._baseline_bytes(change.baseline, site) is not None
-    facts = change.old_facts(path)
+    excluded = change.newly_excluded()[0]
+    facts = graph._baseline_facts(change.baseline, path, excluded[path], is_test_file(path)) if path in excluded \
+        else change.old_facts(path)
     if not facts or _plain(path, symbol) and facts['parse_error']:
         return False
     module, nodes = facts['module'], facts['nodes']
@@ -1030,8 +1037,12 @@ def _named_at_baseline(change, site):
         return _declarations(path, graph._baseline_bytes(change.baseline, path), symbol)
 
     def class_field(model, name):
-        return any(node['kind'] == 'class' and node['qual'] == model for node in nodes) \
-            and any(row['model'] == model and row['field'] == name for row in change.baseline_writes(symbol))
+        if not any(node['kind'] == 'class' and node['qual'] == model for node in nodes):
+            return False
+        rows = list(change.baseline_writes(symbol))
+        if path in excluded:        # no map holds its writes now; its baseline facts give those it made then
+            rows += graph.writes(symbol, facts=[dict(facts, file=path)], definitions=change.baseline_definitions())
+        return any(row['model'] == model and row['field'] == name for row in rows)
     found, declared, fields, _ = _site_names(path, symbol, functions, constants, declarations,
                                              [schema for _, schema in _schema_rows_of([(path, facts)])],
                                              lambda: change.baseline_definitions().models, class_field)
@@ -1177,15 +1188,17 @@ def catalog_sites(graph, entries, change=None):
     `known-entry:known.<id>`, red in every run (7.0). A rule (`CatalogRule`) stays in force: each site of it that
     names nothing is its own finding, `rule-site:rule.<id>:<site>`, with the same text and hints (`its code is now
     ...` where the map proves the code moved), red only when this change caused it (R126): it adds or edits that
-    site, or the site named one declaration at the baseline (`_named_at_baseline`: this change renames, moves or
-    deletes it); otherwise, and without a baseline, `before`, a line where this change touches the site's file or with
-    `--all`. Its other sites keep their resolution (`resolved`, in the order of `sites`)."""
+    site, or the site named one declaration at the baseline (`_named_at_baseline`: this change renames, moves,
+    deletes or excludes it); otherwise, and without a baseline, `before`, a line where this change touches the site's
+    file, edits the rule's entry (`_rule_edited`) or takes the site's file out of the map (`Change.newly_excluded`), and
+    with `--all`. Its other sites keep their resolution (`resolved`, in the order of `sites`)."""
     entries = [entry for entry in entries if isinstance(entry, CatalogRule) or entry.act != 'reviewed']
     if not entries:
         return [], []
     resolve = site_resolver(graph, change)
     resolved, issues = [], []
     then = None             # the rules as the baseline held them, read for the first rule site that names nothing
+    excluded = {}           # with them, the files this change's exclude takes out of the map
     for entry in entries:
         rule = isinstance(entry, CatalogRule)
         nodes, files, problems, each, remaining = set(), set(), [], [], []
@@ -1211,12 +1224,15 @@ def catalog_sites(graph, entries, change=None):
             for site, problem in problems:
                 if then is None and change is not None and change.baseline:
                     then = catalog(change.cfg, change.baseline).rules
+                    excluded = change.newly_excluded()[0]
                 before = then.get(entry.id) if then is not None else None
                 caused = then is not None and (before is None or site not in before.sites
                                                or _named_at_baseline(change, site))
+                file = site.rpartition(':')[0] or site
+                touched = not caused and then is not None and (_rule_edited(before, entry) or file in excluded)
                 issues.append(_input(f'rule-site:rule.{entry.id}:{site}', f'rule.{entry.id}', f'{RULES}:rule.{entry.id}',
                                      [problem], f'correct the sites of [rule.{entry.id}] in {RULES}',
-                                     [RULES, site.rpartition(':')[0] or site], fresh=caused))
+                                     [RULES, file], fresh=caused, touched=touched))
             resolved.append(replace(entry, nodes=frozenset(nodes), files=frozenset(files), resolved=tuple(each)))
         elif problems:
             issues.append(_input(f'known-entry:known.{entry.id}', f'known.{entry.id}', f'{KNOWN}:known.{entry.id}',
@@ -1227,16 +1243,27 @@ def catalog_sites(graph, entries, change=None):
     return resolved, issues
 
 
+def _rule_edited(then, now):
+    """Whether this change edits a rule's entry of rules.toml (`then` as the baseline held it): any key it saves, its
+    text, source, `every_task` or sites; neither its line nor what the map resolves its sites to."""
+    return replace(then, line=now.line, nodes=now.nodes, files=now.files, resolved=now.resolved) != now
+
+
 def _rule_sites_touched(cfg, change, rules):
     """Whether this change touches `.flowguard/rules.toml` or a file a site of `rules` names (edits, deletes or
-    renames it away): only then, or with `--all`, does a run resolve rule sites (`findings`). Without a baseline
-    nothing is touched."""
+    renames it away, or its exclude takes it out of the map: `Change.newly_excluded`): only then, or with `--all`, does
+    a run resolve rule sites (`findings`). rules.toml is compared with its newlines normalized (`normalize_newlines`),
+    so a checkout that writes CRLF (Git's `core.autocrlf`) touches nothing. Without a baseline nothing is touched. A
+    site bound through another file, a Model.field whose writes are elsewhere or a SQL site read through a Prisma model,
+    is not touched by an edit of that other file alone; `--all` resolves it then."""
+    from flowguard.map.common import normalize_newlines
     if not change.baseline:
         return False
-    if _bytes_at(cfg, change.baseline, RULES) != _bytes_at(cfg, None, RULES):
+    then, now = (_bytes_at(cfg, revision, RULES) for revision in (change.baseline, None))
+    if (then is None) != (now is None) or then is not None and normalize_newlines(then) != normalize_newlines(now):
         return True
     paths = {site.rpartition(':')[0] or site for rule in rules for site in rule.sites}
-    if paths & change.files:
+    if paths & (change.files | set(change.newly_excluded()[0])):
         return True
     gone = {path for path in paths if not (cfg.root / path).exists()}      # a file renamed away is no path of `files`
     return bool(gone & change.baseline_paths())

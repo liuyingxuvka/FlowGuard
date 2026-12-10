@@ -282,6 +282,21 @@ def test_rule_site_rename_hint_names_new_place(tmp_path, rule_sites):
     assert member.step == STEP.format('member') and member.files == {'.flowguard/rules.toml', 'web/service.ts'}
 
 
+def _resolving(monkeypatch):
+    """`findings(root, **options)`: ((name, fresh) of each finding `sources.findings` gives against HEAD, the number of
+    site resolvers it built), the count of count row 6 of U6a."""
+    built, real = [], sources.site_resolver
+    monkeypatch.setattr(sources, 'site_resolver', lambda graph, change=None: built.append(change) or real(graph, change))
+
+    def findings(root, **options):
+        built.clear()
+        cfg = load_config(root)
+        with closing(build(root, roots=cfg.roots)) as graph:
+            found = sources.findings(cfg, graph, Change(cfg, graph, 'HEAD'), **options)
+        return [(issue.name, issue.fresh) for issue in found.issues], len(built)
+    return findings
+
+
 def test_rule_sites_resolved_only_when_touched_or_all(tmp_path, rule_sites, monkeypatch):
     """Rule sites are resolved only in a run whose map checks run, and there only when the change touches rules.toml
     or a file a site names, or with `--all` (count row 6 of U6a: a change touching neither builds no resolver).
@@ -289,27 +304,75 @@ def test_rule_sites_resolved_only_when_touched_or_all(tmp_path, rule_sites, monk
     root = _project(tmp_path, {'gone': ['app/fees.py:nothing']}, **{'app/other.py': 'def other():\n    return 1\n'})
     cfg = load_config(root)
     assert sources.input_findings(cfg, lambda: pytest.fail('the map was read for a rule site')) == []
-    resolvers = []
-    real = sources.site_resolver
-    monkeypatch.setattr(sources, 'site_resolver', lambda graph, change=None: resolvers.append(change) or real(graph, change))
-
-    def findings(**options):
-        resolvers.clear()
-        with closing(build(root, roots=cfg.roots)) as graph:
-            found = sources.findings(cfg, graph, Change(cfg, graph, 'HEAD'), **options)
-        return [(issue.name, issue.fresh) for issue in found.issues], len(resolvers)
-
+    findings = _resolving(monkeypatch)
     _write(root, {'app/other.py': 'def other():\n    return 2\n'})
-    assert findings() == ([], 0)
-    assert findings(everything=True) == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
+    assert findings(root) == ([], 0)
+    assert findings(root, everything=True) == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
     _write(root, {'app/fees.py': FILES['app/fees.py'] + '\ndef other():\n    return 1\n'})
-    assert findings() == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
+    assert findings(root) == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
     _git(root, 'checkout', '-q', '--', 'app/fees.py')
     _write(root, {'.flowguard/rules.toml': _rules({'gone': ['app/fees.py:nothing']}).replace('Keep it."\nsource', 'Keep it!"\nsource')})
-    assert findings() == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
+    assert findings(root) == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
     _git(root, 'checkout', '-q', '--', '.flowguard/rules.toml')
     _git(root, 'mv', 'app/fees.py', 'app/charges.py')            # renamed away: no path of the change's files names it
-    assert findings() == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
+    assert findings(root) == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
+
+
+def test_rule_sites_newlines_alone_touch_nothing(tmp_path, rule_sites, monkeypatch):
+    """A checkout that writes CRLF where the commit holds LF (Git's `core.autocrlf`, as on Windows) changes no
+    rules.toml: Git calls the tree clean, and a change touching neither rules.toml nor a site's file builds no site
+    resolver; an edit of rules.toml in that checkout still does."""
+    source = _project(tmp_path / 'source', {'gone': ['app/fees.py:nothing']}, **{'app/other.py': 'def other():\n    return 1\n'})
+    root = tmp_path / 'crlf'
+    subprocess.run(['git', 'clone', '-q', '--config', 'core.autocrlf=true', str(source), str(root)], check=True,
+                   capture_output=True, timeout=120)
+    rules = (root / '.flowguard/rules.toml').read_bytes()
+    assert b'\r\n' in rules and _git(root, 'status', '--porcelain') == b''
+    findings = _resolving(monkeypatch)
+    _write(root, {'app/other.py': 'def other():\n    return 2\n'})
+    assert findings(root) == ([], 0)
+    (root / '.flowguard/rules.toml').write_bytes(rules.replace(b'Keep it."\r\nsource', b'Keep it!"\r\nsource'))
+    assert findings(root) == ([('rule-site:rule.gone:app/fees.py:nothing', frozenset())], 1)
+
+
+def test_rule_site_of_a_file_this_change_excludes_is_red(tmp_path, rule_sites):
+    """A change that takes a governed file out of the map (`[tool.flowguard] exclude`) breaks each site of it that
+    named one declaration at the baseline, a class's field written only in that file too: red, though neither
+    rules.toml nor the file is a file of the change. A site there that named nothing at the baseline stays `before`,
+    a line of the daily block, since this change touches what it names."""
+    project = '[project]\nname = "fixture"\nversion = "0"\n'
+    root = _project(tmp_path, {'late': ['app/fees.py:late_fee'], 'field': ['app/fees.py:Order.status'],
+                               'old': ['app/fees.py:nothing']}, **{'pyproject.toml': project})
+    _write(root, {'pyproject.toml': project + '\n[tool.flowguard]\nexclude = ["app/fees.py"]\n'})
+    code, lines = _check(root)
+    gone = 'the map reads no app/fees.py (excluded, or no source or schema file)'
+    assert code == 1 and _site_lines(lines) == {
+        'rule.late:app/fees.py:late_fee': ('red', f'rule.late: site app/fees.py:late_fee: {gone}', STEP.format('late')),
+        'rule.field:app/fees.py:Order.status': ('red', f'rule.field: site app/fees.py:Order.status: {gone}', STEP.format('field')),
+        'rule.old:app/fees.py:nothing': ('before', f'rule.old was broken at task start: site app/fees.py:nothing: {gone}',
+                                         'there at task start; yours to change if your task is about it')}
+
+
+def test_rule_site_before_shows_when_this_change_edits_its_rule(tmp_path, rule_sites):
+    """A site that named nothing at task start is a `before` line of the daily block when this change edits its rule's
+    entry, a sibling site added or its text alone, though it touches no file the site names; the run exits 0. A rule
+    this change leaves as it was, moved down by a rule added above it, keeps its broken site to `--all`."""
+    expected = ('before', 'rule.a was broken at task start: ' + BROKEN['app/fees.py:late_fee'].split('; its code is now')[0]
+                + f': {WHAT}', 'there at task start; yours to change if your task is about it')
+    base = _rules({'a': ['app/fees.py:late_fee'], 'b': ['web/service.ts:close']})
+    for name, rules in {'sibling': base.replace('["app/fees.py:late_fee"]', '["app/fees.py:late_fee", "app/fees.py:late_charge"]'),
+                        'text': base.replace('text = "Keep it."', 'text = "Keep it now."', 1),
+                        'moved': _rules({'c': ['app/fees.py:late_charge']}) + base}.items():
+        root = _project(tmp_path / name, {'a': ['app/fees.py:late_fee'], 'b': ['web/service.ts:close']})
+        _rename(root)
+        _commit(root, 'rename the governed code')
+        assert cli.main(['--root', str(root), 'new-task']) == 0
+        _write(root, {'.flowguard/rules.toml': rules})
+        code, lines = _check(root)
+        assert code == 0, name
+        assert _site_lines(lines) == ({} if name == 'moved' else {'rule.a:app/fees.py:late_fee': expected}), name
+        code, lines = _check(root, '--all')
+        assert code == 0 and set(_site_lines(lines)) == {'rule.a:app/fees.py:late_fee', 'rule.b:web/service.ts:close'}, name
 
 
 # ---- known entries keep 7.0's resolution, names, texts and severity --------------------------------------------
@@ -423,5 +486,7 @@ def test_known_site_findings_unchanged_from_7_0(tmp_path, release_7_0):
     assert old['code'] == 1 and sorted((line['kind'], line['name']) for line in old['lines']) == [
         ('known', 'known.valid'), ('red', 'known-entry:known.gone'), ('red', 'known-entry:known.member'),
         ('red', 'known-entry:known.missing'), ('red', 'known-entry:known.renamed')]   # valid: a fix whose file changed
+    # 8.0's findings carry `record_touched` (a rule site's before line in the daily block); a known entry's never sets it
+    assert [issue.pop('record_touched') for issue in new['issues']] == [False] * len(old['issues'])
     for part in ('entries', 'issues', 'code', 'lines'):
         assert new[part] == old[part], part

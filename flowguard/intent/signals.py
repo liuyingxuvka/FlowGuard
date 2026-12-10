@@ -200,10 +200,11 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     names its finding (the entry goes into the line's detail: an entry never silences a new finding); otherwise
     it gets its family's new kind (impact), unless an ignore entry covers it. Every other member counts when this
     change touches it (its function; for a file-level member, one of the finding's files, as for the parameters of
-    same-name copies, PARAMETERS, which their files hold), and with `everything`
-    always: a known entry naming its finding gives a `known` line when the change also touches the entry's sites
-    (else nothing: `known` needs the entry's sites touched, `before` no entry), naming the finding's places this
-    change touches with their count (`_finding_places`), an ignore entry alone counts it,
+    same-name copies, PARAMETERS, which their files hold; or the saved record the finding is about,
+    `Issue.record_touched`), and with `everything` always: a known entry naming its finding gives a `known` line when
+    the change also touches the entry's sites (else nothing: `known` needs the entry's sites touched, `before` no
+    entry), naming the finding's places this change touches with their count (`_finding_places`), an ignore entry
+    alone counts it,
     and without an entry it is `before`, whose step is BEFORE_STEP, a finding's own step in its detail (a rule's
     finding begins its detail with its `rule_steps`, a copies line adds it). An ignore entry covers only a family that
     may be ignored, and an entry of another act beside it keeps the member shown. Fields several files write without an agreement (family 'writers')
@@ -283,8 +284,9 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
                                       step if issue.family in OWN_STEP else IMPACT_STEP, held, issue.detail))
             elif ignoring:
                 ignored.add((issue.name, function))
-            elif shown and (everything or (function in touched_functions if function and function != PARAMETERS
-                                           else bool(issue.files & touched_files))):
+            elif shown and (everything or issue.record_touched
+                            or (function in touched_functions if function and function != PARAMETERS
+                                else bool(issue.files & touched_files))):
                 for entry in speaking:
                     if everything or entry.nodes & touched_functions or entry.files & touched_files:
                         named, counted = _finding_places(entry, places, touched_functions, touched_files)
