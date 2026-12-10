@@ -22,7 +22,7 @@ text = "Communicate with the owner in Chinese."
 source = 'R58 "你用中文跟我交流，怎么刚才又给我写了一大堆英文？"'
 
 [rule.no-harm]
-text = "FlowGuard never changes how the maintained software works: it acts only inside test runs, never in builds, the dev server or production."
+text = "Builds, the dev server and production keep their existing behavior. In test runs FlowGuard leaves each test's own result intact, except when its pytest skip_policy turns a skip or expected failure into a failure. It refuses pytest-xdist with workers before tests run."
 source = 'R85 "咱们得保证 FlowGuard 不会影响已有软件自身的功能，不能说用 FlowGuard 维护之后，这个软件就不好用了"'
 
 [rule.report-open-matters]

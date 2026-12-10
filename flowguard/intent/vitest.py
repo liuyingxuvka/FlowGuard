@@ -1129,8 +1129,7 @@ def prepare(root, package=None):
     started = time.perf_counter()
     since = len(LOCK_WAITS)             # this run's waits for the cache's write lock are those after these
     cfg = load_config(root)
-    with cache.baseline_metadata_timing() as baseline_metadata:
-        commit, label, kind = _baseline(cfg)
+    commit, label, kind = _baseline(cfg)
     differs = _differs(cfg, commit) if commit else []
     changed = [rel for rel in differs if _ecma(rel)]
     # Same-name functions are always planned, including runs without a source change.
@@ -1157,7 +1156,6 @@ def prepare(root, package=None):
     # says so above the package's earlier lines. Each active run leases this plan, independent of the package note.
     cache.keep_last(cfg, started=(scope, time.time(), 'vitest', since) if on else None, plan=path)
     data['prepare_seconds'] = time.perf_counter() - started
-    data['prepare_baseline_metadata_seconds'] = baseline_metadata[cache.BASELINE_METADATA_PHASE]
     atomic_write_text(path, json.dumps(data, ensure_ascii=False))
     if not on:
         return dict(status='off', reason=OFF, seconds=data['prepare_seconds'])
@@ -2398,6 +2396,14 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     from . import anchors, cache, signals
     from .config import load_config
     from ..map.common import git_files, waited_note
+    variable = 'FLOWGUARD_VITEST_PREPARE_SECONDS'
+    message = f'{variable} must be set to a finite nonnegative number'
+    try:
+        prepare = float(os.environ[variable])
+    except (KeyError, ValueError) as error:
+        raise ValueError(message) from error
+    if not math.isfinite(prepare) or prepare < 0:
+        raise ValueError(message)
     started = time.perf_counter()
     cfg = load_config(root)
     data = _held_plan(Path(plan_path))
@@ -2470,22 +2476,15 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     mine = sum(line.kind == 'red' and (line.kind, line.name, line.function) not in carried for line in lines)
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
     metadata_phase = cache.BASELINE_METADATA_PHASE
-    prepare = float(os.environ.get('FLOWGUARD_VITEST_PREPARE_SECONDS', 0))
-    # The part of the preparation that read the task baseline, as its plan holds it. Another preparation can reuse the
-    # plan: its subdivision counts only when the plan's preparation time is this run's.
-    prepare_metadata = data and data['prepare_seconds'] == prepare and data['prepare_baseline_metadata_seconds']
-    if not (type(prepare_metadata) in (int, float) and math.isfinite(prepare_metadata) and 0 <= prepare_metadata <= prepare):
-        prepare_metadata = 0.0
     static_seconds = static['seconds'] - sum(static_phases.values()) if static else 0
     static_metadata = static_phases.pop(metadata_phase, 0.0)
-    phases = {'prepare': prepare - prepare_metadata, 'hooks': hooked,
+    phases = {'prepare': prepare, 'hooks': hooked,
               'recording': recorded, 'sealed compare': result['sealed_seconds'],
               'static': static_seconds, 'verification': verification - verification_metadata[metadata_phase]}
     static_coverage = static_phases.pop(anchors.COVERAGE_PHASE, 0.0)
     if static_coverage or reporter_coverage:
         phases[anchors.COVERAGE_PHASE] = static_coverage + reporter_coverage
-    phases[metadata_phase] = (prepare_metadata + static_metadata + verification_metadata[metadata_phase]
-                              + report_metadata[metadata_phase])
+    phases[metadata_phase] = static_metadata + verification_metadata[metadata_phase] + report_metadata[metadata_phase]
     phases.update(static_phases)
     phases['report'] = (time.perf_counter() - started - verification - result['sealed_seconds'] - reporter_coverage
                         - report_metadata[metadata_phase])

@@ -1832,6 +1832,9 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
         'R20261207-6e0e', 'R20261207-6e0e', 'R20261208-0c0a', 'R20261208-447e', 'R20261208-b679',
         'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc',
     ]
+    no_harm = found.rules['no-harm'].text
+    assert "skip_policy turns a skip or expected failure into a failure" in no_harm
+    assert "refuses pytest-xdist with workers before tests run" in no_harm
     for rule in found.rules.values():
         assert rule.text.isascii() and sources.catalog_authority(sources.parse(rule.source, strict=True), cfg, None)[0], rule
     assert cli.show(cfg, 'rules') == 0
