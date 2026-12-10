@@ -622,6 +622,7 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
     })
     _commit(tmp_path)
     baseline = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    store_request(tmp_path, b'Keep late fees documented.', identifier='R9')
     _write(tmp_path, {'.flowguard/rules.toml': RULES.partition('[rule.members]')[0],
                       '.flowguard/known.toml': KNOWN.partition('[known.weeks]')[0] + f"""
         [known.fees]
@@ -645,6 +646,7 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
     assert [(line.kind, line.name, line.text) for line in sources.catalog_changes(cfg, baseline)] == [
         ('recorded', 'recorded:rule.three-days', 'rule.three-days added (AI summary of SPEC.md; quote verified)'),
         ('loosened', 'loosened:known.legacy', 'known.legacy added with act = "leave"'),
+        ('recorded', 'recorded:request.R9', 'request archive entry R9 added'),
     ]
     _commit(tmp_path, message='new recorded agreements')
     if runner == 'pytest':
@@ -657,12 +659,13 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
     lines = [line for line in output.splitlines() if line.startswith(('loosened: ', 'recorded: '))]
     assert lines == [
         'loosened: known.legacy added with act = "leave" -> ' + signals.LOOSENED_STEP,
-        'recorded: rule.three-days added (AI summary of SPEC.md; quote verified)',
+        'recorded: rule.three-days added (AI summary of SPEC.md; quote verified) | request archive entry R9 added',
     ], output
     assert 'known.fees' not in output, output
     assert cli.show_last(cfg, full=True) == 0
     shown = capsys.readouterr().out
     assert 'recorded: rule.three-days added (AI summary of SPEC.md; quote verified)' in shown, shown
+    assert 'recorded: request archive entry R9 added' in shown, shown
     assert 'source: doc SPEC.md "At most three days."' in shown, shown
     assert 'loosened: known.legacy added with act = "leave"' in shown, shown
     assert 'known.fees added' not in shown, shown

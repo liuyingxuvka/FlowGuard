@@ -2288,28 +2288,29 @@ def _wired(cfg, package):
     return path.is_file() and path.read_text(encoding='utf-8-sig').startswith(INIT_MARK)
 
 
-def _unreported_backlog(cfg, package):
-    """Inventory and unchecked agreements when a selected run did not run the static test."""
+def _unreported_backlog(cfg, package, commit):
+    """Inventory, unchecked agreements and archive notices when the static test did not run."""
     from contextlib import closing
     from ..structure import build
-    from . import anchors, cache, ledger, owners, signals
+    from . import anchors, cache, ledger, owners, signals, sources
 
-    commit, _, _ = _baseline(cfg)
     if not commit:
-        return signals.standing_backlog((), ledger.unreviewed_production(cfg)), (), 0.0
+        return signals.standing_backlog((), ledger.unreviewed_production(cfg)), (), 0.0, ()
     changed = _differs(cfg, commit)
     if not changed:
         inventory = cache.structure_inventory(cfg, baseline=commit)
         if inventory is not None:
-            return signals.standing_backlog(inventory, ledger.unreviewed_production(cfg)), (), 0.0
+            backlog = signals.standing_backlog(inventory, ledger.unreviewed_production(cfg))
+            return backlog, (), 0.0, sources.request_changes(cfg, commit)
     relevant = any(_inside(cfg, rel, package) for rel in changed)
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         inventory = cache.structure_inventory(cfg, baseline=commit, build=graph.stats['build'])
-        unchecked, seconds = (), 0.0
+        unchecked, seconds, recorded = (), 0.0, None
         if inventory is None:
             snapshot = owners.static_findings(cfg, graph, anchors.collect(graph), commit, coverage=relevant)
             inventory = snapshot.summary['backlog']
             unchecked, seconds = snapshot.unchecked, snapshot.coverage_seconds
+            recorded = [line for line in snapshot.lines if line.name.startswith(sources.RECORDED_REQUEST)]
             with graph.con:
                 cache.save_structure(graph.con, snapshot.summary)
         elif relevant:
@@ -2318,7 +2319,9 @@ def _unreported_backlog(cfg, package):
             unchecked = anchors.unchecked_agreements(change, anchors.collect(graph), change.touched())
             seconds = time.perf_counter() - started
         backlog = signals.standing_backlog(inventory, ledger.unreviewed_production(cfg, graph))
-        return backlog, unchecked, seconds
+        if recorded is None:
+            recorded = sources.request_changes(cfg, commit)
+        return backlog, unchecked, seconds, recorded
 
 
 def report(root, plan_path, observations, package=None, *, in_test=False, worker_faults=None):
@@ -2418,7 +2421,9 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     unchecked, reporter_coverage, static_phases = (), 0.0, {}
     with cache.baseline_metadata_timing() as report_metadata:
         if static is None:
-            backlog, unchecked, reporter_coverage = _unreported_backlog(cfg, package)
+            commit = None if result['baseline_kind'] == 'missing' else result['baseline']
+            backlog, unchecked, reporter_coverage, request_notices = _unreported_backlog(cfg, package, commit)
+            own.extend(request_notices)
             if backlog is not None:
                 own.append(backlog)
             static_verdicts = []

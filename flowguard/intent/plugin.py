@@ -1594,6 +1594,10 @@ class Observations:
                                                                   self.runtime.baseline)
                                 self.structure = snapshot.summary
                                 self.state.map_subphases.update(snapshot.phase_seconds)
+                                self.changes.extend(line for line in snapshot.lines
+                                                    if line.name.startswith(sources.RECORDED_REQUEST))
+                            else:
+                                self.changes.extend(sources.request_changes(self.cfg, self.runtime.baseline))
                         if catalog:
                             # Invalid catalog entries are red even when an unchanged run skips the map checks (D4).
                             self.issues.extend(sources.input_findings(self.cfg, self.state.get_map))

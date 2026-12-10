@@ -756,3 +756,32 @@ def added_since(root: Path, baseline: str, identifier: str) -> bool:
     only ever added, so a request that supersedes another and was stored in this task is exactly this case. Its fields
     are read by the one sidecar validator (`request_state`), never here."""
     return git_blob(root, baseline, (REQUEST_DIR / (identifier + '.json')).as_posix()) is None
+
+
+def added_requests(root: Path, baseline: str) -> tuple[str, ...]:
+    """List new local archive entries, including untracked ones. Request integrity is checked separately."""
+    root = root.resolve()
+    directory = root / REQUEST_DIR
+    if directory.parent.is_symlink() or directory.is_symlink() or directory.resolve() != directory:
+        return ()
+    retirement = directory / RETIRED_DIR.name
+    retired = set()
+    if not retirement.is_symlink() and retirement.resolve() == retirement:
+        retired = {path.stem for path in retirement.glob('*.json') if not path.is_symlink() and path.is_file()}
+    stored = set()
+    for path in directory.glob('*.json'):
+        body = path.with_suffix('.md')
+        if (path.stem not in retired and REQUEST_ID.fullmatch(path.stem)
+                and not (path.is_symlink() or body.is_symlink()) and path.is_file() and body.is_file()):
+            stored.add(path.stem)
+    if not stored:
+        return ()
+    # A diff misses new untracked records. Comparing live names with one tree listing also covers staged and
+    # committed additions, without a Git object lookup for each request.
+    listing = git_run(root, 'ls-tree', '-z', baseline, '--', REQUEST_DIR.as_posix() + '/').stdout
+    for row in filter(None, listing.split(b'\0')):
+        entry, name = row.split(b'\t', 1)
+        path = Path(os.fsdecode(name))
+        if entry.split()[1] == b'blob' and path.suffix == '.json':
+            stored.discard(path.stem)
+    return tuple(sorted(stored))

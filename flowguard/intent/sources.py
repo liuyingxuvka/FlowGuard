@@ -13,8 +13,9 @@ from time import perf_counter
 import tomllib
 
 from .api import IntentError
-from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_since, exact_quote, offer_path, quote_matches,
-                                    read_offer_bytes, read_request_bytes, request_states, requests_elsewhere, sidecar_fields)
+from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_requests, added_since, exact_quote, offer_path,
+                                    quote_matches, read_offer_bytes, read_request_bytes, request_states, requests_elsewhere,
+                                    sidecar_fields)
 from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run
 
 
@@ -1553,6 +1554,8 @@ def findings(cfg, graph, change, *, everything=False):
         started = perf_counter()
         found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now, archive=archive))
         found.phase_seconds[RECORD_CHANGES] = perf_counter() - started
+    elif baseline:
+        found.lines.extend(request_changes(cfg, baseline))
     if not present:
         return found
     governed = [rule for rule in now.rules.values() if rule.sites]
@@ -1670,19 +1673,32 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
     return lines
 
 
-def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None):
-    """Changes against a known baseline, without rereading a caller's catalog snapshots."""
+RECORDED_REQUEST = 'recorded:request.'
+
+
+def request_changes(cfg, baseline):
+    """Inventory notices about added archive pairs, independent of any findings that verify the records."""
+    from .signals import Line
     if not baseline:
         return []
+    return [Line('recorded', RECORDED_REQUEST + rid, '', f'request archive entry {rid} added',
+                 places=((REQUEST_DIR / (rid + '.json')).as_posix(),)) for rid in added_requests(cfg.root, baseline)]
+
+
+def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None):
+    """Catalog changes and newly stored requests against a known baseline, using the caller's snapshots when available."""
+    if not baseline:
+        return []
+    stored = request_changes(cfg, baseline)
     if before is None and current is None and not (catalog_files(cfg) or any(
             _bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
-        return []
+        return stored
     if before is None:
         before = catalog(cfg, baseline)
     if current is None:
         current = catalog(cfg)
 
-    return loosened(before, current, cfg=cfg, baseline=baseline, archive=archive)
+    return [*loosened(before, current, cfg=cfg, baseline=baseline, archive=archive), *stored]
 
 
 def catalog_loosened(cfg, change):

@@ -17,6 +17,7 @@ import pytest
 
 from flowguard import __version__
 from flowguard.intent import signals
+from flowguard.map.requests import store_request
 from tests.intent_engine import _cli_fixture
 from tests.intent_engine._cli_fixture import SOURCE, display_text
 
@@ -483,6 +484,20 @@ def _report(root, plan, *, package=None, records=(), static=None, in_test=False)
         assert not run.stdout, run.stdout           # the teardown prints the block
         return run.returncode, json.loads((observations / 'report.json').read_text(encoding='utf-8'))
     return run.returncode, display_text(run)
+
+
+def test_filtered_report_compares_archive_entries_to_the_plan_commit(tmp_path):
+    limit = '// flowguard: same LIMIT\nexport function limit(days: number) {{ return days <= {}; }}\n'
+    root = _commit(tmp_path, {'src/limits.ts': limit.format(3)})
+    planned_from = _git(root, 'rev-parse', 'HEAD').strip()
+    _write(root, {'src/limits.ts': limit.format(4)})
+    plan = _prepare(root)['plan']
+    assert json.loads(Path(plan).read_text(encoding='utf-8'))['baseline'] == planned_from
+    store_request(root, b'The grace period is four days.', identifier='R1')
+    _commit(root, message='record the revised grace period')
+
+    status, output = _report(root, plan)
+    assert status == 0 and 'recorded: request archive entry R1 added' in output.splitlines(), output
 
 
 def test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_on_its_own_reds(tmp_path):
@@ -3295,6 +3310,7 @@ def test_a_filtered_vitest_run_keeps_the_missing_map_check_visible_alongside_tes
     })
     assert _flowguard(root, 'init')[0] == 0
     _commit(root, message='wired')
+    store_request(root, b'Keep the displayed fee rounded.', identifier='R1')
     (root / 'src/more.ts').write_text(more.replace('x * tax', 'x * tax + 0').replace('counter += 1', 'counter += 1 + 0')
                                       .replace('[[x, x]]', '[[x, x + 0]]').replace('() => x', '() => x + 0'),
                                       encoding='utf-8', newline='\n')
@@ -3303,8 +3319,11 @@ def test_a_filtered_vitest_run_keeps_the_missing_map_check_visible_alongside_tes
     code, text = _vitest(root, vitest_home, 'tests/more.test.ts')
     shown = _block(text)
     scope = 'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run)'
-    assert code == 0 and ': 0 red, 4 not compared; ' in shown[0] and shown[1:] == [f'{scope} | {functions}'], text
+    recorded = 'recorded: request archive entry R1 added'
+    assert code == 0 and ': 0 red, 1 recorded, 4 not compared; ' in shown[0], text
+    assert shown[1:] == [recorded, f'{scope} | {functions}'], text
     saved = _cli_fixture.last(root)
+    assert saved.splitlines().count(recorded) == 1, saved
     assert 'not compared: flowguard.static.test.mjs -> not a failure' in saved.splitlines()
     assert f'    {signals.MAP_CHECKS_NOT_RUN}' in saved.splitlines()
     assert saved.count('    only JSON data arguments and results are recorded') == 2
@@ -3312,7 +3331,8 @@ def test_a_filtered_vitest_run_keeps_the_missing_map_check_visible_alongside_tes
     assert 'withTax' not in saved, saved
     code, text = _vitest(root, vitest_home)
     shown = _block(text)
-    assert code == 0 and ': 0 red, 3 not compared; ' in shown[0] and shown[1:] == [f'not compared: {functions}'], text
+    assert code == 0 and ': 0 red, 1 recorded, 3 not compared; ' in shown[0], text
+    assert shown[1:] == [recorded, f'not compared: {functions}'], text
     assert 'withTax' not in _cli_fixture.last(root), _cli_fixture.last(root)
 
 

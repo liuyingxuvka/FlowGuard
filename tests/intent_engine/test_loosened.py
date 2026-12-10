@@ -9,8 +9,11 @@ from contextlib import closing
 
 from flowguard.intent import anchors, owners, signals
 from flowguard.intent.config import load_config
+from flowguard.map import requests
 from flowguard.structure import build
-from tests.intent_engine.test_static_check import _commit, _git, _write
+from tests.intent_engine import _cli_fixture
+from tests.intent_engine.test_plugin import run as run_pytest
+from tests.intent_engine.test_static_check import _commit, _git, _static, _write
 
 SCHEMA = 'model Item {\n  id    String @id\n  state String\n  note  String\n  kind  String\n}\n'
 BODY = """export async function setState(prisma: any) {
@@ -370,3 +373,71 @@ def test_the_static_assembly_carries_the_loosened_lines(tmp_path):
         found = owners.static_findings(cfg, graph, anchors.collect(graph), 'HEAD')
     assert [(line.kind, line.text) for line in found.lines if line.kind == 'loosened'] == [
         ('loosened', 'legacy added to writers Item.note')]
+
+
+def test_stored_requests_are_recorded_in_a_project_without_a_catalog(tmp_path):
+    root = _commit(tmp_path, {'fees.py': 'def fee():\n    return 2\n'})
+    requests.store_request(root, b'Keep the fee at two.', identifier='R1')
+    _commit(root)
+    baseline = _git(root, 'rev-parse', 'HEAD').strip()
+    requests.store_request(root, b'First new decision.', identifier='R2')
+    _commit(root)
+    requests.store_request(root, b'Second new decision.', identifier='R3')
+    _git(root, 'add', '.flowguard/requests')
+    requests.store_request(root, b'Third new decision.', identifier='R4')
+    _write(root, {'.flowguard/requests/R5.json': '{}'})
+    requests.store_request(root, b'Temporary fixture, later retired.', identifier='R6')
+    requests.retire_request(root, 'R6')
+    (root / '.flowguard/requests/retired/R4.json').mkdir()
+
+    status, output = _static(root, '--base', baseline)
+    assert status == 0, output
+    compact = [line for line in output.splitlines() if line.startswith('recorded: ')]
+    assert len(compact) == 1 and '+1 more:' in compact[0], output
+    saved = [line for line in _cli_fixture.last(root).splitlines() if line.startswith('recorded: ')]
+    assert saved == [f'recorded: request archive entry R{number} added' for number in (2, 3, 4)], saved
+
+
+def test_request_only_edit_is_reported_by_pytest_with_a_cold_or_warm_map(tmp_path):
+    root = _commit(tmp_path, {'test_fees.py': 'def test_fee():\n    assert 2 > 0\n'})
+    baseline = _git(root, 'rev-parse', 'HEAD').strip()
+    requests.store_request(root, b'Keep the fee at two.', identifier='R1')
+    expected = 'recorded: request archive entry R1 added'
+    for _ in range(2):
+        result = run_pytest(root, '--flowguard-base', baseline)
+        assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
+        assert _cli_fixture.block(result).count(expected) == 1, result.stdout
+
+
+def test_an_already_committed_request_adds_no_recorded_line(tmp_path):
+    root = _commit(tmp_path, {'fees.py': 'def fee():\n    return 2\n'})
+    requests.store_request(root, b'Keep the fee at two.', identifier='R1')
+    _commit(root)
+    status, output = _static(root, '--base', 'HEAD')
+    assert status == 0 and 'recorded: ' not in output, output
+
+
+def test_archive_notice_does_not_certify_an_invalid_pair(tmp_path):
+    root = _commit(tmp_path, {'fees.py': 'def fee():\n    return 2\n'})
+    _write(root, {'.flowguard/requests/R3.json': '{}', '.flowguard/requests/R3.md': 'An unverified draft.'})
+    status, output = _static(root, '--base', 'HEAD')
+    assert status == 0 and 'recorded: request archive entry R3 added' in output, output
+    assert 'owner request R3' not in output and 'An unverified draft.' not in output, output
+
+
+def test_one_git_listing_for_one_or_fifty_added_requests(tmp_path, monkeypatch):
+    root = _commit(tmp_path, {'fees.py': 'def fee():\n    return 2\n'})
+    calls = []
+    original = requests.git_run
+
+    def counted(root, *arguments):
+        calls.append(arguments)
+        return original(root, *arguments)
+
+    for first, last in ((1, 1), (2, 50)):
+        for number in range(first, last + 1):
+            requests.store_request(root, f'Fixture request {number}.'.encode(), identifier=f'R{number:02d}')
+        with monkeypatch.context() as context:
+            context.setattr(requests, 'git_run', counted)
+            assert requests.added_requests(root, 'HEAD') == tuple(f'R{number:02d}' for number in range(1, last + 1))
+    assert calls == [('ls-tree', '-z', 'HEAD', '--', '.flowguard/requests/')] * 2
