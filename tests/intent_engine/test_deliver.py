@@ -31,6 +31,44 @@ def kinds(lines):
 PAIR = issue('pair:A>B', 'pair', ('m:f', 'src/a.py:f'), ('m:g', 'src/b.py:g'), fresh=['m:f'])
 
 
+def test_untouched_not_compared_leaves_view_and_title():
+    held = signals.not_compared('untouched rule', ['reader did not verify it'], finding='rule:held',
+                                places=('old.py:3',), needs_review=True)
+    unfinished = signals.unfinished_copy_comparison('DEFERRED', ['needs one more input'], 'review its tests',
+                                                    places=('deferred.py:8',))
+    saved = replace(held, name='not compared:saved', function='app:old', text='saved runtime refusal',
+                    places=('edited.py:1',), detail=(*held.detail, signals.UNTOUCHED_COMPARISON))
+    binding = replace(signals.not_compared('affected binding', ['binding changed'], function='app:reads',
+                                           places=('bindings.py:2',), needs_review=True), coverage_affected=True)
+    assert 'coverage_affected' not in signals.line_data(binding)
+    changed_place = signals.not_compared('touched file', ['reader did not verify it'], places=('edited.py:7',),
+                                         needs_review=True)
+    changed_fn = signals.not_compared('touched function', ['no execution evidence'], function='app:modified',
+                                      needs_review=True)
+    scope = signals.not_compared('this run', [signals.MAP_CHECKS_NOT_RUN], scope=True)
+    unknown = signals.not_compared('no known site', ['reader unavailable'], needs_review=True)
+    rows = (held, unfinished, saved, binding, changed_place, changed_fn, scope, unknown)
+    change = dict(touched_functions={'app:modified'}, touched_files={'edited.py'})
+    known = [entry('held', 'leave', held.name)]
+
+    lines, _ = deliver([], **change, known=known, ran={'rule'}, extra=rows)
+    assert {line.name for line in lines if signals.UNTOUCHED_COMPARISON in line.detail} == {held.name, unfinished.name, saved.name}
+    assert not [line for line in lines if line.kind == 'known fixed?']
+    heading = signals.title(lines, baseline=None, kind='task', seconds=0)
+    assert '5 not compared' in heading
+    block = signals.render_block(lines, title=heading)
+    assert 'untouched rule' not in block and 'DEFERRED' not in block
+    assert all(text in block for text in ('touched file', 'touched function', 'map checks did not report', 'no known site', 'affected binding'))
+    assert next(line for line in lines if line.name == held.name).detail[0] == held.detail[0]
+
+    full, _ = deliver([], **change, everything=True, known=known, ran={'rule'}, extra=rows)
+    assert {line.name for line in full if signals.UNTOUCHED_COMPARISON in line.detail} == {saved.name}
+    heading = signals.title(full, baseline=None, kind='task', seconds=0, everything=True)
+    assert '8 not compared' in heading
+    block = signals.render_block(full, title=heading, everything=True)
+    assert 'untouched rule (old.py:3)' in block and 'DEFERRED: comparison unfinished' in block
+
+
 def test_a_fresh_member_of_a_family_that_can_be_red_is_red_with_its_subject_place_and_step():
     lines, ignored = deliver([PAIR], touched_functions=(), touched_files=())
     assert lines == [Line('red', 'pair:A>B', 'm:f', 'subject pair:A>B: src/a.py:f writes A', 'fix m:f', ('src/a.py:f',))]

@@ -560,8 +560,10 @@ def test_copies_a_test_reached_only_with_dates_say_nothing_until_this_change_edi
     chart.write_text(textwrap.dedent(WEEK_CHART).lstrip(), encoding='utf-8')
     toolbar.write_text(textwrap.dedent(WEEK_TOOLBAR).lstrip().replace('// 7 + 1', '// 7 + 2 - 1'), encoding='utf-8')
     line, = said()                                       # an edit of a copy
-    assert 'ISO_WEEK_NUMBER (chart.py:5)' in line and 'unverified agreements or checks' in line, line
+    assert 'ISO_WEEK_NUMBER (toolbar.py:5)' in line and 'unverified agreements or checks' in line, line
+    assert 'ISO_WEEK_NUMBER (chart.py:5)' not in line, line
     shown = _cli_fixture.last(root)
+    assert 'not compared: ISO_WEEK_NUMBER (planning/chart.py:5)' in shown, shown
     assert 'argument day: date is not JSON data' in shown, shown
     assert 'no recorded JSON inputs' in shown and 'ran in project tests' not in shown, shown
 

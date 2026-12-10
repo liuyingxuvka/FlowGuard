@@ -110,7 +110,8 @@ def _line(kind, number, *, places=None, function='m:f', text=None, step='do it',
 
 
 def _block(lines, **options):
-    return signals.render_block(lines, title=signals.title(lines, baseline='a' * 40, kind='task', seconds=1.25), **options).splitlines()
+    heading = signals.title(lines, baseline='a' * 40, kind='task', seconds=1.25, everything=options.get('everything', False))
+    return signals.render_block(lines, title=heading, **options).splitlines()
 
 
 def test_the_first_line_counts_every_kind_before_the_budget_and_always_red():
@@ -350,11 +351,15 @@ def test_untouched_refusal_marker_never_hides_a_red_line():
     detail = ('not touched by this change',)
     red = _line('red', 0, detail=detail)
     unchecked = _line('not compared', 1, detail=detail)
-    for everything in (False, True):
-        assert _block([red, unchecked], everything=everything) == [
-            f'FlowGuard {VERSION} (since aaaaaaa): 1 red; 1.2 s',
-            'red: subject 0: file0.py:f0 broke -> do it',
-        ]
+    assert _block([red, unchecked]) == [
+        f'FlowGuard {VERSION} (since aaaaaaa): 1 red; 1.2 s',
+        'red: subject 0: file0.py:f0 broke -> do it',
+    ]
+    assert _block([red, unchecked], everything=True) == [
+        f'FlowGuard {VERSION} (since aaaaaaa): 1 red, 1 not compared; 1.2 s',
+        'red: subject 0: file0.py:f0 broke -> do it',
+        'not compared: subject 1: file1.py:f1 broke -> do it',
+    ]
 
 
 def test_compact_findings_shorten_text_and_the_full_report_keeps_the_evidence():

@@ -124,6 +124,24 @@ def test_check_names_only_in_scope_unverified_cached_rules(tmp_path):
     assert 'unverified agreements or checks' in text, text
 
 
+def test_a_relative_citation_matches_the_document_path_changed_in_git(tmp_path):
+    files = dict(ASSUMED)
+    files['AGENTS.md'] = 'Use the saved threshold.\n'
+    files['tests/intent/limit.py'] = files['tests/intent/limit.py'].replace(
+        'source="assumed: at most three days"', 'source=\'doc ./AGENTS.md "Use the saved threshold."\'')
+    root = _project(tmp_path / 'p', files)
+    config = root / 'pyproject.toml'
+    config.write_text(config.read_text(encoding='utf-8') + '\n[tool.flowguard]\nauthority_docs = ["*.md"]\n', encoding='utf-8')
+    _git(root, 'commit', '-qam', 'record the document source before changing its bytes')
+    (root / 'AGENTS.md').write_bytes(b'Use the saved threshold.\n\xff\x00\xfe')
+
+    result, text = _pytest(root, '-q')
+    assert result.returncode == 0 and '1 unverified' in text, text
+    assert 'not compared: LIMIT_RULE[rules] (limit.py:2)' in text, text
+    saved = last(root)
+    assert '    at AGENTS.md' in saved and 'no UTF-8 or UTF-16' in saved, saved
+
+
 STANDING = {
     'policy.py': '''
         # flowguard: same STANDING

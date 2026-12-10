@@ -2471,7 +2471,8 @@ def test_vitest_same_name_copies_ignore_equal_errors_on_synthetic_inputs(vitest_
     """})
     code, text = _vitest(root, vitest_home)
     assert code == 0 and 'not compared: RATE' in text and '(unverified agreements or checks)' in text, text
-    assert 'all copies raised the same exception' in _cli_fixture.last(root)
+    saved = _cli_fixture.last(root)
+    assert 'all copies raised the same exception' in saved and 'at tests/rate.test.ts' in saved, saved
 
 
 def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
@@ -4290,7 +4291,8 @@ def test_records_twenty_distinct_primitive_calls_without_removing_its_wrapper(vi
     assert _flowguard(root, 'init')[0] == 0
     _commit(root, message='recording fixture')
     code, text = _vitest(root, vitest_home)
-    assert code == 0 and _cli_fixture.unchecked(root)['SAMPLE (src/sample.ts:3)'] == ['uses imported or mutable binding calls'], text
+    assert code == 0 and _cli_fixture.unchecked(root)['SAMPLE (src/sample.ts:3)'] == [
+        'uses imported or mutable binding calls', signals.UNTOUCHED_COMPARISON], text
 
 
 def test_copies_whose_recording_stopped_at_twenty_inputs_are_never_summarised_as_agreeing(vitest_home):
@@ -4341,8 +4343,9 @@ def test_copies_whose_recording_stopped_at_twenty_inputs_are_never_summarised_as
     shown = _cli_fixture.last(root)
     assert code == 0 and 'FORMATTED: compared on' not in shown, shown
     unchecked = _cli_fixture.unchecked(root)
-    assert unchecked['FORMATTED (left/label.ts:2)'] == unchecked['FORMATTED (right/label.ts:2)'] == [
-        'only JSON data arguments and results are recorded'], shown
+    reason = 'only JSON data arguments and results are recorded'
+    assert unchecked['FORMATTED (left/label.ts:2)'] == [reason, signals.UNTOUCHED_COMPARISON], shown
+    assert unchecked['FORMATTED (right/label.ts:2)'] == [reason], shown
 
 
 def test_a_recursive_copy_whose_outer_call_returns_after_twenty_inputs_is_not_said_to_agree(vitest_home):
@@ -4403,7 +4406,7 @@ def test_nonprimitive_arguments_are_untouched_and_the_real_value_is_returned(vit
     _commit(root, message='nonprimitive recording fixture')
     code, text = _vitest(root, vitest_home)
     assert code == 0 and _cli_fixture.unchecked(root)['IDENTITY (src/sample.ts:2)'] == [
-        'only JSON data arguments and results are recorded'], text
+        'only JSON data arguments and results are recorded', signals.UNTOUCHED_COMPARISON], text
 
 
 def test_a_recorded_function_keeps_its_properties_prototype_constructor_and_source_text(vitest_home):
@@ -4504,7 +4507,8 @@ def test_an_incomplete_observation_summary_keeps_the_argument_refusal(tmp_path):
     result, lines = _judged(tmp_path, [dict(id=target, args=['ok'], result='ok')],
                             argument_refusals={target: 2}, recording_complete=False)
     assert result['agreed'] == {'LABEL'} and not result['comparisons'], result
-    assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',)}, lines
+    assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',
+                                                        signals.UNTOUCHED_COMPARISON)}, lines
 
 
 def test_a_stopped_recording_keeps_the_argument_refusal(tmp_path):
@@ -4521,7 +4525,8 @@ def test_a_stopped_recording_keeps_the_argument_refusal(tmp_path):
     assert not _reasons(lines), lines
     result, lines = _judged(tmp_path, records, argument_refusals={target: 2}, recording_stopped={other})
     assert result['agreed'] == {'LABEL'} and not result['comparisons'], result
-    assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',)}, lines
+    assert _reasons(lines) == {'LABEL (src/a.ts:2)': ('only JSON data arguments and results are recorded',
+                                                        signals.UNTOUCHED_COMPARISON)}, lines
 
 
 def test_new_copies_whose_recording_stopped_are_not_said_to_agree(tmp_path):
@@ -5039,8 +5044,8 @@ def test_negative_zero_is_not_encoded_as_positive_zero(vitest_home):
     _commit(root, message='negative zero fixture')
     code, text = _vitest(root, vitest_home)
     unchecked = _cli_fixture.unchecked(root)
-    assert code == 0 and unchecked['IDENTITY_NUMBER (src/sample.ts:2)'] == ['only JSON data arguments and results are recorded'] \
-        and unchecked['NEGATIVE_NUMBER (src/sample.ts:4)'] == ['only JSON data arguments and results are recorded'], text
+    reason = ['only JSON data arguments and results are recorded', signals.UNTOUCHED_COMPARISON]
+    assert code == 0 and unchecked['IDENTITY_NUMBER (src/sample.ts:2)'] == unchecked['NEGATIVE_NUMBER (src/sample.ts:4)'] == reason, text
     from flowguard.intent.vitest import ADAPTER
     run = subprocess.run([_tool('node'), str(ADAPTER / 'sealed.mjs')],
                          input=json.dumps([dict(source='function f(x) { return -0; }', fn='f', args=[1])]),

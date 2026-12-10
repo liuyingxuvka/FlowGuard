@@ -1773,8 +1773,9 @@ class Observations:
             if point and not point['changed'] and point['name'] not in self.fresh_copies:
                 reasons = [*reasons, signals.UNTOUCHED_COMPARISON]
             review = entry['needs_review'] or bool(point and point['anchor'] and point['name'] in self.unverified_copies)
-            unchecked.append(signals.not_compared(subject, reasons, function=function, places=entry['places'],
-                                                  needs_review=review, scope=entry['scope']))
+            line = signals.not_compared(subject, reasons, function=function, places=entry['places'],
+                                        needs_review=review, scope=entry['scope'])
+            unchecked.append(replace(line, coverage_affected=entry['coverage_affected']))
         return signals.delivery(issues, [*self.changes, *unchecked, *self.unreached], touched_functions=touched,
                                 touched_files=self.touched, ran=self.ran)
 
@@ -1832,27 +1833,25 @@ class Observations:
             entry['step'] = step
         return name, function
 
-    def _unchecked(self, subject, reasons, *, function='', places=(), needs_review=False, scope=False):
+    def _unchecked(self, subject, reasons, *, function='', places=(), needs_review=False, scope=False, coverage_affected=False):
         """Add why `subject` (a function when `function`, its id) was not compared; returns its key."""
-        entry = self.unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[], needs_review=False, scope=False))
+        entry = self.unchecked.setdefault((subject, function), dict(places=tuple(places), reasons=[], needs_review=False,
+                                                                    scope=False, coverage_affected=False))
         entry['reasons'].extend(reason for reason in reasons if reason not in entry['reasons'])
         entry['needs_review'] |= needs_review
         entry['scope'] |= scope
+        entry['coverage_affected'] |= coverage_affected
         return subject, function
 
     def _unchecked_declaration(self, label, identifier, reasons):
+        from .anchors import declaration_sites
         model = self.state.model
-        rule, flow = model.rules.get(identifier), model.flows.get(identifier)
-        if rule is None and flow is None:
+        if identifier in model.rules or identifier in model.flows:
+            places, bindings = declaration_sites(model, identifier, self._declared_at(identifier))
+            affected = any(target in self.edited_functions or self.points.get(target, {}).get('changed') for target in bindings)
+            self._unchecked(label, reasons, places=places, needs_review=True, coverage_affected=affected)
+        else:
             self._unchecked(label, reasons)
-            return
-        where = self._declared_at(identifier)
-        needs_review = not self.state.selection or model.file_of[identifier] in self.touched
-        if not needs_review:
-            anchors = (node.reference for node in flow.nodes) if flow is not None else rule.anchors
-            names = set(anchors)
-            needs_review = any(anchor.name in names and anchor.file in self.touched for anchor in self.index.entries)
-        self._unchecked(label, reasons, places=(where,) if where else (), needs_review=needs_review)
 
     def _unreached(self, point, line):
         """The `not checked in this run` line of an edited agreement no test of this run reached, by its own identity

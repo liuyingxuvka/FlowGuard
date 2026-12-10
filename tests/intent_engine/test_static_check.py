@@ -111,6 +111,24 @@ def _block(text, *, everything=False):
     return lines[1:]
 
 
+def test_all_still_lists_untouched_items(tmp_path):
+    from flowguard.intent.ledger import LEDGER
+
+    root = _commit(tmp_path, {
+        LEDGER: '', 'legacy/old_handler.py': 'def broken(:\n', 'app/active_handler.py': 'def broken(:\n',
+    })
+    assert _flowguard(root, 'new-task')[0] == 0
+    _write(root, {'app/active_handler.py': 'def still_broken(:\n'})
+    code, daily = _static(root)
+    assert code == 0 and '3 not compared' in daily, daily
+    assert 'ledger active_handler.py' in daily and 'ledger old_handler.py' not in daily, daily
+    _, saved = _flowguard(root, 'show', '--last')
+    assert 'ledger legacy/old_handler.py' in saved and 'source parse failed' in saved, saved
+    code, full = _static(root, '--all')
+    assert code == 0 and '4 not compared' in full, full
+    assert 'ledger old_handler.py' in full and 'ledger active_handler.py' in full, full
+
+
 def _reds(root, text, prefix='red: '):
     """[(line, detail)] of each line of the block in `text` that starts with `prefix`, with the detail `show --last`
     prints under the same line of that run in `root` (not the `finding NAME` line it adds for `known add`)."""
@@ -2812,17 +2830,25 @@ def test_check_names_the_unverified_same_copies_not_seen_by_a_test_batch(tmp_pat
     _commit(tmp_path, {
         'first.py': '# flowguard: same FEE\nasync def fee(days: int) -> int:\n    return days + 1\n',
         'second.py': '# flowguard: same FEE\nasync def fee(days: int) -> int:\n    return days + 2\n',
+        'tests/test_plain.py': 'def test_plain():\n    assert True\n',
     })
+    note = ('not compared: same FEE (first.py:2) (unverified agreements or checks) '
+            '-> run the agreement tests or review these copies')
     status, text = _flowguard(tmp_path, 'check')
-    assert status == 0 and _block(text) == [
-        'not compared: same FEE (first.py:2) (unverified agreements or checks) -> run the agreement tests or review these copies',
-    ], text
+    assert status == 0 and _block(text) == [], text
     status, text = _flowguard(tmp_path, 'show', '--last')
     assert status == 0 and 'async/variadic execution is not proved pure' in text, text
     assert all(f'at {file}.py:2' in text for file in ('first', 'second')), text
     status, text = _flowguard(tmp_path, 'show', 'FEE')
     assert status == 0 and 'copies not compared in the last run:' in text, text
     assert 'async/variadic execution is not proved pure' in text and 'flowguard:not-compared:' not in text, text
+
+    status, text = _flowguard(tmp_path, 'check', '--all')
+    assert status == 0 and _lines(text, 'not compared: ') == [note], text
+    first = tmp_path / 'first.py'
+    first.write_text(first.read_text(encoding='utf-8') + '\n# Updated documentation.\n', encoding='utf-8')
+    status, text = _flowguard(tmp_path, 'check')
+    assert status == 0 and note in _block(text), text
 
 
 def test_a_change_that_touches_an_open_structure_problem_gets_one_lead(tmp_path):

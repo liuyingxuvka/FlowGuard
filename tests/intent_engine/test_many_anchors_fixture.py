@@ -95,13 +95,10 @@ def test_without_a_change_the_run_passes_quietly(shop):
     # 75 items, as before the sealed comparison (62 passed, 13 unverified): the anchors that read a literal
     # constant from shop.settings run sealed with that constant read from its source, never imported.
     assert '62 passed, 13 unverified' in result.stdout, text
-    # No new findings. The full run names the existing unverified declarations and their saved details.
+    # The ordinary block is quiet. The complete receipt still names the existing unverified declarations.
     title, *rest = block(text)
-    assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\): 0 red, 22 not compared; \d+\.\d s', title), title
-    review, = rest
-    assert review.startswith('not compared: ADULT_RULE[rules] (rules.py:70)'), review
-    assert review.endswith('+21 more: python -m flowguard show --last'), review
-    assert len(review.replace('rules.py', '')) <= 200, review
+    assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\): 0 red; \d+\.\d s', title), title
+    assert not rest, rest
     shown = last(shop)
     saved_reviews = [line for line in shown.splitlines() if line.startswith('not compared: ')]
     assert len(saved_reviews) == 22, shown
@@ -141,7 +138,9 @@ def test_a_copy_that_drifts_from_its_owner_is_red_at_both_places(shop):
     # The owner reads GRACE_DAYS from shop.settings, a literal read from its source: all three copies run
     # sealed, and the owner is the reference the drifting copy must agree with.
     headline, rule, copy, review = block(text)
-    assert ': 2 red, 22 not compared;' in headline and review.startswith('not compared: '), text
+    assert ': 2 red, 2 not compared;' in headline and review.startswith('not compared: '), text
+    assert 'STANDING_RULE[rules]' in review and 'STANDING_RULE (rules.py:4)' in review, review
+    assert 'ADULT_RULE' not in review, review
     assert rule.startswith('red: rule STANDING_RULE: '), text
     assert rule.endswith('-> change the code so preview.py:preview_allows follows rule STANDING_RULE'), text
     expected = ('red: same STANDING: on days_after_expiry=4, suspended=False, owed=0: shop/kiosk.py:kiosk_allows and the reference '
@@ -150,6 +149,8 @@ def test_a_copy_that_drifts_from_its_owner_is_red_at_both_places(shop):
     assert copy == expected.replace('shop/', ''), text
     saved = last(shop)
     assert expected in saved.splitlines(), saved
+    assert len([line for line in saved.splitlines() if line.startswith('not compared: ')]) == 22, saved
+    assert 'not compared: ADULT_RULE[rules]' in saved, saved
     with sqlite3.connect(shop / '.flowguard/cache/task.sqlite') as connection:
         items = json.loads(connection.execute("SELECT v FROM meta WHERE k='runtime_observations'").fetchone()[0])['items']['items']
     assert not any('uses unavailable binding' in reason for item in items for reason in item.get('reasons', ())), items
