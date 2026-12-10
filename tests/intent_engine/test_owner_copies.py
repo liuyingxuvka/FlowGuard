@@ -1450,6 +1450,31 @@ COPY_UNRELATED_TYPESCRIPT = """export function discoveredTotal(source: Record<st
 """
 
 
+# Written by v7.0.0 `known add --act reviewed` on this fixture, including its original proof.
+COPY_REVIEW_7_0 = """[known.copies-retainedtotal]
+sites = ["b_amounts.ts:retainedTotal", "c_amounts.ts:retainedTotal"]
+why = "The two reports intentionally use different thresholds"
+act = "reviewed"
+finding = "copies:retainedTotal"
+evidence = "Read the original two copies and checked their two thresholds"
+reviewed_at = "2026-12-10T17:58:22Z"
+fingerprint = "structure-v1:f77b3dbef1f24f01166bfb61ca7316366c5b4bbf1ad7216135103453ba1dbffc"
+"""
+
+
+def _same_files_copy_project(root, symbol='discoveredTotal', *, known=None):
+    files = {
+        'a_unrelated.ts': COPY_UNRELATED_TYPESCRIPT.replace('discoveredTotal', symbol),
+        'b_amounts.ts': '\n'.join(COPY_TOTAL_TYPESCRIPT.format(name=name, limit=limit)
+                                 for name, limit in (('retainedTotal', 10), (symbol, 30))),
+        'c_amounts.ts': '\n'.join(COPY_TOTAL_TYPESCRIPT.format(name=name, limit=limit)
+                                 for name, limit in (('retainedTotal', 20), (symbol, 40))),
+    }
+    if known is not None:
+        files['.flowguard/known.toml'] = known
+    return _project(root, files)
+
+
 def _structural_copy_groups(root):
     from contextlib import closing
     from flowguard.intent import health, owners
@@ -1488,13 +1513,7 @@ def test_python_and_ts_copies_both_checked(tmp_path):
 
 def test_existing_group_name_unchanged_with_new_cluster_on_same_files(tmp_path):
     for symbol, label in (('discoveredTotal', 'discoveredTotal'), ('$discoveredTotal', '_discoveredTotal')):
-        root = _project(tmp_path / label, {
-            'a_unrelated.ts': COPY_UNRELATED_TYPESCRIPT.replace('discoveredTotal', symbol),
-            'b_amounts.ts': '\n'.join(COPY_TOTAL_TYPESCRIPT.format(name=name, limit=limit)
-                                     for name, limit in (('retainedTotal', 10), (symbol, 30))),
-            'c_amounts.ts': '\n'.join(COPY_TOTAL_TYPESCRIPT.format(name=name, limit=limit)
-                                     for name, limit in (('retainedTotal', 20), (symbol, 40))),
-        })
+        root = _same_files_copy_project(tmp_path / label, symbol)
         previous, discovered = _structural_copy_groups(root)
         assert previous.name == 'copies:retainedTotal'
         assert previous.review_sites == ('b_amounts.ts:retainedTotal', 'c_amounts.ts:retainedTotal')
@@ -1518,6 +1537,66 @@ def test_equal_bodies_never_enter_a_second_copy_search(monkeypatch):
     monkeypatch.setattr(health, '_copy_members', count)
     assert health._copy_clusters(rows) == []
     assert searches == [len(rows)]
+
+
+def test_known_entry_on_7_0_copies_name_still_matches(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+    from tests.intent_engine.test_static_check import _flowguard
+
+    root = _same_files_copy_project(tmp_path, known=COPY_REVIEW_7_0)
+    code, output = _check(root, '--static', '--all')
+    assert code == 0, output
+    assert 'copies:retainedTotal [reviewed]' in output, output
+    [untouched] = cache.structure_summary(load_config(root))['backlog']
+    assert untouched[0].startswith('copies:discoveredTotal@'), untouched
+    code, details = _flowguard(root, 'show', 'copies:retainedTotal')
+    assert code == 0 and 'reviewed, kept with the same evidence' in details, details
+    assert 'Read the original two copies and checked their two thresholds' in details, details
+    assert (root / '.flowguard/known.toml').read_text(encoding='utf-8') == COPY_REVIEW_7_0
+
+
+def test_known_add_accepts_new_cluster_name(tmp_path):
+    import tomllib
+
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+    from tests.intent_engine.test_static_check import _flowguard
+
+    root = _same_files_copy_project(tmp_path)
+    cfg = load_config(root)
+    code, output = _check(root, '--static', '--all')
+    assert code == 0, output
+    names = {name for name, _ in cache.structure_summary(cfg)['backlog']}
+    [new] = [name for name in names if name.startswith('copies:discoveredTotal@')]
+    code, output = _flowguard(root, 'known', 'add', new, '--act', 'reviewed', '--why',
+                              'The two reports intentionally use different thresholds', '--evidence',
+                              'Read each discovered copy and checked its threshold')
+    assert code == 0 and 'review recorded for these exact members' in output, output
+    [record] = tomllib.loads((root / '.flowguard/known.toml').read_text(encoding='utf-8'))['known'].values()
+    assert record['finding'] == new and record['sites'] == ['b_amounts.ts:discoveredTotal', 'c_amounts.ts:discoveredTotal']
+    code, output = _check(root, '--static', '--all')
+    assert code == 0 and f'{new} [reviewed]' in output, output
+    assert {name for name, _ in cache.structure_summary(cfg)['backlog']} == {'copies:retainedTotal'}
+
+
+def test_new_cluster_on_upgrade_is_before(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    root = _same_files_copy_project(tmp_path)
+    cfg = load_config(root)
+    for edit in (False, True):
+        if edit:
+            path = root / 'b_amounts.ts'
+            path.write_text(path.read_text(encoding='utf-8').replace('item > 30', 'item > 31'), encoding='utf-8')
+        code, output = _check(root, '--static', '--all')
+        assert code == 0, output
+        saved = cache.read_last(cfg, cache.STATIC)['lines']
+        [line] = [line for line in saved if line['name'].startswith('copies:discoveredTotal@')]
+        assert line['kind'] == 'before' and line['places'] == ['b_amounts.ts:discoveredTotal', 'c_amounts.ts:discoveredTotal']
+        assert not any(line['kind'] == 'red' for line in saved), output
+        assert any(line['name'] == 'copies:retainedTotal' and line['kind'] == 'before' for line in saved), saved
 
 
 def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(tmp_path):
