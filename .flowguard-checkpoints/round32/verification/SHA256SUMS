@@ -2,6 +2,10 @@ ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-pre
 9e23b34021f34372f30a3cb1fe2cf74ddeb078126bdb2a3dc62345604776f5e1  ./c-report-prep/u11-preflight.md
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
+04e7e989a17e53e59e32eec00d9a81e6de41df07d0aada6a9030cbaba326d9e0  ./r2/candidate-and-migration.sh
+e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
+dc6006a9a7c87af1eb484a19be31309c9aba812b964b0aa6a36dd32b904ac949  ./r2/per_home_flow_fixture.py
+dac59b1ecbb10cfae888ac790de45359aa53d4a03b6556722597e9a7ab970ae6  ./r2/reference-and-controls.sh
 43cb65d54a4e14b1e66f38ef5ee905eef33599e7a14d2b661c4da27416f82ed7  ./release-gates/collection-checklist.md
 de9e36a381109b219efd56958a120207765e2bb7ace17d54741b3e46f2fefddc  ./release-gates/static_preflight.py
 990c3719c509303d902770f563f99ef385d20ba28510ad1aa26f18ebfd2bc567  ./removals/checklist.md
