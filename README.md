@@ -267,7 +267,7 @@ flowchart LR
 
 - **Effect on your software.** FlowGuard guards test runs. Each test keeps its own result unless its pytest `skip_policy` turns a skip or expected failure into a failure. FlowGuard refuses pytest-xdist with workers before tests run. Builds, the dev server and production keep their existing behavior.
 - **Coverage.** A clean result covers the checks that ran. Source checks can surface unmarked risks for review. Runtime agreement checks need test inputs they can replay safely. The replay input set is bounded.
-- **Language depth.** Python has the deepest support. TS/JS runtime replay uses ESM Vitest. Use static checks for Jest. The optional C, C++ and C# source readers still await real-project validation. Parser and dynamic-language limits can leave evidence unverified.
+- **Language depth.** Python has the deepest support. TS/JS runtime replay uses ESM Vitest. Use static checks for Jest. Parser and dynamic-language limits can leave evidence unverified.
 - **Daily guard and deliberate review.** The closing block uses one line per finding kind and names important verification gaps. Ask your AI for a separate historical review when you want it to work through the backlog. `python -m flowguard check --static --all` lists the static findings and `python -m flowguard show --last --full` shows the saved detail.
 - **First-check cost.** Cold map creation and larger projects can take longer. In two first-check sessions on the same 11-file booking example with the FlowGuard installations already verified, reaching the first verified finding took 5 commands and 48,616 bytes read with the published skill, and 2 commands and 4,275 bytes read with the revised skill.
 

@@ -26,7 +26,7 @@ def test_reader_runtime_grammar_and_propagation_follow_the_using_languages(tmp_p
     monkeypatch.setattr(context, 'optional_version', version)
     config = tmp_path / 'pyproject.toml'
     config.write_text('[tool.flowguard]\npropagate = ["notify"]\n', encoding='utf-8')
-    languages = ('python', 'javascript', 'typescript', 'tsx', 'c', 'cpp', 'csharp', 'sql', 'prisma')
+    languages = ('python', 'javascript', 'typescript', 'tsx', 'sql', 'prisma')
     first = context.reader_contexts(tmp_path, languages)
     assert first['python'] == {'runtime': sys.version}
     assert first['typescript']['binding'] == '0.25.2'
@@ -44,6 +44,20 @@ def test_reader_runtime_grammar_and_propagation_follow_the_using_languages(tmp_p
     config.write_text('[tool.flowguard]\npropagate = ["notify_owner"]\n', encoding='utf-8')
     newer_config = context.reader_contexts(tmp_path, languages)
     assert {name for name in languages if newer_config[name] != newer_grammar[name]} == {'javascript', 'typescript', 'tsx'}
+
+
+def test_reader_digest_uses_the_same_context_from_an_existing_path_listing(tmp_path, monkeypatch):
+    from flowguard.structure import store
+
+    (tmp_path / 'a.ts').write_text('export const pay = 5;\n', encoding='utf-8')
+    _config(tmp_path / 'tsconfig.json', 'src/*')
+    expected = store.reader_digest(tmp_path)
+
+    def repeat_inventory(_):
+        raise AssertionError('caller already listed the project files')
+
+    monkeypatch.setattr(store, 'list_files', repeat_inventory)
+    assert store.reader_digest(tmp_path, paths=['a.ts', 'tsconfig.json']) == expected
 
 
 def test_resolver_snapshot_picks_tracked_and_new_nearer_ignored_configs_once(tmp_path, monkeypatch):
@@ -75,7 +89,7 @@ def test_resolver_snapshot_picks_tracked_and_new_nearer_ignored_configs_once(tmp
     shared = context.TypeScriptConfigs(tmp_path)
     original = shared.inputs(first_file)
     assert original['path'] == 'tsconfig.json'
-    assert resolve_module(tmp_path, files, '@/owner', second_file, 'reexport', typescript_configs=shared) == 'shared/owner.ts'
+    assert resolve_module(tmp_path, files, '@/owner', second_file, typescript_configs=shared) == 'shared/owner.ts'
     assert shared.inputs(sibling) == original
     assert reads == [tracked]
 
@@ -86,7 +100,7 @@ def test_resolver_snapshot_picks_tracked_and_new_nearer_ignored_configs_once(tmp
     newer = context.TypeScriptConfigs(tmp_path)
     assert newer.inputs(first_file)['path'] == 'app/jsconfig.json'
     assert newer.inputs(second_file) == newer.inputs(first_file) != original
-    assert resolve_module(tmp_path, files, '@/owner', second_file, 'import', typescript_configs=newer) == 'local/owner.ts'
+    assert resolve_module(tmp_path, files, '@/owner', second_file, typescript_configs=newer) == 'local/owner.ts'
     assert newer.inputs(sibling) == original
     assert reads.count(ignored) == 1 and reads.count(tracked) == 2
 
@@ -94,7 +108,7 @@ def test_resolver_snapshot_picks_tracked_and_new_nearer_ignored_configs_once(tmp
     _config(preferred, 'shared/*', base='..')
     newest = context.TypeScriptConfigs(tmp_path)
     assert newest.inputs(first_file)['path'] == 'app/tsconfig.json'
-    assert resolve_module(tmp_path, files, '@/owner', first_file, 'import', typescript_configs=newest) == 'shared/owner.ts'
+    assert resolve_module(tmp_path, files, '@/owner', first_file, typescript_configs=newest) == 'shared/owner.ts'
     preferred.unlink()
     assert context.TypeScriptConfigs(tmp_path).inputs(first_file) == newer.inputs(first_file)
 

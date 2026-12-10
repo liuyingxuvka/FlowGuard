@@ -112,17 +112,13 @@ class MapHandle:
         """Coverage of queries this handle actually served; no cache or new record store."""
         from .readers.registry import query_support
         grouped = {}
-        rows = self._kinds('language', 'binding_unknowns')
+        rows = self._kinds('language')
         for query, language, files in self._queried:
             for file,error,facts in rows:
                 actual = facts.get('language','python')
                 if language is not None and actual != language or files is not None and file not in files:
                     continue
                 reason = ('source parse failed: '+error) if error else ''
-                bindings = facts.get('binding_unknowns', [])
-                if not reason and bindings and query in {'nodes','calls','assignments','keys'}:
-                    first = bindings[0]
-                    reason = f'source declaration binding unknown: {first["name"]} at line {first["line"]} requires type/value context'
                 if not reason and not query_support(actual).get(query,False):
                     reason = query+' coverage is not implemented for '+actual
                 if reason:
@@ -461,7 +457,7 @@ class MapHandle:
         from .readers.registry import module_name
 
         def from_binding(file, binding, member, seen):
-            target = resolve_module(self.root, records_by_file, binding['module'], file, binding['kind'])
+            target = resolve_module(self.root, records_by_file, binding['module'], file)
             return exported(target, member, seen) if target else None
 
         def exported(file, member, seen):
@@ -471,7 +467,7 @@ class MapHandle:
             target = records_by_file[file]
             value = target.get('exports', {}).get(member)
             if isinstance(value, dict):
-                return from_binding(file, dict(value, kind='reexport'), value['name'], seen)
+                return from_binding(file, value, value['name'], seen)
             if isinstance(value, str):
                 kinds = target.get('collection_fields', {})
                 if value in kinds:
@@ -2263,10 +2259,15 @@ class MapHandle:
         """Proposals for ids that left the map: same fingerprint elsewhere (`same body`), else a shape at
         least 0.85 alike among nodes added since (`similar body`), else `gone`. Without `ids`, every id the
         store saw vanish. An id the store never saw takes its old fingerprint from git at `rev`."""
-        gone = {r[0]: r for r in self.con.execute("SELECT id, fp, kind, shape, file, sig, build FROM gone ORDER BY build")}
+        from .readers.registry import retired_source
+        gone = {row[0]: row for row in self.con.execute("SELECT id, fp, kind, shape, file, sig, build FROM gone ORDER BY build")
+                if not retired_source(row[4])}
         wanted = list(ids) if ids is not None else sorted(gone)
         out = []
         for old in wanted:
+            module = old.partition(':')[0]
+            if '/' in module and retired_source(module):
+                continue
             if self.node(old):
                 continue
             if old in gone:
@@ -2346,10 +2347,14 @@ class MapHandle:
         With `since=REV`: the working tree against git REV (changed files from git when not given)."""
         con = self.con
         if since is None:
+            from .readers.registry import retired_source
             files = list(changed_files) if changed_files is not None else [
-                f for (f,) in con.execute("SELECT DISTINCT file FROM delta WHERE build = (SELECT MAX(build) FROM delta)")]
+                f for (f,) in con.execute("SELECT DISTINCT file FROM delta WHERE build = (SELECT MAX(build) FROM delta)")
+                if not retired_source(f)]
             delta = []
             for f in files:
+                if retired_source(f):
+                    continue
                 delta += con.execute("SELECT id, change, old_fp, new_fp, old_sig, new_sig FROM delta WHERE file = ? AND "
                                      "build = (SELECT MAX(build) FROM delta WHERE file = ?)", (f, f)).fetchall()
         else:

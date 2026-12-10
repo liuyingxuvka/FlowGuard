@@ -16,7 +16,7 @@ import time
 import zlib
 
 from .config import intent_files
-from .loader import api_aliases, api_call_name, is_literal, literal_problems
+from .loader import api_aliases, api_call_name, is_literal, literal_problems, sdk_statement_aliases
 from flowguard.map.common import CACHE_TIMEOUT, MapError, begin_write, cache_dir, content_digest, git_common_directory, git_head, \
     literal_value as _literal, timed_step
 
@@ -482,9 +482,9 @@ def remember_baseline(cfg, *, new_task=False, map_upgrade=None, notice=None):
     return head, ''
 
 
-def scan(cfg, texts=None):
-    """Static screen/history facts, using the loader's literal-row validation."""
-    texts = texts if texts is not None else {cfg.rel(p): p.read_text(encoding='utf-8-sig') for p in intent_files(cfg)}
+def scan(cfg, texts=None, *, literal_sites=False):
+    """Static screen/history facts from text or bytes, or just direct SDK sites with literal bindings."""
+    texts = texts if texts is not None else {cfg.rel(p): p.read_bytes() for p in intent_files(cfg)}
     rules, errors, lines = {}, [], 0
     identifiers, flow_calls = {}, []
     def expanded(node, bindings, seen=()):
@@ -509,10 +509,12 @@ def scan(cfg, texts=None):
         except SyntaxError as error:
             errors.append(dict(file=relative, line=error.lineno or 0, msg=str(error)))
             continue
-        errors.extend(literal_problems(tree, relative))
+        if not literal_sites:
+            errors.extend(literal_problems(tree, relative))
         aliases = api_aliases(tree)
-        bindings = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
-                    for target in node.targets if isinstance(target, ast.Name)}
+        scopes = dict(sdk_statement_aliases(tree)) if literal_sites else {}
+        bindings = {} if literal_sites else {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+                                             for target in node.targets if isinstance(target, ast.Name)}
         names = {}
         imported = {}
         module = '.'.join(Path(relative).with_suffix('').parts)
@@ -523,7 +525,7 @@ def scan(cfg, texts=None):
                 imported.update({a.asname or a.name: origin + '.' + a.name for a in node.names})
         for function in (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
             for decorator in function.decorator_list:
-                if not isinstance(decorator, ast.Call) or api_call_name(decorator, aliases) != 'rule':
+                if not isinstance(decorator, ast.Call) or api_call_name(decorator, scopes.get(function, aliases)) != 'rule':
                     continue
                 id_node = decorator.args[0] if decorator.args else next((k.value for k in decorator.keywords if k.arg == 'id'), None)
                 identifier = _literal(id_node)
@@ -541,8 +543,12 @@ def scan(cfg, texts=None):
                 field_node = next((k.value for k in decorator.keywords if k.arg == 'fields'), None)
                 rules[identifier]['fields'] = {_literal(key): ast.unparse(value) for key, value in zip(field_node.keys, field_node.values)} if isinstance(field_node, ast.Dict) else {}
                 rules[identifier]['direct_anchors'] = list(rules[identifier]['anchors'])
-        for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
-            if api_call_name(call, aliases) == 'flow':
+        calls = ((node, aliases) for node in ast.walk(tree) if isinstance(node, ast.Call))
+        if literal_sites:
+            calls = ((node.value, names) for node, names in scopes.items()
+                     if isinstance(node, (ast.Expr, ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call))
+        for call, call_aliases in calls:
+            if api_call_name(call, call_aliases) == 'flow':
                 keywords = {key.arg: key.value for key in call.keywords}
                 identifier = _literal(call.args[0] if call.args else keywords.get('identifier'))
                 if not isinstance(identifier, str):
@@ -553,7 +559,9 @@ def scan(cfg, texts=None):
                 rules[identifier] = dict(id=identifier, decides='flow', source=_literal(keywords.get('source'), ''),
                     kind='flow', file=relative, line=call.lineno, doc='', rows=0, retired=0,
                     homes=[], anchors=[], fields={}, row_records=[])
-                flow_calls.append((identifier, names, imported, keywords, bindings, aliases))
+                flow_calls.append((identifier, names, imported, keywords, bindings, call_aliases))
+            if literal_sites:
+                continue
             if not isinstance(call.func, ast.Attribute) or not isinstance(call.func.value, ast.Name):
                 continue
             item = rules.get(names.get(call.func.value.id))
@@ -652,6 +660,35 @@ def scan(cfg, texts=None):
                 rule.setdefault('flows', []).append(identifier)
         item['navigation_unknown'] = list(dict.fromkeys(unknown))
     return dict(rules=rules, errors=errors, files=sorted(texts), intent_lines=lines)
+
+
+def retired_declaration_inputs(cfg):
+    """Report literal retired code sites without importing project declarations."""
+    from .signals import finding, load_finding_name, load_step
+    from .sources import _retired_site_problem
+
+    texts = {}
+    for path in intent_files(cfg):
+        if not path.is_file():
+            continue
+        raw = path.read_bytes()
+        if b'flowguard' in raw:
+            texts[cfg.rel(path)] = raw
+    if not texts:
+        return []
+    findings = []
+    for entry in scan(cfg, texts, literal_sites=True)['rules'].values():
+        references = entry.get('direct_anchors', entry.get('nodes', {}).values())
+        file, place = entry['file'], f'{entry["file"]}:{entry["line"]}'
+        for reference in references:
+            if reference.startswith('unresolved:'):
+                continue
+            problem = _retired_site_problem(reference, reference.rpartition(':')[0])
+            if problem:
+                what, step = load_step(f'{entry["id"]}: {problem}')
+                findings.append(finding('input', load_finding_name(place, what), f'load {place}', [what], step,
+                                        places=(place,), files=(file,)))
+    return findings
 
 
 def declaration_names(cfg, summary, *, deep=False):

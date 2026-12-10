@@ -36,7 +36,7 @@ from .extract import extract, syntax_tree
 from .receivers import ReceiverTypes
 from .roots import syspath_entries
 from .paths import project_files
-from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
+from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE, retired_source
 
 FORMAT = "flowguard-map-6"
 FILE_MODULE_INDEX = 'CREATE INDEX IF NOT EXISTS file_module ON file(module)'
@@ -445,9 +445,6 @@ _READER_SOURCE_FILES = {
                'intent/anchor_syntax.py', 'intent/cells.py'),
     'ecma': ('structure/readers/ecma.py', 'structure/readers/sql.py', 'structure/analysis.py',
              'intent/anchor_syntax.py', 'intent/cells.py'),
-    'c': ('structure/readers/cfamily.py',),
-    'cpp': ('structure/readers/cfamily.py',),
-    'csharp': ('structure/readers/csharp.py',),
     'prisma': ('structure/readers/prisma.py',),
     'sql': ('structure/readers/sql.py',),
 }
@@ -482,10 +479,10 @@ def _reader_code(languages):
     return per_language, sources(_LINK_SOURCE_FILES)
 
 
-def reader_digest(root=None):
+def reader_digest(root=None, *, paths=None):
     """Reader and linker identities, including actual project context when it is available."""
     if root is not None:
-        files = mapped(root, list_files(root))
+        files = mapped(root, list_files(root) if paths is None else paths)
         manifest, _ = _reader_manifest(root, [path for path in files if language_for(path)])
         return _reader_identity(manifest)
     from .readers.registry import SUFFIXES
@@ -1372,7 +1369,7 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
                                   "star", "getattr", "submodules", "doc", "typing", "dirrel",
                                   "handlers", "literal_sets", "assignments", "syntax_calls", "symbol_reads", "value_refs",
                                   "language", "parser", "locations", "dependencies", "exports", "bindings",
-                                  "binding_unknowns", "syntax_recoveries", "anchors", "anchor_issues",
+                                  "anchors", "anchor_issues",
                                   "writes", "literals", "schema", "field_types", "queries", "value_sets",
                                   "prisma_delete_guards", "prisma_delete_dispatches",
                                   "typed_fields", "typed_writes", "field_reads", "numbers", "compared_names", "const_tables",
@@ -1703,9 +1700,10 @@ def _record_delta(con, snapshot: dict, readers: dict, build_no: int, redo, *, cl
         con, "SELECT id, fp, kind, shape, file, sig FROM node WHERE file IN ({bindings})",
         sorted(files), clock=clock, phase=f'delta lookup of {len(files)} files')}
     clock['phase'] = 'store changed and removed nodes'
+    retired = {file for file in files if retired_source(file)}
     rows, gone = [], []
     for i, r in snapshot.items():
-        if r[2] in ("missing", "alias"):
+        if r[2] in ("missing", "alias") or r[4] in retired:
             continue
         if i not in now and not con.execute("SELECT 1 FROM node WHERE id=?", (i,)).fetchone():
             rows.append((build_no, i, "removed", r[1], None, r[5], None, r[4]))

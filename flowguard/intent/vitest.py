@@ -50,20 +50,23 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _key(cfg, commit, changed, kind):
+def _key(cfg, commit, changed, kind, *, paths=None, retired=()):
     """The plan's fingerprint; `kind` is part of it, as the plan's title says whether its commit is a recorded
     task start or HEAD, and so are rules.toml and known.toml, whose entries the plan keeps with their sites
     resolved. The modules of the records the plan keeps by their fields (`health.Issue`, `sources.Known`) are part of
-    it too: a plan cached before one of them changed would rebuild records of fields that are no longer theirs."""
+    it too: a plan cached before one of them changed would rebuild records of fields that are no longer theirs.
+    Retired comment and declared-site findings are part of the key even without a changed TS/JS file."""
     from ..structure.store import reader_digest
     from . import anchors, config, health, owners, sources
     from .sources import CATALOG_FILES
     analysis = (anchors, config, health, owners, sources)
     own = [Path(__file__), *(Path(module.__file__) for module in analysis), *sorted(ADAPTER.glob('*.mjs'))]
-    parts = [commit, kind, reader_digest(cfg.root), *(_digest(path.read_bytes()) for path in own)]
+    parts = [commit, kind, reader_digest(cfg.root, paths=paths), *(_digest(path.read_bytes()) for path in own)]
     for rel in [*changed, *CATALOG_FILES]:
         path = cfg.root / rel
         parts.append(rel + ':' + (_digest(path.read_bytes()) if path.is_file() else 'deleted'))
+    if retired:
+        parts.append(json.dumps(retired, ensure_ascii=False, sort_keys=True))
     return _digest('\n'.join(parts).encode())[:20]
 
 
@@ -1060,6 +1063,11 @@ def _binding_edited(cfg, graph, rel, skip, old_sources, modules):
                for path, bound in homes if path in old_sources)
 
 
+def _plan_input(issue):
+    """One input finding in the plan's existing JSON form (`_issue` reads it back)."""
+    return dict(dataclasses.asdict(issue), nodes=sorted(issue.nodes), files=sorted(issue.files), fresh=sorted(issue.fresh))
+
+
 def _catalog(cfg, graph):
     """(known entries, input findings) of .flowguard/known.toml and rules.toml for the plan: the valid entries with
     their sites resolved on the map (`sources.catalog_sites`) and the findings of an invalid file, entry or site, both
@@ -1072,8 +1080,7 @@ def _catalog(cfg, graph):
     entries, unresolved = sources.catalog_sites(graph, found.known.values())
     known = [dict(asdict(entry), sites=list(entry.sites), nodes=sorted(entry.nodes), files=sorted(entry.files),
                   resolved=[[sorted(nodes), sorted(files)] for nodes, files in entry.resolved]) for entry in entries]
-    inputs = [dict(asdict(issue), nodes=sorted(issue.nodes), files=sorted(issue.files), fresh=sorted(issue.fresh))
-              for issue in [*found.issues, *unresolved]]
+    inputs = [_plan_input(issue) for issue in [*found.issues, *unresolved]]
     return known, inputs
 
 
@@ -1112,6 +1119,7 @@ def prepare(root, package=None):
     its report says for this change: an invalid known.toml or rules.toml, or a known entry whose sites the change
     touches, which then gets a report without observations when the change edits TS/JS declarations, and an intent
     file that does not load (`judge`'s red load line) when the change edits TS/JS declarations or an intent file.
+    A refused retired-language comment or site also needs a report, even without a TS/JS change.
     The first line is always printed (D12): a run whose package has the static test wired prints that test's
     map checks in its block (design 4.7), and a run without a baseline commit (outside Git, before the first commit, a
     recorded task start this repository lacks) compares its same-name copies as pytest does and says in its title
@@ -1123,22 +1131,31 @@ def prepare(root, package=None):
     --static` and pytest show) are kept in that note, the note's own wait among them, and the report's first line says
     them: only this package's runs write its slot, under the cache's write lock, so of two packages that both waited
     each says its own wait and one that did not wait says none."""
-    from . import cache
+    from . import anchors, cache
     from .config import load_config
     from ..map.common import LOCK_WAITS, atomic_write_text
+    from ..map.inventory import list_files
+    from ..structure.readers.registry import RETIRED_SOURCE_STEP
     started = time.perf_counter()
     since = len(LOCK_WAITS)             # this run's waits for the cache's write lock are those after these
     cfg = load_config(root)
     commit, label, kind = _baseline(cfg)
     differs = _differs(cfg, commit) if commit else []
     changed = [rel for rel in differs if _ecma(rel)]
+    paths = list_files(cfg.root)
+    retired = [_plan_input(issue) for issue in cache.retired_declaration_inputs(cfg)]
+    if comments := anchors.retired_source_issues(cfg.root, paths):
+        from .cli import _index_findings
+        findings, _ = _index_findings(anchors.Index((), comments), old=frozenset())
+        retired.extend(_plan_input(issue) for issue in findings)
     # Same-name functions are always planned, including runs without a source change.
-    key = _key(cfg, commit or label or '', changed, kind or 'none')
+    key = _key(cfg, commit or label or '', changed, kind or 'none', paths=paths, retired=retired)
     path = cfg.cache / 'vitest' / f'plan-{key}.json'
     # Without a baseline commit no diff names the files a plan has read, so such a plan is made again on every run.
     data = _held_plan(path) if commit is not None else None
     if data is None:
         data = plan(cfg, commit, changed, key)
+        data['inputs'].extend(retired)
         data.update(baseline=label, baseline_kind=kind)
         path.parent.mkdir(parents=True, exist_ok=True)
     # In a package without the static test only the report says these for an edit of TS/JS declarations, as it did
@@ -1146,7 +1163,8 @@ def prepare(root, package=None):
     touched, files = set(data['touched']), set(differs)
     reported = bool(touched) and bool(data['inputs'] or any(touched.intersection(entry['nodes']) or files.intersection(entry['files'])
                                                             for entry in data['known']))
-    on = bool(data['files'] or data['unplanned'] or reported or commit is None or _wired(cfg, package))
+    refused = bool(retired) or any(issue['step'] == RETIRED_SOURCE_STEP for issue in data['inputs'])
+    on = bool(data['files'] or data['unplanned'] or reported or refused or commit is None or _wired(cfg, package))
     if not on and (touched or any((cfg.root / rel).is_relative_to(cfg.intent) for rel in differs)):
         # an intent file that does not load is a red line only the report says (`judge`), read again on each run as
         # the plan holds no intent file
