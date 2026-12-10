@@ -463,8 +463,6 @@ def test_a_conflict_step_says_who_decides_and_both_routes_of_storing_his_decisio
     (['days=4 -> rule False, code True'], 'change the code so app.py:accept follows rule FOUR; '),
     (['self: rule FOUR gives False on its own row L6 (expected True)'],
      'correct regression rows or rule tests/intent/days.py:9 so the rule and its regression rows agree; '),
-    (['gap in loan days (total=True): no rule decides 2 cells, smallest days=-1'],
-     'add rules or regression rows at tests/intent/days.py:9 so undecided cells have a rule result; '),
     (['unknown problem'], 'inspect rule tests/intent/days.py:9 and correct its source, binding or regression rows; '),
 ])
 def test_every_rule_step_that_stores_the_owners_decision_names_both_routes(said, first):

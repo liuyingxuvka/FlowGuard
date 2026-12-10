@@ -32,42 +32,6 @@ from .tracer import Footprint
 CONFLICT = object()
 
 
-class Case:
-    """Internal lower-witness context used by the declared scenario argument plan."""
-
-    __slots__ = ('_engine', '_rule', '_witness_index', '__dict__')
-
-    def __init__(self, fields: dict, engine=None, rule=None, witness_index=0):
-        self.__dict__.update(fields)
-        self._engine, self._rule, self._witness_index = engine, rule, witness_index
-
-    def witness(self, child):
-        """An actual lower input, verified against its homes, with this cell's outcome."""
-        if self._engine is None or self._rule is None:
-            raise WitnessUnavailable('witness needs an engine-bound scenario case')
-        child = self._engine.used_rule(self._rule, child)
-        self._engine._used_witnesses.setdefault(self._rule.id, set()).add(child.id)
-        name = self._engine.child_field(self._rule, child)
-        if name not in self.__dict__:
-            raise WitnessUnavailable(f'{self._rule.id} has no outcome field for {child.id}')
-        inputs = self._engine._verified_witnesses(child, self.__dict__[name])
-        choice = self._witness_index.get(child.id, 0) if isinstance(self._witness_index, dict) else self._witness_index
-        index, nested = choice if isinstance(choice, tuple) else (choice, 0)
-        return Case(inputs[index], self._engine, child, witness_index=nested)
-
-    def __getitem__(self, name):
-        return self.__dict__[name]
-
-    def __contains__(self, name):
-        return name in self.__dict__
-
-    def get(self, name, default=None):
-        return self.__dict__.get(name, default)
-
-    def __repr__(self):
-        return f"Case({show_cell(self.__dict__)})"
-
-
 class PredicateError(Exception):
     def __init__(self, message, *, cell=None, rule_id=None):
         super().__init__(message)
@@ -195,7 +159,6 @@ class Engine:
         self._rr_space: dict = {}
         self._rr_info: dict = {}
         self._readings: dict = {}
-        self._building: set = set()
         self._code_reasons: dict = {}
         self._axes: dict = {}
         self._copies: dict = {}
@@ -225,9 +188,9 @@ class Engine:
         # The working tree's intent declarations as the static scan reads them, once (`_declared_then`).
         self._declared_now = None
 
-    def child_nodes(self, rule):
+    def child_nodes(self, home):
         nodes = set()
-        for identifier in set(rule.uses) & self._used_witnesses.get(rule.id, set()):
+        for identifier in self._used_witnesses.get((home.rule.id, home.target), ()):
             contract = self.contract_summary(identifier)
             nodes.update(contract['homes'])
             nodes.update(contract['footprint'])
@@ -246,35 +209,8 @@ class Engine:
             self._proven_rows[declaration.id] = evidence['proven_rows']
             if evidence['cleared']:
                 pending = False
-        confirmation = getattr(declaration, 'confirmed', None)
-        if confirmation and self.archive.status(confirmation)[0]:
-            pending = False
         self._provisional[declaration.id] = pending
         return pending
-
-    def used_rule(self, parent, child):
-        identifier = child.id if hasattr(child, 'id') else child
-        seen = set()
-        while identifier in self.m.superseded_by and identifier not in seen:
-            seen.add(identifier)
-            identifier = self.m.superseded_by[identifier]
-        if identifier not in parent.uses or identifier not in self.m.rules:
-            raise WitnessUnavailable(f'{parent.id} must declare uses=[{identifier}] before taking its witness')
-        return self.m.rules[identifier]
-
-    def child_field(self, parent, child):
-        aliases = {child.id.lower()}
-        for old in self.m.superseded_by:
-            identifier, seen = old, set()
-            while identifier in self.m.superseded_by and identifier not in seen:
-                seen.add(identifier)
-                identifier = self.m.superseded_by[identifier]
-            if identifier == child.id:
-                aliases.add(old.lower())
-        candidates = [name for name in parent.fields if name == child.decides or name in aliases]
-        if len(candidates) != 1:
-            raise WitnessUnavailable(f'{parent.id} needs one outcome field named {child.decides!r} or {child.id.lower()!r}')
-        return candidates[0]
 
     def witnesses(self, child, outcome):
         """The original two useful examples; execution checks use the full verified pool."""
@@ -313,7 +249,7 @@ class Engine:
             seen.add(signature)
             agrees = True
             for home, fn, code in homes:
-                for indices in self._witness_variants(child, inputs):
+                for indices in self._witness_variants(home, inputs):
                     with self._binding_footprint(home) as footprint:
                         actual = self.call(home, inputs, fn, indices)
                     unavailable = isinstance(actual, Raised) and isinstance(actual.error, WitnessUnavailable)
@@ -332,30 +268,35 @@ class Engine:
         self._witnesses[key] = (first, verified[second], *(value for i, value in enumerate(verified[1:], 1) if i != second))
         return self._witnesses[key]
 
-    def _witness_variants(self, rule, cell):
-        """Every joint choice of verified lower inputs, including nested uses paths."""
-        children = [self.used_rule(rule, identifier) for identifier in rule.uses]
+    def _witness_variants(self, home, cell):
+        """Every joint choice bound to the actual lower relations of this scenario."""
+        plan = getattr(home, 'argument_plan', None)
+        yield from self._lower_variants(plan, cell)
+
+    def _lower_variants(self, plan, cell):
+        children = tuple(plan['children'].items()) if plan else ()
 
         def choose(position, selected):
             if position == len(children):
                 yield dict(selected)
                 return
-            child = children[position]
-            outcome = cell[self.child_field(rule, child)]
-            for index, inputs in enumerate(self._verified_witnesses(child, outcome)):
-                for nested in self._witness_variants(child, inputs):
-                    selected[child.id] = (index, nested)
+            identifier, lower = children[position]
+            child = self.m.rules[identifier]
+            for index, inputs in enumerate(self._verified_witnesses(child, cell[lower['field']])):
+                for nested in self._lower_variants(lower['plan'], inputs):
+                    selected[identifier] = (index, nested)
                     yield from choose(position + 1, selected)
-            selected.pop(child.id, None)
+            selected.pop(identifier, None)
 
         yield from choose(0, {})
 
-    def _composition_scope(self, rule):
-        """Distinguish a closed type domain from supported open-domain partitions."""
-        for identifier in rule.uses:
-            child = self.used_rule(rule, identifier)
-            if any(kind.name != 'bool' and not (kind.name == 'enum' and kind.enum_type)
-                   for kind in self.kinds(child.decides).values()) or self._composition_scope(child) != 'finite':
+    def _composition_scope(self, children):
+        """Distinguish closed lower field domains from checked open-domain partitions."""
+        for identifier, lower in children.items():
+            child = self.m.rules[identifier]
+            closed = all(kind.name == 'bool' or (kind.name == 'enum' and kind.enum_type)
+                         for kind in self.kinds(child.decides).values())
+            if not closed or self._composition_scope(lower['plan']['children']) != 'finite':
                 return 'partition'
         return 'finite'
 
@@ -363,7 +304,7 @@ class Engine:
         """Summarize checked items, or verify a lower contract needed by a parent.
 
         A pytest session supplies its actual complete item results. That path
-        never executes a home again; parent witness checks remain in uses=.
+        never executes a home again. A Flow still checks its actual lower readings.
         """
         child = self.m.rules[child] if isinstance(child, str) else child
         if parts is not None or child.id not in self._contracts:
@@ -418,32 +359,6 @@ class Engine:
         self._contracts[rule.id] = contract
         return contract
 
-    def _outcome_space(self, key, space):
-        allowed, failures = {}, {}
-        for parent in self.m.active(key):
-            for identifier in parent.uses:
-                child = self.m.rules.get(identifier)
-                if child is None:
-                    continue
-                name = self.child_field(parent, child)
-                outcomes = allowed.setdefault(name, [])
-                for cell in self.rr_space(child.decides)[0]:
-                    try:
-                        value = self.effective(child, cell)
-                    except PredicateError as error:
-                        failures.setdefault((parent.id, child.id, error.rule_id),
-                                            f'{parent.id}: {child.id} lower outcomes are unverified: {error}')
-                        continue
-                    if value is not None and value is not CONFLICT:
-                        outcomes.append(value)
-        if failures:
-            if space.complete:
-                space.label = f'grid {len(space.cells)} of {space.total}'
-            space.reasons = [*space.reasons, *failures.values()]
-        space.cells = [cell for cell in space.cells
-                       if all(any(outcome_eq(cell[name], value) for value in values) for name, values in allowed.items())]
-        return space
-
     # ------------------------------------------------------------ cells
 
     def kinds(self, key: str) -> dict:
@@ -461,8 +376,7 @@ class Engine:
         """(cells, label, points, constants, complete) for rule against rule (design 3.1, R46)."""
         if key not in self._rr_space:
             kinds = self.kinds(key)
-            consts, planes, links, hints, reasons, notes = {f: [] for f in kinds}, [], set(), {}, [], []
-            self._building.add(key)
+            consts, planes, links, hints, reasons = {f: [] for f in kinds}, [], set(), {}, []
             for r in self.m.key(key):
                 rd = self.readings(key)[r.id]
                 for f, vals in rd.consts.items():
@@ -476,26 +390,10 @@ class Engine:
                     for f, v in row.inputs.items():
                         if isinstance(v, str):
                             consts[f].append(v)
-                for child in r.uses:     # decomposition: a field named after a used rule's key ranges over its outcomes
-                    q = self.m.rules.get(child)
-                    if q is None or q.decides in self._building:
-                        continue
-                    name = self.child_field(r, q)
-                    outs = {}
-                    for c in self.rr_space(q.decides)[0]:
-                        try:
-                            v = eval_rule(q, c)
-                        except PredicateError:
-                            continue
-                        if v is not None and kinds[name].accepts(v):
-                            outs[(type(v).__name__, repr(v))] = v
-                    consts[name] += list(outs.values())
-                    notes.append(f"{r.id}: field {name} ranges over the {len(outs)} outcomes of {q.id} (uses)")
-            self._building.discard(key)
-            sp = self._outcome_space(key, build_space(kinds, consts, planes, links, reasons, hints, seed=key))
+            sp = build_space(kinds, consts, planes, links, reasons, hints, seed=key)
             self._rr_space[key] = (sp.cells, sp.label, sp.pts, consts, sp.complete)
             self._rr_info[key] = dict(planes=planes, links=links, hints=hints, reasons=list(reasons),
-                                      space_reasons=sp.reasons, notes=notes)
+                                      space_reasons=sp.reasons)
         return self._rr_space[key]
 
     def home_sites(self, target: str):
@@ -566,7 +464,7 @@ class Engine:
                         continue
                     pr = self.probe(r, h) or {}
                     reasons.extend(reason for reason in pr.get('unmeasured', []) if reason not in reasons)
-                    child_nodes = self.child_nodes(r)
+                    child_nodes = self.child_nodes(h)
                     for u in pr.get("uses", []):
                         if not u.own and u.target in child_nodes:
                             continue
@@ -591,7 +489,7 @@ class Engine:
                                       "is on no field"
                                 if why not in reasons:
                                     reasons.append(why)
-            sp = self._outcome_space(key, build_space(kinds, consts, planes, links, reasons, info["hints"], seed="code:" + key))
+            sp = build_space(kinds, consts, planes, links, reasons, info["hints"], seed="code:" + key)
             self._code_space[key] = (sp.cells, sp.label, sp.pts)
             self._code_reasons[key] = sp.reasons
         return self._code_space[key]
@@ -608,16 +506,12 @@ class Engine:
 
     def effective(self, rule, cell):
         """The answer the active rules of rule's key give at cell, from rule's point of view."""
-        vals = {}
-        for q in self.m.active(rule.decides):
-            v = eval_rule(q, cell)
-            if v is not None:
-                vals[q.id] = v
-        win = {a: v for a, v in vals.items() if not any(self.m.overrides(b, a) for b in vals if b != a)}
-        if not win:
+        values = [value for peer in self.m.active(rule.decides)
+                  if (value := eval_rule(peer, cell)) is not None]
+        if not values:
             return None
-        first = next(iter(win.values()))
-        return first if all(outcome_eq(first, v) for v in win.values()) else CONFLICT
+        first = values[0]
+        return first if all(outcome_eq(first, value) for value in values) else CONFLICT
 
     # ------------------------------------------------------------ rule against rule
 
@@ -627,32 +521,19 @@ class Engine:
         t0 = time.perf_counter()
         cells, label, pts, _, _ = self.rr_space(key)
         rules = self.m.key(key)
-        act = self.m.active(key)
-        out = dict(cells=len(cells), label=label, conflicts=[], overrides=[], gaps=None, superseded=[], self={},
-                   contradicted={}, errors={}, unchecked={})
+        out = dict(cells=len(cells), label=label, conflicts=[], gaps=None, self={}, errors={}, unchecked={})
         vals = {}
         for r in rules:
             try:
                 vals[r.id] = [eval_rule(r, c) for c in cells]
             except PredicateError as e:
                 out["errors"][r.id] = str(e)
-        live = [r for r in act if r.id in vals]
-        overriding = [r for r in live if r.overrides]
-
-        def third(i, pair) -> bool:
-            """A rule outside the pair answers at cell i and overrides one of the pair: it decides there."""
-            return any(p.id not in pair and vals[p.id][i] is not None and self.m.overrides(p.id, x)
-                       for p in overriding for x in pair)
+        live = [r for r in rules if r.id in vals]
         for a, b in itertools.combinations(live, 2):
             va, vb = vals[a.id], vals[b.id]
-            both = [i for i, c in enumerate(cells) if va[i] is not None and vb[i] is not None]
-            win = a if self.m.overrides(a.id, b.id) else b if self.m.overrides(b.id, a.id) else None
-            bad = [i for i in both if not outcome_eq(va[i], vb[i]) and not third(i, (a.id, b.id))]
+            both = [i for i, (left, right) in enumerate(zip(va, vb)) if left is not None and right is not None]
+            bad = [i for i in both if not outcome_eq(va[i], vb[i])]
             if not bad:
-                continue
-            if win is not None:
-                lose = b if win is a else a
-                out["overrides"].append(dict(winner=win.id, loser=lose.id, n=len(bad)))
                 continue
             i = cells.index(smallest([cells[i] for i in bad], pts))
             # Two rules backed by the owner's records (rule.<id> by its rules.toml entry's source): only the owner settles
@@ -665,22 +546,10 @@ class Engine:
             gap = [i for i in range(len(cells)) if all(vals[r.id][i] is None for r in live)]
             if gap:
                 c = smallest([cells[i] for i in gap], pts)
-                out["gaps"] = dict(n=len(gap), cell=show_cell(c), total=[r.id for r in live if r.total],
-                                   cells=[show_cell(cells[i]) for i in gap])
+                out["gaps"] = dict(n=len(gap), cell=show_cell(c), cells=[show_cell(cells[i]) for i in gap])
         # The classes each rule gives no result for (another rule may decide them): `show RULE` lists them.
         out["silent"] = {r.id: [show_cell(cells[i]) for i, value in enumerate(vals[r.id]) if value is None]
                          for r in rules if r.id in vals}
-        for new in act:
-            for old in new.supersedes:
-                if old in vals and new.id in vals:
-                    ch = [i for i in range(len(cells)) if not (vals[old][i] is None and vals[new.id][i] is None)
-                          and (vals[old][i] is None or vals[new.id][i] is None
-                               or not outcome_eq(vals[old][i], vals[new.id][i]))]
-                    if ch:
-                        i = cells.index(smallest([cells[i] for i in ch], pts))
-                        out["superseded"].append(dict(new=new.id, old=old, n=len(ch), of=len(cells),
-                                                      cell=show_cell(cells[i]), old_v=show(vals[old][i]),
-                                                      new_v=show(vals[new.id][i])))
         for r in rules:
             if r.id in out["errors"]:
                 continue
@@ -691,17 +560,13 @@ class Engine:
                         out["self"].setdefault(r.id, []).append(dict(line=row.line, why=row.why, expect=show(row.expect),
                                                                      got=show(got)))
                         continue
-                    eff = self.effective(r, row.inputs)
+                    # A literal row can expose a peer predicate failure outside the partition's selected inputs.
+                    self.effective(r, row.inputs)
                 except PredicateError as e:
                     if e.rule_id == r.id:
                         out["errors"][r.id] = str(e)
                         break
                     out["unchecked"].setdefault(r.id, str(e))
-                    continue
-                if eff is not None and eff is not CONFLICT and not outcome_eq(row.expect, eff):
-                    by = self.m.superseded_by.get(r.id) or "an overriding rule"
-                    out["contradicted"].setdefault(r.id, []).append(dict(line=row.line, why=row.why,
-                                                                         expect=show(row.expect), eff=show(eff), by=by))
         out["seconds"] = round(time.perf_counter() - t0, 4)
         self.results[("key", key)] = out
         return out
@@ -930,21 +795,16 @@ class Engine:
         for s in k["self"].get(rule.id, []):
             red.append(f"self: {rule.id} says {s['got']} on its own row L{s['line']} \"{s['why']}\" "
                        f"(row expects {s['expect']})")
-        for s in k["contradicted"].get(rule.id, []):
-            red.append(f"row {rule.id} L{s['line']} \"{s['why']}\" expects {s['expect']}; the decision of "
-                       f"{s['by']} is {s['eff']}: update the row or retire it with a reason")
         for c in k["conflicts"]:
             if rule.id in (c["a"], c["b"]):
                 tail = f" {c['owners']}" if c["owners"] else ""
                 red.append(f"conflict {c['a']} vs {c['b']} at {c['cell']}: {c['va']} vs {c['vb']} "
                            f"({c['n']} of {c['of']} shared cells){tail}")
         g = k["gaps"]
-        if g and rule.total and rule.id in g["total"] and not failures:
-            red.append(f"gap in {rule.decides} (total=True): no rule decides {g['n']} cells, smallest {g['cell']}")
         grey += self.independence(rule)
         grey += getattr(self.m, 'scenario_issues', {}).get(rule.id, [])
         from .sources import source_state
-        source, source_reason = source_state(self, rule, rule.confirmed, rule.quote)
+        source, source_reason = source_state(self, rule, rule.quote)
         if source in ('red', 'grey'):
             (red if source == 'red' else grey).append(source_reason)
         valid = source == 'ok'
@@ -952,17 +812,13 @@ class Engine:
                        for model in self.m.flows.values() for relation in model.relations)
         if not rule.homes and not in_model:
             grey.append('model only -> bind the actual code home')
-        info = [f"{o['winner']} overrides {o['loser']} on {o['n']} cells" for o in k["overrides"]
-                if rule.id in (o["winner"], o["loser"])]
-        info += [f"{s['new']} supersedes {s['old']}: {s['n']} of {s['of']} cells change, smallest {s['cell']} "
-                 f"({s['old_v']} -> {s['new_v']})" for s in k["superseded"] if rule.id in (s["new"], s["old"])]
-        if g and not rule.total and not failures:
+        info = []
+        if g and not failures:
             info.append(f"{g['n']} cells of {rule.decides} have no rule (python -m flowguard show {rule.id} lists them)")
         rr = self._rr_info[rule.decides]
         if k["label"] != "complete":
             grey.append(f"not exhaustively checked ({k['label']}): "
                         f"{self.exhaustive_reason(rule, rr['space_reasons'])}")
-        info += [n[len(rule.id) + 2:] for n in rr["notes"] if n.startswith(rule.id + ": ")]
         pending = valid and self.provisional(rule)
         return dict(kind="rules", verdict="red" if red else "grey" if grey else "ok", red=red, grey=grey, info=info,
                     cells=k["cells"], label=k["label"], seconds=k["seconds"],
@@ -1017,18 +873,49 @@ class Engine:
         """(cell, expected, label) for one home: the rows, or the cells where the decision has an answer."""
         if (rule.id, part) not in self._cases:
             self._cases[(rule.id, part)] = self._cases_of(rule, part)
-        return self._cases[(rule.id, part)]
+        cases = self._cases[(rule.id, part)]
+        limits = self._scenario_bool_limits(home) if part == "cells" else {}
+        if limits:
+            bounded = [case for case in cases if all(case[0][field] is value for field, value in limits.items())]
+            # Keep the existing unavailable-witness diagnosis if the rule has no case at any possible input.
+            if bounded:
+                return bounded
+        return cases
+
+    def _scenario_bool_limits(self, home):
+        """A proved lower Boolean outcome bounds just this Flow's generated inputs."""
+        limits = {}
+        for identifier, binding in getattr(home, 'argument_plan', {}).get('children', {}).items():
+            field = binding['field']
+            if self.kinds(home.rule.decides)[field].name != 'bool':
+                continue
+            child = self.m.rules[identifier]
+            if child.decides == home.rule.decides or len(self.m.key(child.decides)) != 1:
+                continue
+            kinds = self.kinds(child.decides)
+            if not kinds or not all(kind.name == 'bool' or (kind.name == 'enum' and kind.enum_type)
+                                    for kind in kinds.values()):
+                continue
+            # Nested bindings and observed call fields do not prove an exhaustive code range here.
+            if any(getattr(lower, 'argument_plan', {}).get('children')
+                   or (isinstance(lower, _AnchorBinding) and lower.anchor is not None and lower.anchor.fields)
+                   for lower in child.homes):
+                continue
+            key = self.check_key(child.decides)
+            if key['label'] != 'complete' or any(key[name] for name in ('gaps', 'conflicts', 'errors', 'unchecked')):
+                continue
+            contract = self.contract_summary(child)
+            if contract['verdict'] != 'ok' or not contract['complete']:
+                continue
+            if contract['outcomes'] == [['bool', 'True']]:
+                limits[field] = True
+            elif contract['outcomes'] == [['bool', 'False']]:
+                limits[field] = False
+        return limits
 
     def _cases_of(self, rule, part: str) -> list:
         if part == "rows":
-            out = [(dict(r.inputs), r.expect, f"row L{r.line}") for r in rule.live_rows]
-            for old in rule.supersedes:   # agreeing old rows carry over to the new rule's homes
-                for r in self.m.rules[old].live_rows if old in self.m.rules else []:
-                    if set(r.inputs) <= set(rule.fields):
-                        eff = self.effective(rule, r.inputs)
-                        if eff is not None and eff is not CONFLICT and outcome_eq(r.expect, eff):
-                            out.append((dict(r.inputs), r.expect, f"row {old} L{r.line}"))
-            return out
+            return [(dict(r.inputs), r.expect, f"row L{r.line}") for r in rule.live_rows]
         cells = self.code_space(rule.decides)[0]
         out = []
         for c in cells:
@@ -1037,27 +924,35 @@ class Engine:
                 out.append((c, eff, "cell"))
         return out
 
-    def call(self, home, cell, fn, witness_index=0):
+    def call(self, home, cell, fn, witness_indices=None):
         if hasattr(home, 'scenario'):
             try:
                 from .calibration import _observe_scenario_current
                 import copy
-                def arguments(plan, case):
+                used = set()
+
+                def arguments(plan, inputs, indices):
                     values = {}
+
                     def supply(parameter, value):
                         if parameter in values and not outcome_eq(values[parameter], value):
                             raise WitnessUnavailable(f'{home.name}: several rule fields disagree on scenario argument {parameter}')
                         values[parameter] = value
+
                     for name, parameter in plan['fields'].items():
-                        supply(parameter, case[name])
+                        supply(parameter, inputs[name])
                     for identifier, lower in plan['children'].items():
-                        child = self.used_rule(case._rule, identifier)
-                        if self.child_field(case._rule, child) != lower['field']:
-                            raise WitnessUnavailable(f'{home.name}: lower outcome field does not match the existing contract')
-                        for parameter, value in arguments(lower['plan'], case.witness(identifier)).items():
+                        child = self.m.rules[identifier]
+                        choices = self._verified_witnesses(child, inputs[lower['field']])
+                        index, nested = indices.get(identifier, (0, {}))
+                        for parameter, value in arguments(lower['plan'], choices[index], nested).items():
                             supply(parameter, value)
+                        used.add(identifier)
                     return values
-                values = arguments(home.argument_plan, Case(cell, self, home.rule, witness_index))
+
+                values = arguments(home.argument_plan, cell, witness_indices or {})
+                if used:
+                    self._used_witnesses.setdefault((home.rule.id, home.target), set()).update(used)
                 requested = copy.copy(home)
                 requested.requested_inputs = {name: cell[name] for name in home.observed_fields}
                 try:
@@ -1078,19 +973,6 @@ class Engine:
                     raise WitnessUnavailable(f'anchor gone: {home.name}')
                 names = {parameter.name for parameter in home.anchor.inputs}
                 values = {name: value for name, value in cell.items() if name in names}
-                for identifier in home.rule.uses:
-                    child = self.used_rule(home.rule, identifier)
-                    field = self.child_field(home.rule, child)
-                    choices = self._verified_witnesses(child, cell[field])
-                    choice = witness_index.get(child.id, 0) if isinstance(witness_index, dict) else witness_index
-                    index = choice[0] if isinstance(choice, tuple) else choice
-                    supplied = {name: value for name, value in choices[index].items() if name in names}
-                    for name in values.keys() & supplied.keys():
-                        if not outcome_eq(values[name], supplied[name]):
-                            raise WitnessUnavailable(f'{home.name}: ambiguous lower input {name}')
-                    if supplied:
-                        self._used_witnesses.setdefault(home.rule.id, set()).add(child.id)
-                        values.update(supplied)
                 if values.keys() != names:
                     raise WitnessUnavailable(f'{home.name}: no source-bound input for {sorted(names - values.keys())}')
                 observed = observe(self.m.cfg.root, home.anchor, values)
@@ -1130,7 +1012,7 @@ class Engine:
     def _declared_then(self, rule):
         """Whether rule `rule` is declared at the session's baseline as it is now: the static scan of the baseline's
         intent files (`sources._declarations_at`, held per commit) and of the working tree's (read once per engine)
-        give its id the same anchors, direct anchors, fields, decision, `total` and regression rows, rows compared by
+        give its id the same anchors, direct anchors, fields, decision and regression rows, rows compared by
         what they hold, without their line numbers or order. A rule the baseline lacks, or that a scan cannot name
         (no literal id), is not."""
         from .cache import scan
@@ -1142,7 +1024,7 @@ class Engine:
         def declared(item):
             rows = sorted(repr(sorted((key, value) for key, value in row.items() if key != 'line'))
                           for row in item.get('row_records', ()))
-            return [item.get(key) for key in ('anchors', 'direct_anchors', 'fields', 'decides', 'total')] + [rows]
+            return [item.get(key) for key in ('anchors', 'direct_anchors', 'fields', 'decides')] + [rows]
         then = _declarations_at(self.m.cfg, self.baseline).get(rule.id)
         now = self._declared_now.get(rule.id)
         return then is not None and now is not None and declared(then) == declared(now)
@@ -1215,12 +1097,13 @@ class Engine:
                         grey=[] if own else [f'shared decision is unverified: {e}'], info=[])
         bad, runs, witness_errors, inadequate = [], [], set(), []
         observation_errors = set()
+        children = getattr(home, 'argument_plan', {}).get('children', {})
         parent_calls = 0
         with self._binding_footprint(home) as fp:
             for cell, exp, label in cases:
                 first, failure = [], None
                 try:
-                    for indices in self._witness_variants(rule, cell):
+                    for indices in self._witness_variants(home, cell):
                         got = self.call(home, cell, fn, indices)
                         parent_calls += 1
                         runs.append((cell, exp, indices, same(exp, got)))
@@ -1246,7 +1129,7 @@ class Engine:
         grey.extend(f'{reason} -> strengthen or split the lower contract' for reason in sorted(witness_errors))
         if inadequate:
             cell, first, second = inadequate[0]
-            red.append(f'{rule.id} depends on more of {", ".join(rule.uses)} than its outcome at {show_cell(cell)}: '
+            red.append(f'{rule.id} depends on more of {", ".join(children)} than its outcome at {show_cell(cell)}: '
                        f'{first!r} vs {second!r} -> declare the extra outcome or dependency')
         pts = self.code_space(rule.decides)[2]
         if bad and entered:
@@ -1266,18 +1149,18 @@ class Engine:
                    n=len(cases), bad=len(bad), entered=entered, label=label,
                    footprint=sorted({self.qual(e) for e in fp.entered}),
                    files=sorted({self.m.cfg.rel(e[0]) for e in fp.entered}), seconds=round(time.perf_counter() - t0, 4))
-        if rule.uses:
-            scope = self._composition_scope(rule)
+        if children:
+            scope = self._composition_scope(children)
             res['composition'] = dict(scope=scope, parent_calls=parent_calls,
                                       checked_all_witnesses=not witness_errors, finite_domain=scope == 'finite')
             if part == 'cells':
                 info.append(f'joint lower inputs: {parent_calls} real home calls over ' +
                             ('closed finite domains' if scope == 'finite' else
                              'all verified partition representatives; open domains are not enumerated value by value'))
-            res['contracts'] = {identifier: self.contract_summary(identifier) for identifier in rule.uses}
+            res['contracts'] = {identifier: self.contract_summary(identifier) for identifier in children}
             for identifier, contract in res['contracts'].items():
-                if cases and identifier not in self._used_witnesses.get(rule.id, set()):
-                    res['grey'].append(f'{identifier} declared but no verified witness was used -> connect the lower Rule outcome through uses and a Flow relation')
+                if cases and identifier not in self._used_witnesses.get((rule.id, home.target), ()):
+                    res['grey'].append(f'{identifier}: the Flow relation supplied no verified witness')
                 if contract['verdict'] != 'ok':
                     res['grey'].append(f'{identifier} lower contract is {contract["verdict"]} -> fix its source, homes or liveness before reusing it')
             if res['grey'] and res['verdict'] == 'ok':
@@ -1393,11 +1276,17 @@ class Engine:
             self._probes[k] = None
             return None
         base_cells, base_lines, _ = self.probe_cells(rule)
+        limits = self._scenario_bool_limits(home)
+        bounded = {i for i, cell in enumerate(base_cells)
+                   if all(cell[field] is value for field, value in limits.items())} if limits else set()
         samples, witness_lines, unmeasured = [], [], []
-        for cell in base_cells:
+        for i, cell in enumerate(base_cells):
             group = []
+            if bounded and i not in bounded:
+                witness_lines.append(group)
+                continue
             try:
-                for indices in self._witness_variants(rule, cell):
+                for indices in self._witness_variants(home, cell):
                     group.append(len(samples))
                     samples.append((cell, indices))
             except WitnessUnavailable as error:
@@ -1407,7 +1296,12 @@ class Engine:
                 samples.append((cell, {}))
             witness_lines.append(group)
         cells = [cell for cell, _ in samples]
-        lines = [[witness_lines[i][0] for i in line] for line in base_lines]
+        if bounded:
+            # A decision-site boundary still needs two measured neighbors from the original line.
+            lines = [[witness_lines[a][0], witness_lines[b][0]] for line in base_lines
+                     for a, b in zip(line, line[1:]) if witness_lines[a] and witness_lines[b]]
+        else:
+            lines = [[witness_lines[i][0] for i in line] for line in base_lines]
         answers = []
         for c in cells:
             try:
@@ -1468,13 +1362,14 @@ class Engine:
         finally:
             rec = P.take()
         kinds = self.kinds(rule.decides)
+        joint = bool(getattr(home, 'argument_plan', {}).get('children'))
         uses = []
         for fi, (target, obj, fs, own) in enumerate(funcs):
             for si, s in enumerate(fs):
                 per = rec.get((fi, si), {})
                 u = SiteUse(target, obj, s, own, reached=bool(per), touched=P.touched(per),
                             boundary=(P.boundary(per, lines, answers, outcome_eq) or
-                                      bool(rule.uses) and P.boundary(per, witness_lines, actuals, outcome_eq)),
+                                      joint and P.boundary(per, witness_lines, actuals, outcome_eq)),
                             named=_named(s, kinds))
                 if s.kind in ("cmp", "in") and per:
                     left, right = P.tracks(per, 1, cells, kinds), P.tracks(per, 2, cells, kinds)
@@ -1499,7 +1394,7 @@ class Engine:
             return []
         if not pr["mutable"].get(home.target):   # the home cannot be instrumented (a closure): read its sites statically
             return [u for u in pr["uses"] if u.own and u.named]
-        child_nodes = self.child_nodes(rule)
+        child_nodes = self.child_nodes(home)
         return [u for u in pr["uses"] if (u.own or u.target not in child_nodes) and (u.boundary or
                 (u.own and u.reached and (u.named or (u.track and u.site.has_const))))]
 
@@ -1543,7 +1438,7 @@ class Engine:
                             runs = []
                             for cell, expected, _ in cs:
                                 try:
-                                    for indices in self._witness_variants(rule, cell):
+                                    for indices in self._witness_variants(h, cell):
                                         runs.append((cell, expected, indices,
                                                      same(expected, self.call(h, cell, hfn, indices))))
                                 except WitnessUnavailable:
@@ -1652,17 +1547,15 @@ class Engine:
     def two_names(self, rule, home, mine: set, info: list) -> list[str]:
         """Design 3.2 grouping by computation: a rule of another key homed at the same function that
         realizes one of this rule's sites may be the same decision under a second name. Two rules
-        that only share the function (two decisions in one function) are not grouped. A `uses` between
-        them answers the question."""
+        that only share the function (two decisions in one function) are not grouped."""
         out = []
         for q in self.m.rules.values():
-            if q.id in self.m.superseded_by or rule.id in self.m.superseded_by:
-                continue
             if q.decides == rule.decides or not any(h.target == home.target for h in q.homes):
                 continue
-            if q.id in rule.uses or rule.id in q.uses:
-                continue
             qh = next(h for h in q.homes if h.target == home.target)
+            if (q.id in getattr(home, 'argument_plan', {}).get('children', ())
+                    or rule.id in getattr(qh, 'argument_plan', {}).get('children', ())):
+                continue
             shared = sorted({u.key for u in self.realized(q, qh)} & mine)
             if shared:
                 u = next(x for x in self.probe(rule, home)["uses"] if x.key == shared[0])

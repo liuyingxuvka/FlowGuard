@@ -45,7 +45,7 @@ STANDING.rows(
     row(ended=0, suspended=True, owed=0, expect=False, why='suspended'),
     row(ended=0, suspended=False, owed=0, expect=True, why='standing'))
 
-@rule('CHECKOUT', decides='may_buy', fields={'standing': bool, 'stock': bool}, uses=[STANDING],
+@rule('CHECKOUT', decides='may_buy', fields={'standing': bool, 'stock': bool},
       source='doc policy.txt "May buy when standing and stock remains"')
 def CHECKOUT(standing, stock):
     return standing and stock

@@ -115,20 +115,22 @@ def test_a_builder_cannot_encode_the_policy_in_a_fee(tmp_path):
 
 
 
-def test_superseding_a_rule_keeps_its_home_without_copying_another_anchor(tmp_path):
-    code='def access(days):return days<=7\ndef workshop(days):return days<=3\n'
-    intent="""from flowguard.intent import rule,row
-@rule('OLD',decides='grace',fields={'days':int},anchor='ACCESS',source='assumed: old rule')
-def OLD(days):return days<=3
-OLD.rows(row(days=4,expect=False,why='old fourth-day lesson',retired='new decision has seven days'))
-@rule('NEW',decides='grace',fields={'days':int},supersedes=[OLD],source='assumed: new seven-day rule')
-def NEW(days):return days<=7
-NEW.rows(row(days=7,expect=True,why='new last grace day'))
+def test_retiring_a_case_keeps_the_rule_home_without_binding_another_anchor(tmp_path):
+    code = 'def access(days): return days <= 7\ndef workshop(days): return days <= 3\n'
+    intent = """from flowguard.intent import rule, row
+@rule('GRACE', decides='grace', fields={'days': int}, anchor='ACCESS', source='assumed: new seven-day rule')
+def GRACE(days): return days <= 7
+GRACE.rows(row(days=4, expect=False, why='old fourth-day lesson', retired='new decision has seven days'),
+           row(days=7, expect=True, why='new last grace day'))
 """
-    model,engine=make(tmp_path,code,intent,bindings={'access':('ACCESS',{'days':'int'}),'workshop':('WORKSHOP',{'days':'int'})})
-    new=model.rules['NEW']
-    assert len(new.homes)==1
-    assert new.homes[0].target.endswith(':access')
+    model, _ = make(tmp_path, code, intent,
+                    bindings={'access': ('ACCESS', {'days': 'int'}), 'workshop': ('WORKSHOP', {'days': 'int'})})
+    assert model.errors == []
+    grace = model.rules['GRACE']
+    home, = grace.homes
+    assert home.target.endswith(':access')
+    old, current = grace.all_rows
+    assert old.retired == 'new decision has seven days' and grace.live_rows == [current]
 
 
 @pytest.mark.parametrize('calls_business_method', [False, True])

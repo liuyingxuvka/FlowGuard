@@ -113,29 +113,34 @@ def B(x,y): return {right}
     assert result['label'] == 'complete' and result['conflicts']
 
 
-@pytest.mark.parametrize('operator', ['<', '<=', '=='])
-def test_a_total_key_cannot_hide_a_gap(tmp_path, operator):
-    text = f'''\n@rule('A', decides='limit', source='assumed: A', fields={{'x': int}}, total=True)
+@pytest.mark.parametrize('operator,decided', [('<', 2), ('<=', 3), ('==', 3)])
+def test_undecided_cells_remain_visible_without_a_coverage_failure(tmp_path, operator, decided):
+    text = f'''\n@rule('A', decides='limit', source='assumed: A', fields={{'x': int}})
 def A(x): return True if x {operator} 3 else None
 '''
     model, engine, _ = project(tmp_path, '', text)
-    result = engine.run_rules(model.rules['A'])
-    assert result['verdict'] == 'red' and any('gap' in line for line in result['red'])
+    assert not model.errors
+    rule = model.rules['A']
+    assert engine.effective(rule, {'x': decided}) is True
+    assert engine.effective(rule, {'x': 9}) is None
+    gap = engine.check_key('limit')['gaps']
+    assert gap['n'] == len(gap['cells']) > 0
+    result = engine.run_rules(rule)
+    assert not result['red'], result
+    assert f"{gap['n']} cells of limit have no rule (python -m flowguard show A lists them)" in result['info']
 
 
-@pytest.mark.parametrize('override', [True, False])
 @pytest.mark.parametrize('operator', ['<', '<=', '=='])
-def test_consistent_pairs_and_explicit_overrides(tmp_path, operator, override):
+def test_consistent_pairs_share_a_decision_key(tmp_path, operator):
     text = f'''\n@rule('A', decides='limit', source='assumed: A', fields={{'x': int}})
 def A(x): return x {operator} 3
-@rule('B', decides='limit', source='assumed: B', fields={{'x': int}}, overrides={'("A",)' if override else '()'})
-def B(x): return {'True' if override else 'x ' + operator + ' 3'}
+@rule('B', decides='limit', source='assumed: B', fields={{'x': int}})
+def B(x): return x {operator} 3
 '''
     model, engine, _ = project(tmp_path, '', text)
     assert not model.errors
     result = engine.check_key('limit')
-    assert not result['conflicts']
-    assert bool(result['overrides']) == override
+    assert result['label'] == 'complete' and not result['conflicts'] and not result['gaps'], result
 
 
 def test_two_disagreeing_rules_of_one_key_are_a_conflict_since_distinct_is_gone(tmp_path):

@@ -329,11 +329,6 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "legacy"
 reviewed = "When the source of a referenced test helper cannot be read or parsed, report the actual problem and treat its copied binding evidence as unavailable. Unrelated loaded helpers supply only optional perturbation candidates."
 
-["flowguard/intent/engine.py:Engine._outcome_space:PredicateError"]
-count = 1
-reason = "When a lower predicate raises, keep its rule and error as an incomplete partition reason. The unavailable outcome proves no parent decision, and the original rule's own check reports the failure. No evidence is stored as verified."
-rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
-
 ["flowguard/intent/engine.py:Engine._project_imports:(ImportError, ValueError)"]
 count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
@@ -421,12 +416,6 @@ count = 1
 reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
 rule = "legacy"
 reviewed = "A missing lower witness stays an explicit unmeasured diagnostic with its original reason. Retaining a default-index instrumented attempt does not make the missing portion verified or replace the real lower outcome."
-
-["flowguard/intent/engine.py:Engine.rr_space:PredicateError"]
-count = 1
-reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；改到这里时写明它做了什么、为什么可以留，并指向成文规矩"
-rule = "legacy"
-reviewed = "A lower predicate that fails contributes no raw enum hint. The effective lower outcome calculation records its failure as incomplete evidence, and the original rule check retains the error."
 
 ["flowguard/intent/engine.py:Engine.run_home:PredicateError"]
 count = 1

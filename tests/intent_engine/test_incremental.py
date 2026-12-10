@@ -107,11 +107,11 @@ def test_fresh_screen_is_ast_only_and_preserves_object_references(tmp_path):
     root, cfg, _ = fixture(tmp_path)
     path = cfg.intent / 'limit.py'
     path.write_text('raise RuntimeError("must never execute")\n' + path.read_text() + '''
-@rule('PARENT',decides='parent',fields={'allowed':bool},source='assumed: test',uses=[LIMIT])
-def PARENT(allowed): return allowed
+from flowguard.intent import Node, flow
+flow('PARENT', source='assumed: test', nodes=[Node('lower', 'LIMIT', model=LIMIT, end=True)], edges=[])
 ''')
     summary = cache.read(cfg)['summary']
-    assert summary['rules']['PARENT']['uses'] == ['LIMIT']
+    assert summary['rules']['PARENT']['models'] == ['LIMIT']
     assert summary['rules']['LIMIT']['rows'] == 1
     assert not summary['errors']
 
@@ -119,8 +119,26 @@ def PARENT(allowed): return allowed
 def test_unresolved_reference_is_not_silently_dropped(tmp_path):
     _, cfg, _ = fixture(tmp_path)
     path = cfg.intent / 'limit.py'
-    path.write_text(path.read_text().replace("fields={'x':int}", "fields={'x':int}, uses=[UNKNOWN]"))
-    assert cache.scan(cfg)['rules']['LIMIT']['uses'] == ['unresolved:UNKNOWN']
+    path.write_text(path.read_text() + '''
+from flowguard.intent import Node, flow
+flow('PARENT', source='assumed: test', nodes=[Node('lower', 'LIMIT', model=UNKNOWN, end=True)], edges=[])
+''')
+    parent = cache.scan(cfg)['rules']['PARENT']
+    assert parent['models'] == ['unresolved:UNKNOWN']
+    assert 'lower model reference: unresolved:UNKNOWN' in parent['navigation_unknown']
+
+
+def test_selection_checks_a_rule_when_a_nested_scenario_reading_is_unavailable(monkeypatch):
+    from types import SimpleNamespace
+
+    grandchild = SimpleNamespace(id='BOTTOM', decides='bottom', homes=[])
+    child = SimpleNamespace(id='MIDDLE', decides='middle', homes=[])
+    nested = {'fields': {}, 'children': {'BOTTOM': {'field': 'permission', 'plan': {'fields': {}, 'children': {}}}}}
+    plan = {'fields': {}, 'children': {'MIDDLE': {'field': 'permission', 'plan': nested}}}
+    parent = SimpleNamespace(id='TOP', decides='top', homes=[SimpleNamespace(argument_plan=plan)])
+    model = SimpleNamespace(rules={rule.id: rule for rule in (grandchild, child, parent)})
+    monkeypatch.setattr(deps, 'reusable', lambda data, identifier, now: identifier != 'BOTTOM')
+    assert deps.affected({}, model, None) == ['BOTTOM', 'TOP']
 
 
 def test_static_summary_reuses_sdk_alias_owner_for_rules_and_rows(tmp_path):

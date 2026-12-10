@@ -644,8 +644,7 @@ def _unmodelled(index, summary, *, root=None):
 
 
 def _silent_lines(cfg, index, rid, full, limit=10):
-    """The case classes a rule gives no result for, from the current rules (never the code). Where no rule
-    of its decision decides and a rule there says total=True, they are red."""
+    """Show the case classes that the rule and its decision peers leave undecided."""
     from .engine import Engine
     from .loader import load
     model = load(cfg, anchor_index=index)
@@ -661,10 +660,7 @@ def _silent_lines(cfg, index, rid, full, limit=10):
         return '; '.join(shown) + (f'; plus {len(values) - len(shown)} classes: show --full {rid} lists all' if len(shown) < len(values) else '')
     lines = [f'undecided: rule {rid} has no result for {len(silent)} classes (total {key["cells"]} classes): {listed(silent)}']
     undecided = [cell for cell in gaps.get('cells', ()) if cell in silent]
-    if undecided and gaps.get('total'):
-        lines.append(f'red: {", ".join(gaps["total"])} declares total=True, but {len(undecided)} classes have no rule result: {listed(undecided)}'
-                     f' -> give these cases a result in the rules, or remove total=True')
-    elif undecided and len(undecided) < len(silent):
+    if undecided and len(undecided) < len(silent):
         lines.append(f'of these, {len(undecided)} classes also have no result from another rule: {listed(undecided)}')
     return lines
 
@@ -2264,7 +2260,7 @@ def _rule_finding(model, rid, values, *, old=False):
             places.extend(item for item in (where, place, *sites) if item)
             if place and place not in at:
                 at.append(place)
-    whats.sort(key=lambda text: not text.startswith(('self: ', 'row ', 'conflict ', 'gap in ')))
+    whats.sort(key=lambda text: not text.startswith(('self: ', 'row ', 'conflict ')))
     steps = [step.rstrip('; ') for step in rule_steps(rid, at or sites or [rid + ' binding'], where, said)]
     source = parse(rule.source)
     return finding('rule', f'rule:{rid}', f'rule {rid}', whats, steps[0] if steps else '', places=tuple(dict.fromkeys(places)),
@@ -2284,12 +2280,13 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
     from .deps import test_scope
     from .health import LINES_ONLY, Issue
     from .plugin import FLOW_STEP
-    from .signals import BEFORE_STEP, ascii_text, finding, load_step, not_compared
+    from .signals import BEFORE_STEP, ascii_text, finding, load_finding_name, load_step, not_compared
     own = _Own()
     summary, attempt = data['summary'], data.get('attempt') or {}
     for error in summary['errors']:
         place = f'{error["file"]}:{error["line"]}'
-        own.red('input', f'load:{place}', f'load {place}', *load_step(error['msg']), places=(place,), files=(error['file'],))
+        what, step = load_step(error['msg'])
+        own.red('input', load_finding_name(place, what), f'load {place}', what, step, places=(place,), files=(error['file'],))
     order = {item: number for number, item in enumerate(model.declared_items())}
     def values(rid):
         items = data['results'].get(rid, {}).get('items', {})
@@ -2305,7 +2302,8 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
         for message in value.get('red') or ['reported red']:
             found = re.match(r'(.+?):(\d+): (.*)', str(message), re.S)
             place = f'{found[1]}:{found[2]}' if found else value['item'].partition('::')[0]
-            own.red('input', f'load:{place}', f'load {place}', *load_step(found[3] if found else message), places=(place,),
+            what, step = load_step(found[3] if found else message)
+            own.red('input', load_finding_name(place, what), f'load {place}', what, step, places=(place,),
                     files=(place.partition(':')[0],))
     collected = attempt and (attempt.get('sentinel') is not None or attempt.get('collected') or attempt.get('selected')
                              or attempt.get('deferred'))
@@ -2316,9 +2314,7 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
         own.red('input', f'verification:{message}', 'verification', *_step_of(message, 'correct the reported error and run check'))
     own.history(data.get('history', []))
     kinds = {'flow': 'flow'}
-    for rid, item in summary['rules'].items():
-        if item.get('superseded_by'):
-            continue
+    for rid in summary['rules']:
         results = values(rid)
         if not results:
             own.lines.append(unverified(rid, rid, ['no results yet']))
@@ -3071,7 +3067,7 @@ def _owner_rules_unverified(cfg, data):
         # was checked: a `fields` anchor cannot be called directly by it, and its rule is still verified.
         checked = dict(result, items={key: value for key, value in result.get('items', {}).items()
                                       if value.get('kind') != 'live'})
-        if item.get('superseded_by') or _rule_colour(item, checked) != 'grey':
+        if _rule_colour(item, checked) != 'grey':
             continue
         try:
             source = cited(parse(item.get('source', '')), cfg)     # rule.<id>: the words its rules.toml entry cites

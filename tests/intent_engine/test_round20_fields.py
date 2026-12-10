@@ -302,7 +302,7 @@ def test_calibrated_by_with_fields_keeps_only_the_named_tests_calls(shop):
     assert 'calibrat' not in ' '.join(cells['grey'] + cells['red']), cells
 
 
-def test_show_lists_the_classes_a_rule_gives_no_result_for_and_total_makes_them_red(shop):
+def test_show_lists_the_classes_a_rule_gives_no_result_for(shop):
     _edit(shop, 'tests/intent/borrow.py', '    return days <= 10 or member',
           '    if days < 0:\n        return None\n    return days <= 10 or member')
     shown = _flowguard(shop, 'show', 'BORROW', env={'PYTHONIOENCODING': 'cp1252'})
@@ -312,11 +312,6 @@ def test_show_lists_the_classes_a_rule_gives_no_result_for_and_total_makes_them_
     assert line.startswith('undecided: rule BORROW has no result for 4 classes'), line
     assert 'days=-1 member=F' in line and 'days=-1 member=T' in line and 'days=0' not in line, line
     assert not any(line.startswith('red: ') for line in text.splitlines()), text
-    _edit(shop, 'tests/intent/borrow.py', 'anchor="MAY_BORROW")', 'anchor="MAY_BORROW", total=True)')
-    text = display_text(_flowguard(shop, 'show', 'BORROW'))
-    red = next(line for line in text.splitlines() if line.startswith('red: '))
-    assert red.startswith('red: BORROW declares total=True, but 4 classes have no rule result: ') and 'days=-1 member=T' in red, red
-    assert red.endswith('-> give these cases a result in the rules, or remove total=True'), red
 
 
 def test_show_prints_nothing_extra_for_a_rule_that_always_answers(shop):
