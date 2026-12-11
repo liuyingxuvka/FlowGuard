@@ -756,18 +756,22 @@ def show_catalog(cfg, query, full=False):
     from .differences import display
     from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive, wording
     found = catalog(cfg)
-    if query.startswith('known.') and (entry := found.known.get(query.partition('.')[2])) and entry.act == 'reviewed':
+    table, _, wanted = query.partition('.')
+    entry = found.known.get(wanted) if table == 'known' else None
+    if entry is not None and entry.act == 'reviewed':
         return _show_review(cfg, entry.finding, (entry,))
-    resolved, unresolved = [], []
+    resolved, unresolved, pins = [], [], {}
     if found.known:                     # only a known entry's sites need the map
         with closing(build(cfg.root, roots=cfg.roots)) as graph:
             from .owners import Change, baseline
             resolved, unresolved = catalog_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
+            if entry is not None and entry.act == 'ask':
+                from .history import known_pins
+                pins = known_pins(cfg, graph, (entry,))
     sites = {entry.id: entry for entry in resolved}
     problems = [*found.issues, *unresolved]
     archive, data, runs = shared_archive(cfg.root), cache.read(cfg), cache.read_runs(cfg)
     cited = citing(data['summary']['rules'])
-    table, _, wanted = query.partition('.')
     rules = [rule for rule in found.rules.values() if query == 'rules' or table == 'rule' and rule.id == wanted]
     entries = [entry for entry in found.known.values() if query == 'rules' or table == 'known' and entry.id == wanted]
     if query != 'rules':     # the entry's own problem, and its file's (an entry of an invalid file is not read)
@@ -801,6 +805,9 @@ def show_catalog(cfg, query, full=False):
         for site in entry.sites:
             lines.append(f'    site {site}' + ('' if entry.id in sites or entry.act == 'reviewed'
                                               else ' (see the input problem below)'))
+        if pin := pins.get(entry.id):
+            lines.append('    ' + pin.text)
+            lines.extend('    ' + detail for detail in pin.detail)
         if entry.finding:
             state = (f'python -m flowguard show {entry.finding} checks the review now' if entry.act == 'reviewed'
                      else _finding_state(runs, entry))
@@ -2838,7 +2845,12 @@ def static_check(cfg, *, everything=False, base=None):
         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
         saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
         if everything and not target:
+            from .history import known_pins
             catalog = sources.catalog(cfg)
+            for identifier, pin in known_pins(cfg, graph, catalog.known.values()).items():
+                if pin.state != 'fresh':
+                    lines.append(signals.Line('known', f'known-pin:{identifier}', '', f'known.{identifier}: {pin.text}',
+                                              places=catalog.known[identifier].sites, detail=pin.detail))
             inventory = health.inventory_items(graph, found, catalog.known.values(), reviewable=bool(baseline) and base is None)
             reviewable_copies = {item.name for item in inventory if item.category == 'copies' and item.can_review}
             if reviewable_copies:
