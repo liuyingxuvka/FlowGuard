@@ -140,6 +140,8 @@ d4e15a49c1bacc2ecb63b367454d4a028bc2ab8d87cb4da918e54a8126c4b4b5  ./observed-ear
 2c7685747cc8533809b33fbbb5fe443094504c5bbd9e2813082a571efaaf314e  ./owner-drift-review/P7-feasibility.md
 55d437a3829e357c2ff3b3fab8632746669962f55e7973d40c43d0aebb7a3d26  ./owner-drift-review/candidate-v1-identity.txt
 43ef9c313c75294057729029af366d288f835abe4f5d50706c6961f926af6864  ./owner-drift-review/candidate-v1.patch
+bc4037653b092c70666212a9ed8e2755edd98b2f21d75f1a4272a2657ced6b44  ./owner-drift-review/candidate-v2-identity.txt
+0b7b308074ff0be10d62888dc12380fba6099fd1923031807002deba6125473d  ./owner-drift-review/candidate-v2.patch
 99f52df87337f4fbd975deb95cb96daad8b44434c70d9a04da40abea582c7461  ./owner-drift-review/p7-method-preflight.md
 3de17abacf062f9457aac44650651ab6827900e484a71eaa40a12841ac3ca622  ./owner-drift-review/u13b-preflight.md
 c256841213da497830249e5425e8864106fa9df54da37943d4e4aba56e55ad23  ./owner-drift-review/v1-independent-hold.json
