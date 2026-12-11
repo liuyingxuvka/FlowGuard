@@ -22,11 +22,13 @@ A list the code already holds is generated instead: the lines between `<!-- flow
 differs from what the map gives now names it with an `impact` line."""
 from __future__ import annotations
 
+import os
 import re
+import stat
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from flowguard.map.common import document_text, git_files, is_test_file
+from flowguard.map.common import document_text, git_common_directory, git_files, git_run, is_test_file
 
 MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
 HEADING = re.compile(r'(#{1,6})\s')
@@ -39,6 +41,7 @@ FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
 OWNER_START = '<!-- flowguard:owner-start -->'
 OWNER_END = '<!-- flowguard:owner-end -->'
+RULES_START = re.compile(r'^ {0,3}<!-- flowguard:start -->[ \t]*(?=<!-- flowguard:end -->|\r?$)', re.M)
 OWNER_HEADER = ('FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. '
                 "Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, "
                 'one marked doc comes from that document.')
@@ -71,25 +74,55 @@ def _outside_code(text):
 def owner_region_bounds(name, text):
     """The owner region's top-level marker line numbers (1-based), or None when absent. Read only markers outside code
     and reject a malformed pair before writes."""
+    return _owner_region_bounds(_outside_code(text), name=name)
+
+
+def _owner_region_bounds(plain, *, name=None):
+    """Find a well-formed owner region. Writers supply a name to report an invalid pair with its location."""
     start = end = None
-    for number, line in enumerate(_outside_code(text), 1):
+    for number, line in enumerate(plain, 1):
         marker = line.lstrip(' ')
         if len(line) - len(marker) > 3:      # CommonMark's four-space code indentation; a leading tab is code too.
             continue
         marker = marker.rstrip()
         if marker == OWNER_START:
             if start is not None:
-                raise ValueError(f'{name}:{number}: duplicate {OWNER_START} marker')
+                problem = f'duplicate {OWNER_START} marker'
+                break
             start = number
         elif marker == OWNER_END:
             if end is not None:
-                raise ValueError(f'{name}:{number}: duplicate {OWNER_END} marker')
+                problem = f'duplicate {OWNER_END} marker'
+                break
             if start is None:
-                raise ValueError(f'{name}:{number}: no {OWNER_START} marker opens it')
+                problem = f'no {OWNER_START} marker opens it'
+                break
             end = number
-    if start is not None and end is None:
-        raise ValueError(f'{name}:{start}: no {OWNER_END} marker ends it')
-    return (start, end) if start is not None else None
+    else:
+        if start is None or end is not None:
+            return (start, end) if start is not None else None
+        number, problem = start, f'no {OWNER_END} marker ends it'
+    if name is not None:
+        raise ValueError(f'{name}:{number}: {problem}')
+    return None
+
+
+def _markup_document(root, name, text, previous=''):
+    if (name != 'AGENTS.md' and (OWNER_START in text or OWNER_START in previous)
+            and (root / name).resolve() == root / 'AGENTS.md'):
+        return 'AGENTS.md'
+    return name
+
+
+def _markup(text, document):
+    """The generic document's text and visible markup at their original physical line numbers."""
+    lines, plain = text.splitlines(), _outside_code(text)
+    if (os.path.normcase(document) == os.path.normcase('AGENTS.md') and OWNER_START in text
+            and (bounds := _owner_region_bounds(plain)) is not None):
+        first, last = bounds
+        lines[first - 1:last] = [None] * (last - first + 1)
+        plain[first - 1:last] = [''] * (last - first + 1)
+    return lines, plain
 
 
 def owner_region(cfg, rules=None, *, newline='\n'):
@@ -123,6 +156,102 @@ def owner_region(cfg, rules=None, *, newline='\n'):
     return newline.join([*lines, OWNER_END, '']), len(entries)
 
 
+def replace_owner_region(text, region, bounds):
+    """Replace the owner region where it stands, or put a new one before the shared rules block."""
+    if bounds is None and not region:
+        return text, 0
+    lines = text.splitlines(keepends=True)
+    if bounds is not None:
+        start, end = bounds
+        lines[start - 1:end] = [region]
+        return ''.join(lines), start
+    start = next((index for index, line in enumerate(_outside_code(text)) if RULES_START.match(line)), len(lines))
+    prefix = ''.join(lines[:start])
+    if prefix and not prefix.endswith(('\n', '\r')):
+        prefix += line_ending(region)
+    return prefix + region + ''.join(lines[start:]), start + 1
+
+
+def line_ending(text):
+    return '\r\n' if '\r\n' in text else '\n'
+
+
+def write_guard(root):
+    """Validate write targets without following an alias, including Git's plain-text Windows symlinks."""
+    recorded = set()
+    if git_common_directory(root) is not None:
+        rows = git_run(root, 'ls-files', '--stage', '-z').stdout.split(b'\0')
+        recorded = {os.path.normcase(os.fsdecode(row.partition(b'\t')[2])) for row in rows if row.startswith(b'120000 ')}
+
+    def can_write(path, *, directory=False):
+        if not path.is_relative_to(root):
+            return False
+        relative = path.relative_to(root)
+        if any(os.path.normcase(part) in ('..', '.git') for part in relative.parts):
+            return False
+        folders = (*reversed(relative.parents), relative)
+        for prefix in folders[1:]:
+            if os.path.normcase(prefix.as_posix()) in recorded:
+                return False
+            entry = root / prefix
+            if os.path.lexists(entry):
+                info = entry.lstat()
+                valid = stat.S_ISDIR(info.st_mode) if directory or prefix != relative else stat.S_ISREG(info.st_mode)
+                if not valid or getattr(info, 'st_reparse_tag', 0):
+                    return False
+        return True
+    return can_write
+
+
+def require_write_path(root, path, can_write, *, directory=False):
+    if not can_write(path, directory=directory):
+        name = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+        raise ValueError(f'{name}: cannot write through a link or outside the project')
+
+
+def cache_write_paths(cfg, can_write):
+    """The disposable paths init/docs may open for writing, including SQLite's sidecars."""
+    for name in ('.gitignore', 'map.sqlite', 'task.sqlite'):
+        require_write_path(cfg.root, cfg.cache / name, can_write)
+        if name.endswith('.sqlite'):
+            for suffix in ('-journal', '-wal', '-shm'):
+                require_write_path(cfg.root, cfg.cache / (name + suffix), can_write)
+
+
+def _vendor_document(name):
+    path = PurePosixPath(name.casefold())
+    return (path.name in {'claude.md', 'claude.local.md', 'gemini.md', 'agents.override.md', 'copilot-instructions.md'}
+            or any(parts == ('.github', 'instructions') for parts in zip(path.parts, path.parts[1:])))
+
+
+def _document_destination(root, name, can_write):
+    if _vendor_document(name):
+        return None
+    path = root / name
+    if can_write(path):
+        return path
+    if name.casefold() == 'agents.md' or not can_write(path.parent, directory=True):
+        return None
+    visited = set()
+    while path.is_symlink() and path not in visited:
+        visited.add(path)
+        linked = path.parent / path.readlink()
+        if linked == root or not linked.is_relative_to(root) or _vendor_document(linked.relative_to(root).as_posix()):
+            return None
+        # Resolve each prefix physically. A '..' after a link goes up from the link's target, and checking only the
+        # final name would miss a detour through a protected directory or an excursion outside the project.
+        for parent in reversed(linked.relative_to(root).parents):
+            directory = Path(os.path.realpath(root / parent))
+            if (_vendor_document(parent.as_posix()) or not can_write(directory, directory=True)
+                    or _vendor_document(directory.relative_to(root).as_posix())):
+                return None
+        path = directory / linked.name
+        relative = path.relative_to(root).as_posix()
+        if relative.casefold() == 'agents.md' or _vendor_document(relative):
+            return None
+    return path if can_write(path) else None
+
+
 def document(name, data):
     """(text, problem) of a Markdown document's bytes as FlowGuard reads them, through the one reader of project
     documents (`map.common.document_text`: a BOM selects UTF-8 or UTF-16, else UTF-8), with LF newlines; ('', problem)
@@ -131,12 +260,12 @@ def document(name, data):
     return (decoded[0].replace('\r\n', '\n').replace('\r', '\n'), '') if decoded else ('', problem)
 
 
-def documents(root):
+def documents(root, *, eligible=None):
     """The Markdown files of the project (`map.common.git_files`: in Git tracked or not, Git's ignore rules applied;
     outside Git the map's own folder walk) that hold a marker, as `document` reads them; one whose bytes are no UTF-8
     or UTF-16 text is listed when its bytes spell a marker, so that its reader reports why it cannot be read."""
     found = []
-    for name in sorted(name for name in git_files(root) if name.endswith('.md')):
+    for name in sorted(name for name in git_files(root) if name.endswith('.md') and (eligible is None or eligible(name))):
         path = root / name
         if path.resolve().is_relative_to(root) and path.is_file():
             data = path.read_bytes()
@@ -148,20 +277,20 @@ def documents(root):
 
 def _marker_start(lines, plain, index):
     start = index + 1
-    while start < len(lines) and (not lines[start].strip()
+    while start < len(lines) and (not (lines[start] or '').strip()
                                  or MARKER.search(plain[start]) and not MARKER.sub('', plain[start]).strip()):
         start += 1
     return start
 
 
-def markers(text):
+def markers(text, *, document=''):
     """[(site, line, span)] of the `about` markers of a document's text: `span` is the text the marker describes, the
     lines after it to the next marker or heading; when a heading follows the marker, that heading's section, to the
     next heading of its level or above. Markers stacked above one text, on lines of their own, all describe that text:
     a checked-in generated file's line marked with its producer and each input file (PEMEL23-11), where 5.0.1 gave
     each marker but the last no text, so that a change to its site named it even when the line was rewritten. A marker
-    or heading inside code (`_outside_code`) is none."""
-    lines, plain = text.splitlines(), _outside_code(text)
+    or heading inside code or a quote in the shared owner region is none."""
+    lines, plain = _markup(text, document)
     found = []
     for index, line in enumerate(plain):
         match = MARKER.search(line)
@@ -175,7 +304,7 @@ def markers(text):
             if other and (not heading or len(other[1]) <= len(heading[1])):
                 break
             end += 1
-        found.append((match[1], index + 1, '\n'.join(lines[start:end]).strip()))
+        found.append((match[1], index + 1, '\n'.join(line for line in lines[start:end] if line is not None).strip()))
     return found
 
 
@@ -206,9 +335,10 @@ def findings(change, touched, *, everything=False):
                 found.lines.append(Line('impact', f'docs:{name}', '', unread, 'save it as UTF-8 for its markers to be read',
                                         (name,), ()))
             continue
-        before = {(site, span) for site, _, span in markers(then)} if then is not None else set()
+        subject = _markup_document(graph.root, name, now, then or '')
+        before = {(site, span) for site, _, span in markers(then, document=subject)} if then is not None else set()
         sites_then = {site for site, _ in before}
-        for site, line, span in markers(now):
+        for site, line, span in markers(now, document=subject):
             place = f'{name}:{line}'
             if not span:
                 found.issues.append(_input(f'docs:{place}', 'document', place, [NO_TEXT.format(place=place)],
@@ -250,7 +380,7 @@ def findings(change, touched, *, everything=False):
                                    for other, _, node in links)
                     neighbours.append(Line('impact', f'docs:neighbour:{place}', '', message,
                                            REVIEW, (place, caller_file), detail))
-        old_regions = regions(then) if then is not None else []
+        old_regions = regions(then, document=subject) if then is not None else []
         regions_then = {(kind, argument) for kind, argument, *_ in old_regions}
         kept = {(kind, argument, body) for kind, argument, _, _, _, body in old_regions}     # as the baseline has them
         for line, kind, argument, body, problem in stale(graph, name, now):
@@ -408,9 +538,9 @@ def _linked(graph, touched):
     return linked
 
 
-def _headings(text, marked):
+def _headings(text, marked, document):
     """(heading line, heading text, site) for sections with an about marker."""
-    lines, plain = text.splitlines(), _outside_code(text)
+    lines, plain = _markup(text, document)
     headings = {index: match for index, value in enumerate(plain) if (match := HEADING.match(value))}
     for site, line, _ in marked:
         start = _marker_start(lines, plain, line - 1)
@@ -428,10 +558,11 @@ def _marks(graph):
             text, problem = document(name, (graph.root / name).read_bytes())
             if problem:
                 unread.append(f'{problem}; its about markers are not read')
-            marked = [(site, line, span) for site, line, span in markers(text) if span]
+            subject = _markup_document(graph.root, name, text)
+            marked = [(site, line, span) for site, line, span in markers(text, document=subject) if span]
             found.extend((name, line, site) for site, line, _ in marked)
-            generating.extend((name, line, kind, argument) for kind, argument, line, *_ in regions(text))
-            headings.extend((name, line, title, site) for line, title, site in _headings(text, marked))
+            generating.extend((name, line, kind, argument) for kind, argument, line, *_ in regions(text, document=subject))
+            headings.extend((name, line, title, site) for line, title, site in _headings(text, marked, subject))
         graph._derived['document_marks'] = found, generating, unread, headings
     return graph._derived['document_marks']
 
@@ -612,7 +743,8 @@ def document_lines(graph, name, *, full=False):
     if problem:
         return [f'{problem}; its about markers are not read']
     lines, resolve = [], None
-    marked = markers(text)
+    subject = _markup_document(graph.root, name, text)
+    marked = markers(text, document=subject)
     for site, line, span in marked:
         place = f'{name}:{line}'
         if not span:
@@ -627,7 +759,7 @@ def document_lines(graph, name, *, full=False):
             absent = resolve(site)[2]
         lines.append(f'{place} describes {site}' + (f', which names nothing: {absent}' if absent else ''))
     out_of_date = {line: problem for line, _, _, _, problem in stale(graph, name, text)}
-    generated_regions = regions(text)
+    generated_regions = regions(text, document=subject)
     for kind, argument, line, *_ in generated_regions:
         state = ('is up to date' if line not in out_of_date else
                  f'cannot be written: {out_of_date[line]}' if out_of_date[line] else
@@ -651,11 +783,11 @@ END = re.compile(r'<!--\s*flowguard:\s*end\s*-->')
 KINDS = ('fields', 'values', 'functions', 'constants')
 
 
-def regions(text):
+def regions(text, *, document=''):
     """[(kind, argument, line, start, end, body)] of a document's generated regions: `line` is the marker's line
     (1-based), the body the lines from `start` to `end` (0-based, `end` the end marker's index, or None when the
-    region has no end marker). A marker inside code (`_outside_code`) is none."""
-    lines, plain = text.splitlines(), _outside_code(text)
+    region has no end marker). A marker inside code or a quote in the shared owner region is none."""
+    lines, plain = _markup(text, document)
     found = []
     for index, line in enumerate(plain):
         match = GENERATE.search(line)
@@ -665,7 +797,8 @@ def regions(text):
             if end is not None and not END.search(plain[end]):
                 end = None
             found.append((match[1], match[2], index + 1, index + 1, end,
-                          '\n'.join(lines[index + 1:end]).strip('\n') if end is not None else ''))
+                          '\n'.join(value for value in lines[index + 1:end] if value is not None).strip('\n')
+                          if end is not None else ''))
     return found
 
 
@@ -781,7 +914,8 @@ def stale(graph, document, text):
     (problem '') or cannot be generated (an unknown kind or argument, no end marker), with each region's body as
     `regions` reads it."""
     found = []
-    for kind, argument, line, _, end, body in regions(text):
+    subject = _markup_document(graph.root, document, text)
+    for kind, argument, line, _, end, body in regions(text, document=subject):
         if end is None:
             found.append((line, kind, argument, body, NO_END))
             continue
@@ -791,21 +925,27 @@ def stale(graph, document, text):
     return found
 
 
-def rewrite(graph):
+def rewrite(graph, can_write):
     """`python -m flowguard docs`: write each generated region of every document from the map. Returns
     [(document, line, kind, argument, problem)] of the regions it rewrote (problem '') or could not write."""
     done = []
-    for document in documents(graph.root):
-        path = graph.root / document
+    destinations = {}
+
+    def eligible(name):
+        if path := _document_destination(graph.root, name, can_write):
+            destinations[name] = path
+        return name in destinations
+
+    for document in documents(graph.root, eligible=eligible):
+        path = destinations[document]
         decoded, problem = document_text(document, path.read_bytes())
         if decoded is None:
             done.append((document, 0, '', '', problem))
             continue
         raw, bom, encoding = decoded
-        newline = '\r\n' if '\r\n' in raw else '\n'
-        lines = raw.replace('\r\n', '\n').split('\n')
+        lines = raw.splitlines(keepends=True)
         changed = False
-        for kind, argument, line, start, end, body in reversed(regions(raw.replace('\r\n', '\n'))):
+        for kind, argument, line, start, end, body in reversed(regions(raw, document=document)):
             if end is None:
                 done.append((document, line, kind, argument, NO_END))
                 continue
@@ -813,9 +953,10 @@ def rewrite(graph):
             if problem:
                 done.append((document, line, kind, argument, problem))
             elif now.strip() != body.strip():
-                lines[start:end] = now.split('\n')
+                newline = line_ending(lines[line - 1])
+                lines[start:end] = [row + newline for row in now.split('\n')]
                 changed = True
                 done.append((document, line, kind, argument, ''))
         if changed:
-            path.write_bytes(bom + newline.join(lines).encode(encoding))
+            path.write_bytes(bom + ''.join(lines).encode(encoding))
     return sorted(done)
