@@ -72,6 +72,8 @@ c05bb8ddb95cbd84bddf35cf92e429212580a9431fc70b84506a24fcc1f025e5  ./native-failu
 54a064677a5f4a8d49031102eb30fb20c3f436afee00f92bdb458168b5400bf5  ./native-failure-policy-review/final-policy-confirmation.json
 a6ab1a3f6fd302b37e7d981a643af9b4ffe2451328af6a15a25b12aa2ecdb329  ./native-internal-error-review/counts.json
 8364e9e8058186afd0e337e93f389bba7ecbab601876dc0798d7eb05849d7ae1  ./native-internal-error-review/native-internal-review.json
+577db516839f567d68fa7904e5d93b6bf92ade1b67e749d846b410a654889584  ./native-internal-initial-check/ordinary-initial-failure.json
+780a754e83c7f6ff9510e51b9b198e262e1ec68c352c96dd0bd237230b3ef472  ./native-internal-initial-check/ordinary.receipt
 f6b90dd94c52a3a1799e246a61093c38591b1e4e36e40e32715d69ddc60a0783  ./native-outcome-controls/README.md
 14ddef48fbd9b27b1ee0090b23050b857eac131e72362a48c47ef2073a0e7f94  ./native-outcome-controls/broken.test.mjs
 17ad72e896eff6c35c6c4f876d603a2d68410ad80a2c0a641bd366dbf5045054  ./native-outcome-controls/fees.test.mjs
