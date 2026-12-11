@@ -11,7 +11,7 @@ function readVerdict(observations) {
   const run = spawnSync(command, [...prefix, '-m', 'flowguard.intent.vitest', 'report', '--root', process.env.FLOWGUARD_VITEST_ROOT,
     '--plan', process.env.FLOWGUARD_VITEST_PLAN, '--observations', observations,
     '--package', process.env.FLOWGUARD_VITEST_PACKAGE, '--worker-verdict'], {
-    input: JSON.stringify(inject('flowguardObservationFaults') ?? []),
+    input: JSON.stringify({ faults: inject('flowguardObservationFaults'), tests: inject('flowguardTestEvidence') }),
     encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
   });
   const output = ((run.stdout || '') + (run.stderr || '')).trimEnd();

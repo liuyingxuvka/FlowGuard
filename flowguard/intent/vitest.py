@@ -2359,13 +2359,13 @@ def _unreported_backlog(cfg, package, commit):
         return backlog, unchecked, seconds, recorded
 
 
-def report(root, plan_path, observations, package=None, *, in_test=False, worker_faults=None):
+def report(root, plan_path, observations, package=None, *, in_test=False, worker_input=None):
     """Judge one run. The adapter carries its verdict by Vitest's result channel, including a failed observation sink."""
     from .differences import display
     from ..map.common import atomic_write_text
 
-    if worker_faults is not None:
-        verdict = _report_once(root, plan_path, observations, package, worker_faults=worker_faults)
+    if worker_input is not None:
+        verdict = _report_once(root, plan_path, observations, package, worker_input=worker_input)
         display(json.dumps(verdict, ensure_ascii=False))
         return verdict['status']
     # Preserve the older file receipt for direct callers of --in-test.
@@ -2393,9 +2393,12 @@ def _report_storage_failure(error):
     return isinstance(cause, sqlite3.Error) and (code & 0xff) in {sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM}
 
 
-def _worker_faults(raw):
-    """The live recorder's narrow status message. It does not stand in for observed inputs or a saved verdict."""
-    items = json.loads(raw)
+def _worker_input(raw):
+    """Read the live recorder faults and the native test evidence sent with them."""
+    payload = json.loads(raw)
+    if not isinstance(payload, dict) or set(payload) != {'faults', 'tests'}:
+        raise ValueError('Vitest worker input needs faults and tests')
+    items = payload['faults']
     if not isinstance(items, list):
         raise ValueError('Vitest observation faults must be a list')
     for fault in items:
@@ -2404,10 +2407,50 @@ def _worker_faults(raw):
             raise ValueError('Vitest observation fault needs its phase, message and observation file')
         if fault['file'] and not re.fullmatch(r'obs-\d+-\d+(?:-\d{20}-[0-9a-f-]{36})?\.jsonl', fault['file']):
             raise ValueError(f'not a Vitest observation file: {fault["file"]}')
-    return items
+    _validate_worker_tests(payload['tests'])
+    return payload
 
 
-def _report_once(root, plan_path, observations, package, *, worker_faults=None):
+def _worker_count(value):
+    return type(value) is int and value >= 0
+
+
+def _validate_worker_tests(tests):
+    if (not isinstance(tests, dict) or set(tests) != {'total_files', 'selection_known', 'filters', 'modules', 'end'}
+            or not isinstance(tests['selection_known'], bool)):
+        raise ValueError('Vitest test evidence needs total_files, selection_known, filters, modules and end')
+    total = tests['total_files']
+    if total is not None and not _worker_count(total):
+        raise ValueError('Vitest test file total must be a nonnegative integer or null')
+    filters = tests['filters']
+    if not isinstance(filters, list) or not all(isinstance(value, str) for value in filters):
+        raise ValueError('Vitest test filters must be a list of strings')
+    modules = tests['modules']
+    if not isinstance(modules, dict):
+        raise ValueError('Vitest test modules must be an object keyed by module ID')
+    states = ('pending', 'passed', 'failed', 'skipped')
+    for module_id, module in modules.items():
+        if (not module_id or not isinstance(module, dict) or set(module) != {'project', 'file', 'state', 'errors', 'cases'}
+                or not isinstance(module['project'], str) or not isinstance(module['file'], str)
+                or module['state'] not in (None, 'queued', *states)
+                or (module['errors'] is not None and not _worker_count(module['errors']))):
+            raise ValueError('Vitest test module needs an ID, project, file, state, error count and cases')
+        cases = module['cases']
+        if not isinstance(cases, dict):
+            raise ValueError('Vitest test cases must be an object keyed by case ID')
+        for case_id, case in cases.items():
+            if (not case_id or not isinstance(case, dict) or set(case) != {'name', 'state', 'name_match'}
+                    or not isinstance(case['name'], str) or case['state'] not in states
+                    or (case['name_match'] is not None and not isinstance(case['name_match'], bool))):
+                raise ValueError('Vitest test case needs an ID, name, state and name match')
+    end = tests['end']
+    if end is not None and (not isinstance(end, dict) or set(end) != {'reason', 'unhandled_errors'}
+                            or end['reason'] not in ('passed', 'failed', 'interrupted')
+                            or not _worker_count(end['unhandled_errors'])):
+        raise ValueError('Vitest test run end needs a reason and an unhandled error count')
+
+
+def _report_once(root, plan_path, observations, package, *, worker_input=None):
     """Judge the run, store its lines for show --last and release its plan lease. A missing plan leaves the recorded
     calls unjudged and the static checks visible."""
     import os
@@ -2426,7 +2469,7 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
     cfg = load_config(root)
     data = _held_plan(Path(plan_path))
     static = static_lines(observations)
-    faults = worker_faults or ()
+    faults = worker_input['faults'] if worker_input is not None else ()
     reasons = [f'{fault["phase"]}: {fault["message"]}' for fault in faults]
     records = _observations(observations, {fault['file'] for fault in faults if fault['file']}, unreadable=reasons)
     recorded = sum(record.get('record_seconds', 0) for record in records)
@@ -2530,7 +2573,7 @@ def _report_once(root, plan_path, observations, package, *, worker_faults=None):
                                               function_tests=result.get('function_tests')),
                         release=Path(plan_path))
     except MapCacheError as error:
-        if worker_faults is None or not _report_storage_failure(error):
+        if worker_input is None or not _report_storage_failure(error):
             raise
         note = f'the verdict was not saved for show --last: {error}'
         heading = title(f'{wait}; {note}' if wait else note)
@@ -2554,9 +2597,9 @@ def main(argv=None):
         if options.step == 'prepare':
             print(json.dumps(prepare(options.root, options.package), ensure_ascii=False))
             return 0
-        faults = _worker_faults(sys.stdin.read()) if options.worker_verdict else None
+        worker_input = _worker_input(sys.stdin.read()) if options.worker_verdict else None
         return report(options.root, options.plan, options.observations, options.package, in_test=options.in_test,
-                      worker_faults=faults)
+                      worker_input=worker_input)
     except ValueError as error:
         # what FlowGuard refuses in its own words (the project's pyproject.toml: a TOML error, a [tool.flowguard] value
         # of another type), as `python -m flowguard` says it: the generated module and the adapter end the vitest run
