@@ -8,6 +8,7 @@ const spawn = builtin?.('child_process').spawnSync;
 const ROOT_REPORTER = Symbol.for('flowguard.vitest.root-reporter');
 const SESSION_TEST = 'session.test.mjs';
 const STATIC_TEST = 'flowguard.static.test.mjs';
+const STATIC_RED = /^FlowGuard: [1-9]\d* red, see the FlowGuard block at the end$/;
 const MACHINE = new Set(['json', 'junit', 'tap', 'tap-flat']);
 const UNWRITABLE = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC']);
 
@@ -33,6 +34,13 @@ function nativeName(test) {
   const parts = [test.name];
   for (let parent = test.parent; parent?.type === 'suite'; parent = parent.parent) parts.unshift(parent.name);
   return parts.join(' ');
+}
+
+function staticAgreementFailure(module) {
+  for (const test of module.children.allTests('failed')) {
+    if (test.name === 'FlowGuard check --static' && test.result().errors.some(error => STATIC_RED.test(error.message))) return true;
+  }
+  return false;
 }
 
 function selection(vitest, specifications, pattern) {
@@ -73,6 +81,7 @@ class RootReporter {
   async onTestRunStart(specifications) {
     this.finished = false;
     this.sessionVerdict = null;
+    this.cancelReasons = null;
     this.recordingFaults.splice(0, this.recordingFaults.length, ...this.setupFaults);
     this.tests = { total_files: null, selection_known: specifications !== null, filters: [], modules: Object.create(null), end: null };
     if (!builtin) return;
@@ -111,6 +120,13 @@ class RootReporter {
     return new Set([...testFiles, ...typecheckTestFiles].filter(file => !this.isOwn(project, file)).map(normalized)).size;
   }
 
+  onTestModuleQueued() {
+    if (this.cancelReasons || typeof this.vitest.onCancel !== 'function') return;
+    // Vitest clears cancellation listeners after onTestRunStart, before it queues modules.
+    const reasons = this.cancelReasons = new Set();
+    this.vitest.onCancel(reason => { reasons.add(reason); });
+  }
+
   onTestModuleEnd(module) {
     const metadata = module.meta();
     for (const fault of metadata.flowguardObservationFaults ?? []) this.recordingFaults.push(fault);
@@ -137,12 +153,16 @@ class RootReporter {
   }
 
   onTestRunEnd(modules, errors, reason) {
-    if (builtin) {
-      for (const module of modules) {
-        if (this.tests.modules[module.id]?.state == null && !this.isOwn(module.project, module.moduleId)) this.onTestModuleEnd(module);
+    this.tests.end = { reason, unhandled_errors: errors.length };
+    if (!builtin) return;
+    const failureStop = reason === 'interrupted' && this.cancelReasons?.size === 1 && this.cancelReasons.has('test-failure');
+    for (const module of modules) {
+      if (normalized(module.moduleId) === this.staticFile) {
+        if ((reason === 'failed' || failureStop) && staticAgreementFailure(module)) this.tests.end.agreement_failure = true;
+      } else if (this.tests.modules[module.id]?.state == null && !this.isSession(module.project, module.moduleId)) {
+        this.onTestModuleEnd(module);
       }
     }
-    this.tests.end = { reason, unhandled_errors: errors.length };
   }
 
 }
@@ -199,7 +219,7 @@ async function teardown(reporter) {
     return;
   }
   if (reporter.observations === null) await setup(reporter.vitest.getRootProject());
-  const verdict = reporter.sessionVerdict ?? reportUnfiltered(reporter.observations, reporter.recordingFaults, reporter.tests);
+  const verdict = reporter.sessionVerdict ?? reportUnfiltered(reporter);
   if (verdict.text) print('\n' + verdict.text);
   if (verdict.stderr) console.error(verdict.stderr);
   if (verdict.status === 1 && !process.exitCode) process.exitCode = 1;
@@ -213,13 +233,17 @@ async function teardown(reporter) {
 }
 
 // A filter, an empty file selection or a worker stop can leave the session test out.
-function reportUnfiltered(observations, faults, tests) {
+function reportUnfiltered({ vitest, observations, recordingFaults: faults, tests }) {
   const [command, ...prefix] = JSON.parse(process.env.FLOWGUARD_VITEST_PYTHON);
+  const { flowguardRunStarted: runStarted } = vitest.getRootProject().getProvidedContext();
+  const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
+  if (runStarted == null) delete env.FLOWGUARD_VITEST_STARTED;
+  else env.FLOWGUARD_VITEST_STARTED = String(runStarted);
   const run = spawn(command, [...prefix, '-m', 'flowguard.intent.vitest', 'report', '--root', process.env.FLOWGUARD_VITEST_ROOT,
     '--plan', process.env.FLOWGUARD_VITEST_PLAN, '--observations', observations, '--package', process.env.FLOWGUARD_VITEST_PACKAGE,
     '--worker-verdict'], {
     input: JSON.stringify({ faults, tests }), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    env,
   });
   const output = ((run.stdout || '') + (run.stderr || '')).trimEnd();
   if (run.error) throw run.error;

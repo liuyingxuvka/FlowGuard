@@ -6,13 +6,16 @@ import { inject, test } from 'vitest';
 const { spawnSync } = process.getBuiltinModule('child_process');
 let lastRun;
 
-function readVerdict(observations) {
+function readVerdict(observations, runStarted) {
   const [command, ...prefix] = JSON.parse(process.env.FLOWGUARD_VITEST_PYTHON);
+  const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
+  if (runStarted == null) delete env.FLOWGUARD_VITEST_STARTED;
+  else env.FLOWGUARD_VITEST_STARTED = String(runStarted);
   const run = spawnSync(command, [...prefix, '-m', 'flowguard.intent.vitest', 'report', '--root', process.env.FLOWGUARD_VITEST_ROOT,
     '--plan', process.env.FLOWGUARD_VITEST_PLAN, '--observations', observations,
     '--package', process.env.FLOWGUARD_VITEST_PACKAGE, '--worker-verdict'], {
     input: JSON.stringify({ faults: inject('flowguardObservationFaults'), tests: inject('flowguardTestEvidence') }),
-    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env,
   });
   const output = ((run.stdout || '') + (run.stderr || '')).trimEnd();
   if (run.error) throw run.error;
@@ -26,8 +29,11 @@ function readVerdict(observations) {
 
 test('FlowGuard execution side', ({ task }) => {
   const observations = inject('flowguardObservationsDirectory');
+  const runStarted = inject('flowguardRunStarted');
   // Vitest can retry this case. Judging the same run again would release another plan lease.
-  if (!lastRun || lastRun.observations !== observations) lastRun = { observations, verdict: readVerdict(observations) };
+  if (!lastRun || lastRun.observations !== observations || lastRun.runStarted !== runStarted) {
+    lastRun = { observations, runStarted, verdict: readVerdict(observations, runStarted) };
+  }
   const { verdict } = lastRun;
   task.meta.flowguardSessionVerdict = verdict;
   if (verdict.red) {

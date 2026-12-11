@@ -1009,12 +1009,18 @@ REPO = 'repo'               # the slot of pytest and check
 STATIC = 'static'           # a standalone check --static
 PARTIAL = 'partial'         # a pytest session that did not cover the full selection
 NARROW_RUNS = frozenset({STATIC, PARTIAL})
+VITEST = 'vitest:'
+VITEST_PARTIAL = 'vitest-partial:'
 
 
-def vitest_scope(cfg, package):
+def vitest_scope(cfg, package, *, partial=False):
     """The slot of a vitest run of the package in folder `package` (the repository's top folder when None):
-    `vitest:web`, `vitest:.` for the top folder."""
-    return 'vitest:' + cfg.rel(Path(package) if package else cfg.root)
+    `vitest:web`, `vitest-partial:web` for a partial run, `vitest:.` for a complete run of the top folder."""
+    return (VITEST_PARTIAL if partial else VITEST) + cfg.rel(Path(package) if package else cfg.root)
+
+
+def _vitest_full_scope(scope):
+    return VITEST + scope.removeprefix(VITEST_PARTIAL) if scope.startswith(VITEST_PARTIAL) else scope
 
 
 def _last_key(scope):
@@ -1087,9 +1093,9 @@ def stamp_start(con, scope, stamp, run, waits):
     from flowguard import __version__
     _write_transaction(con)
     earlier = _stored_run(con, scope)
+    if (scope == PARTIAL or scope.startswith(VITEST)) and earlier is not None and (earlier.get('started') or 0) > stamp:
+        return
     if scope == PARTIAL and earlier is not None:
-        if (earlier.get('started') or 0) > stamp:
-            return
         full = _stored_run(con, REPO)
         if full and (earlier['stamp'] is None or earlier['stamp'] <= full['stamp']):
             earlier = None
@@ -1106,28 +1112,57 @@ def _plan_leases(con):
     return json.loads(row[0]) if row else []
 
 
-def keep_last(cfg, payload=None, *, started=None, plan=None, release=None, sealed_copies=None):
+def _save_vitest_report(con, payload, started, *, legacy):
+    """A partial report can clear its preparation from the package's full slot while keeping established lines."""
+    scope = payload['scope']
+    full_scope = _vitest_full_scope(scope)
+    earlier = _stored_run(con, full_scope) or {}
+    pending = earlier.get('started')
+    if pending is not None:
+        if scope == full_scope:
+            if pending != started and not legacy:
+                payload = dict(payload, started=pending, waits=earlier['waits'])
+        elif pending == started:
+            if earlier['stamp'] is None:
+                con.execute('DELETE FROM meta WHERE k = ?', (_last_key(full_scope),))
+            else:
+                del earlier['started'], earlier['waits']
+                save_last(con, earlier)
+    save_last(con, payload)
+
+
+def keep_last(cfg, payload=None, *, started=None, plan=None, release=None, release_started=None, sealed_copies=None):
     """Save a run or its start note under the task-cache write lock. `started` holds (scope, stamp, run, since), where
     `since` selects the waits this preparation records for its package. An active preparation adds one lease for
     `plan`. A preparation removes expired leases and other plans its leases leave unreferenced. A report releases
-    the oldest lease for `release` in the same transaction that saves the report."""
+    its lease for `release` in the same transaction that saves the report. Older wrappers with no `release_started`
+    return the oldest lease for their plan."""
     from flowguard.map import common
     with task_writer(cfg) as con:
+        leases, returned, identified = [], None, release_started
+        if release is not None:
+            leases = _plan_leases(con)
+            name = cfg.rel(Path(release))
+            matching = [i for i, (path, _) in enumerate(leases) if path == name]
+            if release_started is None:
+                returned = min(matching, key=lambda i: leases[i][1], default=None)
+                if len(matching) == 1:
+                    identified = leases[returned][1]
+            else:
+                returned = next((i for i in matching if leases[i][1] == release_started), None)
         if started is not None:
             scope, stamp, run, since = started
             stamp_start(con, scope, stamp, run, [(cfg.rel(path), seconds) for path, seconds in common.LOCK_WAITS[since:]])
         elif payload is not None:
-            save_last(con, payload)
+            if release is not None and payload['scope'].startswith((VITEST, VITEST_PARTIAL)):
+                _save_vitest_report(con, payload, identified, legacy=release_started is None)
+            else:
+                save_last(con, payload)
         if sealed_copies:
             _save_sealed_copy_results(con, sealed_copies)
-        if release is not None:
-            leases = _plan_leases(con)
-            name = cfg.rel(Path(release))
-            oldest = min((i for i, (path, _) in enumerate(leases) if path == name),
-                         key=lambda i: leases[i][1], default=None)
-            if oldest is not None:
-                del leases[oldest]
-                put_meta(con, LEASES, json.dumps(leases, ensure_ascii=False))
+        if returned is not None:
+            del leases[returned]
+            put_meta(con, LEASES, json.dumps(leases, ensure_ascii=False))
         if plan is not None:
             plan = Path(plan)
             cutoff = time.time() - LEASE_SECONDS
@@ -1141,14 +1176,15 @@ def keep_last(cfg, payload=None, *, started=None, plan=None, release=None, seale
                     old.unlink(missing_ok=True)
 
 
-def start_waits(cfg, scope):
+def start_waits(cfg, scope, *, started=None):
     """The waits for the map cache's write lock that the start note of slot `scope` keeps (`stamp_start`): its run's
     preparation's, as (path, seconds) pairs, read without building the map. () when the slot holds no start note (a
     record of a finished run has no waits): a report whose package names another slot than its preparation's (a
-    config whose `root` is another folder) finds none of its own there."""
+    config whose `root` is another folder) finds none of its own there. A report with its preparation's stamp
+    can use only the waits of that same start."""
     with task_reader(cfg.cache / 'task.sqlite') as con:
         note = (_stored_run(con, scope) or {}) if con is not None else {}
-    return tuple(tuple(wait) for wait in note['waits']) if 'waits' in note else ()
+    return tuple(tuple(wait) for wait in note.get('waits', ())) if started is None or started == note.get('started') else ()
 
 
 def _package_present(cfg, scope):
@@ -1162,8 +1198,8 @@ def _package_present(cfg, scope):
 def read_runs(cfg):
     """Every slot's last run as `save_last` (or `stamp_start`) stored it, with its `scope`, newest first (by its stamp or
     a later start), read without building the map: `repo` (full pytest, check), `static` (standalone check --static)
-    and `partial` (pytest with a narrower selection) when newer than the completed repo run, and one `vitest:FOLDER`
-    per package whose folder still holds its config.
+    and `partial` (pytest with a narrower selection) when newer than the completed repo run. `vitest:FOLDER`
+    and `vitest-partial:FOLDER` are kept for packages with a config, with a partial shown only when newer than its full run.
     [] when no run stored any."""
     path = cfg.cache / 'task.sqlite'
     with task_reader(path) as con:
@@ -1175,15 +1211,24 @@ def read_runs(cfg):
     for key, value in rows:
         payload = json.loads(value)
         scope = key[len(LAST) + 1:] if key != LAST else REPO
-        if scope.startswith('vitest:') and not _package_present(cfg, scope):
+        if scope.startswith((VITEST, VITEST_PARTIAL)) and not _package_present(cfg, scope):
             continue
         runs.append(dict(payload, scope=scope))
     def recency(run):
         return max(run['stamp'] or 0, run.get('started') or 0)
-    repo_stamp = next((run['stamp'] for run in runs if run['scope'] == REPO), None)
-    if repo_stamp is not None:
-        runs = [run for run in runs if run['scope'] not in NARROW_RUNS or recency(run) > repo_stamp]
-    return sorted(runs, key=recency, reverse=True)
+    stamps = {run['scope']: run['stamp'] for run in runs}
+
+    def visible(run):
+        scope = run['scope']
+        if scope in NARROW_RUNS:
+            full = REPO
+        elif scope.startswith(VITEST_PARTIAL):
+            full = _vitest_full_scope(scope)
+        else:
+            return True
+        return stamps.get(full) is None or recency(run) > stamps[full]
+
+    return sorted(filter(visible, runs), key=recency, reverse=True)
 
 
 def saved_line_locations(cfg, runs):

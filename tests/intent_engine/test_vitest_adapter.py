@@ -1553,6 +1553,14 @@ def _block(text):
     return _cli_fixture.block(text[starts[-1]:].rstrip())
 
 
+def _assert_vitest_test_status(block, *, note='', row=''):
+    suffix = re.escape(f'; {note}') if note else ''
+    assert re.fullmatch(r'FlowGuard \d+\.\d+ \(.*\): [^;]+' + suffix + r'; \d+\.\d s', block[0]), block
+    assert [line for line in block[1:] if line.startswith('tests: ')] == ([f'tests: {row}'] if row else []), block
+    if row:
+        assert block[1] == f'tests: {row}', block
+
+
 def _fees_project(home, name):
     root = home / name
     _commit(root, {'package.json': '{"name": "fees", "private": true, "type": "module", "scripts": {"test": "vitest run"}, '
@@ -1652,7 +1660,9 @@ def worker_evidence(vitest_home, tmp_path, monkeypatch):
         invocation = [_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--reporter=json', *arguments]
         result = subprocess.run(invocation, cwd=root, stdin=subprocess.DEVNULL, env=_environment(), capture_output=True,
                                 encoding='utf-8', timeout=600)
-        assert len(TITLE.findall(result.stderr)) == 1 and not TITLE.search(result.stdout), result.stderr
+        stderr = ANSI.sub('', result.stderr)
+        assert len(TITLE.findall(stderr)) == 1 and not TITLE.search(result.stdout), stderr
+        block = _cli_fixture.block(stderr.rstrip())
         native = json.loads(result.stdout)
         assert 'flowguardSessionVerdict' not in result.stdout and 'flowguardObservationFaults' not in result.stdout
         envelopes = list(map(json.loads, messages.read_bytes().splitlines()))
@@ -1662,7 +1672,7 @@ def worker_evidence(vitest_home, tmp_path, monkeypatch):
         assert evidence['faults'] == [], evidence
         assert not list((root / '.flowguard/cache/vitest').glob('obs-*'))
         assert len(_lease_rows(root)) == len(earlier_leases) + retained_leases
-        return result.returncode, native, evidence['tests'], audit.read_text(encoding='utf-8').splitlines()
+        return result.returncode, native, evidence['tests'], audit.read_text(encoding='utf-8').splitlines(), block
 
     return root, run
 
@@ -1670,7 +1680,7 @@ def worker_evidence(vitest_home, tmp_path, monkeypatch):
 @pytest.mark.parametrize('pool', ['threads', 'forks'])
 def test_vitest_worker_receives_native_outcomes_once(worker_evidence, pool):
     _, run = worker_evidence
-    code, native, tests, audit = run(f'--pool={pool}', '--maxWorkers=2')
+    code, native, tests, audit, block = run(f'--pool={pool}', '--maxWorkers=2')
     assert code == 0 and native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
     assert (tests['total_files'], tests['selection_known'], tests['filters'], tests['end']) == (1, True, [], None), tests
     module, = tests['modules'].values()
@@ -1681,8 +1691,9 @@ def test_vitest_worker_receives_native_outcomes_once(worker_evidence, pool):
         ('suite > literal > charges', 'passed', None), ('suite > literal > declared skip', 'skipped', None),
     ], cases
     assert any(row['name'].endswith('session.test.mjs') for row in native['testResults']), native
+    _assert_vitest_test_status(block)
 
-    code, native, tests, audit = run(f'--pool={pool}', '-t', '^suite > literal charges$')
+    code, native, tests, audit, block = run(f'--pool={pool}', '-t', '^suite > literal charges$')
     assert code == 0 and native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
     assert (tests['total_files'], tests['filters'], tests['end']) == (
         1, ['name'], {'reason': 'passed', 'unhandled_errors': 0}), tests
@@ -1691,25 +1702,31 @@ def test_vitest_worker_receives_native_outcomes_once(worker_evidence, pool):
     assert matched == {'name': 'suite > literal > charges', 'state': 'passed', 'name_match': True}
     assert all(case['state'] == 'skipped' and case['name_match'] is False
                for case in module['cases'].values() if case is not matched), module
+    _assert_vitest_test_status(block, note='partial run (1 of 5 tests selected)')
 
 
 def test_vitest_worker_distinguishes_empty_selection_and_unknown_file_total(worker_evidence, monkeypatch):
     _, run = worker_evidence
-    code, native, tests, audit = run('missing-file')
+    code, native, tests, audit, block = run('missing-file')
     assert code == 1 and not native['testResults'] and audit == ['native glob', 'adapter glob']
     assert tests == {'total_files': 1, 'selection_known': True, 'filters': ['file'], 'modules': {},
                      'end': {'reason': 'failed', 'unhandled_errors': 0}}, tests
-    code, native, tests, audit = run('-t', '^never matched$')
+    _assert_vitest_test_status(block, note='no project test ran',
+                               row=f'no project test ran; 0 of 1 test files selected -> {signals.RUN_FULL_SUITE}')
+    code, native, tests, audit, block = run('-t', '^never matched$')
     assert code == 0 and native['testResults'] and audit == ['native glob', 'adapter glob', 'user setup']
     assert (tests['total_files'], tests['filters'], tests['end']) == (
         1, ['name'], {'reason': 'passed', 'unhandled_errors': 0}), tests
     module, = tests['modules'].values()
     assert len(module['cases']) == 5 and all(case['state'] == 'skipped' and case['name_match'] is False
                                              for case in module['cases'].values()), tests
+    _assert_vitest_test_status(block, note='no test matched the name filter',
+                               row=f'no test matched the name filter; 5 deselected by the name filter -> {signals.RUN_FULL_SUITE}')
     monkeypatch.setenv('FLOWGUARD_TEST_HIDE_GLOB', '1')
-    code, native, tests, audit = run('cases.test.ts')
+    code, native, tests, audit, block = run('cases.test.ts')
     assert code == 0 and native['success'] and audit == ['native glob', 'user setup']
     assert tests['total_files'] is None and tests['end']['reason'] == 'passed', tests
+    _assert_vitest_test_status(block, note='partial run (1 test file selected, total unknown)')
 
 
 @pytest.mark.parametrize('inherited', [True, False], ids=['inherited', 'standalone'])
@@ -1724,8 +1741,8 @@ def test_vitest_worker_inventories_each_project_once_and_preserves_module_identi
     assert revised != prior
     _commit(root, {'vitest.config.mjs': revised}, message='wired two ordinary projects')
     # The inherited config prepares in the root and both projects. Existing worker reports release two leases.
-    code, native, tests, audit = run('--maxWorkers=2', expected_reports=2 if inherited else 1,
-                                     retained_leases=int(inherited))
+    code, native, tests, audit, _ = run('--maxWorkers=2', expected_reports=2 if inherited else 1,
+                                        retained_leases=int(inherited))
     assert code == 0 and native['success'], native
     assert audit.count('native glob') == audit.count('adapter glob') == 2, audit
     end = None if inherited else {'reason': 'passed', 'unhandled_errors': 0}
@@ -1735,7 +1752,7 @@ def test_vitest_worker_inventories_each_project_once_and_preserves_module_identi
     assert left['file'] == right['file'] == 'tests/cases.test.ts'
     assert len(left['cases']) == len(right['cases']) == 5 and set(left['cases']).isdisjoint(right['cases']), tests
 
-    code, native, tests, audit = run('--project', 'right', retained_leases=2 * int(inherited))
+    code, native, tests, audit, _ = run('--project', 'right', retained_leases=2 * int(inherited))
     assert code == 0 and native['success'] and audit.count('native glob') == audit.count('adapter glob') == 1, audit
     assert tests['total_files'] == 1 and tests['filters'] == ['project'] and tests['end']['reason'] == 'passed', tests
     module, = tests['modules'].values()
@@ -1750,19 +1767,34 @@ def test_vitest_worker_preserves_bail_and_collection_error(worker_evidence):
         it('failed before bail', () => expect(1).toBe(2));
         it('pending after bail', () => expect(1).toBe(1));
     '''})
-    code, native, tests, audit = run('bail.test.ts', '--bail=1')
+    code, native, tests, audit, block = run('--maxWorkers=2')
+    assert code == 1 and not native['success'] and native['numFailedTests'] == 1, native
+    assert audit == ['native glob', 'adapter glob', 'user setup'], audit
+    assert (tests['total_files'], tests['selection_known'], tests['filters']) == (2, True, []), tests
+    module = next(module for module in tests['modules'].values() if module['file'] == 'tests/bail.test.ts')
+    assert {case['name']: case['state'] for case in module['cases'].values()} == {
+        'passed before bail': 'passed', 'failed before bail': 'failed', 'pending after bail': 'passed',
+    }, tests
+    _assert_vitest_test_status(block, note='1 test failed', row='6 passed, 1 failed; 1 skipped')
+
+    code, native, tests, audit, block = run('bail.test.ts', '--bail=1')
     assert code == 1 and not native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
     assert tests['total_files'] == 2 and tests['end'] == {'reason': 'interrupted', 'unhandled_errors': 0}, tests
     module, = tests['modules'].values()
     assert {case['name']: case['state'] for case in module['cases'].values()} == {
         'passed before bail': 'passed', 'failed before bail': 'failed', 'pending after bail': 'pending',
     }, tests
+    _assert_vitest_test_status(block, note='run ended early: 2 of 3 selected tests reported results, the rest not checked',
+                               row='1 passed, 1 failed; 1 test did not finish; '
+                                   f'1 of 2 test files selected -> {signals.RUN_FULL_SUITE}')
     _write(root, {'tests/broken.test.ts': "throw Error('import failed');\n"})
-    code, native, tests, audit = run('broken.test.ts')
+    code, native, tests, audit, block = run('broken.test.ts')
     assert code == 1 and not native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
     assert tests['total_files'] == 3 and tests['end'] == {'reason': 'failed', 'unhandled_errors': 0}, tests
     module, = tests['modules'].values()
     assert (module['state'], module['errors'], module['cases']) == ('failed', 1, {}), module
+    _assert_vitest_test_status(block, note='1 test file error',
+                               row=f'no project test ran; 1 test file error; 1 of 3 test files selected -> {signals.RUN_FULL_SUITE}')
 
 
 def test_vitest_worker_stdin_stays_within_the_reference_allowance(vitest_home, tmp_path):
@@ -1865,14 +1897,17 @@ def test_observation_write_failures_preserve_application_results_and_the_verdict
     assert code == 0 and len(ordinary) == 3 and set(case[0] for case in ordinary.values()) == {'passed'}, text
     code, text, guarded = _vitest_project_outcomes(root, vitest_home, '--pool', pool)
     assert code == 0 and guarded == ordinary and 'vitest recording incomplete' not in text, text
+    _assert_vitest_test_status(_block(text))
 
     monkeypatch.setenv('NODE_OPTIONS', f'--require "{preload.as_posix()}"')
+    recorder_failure = 'FlowGuard failed while recording the test run'
     for fault, mode in [('ENOSPC', 'all'), ('EACCES', 'all'), ('ENOSPC', 'directory'), ('EACCES', 'session')]:
         monkeypatch.setenv('FLOWGUARD_TEST_FAIL_ERRNO', fault)
         monkeypatch.setenv('FLOWGUARD_TEST_FAIL_OBSERVATION', mode)
         code, text, guarded = _vitest_project_outcomes(root, vitest_home, '--pool', pool, '--maxWorkers', '2')
         assert code == 0 and guarded == ordinary, (mode, text)
         block = _block(text)
+        _assert_vitest_test_status(block, row=f'3 passed, 0 failed; {recorder_failure}')
         assert any(line.startswith('not compared: vitest recording incomplete:') and
                    f'{fault}: Injected observer sink failure' in line for line in block), block
         report = (root / '.flowguard/cache/fixture-results.json').read_text(encoding='utf-8')
@@ -1881,7 +1916,10 @@ def test_observation_write_failures_preserve_application_results_and_the_verdict
     monkeypatch.setenv('FLOWGUARD_TEST_FAIL_OBSERVATION', 'summary')
     code, text, selected = _vitest_project_outcomes(root, vitest_home, '--pool', pool, 'tests/untouched.test.ts')
     assert code == 0 and selected == {key: value for key, value in ordinary.items() if key.startswith('another suite')}, text
-    assert 'write the observation summary: EACCES: Injected observer sink failure' in '\n'.join(_block(text)), text
+    block = _block(text)
+    _assert_vitest_test_status(block, note='partial run (1 of 2 test files selected)',
+                               row=f'1 passed, 0 failed; 1 of 2 test files selected; {recorder_failure} -> {signals.RUN_FULL_SUITE}')
+    assert 'write the observation summary: EACCES: Injected observer sink failure' in '\n'.join(block), text
 
     # A preceding complete record and the static checker still have useful evidence when an append is shortened.
     _write(root, {'src/read_amount.py': '''
@@ -1895,7 +1933,9 @@ def test_observation_write_failures_preserve_application_results_and_the_verdict
     monkeypatch.setenv('FLOWGUARD_TEST_FAIL_ERRNO', 'ENOSPC')
     code, text, guarded = _vitest_project_outcomes(root, vitest_home, '--pool', pool, '--maxWorkers', '1')
     assert code == 1 and guarded == ordinary, text
-    block = '\n'.join(_block(text))
+    block = _block(text)
+    _assert_vitest_test_status(block, row=f'3 passed, 0 failed; {recorder_failure}')
+    block = '\n'.join(block)
     assert 'red: ledger: New unregistered fallback:' in block and 'read_amount.py:4 except ValueError' in block, block
     assert 'not compared: vitest recording incomplete: write an observation: ENOSPC: Injected observer sink failure' in block, block
     assert 'FlowGuard report exit' not in text, text
@@ -1913,7 +1953,10 @@ def test_observation_write_failures_preserve_application_results_and_the_verdict
     status, messages = next(iter(guarded.values()))
     assert status == 'failed' and messages[0].splitlines()[0] == next(iter(failed.values()))[1][0].splitlines()[0], text
     assert 'RangeError: original application error' in messages[0], messages
-    assert 'ENOSPC: Injected observer sink failure' in '\n'.join(_block(text)), text
+    block = _block(text)
+    _assert_vitest_test_status(block, note='1 test failed',
+                               row=f'0 passed, 1 failed; 1 of 3 test files selected; {recorder_failure} -> {signals.RUN_FULL_SUITE}')
+    assert 'ENOSPC: Injected observer sink failure' in '\n'.join(block), text
 
 
 def test_observation_reader_keeps_complete_records_and_refuses_unrelated_corruption(tmp_path, monkeypatch):
@@ -1950,7 +1993,7 @@ def test_worker_verdict_keeps_static_red_when_its_receipt_cannot_be_saved(tmp_pa
     import errno
 
     from flowguard.intent import cache, vitest
-    from flowguard.intent.signals import Ignored, Line, last_run
+    from flowguard.intent.signals import Ignored, Line, RUN_FULL_SUITE, last_run
     from flowguard.structure.store import MapCacheError
 
     _commit(tmp_path, {'src/fee.ts': '// flowguard: same FEE\nexport function fee(x: number) { return x * 2; }\n'})
@@ -1975,6 +2018,10 @@ def test_worker_verdict_keeps_static_red_when_its_receipt_cannot_be_saved(tmp_pa
     })
     verdict = json.loads(capsys.readouterr().out)
     assert (status, verdict['status'], verdict['red']) == (1, 1, 0), verdict
+    heading, row, *_ = verdict['text'].splitlines()
+    assert 'the verdict was not saved for show --last' in heading
+    assert row == ('tests: no project test result reported; total unknown; FlowGuard failed while recording the test run; '
+                   f'FlowGuard failed while saving its verdict -> {RUN_FULL_SUITE}')
     assert 'red: ' + finding in verdict['text'], verdict
     assert 'original verdict storage failure' in verdict['text'], verdict
     assert 'original recorder storage failure' in verdict['text'], verdict
@@ -3459,10 +3506,55 @@ def test_a_run_that_filters_out_the_session_test_fails_with_its_red_in_the_block
     red = 'red: same LIMIT: on x=3: a.ts:over returns false, b.ts:enough returns true -> decide which copy is right, then make the other agree'
     for arguments in (['tests/app.test.ts'], ['-t', 'real'], ['--project', 'app']):
         code, text = _vitest(root, vitest_home, *arguments, '--reporter=default', '--reporter=json', '--outputFile.json=results.json')
-        assert code == 1 and red in _block(text), (arguments, text)
+        block = _block(text)
+        assert code == 1 and red in block and not any(line.startswith('tests: ') for line in block), (arguments, text)
         results = json.loads((root / 'results.json').read_text(encoding='utf-8'))
         ran = {case['title']: case['status'] for result in results['testResults'] for case in result['assertionResults']}
         assert ran['real'] == 'passed' and ran.get('FlowGuard execution side') in (None, 'skipped'), (arguments, ran)
+
+
+def test_vitest_bail_from_a_static_agreement_red_keeps_the_early_title_without_a_tests_row(vitest_home):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    root = vitest_home / 'static-agreement-bail'
+    _commit(root, {
+        'package.json': json.dumps(dict(name='static-agreement-bail', private=True, type='module',
+                                         scripts={'test': 'vitest run'}, devDependencies={'vitest': VITEST})),
+        'vitest.config.mjs': '''
+            import { defineConfig } from 'vitest/config';
+            import { BaseSequencer } from 'vitest/node';
+            class StaticFirst extends BaseSequencer {
+              async sort(files) {
+                const order = (file) => Number(!file.moduleId.endsWith('flowguard.static.test.mjs'));
+                return (await super.sort(files)).sort((left, right) => order(left) - order(right));
+              }
+            }
+            export default defineConfig({ test: {
+              fileParallelism: false, sequence: { sequencer: StaticFirst },
+            } });
+        ''',
+        'src/sample.ts': '// flowguard: same LIMIT\nexport function limit(x: number) { return x > 3; }\n',
+        'tests/app.test.ts': "import { it } from 'vitest';\nit('ordinary case', () => {});\n",
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired static-first fixture')
+    _write(root, {'src/sample.ts': '// flowguard: sensor LIMIT\nexport function limit(x: number) { return x > 3; }\n'})
+    report = root / 'native.json'
+    code, text = _vitest(root, vitest_home, '--bail=1', '--maxWorkers=1', '--reporter=default', '--reporter=json',
+                         f'--outputFile.json={report}')
+    native = json.loads(report.read_text(encoding='utf-8'))
+    cases = [case for file in native['testResults'] for case in file['assertionResults']]
+    failed, = [case for case in cases if case['status'] == 'failed']
+    assert code == 1 and failed['title'] == 'FlowGuard check --static', text
+    assert not any(case['title'] == 'ordinary case' and case['status'] in ('passed', 'failed') for case in cases), native
+    block = _block(text)
+    assert '; run ended early; ' in block[0] and not any(line.startswith('tests: ') for line in block), block
+    assert any(line.startswith('red: comment ') and 'sensor was removed in 5.0' in line for line in block), block
+    cfg = load_config(root)
+    saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=True))
+    assert saved['tests']['end'] == {'reason': 'interrupted', 'unhandled_errors': 0, 'agreement_failure': True}, saved
+    assert saved['title'] == block[0] and 'tests_line' not in saved
 
 
 def test_a_vitest_run_says_each_removed_spelling_red_at_its_line_with_its_rewrite(vitest_home):
@@ -3471,6 +3563,8 @@ def test_a_vitest_run_says_each_removed_spelling_red_at_its_line_with_its_rewrit
     # (`// flowguard: sensor`, `owner NAME`) and the notices: each spelling is a red line of the block at its comment,
     # its step the 4.3 comment, from the map checks of the static test; a filtered run without the static test says
     # that the map checks did not report, as for any red of a comment.
+    from flowguard import __version__
+
     root = vitest_home / 'removed'
     _commit(root, {
         'package.json': '{"name":"removed","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
@@ -3493,7 +3587,12 @@ def test_a_vitest_run_says_each_removed_spelling_red_at_its_line_with_its_rewrit
         assert red_rows == wanted, block
         saved = _cli_fixture.last(root)
         assert [line for line in saved.splitlines() if line.startswith('red: comment ')] == [
-            line.replace('red: comment ', 'red: comment src/') for line in wanted], saved
+            line.replace('red: comment ', 'red: comment src/') for line in reds], saved
+        scopes = [line.partition(' at ')[0] for line in saved.splitlines() if ' last run: ' in line]
+        expected = [f'FlowGuard {__version__} last run: vitest']
+        if arguments:
+            expected.insert(0, f'FlowGuard {__version__} last run: partial vitest')
+        assert scopes == expected, saved
         assert 'deprecated: ' not in out + err, (arguments, out, err)
     assert _block(out)[-1] == 'not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure', out
 
@@ -3711,24 +3810,27 @@ def test_vitest_counts_test_identities_for_marked_functions_and_names_unreached_
     code, text = _vitest(root, vitest_home, 'tests/', '--reporter=default', '--reporter=json', f'--outputFile.json={data}')
     assert code == 0, text
     assert json.loads(data.read_text(encoding='utf-8'))['numPassedTests'] == 3
-    block = '\n'.join(_block(text))
+    live = _block(text)
+    assert '; partial run (2 of 2 test files selected); ' in live[0]
+    assert not any(line.startswith('tests: ') for line in live)
+    block = '\n'.join(live)
     assert 'map checks did not report to this vitest run' in block, block
-    assert f'ORPHAN (amount.ts:{orphan}) not reached by any test' in block and 'ran in' not in block, block
-    assert 'UNLOADED (unloaded.ts:2) not reached by any test' in block and 'UNLOADED (unloaded.ts:2) (' not in block, block
+    assert f'ORPHAN (amount.ts:{orphan}) not reached by the selected tests' in block and 'ran in' not in block, block
+    assert 'UNLOADED (unloaded.ts:2) not reached by the selected tests' in block and 'UNLOADED (unloaded.ts:2) (' not in block, block
     assert re.search(r'not compared: .*FEE', block), block
     assert 'unchanged' not in block and 'active' not in block and 'nested' not in block, block
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
     cfg = load_config(root)
-    run = cache.read_last(cfg, cache.vitest_scope(cfg, root))
+    run = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=True))
     observed = {function.rpartition(':')[2]: tests for function, tests in run['function_tests'].items()}
     assert len(set(observed['sampled'])) == 3 and observed['orphan_edit'] == [], observed
     assert not {'active', 'nested', 'unchanged', 'uninstrumented'} & set(observed), observed
     saved = _cli_fixture.last(root)
-    assert f'{signals.NOT_CHECKED}: ORPHAN (src/amount.ts:{orphan}) not reached by any test -> {signals.UNREACHED_STEP}' \
+    assert f'{signals.NOT_CHECKED}: ORPHAN (src/amount.ts:{orphan}) not reached by the selected tests -> {signals.UNREACHED_STEP}' \
         in saved.splitlines(), saved
     assert 'not compared: FEE' in saved and 'not compared: ORPHAN' not in saved and 'ran in' not in saved, saved
-    assert f'{signals.NOT_CHECKED}: UNLOADED (src/unloaded.ts:2) not reached by any test -> {signals.UNREACHED_STEP}' \
+    assert f'{signals.NOT_CHECKED}: UNLOADED (src/unloaded.ts:2) not reached by the selected tests -> {signals.UNREACHED_STEP}' \
         in saved.splitlines(), saved
     assert 'not compared: UNLOADED' not in saved, saved
 
@@ -5613,8 +5715,8 @@ def test_existing_wrapper_without_the_timing_argument_receives_this_preparations
     })
     assert _flowguard(root, 'init')[0] == 0
     wrapper = root / 'flowguard.vitest.mjs'
-    wrapper.write_text(wrapper.read_text().replace(', prepareSeconds: answer.seconds', ''))
-    assert 'prepareSeconds' not in wrapper.read_text()
+    wrapper.write_text(wrapper.read_text().replace(', prepareSeconds: answer.seconds,\n      runStarted: answer.started', ''))
+    assert 'prepareSeconds' not in wrapper.read_text() and 'runStarted' not in wrapper.read_text()
     _commit(root, message='legacy wrapper fixture')
     code, text = _vitest(root, vitest_home)
     assert code == 0, text
@@ -6063,7 +6165,7 @@ def test_vitest_retry_reuses_its_verdict_and_returns_only_one_lease(vitest_home)
     assert code == 1 and '(retry x2)' in text and 'red: same AMOUNT' in text, text
     pending, = _lease_rows(root)
     assert pending[0] == original[0] == held.relative_to(root).as_posix()
-    assert pending[1] > original[1], (original, pending)
+    assert pending == original, (original, pending)
 
     _edit_addend(root, 'api', 4)
     vitest.prepare(root, root / 'api')

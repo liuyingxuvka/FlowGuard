@@ -573,6 +573,7 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
     prepared = vitest.prepare(root)
     seconds = prepared.pop('seconds')
     assert type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0
+    assert prepared.pop('started') == cache.read_last(cfg, cache.vitest_scope(cfg, None))['started']
     # vitest says it as the other runs do (D12, D13): its plan names the missing start in the block's title and holds
     # nothing to compare with it
     plan = json.loads(Path(prepared.pop('plan')).read_text(encoding='utf-8'))
