@@ -21,6 +21,12 @@ ff1a5d572cfd15ce8955b97341523ac09aea30811da17360b7d33ef8653c3b84  ./accepted-vit
 7ba7364cf354c982b3d242c96a3265f0883ade3d75dd4e30d89b20f04e6001d1  ./accepted-vitest-outcome-transport/exact-signoff.commit
 6cde7ef31f66dbc761f98c5729377db36d3706b016cfd85b302037b86cb20f0a  ./accepted-vitest-outcome-transport/focused.receipt
 aac36e152d78ce05410a156aedd7005a551de021baf61cfd78023b4a500568e8  ./accepted-vitest-outcome-transport/ordinary.receipt
+3329a37d90a001cf65f7eb1e2207654f460139eec3ed5f18f67efe6ed992178d  ./accepted-vitest-partial-runs/acceptance.json
+297a727b5346168286fed3563be9d48027eccb52043976a4def2a3805162e535  ./accepted-vitest-partial-runs/author-v3.json
+d56984614acd6a71df532dcb49f4a0c312511de4c77ef7db8862cff604ea8d59  ./accepted-vitest-partial-runs/final-identity.txt
+28a5c4a98d32cd1801acc936b27e81afb62977730d5ab0cfdd8b89050beb7a15  ./accepted-vitest-partial-runs/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-vitest-partial-runs/ledger.receipt
+3108a73c0ad6129ff006528b59cd1e33755349e573385c3a2107524765446355  ./accepted-vitest-partial-runs/ordinary.receipt
 6415a4254026d8ffdd1c597b6e885a8698144c7dad6270b4e8b8cd58def95193  ./batch-b-close/batch-b-accepted.json
 60f80b9150933ce05f6dbeece7ed2b67a234e9838f32ceda78ffea36806c660d  ./batch-b-close/u10a-integration-start.json
 515d5122ce5bba05d927c841298b593807e8062a45366db63bb17e007df6967b  ./batch-b-close/u10b-keyed-evidence.md
