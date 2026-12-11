@@ -392,6 +392,10 @@ cf46aa61a86577a281f9a7d03b9fff4315e9f64c519ae41250f44dcba31985a7  ./site-fingerp
 e92bdfe6d51c014714c6c36edd089ae1e7ffa0f8efa8a30516503f4f69089f2f  ./site-fingerprint-hardened/candidate-v4-identity.txt
 60280b0705577799f38f365cde45553f9181bdd9f8432c54900f5db9c072956f  ./site-fingerprint-hardened/candidate-v4.patch
 dc6d63d9f4d580b9ae4e4917fac7e7650ac4a82972bbcfeda4212cf5bfc8e4f5  ./site-fingerprint-hardened/v3-holds.md
+6386cfa2bdeca25c5c57bd7477e6616145d98e0d76363296d722f354444e5464  ./site-history-alias-hold/alias-race-hold.txt
+cb5c6bf3a7a9e43612f0a2a1e572f6f27a4459ad3ad2c935d01948a9bfe314ed  ./site-history-alias-hold/alias-race-reproduction.json
+d5ee65efba1477a6968e5924f5045760219e88ec5ef173b5fb49338c88ee6e1c  ./site-history-alias-hold/cold-gate.json
+7f912bb2a839f9271544373dd6aaa75cc25174d74c49d24990c71d18196b59b5  ./site-history-alias-hold/final-scoped.json
 568a0d12ed96b8c1e8d1f1b5880e4f2c87a56989b0b672fb82788d3e7d5b90f8  ./site-history-candidate/candidate-v1-identity.txt
 e76dea360791eeef50d16d30c7c1a761c44f235b9838511fdf81be27eb427a6a  ./site-history-candidate/candidate-v1.patch
 ca57f97ef7d722371bcdf84813f4de4a87f06b0efcd470344e38c5b363c59a9e  ./site-history-live-source/candidate-v2-identity.txt
