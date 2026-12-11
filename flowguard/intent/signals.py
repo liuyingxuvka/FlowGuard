@@ -1776,12 +1776,13 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_w
 
 
 def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
-             selection=None, timing=None, function_tests=None, include_families=False):
+             selection=None, timing=None, function_tests=None, include_families=False, tests=None):
     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
     points it compared and, for a pytest session, pytest's own outcome (`plugin.session_outcome`: exit, failed, errors,
     stopped) and its selection reasons (empty for full pytest runs). A run that measures its phases includes `timing`.
+    `tests` carries the selected ordinary test IDs and their reported per-phase outcomes when captured.
     `include_families` retains otherwise implicit families in the temporary static result Vitest will render."""
     from flowguard import __version__
     payload = dict(scope=scope, version=__version__, stamp=stamp, run=run, baseline=baseline, baseline_kind=kind,
@@ -1793,6 +1794,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
         payload['timing'] = timing
     if function_tests:
         payload['function_tests'] = function_tests
+    if tests is not None:
+        payload['tests'] = tests
     if entries := getattr(ignored, 'entries', ()):
         payload['ignored_entries'] = sorted(entries)
     return payload

@@ -44,10 +44,14 @@ def within_reference(name, step, found, **allowances):
 
 
 @pytest.fixture(scope='module')
-def intent_counts(tmp_path_factory):
-    directory = tmp_path_factory.mktemp('count-intent')
-    root = reference_project(directory, 'intent')
-    return sequence(root, directory, 'intent')
+def intent_workspace(tmp_path_factory):
+    return tmp_path_factory.mktemp('count-intent')
+
+
+@pytest.fixture(scope='module')
+def intent_counts(intent_workspace):
+    root = reference_project(intent_workspace, 'intent')
+    return sequence(root, intent_workspace, 'intent')
 
 
 def test_warm_check_opens_and_git_processes(intent_counts):
@@ -104,17 +108,29 @@ def test_static_check_and_new_task_read_within_reference(intent_counts, tmp_path
         within_reference('rules', step, found[step], project_reads=6)
 
 
-def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts):
+def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts, intent_workspace):
+    cases = ('tests/test_fees.py::test_late_fee', 'tests/test_orders.py::test_accept',
+             'tests/test_orders.py::test_preview_accept')
+    tests = cache.saved_pytest_tests(cache.read_last(load_config(intent_workspace / 'project')))
+    phases = dict(setup='passed', call='passed', teardown='passed')
+    assert tests['selection_known'] and tests['items'] == {node: dict(selected=True, phases=phases) for node in cases}
+    # Each ordinary test contributes its ID, selection, three phases and its share of the JSON field names.
+    # SQLite grows in pages even when the added field fits in a few hundred bytes.
+    budget = 160 * len(cases)
+    assert len(json.dumps({'tests': tests}, ensure_ascii=False, sort_keys=True).encode('utf-8')) <= budget
+    page_size = 4096
+    allocated_budget = (budget + page_size - 1) // page_size * page_size
     for step in ('pytest warm', 'pytest cold'):
         found = intent_counts[step]
         expected = BASELINE['intent'][step]
         assert found['map_loads'] > 0 and found['receipts']['last_lines'] > 0, found
-        within_reference('intent', step, found, project_reads=0)
-        # The count fixture measures the change in allocated cache files. That footprint has no allowance
-        # until U10a adds per-test records.
+        within_reference('intent', step, found, project_reads=0, git_processes=0)
+        receipt = found['receipts']['last_lines']
+        before = expected['receipts']['last_lines']
+        assert receipt <= before + budget, (REFERENCE['commit'], step, receipt, before, budget)
         growth = max(0, found['cache_bytes_after'] - found['cache_bytes_before'])
         reference_growth = max(0, expected['cache_bytes_after'] - expected['cache_bytes_before'])
-        assert growth <= reference_growth, (REFERENCE['commit'], step, growth, reference_growth)
+        assert growth <= reference_growth + allocated_budget, (REFERENCE['commit'], step, growth, reference_growth, allocated_budget)
 
 
 def test_rules_catalog_without_sites_does_not_load_map(tmp_path):

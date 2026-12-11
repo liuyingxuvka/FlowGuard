@@ -420,7 +420,8 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     `act = "ignore"` entry of known.toml covered, when any did; and the unchanged points an explicit comparison
     compared. A standing backlog snapshot names items that were left out even with no budget."""
     from .signals import Line, STANDING_BACKLOG, saved_backlog
-    who = f'FlowGuard {run["version"]}' if run.get('version') else 'FlowGuard'
+    version = run.get('version')
+    who = f'FlowGuard {version}' if version else 'FlowGuard'
     package = _package(run)
     name = f'{run["run"]} {package}' if package else _slot_label(run)
     started = run.get('started') and (f'a {run["run"]} run' + (f' of {package}' if package else '')
@@ -437,6 +438,9 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     if run.get('pytest'):
         lines.append(_pytest_line(run['pytest']))
     lines.append(run['title'])
+    if (cache.saved_pytest_tests(run) is None and run['run'] == 'pytest'
+            and isinstance(version, str) and (version + '.').startswith('7.0.')):
+        lines.append('tests not recorded by FlowGuard 7.0')
     reasons = {}
     for _, line, detail, count, test_ids in _saved_findings(run):
         lines.extend(_finding_line(line, locations=locations if locations is not None else {}, detail=detail))

@@ -53,6 +53,7 @@ def test_real_private_deselection_stays_unavailable_without_deselecting_host(tmp
                 items.clear()
     state = request.config._flowguard_intent
     monkeypatch.setattr(state, 'ordinary_deselected', False)
+    monkeypatch.setattr(state, 'deselected_tests', set())
     model = load(load_config(tmp_path))
     assert not model.errors
     plugin = PruneNative()
@@ -62,6 +63,7 @@ def test_real_private_deselection_stays_unavailable_without_deselecting_host(tmp
     finally:
         request.config.pluginmanager.unregister(plugin)
     assert state.ordinary_deselected is False
+    assert state.deselected_tests == set()
     rule = model.rules['LIMIT']
     assert rule.homes
     result = engine.run_home(rule, rule.homes[0], 'cells')
