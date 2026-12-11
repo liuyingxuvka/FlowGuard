@@ -47,6 +47,10 @@ ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflig
 7b250cae3bf3605a6b7f8754534acfc2d9c80af66b2fb09de0bad5810bf3fcc6  ./gate-preflight/dynamic-preflight.md
 797ba2e3a40ad0588ae7893fc5ff8adcd67e45049aeb77690b7f7a63ceeaac01  ./gate-preflight/dynamic-preflight.py
 0272864d8a0a382215f2feecfe85add29b2b85937723d93e2ec006ad0f59bc90  ./gate-preflight/measure-demo.py
+22e7a895962f162e6ca4dcb5f5622e1050aa42628b48dc7f5ebf04e2073c2b4c  ./later-unit-synthetic-controls/replay.md
+0fb482c109632da48d41e41515dd731446bc700874a991ac16dd19b3f63b8f1e  ./later-unit-synthetic-controls/u10d-baseline-counts.json
+9b837619ffff36b9c8faea831a1680a04b074443525a4c9edfb42fe2caaf5d40  ./later-unit-synthetic-controls/u10d-native-verify.py
+7a2b9537f5dd73d1330d7b1f31451e5b2f0c295ff4ea9c3be32a8de98eea3d7b  ./later-unit-synthetic-controls/u28b-synthetic-census.tar.gz
 3c1953fc31dd866eff2c4495d504fc0fb2855237c286ccdfaba5072ab096312e  ./native-error-preparation/u10c-frame-controls.json
 d7269866094fd4745e41f05e5d3106237140b7cab783877a55d5256d90f16326  ./native-error-preparation/u10c-native-frame-notes.md
 1b17452afdd2cda35f91e87879ab51bc8bdadc6e249f1e3535c2c278bac814dd  ./native-error-preparation/u10c-native-frame-probe.py
