@@ -69,6 +69,11 @@ ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflig
 7b250cae3bf3605a6b7f8754534acfc2d9c80af66b2fb09de0bad5810bf3fcc6  ./gate-preflight/dynamic-preflight.md
 797ba2e3a40ad0588ae7893fc5ff8adcd67e45049aeb77690b7f7a63ceeaac01  ./gate-preflight/dynamic-preflight.py
 0272864d8a0a382215f2feecfe85add29b2b85937723d93e2ec006ad0f59bc90  ./gate-preflight/measure-demo.py
+dfb918607d363ccfa6f88adf2cd55a36172be655db56465bb475cf478ac76de6  ./later-count-and-compatibility-preflights/r5-preflight.md
+5676f348151f4b17419104a79f780b4d78b693a6fd582d7fa56c910b48c3c80e  ./later-count-and-compatibility-preflights/r5-protected-api.json
+6ef18124ee78971479e9cf71563c347352e912f9f9c00ec70f54c339f4f020c9  ./later-count-and-compatibility-preflights/u15-compatibility-boundaries.md
+1b10a044b96884c5b69a631802ca5c4b699b9d1890739203e78566f30e8a1449  ./later-count-and-compatibility-preflights/u19-row10-audit.md
+d716a39e8be47fa2ca65e24e3529183c206ff4eb15eede9815ba03f9122bdb5e  ./later-count-and-compatibility-preflights/u19-row10-proof.json
 22e7a895962f162e6ca4dcb5f5622e1050aa42628b48dc7f5ebf04e2073c2b4c  ./later-unit-synthetic-controls/replay.md
 0fb482c109632da48d41e41515dd731446bc700874a991ac16dd19b3f63b8f1e  ./later-unit-synthetic-controls/u10d-baseline-counts.json
 9b837619ffff36b9c8faea831a1680a04b074443525a4c9edfb42fe2caaf5d40  ./later-unit-synthetic-controls/u10d-native-verify.py
