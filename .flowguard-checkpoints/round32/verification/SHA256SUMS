@@ -355,6 +355,8 @@ de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-san
 42aaf52e7e8555d42f0fe05de302c36a3cd9ba0684cdb6746582ec5c5c934573  ./vendor-advisory-preparation/u13a-v7-addendum.md
 36b779eb73043d469159bf9f97ea7dacc8b31f27e2f649519dea55f30e873dc5  ./vendor-advisory-review/candidate-v1-identity.txt
 adf6e002801c24b7138d7275c9dfc43ba033231551d87a1a0c9336764e25df8d  ./vendor-advisory-review/candidate-v1.patch
+924c6062f51fc9933c3578c941b5f01cefe123c0348009b76796c26d2b1b48c6  ./vendor-advisory-review/candidate-v2-identity.txt
+3502d0edf9a887738a0aaac09a626681c1a9fe864ba5ce63d5408cac953889d9  ./vendor-advisory-review/candidate-v2.patch
 561a7fd04637379c4d0642e083b8463c57b39b4b50755d62b1a61cbe26066a33  ./vendor-advisory-review/claude-direct-import-evidence.md
 aad6336435abfdd7499c997469528548ab7894884a059f87a7ecb2d1670540f8  ./vendor-advisory-review/v1-author-reads.json
 01cfa8e2d296b7aad7706d1755fae2ab285a60890edede64cf1c6af231b5aa18  ./vendor-advisory-review/v1-independent-active-path.json
