@@ -116,6 +116,10 @@ b2bdd84b60ef774a56001c6e6ce898afd2f2899ef0de9bcccf3f20a44c9b690b  ./native-retry
 2cc491e7d2d2510dec24135d5ee21eada95934edb2ee2db3affde769a05ec865  ./observed-early-verdict-regression/before-partial-verdict-counts.json
 9be025b837822a73df1b7dbcf4f6baee7a290283df6e9d2b618da01e8425a138  ./observed-early-verdict-regression/probe.py
 d4e15a49c1bacc2ecb63b367454d4a028bc2ab8d87cb4da918e54a8126c4b4b5  ./observed-early-verdict-regression/verify-recovered.py
+3859a47595e0de1b176a2bbe876677135083c272e8c4adf3d99c237b56759657  ./owner-region-first-review/daily-read-counts.json
+e9b0d55f11ac8e95bbe0a604db6a4a8adbcb4206e87f6863115fa8845567ebe2  ./owner-region-first-review/hold.txt
+8843bb8af338a1d69a39863a17ac369392028fe036be85d92dbf9e52c5aea686  ./owner-region-first-review/identity.txt
+e07f2c75e0a4b66d074a36ed1ab620082df9a3eb1faa749391cecc4a0d14b540  ./owner-region-first-review/indented-code.markdown-ast.txt
 04e7e989a17e53e59e32eec00d9a81e6de41df07d0aada6a9030cbaba326d9e0  ./r2/candidate-and-migration.sh
 e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
 dc6006a9a7c87af1eb484a19be31309c9aba812b964b0aa6a36dd32b904ac949  ./r2/per_home_flow_fixture.py
