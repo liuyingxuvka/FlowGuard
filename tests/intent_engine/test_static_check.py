@@ -57,7 +57,9 @@ def _commit(root, files=(), message='fixture baseline'):
     if not (root / '.git').exists():
         _git(root, 'init', '-q', '-b', 'main')
     _git(root, 'add', '.')
-    _git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message)
+    # Snapshot tests include .git, so the fixture commit must leave no background maintenance.
+    _git(root, '-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
+         '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message)
     return root
 
 

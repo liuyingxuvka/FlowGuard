@@ -16,7 +16,7 @@ from .api import IntentError
 from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_requests, added_since, exact_quote, offer_path,
                                     quote_matches, read_offer_bytes, read_request_bytes, request_states, requests_elsewhere,
                                     sidecar_fields)
-from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run
+from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run, normalize_newlines
 from flowguard.structure.readers.registry import RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP, retired_source
 
 
@@ -367,6 +367,7 @@ class Catalog:
     rules: dict = field(default_factory=dict)
     known: dict = field(default_factory=dict)
     issues: list = field(default_factory=list)
+    rule_bytes: bytes | None = field(default=None, repr=False, compare=False)
 
 
 def catalog_files(cfg):
@@ -620,12 +621,19 @@ def catalog(cfg, revision=None):
     return _held(cfg, revision, 'catalog', lambda: _read_catalog(cfg, revision))
 
 
+def working_catalog(change):
+    """Share one working-tree catalog among the static findings for this change."""
+    return change.held('working catalog', lambda: catalog(change.cfg))
+
+
 def _read_catalog(cfg, revision):
     result = Catalog()
     for name, table in ((RULES, 'rule'), (KNOWN, 'known')):
         raw = _bytes_at(cfg, revision, name)
         if raw is None:
             continue
+        if name == RULES:
+            result.rule_bytes = normalize_newlines(raw)
         data, error = _load(raw)
         if data is None:
             result.issues.append(_input(f'{PREFIX[table]}-file:{name}', name, name, [f'not TOML: {error}'],
@@ -676,6 +684,17 @@ def _authority_docs(cfg, revision):
     if revision is None:
         return list(cfg.authority_docs)
     return _listed_docs(cfg, _bytes_at(cfg, revision, 'pyproject.toml'))
+
+
+def authority_docs_readable_at(cfg, revision):
+    """Can an optional historical proof read authority_docs using the same types as the source validator?"""
+    from flowguard.structure.store import _HISTORICAL_FLOWGUARD_KEYS, _wrong_type
+
+    raw = _bytes_at(cfg, revision, 'pyproject.toml')
+    if raw is None:
+        return True
+    document, problem = _load(raw)
+    return not problem and not _wrong_type(document, 'flowguard', {'authority_docs': _HISTORICAL_FLOWGUARD_KEYS['authority_docs']})
 
 
 def _added(cfg, revision, rid):
@@ -1551,7 +1570,7 @@ def findings(cfg, graph, change, *, everything=False):
     from .signals import RECORD_CHANGES, not_compared
     baseline = change.baseline
     present = catalog_files(cfg)
-    now = catalog(cfg) if present else Catalog()
+    now = working_catalog(change) if present else Catalog()
     then, found = Catalog(), Findings()
     archive = shared_archive(cfg.root) if present else None
     words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
