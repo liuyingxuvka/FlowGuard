@@ -1,0 +1,47 @@
+{
+  "call-package": {
+    "exit": 1,
+    "phase": "call",
+    "last_is_package": true,
+    "last_file": "signals.py",
+    "last_function": "<genexpr>",
+    "package_occurs": true,
+    "exception": "AttributeError"
+  },
+  "call-project": {
+    "exit": 1,
+    "phase": "call",
+    "last_is_package": false,
+    "last_file": "test_case.py",
+    "last_function": "name",
+    "package_occurs": true,
+    "exception": "AssertionError"
+  },
+  "collect-package": {
+    "exit": 2,
+    "phase": "collect",
+    "last_is_package": true,
+    "last_file": "signals.py",
+    "last_function": "<genexpr>",
+    "package_occurs": true,
+    "exception": "AttributeError"
+  },
+  "collect-project": {
+    "exit": 2,
+    "phase": "collect",
+    "last_is_package": false,
+    "last_file": "test_case.py",
+    "last_function": "name",
+    "package_occurs": true,
+    "exception": "AssertionError"
+  },
+  "setup-package": {
+    "exit": 1,
+    "phase": "setup",
+    "last_is_package": true,
+    "last_file": "signals.py",
+    "last_function": "<genexpr>",
+    "package_occurs": true,
+    "exception": "AttributeError"
+  }
+}

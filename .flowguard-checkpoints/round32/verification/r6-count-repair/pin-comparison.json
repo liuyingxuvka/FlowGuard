@@ -1,0 +1,164 @@
+{
+  "reference": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "stages": [
+    "v7.0.0",
+    "r6 before repair",
+    "r6 after repair"
+  ],
+  "work": {
+    "check cold": {
+      "git_processes": [
+        96,
+        104,
+        96
+      ],
+      "project_reads": [
+        224,
+        224,
+        224
+      ],
+      "map_loads": [
+        12,
+        12,
+        12
+      ],
+      "map_builds": [
+        5,
+        5,
+        5
+      ]
+    },
+    "check warm": {
+      "git_processes": [
+        56,
+        60,
+        56
+      ],
+      "project_reads": [
+        138,
+        138,
+        138
+      ],
+      "map_loads": [
+        7,
+        7,
+        7
+      ],
+      "map_builds": [
+        3,
+        3,
+        3
+      ]
+    },
+    "check --static": {
+      "git_processes": [
+        7,
+        7,
+        7
+      ],
+      "project_reads": [
+        34,
+        35,
+        34
+      ],
+      "map_loads": [
+        3,
+        3,
+        3
+      ],
+      "map_builds": [
+        1,
+        1,
+        1
+      ]
+    },
+    "new-task": {
+      "git_processes": [
+        15,
+        15,
+        15
+      ],
+      "project_reads": [
+        70,
+        70,
+        70
+      ],
+      "map_loads": [
+        8,
+        8,
+        8
+      ],
+      "map_builds": [
+        1,
+        1,
+        1
+      ]
+    },
+    "pytest warm": {
+      "git_processes": [
+        49,
+        53,
+        49
+      ],
+      "project_reads": [
+        123,
+        123,
+        123
+      ],
+      "map_loads": [
+        5,
+        5,
+        5
+      ],
+      "map_builds": [
+        2,
+        2,
+        2
+      ]
+    },
+    "pytest cold": {
+      "git_processes": [
+        59,
+        63,
+        59
+      ],
+      "project_reads": [
+        139,
+        139,
+        139
+      ],
+      "map_loads": [
+        6,
+        6,
+        6
+      ],
+      "map_builds": [
+        2,
+        2,
+        2
+      ]
+    },
+    "check --static after add": {
+      "git_processes": [
+        7,
+        7,
+        7
+      ],
+      "project_reads": [
+        53,
+        54,
+        53
+      ],
+      "map_loads": [
+        3,
+        3,
+        3
+      ],
+      "map_builds": [
+        1,
+        1,
+        1
+      ]
+    }
+  }
+}
