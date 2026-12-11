@@ -2,6 +2,13 @@ ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-pre
 9e23b34021f34372f30a3cb1fe2cf74ddeb078126bdb2a3dc62345604776f5e1  ./c-report-prep/u11-preflight.md
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
 79e368d0b2f0948ae9b2139000aa2d4f8865a19c9d37ec56fedb7e04a96d1927  ./c-report/outcome-parity.md
+bcd1705a938c200f54dcc7ea6a885a2912e747a403297661699af377e97ec9cc  ./comparison-preflight/app-server-protocol-draft.json
+4d27c4ff7da753a11d03fabeb16f62644bef38977e1702437a6116d605f9941e  ./comparison-preflight/exact-retry-counts.json
+98c63b161b92b9d7a92f1faa94796f8d592c306e269ea3b09a7a79347d6db90a  ./comparison-preflight/report-value-counts.py
+c42d1d2de2c8e1179d341b6b8592fa843f6c931fde4a846ba100c52ca3e8d78a  ./comparison-preflight/schedule-draft.py
+587f1f7151c635d956f74fb61d9289d5d7a04e3512adfca7291cf7be89e1fcc9  ./comparison-preflight/value-summary-draft-controls.json
+83c3e5f3e63f41e099aa3424f11183f29f8b5314514d56e56622a134bb3cc156  ./comparison-preflight/verify-visible-drafts.py
+8b9bc31067b5d13378c801b5182dfe528d6a979ab2625cb79e69ef887abf48b1  ./comparison-preflight/visible-native-drafts.json
 65f2963e7657b9229a440c6eb3f885e7bc6836d98b443038b2a6f5e74f9f0663  ./draft-comparison-receipts/preliminary-practice-brief-pair.json
 bf37be3b29f2a1fe6cce629df8f321770c6c149ff55d65b6a4b2b884ba1145d4  ./draft-comparison-receipts/v1-fixtures-provisional-summary.json
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
