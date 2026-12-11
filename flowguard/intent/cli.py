@@ -2703,7 +2703,8 @@ def static_check(cfg, *, everything=False, base=None):
     with cache.baseline_metadata_timing() as baseline_metadata, ExitStack() as stack:
         start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
         baseline_context = cache.baseline_context(cfg, start[1], start[2])
-        graph = stack.enter_context(closing(build(cfg.root, roots=cfg.roots)))
+        source_bytes = cache.retired_declaration_paths(cfg)
+        graph = stack.enter_context(closing(build(cfg.root, roots=cfg.roots, _source_bytes=source_bytes)))
         index = anchors.collect(graph)
         found = owners.static_findings(cfg, graph, index, base, everything=everything, coverage=True)
         baseline = owners.baseline(cfg, base)
@@ -2715,7 +2716,8 @@ def static_check(cfg, *, everything=False, base=None):
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
         legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []
-        lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds],
+        retired_declarations = cache.retired_declaration_inputs(cfg, source_bytes)
+        lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds, *retired_declarations],
                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
         standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy)

@@ -14,7 +14,7 @@ import keyword
 import re
 import tokenize
 
-from ..map.common import literal_value
+from ..map.common import literal_value, normalize_newlines
 from . import cells
 
 
@@ -153,9 +153,115 @@ def _agreement(kind, body, *, foreign=False):
     return kind, body, False
 
 
+_C_COMMENT_TOKENS = re.compile(
+    rb'(?P<line>//)|(?P<block>/\*)|(?P<raw_c>\b(?:u8|u|U|L)?R"(?P<tag>[^()\\\s]{0,16})\()'
+    rb"|(?P<number>(?<![\w.])(?:[0-9]|\.[0-9])(?:[\w.]|'[\w]|(?<=[eEpP])[+-])*)|(?P<quote>['\"])"
+)
+_CS_COMMENT_TOKENS = re.compile(
+    rb'(?P<line>//)|(?P<block>/\*)|(?P<raw_cs>\$*(?P<delimiter>"{3,}))|'
+    rb'''(?P<quote>\$@"|@\$"|@"|\$"|['"])|(?P<brace>[{}])'''
+)
+_COMMENT_DIRECTIVE = re.compile(
+    rb'(?m)^[ \t]*(?:[*/]+[ \t]*)?(?P<directive>flowguard:)'
+    rb'(?:[ \t]*(?:same|rule|sensor|owner)[ \t]+(?P<name>[\w.-]+))?'
+)
+
+
+def _retired_comment_spans(source, *, csharp, removed):
+    """Find comments on unsupported source without loading its old grammar."""
+    from bisect import bisect_left, bisect_right
+
+    tokens = _CS_COMMENT_TOKENS if csharp else _C_COMMENT_TOKENS
+
+    def quoted(position, spelling):
+        mark = spelling[-1:]
+        verbatim, interpolated = b'@' in spelling, b'$' in spelling
+        while position < len(source):
+            character = source[position:position + 1]
+            if character == mark:
+                if not verbatim or source[position + 1:position + 2] != mark:
+                    return position + 1
+                position += 2
+            elif not verbatim and character == b'\\':
+                position += 2
+            elif not verbatim and character == b'\n':
+                return position
+            elif interpolated and character == b'{':
+                if source[position + 1:position + 2] == b'{':
+                    position += 2
+                else:
+                    position = yield from scan(position + 1, braces=1)
+            else:
+                position += 1
+        return position
+
+    def scan(position, braces=0):
+        while token := tokens.search(source, position):
+            kind = token.lastgroup
+            position = token.end()
+            if kind in ('line', 'block'):
+                end = b'\n' if kind == 'line' else b'*/'
+                stop = source.find(end, position)
+                yield position, stop if stop >= 0 else len(source)
+                position = stop + len(end) if stop >= 0 else len(source)
+            elif kind == 'raw_c':
+                end = b')' + token['tag'] + b'"'
+                stop = source.find(end, position)
+                # C++ preserves physical bytes inside a raw string. A line splice cannot close it.
+                while stop >= 0 and bisect_left(removed, stop + len(end)) != bisect_right(removed, stop):
+                    stop = source.find(end, stop + 1)
+                position = stop + len(end) if stop >= 0 else len(source)
+            elif kind == 'raw_cs':
+                end = token['delimiter']
+                stop = source.find(end, position)
+                opening = b'{' * token[0].count(b'$')
+                while opening and (expression := source.find(opening, position)) >= 0 and (stop < 0 or expression < stop):
+                    position = yield from scan(expression + len(opening), braces=1)
+                    stop = source.find(end, position)
+                if stop >= 0:
+                    position = stop + len(end)
+                elif len(end) < 6 or len(end) % 2:
+                    position = len(source)
+            elif kind == 'quote':
+                position = yield from quoted(position, token[0])
+            elif kind == 'brace' and braces:
+                braces += 1 if token[0] == b'{' else -1
+                if not braces:
+                    return position
+        return len(source)
+
+    yield from scan(0)
+
+
+def retired_comment_issues(file, data):
+    """The old language's actual directives, with locations in the original file."""
+    from bisect import bisect_right
+    from pathlib import Path
+    from ..structure.readers.registry import RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP
+
+    csharp = Path(file).suffix.lower() == '.cs'
+    original = normalize_newlines(data)
+    splice = b'\\\n'
+    removed = [match.start() - len(splice) * index
+               for index, match in enumerate(re.finditer(re.escape(splice), original))] if not csharp else []
+    source = original.replace(splice, b'') if removed else original
+    if b'flowguard:' not in source:
+        return
+    lines = [match.end() for match in re.finditer(b'\n', original)]
+    for begin, end in _retired_comment_spans(source, csharp=csharp, removed=removed):
+        for marker in _COMMENT_DIRECTIVE.finditer(source[begin:end]):
+            offset = begin + marker.start('directive')
+            physical = offset + len(splice) * bisect_right(removed, offset)
+            line = bisect_right(lines, physical) + 1
+            name = (marker['name'] or b'').decode('ascii')
+            yield Issue('red', 'retired-source', f'{RETIRED_SOURCE_REASON} -> {RETIRED_SOURCE_STEP}',
+                        file, line, name)
+
+
 def _position(text, file, module):
     """Scope new bare names locally; repository paths are resolved by the source index."""
-    from ..structure.readers.registry import language_for, module_name
+    from ..structure.readers.registry import (RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP, language_for, module_name,
+                                              retired_source)
     path, colon, qual = text.rpartition(':')
     if not colon:
         if not re.fullmatch(_QUAL, text):
@@ -164,6 +270,8 @@ def _position(text, file, module):
     if not re.fullmatch(_QUAL, qual) or not path or path.startswith('/') or '\\' in path \
             or any(part in ('', '.', '..') for part in path.split('/')) or ':' in path:
         raise ValueError('a code position needs a repository-relative path:function')
+    if retired_source(path):
+        raise ValueError(f'{text}: {RETIRED_SOURCE_REASON} -> {RETIRED_SOURCE_STEP}')
     language = language_for(path)
     if language is None:
         raise ValueError('a code position needs a source file path:function')

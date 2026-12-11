@@ -22,11 +22,15 @@ from flowguard.structure.readers.registry import available
 root = Path(sys.argv[2])
 assert not any('tree-sitter' in item.metadata['Name'].lower() for item in importlib.metadata.distributions())
 (root/'a.py').write_text('def allowed(x): return x > 3\\n')
+(root/'unmarked.c').write_text('int answer(void) { return 1; }\\n')
+(root/'Unmarked.cs').write_text('class Rule { int Answer() => 1; }\\n')
 with closing(build(root, workers=1)) as graph:
     assert graph.node('a:allowed') is not None
+    assert {row[0] for row in graph.con.execute('SELECT path FROM file')} == {'a.py'}
+    assert graph.capabilities()['unsupported_files'] == []
 assert not any(name.startswith('tree_sitter') for name in sys.modules)
 assert all(not item['installed'] for language, item in available().items() if language != 'python')
-for suffix in ('js', 'ts', 'tsx', 'c', 'cpp', 'cs'):
+for suffix in ('js', 'ts', 'tsx'):
     path = root/('foreign.' + suffix)
     path.write_text('source requires its own optional parser\\n')
     try:
@@ -66,23 +70,24 @@ def test_optional_metadata_distinguishes_absence_from_an_incomplete_record(monke
     installed = {
         'tree-sitter': '0.25.2',
         'tree-sitter-javascript': '0.25.0',
-        'tree-sitter-typescript': '0.23.2',
-        'tree-sitter-cpp': None,
-        'tree-sitter-c-sharp': '0.23.1',
+        'tree-sitter-typescript': None,
     }
 
     def distribution(cls, name):
-        if name == 'tree-sitter-c':
+        if name not in installed:
             raise PackageNotFoundError(name)
         return SimpleNamespace(version=installed[name])
 
     monkeypatch.setattr(Distribution, 'from_name', classmethod(distribution))
     report = available()
+    assert set(report) == {'python', 'javascript', 'typescript', 'tsx'}
     assert report['javascript']['installed'] and report['javascript']['grammar_version'] == '0.25.0'
-    assert report['c']['installed'] is False and report['c']['grammar_version'] is None
-    assert report['cpp']['installed'] is False and report['cpp']['grammar_version'] is None
-    inputs = [{**installed, 'tree-sitter-c': 'not installed'}, {}, []]
-    assert context_digest(tmp_path, []) == hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    assert report['typescript']['installed'] is False and report['typescript']['grammar_version'] is None
+    incomplete = [installed, {}, []]
+    assert context_digest(tmp_path, []) == hashlib.sha256(json.dumps(incomplete, sort_keys=True).encode()).hexdigest()
+    del installed['tree-sitter-typescript']
+    absent = [{**installed, 'tree-sitter-typescript': 'not installed'}, {}, []]
+    assert context_digest(tmp_path, []) == hashlib.sha256(json.dumps(absent, sort_keys=True).encode()).hexdigest()
 
 
 def test_optional_metadata_propagates_distribution_read_failure(monkeypatch, tmp_path):

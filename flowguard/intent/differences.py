@@ -226,7 +226,7 @@ def _source_index(root, get_map):
     def foreign_removed():
         """Does a JS/TS file the map reads (selected as the map selects them) spell a removed comment?"""
         return any(language_for(file) in ECMA and _FOREIGN_REMOVED.search((root / file).read_bytes()) for file in files)
-    issues = index.issues
+    issues = index.issues + anchors.retired_source_issues(root, files)
     if any(issue.code == 'removed' for issue in issues) or foreign_removed():
         issues = tuple(issue for issue in issues if issue.code != 'removed') + tuple(
             issue for issue in anchors.collect(get_map()).issues if issue.code == 'removed')

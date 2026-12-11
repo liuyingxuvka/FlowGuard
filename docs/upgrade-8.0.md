@@ -44,3 +44,17 @@ older one.
 Delete `check_lines = ...` from `[tool.flowguard]` in `pyproject.toml`. FlowGuard used a fixed report budget even when
 this setting was present. Rerun your check and use `python -m flowguard show --last --full` to see every finding.
 `screen_lines` still controls the compact output of `show NAME`.
+
+## Migrate C, C++ and C# agreements
+
+FlowGuard 8.0 no longer maps these files. The former suffixes are `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`,
+`.hpp`, `.hxx` and `.cs`, including case variants such as `.C`. A `flowguard:` comment, a `same` copy, or a
+rule or known entry naming one of these files as a site gives a red input finding with this migration step.
+
+```text
+C, C++ and C# support was removed in 8.0 -> keep the agreement in a supported language, or stay on FlowGuard 7.x for that project
+```
+
+A file of these types without an explicit agreement is outside the map and produces no finding on its own.
+The `languages` extra supplies JavaScript and TypeScript grammars. Projects that need the retired readers can pin
+FlowGuard to 7.x. The readers can be restored later from the [7.0.0 source](https://github.com/liuyingxuvka/FlowGuard/tree/v7.0.0/flowguard/structure/readers).

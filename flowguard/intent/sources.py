@@ -17,6 +17,7 @@ from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_requests, ad
                                     quote_matches, read_offer_bytes, read_request_bytes, request_states, requests_elsewhere,
                                     sidecar_fields)
 from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run
+from flowguard.structure.readers.registry import RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP, retired_source
 
 
 @dataclass
@@ -444,6 +445,10 @@ def _input(name, subject, place, problems, step, files, *, fresh=True, touched=F
     this change touches one of `files` or, `touched`, its rule's entry or what the site names otherwise
     (`Issue.record_touched`)."""
     from .health import Issue
+    action = ' -> ' + RETIRED_SOURCE_STEP
+    if any(problem.endswith(RETIRED_SOURCE_REASON + action) for problem in problems):
+        problems = [problem.removesuffix(action) for problem in problems]
+        step = RETIRED_SOURCE_STEP
     what = '; '.join(problems)
     # Rank 0 (health.LINES_ONLY): the 4.3 lines report it, and the brief's count of structure problems leaves it out.
     return Issue(name, 0, subject, f'{subject}: {what}', step, files=frozenset(files), family='input',
@@ -462,6 +467,10 @@ def _date_problem(text):
     return ''
 
 
+def _retired_site_problem(site, path):
+    return f'site {site}: {RETIRED_SOURCE_REASON} -> {RETIRED_SOURCE_STEP}' if retired_source(path) else ''
+
+
 def _site_problem(cfg, site, revision, *, defer_missing=False):
     """'' for a site spelt `path:symbol`, its path relative to the repository (and a file of the working tree), or for
     a Markdown file's path alone (a document), else what is wrong. Which function, method, holder.method, constant
@@ -478,6 +487,8 @@ def _site_problem(cfg, site, revision, *, defer_missing=False):
         return f'site {site} needs a repository-relative path before the colon (forward slashes, no ..)'
     if not document and not re.fullmatch(r'(?:[^\W\d]|\$)[\w$]*(?:\.(?:[^\W\d]|\$)[\w$]*)*', symbol):
         return f'site {site} needs a function, object.method, constant or Model.field after the colon'
+    if revision is None and (problem := _retired_site_problem(site, path)):
+        return problem
     if revision is None and not defer_missing and not (cfg.root / path).is_file():
         return f'site {site}: {path} is not a file of this repository'
     return ''
@@ -1226,6 +1237,8 @@ def site_resolver(graph, change=None):
                            else f'no such document in this repository')
                 return nodes, files, f'site {site}: {problem}'
             return nodes, {site}, ''
+        if problem := _retired_site_problem(site, path):
+            return nodes, files, problem
         module = modules.get(path)
         if module is None:
             if not (graph.root / path).is_file():
@@ -1416,8 +1429,8 @@ def catalog_sites(graph, entries, change=None):
                     then = catalog(change.cfg, change.baseline).rules
                     excluded = change.newly_excluded()[0]
                 before = then.get(entry.id) if then is not None else None
-                caused = then is not None and (before is None or site not in before.sites
-                                               or _named_at_baseline(change, site))
+                caused = problem.endswith(RETIRED_SOURCE_REASON + ' -> ' + RETIRED_SOURCE_STEP) or (
+                    then is not None and (before is None or site not in before.sites or _named_at_baseline(change, site)))
                 file = site.rpartition(':')[0] or site
                 touched = not caused and then is not None and (_rule_edited(before, entry) or file in excluded)
                 issues.append(_input(f'rule-site:rule.{entry.id}:{site}', f'rule.{entry.id}', f'{RULES}:rule.{entry.id}',

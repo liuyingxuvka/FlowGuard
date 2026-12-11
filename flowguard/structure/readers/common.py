@@ -18,9 +18,6 @@ GRAMMARS = {
     'javascript': ('tree_sitter_javascript', 'tree-sitter-javascript', 'language'),
     'typescript': ('tree_sitter_typescript', 'tree-sitter-typescript', 'language_typescript'),
     'tsx': ('tree_sitter_typescript', 'tree-sitter-typescript', 'language_tsx'),
-    'c': ('tree_sitter_c', 'tree-sitter-c', 'language'),
-    'cpp': ('tree_sitter_cpp', 'tree-sitter-cpp', 'language'),
-    'csharp': ('tree_sitter_c_sharp', 'tree-sitter-c-sharp', 'language'),
 }
 
 
