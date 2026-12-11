@@ -61,6 +61,7 @@ bb9e893df00aad63a6a654a01177e584a12ec269aeb2bf1c6ecbd5b49d5d6637  ./native-failu
 2b4039f5619058c33810206d47139b49a90556e92291a97cb7e7b7879939ccd3  ./native-failure-cause-draft/tree
 c05bb8ddb95cbd84bddf35cf92e429212580a9431fc70b84506a24fcc1f025e5  ./native-failure-initial-check/ordinary-initial-failure.json
 76caf87c3757250b31f60051004e0d7b2e36f6af85b7691dbfd672b0ac61d06a  ./native-failure-initial-check/ordinary.receipt
+54a064677a5f4a8d49031102eb30fb20c3f436afee00f92bdb458168b5400bf5  ./native-failure-policy-review/final-policy-confirmation.json
 f6b90dd94c52a3a1799e246a61093c38591b1e4e36e40e32715d69ddc60a0783  ./native-outcome-controls/README.md
 14ddef48fbd9b27b1ee0090b23050b857eac131e72362a48c47ef2073a0e7f94  ./native-outcome-controls/broken.test.mjs
 17ad72e896eff6c35c6c4f876d603a2d68410ad80a2c0a641bd366dbf5045054  ./native-outcome-controls/fees.test.mjs
