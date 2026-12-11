@@ -1,0 +1,11 @@
+{
+  "supported_rows_by_table": {
+    "file": 3,
+    "node": 3,
+    "part": 3
+  },
+  "historical_retired_rows": 1,
+  "active_retired_rows": 0,
+  "retired_move_proposals": 0,
+  "retired_impact_ids": 0
+}
