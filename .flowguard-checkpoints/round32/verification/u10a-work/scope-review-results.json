@@ -1,0 +1,73 @@
+{
+  "--collect-only": {
+    "tests/test_modes.py::test_stages": {
+      "phases": {},
+      "selected": true
+    }
+  },
+  "--setup-only": {
+    "tests/test_modes.py::test_stages": {
+      "phases": {
+        "setup": "passed",
+        "teardown": "passed"
+      },
+      "selected": true
+    }
+  },
+  "--setup-plan": {
+    "tests/test_modes.py::test_stages": {
+      "phases": {},
+      "selected": true
+    }
+  },
+  "alias-keeps-generated-sentinel-out": {
+    "tests/test_business.py::test_flowguard_intent": {
+      "phases": {
+        "call": "passed",
+        "setup": "passed",
+        "teardown": "passed"
+      },
+      "selected": true
+    }
+  },
+  "manual-ordinary-test-at-reserved-path": {
+    "tests/test_flowguard_intent.py::test_flowguard_intent": {
+      "phases": {
+        "call": "passed",
+        "setup": "passed",
+        "teardown": "passed"
+      },
+      "selected": true
+    }
+  },
+  "same-name-deselected": {
+    "tests/test_business.py::test_flowguard_intent": {
+      "phases": {},
+      "selected": false
+    }
+  },
+  "same-name-other-file": {
+    "tests/test_business.py::test_flowguard_intent": {
+      "phases": {
+        "call": "passed",
+        "setup": "passed",
+        "teardown": "passed"
+      },
+      "selected": true
+    }
+  },
+  "same-name-x-keeps-prior-repo": {
+    "tests/test_business.py::test_flowguard_intent": {
+      "phases": {},
+      "selected": true
+    },
+    "tests/test_early.py::test_early": {
+      "phases": {
+        "call": "failed",
+        "setup": "passed",
+        "teardown": "passed"
+      },
+      "selected": true
+    }
+  }
+}

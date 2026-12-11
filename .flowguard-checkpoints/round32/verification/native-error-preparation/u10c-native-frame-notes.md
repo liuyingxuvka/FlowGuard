@@ -1,0 +1,7 @@
+# Before building U10c
+
+The current true native evidence supports the plan's narrow distinction. Off-tree pytest on five small synthetic projects passed its expected controls. Both the package-origin and application-origin cases passed through the same FlowGuard function. Only the last physical frame distinguished them, including during collection. Test setup, ordinary call, and collection covered. The package and application sample outputs had the expected original native exits. The observer only recorded actual native traceback information.
+
+Use the last actual traceback frame of the principal exception from the current call. In the pinned pytest environment the outer collection hook has report.call.excinfo on a failed collection; do not classify from the rendered exception text. Preserve normal project failures, intentional FlowGuard agreement failures, the process-exit refusal and failures in FlowGuard's own test suite as their existing categories. Follow the real package path boundary even if the test root is an alias. Don’t broaden the categories in this unit. U10d is the separate supported internal-error hook and bare report path.
+
+Keep the current native status, emitted errors and saved attempt semantics. The U10b title and tests-line placement contract remains. A report hint can use actual FlowGuard-failure evidence, with no invented failed project test and no independent wrapper. Confirm in real foreign-project, deliberate agreement-red and self-repository controls after implementation.
