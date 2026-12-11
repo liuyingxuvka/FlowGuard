@@ -94,6 +94,11 @@ bb2b0f60c3a9bd557a1bac98828f0caa16abc9b7f9c08067b24b007e16d5acd7  ./removals/r4-
 622a2f6a67eb2016435f9c0e2e9130aa7f8cb4cdd1358bdc8debe888dece7785  ./removals/r4-options.md
 8033850b7d633f6d667621aa75fc1247052b4042f65e1f2a1089dc0a0d409650  ./removals/r6-input-paths.md
 c56678481537e53de50acd1409dd2abd97b763c65394ff8364e50a748fb124ab  ./removals/r6-paths.md
+0056d13458de1b4317c28673c3aa3e30ac18eca4fd367021d50913ebd98da7f5  ./reviewed-run-report/direct.receipt
+9bb58593513664f531b1a5531e463822371dc87373f387b9261ca222872cfa3b  ./reviewed-run-report/independent-review.md
+294b91e958c513910677b941b94c817d4bc83e311e5646285de0d5b3964e71b7  ./reviewed-run-report/nearby.receipt
+83e43883824dd5c8a0ce82adf6d6b7e8bee5aaf416c0edf7ad2455935c792a33  ./reviewed-run-report/targeted-counts.json
+aa3bb89b8c45a1f787dd3d3a952f56b18d7a9bd0882ece7f72c1d570ef6329c3  ./reviewed-run-report/views.receipt
 23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./run-report-draft/base
 1b68fa1c522b5d2f19a155ca8043678f381a125f2444f8422c23cbb479ec6e3a  ./run-report-draft/candidate.patch
 1ead07f30d62f957d6e8db31e0e520d2552724c4cc6de5ea5758c8b4da1801fc  ./run-report-draft/d3-incomplete-controls.json
