@@ -156,6 +156,7 @@ c1371fa4547fd22b5319530205997d73f22b56e9c11174f7fa59dec1485089dd  ./owner-drift-
 98ad6295754bc8425997cc7577ea839400d7da0516f3398394648a99d93fbffa  ./owner-drift-review/candidate-v6-identity.txt
 f0f8a300ff237a26f896bb2f620ce21f0d792efed8761a42e80628f69042264b  ./owner-drift-review/candidate-v6.patch
 59bbbbe373b0e26f2a582fd76baf939da77d047dd3d8c7a211bcd877341c0577  ./owner-drift-review/integrate-u13a-reviewed.sh
+8f7c03cc82bf8cf62a54c29b1d0727828dd1726ef03d8e050187293dc2c22b46  ./owner-drift-review/ordinary.receipt
 99f52df87337f4fbd975deb95cb96daad8b44434c70d9a04da40abea582c7461  ./owner-drift-review/p7-method-preflight.md
 4902e9a5b7513e37cde8b9725f098c448e85427f0ded804b0c7ca33b67a400a8  ./owner-drift-review/start-u13b-task.sh
 3de17abacf062f9457aac44650651ab6827900e484a71eaa40a12841ac3ca622  ./owner-drift-review/u13b-preflight.md
@@ -169,6 +170,7 @@ b95d4bd2071bab4b655c58d11a775095dedb2a14df086f4570c9bdffbd423b5c  ./owner-drift-
 83d9e48e121ef451c021e77675b4dc7252019dadce1397ebc488dac152d2ae29  ./owner-drift-review/v2-independent-unclosed.json
 bec71a0d1ae1d9b6d7e0072de966004a14c384a9c95ef29ce589e748a8cafd36  ./owner-drift-review/v3-independent-shallow-hold.json
 9577da33db19fdd830d1fb60e701876686e35639b8799328ac2fab6d61738d29  ./owner-drift-review/v5-independent-different-old-version.json
+b6693e4478e1afe34505dd498833fe3566361ab0fe0969b87ac8d8596af2f62e  ./owner-drift-review/v6-full-fixture-race.json
 c56cf528c57e046612a286d705f0e7ac26ecb6508fd24bd03b4fa6a53bfa5f1f  ./owner-drift-review/v6-independent-archive-labels.json
 f8c1586d6bd81ef9a94d886a8584e15788065bef03451f1acb38e27f0cc1172e  ./owner-drift-review/v6-independent-malformed-baseline.json
 78e4eaacc2f414f704a0f84ee5cd06194b167bf9aae84a074bcb3a6c2ba73735  ./owner-drift-review/v6-independent-native.json
