@@ -1230,7 +1230,8 @@ def site_resolver(graph, change=None):
     Markdown file's path alone (`docs/setup.md`) names that document: no node, the file itself. `problem` is '' when
     the site names exactly one function, method, object.method, constant or Model.field of its file; on a .sql file,
     one table or table.column its statements name (`_sql_site`). `text_edits=False` leaves a function's comment
-    and whitespace edits out of its file evidence without changing how other kinds of site are resolved."""
+    and whitespace edits out of its file evidence without changing how other kinds of site are resolved.
+    With `include_writers=False`, navigation gets only nodes named by the site, without a field's writers."""
     from .anchors import _agreement_positions
     from .owners import row_function
     modules, errors = {}, {}
@@ -1247,7 +1248,7 @@ def site_resolver(graph, change=None):
             written[symbol] = graph.writes(symbol, fold=False)
         return written[symbol]
 
-    def resolve(site, *, text_edits=True):
+    def resolve(site, *, text_edits=True, include_writers=True):
         nodes, files = set(), set()
         path, colon, symbol = site.rpartition(':')
         if not colon and site.endswith('.md'):
@@ -1316,12 +1317,43 @@ def site_resolver(graph, change=None):
             def held(rows):
                 return [row for row in rows if dot or symbol.casefold() in
                         {str(row.get('model') or '').casefold(), str(row.get('table') or '').casefold()}]
-            nodes.update(row_function(row) for row in held(writes(symbol)))
-            if change is not None and change.baseline:
-                nodes.update(row_function(row) for row in held(change.baseline_writes(symbol)))
+            if include_writers:
+                nodes.update(row_function(row) for row in held(writes(symbol)))
+                if change is not None and change.baseline:
+                    nodes.update(row_function(row) for row in held(change.baseline_writes(symbol)))
             files.add(path)
         return nodes, files, ''
     return resolve
+
+
+def site_navigation(graph, catalog):
+    """Validated explicit places and declaration IDs. A Known entry with a broken site cannot supply a call link."""
+    entries = [(f'{table}.{entry.id}', entry.sites)
+               for table, records in (('rule', catalog.rules), ('known', catalog.known))
+               for entry in records.values() if entry.sites and (table == 'rule' or entry.act != 'reviewed')]
+    if not entries:
+        return {}
+    resolve = site_resolver(graph)
+    held = {}
+    navigation = {}
+    for name, sites in entries:
+        valid = {}
+        for site in sites:
+            if site not in held:
+                nodes, _, problem = resolve(site, include_writers=False)
+                held[site] = None if problem else frozenset(nodes)
+            if held[site] is not None:
+                valid[site] = held[site]
+        if valid and (name.startswith('rule.') or len(valid) == len(set(sites))):
+            navigation[name] = valid
+    return navigation
+
+
+def site_neighbors(calls, nodes):
+    """The direct callees and callers of the given declarations, using only the map's resolved edges."""
+    down, up = calls
+    return (set().union(*(down.get(node, ()) for node in nodes)),
+            set().union(*(up.get(node, ()) for node in nodes)))
 
 
 def named_test(graph, name):
@@ -1658,6 +1690,14 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
                 continue
             scope = ('now applies to every task' if current.every_task else 'no longer applies to every task'
                      ) if current.every_task != entry.every_task else ''
+            for site in dict.fromkeys(entry.sites):
+                if site not in current.sites:
+                    lines.append(Line('loosened', f'loosened:{subject}:site:{site}', '',
+                                      f'{subject} no longer governs {site}', LOOSENED_STEP, (site,)))
+            for site in dict.fromkeys(current.sites):
+                if site not in entry.sites:
+                    lines.append(Line('recorded', f'recorded:{subject}:site:{site}', '',
+                                      f'{subject} now governs {site}', places=(site,)))
             if entry.source != current.source:
                 revised = f'{subject} changed source' + (f' and {scope}' if scope else '')
                 add(subject, RULES, revised, detail=(f'source: {entry.source} -> {current.source}',))

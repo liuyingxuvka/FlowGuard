@@ -784,7 +784,10 @@ def show_catalog(cfg, query, full=False):
         lines.extend(_source_lines(source, valid, reason, archive, label_quote=True))
         declarations = cited.get(rule.id, ())
         if not declarations:
-            lines.append('    cited by no intent test: nothing checks this rule against code')
+            if rule.sites:
+                lines.append('    nothing executes this rule; an edit of a place it governs prints its words')
+            else:
+                lines.append('    cited by no intent test: nothing checks this rule against code')
         for item in declarations:
             lines.append(f'    cited by {item["file"]}:{item["line"]} {item["id"]}')
             lines.append('      ' + _catalog_result(data, item))
@@ -857,8 +860,60 @@ def _structure_line(cfg, issue):
     return f'structure: {issue.text} -> ' + '; '.join(f'known.{entry.id}: {step(entry)}' for entry in naming)
 
 
+def _catalog_site_context(graph, found, path, node, site):
+    """Exact governing rule sites, and catalog sites one proved call away from a displayed file or function."""
+    from .sources import site_navigation, site_neighbors
+    if path is None and node is None and site is None:
+        return {}, {}
+    navigation = site_navigation(graph, found)
+    if not navigation:
+        return {}, {}
+    ident = node['id'] if node else None
+
+    def direct(place, declarations):
+        if path is not None:
+            file = place.partition(':')[0]
+            return file == path or path == '.' or file.startswith(path + '/')
+        return place == site or ident in declarations
+
+    governed = {}
+    for name, places in navigation.items():
+        if name.startswith('rule.'):
+            matched = sum(direct(place, declarations) for place, declarations in places.items())
+            if matched:
+                governed[name] = matched, len(set(found.rules[name.removeprefix('rule.')].sites))
+    if path is not None and (graph.root / path).is_file():
+        targets = [row[0] for row in graph.con.execute(
+            "SELECT id FROM node WHERE file = ? AND kind IN ('function', 'method')", (path,))]
+    else:
+        targets = [ident] if node and node['kind'] in ('function', 'method') else []
+    related = {}
+    if targets:
+        callees, callers = site_neighbors(graph.resolved_calls(), targets)
+        for name, places in navigation.items():
+            for label, neighbors in (('calls', callees), ('called by', callers)):
+                matched = [place for place, declarations in places.items() if declarations & neighbors]
+                if matched:
+                    related.setdefault(name, []).append(f'{label} {", ".join(matched)}')
+    return governed, related
+
+
+def _governing_rule_lines(cfg, found, governed):
+    from .signals import _rule_site_quote
+    from .sources import catalog_authority, parse, shared_archive, wording
+    archive = shared_archive(cfg.root)
+    rows = [(name, found.rules[name.removeprefix('rule.')], counts) for name, counts in governed.items()]
+    sources = [parse(rule.source, strict=True) for _, rule, _ in rows]
+    archive.read([source.rids[0] for source in sources if source.rids])
+    for (name, rule, (here, total)), source in zip(rows, sources):
+        holds = catalog_authority(source, cfg, archive)[0]
+        quote = _rule_site_quote(wording(rule, source, holds, archive), name).exact
+        count = f' ({here} of {total} places)' if total > 1 else ''
+        yield f'{name} governs this{count}: {quote}'
+
+
 def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(), symbol=None, also=(), full=False,
-                hidden=None, described=()):
+                hidden=None, described=(), site=None):
     """The first lines of `show NAME` and `show PATH` (`path` is the query's file or folder when it names one, else
     None; `node` the map node of a site query `path:symbol`, `symbol` the symbol of one that names no node, compared
     in its place; `also` a rule's anchors, whose known entries its view lists too), the ids of the intent rules
@@ -905,7 +960,9 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
     from .owners import agreement_heads, field_spellings, model_known
     from .signals import family_of
     from .sources import RULE_FORM, catalog, parse, rule_wordings
-    node = node or (graph.node(graph.canonical(query) or query) if ':' in query else None)
+    candidate = node or (graph.node(graph.canonical(query) or query) if ':' in query else None)
+    located = node if site else candidate
+    node = candidate
     folder = path                   # `_repository_path`: './app/' is 'app'
     name = symbol or query          # what a site's symbol, a finding or an agreement's name is compared with
     folded, spellings = name.casefold(), field_spellings(graph)
@@ -997,8 +1054,14 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
             if match:
                 cited.add(match[1])
     lines += [f'rule {rid}: {data["summary"]["rules"][rid]["decides"]}' for rid in rules]
-    visible_rules = (rule for rule in found.rules.values() if rule.id in cited or quoted(rule.source))
+    governed, nearby = _catalog_site_context(graph, found, path, located, site)
+    lines += list(_governing_rule_lines(cfg, found, governed)) if governed else []
+    visible_rules = [rule for rule in found.rules.values()
+                     if f'rule.{rule.id}' not in governed and (rule.id in cited or quoted(rule.source))]
     lines += [_rule_line(said, pointer=True) for said in rule_wordings(visible_rules, cfg)]
+    already = {*governed, *(f'rule.{rule.id}' for rule in visible_rules), *(f'known.{entry.id}' for entry in listed)}
+    lines += [f'nearby {name}: {"; ".join(edges)} (python -m flowguard show {name})'
+              for name, edges in nearby.items() if name not in already]
     for agreement, line, file, names in heads:
         if agreement in anchored:
             continue
@@ -1808,7 +1871,7 @@ def show(cfg, query=None, *, full=False, last=False):
         concerning, listed, known = _concerning(cfg, data, graph, index, query, path=path, node=target,
                                                 anchored={query} if anchors else (),
                                                 symbol=name if site and target is None else None, full=full, hidden=hidden,
-                                                described=described)
+                                                described=described, site=f'{file}:{name}' if site else None)
         from .differences import display        # a known entry's words may hold what the console cannot show
         # Every view begins with its header, the map notice and what concerns the query (gate-6: an anchor's view; gate-4:
         # a site query, a map id and a module or document view began with their node or module line, the Map line in

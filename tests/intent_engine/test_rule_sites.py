@@ -298,3 +298,216 @@ def test_shallow_history_does_not_turn_stored_bytes_into_verified_original(tmp_p
     output, saved = _static(root, capsys)
     assert 'stored quote R2; original unverifiable here' in _impact(output)
     assert 'owner R2:' not in _find(saved)[0]['text']
+
+
+def _show_site(root, capsys, query):
+    status = cli.main(['--root', str(root), 'show', query])
+    output = capsys.readouterr().out
+    assert status == 0, output
+    return output.splitlines()
+
+
+def test_show_path_symbol_lists_governing_rule(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {'fee': ['app/fees.py:late_fee', 'web/service.ts:close'],
+                               'constant': ['web/service.ts:LIMIT'],
+                               'partial': ['app/fees.py:late_fee', 'app/fees.py:missing']}, **{
+        'other/fees.py': 'def late_fee(days):\n    return days * 5\n',
+    })
+    fee = 'rule.fee governs this (1 of 2 places): owner R1: "Keep it."'
+    for query in ('app/fees.py', 'app/fees.py:late_fee', './app/fees.py:late_fee'):
+        shown = _show_site(root, capsys, query)
+        assert [line for line in shown if line.startswith('rule.fee')] == [fee], shown
+    for query in ('app/fees.py:Order.accept', 'other/fees.py:late_fee'):
+        assert not any('rule.fee' in line for line in _show_site(root, capsys, query))
+    assert ('rule.partial governs this (1 of 2 places): owner R1: "Keep it."'
+            in _show_site(root, capsys, 'app/fees.py:late_fee'))
+    cli.main(['--root', str(root), 'show', 'app/fees.py:missing'])
+    assert 'rule.partial governs this' not in capsys.readouterr().out
+    shown = _show_site(root, capsys, 'web/service.ts:LIMIT')
+    assert 'rule.constant governs this: owner R1: "Keep it."' in shown
+    held = _show_site(root, capsys, 'rule.fee')
+    assert '    nothing executes this rule; an edit of a place it governs prints its words' in held
+    _write(root, {'.flowguard/rules.toml': (root / '.flowguard/rules.toml').read_text().replace('R1 "Keep it."', 'R1 "Missing"')})
+    assert 'rule.fee governs this (1 of 2 places): its source does not hold' in _show_site(root, capsys, 'app/fees.py')
+
+
+def test_governing_document_does_not_repeat_old_source_listing(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {}, **{
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/fees.md"]\n',
+        'docs/fees.md': '# Fees\nKeep the rate.\n'})
+    _rule(root, 'fees', ['docs/fees.md'], 'doc docs/fees.md "Keep the rate."')
+    shown = _show_site(root, capsys, 'docs/fees.md')
+    assert [line for line in shown if line.startswith('rule.fees')] == [
+        'rule.fees governs this: doc docs/fees.md: "Keep the rate."'
+    ]
+
+
+def test_governing_site_keeps_executable_citation_without_duplicate_catalog_rule(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {'limit': ['window.py:available']}, **{
+        'window.py': '''
+            # flowguard: same WINDOW
+            def available(days):
+                return days <= 3
+        ''',
+        'tests/intent/window.py': '''
+            from flowguard.intent import rule
+
+            @rule('LIMIT', decides='availability', source='rule.limit', fields={'days': int}, anchor='WINDOW')
+            def LIMIT(days):
+                return days <= 3
+        ''',
+    })
+    shown = _show_site(root, capsys, 'window.py:available')
+    assert 'rule LIMIT: availability' in shown, shown
+    assert [line for line in shown if line.startswith('rule.limit')] == [
+        'rule.limit governs this: owner R1: "Keep it."'
+    ]
+    held = _show_site(root, capsys, 'rule.limit')
+    assert any('cited by tests/intent/window.py:' in line for line in held)
+    assert not any('nothing executes this rule' in line for line in held)
+
+
+def test_site_removed_is_loosened(tmp_path, capsys, rule_sites):
+    here, there, stays = 'app/fees.py:late_fee', 'web/service.ts:close', 'app/fees.py:GRACE_DAYS'
+    root = _project(tmp_path, {'fee': [here, there, stays]})
+    store_request(root, b'Keep it again.\n', identifier='R2')
+    _commit(root, 'record the other original without changing the rule')
+    _rule(root, 'fee', [stays], 'R2 "Keep it again."')
+    output, saved = _static(root, capsys)
+    loosening = [line for line in saved if line['kind'] == 'loosened']
+    assert {line['text'] for line in loosening} == {
+        f'rule.fee no longer governs {here}', f'rule.fee no longer governs {there}', 'rule.fee changed source'
+    }
+    assert len({line['name'] for line in loosening}) == 3
+    assert len([line for line in output.splitlines() if line.startswith('loosened: ')]) == 3
+    assert '0 red' in output
+    assert all('loosening an agreement is the owner\'s decision' in line['step'] for line in loosening)
+
+
+def test_site_added_is_recorded(tmp_path, capsys, rule_sites):
+    stays, first, second = 'app/fees.py:late_fee', 'web/service.ts:close', 'app/fees.py:GRACE_DAYS'
+    root = _project(tmp_path, {'fee': [stays]})
+    _rule(root, 'fee', [first, stays, second, second], 'R1 "Keep it."')
+    output, saved = _static(root, capsys)
+    notices = [line for line in saved if line['kind'] in ('recorded', 'loosened')]
+    assert [line['text'] for line in notices] == [
+        f'rule.fee now governs {first}', f'rule.fee now governs {second}'
+    ]
+    assert len({line['name'] for line in notices}) == 2
+    assert '0 red' in output and '2 recorded' in output
+    recorded = next(line for line in output.splitlines() if line.startswith('recorded: '))
+    assert 'rule.fee now governs service.ts:close' in recorded
+    assert 'rule.fee now governs fees.py:GRACE_DAYS' in recorded
+    assert 'loosened: ' not in output
+    _commit(root, 'keep both new sites')
+    assert cli.main(['--root', str(root), 'new-task']) == 0
+    capsys.readouterr()
+    # No entry change is counted when only list order and duplicate spelling change.
+    _rule(root, 'fee', [stays, second, first], 'R1 "Keep it."')
+    _, saved = _static(root, capsys)
+    assert not [line for line in saved if line['kind'] in ('recorded', 'loosened')]
+
+
+def test_one_hop_rule_and_known_navigation_stays_out_of_reports(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {
+        'caller': ['entry.py:submit'], 'callee': ['worker.py:perform', 'worker.py:preview'],
+        'distant': ['detail.py:compute'], 'local': ['focus.py:work'], 'guess': ['shadow.py:perform'],
+    }, **{
+        'entry.py': 'from focus import work\n\ndef submit(days):\n    return work(days)\n',
+        'focus.py': '''
+            from worker import perform, preview
+
+            def work(days):
+                return perform(days) + preview(days)
+
+            def ambiguous(receiver, days):
+                return receiver.perform(days)
+        ''',
+        'worker.py': '''
+            from detail import compute
+
+            def perform(days):
+                return compute(days)
+
+            def preview(days):
+                return compute(days) + 1
+        ''',
+        'detail.py': 'def compute(days):\n    return days * 2\n',
+        'shadow.py': 'def perform(days):\n    return days * 9\n',
+        '.flowguard/known.toml': '''
+            [known.review]
+            act = "leave"
+            why = "Settled before this task."
+            sites = ["worker.py:perform", "worker.py:preview"]
+        ''',
+    })
+    expected = [
+        'nearby rule.caller: called by entry.py:submit (python -m flowguard show rule.caller)',
+        'nearby rule.callee: calls worker.py:perform, worker.py:preview (python -m flowguard show rule.callee)',
+        'nearby known.review: calls worker.py:perform, worker.py:preview (python -m flowguard show known.review)',
+    ]
+    for query in ('focus.py', 'focus.py:work'):
+        shown = _show_site(root, capsys, query)
+        assert [line for line in shown if line.startswith('nearby ')] == expected, shown
+        assert 'rule.local governs this: owner R1: "Keep it."' in shown
+    shown = _show_site(root, capsys, 'focus.py:ambiguous')
+    assert not any(line.startswith('nearby ') for line in shown), shown
+    _write(root, {'focus.py': (root / 'focus.py').read_text().replace('preview(days)', 'preview(days + 1)')})
+    for flags in (['--static'], ['--static', '--all']):
+        assert cli.main(['--root', str(root), 'check', *flags]) == 0
+        output = capsys.readouterr().out
+        assert 'impact: rule.local' in output
+        assert 'nearby ' not in output
+
+
+def test_one_hop_typescript_uses_bound_imported_members_only(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {'approved': ['web/approve.ts:service.approve']}, **{
+        'web/approve.ts': 'export const service = { approve(days: number) { return days; } };\n',
+        'web/entry.ts': '''
+            import { service } from './approve.js';
+            export function lookup(days: number) { return service.approve(days); }
+            export function ambiguous(other: { approve(days: number): number }, days: number) { return other.approve(days); }
+        ''',
+    })
+    found = 'nearby rule.approved: calls web/approve.ts:service.approve (python -m flowguard show rule.approved)'
+    assert found in _show_site(root, capsys, 'web/entry.ts:lookup')
+    shown = _show_site(root, capsys, 'web/entry.ts:ambiguous')
+    assert not any(line.startswith('nearby ') for line in shown), shown
+
+
+def test_a_field_is_not_a_call_neighbor_of_its_writer(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {'state': ['order.py:Order.status'], 'accept': ['order.py:Order.accept']}, **{
+        'order.py': '''
+            class Order:
+                def accept(self):
+                    self.status = "accepted"
+
+                def approve(self):
+                    return self.accept()
+        ''',
+    })
+    assert 'rule.state governs this: owner R1: "Keep it."' in _show_site(root, capsys, 'order.py:Order.status')
+    shown = _show_site(root, capsys, 'order.py:Order.approve')
+    assert [line for line in shown if line.startswith('nearby ')] == [
+        'nearby rule.accept: calls order.py:Order.accept (python -m flowguard show rule.accept)'
+    ], shown
+
+
+def test_broken_known_entry_is_not_a_proved_call_neighbor(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {'valid': ['worker.py:perform']}, **{
+        'focus.py': 'from worker import perform\n\ndef focus(days):\n    return perform(days)\n',
+        'worker.py': 'def perform(days):\n    return days * 2\n',
+        '.flowguard/known.toml': '''
+            [known.broken]
+            act = "leave"
+            why = "Past behavior."
+            sites = ["worker.py:perform", "worker.py:missing"]
+        ''',
+    })
+    shown = _show_site(root, capsys, 'focus.py:focus')
+    assert [line for line in shown if line.startswith('nearby ')] == [
+        'nearby rule.valid: calls worker.py:perform (python -m flowguard show rule.valid)'
+    ], shown
+    output, saved = _static(root, capsys, exit_code=1)
+    assert 'red: known.broken: site worker.py:missing names nothing' in output
+    assert [line['name'] for line in saved if line['kind'] == 'red'] == ['known-entry:known.broken']
