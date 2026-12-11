@@ -282,6 +282,13 @@ b3be9d0701767ebe04f5816233cd6e0a558649038c12d9d94db0318e83dcab24  ./u8/README.md
 9c084801a392f1fa563fb4881077f018910c0e57e179027bb507090095b80494  ./v1/offline-controller.py
 de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-sandbox.py
 5ffd5c9cd5ae0ab2aad27f5b190a4ccb6dc1373c8760b56f58825dd1886e2339  ./v1/synthetic-cases-draft.md
+11d1bd3e84bee66af7d589fa89bfa2f4747d3c85cfb71a7e43f0f345769dab86  ./verification-preparation/P11-public-history.md
+9fc418020a06455bfb5216acabdd664ae82f175c07419115e62cb5d9d0ee4558  ./verification-preparation/acceptance.md
+196ff620088d74f955795bbd5dcca9a1e6caf5410d1f3a496681eebe8ec6084e  ./verification-preparation/census-history.py
+22c5105cadf5e7983a5fabbcc2a46b5a3910a222cca2867f65e8bb6f80088297  ./verification-preparation/history-inventory.json
+45572f0ae30fdeda5d172f29daf10e64fdf00779c98db06bc0591af006938f37  ./verification-preparation/parameter-witness-history.json
+3fa8df3d345021271ebc615116c5aaebf58e32cf1a0ee46a762ac20030cba086  ./verification-preparation/parameter-witness-history.py
+159fc88f1d6b239ae3a2693c04068bb63900cfc73f4f77d6d6f716073456c88a  ./verification-preparation/round32-progress-rubric.md
 577537c187c5e28be02de2ad21a8ea2c27f221ae72f19654adf92cde322353f0  ./vitest-multi-project-baseline/multi-project-counts.json
 15df4b5e6b387499861dd584e62f376e9c39c651a8efd23ea9098f3ea739782c  ./vitest-outcome-transport-review/u11a-independent-and-transport.json
 5a1142b03839054851f919269a8fcc0933ad6419b49087e5b121d8aa43b72adc  ./vitest-partial-exact-review/accepted-same-plan-overlap.json
