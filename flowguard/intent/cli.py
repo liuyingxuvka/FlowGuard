@@ -185,9 +185,10 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
     return slots
 
 
-def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(), delivered_rules=(),
+def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
            past_ledger=None, current_ledger=None, budget=BRIEF_LINES):
     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
+    from . import docs
     from .sources import catalog, rule_wordings
     version = '.'.join(__version__.split('.')[:2])
     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
@@ -229,7 +230,10 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
         facts.append(('; '.join(tail), 'last-run fact' if has_last_run_fact else 'catalog error',
                       '; '.join(fact_commands)))
 
-    stale, unreadable = _stale_rules(cfg)
+    agents_path = cfg.root / 'AGENTS.md'
+    agents = (_rules_text(agents_path) if not agents_path.is_file() or agents_path.resolve().is_relative_to(cfg.root)
+              else (('', b'', 'utf-8'), ''))
+    stale, unreadable = _stale_rules(cfg, agents=agents)
     instructions = [(f'{error}; its FlowGuard rules block is not compared', f'python -m flowguard show {file}')
                     for file, error in unreadable.items()]
     if stale:
@@ -240,8 +244,17 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
             f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
             f'rewrites {"them" if len(stale) > 1 else "it"}' + differences,
             '; '.join(f'python -m flowguard show {file}' for file in stale)))
-    if _partial_installation(cfg):
+    if _partial_installation(cfg, agents=agents):
         instructions.append((NO_RULES_BLOCK, 'python -m flowguard show AGENTS.md'))
+
+    delivered_rules = ()
+    if agents[0] is not None:
+        owner = docs.read_owner_region(agents[0][0])
+        notice, delivered_rules = docs.owner_instruction(cfg, found.rules.values(), owner)
+        if notice:
+            message, step = notice
+            instructions.insert(0, (f'{docs.OWNER_INSTRUCTIONS}: {message} -> {step}',
+                                    'python -m flowguard check --static --all'))
 
     rules = sorted((rule for rule in found.rules.values() if not rule.every_task or rule.id not in delivered_rules),
                    key=lambda rule: not rule.every_task)
@@ -4398,12 +4411,12 @@ def _rule_differences(content):
             for number in sorted(now.keys() | expected.keys()) if now.get(number) != expected.get(number)]
 
 
-def _partial_installation(cfg):
+def _partial_installation(cfg, *, agents=None):
     pyproject = cfg.root / 'pyproject.toml'
     if pyproject.is_file() and 'flowguard' in tomllib.loads(pyproject.read_text(encoding='utf-8-sig')).get('tool', {}):
         return False
     for name in RULES_FILES:
-        words, _ = _rules_text(cfg.root / name)
+        words, _ = agents if name == 'AGENTS.md' and agents is not None else _rules_text(cfg.root / name)
         if words is None or _rules_block(words[0]):
             return False
     return _plugin_loaded(cfg)
@@ -4425,12 +4438,12 @@ def _show_init_preview(cfg, name, *, can_write=None):
     return init(cfg, preview=True, owner_advisory=name == 'AGENTS.md', can_write=can_write)
 
 
-def _stale_rules(cfg):
+def _stale_rules(cfg, *, agents=None):
     """Files with outdated FlowGuard blocks and the differing rule numbers, plus unreadable files."""
     from flowguard.map.common import normalize_newlines
     stale, unreadable = {}, {}
     for name in RULES_FILES:
-        decoded, problem = _rules_text(cfg.root / name)
+        decoded, problem = agents if name == 'AGENTS.md' and agents is not None else _rules_text(cfg.root / name)
         if problem:
             unreadable[name] = problem
             continue

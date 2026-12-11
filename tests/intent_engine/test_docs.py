@@ -214,7 +214,8 @@ def test_duplicate_owner_markers_stop_with_file_line(tmp_path, markers, line, re
         assert _snapshot(tmp_path) == before
         assert not (tmp_path / '.flowguard').exists()
     code, output = _static(tmp_path)
-    assert code == 0 and f'AGENTS.md:{line}: {reason}' not in output, output
+    assert code == 0 and f'impact: instructions:AGENTS.md: AGENTS.md:{line}: {reason}' in output, output
+    assert 'correct the owner region in AGENTS.md before running python -m flowguard docs' in output, output
 
 
 @pytest.mark.parametrize('excess', [0, 1], ids=['4-KiB', '4-KiB-plus-one-byte'])
@@ -254,6 +255,248 @@ def _every_task_project(root):
         '.flowguard/rules.toml': _owner_rules(('tax', 'Review pricing after tax.',
                                               'doc docs/team.md "Review pricing after tax."')),
     })
+
+
+OWNER_DRIFT = ("instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml"
+               ' -> python -m flowguard docs rewrites them')
+
+
+@pytest.mark.parametrize('edit', ['catalog', 'catalog-comment', 'region', 'delete-region', 'new-catalog-rule'])
+def test_owner_region_drift_is_impact_when_touched(tmp_path, edit):
+    _every_task_project(tmp_path)
+    agents, rules = tmp_path / 'AGENTS.md', tmp_path / '.flowguard/rules.toml'
+    if edit == 'new-catalog-rule':
+        correct = rules.read_bytes()
+        rules.write_bytes(correct.replace(b'every_task = true', b'# not for every task'))
+        _commit(tmp_path, message='catalog without every-task rules')
+        rules.write_bytes(correct)
+    else:
+        assert _flowguard(tmp_path, 'docs')[0] == 0
+        if edit == 'catalog-comment':
+            agents.write_bytes(agents.read_bytes().replace(b'- Review pricing', b'- Ignore pricing'))
+        _commit(tmp_path, message='initial owner region')
+        if edit == 'catalog':
+            rules.write_bytes(rules.read_bytes().replace(b'text = "Review pricing after tax."',
+                                                        b'text = "Use after-tax pricing."'))
+        elif edit == 'catalog-comment':
+            rules.write_bytes(b'# Maintainer note.\n' + rules.read_bytes())
+        elif edit == 'region':
+            agents.write_bytes(agents.read_bytes().replace(b'- Review pricing', b'- Ignore pricing'))
+        else:
+            agents.unlink()
+    for options in ((), ('--all',)):
+        code, output = _static(tmp_path, *options)
+        assert code == 0 and 'impact:' in output and f'before: {OWNER_DRIFT}' not in output, output
+        assert _last(tmp_path, 'impact: instructions:AGENTS.md:') == [(f'impact: {OWNER_DRIFT}', [])]
+    code, output = _flowguard(tmp_path, 'docs')
+    assert code == 0 and 'every-task rules: rewritten' in output, output
+    code, output = _static(tmp_path, '--all')
+    assert code == 0 and OWNER_DRIFT not in output, output
+
+
+@pytest.mark.parametrize('edit', ['outside-prose', 'move-unchanged', 'line-endings-and-bom'])
+def test_owner_region_drift_is_before_only_when_this_task_leaves_the_region_alone(tmp_path, edit):
+    _every_task_project(tmp_path)
+    assert _flowguard(tmp_path, 'docs')[0] == 0
+    agents = tmp_path / 'AGENTS.md'
+    region = agents.read_text(encoding='utf-8').replace('- Review pricing', '- Ignore pricing')
+    prose = '# Agent instructions\n\nRead these before editing.\n'
+    agents.write_bytes((region + prose).encode())
+    _commit(tmp_path, message='historical stale owner region')
+    if edit == 'outside-prose':
+        agents.write_bytes((region + prose + 'This is an unrelated note.\n').encode())
+    elif edit == 'move-unchanged':
+        agents.write_bytes((prose + region).encode())
+    else:
+        agents.write_bytes(codecs.BOM_UTF16_LE + (region + prose).replace('\n', '\r\n').encode('utf-16-le'))
+    code, output = _static(tmp_path)
+    assert code == 0 and OWNER_DRIFT not in output, output
+    code, output = _static(tmp_path, '--all')
+    assert code == 0 and f'before: {OWNER_DRIFT}' in output and f'impact: {OWNER_DRIFT}' not in output, output
+
+
+def test_owner_region_drift_never_fails_pytest(tmp_path):
+    from tests.intent_engine.test_session_finish import _pytest
+
+    _every_task_project(tmp_path)
+    _write(tmp_path, {'tests/test_fee.py': 'def test_fee(): assert 2 + 2 == 4\n'})
+    assert _flowguard(tmp_path, 'init')[0] == 0
+    _commit(tmp_path, message='working installation')
+    agents = tmp_path / 'AGENTS.md'
+    agents.write_bytes(agents.read_bytes().replace(b'- Review pricing', b'- Ignore pricing'))
+    run = _pytest(tmp_path)
+    assert run.returncode == 0 and '0 red' in run.stdout and f'impact: {OWNER_DRIFT}' in run.stdout, run.stdout + run.stderr
+
+
+@pytest.mark.parametrize('blocked', ['overlap', 'recorded-link'])
+def test_owner_region_drift_names_what_prevents_docs_from_rewriting(tmp_path, blocked):
+    _every_task_project(tmp_path)
+    agents = tmp_path / 'AGENTS.md'
+    portion = f'{OWNER_START}\nOlder instructions.\n{OWNER_END}\n'
+    if blocked == 'overlap':
+        agents.write_bytes(('<!-- flowguard: generate functions app.py -->\n' + portion + '<!-- flowguard: end -->\n').encode())
+    else:
+        agents.write_bytes(portion.encode())
+        _recorded_link(tmp_path, 'AGENTS.md')
+    code, output = _static(tmp_path)
+    expected = ('correct the owner region in AGENTS.md before running python -m flowguard docs' if blocked == 'overlap'
+                else 'restore a regular AGENTS.md at the project root before running python -m flowguard docs')
+    assert code == 0 and 'impact: instructions:AGENTS.md:' in output, output
+    [(line, _)] = _last(tmp_path, 'impact: instructions:AGENTS.md:')
+    assert expected in line and 'python -m flowguard docs rewrites them' not in line, line
+    if blocked == 'overlap':
+        [(listing, _)] = _last(tmp_path, 'impact: AGENTS.md:1 generate')
+        assert listing.endswith('move the owner region outside this listing before running python -m flowguard docs'), listing
+    code, output = _flowguard(tmp_path, 'docs')
+    reason = 'overlaps the generated listing' if blocked == 'overlap' else 'cannot write through a link'
+    assert code == 2 and reason in output, output
+
+
+def test_a_git_ignored_owner_region_is_compared_from_the_actual_file(tmp_path):
+    _every_task_project(tmp_path)
+    ignore = {'.gitignore': 'AGENTS.md\n.flowguard/cache/\n__pycache__/\n'}
+    _commit(tmp_path, ignore, message='keep the root instructions local')
+    assert _flowguard(tmp_path, 'docs')[0] == 0
+    assert _git(tmp_path, 'check-ignore', 'AGENTS.md').strip() == 'AGENTS.md'
+    agents = tmp_path / 'AGENTS.md'
+    held = agents.read_bytes()
+    code, output = _static(tmp_path, '--all')
+    assert code == 0 and OWNER_DRIFT not in output, output
+    assert agents.read_bytes() == held
+
+    rules = tmp_path / '.flowguard/rules.toml'
+    rules.write_bytes(rules.read_bytes().replace(b'every_task = true', b'# previously every task'))
+    code, output = _static(tmp_path)
+    assert code == 0 and f'impact: {OWNER_DRIFT}' in output, output
+    assert agents.read_bytes() == held
+    _commit(tmp_path, ignore, message='the last every-task rule was withdrawn')
+    code, output = _flowguard(tmp_path, 'new-task')
+    assert code == 0 and OWNER_DRIFT in output, output
+    code, output = _static(tmp_path)
+    assert code == 0 and OWNER_DRIFT not in output, output
+    code, output = _static(tmp_path, '--all')
+    assert code == 0 and f'before: {OWNER_DRIFT}' in output, output
+
+
+@pytest.mark.parametrize('edit', ['duplicate-close', 'missing-close'])
+def test_a_broken_owner_delimiter_does_not_activate_literal_quoted_markers(tmp_path, edit):
+    _every_task_project(tmp_path)
+    words = ('Keep the examples <!-- flowguard: about fictitious.py:gone --> '
+             'and <!-- flowguard: generate constants fictitious.py --> in reference notes.')
+    _write(tmp_path, {'docs/team.md': '~~~text\n' + words + '\n~~~\n', '.flowguard/rules.toml': _owner_rules(
+        ('quotes', 'Keep marker examples in reference notes.', f'doc docs/team.md "{words}"'))})
+    assert _flowguard(tmp_path, 'docs')[0] == 0
+    _commit(tmp_path, message='generated owner quote containing literal marker examples')
+    agents = tmp_path / 'AGENTS.md'
+    original = agents.read_bytes()
+    closing = OWNER_END.encode() + b'\n'
+    assert original.endswith(closing) and words.encode() in original
+    broken = original + closing if edit == 'duplicate-close' else original.removesuffix(closing)
+    agents.write_bytes(broken)
+    for options in ((), ('--all',)):
+        code, output = _static(tmp_path, *options)
+        assert code == 0 and 'impact: instructions:AGENTS.md:' in output and 'fictitious.py' not in output, output
+    before = _snapshot(tmp_path)
+    code, output = _flowguard(tmp_path, 'docs')
+    assert code == 2 and OWNER_END in output, output
+    assert _snapshot(tmp_path) == before
+
+    appended = broken + b'\n<!-- flowguard: about external.py:gone -->\nActual project text.\n'
+    agents.write_bytes(appended)
+    line = appended.splitlines().index(b'<!-- flowguard: about external.py:gone -->') + 1
+    code, output = _static(tmp_path)
+    assert code == 1 and 'impact: instructions:AGENTS.md:' in output and 'fictitious.py' not in output, output
+    [(red, _)] = _last(tmp_path, 'red: ')
+    assert red.startswith('red: about external.py:gone:') and f'AGENTS.md:{line}' in red, red
+
+
+@pytest.mark.parametrize('directive', ['about', 'generate'])
+@pytest.mark.parametrize('refresh_before_break', [False, True], ids=['old-region', 'regenerated-region'])
+def test_historical_unclosed_owner_quotes_do_not_hide_new_identically_spelled_markup(tmp_path, directive,
+                                                                                     refresh_before_break):
+    _every_task_project(tmp_path)
+    target = 'vanished.py:gone' if directive == 'about' else 'functions vanished.py'
+    marker = f'<!-- flowguard: {directive} {target} -->'
+    old_words = f'Keep the literal example {marker} for documentation.'
+    _write(tmp_path, {'docs/team.md': f'~~~text\n{old_words}\n~~~\n', '.flowguard/rules.toml': _owner_rules(
+        ('quotes', 'Keep the older examples.', f'doc docs/team.md "{old_words}"'))})
+    assert _flowguard(tmp_path, 'docs')[0] == 0
+    _commit(tmp_path, message='complete owner region with the old source')
+    agents = tmp_path / 'AGENTS.md'
+    old_region = agents.read_bytes()
+    assert old_words.encode() in old_region
+    replacement = (f'The revised authority retains an example of {marker}.' if refresh_before_break
+                   else 'Follow the newer documentation.')
+    _write(tmp_path, {
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/replacement.md"]\n',
+        'docs/replacement.md': f'~~~text\n{replacement}\n~~~\n',
+        '.flowguard/rules.toml': _owner_rules(
+            ('quotes', 'Follow the new examples.', f'doc docs/replacement.md "{replacement}"')),
+    })
+    if refresh_before_break:
+        assert _flowguard(tmp_path, 'docs')[0] == 0
+        assert replacement.encode() in agents.read_bytes() and old_words.encode() not in agents.read_bytes()
+    broken = agents.read_bytes().replace(OWNER_END.encode() + b'\n', b'')
+    agents.write_bytes(broken)
+    _commit(tmp_path, message='leave the delimiter broken while replacing the rule and its authority')
+    assert _flowguard(tmp_path, 'new-task')[0] == 0
+    code, output = _static(tmp_path)
+    assert code == 0 and 'vanished.py' not in output, output
+
+    suffix = 'Authored text.\n' if directive == 'about' else '<!-- flowguard: end -->\n'
+    appended = broken + f'\n{marker}\n{suffix}'.encode()
+    agents.write_bytes(appended)
+    line = appended.splitlines().index(marker.encode()) + 1
+    for options in ((), ('--all',)):
+        code, output = _static(tmp_path, *options)
+        assert code == 1, output
+        [(red, _)] = _last(tmp_path, 'red: ')
+        assert red.startswith(f'red: {directive} {target}:') and f'AGENTS.md:{line}' in red, red
+
+
+@pytest.mark.parametrize('kind,directive', [('document', 'about'), ('document', 'generate'), ('request', 'about'),
+                                          ('picked', 'about')])
+def test_a_shallow_baseline_uses_its_own_exact_rendering_for_unclosed_owner_rows(tmp_path, kind, directive):
+    origin, shallow = tmp_path / 'origin', tmp_path / 'shallow'
+    _every_task_project(origin)
+    target = 'vanished.py:gone' if directive == 'about' else 'functions vanished.py'
+    marker = f'<!-- flowguard: {directive} {target} -->'
+    words = f'Keep the literal example {marker} for documentation.'
+    if kind == 'request':
+        store_request(origin, f'~~~text\n{words}\n~~~\n'.encode(), identifier='R7')
+        citation = f'R7 "{words}"'
+    elif kind == 'picked':
+        offer = f'How to handle it?\n\n~~~text\nA. {words}\nB. Remove the examples.\n~~~\n'.encode()
+        store_choice(origin, b'A\n', offer, [f'A. {words}'], identifier='R7', selected=True)
+        citation = f'R7 picked "{words}"'
+    else:
+        _write(origin, {'docs/team.md': f'~~~text\n{words}\n~~~\n'})
+        citation = f'doc docs/team.md "{words}"'
+    _commit(origin, {'.flowguard/rules.toml': _owner_rules(('quotes', 'Keep the old examples.', citation))},
+            message='persist the authority for the literal example')
+    assert _flowguard(origin, 'docs')[0] == 0
+    agents = origin / 'AGENTS.md'
+    raw = agents.read_bytes()
+    assert words.encode() in raw and b'original unverifiable here' not in raw
+    agents.write_bytes(raw.replace(OWNER_END.encode() + b'\n', b''))
+    _commit(origin, message='keep a malformed baseline of the once generated region')
+    _git(tmp_path, 'clone', '--quiet', '--depth', '1', origin.as_uri(), str(shallow))
+    assert _git(shallow, 'rev-list', '--count', 'HEAD').strip() == '1'
+    assert _flowguard(shallow, 'new-task')[0] == 0
+    code, output = _static(shallow)
+    assert code == 0 and 'vanished.py' not in output, output
+
+    rules = shallow / '.flowguard/rules.toml'
+    rules.write_bytes(rules.read_bytes().replace(b'Keep the old examples.', b'This task has a different summary.'))
+    authored = (shallow / 'AGENTS.md').read_bytes() + f'\n{marker}\n'.encode()
+    authored += b'Authored text.\n' if directive == 'about' else b'<!-- flowguard: end -->\n'
+    (shallow / 'AGENTS.md').write_bytes(authored)
+    line = authored.splitlines().index(marker.encode()) + 1
+    for options in ((), ('--all',)):
+        code, output = _static(shallow, *options)
+        assert code == 1, output
+        [(red, _)] = _last(shallow, 'red: ')
+        assert red.startswith(f'red: {directive} {target}:') and f'AGENTS.md:{line}' in red, red
 
 
 @pytest.mark.parametrize('command', ['init', 'docs'])

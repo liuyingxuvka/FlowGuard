@@ -872,18 +872,64 @@ def test_every_task_rules_reaching_agents_not_repeated(tmp_path):
                     encoding='utf-8')
     baseline, data = git(root, 'rev-parse', 'HEAD'), cache.read(cfg)
     lines = cli._brief(cfg, data, baseline, '', runs=())
-    assert lines[1:] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task.',
-                         'rule.fee (AI summary): Rule for fee edits.']
+    assert lines[1:3] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task.',
+                          'rule.fee (AI summary): Rule for fee edits.']
+    assert lines[3].startswith("instructions:AGENTS.md: the owner's rules for every task differ"), lines
     lines = cli._brief(cfg, data, baseline, '', runs=(), budget=2)
     assert lines[1:] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task; '
-                         '+1 more: python -m flowguard show rules']
-    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always'})
+                         '+1 more: python -m flowguard show rules; '
+                         '+1 more: 1 instruction (python -m flowguard check --static --all)']
+    assert _run(root, 'docs')[0] == 0
+    lines = cli._brief(cfg, data, baseline, '', runs=())
     assert lines[1:] == ['rule.fee (AI summary): Rule for fee edits; +1 more: python -m flowguard show rules']
-    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always', 'fee'}, budget=2)
+    lines = cli._brief(cfg, data, baseline, '', runs=(), budget=2)
     assert lines[1:] == ['rule.fee (AI summary): Rule for fee edits; +1 more: python -m flowguard show rules']
     path.write_text('[rule.always]' + path.read_text(encoding='utf-8').partition('[rule.always]')[2], encoding='utf-8')
-    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always'})
+    lines = cli._brief(cfg, data, baseline, '', runs=())
     assert lines[1:] == ['1 owner rules: python -m flowguard show rules']
+
+
+def test_owner_region_drift_is_brief_line_otherwise(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    rules_toml(root, [('always', 'Rule for every task.', 'doc SPEC.txt "The fourth day stays refused."')])
+    catalog = root / '.flowguard/rules.toml'
+    catalog.write_bytes(catalog.read_bytes().replace(b'[rule.always]', b'[rule.always]\nevery_task = true'))
+    assert _run(root, 'docs')[0] == 0
+    agents = root / 'AGENTS.md'
+    agents.write_bytes(agents.read_bytes().replace(b'- Rule for every task.', b'- Outdated instructions.'))
+    git(root, 'add', 'AGENTS.md', '.flowguard/rules.toml')
+    git(root, 'commit', '--quiet', '-m', 'historical stale instructions')
+    code, text = _run(root, 'new-task')
+    lines = text.splitlines()
+    assert code == 0 and len(lines) <= 8, text
+    assert [line for line in lines if line.startswith('instructions:')] == [
+        "instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml"
+        ' -> python -m flowguard docs rewrites them',
+    ]
+    assert any(line.startswith('rule.always (every task, not in AGENTS.md yet)') for line in lines), text
+
+    assert _run(root, 'docs')[0] == 0
+    code, text = _run(root, 'new-task')
+    assert code == 0 and 'instructions:AGENTS.md' not in text and 'rule.always' not in text, text
+    assert '1 owner rules: python -m flowguard show rules' in text, text
+
+
+def test_a_stale_owner_region_does_not_repeat_a_rule_it_delivered_exactly(tmp_path):
+    root, _ = project(tmp_path, rules=0)
+    citation = 'doc SPEC.txt "The fourth day stays refused."'
+    rules_toml(root, [('alpha', 'Retain the first decision.', citation),
+                     ('beta', 'Keep the second decision.', citation)])
+    catalog = root / '.flowguard/rules.toml'
+    rules = catalog.read_bytes().replace(b'\ntext = ', b'\nevery_task = true\ntext = ')
+    catalog.write_bytes(rules)
+    assert _run(root, 'docs')[0] == 0
+    catalog.write_bytes(rules.replace(b'Keep the second decision.', b'Review the second decision.'))
+    code, text = _run(root, 'new-task')
+    assert code == 0 and len(text.splitlines()) <= 8, text
+    assert 'instructions:AGENTS.md: the owner' in text, text
+    rows = [line for line in text.splitlines() if line.startswith('rule.')]
+    assert len(rows) == 1 and rows[0].startswith('rule.beta (every task, not in AGENTS.md yet)'), text
+    assert 'Review the second decision' in rows[0] and '+1 more: python -m flowguard show rules' in rows[0], text
 
 
 def test_brief_keeps_long_every_task_rule_label(tmp_path):
@@ -893,7 +939,7 @@ def test_brief_keeps_long_every_task_rule_label(tmp_path):
     path = root / '.flowguard/rules.toml'
     path.write_text(path.read_text(encoding='utf-8') + 'every_task = true\n', encoding='utf-8')
     baseline = git(root, 'rev-parse', 'HEAD')
-    [line] = cli._brief(cfg, cache.read(cfg), baseline, '', runs=())[1:]
+    [line] = [line for line in cli._brief(cfg, cache.read(cfg), baseline, '', runs=()) if line.startswith('rule.')]
     assert '... (every task, not in AGENTS.md yet) (AI summary):' in line
     assert line.endswith('(python -m flowguard show rules)') and len(line) <= cli.BRIEF_WIDTH
 
