@@ -1,0 +1,402 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 9b29fea1..1fb0ddb8 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -784,7 +784,10 @@ def show_catalog(cfg, query, full=False):
+         lines.extend(_source_lines(source, valid, reason, archive, label_quote=True))
+         declarations = cited.get(rule.id, ())
+         if not declarations:
+-            lines.append('    cited by no intent test: nothing checks this rule against code')
++            if rule.sites:
++                lines.append('    nothing executes this rule; an edit of a place it governs prints its words')
++            else:
++                lines.append('    cited by no intent test: nothing checks this rule against code')
+         for item in declarations:
+             lines.append(f'    cited by {item["file"]}:{item["line"]} {item["id"]}')
+             lines.append('      ' + _catalog_result(data, item))
+@@ -857,8 +860,60 @@ def _structure_line(cfg, issue):
+     return f'structure: {issue.text} -> ' + '; '.join(f'known.{entry.id}: {step(entry)}' for entry in naming)
+ 
+ 
++def _catalog_site_context(graph, found, path, node, site):
++    """Exact governing rule sites, and catalog sites one proved call away from a displayed file or function."""
++    from .sources import site_navigation, site_neighbors
++    if path is None and node is None and site is None:
++        return {}, {}
++    navigation = site_navigation(graph, found)
++    if not navigation:
++        return {}, {}
++    ident = node['id'] if node else None
++
++    def direct(place, declarations):
++        if path is not None:
++            file = place.partition(':')[0]
++            return file == path or path == '.' or file.startswith(path + '/')
++        return place == site or ident in declarations
++
++    governed = {}
++    for name, places in navigation.items():
++        if name.startswith('rule.'):
++            matched = sum(direct(place, declarations) for place, declarations in places.items())
++            if matched:
++                governed[name] = matched, len(set(found.rules[name.removeprefix('rule.')].sites))
++    if path is not None and (graph.root / path).is_file():
++        targets = [row[0] for row in graph.con.execute(
++            "SELECT id FROM node WHERE file = ? AND kind IN ('function', 'method')", (path,))]
++    else:
++        targets = [ident] if node and node['kind'] in ('function', 'method') else []
++    related = {}
++    if targets:
++        callees, callers = site_neighbors(graph.resolved_calls(), targets)
++        for name, places in navigation.items():
++            for label, neighbors in (('calls', callees), ('called by', callers)):
++                matched = [place for place, declarations in places.items() if declarations & neighbors]
++                if matched:
++                    related.setdefault(name, []).append(f'{label} {", ".join(matched)}')
++    return governed, related
++
++
++def _governing_rule_lines(cfg, found, governed):
++    from .signals import _rule_site_quote
++    from .sources import catalog_authority, parse, shared_archive, wording
++    archive = shared_archive(cfg.root)
++    rows = [(name, found.rules[name.removeprefix('rule.')], counts) for name, counts in governed.items()]
++    sources = [parse(rule.source, strict=True) for _, rule, _ in rows]
++    archive.read([source.rids[0] for source in sources if source.rids])
++    for (name, rule, (here, total)), source in zip(rows, sources):
++        holds = catalog_authority(source, cfg, archive)[0]
++        quote = _rule_site_quote(wording(rule, source, holds, archive), name).exact
++        count = f' ({here} of {total} places)' if total > 1 else ''
++        yield f'{name} governs this{count}: {quote}'
++
++
+ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(), symbol=None, also=(), full=False,
+-                hidden=None, described=()):
++                hidden=None, described=(), site=None):
+     """The first lines of `show NAME` and `show PATH` (`path` is the query's file or folder when it names one, else
+     None; `node` the map node of a site query `path:symbol`, `symbol` the symbol of one that names no node, compared
+     in its place; `also` a rule's anchors, whose known entries its view lists too), the ids of the intent rules
+@@ -905,7 +960,9 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
+     from .owners import agreement_heads, field_spellings, model_known
+     from .signals import family_of
+     from .sources import RULE_FORM, catalog, parse, rule_wordings
+-    node = node or (graph.node(graph.canonical(query) or query) if ':' in query else None)
++    candidate = node or (graph.node(graph.canonical(query) or query) if ':' in query else None)
++    located = node if site else candidate
++    node = candidate
+     folder = path                   # `_repository_path`: './app/' is 'app'
+     name = symbol or query          # what a site's symbol, a finding or an agreement's name is compared with
+     folded, spellings = name.casefold(), field_spellings(graph)
+@@ -997,8 +1054,14 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
+             if match:
+                 cited.add(match[1])
+     lines += [f'rule {rid}: {data["summary"]["rules"][rid]["decides"]}' for rid in rules]
+-    visible_rules = (rule for rule in found.rules.values() if rule.id in cited or quoted(rule.source))
++    governed, nearby = _catalog_site_context(graph, found, path, located, site)
++    lines += list(_governing_rule_lines(cfg, found, governed)) if governed else []
++    visible_rules = [rule for rule in found.rules.values()
++                     if f'rule.{rule.id}' not in governed and (rule.id in cited or quoted(rule.source))]
+     lines += [_rule_line(said, pointer=True) for said in rule_wordings(visible_rules, cfg)]
++    already = {*governed, *(f'rule.{rule.id}' for rule in visible_rules), *(f'known.{entry.id}' for entry in listed)}
++    lines += [f'nearby {name}: {"; ".join(edges)} (python -m flowguard show {name})'
++              for name, edges in nearby.items() if name not in already]
+     for agreement, line, file, names in heads:
+         if agreement in anchored:
+             continue
+@@ -1808,7 +1871,7 @@ def show(cfg, query=None, *, full=False, last=False):
+         concerning, listed, known = _concerning(cfg, data, graph, index, query, path=path, node=target,
+                                                 anchored={query} if anchors else (),
+                                                 symbol=name if site and target is None else None, full=full, hidden=hidden,
+-                                                described=described)
++                                                described=described, site=f'{file}:{name}' if site else None)
+         from .differences import display        # a known entry's words may hold what the console cannot show
+         # Every view begins with its header, the map notice and what concerns the query (gate-6: an anchor's view; gate-4:
+         # a site query, a map id and a module or document view began with their node or module line, the Map line in
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index 5e177d40..aef9f079 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -1230,7 +1230,8 @@ def site_resolver(graph, change=None):
+     Markdown file's path alone (`docs/setup.md`) names that document: no node, the file itself. `problem` is '' when
+     the site names exactly one function, method, object.method, constant or Model.field of its file; on a .sql file,
+     one table or table.column its statements name (`_sql_site`). `text_edits=False` leaves a function's comment
+-    and whitespace edits out of its file evidence without changing how other kinds of site are resolved."""
++    and whitespace edits out of its file evidence without changing how other kinds of site are resolved.
++    With `include_writers=False`, navigation gets only nodes named by the site, without a field's writers."""
+     from .anchors import _agreement_positions
+     from .owners import row_function
+     modules, errors = {}, {}
+@@ -1247,7 +1248,7 @@ def site_resolver(graph, change=None):
+             written[symbol] = graph.writes(symbol, fold=False)
+         return written[symbol]
+ 
+-    def resolve(site, *, text_edits=True):
++    def resolve(site, *, text_edits=True, include_writers=True):
+         nodes, files = set(), set()
+         path, colon, symbol = site.rpartition(':')
+         if not colon and site.endswith('.md'):
+@@ -1316,14 +1317,45 @@ def site_resolver(graph, change=None):
+             def held(rows):
+                 return [row for row in rows if dot or symbol.casefold() in
+                         {str(row.get('model') or '').casefold(), str(row.get('table') or '').casefold()}]
+-            nodes.update(row_function(row) for row in held(writes(symbol)))
+-            if change is not None and change.baseline:
+-                nodes.update(row_function(row) for row in held(change.baseline_writes(symbol)))
++            if include_writers:
++                nodes.update(row_function(row) for row in held(writes(symbol)))
++                if change is not None and change.baseline:
++                    nodes.update(row_function(row) for row in held(change.baseline_writes(symbol)))
+             files.add(path)
+         return nodes, files, ''
+     return resolve
+ 
+ 
++def site_navigation(graph, catalog):
++    """Validated explicit places by qualified record name, with IDs of the declarations those places name."""
++    entries = [(f'{table}.{entry.id}', entry.sites)
++               for table, records in (('rule', catalog.rules), ('known', catalog.known))
++               for entry in records.values() if entry.sites and (table == 'rule' or entry.act != 'reviewed')]
++    if not entries:
++        return {}
++    resolve = site_resolver(graph)
++    held = {}
++    navigation = {}
++    for name, sites in entries:
++        valid = {}
++        for site in sites:
++            if site not in held:
++                nodes, _, problem = resolve(site, include_writers=False)
++                held[site] = None if problem else frozenset(nodes)
++            if held[site] is not None:
++                valid[site] = held[site]
++        if valid:
++            navigation[name] = valid
++    return navigation
++
++
++def site_neighbors(calls, nodes):
++    """The direct callees and callers of the given declarations, using only the map's resolved edges."""
++    down, up = calls
++    return (set().union(*(down.get(node, ()) for node in nodes)),
++            set().union(*(up.get(node, ()) for node in nodes)))
++
++
+ def named_test(graph, name):
+     """(node, '') of the pytest test a `calibrated_by=` name names (`parse_test_name`): the test function or method of
+     its file on the map, each class part a class directly holding the next part; the `[parameter id]` is left to the
+@@ -1658,6 +1690,14 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
+                 continue
+             scope = ('now applies to every task' if current.every_task else 'no longer applies to every task'
+                      ) if current.every_task != entry.every_task else ''
++            for site in dict.fromkeys(entry.sites):
++                if site not in current.sites:
++                    lines.append(Line('loosened', f'loosened:{subject}:site:{site}', '',
++                                      f'{subject} no longer governs {site}', LOOSENED_STEP, (site,)))
++            for site in dict.fromkeys(current.sites):
++                if site not in entry.sites:
++                    lines.append(Line('recorded', f'recorded:{subject}:site:{site}', '',
++                                      f'{subject} now governs {site}', places=(site,)))
+             if entry.source != current.source:
+                 revised = f'{subject} changed source' + (f' and {scope}' if scope else '')
+                 add(subject, RULES, revised, detail=(f'source: {entry.source} -> {current.source}',))
+diff --git a/tests/intent_engine/test_rule_sites.py b/tests/intent_engine/test_rule_sites.py
+index 490f8eb2..d8a6e07a 100644
+--- a/tests/intent_engine/test_rule_sites.py
++++ b/tests/intent_engine/test_rule_sites.py
+@@ -298,3 +298,196 @@ def test_shallow_history_does_not_turn_stored_bytes_into_verified_original(tmp_p
+     output, saved = _static(root, capsys)
+     assert 'stored quote R2; original unverifiable here' in _impact(output)
+     assert 'owner R2:' not in _find(saved)[0]['text']
++
++
++def _show_site(root, capsys, query):
++    status = cli.main(['--root', str(root), 'show', query])
++    output = capsys.readouterr().out
++    assert status == 0, output
++    return output.splitlines()
++
++
++def test_show_path_symbol_lists_governing_rule(tmp_path, capsys, rule_sites):
++    root = _project(tmp_path, {'fee': ['app/fees.py:late_fee', 'web/service.ts:close'],
++                               'constant': ['web/service.ts:LIMIT'],
++                               'partial': ['app/fees.py:late_fee', 'app/fees.py:missing']}, **{
++        'other/fees.py': 'def late_fee(days):\n    return days * 5\n',
++    })
++    fee = 'rule.fee governs this (1 of 2 places): owner R1: "Keep it."'
++    for query in ('app/fees.py', 'app/fees.py:late_fee', './app/fees.py:late_fee'):
++        shown = _show_site(root, capsys, query)
++        assert [line for line in shown if line.startswith('rule.fee')] == [fee], shown
++    for query in ('app/fees.py:Order.accept', 'other/fees.py:late_fee'):
++        assert not any('rule.fee' in line for line in _show_site(root, capsys, query))
++    assert ('rule.partial governs this (1 of 2 places): owner R1: "Keep it."'
++            in _show_site(root, capsys, 'app/fees.py:late_fee'))
++    cli.main(['--root', str(root), 'show', 'app/fees.py:missing'])
++    assert 'rule.partial governs this' not in capsys.readouterr().out
++    shown = _show_site(root, capsys, 'web/service.ts:LIMIT')
++    assert 'rule.constant governs this: owner R1: "Keep it."' in shown
++    held = _show_site(root, capsys, 'rule.fee')
++    assert '    nothing executes this rule; an edit of a place it governs prints its words' in held
++    _write(root, {'.flowguard/rules.toml': (root / '.flowguard/rules.toml').read_text().replace('R1 "Keep it."', 'R1 "Missing"')})
++    assert 'rule.fee governs this (1 of 2 places): its source does not hold' in _show_site(root, capsys, 'app/fees.py')
++
++
++def test_governing_document_does_not_repeat_old_source_listing(tmp_path, capsys, rule_sites):
++    root = _project(tmp_path, {}, **{
++        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/fees.md"]\n',
++        'docs/fees.md': '# Fees\nKeep the rate.\n'})
++    _rule(root, 'fees', ['docs/fees.md'], 'doc docs/fees.md "Keep the rate."')
++    shown = _show_site(root, capsys, 'docs/fees.md')
++    assert [line for line in shown if line.startswith('rule.fees')] == [
++        'rule.fees governs this: doc docs/fees.md: "Keep the rate."'
++    ]
++
++
++def test_governing_site_keeps_executable_citation_without_duplicate_catalog_rule(tmp_path, capsys, rule_sites):
++    root = _project(tmp_path, {'limit': ['window.py:available']}, **{
++        'window.py': '''
++            # flowguard: same WINDOW
++            def available(days):
++                return days <= 3
++        ''',
++        'tests/intent/window.py': '''
++            from flowguard.intent import rule
++
++            @rule('LIMIT', decides='availability', source='rule.limit', fields={'days': int}, anchor='WINDOW')
++            def LIMIT(days):
++                return days <= 3
++        ''',
++    })
++    shown = _show_site(root, capsys, 'window.py:available')
++    assert 'rule LIMIT: availability' in shown, shown
++    assert [line for line in shown if line.startswith('rule.limit')] == [
++        'rule.limit governs this: owner R1: "Keep it."'
++    ]
++    held = _show_site(root, capsys, 'rule.limit')
++    assert any('cited by tests/intent/window.py:' in line for line in held)
++    assert not any('nothing executes this rule' in line for line in held)
++
++
++def test_site_removed_is_loosened(tmp_path, capsys, rule_sites):
++    here, there, stays = 'app/fees.py:late_fee', 'web/service.ts:close', 'app/fees.py:GRACE_DAYS'
++    root = _project(tmp_path, {'fee': [here, there, stays]})
++    store_request(root, b'Keep it again.\n', identifier='R2')
++    _commit(root, 'record the other original without changing the rule')
++    _rule(root, 'fee', [stays], 'R2 "Keep it again."')
++    output, saved = _static(root, capsys)
++    loosening = [line for line in saved if line['kind'] == 'loosened']
++    assert {line['text'] for line in loosening} == {
++        f'rule.fee no longer governs {here}', f'rule.fee no longer governs {there}', 'rule.fee changed source'
++    }
++    assert len({line['name'] for line in loosening}) == 3
++    assert len([line for line in output.splitlines() if line.startswith('loosened: ')]) == 3
++    assert '0 red' in output
++    assert all('loosening an agreement is the owner\'s decision' in line['step'] for line in loosening)
++
++
++def test_site_added_is_recorded(tmp_path, capsys, rule_sites):
++    stays, first, second = 'app/fees.py:late_fee', 'web/service.ts:close', 'app/fees.py:GRACE_DAYS'
++    root = _project(tmp_path, {'fee': [stays]})
++    _rule(root, 'fee', [first, stays, second, second], 'R1 "Keep it."')
++    output, saved = _static(root, capsys)
++    notices = [line for line in saved if line['kind'] in ('recorded', 'loosened')]
++    assert [line['text'] for line in notices] == [
++        f'rule.fee now governs {first}', f'rule.fee now governs {second}'
++    ]
++    assert len({line['name'] for line in notices}) == 2
++    assert '0 red' in output and '2 recorded' in output
++    recorded = next(line for line in output.splitlines() if line.startswith('recorded: '))
++    assert 'rule.fee now governs service.ts:close' in recorded
++    assert 'rule.fee now governs fees.py:GRACE_DAYS' in recorded
++    assert 'loosened: ' not in output
++    _commit(root, 'keep both new sites')
++    assert cli.main(['--root', str(root), 'new-task']) == 0
++    capsys.readouterr()
++    # No entry change is counted when only list order and duplicate spelling change.
++    _rule(root, 'fee', [stays, second, first], 'R1 "Keep it."')
++    _, saved = _static(root, capsys)
++    assert not [line for line in saved if line['kind'] in ('recorded', 'loosened')]
++
++
++def test_one_hop_rule_and_known_navigation_stays_out_of_reports(tmp_path, capsys, rule_sites):
++    root = _project(tmp_path, {
++        'caller': ['entry.py:submit'], 'callee': ['worker.py:perform', 'worker.py:preview'],
++        'distant': ['detail.py:compute'], 'local': ['focus.py:work'], 'guess': ['shadow.py:perform'],
++    }, **{
++        'entry.py': 'from focus import work\n\ndef submit(days):\n    return work(days)\n',
++        'focus.py': '''
++            from worker import perform, preview
++
++            def work(days):
++                return perform(days) + preview(days)
++
++            def ambiguous(receiver, days):
++                return receiver.perform(days)
++        ''',
++        'worker.py': '''
++            from detail import compute
++
++            def perform(days):
++                return compute(days)
++
++            def preview(days):
++                return compute(days) + 1
++        ''',
++        'detail.py': 'def compute(days):\n    return days * 2\n',
++        'shadow.py': 'def perform(days):\n    return days * 9\n',
++        '.flowguard/known.toml': '''
++            [known.review]
++            act = "leave"
++            why = "Settled before this task."
++            sites = ["worker.py:perform", "worker.py:preview"]
++        ''',
++    })
++    expected = [
++        'nearby rule.caller: called by entry.py:submit (python -m flowguard show rule.caller)',
++        'nearby rule.callee: calls worker.py:perform, worker.py:preview (python -m flowguard show rule.callee)',
++        'nearby known.review: calls worker.py:perform, worker.py:preview (python -m flowguard show known.review)',
++    ]
++    for query in ('focus.py', 'focus.py:work'):
++        shown = _show_site(root, capsys, query)
++        assert [line for line in shown if line.startswith('nearby ')] == expected, shown
++        assert 'rule.local governs this: owner R1: "Keep it."' in shown
++    shown = _show_site(root, capsys, 'focus.py:ambiguous')
++    assert not any(line.startswith('nearby ') for line in shown), shown
++    _write(root, {'focus.py': (root / 'focus.py').read_text().replace('preview(days)', 'preview(days + 1)')})
++    for flags in (['--static'], ['--static', '--all']):
++        assert cli.main(['--root', str(root), 'check', *flags]) == 0
++        output = capsys.readouterr().out
++        assert 'impact: rule.local' in output
++        assert 'nearby ' not in output
++
++
++def test_one_hop_typescript_uses_bound_imported_members_only(tmp_path, capsys, rule_sites):
++    root = _project(tmp_path, {'approved': ['web/approve.ts:service.approve']}, **{
++        'web/approve.ts': 'export const service = { approve(days: number) { return days; } };\n',
++        'web/entry.ts': '''
++            import { service } from './approve.js';
++            export function lookup(days: number) { return service.approve(days); }
++            export function ambiguous(other: { approve(days: number): number }, days: number) { return other.approve(days); }
++        ''',
++    })
++    found = 'nearby rule.approved: calls web/approve.ts:service.approve (python -m flowguard show rule.approved)'
++    assert found in _show_site(root, capsys, 'web/entry.ts:lookup')
++    shown = _show_site(root, capsys, 'web/entry.ts:ambiguous')
++    assert not any(line.startswith('nearby ') for line in shown), shown
++
++
++def test_a_field_is_not_a_call_neighbor_of_its_writer(tmp_path, capsys, rule_sites):
++    root = _project(tmp_path, {'state': ['order.py:Order.status'], 'accept': ['order.py:Order.accept']}, **{
++        'order.py': '''
++            class Order:
++                def accept(self):
++                    self.status = "accepted"
++
++                def approve(self):
++                    return self.accept()
++        ''',
++    })
++    assert 'rule.state governs this: owner R1: "Keep it."' in _show_site(root, capsys, 'order.py:Order.status')
++    shown = _show_site(root, capsys, 'order.py:Order.approve')
++    assert [line for line in shown if line.startswith('nearby ')] == [
++        'nearby rule.accept: calls order.py:Order.accept (python -m flowguard show rule.accept)'
++    ], shown

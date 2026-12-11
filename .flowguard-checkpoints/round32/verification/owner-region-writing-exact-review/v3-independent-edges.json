@@ -1,0 +1,37 @@
+{
+  "alias-dotdot": {
+    "exit": 0,
+    "changed": [
+      "nested/ordinary-target.data"
+    ],
+    "doc_lines": [
+      "alias.md:1 generate constants app.ts: rewritten"
+    ],
+    "actual_target": "nested/ordinary-target.data",
+    "actual_target_unchanged": false,
+    "unrelated_target_overwritten": false
+  },
+  "indented-claude": {
+    "preview_exit": 0,
+    "planned": [
+      "conftest.py",
+      ".flowguard/pytest-enabled",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py",
+      ".flowguard/ci.yml",
+      "AGENTS.md",
+      "CLAUDE.md"
+    ],
+    "init_exit": 0,
+    "held_was_active": true,
+    "claude_was_refreshed": true
+  },
+  "request-hint": {
+    "exit": 0,
+    "lines": [
+      "stored R8 (request, sha 062b6ed2e87c, 38 bytes)",
+      "R8 holds 38 bytes; without --offer the archive does not keep the options it answers (req add REPLY --offer FILE --picked TEXT stores them)",
+      "if these words set a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] text = \"...\" source = 'R8 \"<exact words>\"'"
+    ]
+  }
+}

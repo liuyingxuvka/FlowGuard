@@ -1,0 +1,410 @@
+{
+  "without-every-task": {
+    "show AGENTS.md": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [],
+      "lines": [
+        "show AGENTS.md",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md"
+      ]
+    },
+    "new-task": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/task.sqlite"
+      ],
+      "lines": [
+        "FlowGuard 7.0 brief, baseline b31fa7a88b6e (the change is this whole working tree's difference from it); new task from HEAD b31fa7a88b6e",
+        "task start recorded now at HEAD b31fa7a (none was recorded)",
+        "rule.demo (AI summary): Preserve the synthetic example."
+      ]
+    },
+    "init": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite",
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "conftest.py",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py"
+      ],
+      "lines": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI."
+      ]
+    }
+  },
+  "managed": {
+    "show AGENTS.md": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [],
+      "lines": [
+        "show AGENTS.md",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md",
+        "  CLAUDE.md"
+      ]
+    },
+    "new-task": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/task.sqlite"
+      ],
+      "lines": [
+        "FlowGuard 7.0 brief, baseline 050aead08709 (the change is this whole working tree's difference from it); new task from HEAD 050aead08709",
+        "task start recorded now at HEAD 050aead (none was recorded)",
+        "1 owner rules: python -m flowguard show rules",
+        "CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard 7.0 writes: python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs (+1 more: python -m flowguard show AGENTS.md)"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite",
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "CLAUDE.md",
+        "conftest.py",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py"
+      ],
+      "lines": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI.",
+        "CLAUDE.md: its FlowGuard rules block is rewritten"
+      ]
+    },
+    "docs": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/map.sqlite"
+      ],
+      "lines": [
+        "no generated region is out of date"
+      ]
+    },
+    "exact_refresh": true,
+    "no_owner_insert": true
+  },
+  "managed-with-import": {
+    "show AGENTS.md": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [],
+      "lines": [
+        "show AGENTS.md",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "Kept existing .flowguard/ci.yml.",
+        "init paths:",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py (existing sentinel)",
+        "  AGENTS.md"
+      ]
+    },
+    "new-task": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/map.sqlite"
+      ],
+      "lines": [
+        "FlowGuard 7.0 brief, baseline 050aead08709 (the change is this whole working tree's difference from it); new task from HEAD 050aead08709",
+        "1 owner rules: python -m flowguard show rules"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [],
+      "lines": [
+        "Kept existing .flowguard/ci.yml.",
+        "Initialized intent sentinel, pytest plugin. AGENTS.md contains seven instructions for the coding AI."
+      ]
+    }
+  },
+  "shielded-vendor": {
+    "show AGENTS.md": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [],
+      "lines": [
+        "show AGENTS.md",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md"
+      ]
+    },
+    "new-task": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [
+        ".flowguard/cache/task.sqlite"
+      ],
+      "lines": [
+        "FlowGuard 7.0 brief, baseline ff736e5262bd (the change is this whole working tree's difference from it); new task from HEAD ff736e5262bd",
+        "task start recorded now at HEAD ff736e5 (none was recorded)",
+        "1 owner rules: python -m flowguard show rules",
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite",
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "conftest.py",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py"
+      ],
+      "lines": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI."
+      ]
+    },
+    "docs": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/map.sqlite"
+      ],
+      "lines": [
+        "no generated region is out of date"
+      ]
+    },
+    "external_unchanged": true,
+    "local_unchanged": true,
+    "still_links": true
+  },
+  "recorded-claude-link": {
+    "show AGENTS.md": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [],
+      "lines": [
+        "show AGENTS.md",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md"
+      ]
+    },
+    "new-task": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/task.sqlite"
+      ],
+      "lines": [
+        "FlowGuard 7.0 brief, baseline 8e125e41b24a (the change is this whole working tree's difference from it); new task from HEAD 8e125e41b24a",
+        "task start recorded now at HEAD 8e125e4 (none was recorded)",
+        "1 owner rules: python -m flowguard show rules",
+        "CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard 7.0 writes: python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs (+1 more: python -m flowguard show AGENTS.md)"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite",
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "conftest.py",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py"
+      ],
+      "lines": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI."
+      ]
+    },
+    "docs": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/map.sqlite"
+      ],
+      "lines": [
+        "no generated region is out of date"
+      ]
+    },
+    "bytes_unchanged": true
+  },
+  "ancestor-setup": {
+    "show AGENTS.md": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [],
+      "lines": [
+        "show AGENTS.md",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md"
+      ]
+    },
+    "new-task": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/.gitignore",
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite"
+      ],
+      "lines": [
+        "FlowGuard 7.0 brief, baseline 08c92d40658a (the change is this whole working tree's difference from it); new task from HEAD 08c92d40658a",
+        "task start recorded now at HEAD 08c92d4 (none was recorded)",
+        "rule.demo (every task, not in AGENTS.md yet) (AI summary): Preserve the synthetic example.",
+        "R7 is stored in <isolated-synthetic-root>/u13b-boundaries-v1/ancestor-setup and not in this checkout (committed there)",
+        "instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them (+1 more: python -m flowguard show AGENTS.md)"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite",
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "AGENTS.md",
+        "conftest.py",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py"
+      ],
+      "lines": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI."
+      ]
+    },
+    "ancestor_unchanged": true,
+    "nested_vendor_unchanged": true
+  },
+  "crowded": {
+    "new-task": {
+      "code": 0,
+      "claude": [],
+      "notices": 0,
+      "changed": [
+        ".flowguard/cache/task.sqlite"
+      ],
+      "lines": [
+        "FlowGuard 7.0 brief, baseline aa6bf6f6826e (the change is this whole working tree's difference from it); new task from HEAD aa6bf6f6826e",
+        "task start recorded now at HEAD aa6bf6f (none was recorded)",
+        "rule.demo (every task, not in AGENTS.md yet) (AI summary): Preserve the synthetic example.",
+        "rule.extra0 (AI summary): Explain requirement 0.",
+        "rule.extra1 (AI summary): Explain requirement 1.",
+        "rule.extra2 (AI summary): Explain requirement 2; +9 more: python -m flowguard show rules",
+        "instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them (+2 more: python -m flowguard show CLAUDE.md; python -m flowguard show AGENTS.md)"
+      ]
+    },
+    "show AGENTS.md": {
+      "code": 0,
+      "claude": [
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file"
+      ],
+      "notices": 1,
+      "changed": [],
+      "lines": [
+        "show AGENTS.md",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "Claude Code may skip AGENTS.md by default -> check that its project instructions import the shared file",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md",
+        "  CLAUDE.md"
+      ]
+    }
+  }
+}
