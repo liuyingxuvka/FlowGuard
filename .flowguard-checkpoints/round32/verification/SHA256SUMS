@@ -94,6 +94,13 @@ bb2b0f60c3a9bd557a1bac98828f0caa16abc9b7f9c08067b24b007e16d5acd7  ./removals/r4-
 622a2f6a67eb2016435f9c0e2e9130aa7f8cb4cdd1358bdc8debe888dece7785  ./removals/r4-options.md
 8033850b7d633f6d667621aa75fc1247052b4042f65e1f2a1089dc0a0d409650  ./removals/r6-input-paths.md
 c56678481537e53de50acd1409dd2abd97b763c65394ff8364e50a748fb124ab  ./removals/r6-paths.md
+23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./run-report-draft/base
+1b68fa1c522b5d2f19a155ca8043678f381a125f2444f8422c23cbb479ec6e3a  ./run-report-draft/candidate.patch
+1ead07f30d62f957d6e8db31e0e520d2552724c4cc6de5ea5758c8b4da1801fc  ./run-report-draft/d3-incomplete-controls.json
+a033fc26eed84d548ee4c39cd7df973c7cb981b07017fa100e1128ba392b2778  ./run-report-draft/d3-synthetic-pairs.json
+52ef7929a37741d2471df37bc2362a0eed65d28ad163968b98014e0f178c8cb2  ./run-report-draft/reconstruction.md
+4612153d4dedd363cdb830d43b46585b8fb52030a6433a58ef612fd30535770f  ./run-report-draft/sha256
+763fcab361188bfee963312c791f23edd5ff200787456904d765e84d69127b5e  ./run-report-draft/tree
 da1c5c67aa4178291eda03e9154f203ff752422c8240c6192ec7766a6a9580a1  ./s6-candidate-counts.json
 fd35f04e2542e5e01717800baae52c859ead615e251f485b81aeefb64a39e549  ./u10a-sentinel-control/colliding-name.json
 7d299b058f3f5c20ad9b58a76206767c7d810b46517c89132f920d9ee85ced7e  ./u10a-sentinel-control/reserved-path-ordinary.json
