@@ -71,6 +71,12 @@ e6b94aa1bc589249d8bedece43deab5418e9f495c9564868c52a9097e8d12c51  ./native-outco
 8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./native-outcome-controls/vitest-controls.receipt
 32be93e459b77063ee408f62e0f55f5ee5d2acb0fe8ec83b86745c3de76b8f90  ./native-outcome-controls/vitest-observed.json
 03eed6a301ecdd955cb483702221b5953b7f0fbe21717ebac0338ef1d7ccc4c8  ./native-outcome-controls/vitest.config.mjs
+df6b47727dcb29447e075ff0b4e21c0716ad3b94bd0bf26c0864a821fd94715c  ./native-retry-cause-draft/base
+6b81374d11e6100341fd31d50d0edfd8bdd2b8522804e60182641732f9132346  ./native-retry-cause-draft/candidate.patch
+3c3a3f412fca5b3b4af87e010f51643be7079b671591298033a911a1dd2d4a08  ./native-retry-cause-draft/focused.receipt
+e5399eac6994a7b846bbfe4a4cf884e576b0c6727d07751c38bdd7785f468ff6  ./native-retry-cause-draft/sha256
+2d46a3c5e5c4c60879a7c06dde5fba5730e9812ed4905c6623a4e468587cd805  ./native-retry-cause-draft/status.md
+b2bdd84b60ef774a56001c6e6ce898afd2f2899ef0de9bcccf3f20a44c9b690b  ./native-retry-cause-draft/tree
 04e7e989a17e53e59e32eec00d9a81e6de41df07d0aada6a9030cbaba326d9e0  ./r2/candidate-and-migration.sh
 e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
 dc6006a9a7c87af1eb484a19be31309c9aba812b964b0aa6a36dd32b904ac949  ./r2/per_home_flow_fixture.py
