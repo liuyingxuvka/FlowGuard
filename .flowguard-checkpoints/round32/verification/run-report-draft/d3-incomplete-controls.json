@@ -1,0 +1,6 @@
+{
+  "no-current-receipt": "the altered receipt was rejected",
+  "old-complete-receipt": "the altered receipt was rejected",
+  "without-probe": "the altered receipt was rejected",
+  "wrapper-exit-mismatch": "the altered receipt was rejected"
+}
