@@ -4,9 +4,13 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+import os
 from pathlib import Path
+import re
+from dataclasses import dataclass
 
-from flowguard.map.common import MapError, content_digest, git_blob, git_blob_batches, git_run, normalize_newlines
+from flowguard.map.common import (MapError, content_digest, git_blob, git_blob_batches, git_common_directory, git_head,
+                                  git_path_object, git_read_scope, git_run, normalize_newlines, sha256_bytes)
 from .cache import scan
 
 
@@ -41,6 +45,292 @@ def check(cfg, base=None):
                 continue
             red.append(f'row removed or narrowed without retired=: {rid} {old["file"]}:{row["line"]} -> retain the case or retire it with a reason')
     return red
+
+
+_BLAME_ROW = re.compile(rb'([0-9a-f]{40}(?:[0-9a-f]{24})?) [0-9]+ ([0-9]+)(?: [0-9]+)?')
+_PIN_RECORD = 'known_pin_record:v1:'
+_PIN_SITES = 'known_pin_sites:v1:'
+
+
+@dataclass(frozen=True)
+class KnownPin:
+    state: str
+    text: str
+    detail: tuple[str, ...] = ()
+
+
+def _known_pin_context(root, *, verify=False):
+    """The exact HEAD and real shallow roots. Replacement graphs do not attest a committed recording."""
+    from flowguard.map.records import _shallow_boundaries
+
+    common = git_common_directory(root)
+    if common is None or (head := git_head(root)) is None:
+        return None, 'not pinned: no committed Git history'
+    if verify:
+        head = git_run(root, 'rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
+    refs = os.environ.get('GIT_REPLACE_REF_BASE', 'refs/replace/')
+    if git_run(root, 'for-each-ref', '--format=%(refname)', refs).stdout or (common / 'info/grafts').exists() \
+            or os.environ.get('GIT_GRAFT_FILE'):
+        return None, 'not pinned: Git replacement or graft history cannot attest this question'
+    return (head, sorted(_shallow_boundaries(root, fresh=True))), ''
+
+
+def _known_content(raw):
+    from .sources import _load
+
+    if raw is None:
+        return {}
+    data, _ = _load(raw)
+    if data is None or not isinstance(entries := data.get('known', {}), dict):
+        return None
+    return entries
+
+
+def _question(fields):
+    """An asked date or a permutation of the same sites does not record a new question."""
+    from .sources import KNOWN_KEYS
+
+    return (tuple(sorted(set(fields['sites']))), *(fields[key] for key in KNOWN_KEYS if key not in ('asked', 'sites')))
+
+
+def _question_at(cfg, revision, records, identifier):
+    from .sources import _known_entry
+
+    if records is None:
+        return None
+    if not isinstance(value := records.get(identifier), dict):
+        return ()
+    fields, problems = _known_entry(cfg, value, revision)
+    return () if problems else _question(fields)
+
+
+def _known_blame(root, head, path):
+    """(origin, boundary) for each physical line, from complete porcelain rows."""
+    held, line, boundary = {}, None, False
+    data = git_run(root, 'blame', '--line-porcelain', '--ignore-revs-file', '', head, '--', path).stdout
+    for raw in data.split(b'\n'):
+        if match := _BLAME_ROW.fullmatch(raw):
+            line = int(match[2])
+            commit, boundary = match[1].decode('ascii'), False
+        elif line is not None and raw == b'boundary':
+            boundary = True
+        elif line is not None and raw.startswith(b'\t'):
+            held[line] = commit, boundary
+            line = None
+    return held
+
+
+def _known_ancestors(cfg, head, path):
+    """Path history with unchanged commits elided and all merge parents retained by Git's parent rewriting."""
+    output = git_run(cfg.root, 'log', '--full-history', '--parents', '--topo-order', '--no-follow', '--no-renames',
+                     '--no-show-signature', '--no-notes', '--no-color', '--format=%H %P', head, '--', path).stdout
+    ancestry = {row[0]: tuple(row[1:]) for raw in output.decode('ascii').splitlines() if (row := raw.split())}
+    blobs = git_blob_batches(cfg.root, {revision: [path] for revision in ancestry}, verify_allowed=(0,))
+    by_data, records = {}, {}
+    for revision in ancestry:
+        selected = blobs.get(revision, {})
+        raw = selected[path] if path in selected else git_blob(cfg.root, revision, path)
+        if raw not in by_data:
+            by_data[raw] = _known_content(raw)
+        records[revision] = by_data[raw]
+    return ancestry, records
+
+
+def _known_origin(cfg, head, boundaries, blame, identifier, material, ancestry, records):
+    """Find one complete recording, following every same-record parent without ordering branches by dates."""
+    parents = {parent for held in ancestry.values() for parent in held}
+    starts = [head] if head in ancestry else list(ancestry.keys() - parents)
+    states = {revision: _question_at(cfg, revision, record, identifier) for revision, record in records.items()}
+    unknown = 'not pinned: Git history does not prove one complete recording of this question'
+    if not starts or any(states.get(origin) != material for origin in starts):
+        return '', unknown
+    seen, origins, cutoffs = set(), set(), set()
+    while starts:
+        revision = starts.pop()
+        if revision in seen:
+            continue
+        seen.add(revision)
+        if revision in boundaries:
+            cutoffs.add(revision)
+            continue
+        previous = ancestry[revision]
+        if any(states.get(parent) is None for parent in previous):
+            return '', unknown
+        same = [parent for parent in previous if states[parent] == material]
+        if same:
+            starts.extend(same)
+        else:
+            origins.add(revision)
+    if cutoffs:
+        named = cutoffs & {commit for commit, boundary in blame if boundary}
+        return '', f'not pinned (history ends at {min(named or cutoffs)[:7]})'
+    if len(origins) == 1:
+        return next(iter(origins)), ''
+    return '', unknown
+
+
+def _known_pin_key(prefix, value):
+    return prefix + sha256_bytes(json.dumps(value, separators=(',', ':')).encode('utf-8'))
+
+
+def _known_pin_cached(con, key):
+    row = con.execute('SELECT v FROM meta WHERE k=?', (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+class _HistoricalPins:
+    """Shared historical reader and disposable commit/path results for one pulled report."""
+
+    def __init__(self, graph, pending):
+        self.graph, self.pending = graph, pending
+        self.paths, self.models = {}, {}
+        reader = graph.con.execute("SELECT v FROM meta WHERE k='reader_digest'").fetchone()
+        self.reader = reader[0] if reader else ''
+
+    def _paths(self, revision):
+        from ..structure.readers.registry import language_for
+        from ..structure.store import ignored, mapped, project_config
+
+        if revision not in self.paths:
+            graph = self.graph
+            raw = graph._baseline_bytes(revision, 'pyproject.toml')
+            settings = project_config(graph.root, data=raw or b'', keys=('exclude',))
+            sources = [path for path in graph._baseline_files(revision) if language_for(path)]
+            self.paths[revision] = set(mapped(graph.root, sources, ignored(graph.root, settings)))
+        return self.paths[revision]
+
+    def _models(self, revision):
+        from ..structure.readers.prisma import Models
+        from ..structure.readers.registry import language_for, module_name
+
+        if revision not in self.models:
+            rows = []
+            for path in sorted(self._paths(revision)):
+                if language_for(path) == 'prisma':
+                    schema = self.graph._baseline_part(revision, path, module_name(path), 'schema')
+                    if schema and not schema['errors']:
+                        rows.append((path, schema))
+            self.models[revision] = Models(rows)
+        return self.models[revision]
+
+    def at(self, revision, site):
+        from .sources import historical_site_pin
+        from ..structure.readers.registry import language_for, module_name
+
+        path, colon, symbol = site.rpartition(':')
+        path = path if colon else site
+        key = _known_pin_key(_PIN_SITES, (revision, path, self.reader))
+        held = self.pending.get(key)
+        if held is None:
+            held = _known_pin_cached(self.graph.con, key) or {}
+        if symbol in held:
+            return held[symbol]
+        if path not in self._paths(revision):
+            return None
+        language = language_for(path)
+        module = path.removesuffix('.py').replace('/', '.') if language == 'python' else module_name(path)
+        pinned = historical_site_pin(self.graph, revision, site, module, lambda: self._models(revision))
+        if pinned is not None:
+            self.pending[key] = dict(held, **{symbol: pinned})
+        return pinned
+
+
+def _compare_question(graph, history, revision, sites, read_current):
+    from .sources import site_pin
+
+    changed, absent, same = [], [], []
+    for site in dict.fromkeys(sites):
+        before = history.at(revision, site)
+        now = site_pin(graph, site, read_current=read_current)
+        if before is None or now is None:
+            absent.append(f'not pinned: {site} has no comparable {"recorded" if before is None else "current"} source')
+        elif before != now:
+            changed.append(f'{site} changed since this question was recorded at {revision[:7]}')
+        else:
+            same.append(f'{site} matches the recorded source at {revision[:7]}')
+    detail = (*changed, *absent, *same)
+    if changed:
+        return KnownPin('stale', 'recorded question may be stale: ' + changed[0], detail[1:])
+    if absent:
+        return KnownPin('unavailable', detail[0], detail[1:])
+    return KnownPin('fresh', f'code still matches this question at {revision[:7]}', detail)
+
+
+def _compare_known(cfg, graph, entries, context, pending):
+    from functools import cache
+    from .sources import KNOWN, KNOWN_KEYS, _bytes_at, known_spans
+
+    head, boundaries = context
+    raw = _bytes_at(cfg, None, KNOWN)
+    current = _known_content(raw)
+    blob = git_path_object(cfg.root, head, KNOWN)
+    held = git_run(cfg.root, 'cat-file', 'blob', blob).stdout if blob else None
+    recorded = _known_content(held)
+    spans = known_spans(held, recorded) if held and recorded is not None else {}
+    compared, counts = {}, []
+    for entry in entries:
+        identifier = entry.id
+        material = _question({key: getattr(entry, key) for key in KNOWN_KEYS})
+        if _question_at(cfg, None, current, identifier) != material or _question_at(cfg, head, recorded, identifier) != material:
+            compared[identifier] = KnownPin('unavailable', 'not pinned: this question has no matching committed record')
+        elif identifier not in spans:
+            compared[identifier] = KnownPin('unavailable', 'not pinned: the recorded question has no proved TOML span')
+        else:
+            counts.append((entry, material, spans[identifier]))
+    origins = history_rows = None
+    history = _HistoricalPins(graph, pending)
+    read_current = cache(Path.read_bytes)
+    for entry, material, span in counts:
+        key = _known_pin_key(_PIN_RECORD, (blob, span))
+        saved = _known_pin_cached(graph.con, key)
+        if isinstance(saved, dict) and saved.get('context') == [head, boundaries]:
+            revision = saved['revision']
+        else:
+            if origins is None:
+                origins = _known_blame(cfg.root, head, KNOWN)
+            first, last = span
+            evidence = [origins.get(line) for line in range(first, last + 1)]
+            if not all(evidence):
+                compared[entry.id] = KnownPin('unavailable', 'not pinned: Git blame did not cover the complete record')
+                continue
+            if history_rows is None:
+                history_rows = _known_ancestors(cfg, head, KNOWN)
+            revision, problem = _known_origin(cfg, head, set(boundaries), evidence, entry.id, material, *history_rows)
+            if problem:
+                compared[entry.id] = KnownPin('unavailable', problem)
+                continue
+            pending[key] = dict(context=[head, boundaries], revision=revision)
+        compared[entry.id] = _compare_question(graph, history, revision, entry.sites, read_current)
+    if _bytes_at(cfg, None, KNOWN) != raw:
+        return None
+    return compared
+
+
+def known_pins(cfg, graph, entries):
+    """Pulled evidence for active owner questions. A Git failure is named and cannot reset a question's age."""
+    from .cache import put_meta
+    from ..structure.store import UnreadableConfig
+
+    ask = [entry for entry in entries if entry.act == 'ask']
+    if not ask:
+        return {}
+    try:
+        with git_read_scope(cfg.root):
+            context, problem = _known_pin_context(cfg.root)
+            if problem:
+                return {entry.id: KnownPin('unavailable', problem) for entry in ask}
+            pending = {}
+            result = _compare_known(cfg, graph, ask, context, pending)
+            if result is None or _known_pin_context(cfg.root, verify=True)[0] != context:
+                return {entry.id: KnownPin('unavailable', 'not pinned: Git or the question changed during comparison')
+                        for entry in ask}
+            if pending:
+                with graph.con:
+                    for key, value in pending.items():
+                        put_meta(graph.con, key, json.dumps(value))
+            return result
+    except (MapError, OSError, UnreadableConfig) as error:
+        return {entry.id: KnownPin('unavailable', f'not pinned: {error}') for entry in ask}
 
 
 def self_confirmed(cfg, rule, engine):

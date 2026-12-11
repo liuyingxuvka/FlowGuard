@@ -439,6 +439,43 @@ def _load(raw):
         return None, str(error)
 
 
+def known_spans(raw, entries):
+    """Committed known-table spans proved against decoded entries, excluding separators and fake headers in strings."""
+    lines = normalize_newlines(raw).removeprefix(b'\xef\xbb\xbf').split(b'\n')
+    starts = []
+    for index, line in enumerate(lines):
+        if not line.lstrip().startswith(b'['):
+            continue
+        header, _ = _load(line)
+        if header is not None:
+            prefix, _ = _load(b'\n'.join(lines[:index]))
+            if prefix is not None:
+                starts.append((index, header, prefix))
+    spans = {}
+    for (first, header, prefix), end in zip(starts, [*(row[0] for row in starts[1:]), len(lines)]):
+        named = header.get('known', {})
+        if len(header) != 1 or not isinstance(named, dict) or len(named) != 1:
+            continue
+        identifier, body = next(iter(named.items()))
+        if body != {} or identifier not in entries or identifier in prefix.get('known', {}):
+            continue
+        expected = {'known': {identifier: entries[identifier]}}
+        last = end
+        while last > first + 1 and (not lines[last - 1].strip() or lines[last - 1].lstrip().startswith(b'#')):
+            last -= 1
+        # A multiline value can end on a line beginning with '#'. Once the complete record parses, the
+        # remaining blank and comment lines are separators. Find that first complete end.
+        while last < end:
+            middle = (last + end) // 2
+            if _load(b'\n'.join(lines[first:middle]))[0] == expected:
+                end = middle
+            else:
+                last = middle + 1
+        if _load(b'\n'.join(lines[first:last]))[0] == expected:
+            spans[identifier] = first + 1, last
+    return spans
+
+
 def _input(name, subject, place, problems, step, files, *, fresh=True, touched=False):
     """The input finding of an invalid catalog file or entry: red in every run (D4), it closes and checks nothing.
     Its line names the file or entry once, as its subject (`red: known.x: act is one of ...`): `place` (the file, or
@@ -1421,9 +1458,16 @@ def _schema_pin(schema, symbol, models, source):
     return _pin_digest(_pin_facts(facts)) if facts is not None else None
 
 
+_PIN_NODE_KINDS = ('function', 'method', 'class', 'const', 'interface', 'enum')
+
+
+def _pin_node_data(raw):
+    from ..structure import store
+    return raw if isinstance(raw, dict) else store.unpack(raw)
+
+
 def _file_pin(rows, language):
     from functools import cache
-    from ..structure import store
     from ..structure.api import _ANONYMOUS_POSITION
     from ..structure.readers.registry import ECMA
 
@@ -1433,7 +1477,7 @@ def _file_pin(rows, language):
         return _pin_digest(sorted((qual, fp) for qual, _, fp, _ in rows))
     # A duplicate declaration can acquire a line suffix on itself or an enclosing scope. Rebuild its name from
     # the exact scope recorded by the reader. Anonymous callbacks use the same spelling as the map's move check.
-    positional = {qual: store.unpack(raw) for qual, kind, _, raw in rows
+    positional = {qual: _pin_node_data(raw) for qual, kind, _, raw in rows
                   if kind != 'const' and '@' in qual}
 
     @cache
@@ -1448,40 +1492,15 @@ def _file_pin(rows, language):
     return _pin_digest(sorted((stable(qual), fp) for qual, _, fp, _ in rows))
 
 
-def site_pin(graph, site):
-    """The mapped source fingerprint of a site, or None when no unique declaration can be pinned.
-
-    A named code declaration keeps its map fingerprint, or the semantic stamp of an unindexed constant.
-    Whole files use only real declarations. A schema site uses its own fact rows, regardless of their positions
-    or which functions write it. This does not declare new valid catalog sites or change what the map can read.
-    """
-    from ..structure import store
-    from ..structure.readers.registry import ECMA, SCHEMA_LANGUAGES, language_for
+def _code_pin(path, symbol, rows, source):
+    from ..structure.readers.registry import ECMA, language_for
     from .anchor_syntax import _declared_name
 
-    path, colon, symbol = site.rpartition(':')
-    path, symbol = (path, symbol) if colon else (site, '')
-    held = graph.con.execute('SELECT parse_error, sha FROM file WHERE path = ?', (path,)).fetchone()
-    if held is None or held[0] or colon and not symbol:
-        return None
-
-    def source():
-        file = graph.root / path
-        data = file.read_bytes()
-        return data if content_digest(file, data=data) == held[1] else None
-
     language = language_for(path)
-    if language in SCHEMA_LANGUAGES:
-        rows = [schema for file, schema in graph._schema_rows() if file == path]
-        if len(rows) != 1 or not rows[0]:
-            return None
-        return _schema_pin(rows[0], symbol, graph._models, source)
-    rows = graph.con.execute("SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN "
-                             "('function', 'method', 'class', 'const', 'interface', 'enum')", (path,)).fetchall()
-    if not colon:
+    if not symbol:
         return _file_pin(rows, language)
     candidates = [fp for qual, kind, fp, raw in rows if kind in ('function', 'method', 'class')
-                  and (_declared_name(path, qual, store.unpack(raw)) if language in ECMA else qual) == symbol]
+                  and (_declared_name(path, qual, _pin_node_data(raw)) if language in ECMA else qual) == symbol]
     constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
 
     def declarations():
@@ -1494,6 +1513,71 @@ def site_pin(graph, site):
     if candidates:
         return candidates[0]
     return constants[0] if constants else _pin_digest(declared[0])
+
+
+def site_pin(graph, site, *, read_current=None):
+    """The mapped source fingerprint of a site, or None when no unique declaration can be pinned.
+
+    A named code declaration keeps its map fingerprint, or the semantic stamp of an unindexed constant.
+    Whole files use only real declarations. A schema site uses its own fact rows, regardless of their positions
+    or which functions write it. A pulled comparison supplies a shared read_current for proof that the live file
+    still matches the map's source. Other callers keep the map snapshot and verify any additional bytes they need.
+    """
+    from ..structure.readers.registry import SCHEMA_LANGUAGES, language_for
+
+    path, colon, symbol = site.rpartition(':')
+    path, symbol = (path, symbol) if colon else (site, '')
+    held = graph.con.execute('SELECT parse_error, sha FROM file WHERE path = ?', (path,)).fetchone()
+    if held is None or held[0] or colon and not symbol:
+        return None
+
+    file = graph.root / path
+    snapshot = None
+
+    def source():
+        if snapshot is not None:
+            return snapshot
+        data = file.read_bytes() if read_current is None else read_current(file)
+        return data if content_digest(file, data=data) == held[1] else None
+
+    if read_current is not None:
+        snapshot = source()
+        if snapshot is None:
+            return None
+    language = language_for(path)
+    if language in SCHEMA_LANGUAGES:
+        rows = [schema for file, schema in graph._schema_rows() if file == path]
+        if len(rows) != 1 or not rows[0]:
+            return None
+        return _schema_pin(rows[0], symbol, graph._models, source)
+    slots = ','.join('?' * len(_PIN_NODE_KINDS))
+    rows = graph.con.execute(f'SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN ({slots})',
+                             (path, *_PIN_NODE_KINDS)).fetchall()
+    return _code_pin(path, symbol, rows, source)
+
+
+def historical_site_pin(graph, revision, site, module, models):
+    """Apply the same site projection to the map's facts and bytes from one immutable revision."""
+    from flowguard.map.common import is_test_file
+    from ..structure.readers.registry import SCHEMA_LANGUAGES, language_for
+
+    path, colon, symbol = site.rpartition(':')
+    path, symbol = (path, symbol) if colon else (site, '')
+    language = language_for(path)
+    if language is None or colon and not symbol:
+        return None
+    facts = graph._baseline_facts(revision, path, module, is_test_file(path))
+    if not facts or facts['parse_error']:
+        return None
+
+    def source():
+        return graph._baseline_bytes(revision, path)
+
+    if language in SCHEMA_LANGUAGES:
+        return _schema_pin(facts['schema'], symbol, models, source)
+    rows = [(node['qual'], node['kind'], node['fp'], node.get('raw', {}))
+            for node in facts['nodes'] if node['kind'] in _PIN_NODE_KINDS]
+    return _code_pin(path, symbol, rows, source)
 
 
 def site_navigation(graph, catalog):
