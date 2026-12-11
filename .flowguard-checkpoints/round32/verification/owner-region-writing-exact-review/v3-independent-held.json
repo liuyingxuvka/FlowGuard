@@ -1,0 +1,307 @@
+{
+  "safe-alias": {
+    "code": 0,
+    "lines": [
+      "ordinary-alias.md:1 generate constants app.ts: rewritten",
+      "AGENTS.md:1 every-task rules: rewritten"
+    ],
+    "changed": [
+      "ordinary-target.data"
+    ],
+    "created": [
+      "AGENTS.md"
+    ],
+    "removed": [],
+    "watched_changed": [],
+    "target_updated": true,
+    "link_preserved": true
+  },
+  "linked-ci-preview": {
+    "code": 0,
+    "lines": [
+      "show AGENTS.md",
+      "rule 1 differs",
+      "  current: 1. (absent)",
+      "  init: 1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.",
+      "rule 2 differs",
+      "  current: 2. (absent)",
+      "  init: 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.",
+      "rule 3 differs",
+      "  current: 3. (absent)",
+      "  init: 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.",
+      "rule 4 differs",
+      "  current: 4. (absent)",
+      "  init: 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.",
+      "rule 5 differs",
+      "  current: 5. (absent)",
+      "  init: 5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) returned a different result for the input shown. Fix it or explain the intended change. `impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and agreement a `not checked in this run` line names: nothing verified it in this run.",
+      "rule 6 differs",
+      "  current: 6. (absent)",
+      "  init: 6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = \"ask\"` (`known add` writes one). Keep a one-place bug fix covered by an ordinary regression test, outside FlowGuard agreements.",
+      "rule 7 differs",
+      "  current: 7. (absent)",
+      "  init: 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.",
+      "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+      "Kept existing .flowguard/ci.yml.",
+      "Edit .flowguard/ci.yml to adopt the commands shown for a fresh installation.",
+      "--- .flowguard/ci.yml",
+      "+++ .flowguard/ci.yml (fresh installation)",
+      "@@ -0,0 +1 @@",
+      "+- run: python -m flowguard check --all --deep",
+      "init paths:",
+      "  conftest.py",
+      "  .flowguard/pytest-enabled",
+      "  pyproject.toml",
+      "  tests/test_flowguard_intent.py",
+      "  AGENTS.md"
+    ],
+    "changed": [],
+    "created": [],
+    "removed": [],
+    "watched_changed": [],
+    "plan": [
+      "conftest.py",
+      ".flowguard/pytest-enabled",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py",
+      "AGENTS.md"
+    ]
+  },
+  "linked-ci-init": {
+    "code": 0,
+    "lines": [
+      "Kept existing .flowguard/ci.yml.",
+      "A fresh CI fragment would run the full pytest suite with deep checks. Use python -m flowguard show AGENTS.md to review the command changes before editing .flowguard/ci.yml.",
+      "Initialized intent sentinel, pytest plugin. AGENTS.md contains seven instructions for the coding AI."
+    ],
+    "changed": [
+      "pyproject.toml"
+    ],
+    "created": [
+      ".flowguard/pytest-enabled",
+      "AGENTS.md",
+      "conftest.py",
+      "tests/test_flowguard_intent.py"
+    ],
+    "removed": [],
+    "watched_changed": [],
+    "link_preserved": true
+  },
+  "claude-fence-only": {
+    "preview": {
+      "code": 0,
+      "lines": [
+        "show AGENTS.md",
+        "rule 1 differs",
+        "  current: 1. (absent)",
+        "  init: 1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.",
+        "rule 2 differs",
+        "  current: 2. (absent)",
+        "  init: 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.",
+        "rule 3 differs",
+        "  current: 3. (absent)",
+        "  init: 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.",
+        "rule 4 differs",
+        "  current: 4. (absent)",
+        "  init: 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.",
+        "rule 5 differs",
+        "  current: 5. (absent)",
+        "  init: 5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) returned a different result for the input shown. Fix it or explain the intended change. `impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and agreement a `not checked in this run` line names: nothing verified it in this run.",
+        "rule 6 differs",
+        "  current: 6. (absent)",
+        "  init: 6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = \"ask\"` (`known add` writes one). Keep a one-place bug fix covered by an ordinary regression test, outside FlowGuard agreements.",
+        "rule 7 differs",
+        "  current: 7. (absent)",
+        "  init: 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md"
+      ],
+      "changed": [],
+      "created": [],
+      "removed": [],
+      "watched_changed": [],
+      "plan": [
+        "conftest.py",
+        ".flowguard/pytest-enabled",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py",
+        ".flowguard/ci.yml",
+        "AGENTS.md"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "lines": [
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI."
+      ],
+      "changed": [
+        "pyproject.toml"
+      ],
+      "created": [
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "AGENTS.md",
+        "conftest.py",
+        "tests/test_flowguard_intent.py"
+      ],
+      "removed": [],
+      "watched_changed": []
+    },
+    "fenced_bytes_preserved": true,
+    "whole_file_preserved": true,
+    "existing_block": false,
+    "owner_marker": false
+  },
+  "claude-fence-and-held": {
+    "preview": {
+      "code": 0,
+      "lines": [
+        "show AGENTS.md",
+        "rule 1 differs",
+        "  current: 1. (absent)",
+        "  init: 1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.",
+        "rule 2 differs",
+        "  current: 2. (absent)",
+        "  init: 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.",
+        "rule 3 differs",
+        "  current: 3. (absent)",
+        "  init: 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.",
+        "rule 4 differs",
+        "  current: 4. (absent)",
+        "  init: 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.",
+        "rule 5 differs",
+        "  current: 5. (absent)",
+        "  init: 5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) returned a different result for the input shown. Fix it or explain the intended change. `impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and agreement a `not checked in this run` line names: nothing verified it in this run.",
+        "rule 6 differs",
+        "  current: 6. (absent)",
+        "  init: 6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = \"ask\"` (`known add` writes one). Keep a one-place bug fix covered by an ordinary regression test, outside FlowGuard agreements.",
+        "rule 7 differs",
+        "  current: 7. (absent)",
+        "  init: 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md",
+        "  CLAUDE.md"
+      ],
+      "changed": [],
+      "created": [],
+      "removed": [],
+      "watched_changed": [],
+      "plan": [
+        "conftest.py",
+        ".flowguard/pytest-enabled",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py",
+        ".flowguard/ci.yml",
+        "AGENTS.md",
+        "CLAUDE.md"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "lines": [
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI.",
+        "CLAUDE.md: its FlowGuard rules block is rewritten"
+      ],
+      "changed": [
+        "CLAUDE.md",
+        "pyproject.toml"
+      ],
+      "created": [
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "AGENTS.md",
+        "conftest.py",
+        "tests/test_flowguard_intent.py"
+      ],
+      "removed": [],
+      "watched_changed": []
+    },
+    "fenced_bytes_preserved": true,
+    "whole_file_preserved": false,
+    "existing_block": true,
+    "owner_marker": false
+  },
+  "agents-fence-and-held": {
+    "preview": {
+      "code": 0,
+      "lines": [
+        "show AGENTS.md",
+        "rule 1 differs",
+        "  current: 1. Old synthetic advice.",
+        "  init: 1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.",
+        "rule 2 differs",
+        "  current: 2. (absent)",
+        "  init: 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.",
+        "rule 3 differs",
+        "  current: 3. (absent)",
+        "  init: 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.",
+        "rule 4 differs",
+        "  current: 4. (absent)",
+        "  init: 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.",
+        "rule 5 differs",
+        "  current: 5. (absent)",
+        "  init: 5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) returned a different result for the input shown. Fix it or explain the intended change. `impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger file, and agreement a `not checked in this run` line names: nothing verified it in this run.",
+        "rule 6 differs",
+        "  current: 6. (absent)",
+        "  init: 6. When you find two places that must agree, mark each with `flowguard: same NAME` in the same change; record a problem only the owner can decide in `.flowguard/known.toml` with `act = \"ask\"` (`known add` writes one). Keep a one-place bug fix covered by an ordinary regression test, outside FlowGuard agreements.",
+        "rule 7 differs",
+        "  current: 7. (absent)",
+        "  init: 7. Store the owner's own words once with `python -m flowguard req add - --id R<n>`, never your own text. When the owner picks from options you offered, store the reply with them (`--offer FILE --picked TEXT`), the options as your words and the pick as the owner's. Keep `.flowguard/rules.toml` current, each rule's source quoting those words.",
+        "skill: v7.0.0 .agents/skills/flowguard (flowguard-skill-7.0.0.zip)",
+        "init paths:",
+        "  conftest.py",
+        "  .flowguard/pytest-enabled",
+        "  pyproject.toml",
+        "  tests/test_flowguard_intent.py",
+        "  .flowguard/ci.yml",
+        "  AGENTS.md"
+      ],
+      "changed": [],
+      "created": [],
+      "removed": [],
+      "watched_changed": [],
+      "plan": [
+        "conftest.py",
+        ".flowguard/pytest-enabled",
+        "pyproject.toml",
+        "tests/test_flowguard_intent.py",
+        ".flowguard/ci.yml",
+        "AGENTS.md"
+      ]
+    },
+    "init": {
+      "code": 0,
+      "lines": [
+        "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI."
+      ],
+      "changed": [
+        "AGENTS.md",
+        "pyproject.toml"
+      ],
+      "created": [
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "conftest.py",
+        "tests/test_flowguard_intent.py"
+      ],
+      "removed": [],
+      "watched_changed": []
+    },
+    "fenced_bytes_preserved": true,
+    "whole_file_preserved": false,
+    "existing_block": true,
+    "owner_marker": true
+  }
+}

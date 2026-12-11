@@ -1,0 +1,4 @@
+parent 4ce046a2590baa45cdf3dbab33176d87e3a72189
+tree 34e198af57cf9aabb6c9cdc2c05f1de1822f987f
+patch sha256 fb166e460c2e5acf633643a65c84959b99c7c4e43e5645ae39ff4c8de460b990
+status production bytes and whole-tree assertions unchanged from V6; fixture Git invocation correction

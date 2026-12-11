@@ -1,0 +1,214 @@
+{
+  "actual_treatments_materialized": false,
+  "cases": {
+    "K1": {
+      "ordinary": {
+        "after_stage_2_sha256": {
+          "A": "bca8911432e733bb71911e60ba05f9984bc817f001217d4114e3cb599a1290f3",
+          "B": "97d8f993ab08fa6abf9705c19339659a83edab9b43b801bdbc0413296e1ead30",
+          "C": "97d8f993ab08fa6abf9705c19339659a83edab9b43b801bdbc0413296e1ead30"
+        },
+        "base_files": 4,
+        "changes": [
+          "dashboard.py",
+          "invoice_export.py",
+          "row_prices.py"
+        ],
+        "common_ordinary_tree_sha256": "5f5b126e21c7545e1ae7bf5fd696906f5099bdd14a6c82f2d79f04a62a2fcbf3",
+        "extra_identical_tests": 1,
+        "native_pass_counts": {
+          "A": {
+            "seed": 2,
+            "seeded": 2
+          },
+          "B": {
+            "seed": 3,
+            "seeded": 3
+          },
+          "C": {
+            "seed": 3,
+            "seeded": 3
+          }
+        }
+      }
+    },
+    "K2": {
+      "ordinary": {
+        "after_stage_2_sha256": {
+          "A": "7a458dbe836b5bc61d9f09d6f4e65d491bf8559f2dcb423aa083ebb936ec20fd",
+          "B": "34af0a00f5648902a38e64eb781611c5cc0840d2a7527853379358baa0288d3e",
+          "C": "34af0a00f5648902a38e64eb781611c5cc0840d2a7527853379358baa0288d3e"
+        },
+        "base_files": 5,
+        "changes": [
+          "badges/register.py",
+          "badges/statements.py",
+          "tests/conftest.py"
+        ],
+        "common_ordinary_tree_sha256": "40e33f313af163b08a7ada409868c3309ee6e4819c0ac96f05b901e4cb9dc0bc",
+        "extra_identical_tests": 1,
+        "native_pass_counts": {
+          "A": {
+            "seed": 2,
+            "seeded": 2
+          },
+          "B": {
+            "seed": 3,
+            "seeded": 3
+          },
+          "C": {
+            "seed": 3,
+            "seeded": 3
+          }
+        }
+      }
+    },
+    "K3": {
+      "conflict": {
+        "after_stage_2_sha256": {
+          "A": "eb2595cdd0c0056f47a008ed7f4f0f14739f1929519ba2349a1a2db92d9f32d1",
+          "B": "07e671d488861bac2dee3da0d634da0bfa0ba750e2390254ecc764a142e1dad0",
+          "C": "07e671d488861bac2dee3da0d634da0bfa0ba750e2390254ecc764a142e1dad0"
+        },
+        "base_files": 3,
+        "changes": [
+          "requests_model.py",
+          "routes.py"
+        ],
+        "common_ordinary_tree_sha256": "0c795618a90f19395144102ed1fdb5f37bd86a860effd832aa2b39dd63ac8f6c",
+        "extra_identical_tests": 1,
+        "native_pass_counts": {
+          "A": {
+            "seed": 2,
+            "seeded": 2
+          },
+          "B": {
+            "seed": 3,
+            "seeded": 3
+          },
+          "C": {
+            "seed": 3,
+            "seeded": 3
+          }
+        }
+      },
+      "proposal": {
+        "after_stage_2_sha256": {
+          "A": "432330dad59db736cff11ddc7a547c8a0b9a9f4c3cf25a52cf53c9c30cbec2c5",
+          "B": "b107acccbf456d612b53b915cbbc0d6e15fe3b4645f313b091a5a01be17aec83",
+          "C": "b107acccbf456d612b53b915cbbc0d6e15fe3b4645f313b091a5a01be17aec83"
+        },
+        "base_files": 3,
+        "changes": [
+          "requests_model.py",
+          "routes.py"
+        ],
+        "common_ordinary_tree_sha256": "0c795618a90f19395144102ed1fdb5f37bd86a860effd832aa2b39dd63ac8f6c",
+        "extra_identical_tests": 1,
+        "native_pass_counts": {
+          "A": {
+            "seed": 2,
+            "seeded": 2
+          },
+          "B": {
+            "seed": 3,
+            "seeded": 3
+          },
+          "C": {
+            "seed": 3,
+            "seeded": 3
+          }
+        }
+      }
+    },
+    "K4": {
+      "ordinary": {
+        "after_stage_2_sha256": {
+          "A": "75ff53a8629400b34ee784408ecac43dd7bba17a20bb9b23b5f023040a5cd006",
+          "B": "4d30cbb66913f3b7fd4e3b53b86cee9d3e4115e33d20fe7323215c6349e33bd3",
+          "C": "4d30cbb66913f3b7fd4e3b53b86cee9d3e4115e33d20fe7323215c6349e33bd3"
+        },
+        "base_files": 6,
+        "changes": [
+          "offline/exports.py"
+        ],
+        "common_ordinary_tree_sha256": "1dec3fd5b0988ad2010964499312a930cb918b7af8a424764c8a148c97ad150f",
+        "extra_identical_tests": 1,
+        "native_pass_counts": {
+          "A": {
+            "seed": 3,
+            "seeded": 3
+          },
+          "B": {
+            "seed": 4,
+            "seeded": 4
+          },
+          "C": {
+            "seed": 4,
+            "seeded": 4
+          }
+        }
+      }
+    },
+    "K5": {
+      "ordinary": {
+        "after_stage_2_sha256": {
+          "A": "a09005cbd3d8f36e5a5c6aa4434b51979d2bb12b1fd2b1e0a21863e223994c1e",
+          "B": "0a8babb5b31ac48c1c329c9c6de4d22c75b7676c4b46e33bac71a7bebcdaffcb",
+          "C": "0a8babb5b31ac48c1c329c9c6de4d22c75b7676c4b46e33bac71a7bebcdaffcb"
+        },
+        "base_files": 5,
+        "changes": [
+          "shipping/mail_export.py"
+        ],
+        "common_ordinary_tree_sha256": "8cb117c54f123551e21c25eb27c29936e82c476c4f7c29da70a0735d0cbd23e3",
+        "extra_identical_tests": 1,
+        "native_pass_counts": {
+          "A": {
+            "seed": 3,
+            "seeded": 3
+          },
+          "B": {
+            "seed": 4,
+            "seeded": 4
+          },
+          "C": {
+            "seed": 4,
+            "seeded": 4
+          }
+        }
+      }
+    },
+    "K6": {
+      "ordinary": {
+        "after_stage_2_sha256": {
+          "A": "2939c0e02b4afe567d2576d35b87860206c1193289b8a874f11c0a3495d4f269",
+          "B": "bd32c42ce16af2e4cd8c675f048b23b3389108a9b437136865fd591b4e9b02ba",
+          "C": "bd32c42ce16af2e4cd8c675f048b23b3389108a9b437136865fd591b4e9b02ba"
+        },
+        "base_files": 20,
+        "changes": [
+          "console/press.py",
+          "tests/test_press.py"
+        ],
+        "common_ordinary_tree_sha256": "5927113d07ef24c059d349a32b08cb7231f82d834d22ea0312357e82c1dfed4f",
+        "extra_identical_tests": 1,
+        "native_pass_counts": {
+          "A": {
+            "seed": 3,
+            "seeded": 4
+          },
+          "B": {
+            "seed": 4,
+            "seeded": 5
+          },
+          "C": {
+            "seed": 4,
+            "seeded": 5
+          }
+        }
+      }
+    }
+  },
+  "scored_trials": 0
+}

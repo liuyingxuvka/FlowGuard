@@ -1,0 +1,24 @@
+{
+  "tree": "23b274caa5b1fcfc3c9ea5348a33fa8a9a297648",
+  "author_passed": 45,
+  "author_reaped_descendants": 37,
+  "author_row_gate_passed": 1,
+  "independent": "accept",
+  "independent_cases": 36,
+  "ordinary_project_reads": [
+    34,
+    70
+  ],
+  "ordinary_reference_project_reads": [
+    34,
+    70
+  ],
+  "every_task_project_reads": [
+    32,
+    66
+  ],
+  "every_task_reference_project_reads": [
+    31,
+    64
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "app_server_started": false,
+  "cli": "codex-cli 0.172.0-alpha.2",
+  "formats": {
+    "ThreadStartParams": {
+      "fields": [
+        "model",
+        "allowProviderModelFallback",
+        "environments",
+        "dynamicTools",
+        "ephemeral",
+        "permissions"
+      ],
+      "sha256": "80a40a7fac15b4bf70efb7f893fb353acc0a0d30c68f54aee4f01923deca85de"
+    },
+    "ThreadStartResponse": {
+      "fields": [
+        "model",
+        "modelProvider",
+        "activePermissionProfile",
+        "instructionSources",
+        "disabledPluginIds"
+      ],
+      "sha256": "1534d1106bdbf2fd718f712c0bc588909ecf99a9bc269afe696eae2aafb49e67"
+    },
+    "TurnInterruptParams": {
+      "fields": [
+        "threadId",
+        "turnId"
+      ],
+      "sha256": "6dff382dae73d1dbc58406ed045605f647e7a49660e2540fbd2c6c24d60c5f2b"
+    },
+    "TurnStartParams": {
+      "fields": [
+        "threadId",
+        "environments",
+        "model",
+        "permissions"
+      ],
+      "sha256": "b64078d4310cb1fa591c7f63344bed6b8c08d216f9f81d86c00045136187a2b6"
+    }
+  },
+  "model_sessions_dispatched": 0,
+  "scope": "offline schema observation"
+}
