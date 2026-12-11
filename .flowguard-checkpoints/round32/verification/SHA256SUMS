@@ -195,6 +195,9 @@ b3be9d0701767ebe04f5816233cd6e0a558649038c12d9d94db0318e83dcab24  ./u8/README.md
 9c084801a392f1fa563fb4881077f018910c0e57e179027bb507090095b80494  ./v1/offline-controller.py
 de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-sandbox.py
 5ffd5c9cd5ae0ab2aad27f5b190a4ccb6dc1373c8760b56f58825dd1886e2339  ./v1/synthetic-cases-draft.md
+f76798bfd22ff4d6009ce33df11cd3864d6b048cb09064edd97edd6abae3402b  ./vitest-root-reporter-preflight/receipts.json
+f85c6efd72bc09b6ac544b2ea53957f58002b5ae29b91f7bc6753fb6ac2ce65e  ./vitest-root-reporter-preflight/replay.md
+b54b490bd3760ba8837d088d9b460f0014f9cbb40e1f0987b3134a814a024ee1  ./vitest-root-reporter-preflight/synthetic-vitest-reporter.tar.gz
 cec86d50ba899158722cc97b8552a43f40977aad42aee46611451e514ac4bed9  ./weight/cli-forms-review.md
 22862a06911519533d9bc489d05e6d79687a2854816cc1600bd7ca1f8cca3660  ./weight/cli_70.draft.json
 bd375cae415b525f473292e90db18dca9ce61052324dfa94b52ffb781cd2c116  ./weight/d3-comparison.md
