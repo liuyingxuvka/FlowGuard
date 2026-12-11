@@ -139,6 +139,12 @@ e9b0d55f11ac8e95bbe0a604db6a4a8adbcb4206e87f6863115fa8845567ebe2  ./owner-region
 e07f2c75e0a4b66d074a36ed1ab620082df9a3eb1faa749391cecc4a0d14b540  ./owner-region-first-review/indented-code.markdown-ast.txt
 23c0b76c586d571be1dcb7ebaadf024426ef2ffac338bca801076272310733f2  ./owner-region-writing-candidate/v2-identity.txt
 79f22b4a4e7ea2064be11fd9b4faa5b81f728b5ddab2738c6ab9f7a78a99d0da  ./owner-region-writing-candidate/v2-root-writer-and-audit-proof.json
+0901f8ca00a0525ea6d6fe4004fef5ad25541f40d054142c48d774f2c454098f  ./owner-region-writing-exact-review/v3-author-targeted.receipt
+1cfefa05603a9d30ddf61b297ff89d4366e47f6f49c3b4f700d4b04d7775216b  ./owner-region-writing-exact-review/v3-identity.txt
+4ab3f3dee21b70954dad059eb1d46ecb5273f546a986cebf0584fa4c7822db50  ./owner-region-writing-exact-review/v3-independent-edges.json
+52bc0035100b6af6d9733d711d96c01972a9473c10b62d1678399238d5ee4fc1  ./owner-region-writing-exact-review/v3-independent-held.json
+f1da0b07a8ca365332140dbdc8d4f0af564af9e1019659d773b482f63fa25b54  ./owner-region-writing-exact-review/v3-reference-read-proof.json
+a5638e569afe9264e96c84964129c2fb73990783f8150af46e6e5ea107d452b9  ./owner-region-writing-exact-review/v3-root-writer-and-audit-proof.json
 55c052f085f72ffab00d68993bcd05a1287c94db999670ddd8ef2c053c45edb3  ./owner-region-writing-v2-hold/accepted-flag-audit.json
 73156291f1e63d0c1a10ff514391b5f652a9ac5c13ab8d36dff2928dfe5f0a48  ./owner-region-writing-v2-hold/accepted-writer-edges.json
 644ba33d8634c4cb280d93eda2fdcad12cd9b9af9adf8b1bf6b70222c6aec8b1  ./owner-region-writing-v2-hold/held-v2-writer-edges.json
