@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from flowguard.intent import cli, docs
+from flowguard.intent import cache, cli, docs
 from flowguard.intent.config import load_config
 from flowguard.map.requests import store_choice, store_request
 from tests.intent_engine.test_installation_preview import _snapshot
@@ -255,6 +255,184 @@ def _every_task_project(root):
         '.flowguard/rules.toml': _owner_rules(('tax', 'Review pricing after tax.',
                                               'doc docs/team.md "Review pricing after tax."')),
     })
+
+
+CLAUDE_NOTICE = 'Claude Code may skip AGENTS.md by default'
+
+
+@pytest.mark.parametrize('name,content,notices', [
+    ('CLAUDE.md', None, 0),
+    ('CLAUDE.md', '', 1),
+    ('CLAUDE.md', 'Read the notes.\n', 1),
+    ('CLAUDE.md', 'See @AGENTS.md for project rules.\n', 0),
+    ('CLAUDE.md', '@./AGENTS.md\n@AGENTS.md\n', 0),
+    ('CLAUDE.md', '@AGENTS.md.old\nowner@AGENTS.md\n', 1),
+    ('CLAUDE.md', '```md\n@AGENTS.md\n```\nExample: `@AGENTS.md`\n    @AGENTS.md\n\t@AGENTS.md\n', 1),
+    ('CLAUDE.md', '~~~md\n@AGENTS.md\n~~~\nUse `example` and @AGENTS.md for current rules.\n', 0),
+    ('.claude/CLAUDE.md', '@../AGENTS.md\n', 0),
+    ('.claude/CLAUDE.md', '@AGENTS.md\n', 1),
+    ('CLAUDE.local.md', 'A local instruction.\n', 1),
+])
+def test_claude_coverage_preview_only_recognizes_live_imports(tmp_path, name, content, notices):
+    _commit(tmp_path, {'app.py': 'def fee(): return 2\n'})
+    if content is not None:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.encode())
+    before = _tree_contents(tmp_path)
+    status, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert status == 0 and output.count(CLAUDE_NOTICE) == notices, output
+    assert _tree_contents(tmp_path) == before
+
+
+@pytest.mark.parametrize('form,notices', [
+    ('absolute', 0), ('relative-parent', 0), ('escaped-spaces', 0), ('quoted', 1), ('outside', 1),
+])
+def test_claude_coverage_compares_the_targets_of_direct_imports(tmp_path, form, notices):
+    root = tmp_path / ('project with spaces' if form == 'escaped-spaces' else 'project')
+    _every_task_project(root)
+    (root / 'scratch').mkdir()
+    outside = tmp_path / 'AGENTS.md'
+    outside.write_bytes(b'Outside this project.\n')
+    path = (root / 'AGENTS.md').as_posix()
+    spellings = {
+        'absolute': path,
+        'relative-parent': 'scratch/../AGENTS.md',
+        'escaped-spaces': path.replace(' ', '\\ '),
+        'quoted': f'"{path}"',
+        'outside': outside.as_posix(),
+    }
+    claude = root / 'CLAUDE.md'
+    instructions = f'Project instructions @{spellings[form]}\n'.encode()
+    claude.write_bytes(instructions)
+    status, output = _flowguard(root, 'docs')
+    assert status == 0, output
+    outputs = []
+    for command in (('show', 'AGENTS.md'), ('new-task',), ('init',)):
+        status, output = _flowguard(root, *command)
+        assert status == 0, (command, output)
+        outputs.append(output)
+    assert [output.count(CLAUDE_NOTICE) for output in outputs] == [notices] * len(outputs), outputs
+    assert claude.read_bytes() == instructions and outside.read_bytes() == b'Outside this project.\n'
+
+
+@pytest.mark.parametrize('every_task', [False, True])
+def test_claude_coverage_is_one_advisory_in_init_and_the_existing_brief_slot(tmp_path, every_task):
+    _every_task_project(tmp_path)
+    if not every_task:
+        path = tmp_path / '.flowguard/rules.toml'
+        path.write_text(path.read_text(encoding='utf-8').replace('every_task = true\n', ''), encoding='utf-8')
+    files = {'CLAUDE.md': 'Root Claude instructions.\n', '.claude/CLAUDE.md': 'Nested Claude instructions.\n',
+             'CLAUDE.local.md': 'Local Claude instructions.\n'}
+    _write(tmp_path, files)
+    for command, notices in ((('init',), 1), (('new-task',), int(every_task)), (('check', '--static'), 0), (('docs',), 0)):
+        status, output = _flowguard(tmp_path, *command)
+        assert status == 0 and output.count(CLAUDE_NOTICE) == notices, (command, output)
+        for name, content in files.items():
+            assert (tmp_path / name).read_text(encoding='utf-8') == content
+    assert not (tmp_path / '.claude/AGENTS.md').exists()
+
+
+def test_shared_import_in_one_claude_file_does_not_need_another_advisory(tmp_path):
+    _commit(tmp_path, {'CLAUDE.md': 'Root notes.\n', '.claude/CLAUDE.md': '@../AGENTS.md\n',
+                       'CLAUDE.local.md': 'Local notes.\n'})
+    status, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert status == 0 and CLAUDE_NOTICE not in output, output
+
+
+def test_claude_advisory_shares_the_brief_instructions_slot_with_owner_region_drift(tmp_path):
+    _every_task_project(tmp_path)
+    _write(tmp_path, {'CLAUDE.md': 'Claude instructions.\n'})
+    status, output = _flowguard(tmp_path, 'new-task')
+    assert status == 0, output
+    rows = [line for line in output.splitlines() if line.startswith('instructions:AGENTS.md:')]
+    assert len(rows) == 1 and '(+1 more: python -m flowguard show AGENTS.md)' in rows[0], output
+    assert CLAUDE_NOTICE not in output
+    status, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert status == 0 and output.count(CLAUDE_NOTICE) == 1, output
+
+
+def test_a_legacy_claude_block_does_not_count_as_importing_the_shared_rules(tmp_path):
+    _every_task_project(tmp_path)
+    previous = b'# Claude instructions\n\n<!-- flowguard:start -->\nOld.\n<!-- flowguard:end -->\n'
+    claude = tmp_path / 'CLAUDE.md'
+    claude.write_bytes(previous)
+    status, output = _flowguard(tmp_path, 'show', 'CLAUDE.md')
+    assert status == 0 and CLAUDE_NOTICE not in output and '  CLAUDE.md\n' in output, output
+    assert claude.read_bytes() == previous
+    status, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert status == 0 and output.count(CLAUDE_NOTICE) == 1 and '  CLAUDE.md\n' in output, output
+    assert claude.read_bytes() == previous
+    status, output = _flowguard(tmp_path, 'init')
+    assert status == 0 and output.count(CLAUDE_NOTICE) == 1, output
+    assert claude.read_bytes() == b'# Claude instructions\n\n' + cli.PROJECT_RULES.encode()
+
+
+def test_a_vendor_link_outside_the_project_does_not_prove_an_import(tmp_path):
+    root = tmp_path / 'checkout'
+    _every_task_project(root)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    outside_source = outside / 'CLAUDE.md'
+    outside_source.write_bytes(b'@AGENTS.md\n\xff\n<!-- flowguard:start -->\n')
+    if os.name == 'nt':
+        _link_directory(root / '.claude', outside)
+        (root / 'CLAUDE.md').write_text('Missing import.\n', encoding='utf-8')
+    else:
+        (root / 'CLAUDE.md').symlink_to(outside_source)
+        _write(root, {'.claude/CLAUDE.md': 'Missing import.\n'})
+    before = outside_source.read_bytes()
+    for command in (('show', 'AGENTS.md'), ('init',), ('new-task',)):
+        status, output = _flowguard(root, *command)
+        assert status == 0 and output.count(CLAUDE_NOTICE) == 1, (command, output)
+        assert 'no UTF-8 or UTF-16' not in output and str(outside) not in output, output
+        assert outside_source.read_bytes() == before
+
+
+@pytest.mark.parametrize('stays_in_role', [False, True])
+def test_an_in_project_alias_import_must_resolve_to_shared_rules(tmp_path, stays_in_role):
+    _every_task_project(tmp_path)
+    if os.name == 'nt':
+        folder = tmp_path / ('notes' if stays_in_role else 'notes/private')
+        folder.mkdir(parents=True)
+        source = folder / 'CLAUDE.md'
+        _link_directory(tmp_path / '.claude', folder)
+        directive = '@../AGENTS.md'
+    else:
+        source = tmp_path / ('claude-notes.txt' if stays_in_role else 'notes/claude-notes.txt')
+        source.parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / 'CLAUDE.md').symlink_to(source.relative_to(tmp_path))
+        directive = '@AGENTS.md'
+    previous = codecs.BOM_UTF16_LE + (directive + '\r\n<!-- flowguard:start -->\r\nOld.\r\n'
+                                     '<!-- flowguard:end -->\r\n').encode('utf-16-le')
+    source.write_bytes(previous)
+    for command in (('show', 'AGENTS.md'), ('init',)):
+        status, output = _flowguard(tmp_path, *command)
+        assert status == 0 and output.count(CLAUDE_NOTICE) == int(not stays_in_role), (command, output)
+        assert source.read_bytes() == previous and '  CLAUDE.md\n' not in output
+
+
+@pytest.mark.parametrize('every_task', [False, True])
+def test_brief_reuses_each_project_instruction_read(tmp_path, monkeypatch, every_task):
+    _every_task_project(tmp_path)
+    # Without a [tool.flowguard] section, partial-installation checking reads the same instructions.
+    (tmp_path / 'pyproject.toml').write_text('', encoding='utf-8')
+    if not every_task:
+        (tmp_path / '.flowguard/rules.toml').unlink()
+    _write(tmp_path, {'AGENTS.md': 'Project notes.\n', 'CLAUDE.md': 'Root notes.\n',
+                      '.claude/CLAUDE.md': 'Nested notes.\n', 'CLAUDE.local.md': 'Local notes.\n'})
+    reads = []
+    original = type(tmp_path).read_bytes
+
+    def read(path):
+        if path.name in ('AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md'):
+            reads.append(path.relative_to(tmp_path).as_posix())
+        return original(path)
+
+    cfg = load_config(tmp_path)
+    monkeypatch.setattr(type(tmp_path), 'read_bytes', read)
+    cli._brief(cfg, cache.read(cfg), None, '', runs=())
+    assert reads == ['AGENTS.md', 'CLAUDE.md'] + (['.claude/CLAUDE.md', 'CLAUDE.local.md'] if every_task else [])
 
 
 OWNER_DRIFT = ("instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml"

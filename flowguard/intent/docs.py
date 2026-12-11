@@ -40,6 +40,7 @@ DOCUMENT_NAMES = 3
 NO_END = 'no <!-- flowguard: end --> marker ends it'
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
+CLAUDE_IMPORT = re.compile(r"""(?<!\S)@(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|((?:\\ |[^\s])+))""")
 OWNER_START = '<!-- flowguard:owner-start -->'
 OWNER_END = '<!-- flowguard:owner-end -->'
 RULES_START = re.compile(r'^ {0,3}<!-- flowguard:start -->[ \t]*(?=<!-- flowguard:end -->|\r?$)', re.M)
@@ -73,6 +74,33 @@ def _outside_fences(text):
 def _outside_code(text):
     """Blank inline code as well as fenced samples when looking for Markdown markup."""
     return [SPAN.sub(lambda match: ' ' * len(match[0]), line) for line in _outside_fences(text)]
+
+
+def imports_shared_agents(root, name, text):
+    """Recognize direct imports of the shared project file, outside Markdown code."""
+    path = root / name
+    actual = Path(os.path.realpath(path))
+    shared = Path(os.path.realpath(root / 'AGENTS.md'))
+    if not actual.is_relative_to(root) or not shared.is_relative_to(root):
+        return False
+    folders = {path.parent, actual.parent}
+    for original, visible in zip(text.splitlines(), _outside_code(text)):
+        prefix = original[:len(original) - len(original.lstrip(' \t'))]
+        if len(prefix) >= 4 or '\t' in prefix:
+            continue
+        for match in CLAUDE_IMPORT.finditer(visible):
+            spelling = match[1]
+            if spelling is None or spelling.startswith('~') or '\0' in spelling:
+                continue
+            reference = Path(spelling.replace('\\ ', ' '))
+            if reference.anchor and not reference.is_absolute():
+                continue
+            # A relative import on an alias must still name the same file from either containing directory.
+            destinations = {folder / reference for folder in folders}
+            if all(target.is_relative_to(root) and target.parent.is_dir() and Path(os.path.realpath(target)) == shared
+                   for target in destinations):
+                return True
+    return False
 
 
 def owner_region_bounds(name, text):
