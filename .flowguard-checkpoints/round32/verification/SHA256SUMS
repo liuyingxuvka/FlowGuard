@@ -92,6 +92,9 @@ df6b47727dcb29447e075ff0b4e21c0716ad3b94bd0bf26c0864a821fd94715c  ./native-retry
 e5399eac6994a7b846bbfe4a4cf884e576b0c6727d07751c38bdd7785f468ff6  ./native-retry-cause-draft/sha256
 2d46a3c5e5c4c60879a7c06dde5fba5730e9812ed4905c6623a4e468587cd805  ./native-retry-cause-draft/status.md
 b2bdd84b60ef774a56001c6e6ce898afd2f2899ef0de9bcccf3f20a44c9b690b  ./native-retry-cause-draft/tree
+2cc491e7d2d2510dec24135d5ee21eada95934edb2ee2db3affde769a05ec865  ./observed-early-verdict-regression/before-partial-verdict-counts.json
+9be025b837822a73df1b7dbcf4f6baee7a290283df6e9d2b618da01e8425a138  ./observed-early-verdict-regression/probe.py
+d4e15a49c1bacc2ecb63b367454d4a028bc2ab8d87cb4da918e54a8126c4b4b5  ./observed-early-verdict-regression/verify-recovered.py
 04e7e989a17e53e59e32eec00d9a81e6de41df07d0aada6a9030cbaba326d9e0  ./r2/candidate-and-migration.sh
 e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
 dc6006a9a7c87af1eb484a19be31309c9aba812b964b0aa6a36dd32b904ac949  ./r2/per_home_flow_fixture.py
