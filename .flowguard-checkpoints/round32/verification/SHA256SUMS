@@ -148,7 +148,11 @@ c1371fa4547fd22b5319530205997d73f22b56e9c11174f7fa59dec1485089dd  ./owner-drift-
 56cf53f1047f4fa5fa0063b156c0b4299100c778ac9dc802db8430df108d4508  ./owner-drift-review/candidate-v4.patch
 80710b2cb213196f75a95eb76835a5d4d26ccfb63b5680d919d8ef8ea51e36d5  ./owner-drift-review/candidate-v5-identity.txt
 56ce621ed240b44f457fa9dfbf43813325c394db7322ce0540048a2de0be8560  ./owner-drift-review/candidate-v5.patch
+98ad6295754bc8425997cc7577ea839400d7da0516f3398394648a99d93fbffa  ./owner-drift-review/candidate-v6-identity.txt
+f0f8a300ff237a26f896bb2f620ce21f0d792efed8761a42e80628f69042264b  ./owner-drift-review/candidate-v6.patch
+59bbbbe373b0e26f2a582fd76baf939da77d047dd3d8c7a211bcd877341c0577  ./owner-drift-review/integrate-u13a-reviewed.sh
 99f52df87337f4fbd975deb95cb96daad8b44434c70d9a04da40abea582c7461  ./owner-drift-review/p7-method-preflight.md
+4902e9a5b7513e37cde8b9725f098c448e85427f0ded804b0c7ca33b67a400a8  ./owner-drift-review/start-u13b-task.sh
 3de17abacf062f9457aac44650651ab6827900e484a71eaa40a12841ac3ca622  ./owner-drift-review/u13b-preflight.md
 c256841213da497830249e5425e8864106fa9df54da37943d4e4aba56e55ad23  ./owner-drift-review/v1-independent-hold.json
 f1eac4fbd2fab1b838dca95a8c71c4f6d4923013139694db90ceb47ed5fad273  ./owner-drift-review/v1-partial-rule-delivery.json
@@ -160,6 +164,7 @@ b95d4bd2071bab4b655c58d11a775095dedb2a14df086f4570c9bdffbd423b5c  ./owner-drift-
 83d9e48e121ef451c021e77675b4dc7252019dadce1397ebc488dac152d2ae29  ./owner-drift-review/v2-independent-unclosed.json
 bec71a0d1ae1d9b6d7e0072de966004a14c384a9c95ef29ce589e748a8cafd36  ./owner-drift-review/v3-independent-shallow-hold.json
 9577da33db19fdd830d1fb60e701876686e35639b8799328ac2fab6d61738d29  ./owner-drift-review/v5-independent-different-old-version.json
+88a8700a7ad3ad8e5df4f4ce5440bafcd03f7eebceb496f38bfebbb58dd540e6  ./owner-drift-review/write-acceptance.py
 428a69b681e67a924108835a1ca90e87d44989db87c4841dea787e16ee31a993  ./owner-region-exact-review/v3-author-focused.receipt
 1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./owner-region-exact-review/v3-daily-read-counts.json
 d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./owner-region-exact-review/v3-identity.txt
