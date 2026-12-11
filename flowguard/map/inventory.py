@@ -31,19 +31,24 @@ class PyInfo:
 
 
 
-def list_files(root: Path) -> list[str]:
-    """Tracked plus untracked-but-not-ignored files in a Git repository; the folder walk outside any repository.
+def list_files(root: Path, *, fresh=False, suffixes=()) -> list[str]:
+    """Tracked plus untracked-but-not-ignored files in a Git repository; a folder walk outside Git.
 
-    A failing Git inside a repository raises with Git's own message instead of walking ignored files."""
+    A fresh listing bypasses the Git read scope, which shares the inventory by index identity.
+    Suffixes narrow the files checked on disk. A failing Git raises its own message."""
     if git_common_directory(root) is not None:
-        listed = git_run(root, "ls-files", "-z", "-co", "--exclude-standard").stdout
-        return sorted(f for f in (norm(os.fsdecode(x)) for x in listed.split(b"\0") if x) if (root / f).is_file())
+        options = {'env': dict(os.environ)} if fresh else {}
+        listed = git_run(root, "ls-files", "-z", "-co", "--exclude-standard", **options).stdout
+        paths = (norm(os.fsdecode(raw)) for raw in listed.split(b"\0") if raw)
+        if suffixes:
+            paths = (path for path in paths if path.lower().endswith(suffixes))
+        return sorted(path for path in paths if (root / path).is_file())
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in {".git", "node_modules", "__pycache__", ".venv"}]
         folder = Path(dirpath).relative_to(root)      # once per directory, not once per file
         found += [norm(str(folder / n)) for n in filenames]
-    return sorted(found)
+    return sorted(f for f in found if f.lower().endswith(suffixes)) if suffixes else sorted(found)
 
 
 
