@@ -446,6 +446,10 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
         lines.append('tests not recorded by FlowGuard 7.0')
     if tests_line := run.get('tests_line'):
         lines.append(tests_line)
+    internal = (run.get('pytest') or {}).get('internal_error')
+    if internal and internal['origin'] == 'pytest':
+        lines.append(internal['text'])
+        lines.extend('    ' + row for row in internal['detail'])
     reasons = {}
     for _, line, detail, count, test_ids in _saved_findings(run):
         lines.extend(_finding_line(line, locations=locations if locations is not None else {}, detail=detail))
