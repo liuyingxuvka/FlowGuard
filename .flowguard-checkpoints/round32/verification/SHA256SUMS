@@ -304,6 +304,9 @@ e252b86821f7ea4d0623b0017a6912d64a023c379beff7088681757b1d0e571e  ./r6/focused-c
 ff9be274ca3f1eda69c1e30e80133e7c3f6b2534cd090c61f1f7d6e077ad4915  ./r6/map-upgrade.json
 03d8075084af1f59c5595f23c83705089ed6a3cc4bbb64cdd092c61118326d40  ./r6/matrix-observed.json
 7e119d5c63dcad912492aa9cafda90108dc6d8ad289686b5b96415de5e7bb813  ./r6/retired-reader-census.json
+6e072e539cc30e90e9e18c5f98ffbc06559ab373759f99172e2d5147576a5f5f  ./recovered-site-history/cold.json
+7cf134b44398481e032bb42d3afeea7d4fd8a0557eef5d625ac7cb62de09c20c  ./recovered-site-history/restored-history-draft.patch
+66173c73efed7aff7fa6e3044cdc66e491624c98f943981cf745f92b33eff7ec  ./recovered-site-history/restored-history-draft.txt
 43cb65d54a4e14b1e66f38ef5ee905eef33599e7a14d2b661c4da27416f82ed7  ./release-gates/collection-checklist.md
 de9e36a381109b219efd56958a120207765e2bb7ace17d54741b3e46f2fefddc  ./release-gates/static_preflight.py
 990c3719c509303d902770f563f99ef385d20ba28510ad1aa26f18ebfd2bc567  ./removals/checklist.md
