@@ -371,6 +371,9 @@ da1c5c67aa4178291eda03e9154f203ff752422c8240c6192ec7766a6a9580a1  ./s6-candidate
 69f9966be6485a7baa2cacc35ef374ea7a515e77b28739a30a0380fc7c1242bf  ./saved-input-fixture-preflight/evidence.md
 f5ca649a679012e1f2c2033fd0c3d86efb9028a827e9577d5fec633c6902acaf  ./saved-input-fixture-preflight/literal-row-controls.json
 b33ffbf829fe2e43222d3a261448ae1bb495aeaa36ebdcdc578c0251c48548da  ./saved-input-fixture-preflight/tagged-input-controls.json
+cf46aa61a86577a281f9a7d03b9fff4315e9f64c519ae41250f44dcba31985a7  ./site-fingerprint-candidate/candidate-v3-identity.txt
+515545a9c54e6f2e1eb3c6c9e02fbbf27912054cb2047dc304c365c8a75bd6e2  ./site-fingerprint-candidate/candidate-v3.patch
+29a45567aa66eaaf43acee95eb55ca34530d446c39c8b40dcd775a1051e28363  ./site-fingerprint-candidate/position-artifacts.json
 75b9973669bc160c1e600f3f5563b46b1d3e5e26d0350eb0998b6007889694ee  ./site-fingerprint-draft/u15a-first-source.patch
 3cbf9a9491dd7eaadd3032058c07c9defb8238a6e996155c1236e8af42e8d099  ./site-fingerprint-draft/u15a-first-source.txt
 bff5a4f2ca5781dc7192b665f6aa3da7c71d7d073e059f643f789927c4f3b616  ./standing-review-preflight/public-head-source-anchors.md
