@@ -55,6 +55,15 @@ dedb2a1dd0bbd564e69ce2d3c32a4521175775a5bd1e6c031fc29fc78127d5c9  ./accepted-rul
 f001fab0bf51254980cea0c590e6929256f8dfc79dba59b3a9fe25a06904c0b6  ./accepted-rule-site-impact/v3-boundary-results.log
 631c2320094c96f4e8acafdae74ea9f6b5595c8e7e044b5438ba2089272e866c  ./accepted-rule-site-impact/v3-review.md
 55343518822975cf376ba254e3f1bef9328624f69cd6d84e7041db8604543dbb  ./accepted-rule-site-impact/width-evidence.json
+ff45c0e30efcaa07e55abcc1441f525aa2f52a336fdaaffd9555913ab8f48da2  ./accepted-rule-site-lookup/acceptance.json
+edf765cf2ee2a45584b09d2b6c1e58cad6f5cc4f2e255826e52d573045570460  ./accepted-rule-site-lookup/candidate-v4-identity.txt
+50f7a8b29d257fba30be81322975596564bf3d693f1d9f21d318e7ceeda2e453  ./accepted-rule-site-lookup/census-aggregate.json
+21e217f7ec927f86db5ef17809ea1fd521f0c4f714cecc38acf5371ff43888fd  ./accepted-rule-site-lookup/final-scoped.json
+5701c8cb4a5b0001cf390f9017ecbbc42c798fb99c2de50087406feb1d3572a8  ./accepted-rule-site-lookup/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-rule-site-lookup/ledger.receipt
+0713242a677b6d2a279bad7fec80a50e3ac40131d6982555c1ff29ab75146b66  ./accepted-rule-site-lookup/ordinary.receipt
+d52b396a161f4dc92e4e1e77b17bffa6a91c8d55d84ab4e633f25c7935fe0230  ./accepted-rule-site-lookup/v4-author-focused.receipt
+f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae  ./accepted-rule-site-lookup/v4-independent-focused.receipt
 9fbbe46f499491d6cfa10727e01cc1a7d77ca08a2e6accae0df684a04a63708a  ./accepted-run-report/acceptance.json
 df6b47727dcb29447e075ff0b4e21c0716ad3b94bd0bf26c0864a821fd94715c  ./accepted-run-report/exact-signoff.commit
 03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8  ./accepted-run-report/focused.receipt
