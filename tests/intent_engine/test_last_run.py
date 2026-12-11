@@ -284,10 +284,12 @@ def test_every_pytest_run_that_prints_a_block_keeps_it_for_show_last(tmp_path):
     untimed = lambda title: title.rpartition('; ')[0]
     assert untimed(shown[2]) == untimed(block(nothing)[0]), (shown, nothing.stdout)
     # the partial run did not compare the LIMIT copies it touched, and says so, with its place and finding below
-    assert block(nothing)[1:] == ['not checked in this run: same LIMIT (policy.py:2) -> check the other copies by hand']
-    assert shown[3:6] == [block(nothing)[1], '    at policy.py:2', '    finding same:LIMIT'], shown
-    assert shown[6].startswith('time: '), shown
-    assert shown[7].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
+    assert block(nothing)[1:] == [
+        'tests: no test ran; 1 deselected (-k nothing_matches) not run -> run the full suite before reporting the tests as passed',
+        'not checked in this run: same LIMIT (policy.py:2) -> check the other copies by hand']
+    assert shown[3:7] == [*block(nothing)[1:], '    at policy.py:2', '    finding same:LIMIT'], shown
+    assert shown[7].startswith('time: '), shown
+    assert shown[8].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
     assert [line for line in shown if line.startswith('red: ')] == [block(red)[1]], shown
 
 
@@ -602,7 +604,7 @@ def test_a_run_that_selects_no_intent_item_keeps_the_count_and_says_whose_result
         f'red in the intent results of the complete collection at {at} (the brief counts these):',
         '    WINDOW: app.orders.accept: 1 of 6 cells disagree; smallest days=4 -> rule False, code True',
         '    WINDOW: app.orders.accept: 1 of 1 rows disagree; smallest days=4 -> rule False, code True (row L12)'], shown
-    assert shown[2].endswith(': 0 red; ' + shown[2].rpartition('; ')[2]), shown
+    assert shown[2].endswith(': 0 red; partial run (1 test selected); ' + shown[2].rpartition('; ')[2]), shown
 
 
 def _save_not_compared_receipt(cfg, lines, **run):
@@ -705,7 +707,8 @@ def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_p
     result = run(tmp_path, 'tests/test_other.py')
     assert result.returncode == 0, result.stdout + result.stderr
     line, = [line for line in result.stdout.splitlines() if line.startswith('not checked in this run: ')]
-    assert line == 'not checked in this run: ACCEPT (orders.py:2) not reached by any test -> run or add a test that calls it', line
+    assert line == ('not checked in this run: ACCEPT (orders.py:2) not reached by the selected tests '
+                    '-> run or add a test that calls it'), line
     capsys.readouterr()
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
     shown = capsys.readouterr().out.splitlines()
@@ -713,7 +716,8 @@ def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_p
     # show --last spells the whole path the terminal shortens.
     later = [at for at in range(1, len(shown)) if ' last run: ' in shown[at]]
     own = shown[:later[0]] if later else shown
-    saved = 'not checked in this run: ACCEPT (src/app/orders.py:2) not reached by any test -> run or add a test that calls it'
+    saved = ('not checked in this run: ACCEPT (src/app/orders.py:2) not reached by the selected tests '
+             '-> run or add a test that calls it')
     assert 'last run: partial pytest' in own[0] and [text for text in own if text.startswith('not checked in this run: ')] \
         == [saved], shown
     at = own.index(saved)

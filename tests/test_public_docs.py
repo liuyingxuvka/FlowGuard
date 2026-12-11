@@ -397,7 +397,7 @@ def test_skill_first_check_surfaces_existing_risks_without_touching_the_project(
 def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
     text = (ROOT / 'README.md').read_text(encoding='utf-8')
     shown = re.search(r'```text\n(.*?)\n```', text, re.S)[1]
-    # The README's first line exactly, but for this FlowGuard's version, the task's start commit and the seconds.
+    # The historical headline gives the count and layout. This check adds its no-tests note.
     readme = re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\)(: .*; )\d+\.\d s', shown)
     assert readme, shown
     bare = tmp_path / 'bare'
@@ -410,7 +410,8 @@ def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
     capsys.readouterr()
     assert cli.check(load_config(bare)) == 0
     printed = capsys.readouterr().out.strip()
-    assert re.fullmatch(re.escape(f'FlowGuard {signals.version()} (since {head[:7]}){readme[1]}') + r'\d+\.\d s', printed), printed
+    title = f'FlowGuard {signals.version()} (since {head[:7]}){readme[1]}no project tests run; '
+    assert re.fullmatch(re.escape(title) + r'\d+\.\d s', printed), printed
     # Start from exactly the reference the skill installer gives a fresh user.
     target = tmp_path / 'installed-skills'
     installed = subprocess.run([sys.executable, 'scripts/install_skill.py', '--target', str(target)],

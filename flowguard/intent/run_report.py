@@ -275,15 +275,18 @@ def _red_tail(still, runs, last, reds, collection):
     return '; '.join(parts) + ': python -m flowguard show --last' if parts else ''
 
 
-def _failed_tail(failed):
-    """The brief's count of the failed tests it keeps from their last runs (`_brief_reds`), never called red, with the
-    most recent: `1 test failed when last run and has not run since: tests/test_a.py::test_x`; '' for none."""
-    if not failed:
-        return ''
-    count = len(failed)
-    more = f' and {count - 1} more: python -m flowguard show --last' if count > 1 else ''
-    return (f'{count} test{"s" * (count != 1)} failed when last run and {"have" if count != 1 else "has"} not run since: '
-            f'{failed[0][0]}{more}')
+def _failed_tail(failed, runs=()):
+    """A pytest start still waiting for a verdict, and previous failures the brief keeps from their last runs."""
+    facts = []
+    if pending := next((run['started'] for run in runs if run['run'] == 'pytest' and run.get('started')), None):
+        facts.append(f'the last pytest run (started {_when(pending)}) gave no result: killed or crashed before '
+                     "FlowGuard's verdict -> rerun it; python -m flowguard show --last")
+    if failed:
+        count = len(failed)
+        more = f' and {count - 1} more: python -m flowguard show --last' if count > 1 else ''
+        facts.append(f'{count} test{"s" * (count != 1)} failed when last run and {"have" if count != 1 else "has"} '
+                     f'not run since: {failed[0][0]}{more}')
+    return '; '.join(facts)
 
 
 def _brief_selection(last, attempt, failed):
@@ -441,6 +444,8 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     if (cache.saved_pytest_tests(run) is None and run['run'] == 'pytest'
             and isinstance(version, str) and (version + '.').startswith('7.0.')):
         lines.append('tests not recorded by FlowGuard 7.0')
+    if tests_line := run.get('tests_line'):
+        lines.append(tests_line)
     reasons = {}
     for _, line, detail, count, test_ids in _saved_findings(run):
         lines.extend(_finding_line(line, locations=locations if locations is not None else {}, detail=detail))

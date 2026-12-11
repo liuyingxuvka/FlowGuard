@@ -998,8 +998,13 @@ def test_check_base_compares_the_ledger_with_the_named_commit_in_a_project_witho
     for command in (('check', '--base', 'HEAD~1'), ('check', '--static', '--base', 'HEAD~1')):
         run = cli(shop, *command)
         assert run.returncode == 1 and 'is now missing' in run.stdout, (command, run.stdout + run.stderr)
-        # the first line names the option that gave the baseline, with FlowGuard's own seconds
-        assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since --base HEAD~1\): 1 red; \d+\.\d s', run.stdout.splitlines()[0]), run.stdout
+        title, *findings = run.stdout.splitlines()
+        note = '' if '--static' in command else 'no project tests run; '
+        assert re.fullmatch(rf'FlowGuard \d+\.\d+ \(since --base HEAD~1\): 1 red; {note}\d+\.\d s', title), run.stdout
+        assert findings == [
+            'red: ledger: Fallback ledger ledger.toml existed at the baseline but is now missing: '
+            'deleting the ledger cannot clear a fallback failure -> python -m flowguard ledger check prints what to change',
+        ], run.stdout
 
 
 def test_ledger_init_says_when_pytest_does_not_load_the_plugin(tmp_path):

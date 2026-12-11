@@ -202,7 +202,7 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
     before, still = _last_reds(cfg, baseline, runs, data['collection'], reds['result_rules'], past_ledger=past_ledger)
     selection, current = _brief_selection(last, data['attempt'], failed)
     tail = [f'{before} red from the previous task are now before'] if before else []
-    tail += [text for text in (_red_tail(still, runs, last, reds, data['collection']), _failed_tail(current)) if text]
+    tail += [text for text in (_red_tail(still, runs, last, reds, data['collection']), _failed_tail(current, runs)) if text]
     if history := _past_ledger_tail(past_ledger, current_ledger):
         tail.append(history)
     has_last_run_fact = bool(tail)
@@ -2551,23 +2551,26 @@ def check(cfg, *, everything=False, deep=False, base=None):
     baseline, kind, ahead = (batch['baseline'], batch['baseline_kind'], batch['baseline_ahead']) if batch else start
     files = git_files(cfg.root)         # the repository's files, which no shortened path of the block may name
     seconds = time.perf_counter() - timing - own.seconds + sum(part['seconds'] for part in reports)
+    note, tests_line = signals.pytest_test_report(reports.pytest_batches, check=True)
     # An explicit --base is named as it was given (`since --base release/task-start`), as check --static names it,
     # also where the pytest batch resolved it to its commit.
     heading = signals.title(lines, baseline=baseline if base is None else base, kind=kind, ahead=ahead, option='--base',
-                           seconds=seconds, baseline_context=cache.baseline_context(cfg, kind, ahead), everything=everything)
+                           seconds=seconds, note=note, baseline_context=cache.baseline_context(cfg, kind, ahead),
+                           everything=everything)
     function_tests = {}
     for part in reports:
         for target, tests in part.get('function_tests', {}).items():
             function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
-                                          kind=kind, title=heading, seconds=seconds,
+                                          kind=kind, title=heading, seconds=seconds, tests_line=tests_line,
                                           compared=tuple(dict.fromkeys(reports.copy_comparisons)),
                                           timing=_agreement_timing(coverage_seconds, seconds, 'check', found,
                                                                    reports.changed_points),
                                           function_tests={target: sorted(tests) for target, tests in function_tests.items()}),
                     sealed_copies=copy_updates)
     status = int(any(line.kind == 'red' for line in lines))
-    _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files), status)
+    _show_signals(signals.render_block(lines, title=heading, everything=everything, files=files, tests_line=tests_line),
+                  status)
     return status
 
 
@@ -2990,8 +2993,12 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
             batch += ['--flowguard-rules=' + ','.join(sorted(selected | extras)), *sorted(targets)]
             reports.ordinary_targets = {cfg.root / file for file in ordinary}
         started, timing = time.time(), time.perf_counter()
+        batch_count = len(reports.pytest_batches)
         with timed_step('pytest batch and project tests'):
             process = _run_check_pytest(batch, cfg.root, output, stream_all)
+        if len(reports.pytest_batches) == batch_count:
+            from .signals import PytestBatch
+            reports.pytest_batches.append(PytestBatch(dict(exit=process.returncode)))
         own.seconds += time.perf_counter() - timing
         process_code = own.code = process.returncode
         own.output = cfg.rel(output)
