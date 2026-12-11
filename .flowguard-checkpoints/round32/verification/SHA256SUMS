@@ -164,6 +164,14 @@ b95d4bd2071bab4b655c58d11a775095dedb2a14df086f4570c9bdffbd423b5c  ./owner-drift-
 83d9e48e121ef451c021e77675b4dc7252019dadce1397ebc488dac152d2ae29  ./owner-drift-review/v2-independent-unclosed.json
 bec71a0d1ae1d9b6d7e0072de966004a14c384a9c95ef29ce589e748a8cafd36  ./owner-drift-review/v3-independent-shallow-hold.json
 9577da33db19fdd830d1fb60e701876686e35639b8799328ac2fab6d61738d29  ./owner-drift-review/v5-independent-different-old-version.json
+c56cf528c57e046612a286d705f0e7ac26ecb6508fd24bd03b4fa6a53bfa5f1f  ./owner-drift-review/v6-independent-archive-labels.json
+f8c1586d6bd81ef9a94d886a8584e15788065bef03451f1acb38e27f0cc1172e  ./owner-drift-review/v6-independent-malformed-baseline.json
+78e4eaacc2f414f704a0f84ee5cd06194b167bf9aae84a074bcb3a6c2ba73735  ./owner-drift-review/v6-independent-native.json
+47680ed6175b9a16d84db3839352893a237907a3d3fd02f3707f1ef869f9fe1f  ./owner-drift-review/v6-independent-old-span-different.json
+c4248dc358b320e4a627cdf43ec0962395caab2a05633b84ddd9db53de3b5ec5  ./owner-drift-review/v6-independent-partial-delivery.json
+ded35bac606684192a6e369aff3bd05d2adfdc6e9b35192358a0db6fb8d7e40a  ./owner-drift-review/v6-independent-recovery-edges.json
+7d5cb96cc3cd170a30f836e1ed518b60d88e37d5dedfe988e3fef9b1d74da442  ./owner-drift-review/v6-independent-sharp.json
+83d9e48e121ef451c021e77675b4dc7252019dadce1397ebc488dac152d2ae29  ./owner-drift-review/v6-independent-unclosed.json
 88a8700a7ad3ad8e5df4f4ce5440bafcd03f7eebceb496f38bfebbb58dd540e6  ./owner-drift-review/write-acceptance.py
 428a69b681e67a924108835a1ca90e87d44989db87c4841dea787e16ee31a993  ./owner-region-exact-review/v3-author-focused.receipt
 1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./owner-region-exact-review/v3-daily-read-counts.json
