@@ -299,9 +299,12 @@ de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-san
 3fa8df3d345021271ebc615116c5aaebf58e32cf1a0ee46a762ac20030cba086  ./verification-preparation/parameter-witness-history.py
 159fc88f1d6b239ae3a2693c04068bb63900cfc73f4f77d6d6f716073456c88a  ./verification-preparation/round32-progress-rubric.md
 2ee35b06f05bb9ab96ee0704d2b10eaf6a45de772031d23c93d7a9ad6079e3a9  ./verified-source-history/P11-combined.md
+2099dce46d56a305242a4c62c1385e33a485e2b73aa0e1ee2cbd5eaa7746f3a7  ./verified-source-history/audit.py
 59df6c87b1e20143b68fac9375e57aa0597b94a578ac57eb81f9fea604988b5a  ./verified-source-history/catalog-config-transfer.json
 3f1f49a8df3d5be9084cabf6bbe0d9376b08f447e35b6c0adaf1cd0972a3838b  ./verified-source-history/counts.json
+bd3c02d9081de7cc854567ca0edf31309d0fa6e8cf8175cbf335ed50d8253cd0  ./verified-source-history/fetch-selected.py
 3989e73e830b3504dc0ae5d3827d3029dc865ed830dad0c7a7c7dec137b5cd3f  ./verified-source-history/metadata-existing-copies.json
+a1d4800b5ad41483456a08df19e4b36ffb2a822653bfb5b8162ea04111f330a5  ./verified-source-history/metadata.py
 cd031de989b358f39bdb8edba37464ba08fa1c7a21711699553ebe4aae39abe7  ./verified-source-history/python-transfer.json
 577537c187c5e28be02de2ad21a8ea2c27f221ae72f19654adf92cde322353f0  ./vitest-multi-project-baseline/multi-project-counts.json
 15df4b5e6b387499861dd584e62f376e9c39c651a8efd23ea9098f3ea739782c  ./vitest-outcome-transport-review/u11a-independent-and-transport.json
