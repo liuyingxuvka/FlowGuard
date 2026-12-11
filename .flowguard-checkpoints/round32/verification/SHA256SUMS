@@ -137,6 +137,11 @@ b2bdd84b60ef774a56001c6e6ce898afd2f2899ef0de9bcccf3f20a44c9b690b  ./native-retry
 2cc491e7d2d2510dec24135d5ee21eada95934edb2ee2db3affde769a05ec865  ./observed-early-verdict-regression/before-partial-verdict-counts.json
 9be025b837822a73df1b7dbcf4f6baee7a290283df6e9d2b618da01e8425a138  ./observed-early-verdict-regression/probe.py
 d4e15a49c1bacc2ecb63b367454d4a028bc2ab8d87cb4da918e54a8126c4b4b5  ./observed-early-verdict-regression/verify-recovered.py
+2c7685747cc8533809b33fbbb5fe443094504c5bbd9e2813082a571efaaf314e  ./owner-drift-review/P7-feasibility.md
+55d437a3829e357c2ff3b3fab8632746669962f55e7973d40c43d0aebb7a3d26  ./owner-drift-review/candidate-v1-identity.txt
+43ef9c313c75294057729029af366d288f835abe4f5d50706c6961f926af6864  ./owner-drift-review/candidate-v1.patch
+99f52df87337f4fbd975deb95cb96daad8b44434c70d9a04da40abea582c7461  ./owner-drift-review/p7-method-preflight.md
+3de17abacf062f9457aac44650651ab6827900e484a71eaa40a12841ac3ca622  ./owner-drift-review/u13b-preflight.md
 428a69b681e67a924108835a1ca90e87d44989db87c4841dea787e16ee31a993  ./owner-region-exact-review/v3-author-focused.receipt
 1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./owner-region-exact-review/v3-daily-read-counts.json
 d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./owner-region-exact-review/v3-identity.txt
