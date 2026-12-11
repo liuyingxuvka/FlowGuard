@@ -6,6 +6,13 @@ be7f73b5aa85a276d9b3867e7f41858240708772aa3346f745f2a85e907e7db8  ./accepted-nat
 17b898588260c881a5dabbddcce9bb70bab0c110f30e1a9a8d79bb093cd41568  ./accepted-native-internal-errors/exact-signoff.commit
 37d72c8526a47deea49f22b2393e2b057f7247e85a78ef6e11c4a9c3895a9ba4  ./accepted-native-internal-errors/focused.receipt
 3435c6042acde7f494fe728f5e11169e9c4a01374a48ba3d1f3f81d6c3a6fee5  ./accepted-native-internal-errors/ordinary.receipt
+dde067bbc06430f6f2491ee7cab2fe8ce3876ed25dc49d066b1558305135650e  ./accepted-owner-rule-rendering/acceptance.json
+bbc4317ca3ac8bd548faf098d6a7e52e2eb7524f6bac12c75a897685cd8fcb7c  ./accepted-owner-rule-rendering/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-owner-rule-rendering/ledger.receipt
+87617958f80608caa31124df1afe01b6773ddec99f534716029cceb0b3b4acef  ./accepted-owner-rule-rendering/ordinary.receipt
+1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./accepted-owner-rule-rendering/v3-daily-read-counts.json
+d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./accepted-owner-rule-rendering/v3-identity.txt
+25ed074f839be0c3212f7d550d4dc9885b5a2efcdbeabdf72471f218de314e22  ./accepted-owner-rule-rendering/v3-reference-read-proof.json
 e583198de510b8cb252f9eabf34571d2418d29718a31b536e522cc13c1b869c3  ./accepted-pytest-test-receipt/acceptance.json
 23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./accepted-pytest-test-receipt/exact-signoff.commit
 5ccdcbe013b2f1013806ba075a0f087fbfe860529d20b851549cf5bf71986cf0  ./accepted-pytest-test-receipt/focused.receipt
