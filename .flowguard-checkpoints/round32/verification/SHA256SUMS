@@ -17,6 +17,8 @@ c42d1d2de2c8e1179d341b6b8592fa843f6c931fde4a846ba100c52ca3e8d78a  ./comparison-p
 65f2963e7657b9229a440c6eb3f885e7bc6836d98b443038b2a6f5e74f9f0663  ./draft-comparison-receipts/preliminary-practice-brief-pair.json
 bf37be3b29f2a1fe6cce629df8f321770c6c149ff55d65b6a4b2b884ba1145d4  ./draft-comparison-receipts/v1-fixtures-provisional-summary.json
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
+be50313fbb94428fbb7a90fdaa0ed4c5c780a6844953ece89bb36b394cb71f0a  ./evaluation-preflight/controls-summary.json
+a2e779bae600b083e624b042f071f49cfd970854f9239c6c1bed106877334bb3  ./evaluation-preflight/oracle-bridge.py
 f458ebb9f744cd3b1b995c7e88499817d7782d484bc5785eff9efd487b981945  ./first-use-reference/AGENTS.after.md
 c3810d5bd267a612b26c2439668864443566952a741649ff8deb34a5ad68ecf0  ./first-use-reference/AGENTS.before.md
 6c7f0830380ed5870c0292d675b1ad86b85fb0576f76bfc0cccc5f0511b6e534  ./first-use-reference/AGENTS.block.md
