@@ -154,6 +154,7 @@ b95d4bd2071bab4b655c58d11a775095dedb2a14df086f4570c9bdffbd423b5c  ./owner-drift-
 40a69aeeb6f41661f5567511703616ea05b417085d89bedcfd54a7dc02a5026d  ./owner-drift-review/v2-independent-partial-delivery.json
 7d5cb96cc3cd170a30f836e1ed518b60d88e37d5dedfe988e3fef9b1d74da442  ./owner-drift-review/v2-independent-sharp.json
 83d9e48e121ef451c021e77675b4dc7252019dadce1397ebc488dac152d2ae29  ./owner-drift-review/v2-independent-unclosed.json
+bec71a0d1ae1d9b6d7e0072de966004a14c384a9c95ef29ce589e748a8cafd36  ./owner-drift-review/v3-independent-shallow-hold.json
 428a69b681e67a924108835a1ca90e87d44989db87c4841dea787e16ee31a993  ./owner-region-exact-review/v3-author-focused.receipt
 1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./owner-region-exact-review/v3-daily-read-counts.json
 d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./owner-region-exact-review/v3-identity.txt
