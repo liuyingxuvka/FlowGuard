@@ -1,0 +1,384 @@
+{
+  "commit": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "flowguard": "7.0.0",
+  "python": "3.11.18",
+  "runs": {
+    "0": {
+      "collision": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 3,
+              "_python_write_receiver": 3,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 13
+            },
+            "sql_statements": 13
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [],
+          "problem": "site target.py:Target.collision names 2 declarations in target.py: name one function, object.method, constant or Model.field of that file"
+        }
+      },
+      "method": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 3,
+              "_python_write_receiver": 3,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 13
+            },
+            "sql_statements": 13
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [
+            "target:Target.accept"
+          ],
+          "problem": ""
+        }
+      }
+    },
+    "1": {
+      "collision": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 10,
+              "_python_write_receiver": 10,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 23
+            },
+            "sql_statements": 23
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [],
+          "problem": "site target.py:Target.collision names 2 declarations in target.py: name one function, object.method, constant or Model.field of that file"
+        }
+      },
+      "method": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 10,
+              "_python_write_receiver": 10,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 23
+            },
+            "sql_statements": 23
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [
+            "target:Target.accept"
+          ],
+          "problem": ""
+        }
+      }
+    },
+    "16": {
+      "collision": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 115,
+              "_python_write_receiver": 115,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 173
+            },
+            "sql_statements": 173
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [],
+          "problem": "site target.py:Target.collision names 2 declarations in target.py: name one function, object.method, constant or Model.field of that file"
+        }
+      },
+      "method": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 115,
+              "_python_write_receiver": 115,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 173
+            },
+            "sql_statements": 173
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [
+            "target:Target.accept"
+          ],
+          "problem": ""
+        }
+      }
+    },
+    "64": {
+      "collision": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 451,
+              "_python_write_receiver": 451,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 653
+            },
+            "sql_statements": 653
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [],
+          "problem": "site target.py:Target.collision names 2 declarations in target.py: name one function, object.method, constant or Model.field of that file"
+        }
+      },
+      "method": {
+        "counts": {
+          "first": {
+            "calls": {
+              "_folded": 451,
+              "_python_write_receiver": 451,
+              "writes": 1,
+              "writes_to": 1
+            },
+            "sql_kinds": {
+              "SELECT": 653
+            },
+            "sql_statements": 653
+          },
+          "repeat": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 2
+            },
+            "sql_statements": 2
+          },
+          "setup": {
+            "calls": {
+              "_folded": 0,
+              "_python_write_receiver": 0,
+              "writes": 0,
+              "writes_to": 0
+            },
+            "sql_kinds": {
+              "SELECT": 3
+            },
+            "sql_statements": 3
+          }
+        },
+        "result": {
+          "files": [],
+          "nodes": [
+            "target:Target.accept"
+          ],
+          "problem": ""
+        }
+      }
+    }
+  },
+  "sqlite": "3.53.1"
+}
