@@ -13,8 +13,10 @@ ff41bcc93c27267707ed0595e820503dac42b4bf953b9cc7cfd7c3cb4ebf013e  ./r4-and-r6-pr
 7c989b6b9e3a58e3dd29bd8a782feab1703e4cd1240c8204fcc01c7408318867  ./r4-and-r6-prep/compare-budget.py
 001db44539d8a0ca84fd89e6b17c0cbc518abb98d1bdd657ea277f5c7eb02e53  ./r4-and-r6-prep/make-fixtures.py
 f50634ca46acca0a8026e5d1d07a6012ba6c2ba71c81cc299f4671a8b1f4abde  ./r4-and-r6-prep/vitest-option-status.json
+c2cb57145be26424dca5debe0f19af8bba50876651829070765ba5829f09ed89  ./r6/active-languages-exact.json
 03aeb8ea38b218e438a67a75cd34b268c79365c3e87a344b1633dab173c572bb  ./r6/active-languages-final.json
 1ccf8023b36c29fb4f962140c0c0fca79a97f424370eab6fb2df2733023e3e37  ./r6/check-matrix.py
+e252b86821f7ea4d0623b0017a6912d64a023c379beff7088681757b1d0e571e  ./r6/focused-counts.json
 ff9be274ca3f1eda69c1e30e80133e7c3f6b2534cd090c61f1f7d6e077ad4915  ./r6/map-upgrade.json
 03d8075084af1f59c5595f23c83705089ed6a3cc4bbb64cdd092c61118326d40  ./r6/matrix-observed.json
 7e119d5c63dcad912492aa9cafda90108dc6d8ad289686b5b96415de5e7bb813  ./r6/retired-reader-census.json
