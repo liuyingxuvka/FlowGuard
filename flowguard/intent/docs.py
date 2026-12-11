@@ -22,11 +22,13 @@ A list the code already holds is generated instead: the lines between `<!-- flow
 differs from what the map gives now names it with an `impact` line."""
 from __future__ import annotations
 
+import os
 import re
+import stat
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from flowguard.map.common import document_text, git_files, is_test_file
+from flowguard.map.common import document_text, git_common_directory, git_files, git_run, is_test_file
 
 MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
 HEADING = re.compile(r'(#{1,6})\s')
@@ -39,6 +41,7 @@ FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
 OWNER_START = '<!-- flowguard:owner-start -->'
 OWNER_END = '<!-- flowguard:owner-end -->'
+RULES_START = re.compile(r'^ {0,3}<!-- flowguard:start -->[ \t]*(?=<!-- flowguard:end -->|\r?$)', re.M)
 OWNER_HEADER = ('FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. '
                 "Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, "
                 'one marked doc comes from that document.')
@@ -123,6 +126,102 @@ def owner_region(cfg, rules=None, *, newline='\n'):
     return newline.join([*lines, OWNER_END, '']), len(entries)
 
 
+def replace_owner_region(text, region, bounds):
+    """Replace the owner region where it stands, or put a new one before the shared rules block."""
+    if bounds is None and not region:
+        return text, 0
+    lines = text.splitlines(keepends=True)
+    if bounds is not None:
+        start, end = bounds
+        lines[start - 1:end] = [region]
+        return ''.join(lines), start
+    start = next((index for index, line in enumerate(_outside_code(text)) if RULES_START.match(line)), len(lines))
+    prefix = ''.join(lines[:start])
+    if prefix and not prefix.endswith(('\n', '\r')):
+        prefix += line_ending(region)
+    return prefix + region + ''.join(lines[start:]), start + 1
+
+
+def line_ending(text):
+    return '\r\n' if '\r\n' in text else '\n'
+
+
+def write_guard(root):
+    """Validate write targets without following an alias, including Git's plain-text Windows symlinks."""
+    recorded = set()
+    if git_common_directory(root) is not None:
+        rows = git_run(root, 'ls-files', '--stage', '-z').stdout.split(b'\0')
+        recorded = {os.path.normcase(os.fsdecode(row.partition(b'\t')[2])) for row in rows if row.startswith(b'120000 ')}
+
+    def can_write(path, *, directory=False):
+        if not path.is_relative_to(root):
+            return False
+        relative = path.relative_to(root)
+        if any(os.path.normcase(part) in ('..', '.git') for part in relative.parts):
+            return False
+        folders = (*reversed(relative.parents), relative)
+        for prefix in folders[1:]:
+            if os.path.normcase(prefix.as_posix()) in recorded:
+                return False
+            entry = root / prefix
+            if os.path.lexists(entry):
+                info = entry.lstat()
+                valid = stat.S_ISDIR(info.st_mode) if directory or prefix != relative else stat.S_ISREG(info.st_mode)
+                if not valid or getattr(info, 'st_reparse_tag', 0):
+                    return False
+        return True
+    return can_write
+
+
+def require_write_path(root, path, can_write, *, directory=False):
+    if not can_write(path, directory=directory):
+        name = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+        raise ValueError(f'{name}: cannot write through a link or outside the project')
+
+
+def cache_write_paths(cfg, can_write):
+    """The disposable paths init/docs may open for writing, including SQLite's sidecars."""
+    for name in ('.gitignore', 'map.sqlite', 'task.sqlite'):
+        require_write_path(cfg.root, cfg.cache / name, can_write)
+        if name.endswith('.sqlite'):
+            for suffix in ('-journal', '-wal', '-shm'):
+                require_write_path(cfg.root, cfg.cache / (name + suffix), can_write)
+
+
+def _vendor_document(name):
+    path = PurePosixPath(name.casefold())
+    return (path.name in {'claude.md', 'claude.local.md', 'gemini.md', 'agents.override.md', 'copilot-instructions.md'}
+            or any(parts == ('.github', 'instructions') for parts in zip(path.parts, path.parts[1:])))
+
+
+def _document_destination(root, name, can_write):
+    if _vendor_document(name):
+        return None
+    path = root / name
+    if can_write(path):
+        return path
+    if name.casefold() == 'agents.md' or not can_write(path.parent, directory=True):
+        return None
+    visited = set()
+    while path.is_symlink() and path not in visited:
+        visited.add(path)
+        linked = path.parent / path.readlink()
+        if linked == root or not linked.is_relative_to(root) or _vendor_document(linked.relative_to(root).as_posix()):
+            return None
+        # Resolve each prefix physically. A '..' after a link goes up from the link's target, and checking only the
+        # final name would miss a detour through a protected directory or an excursion outside the project.
+        for parent in reversed(linked.relative_to(root).parents):
+            directory = Path(os.path.realpath(root / parent))
+            if (_vendor_document(parent.as_posix()) or not can_write(directory, directory=True)
+                    or _vendor_document(directory.relative_to(root).as_posix())):
+                return None
+        path = directory / linked.name
+        relative = path.relative_to(root).as_posix()
+        if relative.casefold() == 'agents.md' or _vendor_document(relative):
+            return None
+    return path if can_write(path) else None
+
+
 def document(name, data):
     """(text, problem) of a Markdown document's bytes as FlowGuard reads them, through the one reader of project
     documents (`map.common.document_text`: a BOM selects UTF-8 or UTF-16, else UTF-8), with LF newlines; ('', problem)
@@ -131,12 +230,12 @@ def document(name, data):
     return (decoded[0].replace('\r\n', '\n').replace('\r', '\n'), '') if decoded else ('', problem)
 
 
-def documents(root):
+def documents(root, *, eligible=None):
     """The Markdown files of the project (`map.common.git_files`: in Git tracked or not, Git's ignore rules applied;
     outside Git the map's own folder walk) that hold a marker, as `document` reads them; one whose bytes are no UTF-8
     or UTF-16 text is listed when its bytes spell a marker, so that its reader reports why it cannot be read."""
     found = []
-    for name in sorted(name for name in git_files(root) if name.endswith('.md')):
+    for name in sorted(name for name in git_files(root) if name.endswith('.md') and (eligible is None or eligible(name))):
         path = root / name
         if path.resolve().is_relative_to(root) and path.is_file():
             data = path.read_bytes()
@@ -651,11 +750,14 @@ END = re.compile(r'<!--\s*flowguard:\s*end\s*-->')
 KINDS = ('fields', 'values', 'functions', 'constants')
 
 
-def regions(text):
+def regions(text, *, owner_bounds=None):
     """[(kind, argument, line, start, end, body)] of a document's generated regions: `line` is the marker's line
     (1-based), the body the lines from `start` to `end` (0-based, `end` the end marker's index, or None when the
     region has no end marker). A marker inside code (`_outside_code`) is none."""
     lines, plain = text.splitlines(), _outside_code(text)
+    if owner_bounds is not None:
+        first, last = owner_bounds
+        plain[first - 1:last] = [''] * (last - first + 1)
     found = []
     for index, line in enumerate(plain):
         match = GENERATE.search(line)
@@ -791,21 +893,28 @@ def stale(graph, document, text):
     return found
 
 
-def rewrite(graph):
+def rewrite(graph, can_write):
     """`python -m flowguard docs`: write each generated region of every document from the map. Returns
     [(document, line, kind, argument, problem)] of the regions it rewrote (problem '') or could not write."""
     done = []
-    for document in documents(graph.root):
-        path = graph.root / document
+    destinations = {}
+
+    def eligible(name):
+        if path := _document_destination(graph.root, name, can_write):
+            destinations[name] = path
+        return name in destinations
+
+    for document in documents(graph.root, eligible=eligible):
+        path = destinations[document]
         decoded, problem = document_text(document, path.read_bytes())
         if decoded is None:
             done.append((document, 0, '', '', problem))
             continue
         raw, bom, encoding = decoded
-        newline = '\r\n' if '\r\n' in raw else '\n'
-        lines = raw.replace('\r\n', '\n').split('\n')
+        lines = raw.splitlines(keepends=True)
+        bounds = owner_region_bounds(document, raw) if document == 'AGENTS.md' else None
         changed = False
-        for kind, argument, line, start, end, body in reversed(regions(raw.replace('\r\n', '\n'))):
+        for kind, argument, line, start, end, body in reversed(regions(raw, owner_bounds=bounds)):
             if end is None:
                 done.append((document, line, kind, argument, NO_END))
                 continue
@@ -813,9 +922,10 @@ def rewrite(graph):
             if problem:
                 done.append((document, line, kind, argument, problem))
             elif now.strip() != body.strip():
-                lines[start:end] = now.split('\n')
+                newline = line_ending(lines[line - 1])
+                lines[start:end] = [row + newline for row in now.split('\n')]
                 changed = True
                 done.append((document, line, kind, argument, ''))
         if changed:
-            path.write_bytes(bom + newline.join(lines).encode(encoding))
+            path.write_bytes(bom + ''.join(lines).encode(encoding))
     return sorted(done)

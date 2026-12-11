@@ -5,17 +5,20 @@ with a site that names nothing is red; a known.toml site may be a whole document
 Planning Tool's docs had 40 of 91 checkable claims out of date: they were true once, and nobody was told when the
 code they describe changed.
 """
+import codecs
 import json
+import os
 
 import pytest
 
-from flowguard.intent import docs
+from flowguard.intent import cli, docs
 from flowguard.intent.config import load_config
 from flowguard.map.requests import store_choice, store_request
 from tests.intent_engine.test_installation_preview import _snapshot
 from tests.intent_engine.test_static_check import (
     _block, _commit, _daily_red_receipt, _flowguard, _git, _last, _static, _static_details, _write,
 )
+from tests.test_public_docs import _link_directory
 
 OWNER_HEADER = ('FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. '
                 "Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, "
@@ -174,6 +177,227 @@ def test_region_size_advisory_only_in_init_and_preview(tmp_path, excess):
     for command in [('new-task',), ('check', '--static'), ('docs',)]:
         code, output = _flowguard(tmp_path, *command)
         assert code == 0 and phrase not in output, (command, output)
+
+
+def _every_task_project(root):
+    _commit(root, {
+        'app.py': 'def fee(days): return 2 * days\n',
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/*.md"]\n',
+        'docs/team.md': 'Review pricing after tax.\n',
+        '.flowguard/rules.toml': _owner_rules(('tax', 'Review pricing after tax.',
+                                              'doc docs/team.md "Review pricing after tax."')),
+    })
+
+
+@pytest.mark.parametrize('command', ['init', 'docs'])
+@pytest.mark.parametrize('bom,encoding', [(codecs.BOM_UTF8, 'utf-8'), (codecs.BOM_UTF16_LE, 'utf-16-le')])
+def test_owner_region_written_before_block_and_kept_where_owner_moved_it(tmp_path, command, bom, encoding):
+    _every_task_project(tmp_path)
+    agents = tmp_path / 'AGENTS.md'
+    prefix = '# Project café\n\r\n'
+    block = cli.PROJECT_RULES.replace('\n', '\r\n')
+    suffix = '\r\n\n## Reviewer notes\r\nKeep these exact.\n'
+    expected_region = '\r\n'.join([OWNER_START, OWNER_HEADER,
+                                   '- Review pricing after tax. (rule.tax; doc docs/team.md: "Review pricing after tax.")',
+                                   OWNER_END, ''])
+    def encoded(text):
+        return bom + text.encode(encoding)
+
+    agents.write_bytes(encoded(prefix + block + suffix))
+    before = _snapshot(tmp_path)
+    code, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert code == 0 and '  AGENTS.md\n' in output, output
+    assert _snapshot(tmp_path) == before
+    code, output = _flowguard(tmp_path, command)
+    assert code == 0, output
+    assert agents.read_bytes() == encoded(prefix + expected_region + block + suffix)
+    previous = f'{OWNER_START}\r\nObsolete owner text.\r\n{OWNER_END}\r\n'
+    agents.write_bytes(encoded(prefix + block + suffix + previous + '\r\n# Signed\n'))
+    code, output = _flowguard(tmp_path, command)
+    assert code == 0, output
+    assert agents.read_bytes() == encoded(prefix + block + suffix + expected_region + '\r\n# Signed\n')
+
+    rules = tmp_path / '.flowguard/rules.toml'
+    rules.write_text(rules.read_text(encoding='utf-8').replace('every_task = true\n', ''), encoding='utf-8')
+    for _ in range(2):
+        code, output = _flowguard(tmp_path, command)
+        assert code == 0, output
+        assert agents.read_bytes() == encoded(prefix + block + suffix + '\r\n# Signed\n')
+
+
+@pytest.mark.parametrize('plain', [None, '# Vendor rules\n', '# Vendor rules\n@AGENTS.md\n',
+                                  '# Example\n```markdown\n<!-- flowguard:start -->\nSample.\n'
+                                  '<!-- flowguard:end -->\n```\n',
+                                  '# Example\n\n    <!-- flowguard:start -->\n    Sample.\n'
+                                  '    <!-- flowguard:end -->\n'])
+def test_init_never_inserts_into_an_unmanaged_claude_file(tmp_path, plain):
+    _every_task_project(tmp_path)
+    claude = tmp_path / 'CLAUDE.md'
+    if plain is not None:
+        claude.write_bytes(plain.encode())
+    code, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert code == 0 and '  CLAUDE.md\n' not in output, output
+    code, output = _flowguard(tmp_path, 'init')
+    assert code == 0 and not (tmp_path / '.claude').exists(), output
+    assert (claude.read_bytes() if claude.exists() else None) == (plain.encode() if plain is not None else None)
+
+
+@pytest.mark.parametrize('indent', [b'', b'   '])
+def test_legacy_claude_block_is_refreshed_and_previewed_without_owner_region(tmp_path, indent):
+    _every_task_project(tmp_path)
+    prefix = (b'# Vendor heading\r\n\r\n~~~markdown\r\n<!-- flowguard:start -->\r\nSample.\r\n'
+              b'<!-- flowguard:end -->\r\n~~~\r\n')
+    suffix = b'\r\n\r\n\r\nVendor notes.\n'
+    previous = indent + b'<!-- flowguard:start -->\r\nOld.\r\n' + indent + b'<!-- flowguard:end -->'
+    claude = tmp_path / 'CLAUDE.md'
+    claude.write_bytes(codecs.BOM_UTF8 + prefix + previous + suffix)
+    code, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert code == 0 and '  CLAUDE.md\n' in output, output
+    assert claude.read_bytes() == codecs.BOM_UTF8 + prefix + previous + suffix
+    code, output = _flowguard(tmp_path, 'init')
+    assert code == 0, output
+    assert claude.read_bytes() == (codecs.BOM_UTF8 + prefix
+                                  + cli.PROJECT_RULES.rstrip('\n').replace('\n', '\r\n').encode() + suffix)
+    assert OWNER_START.encode() in (tmp_path / 'AGENTS.md').read_bytes()
+
+
+def test_docs_and_init_do_not_write_protected_vendor_documents_even_with_markers(tmp_path):
+    _every_task_project(tmp_path)
+    protected = ['.github/copilot-instructions.md', '.github/instructions/team.instructions.md', 'GEMINI.md',
+                 '.claude/CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.override.md']
+    generated = b'<!-- flowguard: generate functions app.py -->\r\nOld.\r\n<!-- flowguard: end -->\r\n'
+    ordinary = tmp_path / 'notes.md'
+    ordinary.write_bytes(b'# Maintainer note\n\r\n' + generated + b'Leave this.\n')
+    fixture = generated + f'{OWNER_START}\r\nDo not touch.\r\n{OWNER_END}\r\n'.encode()
+    for name in protected:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(fixture)
+    for command in ('init', 'docs'):
+        code, output = _flowguard(tmp_path, command)
+        assert code == 0, output
+        assert all((tmp_path / name).read_bytes() == fixture for name in protected)
+    actual = ordinary.read_bytes()
+    assert actual.startswith(b'# Maintainer note\n\r\n') and actual.endswith(b'Leave this.\n')
+    assert b'Old.' not in actual and b'| `fee` | `(days)` |\r\n' in actual
+
+
+def _recorded_link(root, name, target='../keep.md'):
+    _git(root, 'config', 'core.symlinks', 'false')
+    alias = root / 'link-text'
+    alias.write_bytes(target.encode('utf-8'))
+    blob = _git(root, 'hash-object', '-w', 'link-text').strip()
+    _git(root, 'update-index', '--add', '--cacheinfo', f'120000,{blob},{name}')
+    assert _git(root, 'ls-files', '--stage', '--', name).startswith('120000 ')
+    assert (root / name).is_file() and not (root / name).is_symlink()
+
+
+@pytest.mark.parametrize('name', ['AGENTS.md', 'CLAUDE.md'])
+def test_a_recorded_symlink_is_not_a_writable_vendor_file_on_any_platform(tmp_path, name):
+    _every_task_project(tmp_path)
+    fixture = b'<!-- flowguard:start -->\nOld.\n<!-- flowguard:end -->\n'
+    document = tmp_path / name
+    document.write_bytes(fixture)
+    _recorded_link(tmp_path, name)
+    for command in (('show', 'AGENTS.md'), ('init',), ('docs',)):
+        code, output = _flowguard(tmp_path, *command)
+        assert code == (2 if name == 'AGENTS.md' else 0), (command, output)
+        assert document.read_bytes() == fixture
+        assert not (name == 'CLAUDE.md' and '  CLAUDE.md\n' in output)
+
+
+def test_docs_accepts_safe_document_aliases_only(tmp_path):
+    _every_task_project(tmp_path)
+    fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
+    target = tmp_path / 'document.txt'
+    target.write_bytes(fixture)
+    alias = tmp_path / 'reference.md'
+    if os.name == 'nt':
+        alias.write_bytes(fixture)
+        _recorded_link(tmp_path, 'reference.md', 'document.txt')
+    else:
+        alias.symlink_to(target.name)
+        protected = tmp_path / 'CLAUDE.md'
+        protected.write_bytes(fixture)
+        (tmp_path / 'vendor-alias.md').symlink_to(protected.name)
+        (tmp_path / 'GEMINI.md').symlink_to(target.name)
+    code, output = _flowguard(tmp_path, 'docs')
+    assert code == 0, output
+    if os.name == 'nt':
+        assert alias.read_bytes() == target.read_bytes() == fixture
+    else:
+        assert alias.is_symlink() and b'| `fee` | `(days)` |' in target.read_bytes()
+        assert 'reference.md:1 generate functions app.py: rewritten' in output
+        assert 'vendor-alias.md' not in output and 'GEMINI.md' not in output
+        assert protected.read_bytes() == fixture
+
+
+def test_docs_uses_the_native_destination_when_a_relative_alias_crosses_a_directory_alias(tmp_path):
+    _every_task_project(tmp_path)
+    fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
+    target = tmp_path / 'nested/ordinary-target.data'
+    deep = target.parent / 'deep'
+    deep.mkdir(parents=True)
+    target.write_bytes(fixture)
+    similarly_named = tmp_path / 'ordinary-target.data'
+    similarly_named.write_bytes(fixture)
+    alias = tmp_path / 'reference.md'
+    if os.name == 'nt':
+        alias.write_bytes(fixture)
+        _recorded_link(tmp_path, 'reference.md', 'jump/../ordinary-target.data')
+    else:
+        _link_directory(tmp_path / 'jump', deep)
+        alias.symlink_to('jump/../ordinary-target.data')
+        assert alias.resolve() == target
+    code, output = _flowguard(tmp_path, 'docs')
+    assert code == 0, output
+    assert similarly_named.read_bytes() == fixture
+    if os.name == 'nt':
+        assert alias.read_bytes() == target.read_bytes() == fixture
+    else:
+        assert alias.is_symlink() and 'reference.md:1 generate functions app.py: rewritten' in output
+        assert b'| `fee` | `(days)` |' in target.read_bytes()
+
+
+def test_init_keeps_a_held_custom_ci_fragment_even_if_it_uses_an_alias(tmp_path):
+    _every_task_project(tmp_path)
+    existing = tmp_path / '.flowguard/ci.yml'
+    target = tmp_path / 'reviewed-ci.yml'
+    custom = b'- run: python -m flowguard check --static --base origin/team\n'
+    target.write_bytes(custom)
+    if os.name == 'nt':
+        existing.write_bytes(custom)
+        _recorded_link(tmp_path, '.flowguard/ci.yml', '../reviewed-ci.yml')
+    else:
+        existing.symlink_to('../reviewed-ci.yml')
+    for command in (('show', 'AGENTS.md'), ('init',)):
+        code, output = _flowguard(tmp_path, *command)
+        assert code == 0 and 'Kept existing .flowguard/ci.yml.' in output, (command, output)
+        assert '  .flowguard/ci.yml\n' not in output
+        assert existing.read_bytes() == target.read_bytes() == custom
+        assert existing.is_symlink() == (os.name != 'nt')
+
+
+def test_docs_rejects_directory_aliases_without_touching_external_files(tmp_path):
+    root = tmp_path / 'project'
+    _every_task_project(root)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    _link_directory(root / 'outside-alias', outside)
+    outside_document = outside / 'keep.md'
+    fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
+    outside_document.write_bytes(fixture)
+    code, output = _flowguard(root, 'docs')
+    assert code == 0 and 'outside-alias' not in output, output
+    assert outside_document.read_bytes() == fixture and set(outside.iterdir()) == {outside_document}
+    assert (root / '.flowguard/cache').is_dir()
+    (root / '.flowguard/cache').rename(root / '.flowguard/used-cache')
+    _link_directory(root / '.flowguard/cache', outside)
+    for command in ('docs', 'init'):
+        code, output = _flowguard(root, command)
+        assert code == 2 and 'cannot write through a link' in output, output
+        assert outside_document.read_bytes() == fixture
+        assert set(outside.iterdir()) == {outside_document}
 
 
 # The block shortens a path to its file name when no other file of the repository has that name.
