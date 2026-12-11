@@ -26,9 +26,10 @@ import os
 import re
 import stat
 
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from flowguard.map.common import document_text, git_common_directory, git_files, git_run, is_test_file
+from flowguard.map.common import document_text, git_blob, git_common_directory, git_files, git_run, is_test_file
 
 MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
 HEADING = re.compile(r'(#{1,6})\s')
@@ -47,6 +48,9 @@ OWNER_HEADER = ('FlowGuard writes this list from .flowguard/rules.toml: change a
                 'one marked doc comes from that document.')
 # Line separators beyond CR and LF, including those JSON leaves unescaped in a quotation.
 OWNER_LINE_BREAKS = {value: f'\\u{value:04x}' for value in (0x0B, 0x0C, 0x1C, 0x1D, 0x1E, 0x85, 0x2028, 0x2029)}
+OWNER_INSTRUCTIONS = 'instructions:AGENTS.md'
+OWNER_DRIFT = "the owner's rules for every task differ from .flowguard/rules.toml"
+OWNER_REWRITE = 'python -m flowguard docs rewrites them'
 
 
 def _outside_fences(text):
@@ -74,18 +78,26 @@ def _outside_code(text):
 def owner_region_bounds(name, text):
     """The owner region's top-level marker line numbers (1-based), or None when absent. Read only markers outside code
     and reject a malformed pair before writes."""
-    return _owner_region_bounds(_outside_code(text), name=name)
+    bounds, problem = _owner_region_bounds(_outside_code(text))
+    if problem:
+        raise ValueError(f'{name}:{problem[0]}: {problem[1]}')
+    return bounds
+
+
+def _owner_overlap(name, bounds, first, last, description):
+    if bounds is not None and first <= bounds[1] and bounds[0] <= last:
+        return bounds[0], f'the every-task rules region overlaps the {description} at {name}:{first}'
+    return None
 
 
 def require_disjoint_owner_region(name, bounds, first, last, description):
     """Refuse to overwrite either generated region when they claim the same physical lines."""
-    if bounds is not None and first <= bounds[1] and bounds[0] <= last:
-        raise ValueError(f'{name}:{bounds[0]}: the every-task rules region overlaps the {description} at {name}:{first}'
-                         ' -> move the owner region outside that block')
+    if problem := _owner_overlap(name, bounds, first, last, description):
+        raise ValueError(f'{name}:{problem[0]}: {problem[1]} -> move the owner region outside that block')
 
 
-def _owner_region_bounds(plain, *, name=None):
-    """Find a well-formed owner region. Writers supply a name to report an invalid pair with its location."""
+def _owner_region_bounds(plain):
+    """Find an owner marker pair, or give the location and cause of a malformed pair."""
     start = end = None
     for number, line in enumerate(plain, 1):
         marker = line.lstrip(' ')
@@ -107,11 +119,9 @@ def _owner_region_bounds(plain, *, name=None):
             end = number
     else:
         if start is None or end is not None:
-            return (start, end) if start is not None else None
+            return ((start, end) if start is not None else None), None
         number, problem = start, f'no {OWNER_END} marker ends it'
-    if name is not None:
-        raise ValueError(f'{name}:{number}: {problem}')
-    return None
+    return ((start, end) if start is not None else None), (number, problem)
 
 
 def _markup_document(root, name, text, previous=''):
@@ -125,7 +135,7 @@ def _markup(text, document):
     """The generic document's text and visible markup at their original physical line numbers."""
     lines, plain = text.splitlines(), _outside_code(text)
     if (os.path.normcase(document) == os.path.normcase('AGENTS.md') and OWNER_START in text
-            and (bounds := _owner_region_bounds(plain)) is not None):
+            and (bounds := _owner_region_bounds(plain)[0]) is not None and bounds[1] is not None):
         first, last = bounds
         lines[first - 1:last] = [None] * (last - first + 1)
         plain[first - 1:last] = [''] * (last - first + 1)
@@ -136,31 +146,172 @@ def owner_region(cfg, rules=None, *, newline='\n'):
     """The generated AGENTS.md owner region and its rule count, in catalog order. Empty when no rule applies to every
     task. Give each summary its complete source quotation where that source holds, without calling an unverifiable
     stored quote the owner's words. Escape quoted line breaks so each rule occupies one physical line."""
-    import json
-    from dataclasses import replace
+    rows = [line[0] for line in _owner_rows(cfg, rules)]
+    return (newline.join([OWNER_START, OWNER_HEADER, *rows, OWNER_END, '']), len(rows)) if rows else ('', 0)
 
+
+def _owner_rows(cfg, rules, *, revision=None):
+    """Exact renderer rows. Recovery at a revision allows either archive label for its known stored quotation."""
+    import json
     from . import sources
 
     if rules is None:
-        rules = sources.catalog(cfg).rules.values()
+        rules = sources.catalog(cfg, revision).rules.values()
     entries = [(rule, sources.parse(rule.source, strict=True)) for rule in rules if rule.every_task]
-    if not entries:
-        return '', 0
     requests = [source.rids[0] for _, source in entries if source.rids]
     archive = sources.shared_archive(cfg.root) if requests else None
     if archive is not None:
         archive.read(requests)
-    lines = [OWNER_START, OWNER_HEADER]
+    can_check_docs = (revision is None or not any(source.kind == 'doc' for _, source in entries)
+                      or sources.authority_docs_readable_at(cfg, revision))
     for rule, source in entries:
-        holds, _ = sources.catalog_authority(source, cfg, archive)
+        if source.kind == 'doc' and not can_check_docs:
+            yield ()
+            continue
+        holds, _ = sources.catalog_authority(source, cfg, archive, revision=revision)
         said = sources.wording(rule, source, holds, archive)
         quote = json.dumps(source.quote, ensure_ascii=False)[1:-1]
-        if said.unverified:
-            label = f'{said.quote_notice()}: "{quote}"'
-        else:
-            label = sources.quote_label(replace(source, quote=quote), holds)
-        lines.append(f'- {rule.text} (rule.{rule.id}; {label})'.translate(OWNER_LINE_BREAKS))
-    return newline.join([*lines, OWNER_END, '']), len(entries)
+        label = sources.quote_label(replace(source, quote=quote), holds)
+        labels = (label,)
+        if holds and source.rids and (revision is not None or said.unverified):
+            stored = f'{replace(said, unverified=True).quote_notice()}: "{quote}"'
+            labels = (label, stored) if revision is not None else (stored,)
+        yield tuple(f'- {rule.text} (rule.{rule.id}; {item})'.translate(OWNER_LINE_BREAKS) for item in labels)
+
+
+@dataclass(frozen=True)
+class OwnerRegion:
+    """The generated span's content, or a diagnostic. Moving otherwise unchanged lines is not an edit."""
+    text: str = ''
+    problem: str = ''
+    line: int = field(default=0, compare=False)
+    blocked_listing: int = field(default=0, compare=False)
+
+
+def read_owner_region(text):
+    """Read just the owner region for a check or brief. Normalize the document's line endings for comparison."""
+    if OWNER_START not in text and OWNER_END not in text:
+        return OwnerRegion()
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    bounds, problem, listing = _owner_region_for_docs('AGENTS.md', text)
+    if bounds is None or bounds[1] is None:
+        return OwnerRegion(problem=problem[1], line=problem[0]) if problem else OwnerRegion()
+    start, end = bounds
+    body = ''.join(text.splitlines(keepends=True)[start - 1:end])
+    return OwnerRegion(body, problem[1] if problem else '', problem[0] if problem else start, listing)
+
+
+def owner_instruction(cfg, rules, held):
+    """The region's (advisory, delivered rule ids). Each complete matching row delivers its own rule."""
+    if held.problem:
+        return (f'AGENTS.md:{held.line}: {held.problem}',
+                'correct the owner region in AGENTS.md before running python -m flowguard docs'), ()
+    rules = [rule for rule in rules if rule.every_task]
+    expected, _ = owner_region(cfg, rules)
+    live_rows = set(held.text.splitlines()[1:-1])
+    delivered = {rule.id for rule, row in zip(rules, expected.splitlines()[2:-1]) if row in live_rows}
+    if expected != held.text:
+        step = (OWNER_REWRITE if write_guard(cfg.root)(cfg.root / 'AGENTS.md')
+                else 'restore a regular AGENTS.md at the project root before running python -m flowguard docs')
+        return (OWNER_DRIFT, step), delivered
+    return None, delivered
+
+
+def _unclosed_owner_prefix(text):
+    """The lines and first body index of an unclosed owner region with the generated header, or None."""
+    if OWNER_START not in text:
+        return None
+    bounds, _ = _owner_region_bounds(_outside_code(text))
+    if bounds is None or bounds[1] is not None:
+        return None
+    start = bounds[0]
+    lines = text.splitlines()
+    return (lines, start) if start < len(lines) and lines[start] == OWNER_HEADER else None
+
+
+def _owner_row_shape(line):
+    return line.startswith('- ') and ' (rule.' in line
+
+
+def _owner_prefix_length(opened, *established):
+    lines, start = opened
+    matched = 0
+    for rows in established:
+        length = 0
+        for current, known in zip(lines[start:], rows):
+            if current not in known or (length and not _owner_row_shape(current)):
+                break
+            length += 1
+        matched = max(matched, length)
+    return matched
+
+
+def _unmatched_owner_row(opened, *established):
+    if not opened:
+        return False
+    lines, start = opened
+    following = start + max(1, _owner_prefix_length(opened, *established))
+    return following < len(lines) and _owner_row_shape(lines[following])
+
+
+def _without_known_owner_prefix(opened, original, *established):
+    """Blank only consecutive exact matches from an established owner span, keeping all physical line numbers."""
+    lines, start = opened
+    matched = _owner_prefix_length(opened, *established)
+    if not matched:
+        return original
+    lines[start:start + matched] = [''] * matched
+    return '\n'.join(lines)
+
+
+def _last_closed_owner_span(change):
+    """Use the nearest earlier closed span of root AGENTS.md, regardless of today's wording or authority."""
+    if change.baseline == ':':
+        return ''
+    history = git_run(change.cfg.root, 'log', '--first-parent', '--format=%H', change.baseline, '--', 'AGENTS.md')
+    for revision in history.stdout.decode('ascii').splitlines():
+        if revision == change.baseline:
+            continue
+        raw = git_blob(change.cfg.root, revision, 'AGENTS.md')
+        if raw is not None:
+            text, _ = document('AGENTS.md', raw)
+            if span := read_owner_region(text).text:
+                return span
+    return ''
+
+
+def _owner_prefix_rows(span):
+    return tuple((line,) for line in span.splitlines()[1:-1])
+
+
+def _catalog_owner_prefix_at_baseline(change):
+    rows = tuple(_owner_rows(change.cfg, None, revision=change.baseline))
+    return ((OWNER_HEADER,), *rows) if rows else ()
+
+
+def _protect_quoted_owner_markup(change, now, then):
+    """Keep proven generated quotes inert on either side of the document comparison."""
+    current_open = _unclosed_owner_prefix(now)
+    previous_open = _unclosed_owner_prefix(then or '')
+    if not (current_open or previous_open):
+        return now, then
+    previous = (change.held('last closed owner span', lambda: _last_closed_owner_span(change))
+                if previous_open else read_owner_region(then or '').text)
+    physical = _owner_prefix_rows(previous)
+    live = ()
+    if current_open:
+        from .sources import working_catalog
+        generated, _ = owner_region(change.cfg, working_catalog(change).rules.values())
+        live = _owner_prefix_rows(generated)
+    historical = ()
+    if previous_open and change.baseline != ':' and (
+            _unmatched_owner_row(previous_open, physical) or _unmatched_owner_row(current_open, physical, live)):
+        historical = change.held('baseline catalog owner prefix', lambda: _catalog_owner_prefix_at_baseline(change))
+    if previous_open:
+        then = _without_known_owner_prefix(previous_open, then, physical, historical)
+    if current_open:
+        now = _without_known_owner_prefix(current_open, now, physical, historical, live)
+    return now, then
 
 
 def replace_owner_region(text, region, bounds):
@@ -324,16 +475,19 @@ def findings(change, touched, *, everything=False):
     (`_generated_from`) or the region or its marker itself (`everything`: every one); one this change writes that
     cannot be written is red. Each is counted in `stats['stale_regions']`, those that cannot be written also in
     `stats['unwritable_regions']`, for the session brief (R99). Without a baseline nothing is compared, and no region
-    is counted."""
+    is counted. Owner instruction drift is reported separately and never fails a check."""
     from .owners import Findings
     from .signals import Line
-    from .sources import _input, site_resolver
+    from .sources import _input, catalog, site_resolver, working_catalog
     found = Findings(stats=dict(stale_regions=0, unwritable_regions=0))
     if not change.baseline:
         return found
     graph, resolve, linked = change.graph, None, None       # both read once, when a marker needs them
     neighbours = []
+    saw_agents = False
     for name in documents(graph.root):
+        agents = os.path.normcase(name) == os.path.normcase('AGENTS.md')
+        saw_agents |= agents
         old = graph._baseline_bytes(change.baseline, name)
         then = document(name, old)[0] if old is not None else None
         now, unread = document(name, (graph.root / name).read_bytes())
@@ -342,7 +496,12 @@ def findings(change, touched, *, everything=False):
                 found.lines.append(Line('impact', f'docs:{name}', '', unread, 'save it as UTF-8 for its markers to be read',
                                         (name,), ()))
             continue
+        held = read_owner_region(now) if agents else OwnerRegion()
+        if agents:
+            _owner_region_finding(found, change, held, then or '', everything=everything)
         subject = _markup_document(graph.root, name, now, then or '')
+        if os.path.normcase(subject) == os.path.normcase('AGENTS.md'):
+            now, then = _protect_quoted_owner_markup(change, now, then)
         before = {(site, span) for site, _, span in markers(then, document=subject)} if then is not None else set()
         sites_then = {site for site, _ in before}
         for site, line, span in markers(now, document=subject):
@@ -403,10 +562,51 @@ def findings(change, touched, *, everything=False):
                 found.lines.append(Line('impact', f'docs:{place}', '', f'{place} generate {kind} {argument} cannot be written',
                                         'correct its marker or remove the region', (place,), (problem,)))
             else:
+                step = ('move the owner region outside this listing before running python -m flowguard docs'
+                        if line == held.blocked_listing else 'python -m flowguard docs rewrites it')
                 found.lines.append(Line('impact', f'docs:{place}', '', f'{place} generate {kind} {argument} is out of date',
-                                        'python -m flowguard docs rewrites it', (place,), ()))
+                                        step, (place,), ()))
+    if not saw_agents and (everything or any(rule.every_task for found_catalog in
+                                            (working_catalog(change), catalog(change.cfg, change.baseline))
+                                            for rule in found_catalog.rules.values())):
+        _owner_region_outside_documents(found, change, everything=everything)
     found.lines.extend(neighbours)
     return found
+
+
+def _owner_region_outside_documents(found, change, *, everything):
+    """Read root instructions even when the Git-scoped Markdown list omits them."""
+    path = change.cfg.root / 'AGENTS.md'
+    now = ''
+    if path.is_file() and path.resolve().is_relative_to(change.cfg.root):
+        now, problem = document(path.name, path.read_bytes())
+        if problem:
+            return
+    # An ignored file without a known revision has no evidence of a region edit against this task's baseline.
+    then = now
+    if path.name in change.baseline_paths():
+        old = change.graph._baseline_bytes(change.baseline, path.name)
+        then = document(path.name, old)[0] if old is not None else ''
+    _owner_region_finding(found, change, read_owner_region(now), then, everything=everything)
+
+
+def _owner_region_finding(found, change, held, then, *, everything):
+    from .signals import Line
+    from .sources import catalog, working_catalog
+
+    current = working_catalog(change)
+    rules = current.rules.values()
+    if not (held.text or held.problem or any(rule.every_task for rule in rules)):
+        return
+    edited = held != read_owner_region(then) or current.rule_bytes != catalog(change.cfg, change.baseline).rule_bytes
+    if edited or everything:
+        notice, _ = owner_instruction(change.cfg, rules, held)
+        if not notice:
+            return
+        message, step = notice
+        text = f'{OWNER_INSTRUCTIONS}: {message}'
+        found.lines.append(Line('impact' if edited else 'before', OWNER_INSTRUCTIONS, text=text, step=step,
+                                places=(f'AGENTS.md:{held.line}' if held.line else 'AGENTS.md',)))
 
 
 def _generated_from(change, kind, argument):
@@ -811,11 +1011,22 @@ def regions(text, *, document=''):
 
 def validate_owner_region_for_docs(document, text):
     """Check the regions this writer understands before it builds a map or writes any document."""
-    bounds = owner_region_bounds(document, text)
+    _, problem, _ = _owner_region_for_docs(document, text)
+    if problem:
+        line, message, step = problem
+        raise ValueError(f'{document}:{line}: {message}' + (f' -> {step}' if step else ''))
+
+
+def _owner_region_for_docs(document, text):
+    bounds, problem = _owner_region_bounds(_outside_code(text))
+    if problem:
+        return bounds, (*problem, ''), 0
     if bounds is not None:
         for kind, _, line, _, end, _ in regions(text, document=document):
-            if kind in KINDS and end is not None:
-                require_disjoint_owner_region(document, bounds, line, end + 1, 'generated listing')
+            if (kind in KINDS and end is not None
+                    and (overlap := _owner_overlap(document, bounds, line, end + 1, 'generated listing'))):
+                return bounds, (*overlap, 'move the owner region outside that block'), line
+    return bounds, None, 0
 
 
 def _cell(text):
