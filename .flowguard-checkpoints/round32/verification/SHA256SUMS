@@ -235,6 +235,10 @@ ec60be1e7bca516c53a045325ca5582341d9e5f5e3d3eb29f2180558df2ebe0c  ./owner-region
 5466d5551abf1a536fb49c9930039c27241968b30612d3fe21d6ff4c6127fc8e  ./owner-region-writing-v5-review/v5-independent-quotes.json
 1667f1b50decc231d00dfd9ee9b04c576961151089f1696559be7d96c6f02a68  ./owner-region-writing-v5-review/v5-reference-read-proof.json
 ea0f7e1af4aad13f4d81d3c503db41176d2191c4836a1d33ec254af780b9ff8f  ./owner-region-writing-v5-review/v5-root-writer-and-audit-proof.json
+32698ffeaf31eda930efd0161640913066b0e79238bb746a091ad3266d143715  ./package-lines-preparation/GW12-code-lines.md
+b9f530c71dce0769f064391affe38727ef317957501a64fe2d90b105bae3d32a  ./package-lines-preparation/measure.py
+0544d59f54c1bf2ae4dd69285e9836296928fd042830bd3432e42a99fe75b4d2  ./package-lines-preparation/python-first-parent.csv
+1fa83b4d9c39db54b2cfa70d03f3f59d97e464d4dda4811e3f9b1a9a20922c7b  ./package-lines-preparation/sizes.json
 04e7e989a17e53e59e32eec00d9a81e6de41df07d0aada6a9030cbaba326d9e0  ./r2/candidate-and-migration.sh
 e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
 dc6006a9a7c87af1eb484a19be31309c9aba812b964b0aa6a36dd32b904ac949  ./r2/per_home_flow_fixture.py
