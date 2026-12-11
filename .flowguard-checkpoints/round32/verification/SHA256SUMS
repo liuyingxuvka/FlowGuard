@@ -13,6 +13,15 @@ bbc4317ca3ac8bd548faf098d6a7e52e2eb7524f6bac12c75a897685cd8fcb7c  ./accepted-own
 1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./accepted-owner-rule-rendering/v3-daily-read-counts.json
 d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./accepted-owner-rule-rendering/v3-identity.txt
 25ed074f839be0c3212f7d550d4dc9885b5a2efcdbeabdf72471f218de314e22  ./accepted-owner-rule-rendering/v3-reference-read-proof.json
+31a3ec5a7ec551a025d2801967642c38c6e33f924cd383e2d2ee363a4d1a2934  ./accepted-owner-rule-writers/acceptance.json
+3ecb6973a95145618d58a3387f4e3ec60f171f3105574d24c0f0efa93a3e297b  ./accepted-owner-rule-writers/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-owner-rule-writers/ledger.receipt
+ce83e422d5596c82fe0d5183642f9d9b1062a10861be984add7141b1775497c0  ./accepted-owner-rule-writers/ordinary.receipt
+2310fde371ca49d5ebe94511a90d7dc79bf7de7480fa8b5120d57c2fbe1392b0  ./accepted-owner-rule-writers/v5-identity.txt
+ec60be1e7bca516c53a045325ca5582341d9e5f5e3d3eb29f2180558df2ebe0c  ./accepted-owner-rule-writers/v5-independent-overlap.json
+1667f1b50decc231d00dfd9ee9b04c576961151089f1696559be7d96c6f02a68  ./accepted-owner-rule-writers/v5-reference-read-proof.json
+ea0f7e1af4aad13f4d81d3c503db41176d2191c4836a1d33ec254af780b9ff8f  ./accepted-owner-rule-writers/v5-root-writer-and-audit-proof.json
+dfe9c907ff5991b04c0c2016822c3c97832ec58d854595dc2bf9fcd11ee290a5  ./accepted-owner-rule-writers/v5-scoped-author.receipt
 e583198de510b8cb252f9eabf34571d2418d29718a31b536e522cc13c1b869c3  ./accepted-pytest-test-receipt/acceptance.json
 23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./accepted-pytest-test-receipt/exact-signoff.commit
 5ccdcbe013b2f1013806ba075a0f087fbfe860529d20b851549cf5bf71986cf0  ./accepted-pytest-test-receipt/focused.receipt
