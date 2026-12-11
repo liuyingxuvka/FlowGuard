@@ -1,3 +1,7 @@
+3457d7deff61e3b6b0f3c8063e086be9e06caaedb4756835bc5ee2b49bd98d54  ./accepted-native-failure/acceptance.json
+19a37fbd08c173328174db5d0dd0ace3b80836e5aadd39609753cde209c94ff9  ./accepted-native-failure/exact-signoff.commit
+fe82d8e95ce5448cdd9fedf0ed7be485fc04798545cd616c7811510f1e6238af  ./accepted-native-failure/focused.receipt
+38d49dee0771cede46a358eb9e5375f7f58e486384b73dc3408e0e61470de05c  ./accepted-native-failure/ordinary.receipt
 e583198de510b8cb252f9eabf34571d2418d29718a31b536e522cc13c1b869c3  ./accepted-pytest-test-receipt/acceptance.json
 23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./accepted-pytest-test-receipt/exact-signoff.commit
 5ccdcbe013b2f1013806ba075a0f087fbfe860529d20b851549cf5bf71986cf0  ./accepted-pytest-test-receipt/focused.receipt
