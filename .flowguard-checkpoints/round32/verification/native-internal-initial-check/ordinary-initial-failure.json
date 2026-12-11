@@ -1,0 +1,21 @@
+{
+  "parent": "7824d73f89dde6ee9e19541d7606dec3bf71726e",
+  "tree": "56d5057e53869a8162b9e8090343cc405bed93cc",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 1,
+  "passed": 3924,
+  "failing_test": "tests/intent_engine/test_signals.py::test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_that_ran",
+  "condition": "Python project teardown hook fails after both completed bodies in a three-test run",
+  "expected": "Preserve the actual task baseline and evidence from the partial run",
+  "observed": "Recreated report without its available task baseline",
+  "native_exit": 3,
+  "selected_tests": 3,
+  "tests_ran": 2,
+  "reaped_descendants": 1544,
+  "work_branch_advanced": false
+}

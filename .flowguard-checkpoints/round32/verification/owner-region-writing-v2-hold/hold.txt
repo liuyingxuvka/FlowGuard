@@ -1,0 +1,1 @@
+Holding V2: an alias with .. and an in-root directory symlink selected its unrelated root counterpart; active indented CLAUDE block was omitted.
