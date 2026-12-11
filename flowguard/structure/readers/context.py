@@ -10,9 +10,7 @@ from .registry import ECMA
 
 
 def config_files(files):
-    return sorted(p for p in files if Path(p).name in ('compile_commands.json', 'compile_flags.txt', 'CMakeLists.txt')
-                  or Path(p).name.startswith(('tsconfig', 'jsconfig')) and p.endswith('.json')
-                  or p.endswith(('.csproj', '.props', '.targets')))
+    return sorted(path for path in files if Path(path).name.startswith(('tsconfig', 'jsconfig')) and path.endswith('.json'))
 
 
 PROPAGATE = ('next', 'reject')          # receive a caught error unchanged: the error is handed on

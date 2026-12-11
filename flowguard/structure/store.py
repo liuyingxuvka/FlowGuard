@@ -36,7 +36,7 @@ from .extract import extract, syntax_tree
 from .receivers import ReceiverTypes
 from .roots import syspath_entries
 from .paths import project_files
-from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE
+from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE, retired_source
 
 FORMAT = "flowguard-map-6"
 FILE_MODULE_INDEX = 'CREATE INDEX IF NOT EXISTS file_module ON file(module)'
@@ -445,9 +445,6 @@ _READER_SOURCE_FILES = {
                'intent/anchor_syntax.py', 'intent/cells.py'),
     'ecma': ('structure/readers/ecma.py', 'structure/readers/sql.py', 'structure/analysis.py',
              'intent/anchor_syntax.py', 'intent/cells.py'),
-    'c': ('structure/readers/cfamily.py',),
-    'cpp': ('structure/readers/cfamily.py',),
-    'csharp': ('structure/readers/csharp.py',),
     'prisma': ('structure/readers/prisma.py',),
     'sql': ('structure/readers/sql.py',),
 }
@@ -482,10 +479,10 @@ def _reader_code(languages):
     return per_language, sources(_LINK_SOURCE_FILES)
 
 
-def reader_digest(root=None):
+def reader_digest(root=None, *, paths=None):
     """Reader and linker identities, including actual project context when it is available."""
     if root is not None:
-        files = mapped(root, list_files(root))
+        files = mapped(root, list_files(root) if paths is None else paths)
         manifest, _ = _reader_manifest(root, [path for path in files if language_for(path)])
         return _reader_identity(manifest)
     from .readers.registry import SUFFIXES
@@ -812,7 +809,7 @@ def _is_test(rel: str) -> bool:
 
 
 @timed_step('map build')
-def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
+def build(root, db_path=None, *, roots=None, force=False, workers=None, _retired_paths=None, _source_bytes=None) -> dict:
     """Commit one complete map build, or leave the last complete build unchanged.
 
     The write lock is held only while a build writes. The files are read and planned against the map as it is, in
@@ -821,14 +818,17 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
     against the map as it is then (`_build`): a file another process wrote with these bytes in the meantime is left
     as it is, a file whose bytes changed since the parse is parsed again there, and the rest is written from memory.
     So a parallel FlowGuard run waits for this build's write, not for its parse (R85), and the map is what one build
-    at the moment of the write gives."""
+    at the moment of the write gives. Optional private outputs take retired paths and requested source bytes
+    from the accepted read of the working tree, without adding either to the map or the stats."""
     t0 = time.perf_counter()
     root = Path(root).resolve()
     db_path = Path(db_path) if db_path else root / '.flowguard/cache/map.sqlite'
     con = connect(db_path)
     try:
         from ..intent import cache
-        memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0, phase='plan build')
+        memo = dict(syspath={}, installed={}, retired_paths=() if _retired_paths is not None else None,
+                    source_bytes=dict.fromkeys(_source_bytes) if _source_bytes is not None else None)
+        ready, clock = {}, dict(start=t0, phase='plan build')
         stats, previous_format = None, None
         if _ready(con):
             clock['phase'] = 'index existing module names and import declarations'
@@ -867,6 +867,10 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
         stats['previous_format'] = previous_format
     if 'phases' in stats:
         stats['phases']['commit'] = round(committed - prepared, 3)
+    if _retired_paths is not None:
+        _retired_paths[:] = memo['retired_paths']
+    if _source_bytes is not None:
+        _source_bytes.update(memo['source_bytes'])
     return stats
 
 
@@ -979,6 +983,15 @@ def _files(root, *, sampled=None, previous=None) -> dict:
                 shas=shas, tool=_reader_identity(readers), readers=readers, typescript_configs=typescript)
 
 
+def _capture_build_inputs(disk, memo):
+    """Keep only the requested paths and bytes until the build commits."""
+    if memo['retired_paths'] is not None:
+        memo['retired_paths'] = tuple(path for path in disk['files'] if retired_source(path))
+    if (source_bytes := memo['source_bytes']) is not None:
+        for path in source_bytes:
+            source_bytes[path] = disk['blobs'].get(path)
+
+
 def _prepare(con, root, roots, force, workers, memo, ready, clock):
     """The part of a build that takes no lock: read the files, plan against the map in one read transaction, and parse
     the files that changed into `ready`, with no transaction open; the stats of a build that finds the map holding
@@ -989,6 +1002,7 @@ def _prepare(con, root, roots, force, workers, memo, ready, clock):
         con.execute('BEGIN')                          # one view of the map to plan against, released before the parse
         plan = _plan(con, root, disk, roots, force, memo)
         if not plan['changes']:
+            _capture_build_inputs(disk, memo)
             return _unchanged(con, disk, plan)
     clock['planned'] = time.perf_counter()
     clock['workers'] = _parse(root, disk, plan, workers, ready)
@@ -1184,6 +1198,7 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     no facts for (its bytes changed since the parse, or the map now names it differently) is parsed here."""
     clock['phase'] = 'plan build under the write lock'
     disk = _files(root, previous=memo.pop('source_reads', None))
+    _capture_build_inputs(disk, memo)
     plan = _plan(con, root, disk, roots, force, memo)
     if not plan['changes']:
         return _unchanged(con, disk, plan)
@@ -1372,7 +1387,7 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
                                   "star", "getattr", "submodules", "doc", "typing", "dirrel",
                                   "handlers", "literal_sets", "assignments", "syntax_calls", "symbol_reads", "value_refs",
                                   "language", "parser", "locations", "dependencies", "exports", "bindings",
-                                  "binding_unknowns", "syntax_recoveries", "anchors", "anchor_issues",
+                                  "anchors", "anchor_issues",
                                   "writes", "literals", "schema", "field_types", "queries", "value_sets",
                                   "prisma_delete_guards", "prisma_delete_dispatches",
                                   "typed_fields", "typed_writes", "field_reads", "numbers", "compared_names", "const_tables",
@@ -1703,9 +1718,10 @@ def _record_delta(con, snapshot: dict, readers: dict, build_no: int, redo, *, cl
         con, "SELECT id, fp, kind, shape, file, sig FROM node WHERE file IN ({bindings})",
         sorted(files), clock=clock, phase=f'delta lookup of {len(files)} files')}
     clock['phase'] = 'store changed and removed nodes'
+    retired = {file for file in files if retired_source(file)}
     rows, gone = [], []
     for i, r in snapshot.items():
-        if r[2] in ("missing", "alias"):
+        if r[2] in ("missing", "alias") or r[4] in retired:
             continue
         if i not in now and not con.execute("SELECT 1 FROM node WHERE id=?", (i,)).fetchone():
             rows.append((build_no, i, "removed", r[1], None, r[5], None, r[4]))
