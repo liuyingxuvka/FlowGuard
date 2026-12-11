@@ -1,0 +1,11 @@
+{
+  "batches": 2,
+  "boundary": "",
+  "complete": true,
+  "phase": [
+    "catalog",
+    "python-config"
+  ],
+  "requested": 23,
+  "verified_received": 23
+}
