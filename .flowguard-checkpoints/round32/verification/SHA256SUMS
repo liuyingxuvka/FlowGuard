@@ -17,6 +17,10 @@ df6b47727dcb29447e075ff0b4e21c0716ad3b94bd0bf26c0864a821fd94715c  ./accepted-run
 03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8  ./accepted-run-report/focused.receipt
 f35928e81a5c873c918ff4a146448f4da1b002138f214faec189aade936e6a72  ./accepted-run-report/ordinary.receipt
 faad9c1d4c729fd7b35ecafa92923ca143297f833e06662cd8db646d96558a66  ./accepted-run-report/source-changes.json
+ff1a5d572cfd15ce8955b97341523ac09aea30811da17360b7d33ef8653c3b84  ./accepted-vitest-outcome-transport/acceptance.json
+7ba7364cf354c982b3d242c96a3265f0883ade3d75dd4e30d89b20f04e6001d1  ./accepted-vitest-outcome-transport/exact-signoff.commit
+6cde7ef31f66dbc761f98c5729377db36d3706b016cfd85b302037b86cb20f0a  ./accepted-vitest-outcome-transport/focused.receipt
+aac36e152d78ce05410a156aedd7005a551de021baf61cfd78023b4a500568e8  ./accepted-vitest-outcome-transport/ordinary.receipt
 6415a4254026d8ffdd1c597b6e885a8698144c7dad6270b4e8b8cd58def95193  ./batch-b-close/batch-b-accepted.json
 60f80b9150933ce05f6dbeece7ed2b67a234e9838f32ceda78ffea36806c660d  ./batch-b-close/u10a-integration-start.json
 515d5122ce5bba05d927c841298b593807e8062a45366db63bb17e007df6967b  ./batch-b-close/u10b-keyed-evidence.md
