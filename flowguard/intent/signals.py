@@ -574,17 +574,148 @@ def title(lines, *, baseline, kind, ahead=None, option='--flowguard-base', secon
     the budget, red always, the others when there are any. The standing backlog, the `not checked in this run` lines and
     untouched comparisons of ordinary reports are outside the counts. `seconds` is FlowGuard's own work in the
     run.
-    `note` says what the run did not cover before the time, for a pytest session that ended before its selected tests had all run
-    (`plugin.ended_early`: `0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`),
-    or, for a vitest run, how long its preparation waited for another FlowGuard run's write to the cache
+    `note` puts a test failure or a limit on this run's coverage before the time. For a vitest run it can also say
+    how long its preparation waited for another FlowGuard run's write to the cache
     (`common.waited_note`: `0 red; waited 9 s for .flowguard/cache/map.sqlite (another FlowGuard run was writing it);
-    8.5 s`); '' for a run that finished without either."""
+    8.5 s`); '' when there is no note."""
     counts = Counter(line.kind for line in lines
                      if line.name != STANDING_BACKLOG and line.kind != NOT_CHECKED
                      and (everything or not _untouched(line)))
     told = [f'{counts["red"]} red', *(f'{counts[kind]} {kind}' for kind in KINDS[1:] if counts[kind])]
     return (f'FlowGuard {version()} ({baseline_label(baseline, kind, ahead, option, baseline_context)}): {", ".join(told)}'
             + (f'; {_one_line(note)}' if note else '') + f'; {seconds:.1f} s')
+
+
+@dataclass
+class PytestBatch:
+    """The current batch's native verdict and ordinary tests, or just the exit if it did not report."""
+
+    outcome: dict
+    tests: dict | None = None
+    selection: tuple = ()
+    own_failure: bool = False
+    agreement_stop: bool = False
+
+
+def pytest_selectors(selection):
+    """The ordinary selection reasons, without the intent-only and verdict entries in the receipt."""
+    return tuple(reason for reason in selection
+                 if reason not in ('ended early', 'collection failed', 'FlowGuard internal error',
+                                   '--collect-only', '--setup-only', '--setup-plan')
+                 and not reason.startswith(('no test ran (', '--flowguard-rules'))
+                 and not (reason.startswith('selected ') and reason.endswith(' intent items')))
+
+
+def _pytest_item(entry):
+    executions = entry.get('executions', (entry,))
+    finals = [execution for execution in executions if 'rerun' not in execution['phases'].values()]
+    # Retried reports can show a body that started, but only a final report shows a failed item.
+    ran = sum(execution['phases'].get('call') not in (None, 'skipped') or bool(execution.get('subtests'))
+              for execution in finals)
+    if not ran and not finals:
+        ran = int(any('call' in execution['phases'] for execution in executions))
+    failed = sum('failed' in execution['phases'].values() or 'failed' in execution.get('subtests', ())
+                 for execution in finals)
+    skipped = sum('skipped' in execution['phases'].values() for execution in finals)
+    xfailed = sum('xfailed' in execution['phases'].values() for execution in finals)
+    selected = entry.get('selected_count', int(entry['selected'] is True))
+    reported = entry.get('reported_count', int(any(execution['phases'] or execution.get('subtests')
+                                                 for execution in executions)))
+    return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported
+
+
+def pytest_test_report(batches, *, check=False):
+    """Title note and optional tests line, based only on ordinary evidence from this invocation."""
+    if not batches:
+        return ('no project tests run' if check else ''), ''
+    items, deselected, collections = {}, set(), set()
+    selectors = tuple(dict.fromkeys(reason for batch in batches for reason in pytest_selectors(batch.selection)))
+    modes = {batch.outcome.get('mode') for batch in batches}
+    if modes <= {'--collect-only', '--setup-plan'} and all(not batch.outcome['exit'] and not batch.own_failure
+                                                           for batch in batches):
+        return '', ''
+    known = all(batch.tests is not None and batch.tests['selection_known'] for batch in batches)
+    for batch in batches:
+        if batch.tests is None:
+            continue
+        collections.update(batch.tests['collection_errors'])
+        for node, entry in batch.tests['items'].items():
+            if entry['selected'] is False and not entry.get('phases') and 'executions' not in entry:
+                deselected.add(node)
+                continue
+            counts = _pytest_item(entry)
+            # The same ID can occur in several current batches. Keep a failure even after a later pass.
+            items[node] = tuple(map(max, zip(items[node], counts))) if node in items else counts
+    selected, ran, failed, skipped, xfailed, reported = map(sum, zip((0, 0, 0, 0, 0, 0), *items.values()))
+    excluded = len(deselected - items.keys())
+    unknown = any(batch.tests is None for batch in batches)
+    early_batches = [batch for batch in batches if 'ended early' in batch.selection or batch.outcome['exit'] in (2, 3)]
+    early = bool(early_batches)
+    own_failure = any(batch.own_failure for batch in batches)
+    native_empty = any(batch.outcome['exit'] in (4, 5) for batch in batches)
+    setup_only = modes == {'--setup-only'}
+    no_body = bool((skipped or xfailed) and not ran)
+    partial = bool(selectors or excluded or early or unknown or collections or native_empty or setup_only or no_body)
+    note = ''
+    if early and len(batches) == 1:
+        note = f'run ended early (exit {batches[0].outcome["exit"]})'
+        if known and selected and not collections:
+            note += f': {ran} of {selected} selected test{"s" * (selected != 1)} ran'
+            if ran < selected:
+                note += ', the rest not checked'
+    elif failed:
+        note = f'{failed} test{"s" * (failed != 1)} failed'
+    elif setup_only:
+        note = 'no test body ran (--setup-only)'
+    elif early or unknown:
+        note = 'run ended early'
+    elif native_empty:
+        note = 'no test ran'
+    elif no_body:
+        note = 'no test body ran'
+    elif partial and known and selected:
+        size = f'{selected} of {selected + excluded}' if excluded else str(selected)
+        note = f'partial run ({size} test{"s" * (selected + excluded != 1)} selected)'
+    elif check and not ran:
+        note = 'no project tests run'
+    other_stop = any(not batch.agreement_stop for batch in early_batches)
+    if not (failed or other_stop or unknown or collections or native_empty or setup_only or own_failure
+            or no_body and not early):
+        return note, ''
+    if setup_only:
+        parts = ['no test body ran (--setup-only)']
+        if failed:
+            parts.append(f'{failed} failed during setup or teardown')
+    elif known and selected and not collections:
+        parts = [f'{ran} of {selected} selected ran, {failed} failed']
+    elif ran or failed:
+        parts = [f'{ran} ran, {failed} failed']
+    elif unknown and not native_empty:
+        parts = ['pytest did not give a test result']
+    else:
+        parts = ['no test ran']
+    if collections:
+        count = len(collections)
+        parts.append(f'{count} collection error{"s" * (count != 1)}')
+    if skipped:
+        parts.append(f'{skipped} skipped')
+    if xfailed:
+        parts.append(f'{xfailed} xfailed')
+    if selected > reported and early:
+        unreported = selected - reported
+        parts.append(f'{unreported} selected test{"s" * (unreported != 1)} did not run')
+    if excluded:
+        filters = [reason for reason in selectors if reason.startswith(('-k ', '-m ', '--deselect', '--lf'))]
+        how = f' ({", ".join(filters)})' if filters else ''
+        parts.append(f'{excluded} deselected{how} not run')
+    if own_failure:
+        parts.append('FlowGuard failed while recording its verdict')
+    if len(batches) > 1:
+        if unknown:
+            missing = sum(batch.tests is None for batch in batches)
+            parts.append(f'{missing} pytest batch{"es" * (missing != 1)} did not give a test result')
+        parts.append(f'across {len(batches)} pytest batches')
+    return note, 'tests: ' + '; '.join(parts) + (' -> ' + RUN_FULL_SUITE if partial else '')
 
 
 def _impact_priority(line):
@@ -1695,12 +1826,13 @@ def verified_rule_home(result):
         result.get('verdict') == 'ok' and bool(result.get('entered')) and bool(result.get('n')))
 
 
-def unreached(name, function, subject, place, rules=()):
+def unreached(name, function, subject, place, rules=(), *, selected=False):
     """The one `not checked in this run` line of an agreement this change edits that no test of the run reached,
     `NAME (file:line) not reached by any test`, by the identity `anchors.unchecked_agreements` names it with (`same:NAME`,
     or `rule:ID` for a rule's home no flowguard comment names) and its function; its detail names every rule whose home
     it is."""
-    return Line(NOT_CHECKED, name, function, f'{subject} ({place}) {UNREACHED}', UNREACHED_STEP, (place,),
+    reason = 'not reached by the selected tests' if selected else UNREACHED
+    return Line(NOT_CHECKED, name, function, f'{subject} ({place}) {reason}', UNREACHED_STEP, (place,),
                 tuple(f'the home of rule {identifier}' for identifier in rules))
 
 
@@ -1776,13 +1908,14 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_w
 
 
 def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
-             selection=None, timing=None, function_tests=None, include_families=False, tests=None):
+             selection=None, timing=None, function_tests=None, include_families=False, tests=None, tests_line=''):
     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
     points it compared and, for a pytest session, pytest's own outcome (`plugin.session_outcome`: exit, failed, errors,
     stopped) and its selection reasons (empty for full pytest runs). A run that measures its phases includes `timing`.
-    `tests` carries the selected ordinary test IDs and their reported per-phase outcomes when captured.
+    `tests` carries the selected ordinary test IDs and their reported per-phase outcomes when captured. `tests_line`
+    keeps the test facts shown in the block, including those of pytest batches started by check.
     `include_families` retains otherwise implicit families in the temporary static result Vitest will render."""
     from flowguard import __version__
     payload = dict(scope=scope, version=__version__, stamp=stamp, run=run, baseline=baseline, baseline_kind=kind,
@@ -1796,6 +1929,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
         payload['function_tests'] = function_tests
     if tests is not None:
         payload['tests'] = tests
+    if tests_line:
+        payload['tests_line'] = tests_line
     if entries := getattr(ignored, 'entries', ()):
         payload['ignored_entries'] = sorted(entries)
     return payload

@@ -50,6 +50,7 @@ class SignalReports(list):
         self.everything = everything
         self.static = {}
         self.deliveries = []
+        self.pytest_batches = []
         self.agreement_results = set()
         self.agreement_seconds = 0.0
         self.changed_points = {}        # the changed agreement functions the batches observed, function -> file
@@ -178,6 +179,22 @@ class Session:
                 entry['reported_count'] = self.reported_duplicates[node]
         return dict(selection_known=self.ordinary_selection_known, items=items,
                     collection_errors=sorted(self.collection_errors, key=lambda node: node or ''))
+
+    def pytest_batch(self, *, early=False):
+        from .signals import PytestBatch
+        selection = self.selection
+        if early and 'ended early' not in selection:
+            selection = (*selection, 'ended early')
+        outcome = self.pytest_outcome
+        stopped = outcome['stopped']
+        maxfail = stopped == 'stopped early (-x)' or stopped.startswith('stopped early (--maxfail=')
+        last = self.results.get(self.last_test, {})
+        rule_red = last.get('verdict') == 'red' and last.get('kind') != 'load'
+        sentinel_red = ((self.sentinel == 'failed' or self.sentinel_ledger) and self.last_test not in self.selected_tests
+                        and (self.last_test or '').rpartition('::')[2] == SENTINEL)
+        return PytestBatch(outcome, self.test_evidence(), selection,
+                           own_failure='FlowGuard internal error' in self.selection,
+                           agreement_stop=bool(maxfail and outcome['exit'] == 1 and (rule_red or sentinel_red)))
 
     @property
     def runtime(self):
@@ -872,6 +889,7 @@ class Observations:
         self.text = ''
         self.final = None           # FlowGuard's own seconds in the session, taken once after all its work (`_final`)
         self.note = ''              # what the first line says the session did not cover (`ended_early`, set by `_verify`)
+        self.tests_line = ''
         self.session_red = []       # set by report(): the reds no failed test carries
         # The 4.3 lines (`signals.collect`): findings by (name, member), what was not compared and why, the changed
         # lines, and for `show --last` the unchanged points an explicit comparison compared.
@@ -1739,8 +1757,6 @@ class Observations:
                                             if point.get('changed') and point['kind'] == 'sensor')
             collector.copy_comparisons.extend(self.copy_comparisons)
             collector.ledger_phase_seconds.update(fallbacks.phase_seconds)
-        else:
-            self.text = self.block(self.seconds())
         # The reds no failed test carries: a lost observation, a copy, a static finding; the ledger's
         # unless the sentinel test already failed on it.
         self.session_red = [line for line in self.lines if line.kind == 'red' and (line.name, line.function) not in self.carried]
@@ -1811,15 +1827,14 @@ class Observations:
         return self.state.tool_seconds + getattr(self.runtime, 'seconds', 0)
 
     def block(self, seconds):
-        """The end-of-run block (`signals.render_block`) with FlowGuard's own `seconds` in its first line, and what the
-        session did not cover when it ended early (`note`)."""
+        """The end-of-run block with FlowGuard's own seconds, native test facts and the agreement findings."""
         from . import signals
         heading = signals.title(self.lines, baseline=self.missing or self.runtime.baseline, kind=self.baseline_kind,
                                 ahead=self.baseline_ahead, seconds=seconds, note=self.note,
                                 baseline_context=self.baseline_context)
-        return signals.render_block(self.lines, title=heading, files=self.repository)
+        return signals.render_block(self.lines, title=heading, files=self.repository, tests_line=self.tests_line)
 
-    def last(self, seconds):
+    def last(self, seconds, *, tests):
         """The payload `cache.save_last` keeps for `show --last` (`signals.last_run`) in the `repo` slot, with pytest's own
         outcome (`session_outcome`, set when the session's verdict is fixed)."""
         from . import anchors, cache, signals
@@ -1845,7 +1860,7 @@ class Observations:
                                 compared=[*self.compared, *self.copy_comparisons],
                                 pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing,
                                 function_tests={target: sorted(tests) for target, tests in self.function_tests.items()},
-                                tests=self.state.test_evidence())
+                                tests=tests, tests_line=self.tests_line)
 
     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
         """Add `what` to the finding (name, function) of this session; returns that key."""
@@ -1888,7 +1903,9 @@ class Observations:
         from . import signals
         rules = sorted({rule.id for rule in self.rules.get(point['target'], ())})
         name = f'same:{point["name"]}' if point['anchor'] else f'rule:{rules[0]}'
-        self.unreached.append(signals.unreached(name, point['target'], point['name'], f'{point["file"]}:{line}', rules))
+        selected = bool(signals.pytest_selectors(self.state.selection) or self.state.deselected_tests)
+        self.unreached.append(signals.unreached(name, point['target'], point['name'], f'{point["file"]}:{line}', rules,
+                                               selected=selected))
 
     def _unchecked_point(self, point, line, reasons):
         place = f'{point["file"]}:{line}'
@@ -2796,13 +2813,13 @@ def _final(state):
         observed.text = observed.block(observed.final)
 
 
-def _save_last(con, state):
+def _save_last(con, state, tests):
     """The session's lines for `show --last` (`cache.save_last`), when this run prints the block: the last write of
     its transaction, with the block's final time (`_final`)."""
     if state.observations is not None and state.observations.text:
         from .cache import save_last
         _final(state)
-        save_last(con, state.observations.last(state.observations.final))
+        save_last(con, state.observations.last(state.observations.final, tests=tests))
 
 
 def _save_readings(con, state):
@@ -2965,6 +2982,9 @@ def finish_verified(session, exitstatus):
     except Exception as error:      # R106: FlowGuard's own error, reported with its text after pytest's summary
         state.selection += ('FlowGuard internal error',)
         _internal_error(session, state, error)
+    collector = _SIGNALS.get()
+    if collector is not None and state.previous_session is None and state.pytest_outcome is not None:
+        collector.pytest_batches.append(state.pytest_batch())
 
 
 _PACKAGE = Path(__file__).resolve().parents[1]      # FlowGuard's own code, which an internal error's line names
@@ -3003,18 +3023,29 @@ def _internal_error(session, state, error):
     state.pytest_outcome = session_outcome(session, state)
     if flowguard_red:
         state.pytest_outcome['flowguard_red'] = True
+    batch = state.pytest_batch()
+    note, tests_line = signals.pytest_test_report((batch,))
     observed = state.observations
     if observed is not None:
         observed.lines = [*observed.lines, line]
+        observed.note = observed.note or note
+        observed.tests_line = tests_line
         observed.final = _seconds(state)
         observed.text = observed.block(observed.final)
-        payload = observed.last(observed.final)
+        payload = observed.last(observed.final, tests=batch.tests)
     else:       # the session ended before it could compare anything (its collection did not finish)
-        heading = signals.title([line], baseline=None, kind='HEAD', seconds=state.tool_seconds)
-        state.internal_block = signals.render_block([line], title=heading)
+        heading = signals.title([line], baseline=None, kind='HEAD', seconds=state.tool_seconds, note=note)
+        state.internal_block = signals.render_block([line], title=heading, tests_line=tests_line)
         payload = signals.last_run([line], 0, scope=state.run_scope, run='pytest', stamp=state.started, baseline=None,
                                    kind='HEAD', title=heading, seconds=state.tool_seconds, pytest=state.pytest_outcome,
-                                   selection=state.selection, tests=state.test_evidence())
+                                   selection=state.selection, tests=batch.tests, tests_line=tests_line)
+    collector = _SIGNALS.get()
+    if collector is not None and state.previous_session is None:
+        collector.deliveries.append(signals.delivery([], [line]))
+        if observed is not None:
+            observed.text = ''
+        else:
+            state.internal_block = ''
     # the reds the verdict had found before it failed, then its own error
     state.session_red.extend(['red: ' + found.text for found in (observed.session_red if observed is not None else ())]
                              + ['red: ' + line.text])
@@ -3058,21 +3089,12 @@ def _unrun(state):
     return state.ordinary_selected - state.readings.keys()
 
 
-def ended_early(session, state, exitstatus, unrun):
-    """What the first line of a session that ended before its selected tests had all run says it did not cover
-    (`signals.title`): `run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked`; '' for a session
-    that finished, and for one that only collects or sets up (--collect-only, --setup-only, --setup-plan). It ended
-    early when pytest ended it interrupted or with an internal error (`exitstatus`, as pytest ended the session), or
-    when `unrun` selected ordinary tests never ran (`_unrun`); the exit is the session's own as it ends, as
-    `session_outcome` keeps it (FlowGuard's red makes it 1)."""
+def ended_early(session, exitstatus, unrun):
+    """Whether pytest stopped before finishing, as opposed to deliberately only collecting or setting up."""
     options = session.config.option
     if options.collectonly or getattr(options, 'setuponly', False) or getattr(options, 'setupplan', False):
-        return ''
-    if not unrun and exitstatus not in (pytest.ExitCode.INTERRUPTED, pytest.ExitCode.INTERNAL_ERROR):
-        return ''
-    selected = len(state.ordinary_selected)
-    ran = f'{selected - unrun} of {selected} selected test{"s" * (selected != 1)} ran' if selected else 'no test was selected'
-    return f'run ended early (exit {int(session.exitstatus)}): {ran}' + (', the rest not checked' if unrun else '')
+        return False
+    return bool(unrun or exitstatus in (pytest.ExitCode.INTERRUPTED, pytest.ExitCode.INTERNAL_ERROR))
 
 
 def _verify(session, exitstatus):
@@ -3102,16 +3124,16 @@ def _verify(session, exitstatus):
         observed = state.observations
         error = observed.baseline_error if observed is not None else None
         cache_refused = isinstance(error, MapCacheError) and error.path.name == 'task.sqlite'
-        # The first line's judgement of an early end, from the session as pytest ended it (`ended`, `unrun`): the
-        # selection and the report take it here, and the first line says it with the session's final exit below.
-        early = '' if no_test else ended_early(session, state, ended, unrun)
+        # Judge the stop before using the final exit and per-item evidence to describe it in the block.
+        early = not no_test and ended_early(session, ended, unrun)
         if not cache_refused:
             missing = _missing(state, declared)
             # A native stop can leave an uncovered selection even when the legacy reading has no distinct node left.
             stopped = not state.no_test and (session.shouldfail or session.shouldstop) and (
                 not state.selected_tests <= state.test_reports.keys() or any(
                     state.reported_duplicates[node] < count for node, count in state.repeated_selection.items()))
-            state.selection = _selection(state, missing, declared, bool(early or state.early_exit or stopped), no_test)
+            early = bool(early or state.early_exit or stopped)
+            state.selection = _selection(state, missing, declared, early, no_test)
         flowguard_red = False
         if observed is not None and observed.report(finished=not early) and not no_test:
             flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
@@ -3121,10 +3143,15 @@ def _verify(session, exitstatus):
         state.pytest_outcome = session_outcome(session, state)
         if flowguard_red:
             state.pytest_outcome['flowguard_red'] = True
-        if early:
-            early = ended_early(session, state, ended, unrun)       # the same judgement, said with the final exit
+        tests = None
         if observed is not None:
-            observed.note = no_test or early
+            if _SIGNALS.get() is None:
+                from .signals import pytest_test_report
+                batch = state.pytest_batch(early=early)
+                tests = batch.tests
+                note, observed.tests_line = pytest_test_report((batch,))
+                observed.note = no_test or note
+                observed.text = observed.block(observed.seconds())
             if cache_refused:
                 return                          # This is the cache that already refused the session.
         attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
@@ -3175,7 +3202,7 @@ def _verify(session, exitstatus):
                 _save_readings(con, state)
                 _save_ordinary_collection(con, session, state)
             # Finish timing verification before saving the last run in this transaction.
-            _save_last(con, state)
+            _save_last(con, state, tests)
     except MapCacheError as error:
         if not (map_error and error.__cause__ is not None and str(error.__cause__) in observed.map_error):
             raise

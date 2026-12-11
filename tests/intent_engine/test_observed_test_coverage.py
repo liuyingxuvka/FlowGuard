@@ -47,10 +47,10 @@ def test_other():
                                'def half(x): return x // 4\n')
     result = _pytest(tmp_path, '-k', 'test_live')
     assert result.returncode == 0 and '1 passed, 1 deselected' in result.stdout, result.stdout + result.stderr
-    assert block(result)[1:] == ['not checked in this run: HALF (calc.py:4) not reached by any test '
+    assert block(result)[1:] == ['not checked in this run: HALF (calc.py:4) not reached by the selected tests '
                                  '-> run or add a test that calls it'], result.stdout
     saved = last(tmp_path)
-    assert 'not checked in this run: HALF (calc.py:4) not reached by any test' in saved
+    assert 'not checked in this run: HALF (calc.py:4) not reached by the selected tests' in saved
     body = '\n'.join(text for text in saved.splitlines() if '-k test_live' not in text)    # the run's own command
     for absent in (r'\blive\b', r'\buncalled\b', 'ran in 0 tests', 'ran in no test', 'not compared'):
         assert not re.search(absent, body), (absent, saved)
@@ -440,7 +440,8 @@ def test_an_edited_agreement_whose_module_no_test_imports_is_not_reached_once_ev
     assert result.returncode == 1 and '1 failed' in result.stdout, result.stdout + result.stderr
     first, *rest = block(result)
     assert ': 0 red, 1 not compared; run ended early (exit 1): 1 of 2 selected tests ran, the rest not checked;' in first, first
-    assert rest == ['not compared: late_fee (fees.py:2) (its calls were not observable in this run) -> not a failure'], \
+    assert rest == ['tests: 1 of 2 selected ran, 1 failed; 1 selected test did not run -> run the full suite before reporting the tests as passed',
+                    'not compared: late_fee (fees.py:2) (its calls were not observable in this run) -> not a failure'], \
         result.stdout
 
 
@@ -477,11 +478,12 @@ def test_an_edited_agreement_whose_calling_test_never_ran_stays_not_compared(tmp
     project(tmp_path, {**files, 'home.py': home, 'tests/test_home.py': test})
     write(tmp_path, 'home.py', home.replace(*edit))
     result = _pytest(tmp_path, '-x')
-    assert result.returncode == 1 and '1 failed' in result.stdout and 'passed' not in result.stdout, \
+    assert result.returncode == 1 and '1 failed' in result.stdout and not re.search(r'\d+ passed', result.stdout), \
         result.stdout + result.stderr
     first, *rest = block(result)
     assert ': 0 red, 1 not compared; run ended early (exit 1): 1 of 2 selected tests ran, the rest not checked;' in first, first
-    assert rest == [f'not compared: {said[0]} (its calls were not observable in this run) -> not a failure', *said[1:]], \
+    assert rest == ['tests: 1 of 2 selected ran, 1 failed; 1 selected test did not run -> run the full suite before reporting the tests as passed',
+                    f'not compared: {said[0]} (its calls were not observable in this run) -> not a failure', *said[1:]], \
         result.stdout
     assert 'not reached by any test' not in result.stdout and 'not reached by any test' not in last(tmp_path), \
         last(tmp_path)
@@ -490,7 +492,7 @@ def test_an_edited_agreement_whose_calling_test_never_ran_stays_not_compared(tmp
     assert (line['kind'], line['detail']) == ('not compared', ['its calls were not observable in this run']), line
     result = _pytest(tmp_path)        # the rule's intent items pass beside test_b
     assert result.returncode == 1 and '1 failed' in result.stdout, result.stdout + result.stderr
-    assert block(result)[1:] == [], result.stdout
+    assert block(result)[1:] == ['tests: 2 of 2 selected ran, 1 failed'], result.stdout
 
 
 def test_an_agreement_a_test_also_loads_by_path_is_not_said_to_be_unreached(tmp_path):
@@ -592,7 +594,8 @@ def test_a_rule_home_no_flowguard_comment_names_keeps_its_6_3_lines(tmp_path, ho
     write(tmp_path, 'tests/test_real.py', test.replace('    assert moved(5) in (True, False)\n', ''))
     result = _pytest(tmp_path, 'tests/test_real.py')
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
-    unreached = f'not checked in this run: moved (home.py:{line}) not reached by any test -> run or add a test that calls it'
+    unreached = (f'not checked in this run: moved (home.py:{line}) not reached by the selected tests '
+                 '-> run or add a test that calls it')
     assert block(result)[1:] == [unreached], result.stdout
     shown = last(tmp_path).splitlines()
     at = shown.index(unreached)
@@ -621,7 +624,7 @@ def OVER_LIMIT(x):
     write(tmp_path, 'home.py', home.replace('x > 3', '3 < x'))
     result = _pytest(tmp_path, 'tests/test_real.py')
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
-    line = 'not checked in this run: LIMIT (home.py:6) not reached by any test -> run or add a test that calls it'
+    line = 'not checked in this run: LIMIT (home.py:6) not reached by the selected tests -> run or add a test that calls it'
     assert block(result)[1:] == [line], result.stdout
     shown = last(tmp_path).splitlines()
     at = shown.index(line)

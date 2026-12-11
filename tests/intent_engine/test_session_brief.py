@@ -307,13 +307,14 @@ def _plain(tmp_path):
     return root, load_config(root)
 
 
-def _reported_title(text, title):
+def _reported_title(text, title, *, note=''):
     """The first FlowGuard line keeps the exact baseline and mandatory own timer: pytest, `check` and `check --static`
     print the 4.3 first line `FlowGuard M.m ({title}): N red...; T s`, `title` what it compared with."""
     headers = [line for line in text.splitlines() if re.match(r'FlowGuard \d+\.\d+ \(', line)]
     assert len(headers) == 1, text
-    match = re.fullmatch(rf'FlowGuard {re.escape(VERSION)} \({re.escape(title)}\): \d+ red(, \d+ [a-z ?]+)*; ([0-9]+\.[0-9]) s',
-                         headers[0])
+    suffix = f'; {re.escape(note)}' if note else ''
+    match = re.fullmatch(rf'FlowGuard {re.escape(VERSION)} \({re.escape(title)}\): \d+ red(, \d+ [a-z ?]+)*'
+                         rf'{suffix}; ([0-9]+\.[0-9]) s', headers[0])
     assert match is not None, text
     seconds = float(match.group(2))
     assert math.isfinite(seconds) and seconds >= 0, text
@@ -529,14 +530,15 @@ def test_the_title_of_every_run_says_how_far_the_task_start_lies_before_head(tmp
     for arguments, pytest_run in _RUNS:
         code, text = _run(root, *arguments, pytest_run=pytest_run)
         assert code == 1, (arguments, text)
-        _reported_title(text, f'since {start[:7]}, 2 commits before HEAD')
+        _reported_title(text, f'since {start[:7]}, 2 commits before HEAD',
+                        note='no project tests run' if arguments == ('check',) else '')
     code, text = _run(root, 'new-task')
     head = git(root, 'rev-parse', 'HEAD')
     assert code == 0 and cache.task_baseline(cfg) == (head, 'task'), text
     for arguments, pytest_run in _RUNS:
         code, text = _run(root, *arguments, pytest_run=pytest_run)
         assert code == 1, (arguments, text)
-        _reported_title(text, f'since {head[:7]}')
+        _reported_title(text, f'since {head[:7]}', note='no project tests run' if arguments == ('check',) else '')
 
 
 def test_check_and_check_static_title_head_standing_in_on_a_detached_head_as_pytest_does(tmp_path):
@@ -547,7 +549,7 @@ def test_check_and_check_static_title_head_standing_in_on_a_detached_head_as_pyt
     for arguments, pytest_run in _RUNS:
         code, text = _run(root, *arguments, pytest_run=pytest_run)
         assert code == 1, (arguments, text)
-        _reported_title(text, f'since HEAD {head[:7]}')
+        _reported_title(text, f'since HEAD {head[:7]}', note='no project tests run' if arguments == ('check',) else '')
         assert cache.task_baseline(cfg) == (head, 'HEAD'), arguments          # nothing recorded: HEAD stands in
 
 
@@ -565,7 +567,8 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
         code, text = _run(root, *arguments, pytest_run=pytest_run)
         assert code == 0 and 'changed: ' not in text, (arguments, text)
         _reported_title(text, f'since {gone[:7]}, not in this repository: nothing compared; fetch the branch '
-                              'containing it to keep this comparison, or run python -m flowguard new-task to start at HEAD')
+                              'containing it to keep this comparison, or run python -m flowguard new-task to start at HEAD',
+                        note='no project tests run' if arguments == ('check',) else '')
         assert cache.task_baseline(cfg) == (gone, 'missing') and cache.session_baseline(cfg) is None, arguments
     prepared = vitest.prepare(root)
     seconds = prepared.pop('seconds')
@@ -582,6 +585,20 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
     code, text = _run(root, pytest_run=True)
     assert code == 0 and 'changed: eligible (app.py:2): (days=4) was False, now True; 1/2 inputs differ -> if you meant it, say so' in text, text
     _reported_title(text, f'since {head[:7]}')
+
+
+def test_unreported_run_fact(tmp_path):
+    root, cfg = _plain(tmp_path)
+    assert _run(root, pytest_run=True)[0] == 0
+    complete = cache.read_last(cfg)
+    pending = complete['stamp'] + 1
+    cache.keep_last(cfg, started=(cache.PARTIAL, pending, 'pytest', 0))
+    status, brief = _run(root)
+    assert status == 0
+    expected = (f'the last pytest run (started {cli._when(pending)}) gave no result: killed or crashed before '
+                "FlowGuard's verdict -> rerun it; python -m flowguard show --last")
+    assert brief.splitlines().count(expected) == 1 and len(brief.splitlines()) <= cli.BRIEF_LINES, brief
+    assert cache.read_last(cfg) == complete
 
 
 def _fee_copies(tmp_path):
