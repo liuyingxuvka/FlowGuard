@@ -1,5 +1,8 @@
 cdecb1b51b5e8ed4c719a717b9e11d59ba920d1486d7bd78aabde8e37d83103f  ./accepted-r6/accepted-r6.json
 ce92a550b56e5b5b6a4ee99e37b627b5dfdbccbc026165213f3c852cc8dc1df4  ./accepted-r6/native-collection-before.json
+6415a4254026d8ffdd1c597b6e885a8698144c7dad6270b4e8b8cd58def95193  ./batch-b-close/batch-b-accepted.json
+60f80b9150933ce05f6dbeece7ed2b67a234e9838f32ceda78ffea36806c660d  ./batch-b-close/u10a-integration-start.json
+515d5122ce5bba05d927c841298b593807e8062a45366db63bb17e007df6967b  ./batch-b-close/u10b-keyed-evidence.md
 ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-prep/u10-preflight.md
 9e23b34021f34372f30a3cb1fe2cf74ddeb078126bdb2a3dc62345604776f5e1  ./c-report-prep/u11-preflight.md
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
