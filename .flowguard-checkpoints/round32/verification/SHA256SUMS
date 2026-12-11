@@ -45,6 +45,16 @@ df6b47727dcb29447e075ff0b4e21c0716ad3b94bd0bf26c0864a821fd94715c  ./accepted-run
 03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8  ./accepted-run-report/focused.receipt
 f35928e81a5c873c918ff4a146448f4da1b002138f214faec189aade936e6a72  ./accepted-run-report/ordinary.receipt
 faad9c1d4c729fd7b35ecafa92923ca143297f833e06662cd8db646d96558a66  ./accepted-run-report/source-changes.json
+03df9e01dab0e1deae2fed0cef470d79407055933d7c63502fdf57941f459c71  ./accepted-vendor-advisory/acceptance.json
+924c6062f51fc9933c3578c941b5f01cefe123c0348009b76796c26d2b1b48c6  ./accepted-vendor-advisory/candidate-v2-identity.txt
+d479caa4c3c80cf81dc2d9535e72ad95d1bf4b4a007d019553dca169bf5b67d9  ./accepted-vendor-advisory/final-scoped.json
+dd0b26707db8216758fb7c3ab6e9abadb8511a48ee1231e1f550271650e979b2  ./accepted-vendor-advisory/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-vendor-advisory/ledger.receipt
+1fd4387c6b9c8a8f63a6024fbdc460c8d1d780d8daaf3e3401094c6c09039e0d  ./accepted-vendor-advisory/ordinary.receipt
+2eb101b342fd26dae0f0980c0aab353d7e2bc8cfe7ca3f49b2c2a9b73b229755  ./accepted-vendor-advisory/v2-author-focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-vendor-advisory/v2-author-ledger.receipt
+89c1568ffdb254dbd43ee0dc27b08bcbc362fb712a8d06ccc5a0be3496829bea  ./accepted-vendor-advisory/v2-author-reads.json
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-vendor-advisory/v2-author-row4.receipt
 ff1a5d572cfd15ce8955b97341523ac09aea30811da17360b7d33ef8653c3b84  ./accepted-vitest-outcome-transport/acceptance.json
 7ba7364cf354c982b3d242c96a3265f0883ade3d75dd4e30d89b20f04e6001d1  ./accepted-vitest-outcome-transport/exact-signoff.commit
 6cde7ef31f66dbc761f98c5729377db36d3706b016cfd85b302037b86cb20f0a  ./accepted-vitest-outcome-transport/focused.receipt
