@@ -1229,7 +1229,8 @@ def site_resolver(graph, change=None):
     known.toml or rules.toml site and `docs` a Markdown file's `about` marker (one reading of a site for all). A site that is a
     Markdown file's path alone (`docs/setup.md`) names that document: no node, the file itself. `problem` is '' when
     the site names exactly one function, method, object.method, constant or Model.field of its file; on a .sql file,
-    one table or table.column its statements name (`_sql_site`)."""
+    one table or table.column its statements name (`_sql_site`). `text_edits=False` leaves a function's comment
+    and whitespace edits out of its file evidence without changing how other kinds of site are resolved."""
     from .anchors import _agreement_positions
     from .owners import row_function
     modules, errors = {}, {}
@@ -1246,7 +1247,7 @@ def site_resolver(graph, change=None):
             written[symbol] = graph.writes(symbol, fold=False)
         return written[symbol]
 
-    def resolve(site):
+    def resolve(site, *, text_edits=True):
         nodes, files = set(), set()
         path, colon, symbol = site.rpartition(':')
         if not colon and site.endswith('.md'):
@@ -1303,7 +1304,7 @@ def site_resolver(graph, change=None):
                                      if sql else 'name one function, object.method, constant or Model.field of that file'))
         if found:
             nodes.update(found)
-            if change is not None and change.baseline and path in change.files and any(map(change.edited, found)):
+            if text_edits and change is not None and change.baseline and path in change.files and any(map(change.edited, found)):
                 files.add(path)
         elif declared:
             if mapped:
@@ -1391,7 +1392,7 @@ def _sql_site(tables, symbol, models):
     return found
 
 
-def catalog_sites(graph, entries, change=None):
+def catalog_sites(graph, entries, change=None, *, semantic_rules=False):
     """(entries, findings): the entries of known.toml and rules.toml with their sites resolved on the map by one
     resolver (`site_resolver`), and the findings of the sites that name no single function, method, object.method,
     constant or Model.field of their file. A Model.field is a field of a Prisma model of that file, or of a class the
@@ -1404,7 +1405,8 @@ def catalog_sites(graph, entries, change=None):
     each Model.field, table or table.column site, each
     document site, the file of each other constant site whose declaration this change edits, and the file of each
     function or method site whose text this change edits although its code is the same (a comment or blank line
-    inside it: `Change.edited`) (D31: a site is touched when its node changes, or that file changes).
+    inside it: `Change.edited`) (D31: a site is touched when its node changes, or that file changes). For the notice
+    of an edit governed by a rule, `semantic_rules` leaves out that text-only evidence for rules.
 
     A known entry (`Known`; a reviewed one is left out) with such a site is left out and gives one input finding,
     `known-entry:known.<id>`, red in every run (7.0). A rule (`CatalogRule`) stays in force: each site of it that
@@ -1425,7 +1427,7 @@ def catalog_sites(graph, entries, change=None):
         rule = isinstance(entry, CatalogRule)
         nodes, files, problems, each, remaining = set(), set(), [], [], []
         for site in entry.sites:
-            found, held, problem = resolve(site)
+            found, held, problem = resolve(site, text_edits=not (rule and semantic_rules))
             if problem:
                 problems.append((site, problem))
             else:
@@ -1555,7 +1557,8 @@ def _source_issue(identifier, file, entry, source, what, step, fresh):
 def findings(cfg, graph, change, *, everything=False):
     """The catalog's findings for `owners.static_findings`: the input findings of rules.toml and known.toml (an
     invalid file or entry, a known site that names no single declaration), one `source:` finding per rule or known
-    entry whose source does not hold, and the valid known entries with their sites resolved (`Findings.known`). The
+    entry whose source does not hold, the rule sites with their verified attribution (`Findings.rules`), and the valid
+    known entries with their sites resolved (`Findings.known`). The
     sites of the rules are resolved only when this change touches rules.toml or a file one of them names, or with
     `everything` (`--all`; `_rule_sites_touched`): a site that names nothing is a `rule-site:` finding, red only when
     this change caused it (`catalog_sites`). A
@@ -1589,8 +1592,9 @@ def findings(cfg, graph, change, *, everything=False):
     governed = [rule for rule in now.rules.values() if rule.sites]
     if governed and not (everything or _rule_sites_touched(cfg, change, governed)):
         governed = []
-    resolved, unresolved = catalog_sites(graph, [*now.known.values(), *governed], change)
+    resolved, unresolved = catalog_sites(graph, [*now.known.values(), *governed], change, semantic_rules=True)
     found.known = [entry for entry in resolved if isinstance(entry, Known)]
+    rule_sites = {entry.id: entry for entry in resolved if isinstance(entry, CatalogRule)}
     found.issues = [*now.issues, *unresolved]
     if any(entry.act == 'reviewed' for entry in now.known.values()):
         found.review_entries = list(now.known.values())
@@ -1600,6 +1604,8 @@ def findings(cfg, graph, change, *, everything=False):
                 continue
             source = words[table, entry.id]
             problem = _problem(source, cfg, archive, baseline=baseline)
+            if table == 'rule' and entry.id in rule_sites:
+                found.rules.append(wording(rule_sites[entry.id], source, problem is None, archive))
             if problem is None:
                 continue
             if source.kind == 'doc' and baseline and not (cfg.root / source.path).is_file() \

@@ -1,5 +1,6 @@
-"""FlowGuard is a tool for the agent (R101): its lines and rules say what is known and who decides. None orders the agent
-to ask or tell the owner, or makes the owner's yes a step; the agent decides when to raise a question. FlowGuard 4.3
+"""FlowGuard is a tool for the agent (R101): its lines and rules say what is known and who decides. The agent decides
+when to raise a routine question. A rule site's exact step keeps deliberate changes to a recorded decision with its owner.
+FlowGuard 4.3
 said `-> ask owner (not asked yet)`, `needs the owner's yes` and, in its rules block, `Tell the owner only when it says
 ask owner`.
 """
@@ -9,6 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ORDERS = ('ask owner', 'ask the owner', 'tell the owner', "owner's yes", "owner's agreement", 'needs the owner',
           'until the owner answers')
+RULE_SITE_STEP = ('keep to these words; if the code departs from them on purpose, '
+                  'ask the owner before changing either')
 
 
 def _texts(path):
@@ -24,7 +27,8 @@ def _texts(path):
 
 def test_no_line_rule_or_template_orders_the_agent_to_ask_the_owner():
     found = [f'{path.relative_to(ROOT)}:{line}: {text[:120]!r}' for path in sorted((ROOT / 'flowguard').rglob('*.py'))
-             for line, text in _texts(path) if any(order in text.casefold() for order in ORDERS)]
+             for line, text in _texts(path) if any(order in text.casefold() for order in ORDERS)
+             and (path.relative_to(ROOT).as_posix(), text) != ('flowguard/intent/signals.py', RULE_SITE_STEP)]
     assert found == [], '\n'.join(found)
 
 

@@ -77,6 +77,7 @@ class Findings:
     issues: list = field(default_factory=list)      # health.Issue: open structure problems, old ones too
     summary: dict | None = None                     # count and heaviest names for the session brief
     known: list = field(default_factory=list)       # sources.Known: the entries of known.toml, sites resolved
+    rules: list = field(default_factory=list)       # sources.Wording: rule sites resolved and their source judged
     lines: list = field(default_factory=list)       # signals.Line of their final kind (impact, loosened, not compared)
     ran: set = field(default_factory=set)           # the families whose checks judged the whole project in this run
                                                     # (a known entry's `known fixed?`; `families_ran`)
@@ -96,6 +97,7 @@ class Findings:
     def extend(self, other):
         self.issues.extend(other.issues)
         self.known.extend(other.known)
+        self.rules.extend(other.rules)
         self.review_entries.extend(other.review_entries)
         self.lines.extend(other.lines)
         self.unchecked.extend(other.unchecked)

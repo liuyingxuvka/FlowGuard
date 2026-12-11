@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from . import cells as C
 from ..map.common import NO_TEXT
 from .readings import FLOWGUARD_PYTEST_FAILURE
-from .sources import ACTS, SHA
+from .sources import ACTS, CHOICE_NOTE, ORIGINAL_UNVERIFIED, SHA, quote_label
 
 
 def _shown(value):
@@ -51,6 +51,17 @@ KINDS = ('red', 'before', 'known', 'known fixed?', 'resolved', 'changed', 'impac
          'not compared')
 RECORD_CHANGES = 'agreement record changes'
 FALLBACK_ROUTING = 'ledger fallback routing'
+RULE_SITE_STEP = ('keep to these words; if the code departs from them on purpose, '
+                  'ask the owner before changing either')
+
+
+@dataclass(frozen=True)
+class RuleSiteQuote:
+    """The two complete ways to disclose a rule site's source, alongside its total number of sites."""
+    total: int
+    exact: str
+    pointer: str
+    path: str = ''
 
 
 @dataclass(frozen=True)
@@ -66,6 +77,7 @@ class Line:
     detail: tuple = ()          # further lines only `show --last` prints
     family: str = field(default='', kw_only=True)  # red finding family when the name does not identify it
     coverage_affected: bool = field(default=False, kw_only=True)  # a verified edit to a binding this site reads
+    rule_site: RuleSiteQuote | None = field(default=None, kw_only=True)
 
 
 def line_data(line, *, include_family=False):
@@ -74,6 +86,8 @@ def line_data(line, *, include_family=False):
     del data['coverage_affected']
     if not include_family or not line.family:
         data.pop('family')
+    if line.rule_site is None:
+        data.pop('rule_site')
     return data
 
 
@@ -170,17 +184,53 @@ def _asked(entry):
     return f': {entry.ask}' if entry.act == 'ask' and entry.ask else ''
 
 
+def _touched_sites(entry, touched_functions, touched_files):
+    return tuple(site for site, (nodes, files) in zip(entry.sites, entry.resolved)
+                 if nodes & touched_functions or files & touched_files)
+
+
 def _known_sites(entry, touched_functions, touched_files):
     """(text, places) of a known line of `entry` itself: the sites this change touches (`Known.resolved`), with how
     many sites the entry has when it has others (`at capacity.service.ts:capacityService.updateCalendarEntry (1 of
     12 places)`), counted as places as the line of the entry's finding counts its places (`_finding_places`) and the
     block counts what a line leaves out (`_more_places`), so that one entry's line reads alike whichever route gives it
     in check --static, pytest, `check` and vitest; every site when it touches none (`--all`)."""
-    touched = [site for site, (nodes, files) in zip(entry.sites, entry.resolved)
-               if nodes & touched_functions or files & touched_files]
-    named = touched or list(entry.sites)
+    named = _touched_sites(entry, touched_functions, touched_files) or entry.sites
     counted = f' ({len(named)} of {len(entry.sites)} places)' if len(named) < len(entry.sites) else ''
     return f'known.{entry.id} at {", ".join(named)}{counted}{_asked(entry)}', tuple(named)
+
+
+def _rule_site_quote(said, name):
+    source = said.source
+    total = len(said.rule.sites)
+    exact = quote_label(source, holds=said.holds)
+    if not said.holds:
+        return RuleSiteQuote(total, exact, '')
+    path = source.path if source.kind == 'doc' else ''
+    if path:
+        origin = f'doc {path}'
+    elif said.unverified:
+        description = 'picked option' if source.kind == 'picked' else 'stored quote'
+        origin = f'{description} {source.rids[0]}; {ORIGINAL_UNVERIFIED}'
+        exact = f'{origin}: "{source.quote}"'
+    elif source.kind == 'picked':
+        origin = f'owner {source.rids[0]} picked ({CHOICE_NOTE})'
+    else:
+        origin = f'owner {source.rids[0]}'
+    return RuleSiteQuote(total, exact, f'{origin} (quote: python -m flowguard show {name})', path)
+
+
+def _rule_site_line(said, places):
+    name = f'rule.{said.rule.id}'
+    quote = _rule_site_quote(said, name)
+    counted = f' ({len(places)} of {quote.total} places)' if quote.total > 1 else ''
+    multiline = len(quote.exact.splitlines()) != 1
+    text = f'{name} at {", ".join(places)}{counted}: ' + (quote.pointer if multiline else quote.exact)
+    line = Line('impact', name, text=text, step=RULE_SITE_STEP, places=places,
+                detail=(quote.exact,) if multiline else (), rule_site=quote)
+    if quote.pointer and not multiline and _fit_rule_site(line, {}, ('',)) is None:
+        return replace(line, detail=(quote.pointer,))
+    return line
 
 
 def _finding_places(entry, places, touched_functions, touched_files):
@@ -205,7 +255,7 @@ def _not_found(finding, names, ran):
     return bool(finding and finding not in names and (finding in ran or family_of(finding) in ran))
 
 
-def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset(), everything=False, extra=()):
+def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran=frozenset(), everything=False, extra=()):
     """(lines, ignored): the findings as `Line`s in KINDS order, and the number of members an `act = "ignore"`
     entry of known.toml covers (counted, never a line).
 
@@ -232,7 +282,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
     (changed, impact, loosened, not compared), and pending known removals. Located reviews and unfinished comparisons
     outside the change stay in the receipt but leave the ordinary title and block. A removed entry without an open question
     whose finding was checked and is absent becomes `resolved`. Lines are unique by (kind, name, function), the first one kept.
-    A part's place is one 'path:symbol' (the line reads `{subject}: {place} {what}`, before `{subject} at {place} was
+    Each rule in `rules` gives one impact where this change touches its sites, with its source's exact words or a
+    pointer to them. A part's place is one 'path:symbol' (the line reads `{subject}: {place} {what}`, before `{subject} at {place} was
     broken at task start`) or a tuple of them that `what` names itself (`{subject}: {what}`; before: `{subject}
     disagreed at task start {what}` for same-name copies, `was broken at task start` otherwise). A finding that
     breaks no agreement states its `held` fact instead (pt-smoke-3, a field several files write without a writers
@@ -363,6 +414,9 @@ def deliver(issues, *, touched_functions, touched_files, known=(), ran=frozenset
         elif entry.act != 'ignore' and (everything or entry.nodes & touched_functions or entry.files & touched_files):
             text, places = _known_sites(entry, touched_functions, touched_files)
             lines.append(Line('known', f'known.{entry.id}', '', text, _known_step(entry), places, _known_detail(entry)))
+    for said_rule in rules:
+        if places := _touched_sites(said_rule.rule, touched_functions, touched_files):
+            lines.append(_rule_site_line(said_rule, places))
     for line in extra:
         if isinstance(line, KnownRemoval):
             if _not_found(line.finding, names, ran):
@@ -728,6 +782,8 @@ def pytest_test_report(batches, *, check=False):
 
 
 def _impact_priority(line):
+    if line.rule_site:
+        return -1
     if line.name.startswith(('rule.', 'rules:rule.', 'rule-site:rule.')):
         return 0
     return 1 if line.name.startswith(COPY_PEER_NOTICE) else 2
@@ -789,7 +845,8 @@ def render_block(lines, *, title, everything=False, files=(), tests_line=''):
         if kind == 'not compared':
             sections = _not_compared_block(groups[kind], names, with_sources=True)
         else:
-            sections = [(_said(line, names, cap=False), (line,)) for line in groups[kind]]
+            sections = [('', (line,)) if line.rule_site else (_said(line, names, cap=False), (line,))
+                        for line in groups[kind]]
         standing = _standing_line(snapshot, ()) if kind == 'before' else ''
         if standing:
             sections.insert(0, (standing, ()))
@@ -810,6 +867,10 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reporte
     mixed_routes = kind == NOT_CHECKED and len(
         {line.step for _, lines in sections for line in lines}) > 1
     for text, findings in sections:
+        if findings and findings[0].rule_site:
+            text, cost = _rule_site_report(findings[0], names)
+            parts.append((text.removeprefix(prefix), cost - len(prefix), findings, ()))
+            continue
         body = text.removeprefix(prefix)
         evidence, arrow, step = body.rpartition(' -> ')
         if step_reported and arrow and step == step_reported:
@@ -832,7 +893,7 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reporte
     total_width = len(prefix) + sum(width for _, width, _, _ in parts) + len(separator) * (len(parts) - 1)
     limit_names = kind == 'recorded' and len(parts) > 2
     if total_width <= WIDTH and not limit_names:
-        text = prefix + _compact_steps(body for body, _, _, _ in parts)
+        text = prefix + _compact_steps((body, findings and findings[0].rule_site) for body, _, findings, _ in parts)
         if comparison_action and ' -> ' not in text and total_width + 4 + len(comparison_action) <= WIDTH:
             return text + ' -> ' + comparison_action
         return text
@@ -853,12 +914,17 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reporte
                 remaining = more - count
                 suffix = _more(remaining, details)
                 if width + joining + _width(spot, protected) + len(suffix) <= WIDTH:
-                    shown.append(spot)
+                    shown.append((spot, False))
                     width += joining + _width(spot, protected)
                     more = remaining
                     continue
             if not shown:
                 suffix = _more(remaining, details)
+                if findings and findings[0].rule_site:
+                    # The exact quote and its decision step are indivisible. Use the ordinary receipt link
+                    # when it fits, or just count the findings left to that receipt.
+                    suffixes = (suffix, f' +{remaining} more') if remaining else ('',)
+                    return _rule_site_report(findings[0], names, suffixes)[0]
                 if snapshot is not None:
                     return _standing_line(snapshot, (), WIDTH - len(suffix)) + suffix
                 end = '' if remaining else CUT        # with others left out, `+N more` already points past this one
@@ -867,7 +933,7 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reporte
                 cut = _compact_detail(prefix, body, size, protected, places)
                 return prefix + (cut.rstrip('.') + end if end else cut) + suffix
             break
-        shown.append(body)
+        shown.append((body, findings and findings[0].rule_site))
         width += joining + cost
         more = remaining
     return prefix + _compact_steps(shown) + _more(more, details)
@@ -900,9 +966,10 @@ _ROUTES = {AGREEMENT_PLUGIN_STEP: 'project tests', UNREACHED_STEP: 'run or add a
 def _compact_steps(parts):
     """Keep the arrow a single separator before the selected findings' actions."""
     bodies, steps = [], {}
-    for part in parts:
+    for part, exact in parts:
         body, arrow, step = part.rpartition(' -> ')
-        bodies.append((body if arrow else part).replace(' -> ', ': '))
+        evidence = body if arrow else part
+        bodies.append(evidence if exact else evidence.replace(' -> ', ': '))
         if arrow:
             steps[step] = None
     return ' | '.join(bodies) + (' -> ' + '; '.join(steps) if steps else '')
@@ -1387,12 +1454,71 @@ def _short_paths(paths, files=(), *, rooted=False):
 _WRITTEN = re.compile(r'(?:#|//) flowguard: |python -m flowguard known add ')
 
 
+def _rule_site_forms(line, names, source):
+    """Keep each quote or pointer intact. The saved finding always names every touched site."""
+    quote = line.rule_site
+    if source == 'command' and not quote.pointer:
+        return
+    places = tuple((names.get(path, path), place[len(path):]) for place in line.places[:PLACES]
+                   if (path := _path_of(place)))
+    counted = f' ({len(line.places)} of {quote.total} places)' if quote.total > 1 else ''
+    single_line = source == 'attributed' and len(quote.exact.splitlines()) == 1
+    receipt_source = f'quote: {MORE}' if quote.pointer else f'{quote.exact} ({MORE})'
+    for number in range(len(places), -1, -1):
+        named = places[:number]
+        where = ' at ' + ', '.join(path + symbol for path, symbol in named) if named else ''
+        paths = sum(len(path) for path, _ in named)
+        if source == 'receipt':
+            yield f'edited rule{where}{counted}: {receipt_source}', paths
+            continue
+        if source == 'command':
+            location = where.removeprefix(' at ') + counted
+            lead = f'{location.lstrip()}: ' if location else ''
+            yield f'{lead}python -m flowguard show {line.name}', paths
+            continue
+        paths += len(quote.path)
+        lead = f'{line.name}{where}{counted}: '
+        if single_line:
+            yield lead + quote.exact, paths
+        if quote.pointer:
+            yield lead + quote.pointer, paths
+            # The exact rule name already occurs in the command. Show it once to leave more room for sites.
+            yield quote.pointer + where + counted, paths
+    if source == 'receipt' and counted:
+        yield f'edited rule: {receipt_source}', 0
+
+
+def _fit_rule_site(line, names, suffixes, *, source='attributed'):
+    """Render one complete source form and the whole step, counting only displayed paths as free space."""
+    prefix, step = 'impact: ', f' -> {line.step}'
+    for evidence, paths in _rule_site_forms(line, names, source):
+        text = prefix + evidence + step
+        width = len(text) - paths
+        for suffix in suffixes:
+            if width + len(suffix) <= WIDTH:
+                return text + suffix, width + len(suffix)
+
+
+def _rule_site_report(line, names, suffixes=('',)):
+    if fitted := _fit_rule_site(line, names, suffixes):
+        return fitted
+    if fitted := _fit_rule_site(line, names, suffixes, source='command'):
+        return fitted
+    # An unbounded ID can make even the qualified command exceed WIDTH. Keep it in the saved finding,
+    # and keep the count of other findings on the ordinary line.
+    fitted = _fit_rule_site(line, names, suffixes, source='receipt')
+    assert fitted is not None
+    return fitted
+
+
 def _said(line, names, *, cap=True):
     """One line of the block: `{kind}: {text} -> {step}`, its places' paths shortened, at most three places (the text's
     first, then its step's; each one cut is counted, `(+2 places)`) and WIDTH characters besides its paths as far as
     `_cap` cuts it (`cap`). A comment the step tells the user to write (from its `# flowguard: ` or `// flowguard: `
     on) is printed as written: its positions (`except=pkg/fees.py:move(...)`) name their files by the whole path a
     comment needs."""
+    if line.rule_site:
+        return _rule_site_report(line, names)[0]
     text, step = _one_line(line.text), _one_line(line.step)
     named = [place for place in dict.fromkeys(line.places) if place and place in text]
     if cap and len(named) > PLACES:
@@ -1880,15 +2006,16 @@ def collect(deliveries, found=None, *, everything=False):
         functions |= part['touched_functions']
         files |= part['touched_files']
         ran |= part['ran']
-    known = ()
+    known, rules = (), ()
     if found is not None:
         issues += found.issues
         extra += found.lines
         functions |= found.touched_functions
         files |= found.touched_files
         known = found.known
+        rules = found.rules
         ran |= found.ran
-    lines, ignored = deliver(issues, touched_functions=functions, touched_files=files, known=known, ran=ran,
+    lines, ignored = deliver(issues, touched_functions=functions, touched_files=files, known=known, rules=rules, ran=ran,
                              everything=everything, extra=extra)
     return lines, ignored
 
