@@ -3,6 +3,13 @@ ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-pre
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
 79e368d0b2f0948ae9b2139000aa2d4f8865a19c9d37ec56fedb7e04a96d1927  ./c-report/outcome-parity.md
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
+f458ebb9f744cd3b1b995c7e88499817d7782d484bc5785eff9efd487b981945  ./first-use-reference/AGENTS.after.md
+c3810d5bd267a612b26c2439668864443566952a741649ff8deb34a5ad68ecf0  ./first-use-reference/AGENTS.before.md
+6c7f0830380ed5870c0292d675b1ad86b85fb0576f76bfc0cccc5f0511b6e534  ./first-use-reference/AGENTS.block.md
+efe9a2970c0800f05f5a35653e9002a09d1f0314fdb054499312cc1ce79b5a72  ./first-use-reference/README.md
+f68cd0c481f9f3c5ae37ad8a44428259ba16f344b5c82db3069e5b0f796f9fae  ./first-use-reference/latest-practice-counts.json
+688e999dad6228e2a75721b35edf1b2f0ebb922de65ffc7270cbaec30a6c2278  ./first-use-reference/measure-first-use.py
+e147e14c51d3db815a803aa840c7f02291e3ab16230e59fb8c2e12aae84442fa  ./first-use-reference/measurements.json
 f6b90dd94c52a3a1799e246a61093c38591b1e4e36e40e32715d69ddc60a0783  ./native-outcome-controls/README.md
 14ddef48fbd9b27b1ee0090b23050b857eac131e72362a48c47ef2073a0e7f94  ./native-outcome-controls/broken.test.mjs
 17ad72e896eff6c35c6c4f876d603a2d68410ad80a2c0a641bd366dbf5045054  ./native-outcome-controls/fees.test.mjs
