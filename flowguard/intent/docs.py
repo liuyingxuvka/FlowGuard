@@ -37,6 +37,13 @@ DOCUMENT_NAMES = 3
 NO_END = 'no <!-- flowguard: end --> marker ends it'
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
+OWNER_START = '<!-- flowguard:owner-start -->'
+OWNER_END = '<!-- flowguard:owner-end -->'
+OWNER_HEADER = ('FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. '
+                "Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, "
+                'one marked doc comes from that document.')
+# JSON already escapes ASCII control characters in a quote. These Unicode separators also break a Markdown line.
+OWNER_LINE_BREAKS = {ord(char): f'\\u{ord(char):04x}' for char in '\x85\u2028\u2029'}
 
 
 def _outside_fences(text):
@@ -59,6 +66,57 @@ def _outside_fences(text):
 def _outside_code(text):
     """Blank inline code as well as fenced samples when looking for Markdown markup."""
     return [SPAN.sub(lambda match: ' ' * len(match[0]), line) for line in _outside_fences(text)]
+
+
+def owner_region_bounds(name, text):
+    """The owner region's marker line numbers (1-based), or None when absent. Reject a malformed pair before writes."""
+    start = end = None
+    for number, line in enumerate(_outside_code(text), 1):
+        marker = line.strip()
+        if marker == OWNER_START:
+            if start is not None:
+                raise ValueError(f'{name}:{number}: duplicate {OWNER_START} marker')
+            start = number
+        elif marker == OWNER_END:
+            if end is not None:
+                raise ValueError(f'{name}:{number}: duplicate {OWNER_END} marker')
+            if start is None:
+                raise ValueError(f'{name}:{number}: no {OWNER_START} marker opens it')
+            end = number
+    if start is not None and end is None:
+        raise ValueError(f'{name}:{start}: no {OWNER_END} marker ends it')
+    return (start, end) if start is not None else None
+
+
+def owner_region(cfg, rules=None, *, newline='\n'):
+    """The generated AGENTS.md owner region and its rule count, in catalog order. Empty when no rule applies to every
+    task. Give each summary its complete source quotation where that source holds, without calling an unverifiable
+    stored quote the owner's words. Escape quoted line breaks so each rule occupies one physical line."""
+    import json
+    from dataclasses import replace
+
+    from . import sources
+
+    if rules is None:
+        rules = sources.catalog(cfg).rules.values()
+    entries = [(rule, sources.parse(rule.source, strict=True)) for rule in rules if rule.every_task]
+    if not entries:
+        return '', 0
+    requests = [source.rids[0] for _, source in entries if source.rids]
+    archive = sources.shared_archive(cfg.root) if requests else None
+    if archive is not None:
+        archive.read(requests)
+    lines = [OWNER_START, OWNER_HEADER]
+    for rule, source in entries:
+        holds, _ = sources.catalog_authority(source, cfg, archive)
+        said = sources.wording(rule, source, holds, archive)
+        quote = json.dumps(source.quote, ensure_ascii=False)[1:-1]
+        if said.unverified:
+            label = f'{said.quote_notice()}: "{quote}"'
+        else:
+            label = sources.quote_label(replace(source, quote=quote), holds)
+        lines.append(f'- {rule.text} (rule.{rule.id}; {label})'.translate(OWNER_LINE_BREAKS))
+    return newline.join([*lines, OWNER_END, '']), len(entries)
 
 
 def document(name, data):

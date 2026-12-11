@@ -2057,6 +2057,11 @@ def write_docs(cfg):
     brief's count of regions out of date (`cache.structure_summary`, which a check saves) becomes what is left: the
     regions it could not write; without a saved summary nothing is saved."""
     from . import docs
+    agents = cfg.root / 'AGENTS.md'
+    if agents.is_file() and agents.resolve().is_relative_to(cfg.root):
+        decoded, _ = _rules_text(agents)
+        if decoded is not None:
+            docs.owner_region_bounds(agents.name, decoded[0])
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         done = docs.rewrite(graph)
         saved = cache.structure_summary(cfg)
@@ -4352,7 +4357,7 @@ def _show_init_preview(cfg, name):
                       f'  init: {number}. {expected or "(absent)"}'])
     lines.append(f'skill: v{__version__} .agents/skills/flowguard (flowguard-skill-{__version__}.zip)')
     display('\n'.join(lines))
-    return init(cfg, preview=True)
+    return init(cfg, preview=True, owner_advisory=name == 'AGENTS.md')
 
 
 def _stale_rules(cfg):
@@ -4401,7 +4406,19 @@ def _ci_command_diff(fragment, generated, name):
                              lineterm=''))
 
 
-def init(cfg, *, preview=False):
+def init(cfg, *, preview=False, owner_advisory=True):
+    from . import docs
+
+    agents = cfg.root / 'AGENTS.md'
+    content, bom, encoding = _readable_rules(agents)
+    docs.owner_region_bounds(agents.name, content)
+    newline = '\r\n' if '\r\n' in content else '\n'
+    if owner_advisory:
+        region, _ = docs.owner_region(cfg, newline=newline)
+        size = len(region.encode(encoding))
+        if size > 4096:
+            print(f"the owner's rules for every task take {size} bytes of AGENTS.md: "
+                  'keep every_task for rules every task needs')
     planned = []
 
     def write(path, content, **options):
@@ -4455,10 +4472,7 @@ def init(cfg, *, preview=False):
                   f'Use python -m flowguard show AGENTS.md to review the command changes before editing {name}.')
     else:
         print('CI fragment not written: pytest already loads the plugin')
-    agents = cfg.root / 'AGENTS.md'
     # Bytes outside the replaced block are kept, including their line endings.
-    content, bom, encoding = _readable_rules(agents)
-    newline = '\r\n' if '\r\n' in content else '\n'
     rules = PROJECT_RULES.replace('\n', newline)
     packages = npm_packages(cfg.root)
     content, notes = _legacy_agents(content, rules, newline, bool(packages))

@@ -5,9 +5,172 @@ with a site that names nothing is red; a known.toml site may be a whole document
 Planning Tool's docs had 40 of 91 checkable claims out of date: they were true once, and nobody was told when the
 code they describe changed.
 """
+import json
+
+import pytest
+
+from flowguard.intent import docs
+from flowguard.intent.config import load_config
+from flowguard.map.requests import store_choice, store_request
+from tests.intent_engine.test_installation_preview import _snapshot
 from tests.intent_engine.test_static_check import (
-    _block, _commit, _daily_red_receipt, _last, _static, _static_details, _write,
+    _block, _commit, _daily_red_receipt, _flowguard, _git, _last, _static, _static_details, _write,
 )
+
+OWNER_HEADER = ('FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. '
+                "Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, "
+                'one marked doc comes from that document.')
+OWNER_START = '<!-- flowguard:owner-start -->'
+OWNER_END = '<!-- flowguard:owner-end -->'
+
+
+def _owner_rules(*rules, every_task=True):
+    return ''.join(f'[rule.{identifier}]\ntext = {json.dumps(text, ensure_ascii=False)}\n'
+                   f'source = {json.dumps(source, ensure_ascii=False)}\n'
+                   + ('every_task = true\n\n' if every_task else '\n')
+                   for identifier, text, source in rules)
+
+
+def test_owner_region_header_marks_ai_wording(tmp_path):
+    _commit(tmp_path, {
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/*.md"]\n',
+        'docs/team.md': 'Review pricing after tax.\n',
+        '.flowguard/rules.toml': _owner_rules(('tax', 'Review pricing after tax.',
+                                              'doc docs/team.md "Review pricing after tax."')),
+    })
+    region, count = docs.owner_region(load_config(tmp_path))
+    assert count == 1
+    assert region.splitlines() == [
+        OWNER_START, OWNER_HEADER,
+        '- Review pricing after tax. (rule.tax; doc docs/team.md: "Review pricing after tax.")',
+        OWNER_END,
+    ]
+
+
+def test_owner_region_labels_from_wording_formatter(tmp_path):
+    original = 'Keep "one" fee table.\n<!-- flowguard:owner-start -->\nRetain the old fee for audit.'
+    store_request(tmp_path, (original + '\n').encode(), identifier='R5')
+    store_choice(tmp_path, b'Keep one version\n', b'A. Keep one version\nB. Delete it\n',
+                 ['A. Keep one version'], identifier='R23', selected=True)
+    _commit(tmp_path, {'AGENTS.md': '# Agent instructions\n'})
+    _commit(tmp_path, {
+        '.flowguard/rules.toml': _owner_rules(
+            ('z-owner', 'Use one fee table.', f'R5 "{original}"'),
+            ('a-pick', 'Keep one version.', 'R23 picked "Keep one version"'),
+            ('b-wrong', 'Keep the payment record.', 'R5 "Invented owner quote."'),
+        ) + _owner_rules(('ordinary', 'Not for every task.', f'R5 "{original}"'), every_task=False),
+    }, message='catalog rules')
+    region, count = docs.owner_region(load_config(tmp_path))
+    assert count == 3
+    owner_line = (r'- Use one fee table. (rule.z-owner; owner R5: "Keep \"one\" fee table.\n'
+                  r'<!-- flowguard:owner-start -->\nRetain the old fee for audit.")')
+    assert region.splitlines() == [
+        OWNER_START, OWNER_HEADER, owner_line,
+        '- Keep one version. (rule.a-pick; owner R23 picked: "Keep one version" '
+        "(the agent's option, the owner's pick))",
+        '- Keep the payment record. (rule.b-wrong; its source does not hold)',
+        OWNER_END,
+    ]
+    assert docs.owner_region_bounds('AGENTS.md', region) == (1, 6)
+
+
+def test_owner_region_names_the_limits_of_a_shallow_archive(tmp_path):
+    root = tmp_path / 'origin'
+    store_request(root, b'Use one fee table.\n', identifier='R5')
+    store_choice(root, b'Keep one version\n', b'A. Keep one version\nB. Delete it\n',
+                 ['A. Keep one version'], identifier='R23', selected=True)
+    _commit(root, {'AGENTS.md': '# Agent instructions\n'})
+    _commit(root, {
+        '.flowguard/rules.toml': _owner_rules(
+            ('fees', 'Use one fee table.', 'R5 "Use one fee table."'),
+            ('version', 'Keep one version.', 'R23 picked "Keep one version"'),
+        ),
+    }, message='catalog rules')
+    shallow = tmp_path / 'shallow'
+    _git(tmp_path, 'clone', '--quiet', '--depth', '1', root.as_uri(), str(shallow))
+    region, count = docs.owner_region(load_config(shallow))
+    assert count == 2
+    assert region.splitlines()[2:-1] == [
+        '- Use one fee table. (rule.fees; stored quote R5; original unverifiable here: "Use one fee table.")',
+        '- Keep one version. (rule.version; stored quote R23; original unverifiable here: "Keep one version")',
+    ]
+
+
+MARKER_EXAMPLES = ('# Agent instructions\n\n'
+                   f'~~~markdown\n{OWNER_START}\n{OWNER_END}\n~~~\n'
+                   f'\x60{OWNER_START}\x60\n')
+
+
+def test_no_markers_without_every_task_rules(tmp_path):
+    _commit(tmp_path, {
+        'AGENTS.md': MARKER_EXAMPLES,
+        '.flowguard/rules.toml': _owner_rules(('occasional', 'Use one fee table.', 'R5 "Use one fee table."'),
+                                             every_task=False),
+        'app.py': 'def fee(days): return 2 * days\n',
+        'docs/functions.md': '<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n',
+    })
+    assert docs.owner_region(load_config(tmp_path)) == ('', 0)
+    assert docs.owner_region_bounds('AGENTS.md', MARKER_EXAMPLES) is None
+    before = _snapshot(tmp_path)
+    code, output = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert code == 0 and 'keep every_task' not in output, output
+    assert _snapshot(tmp_path) == before
+    code, output = _flowguard(tmp_path, 'init')
+    assert code == 0 and 'keep every_task' not in output, output
+    code, output = _flowguard(tmp_path, 'docs')
+    assert code == 0 and 'docs/functions.md:1 generate functions app.py: rewritten' in output, output
+    assert docs.owner_region_bounds('AGENTS.md', (tmp_path / 'AGENTS.md').read_text(encoding='utf-8')) is None
+
+
+@pytest.mark.parametrize('markers, line, reason', [
+    ((OWNER_START, OWNER_START, OWNER_END), 9, f'duplicate {OWNER_START} marker'),
+    ((OWNER_START, OWNER_END, OWNER_END), 10, f'duplicate {OWNER_END} marker'),
+    ((OWNER_START,), 8, f'no {OWNER_END} marker ends it'),
+    ((OWNER_END,), 8, f'no {OWNER_START} marker opens it'),
+])
+def test_duplicate_owner_markers_stop_with_file_line(tmp_path, markers, line, reason):
+    _commit(tmp_path, {
+        'app.py': 'def fee(days): return 2 * days\n',
+        'docs/functions.md': '<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n',
+    })
+    instructions = MARKER_EXAMPLES + '\n'.join(markers) + '\n'
+    (tmp_path / 'AGENTS.md').write_bytes(b'\xef\xbb\xbf' + instructions.replace('\n', '\r\n').encode('utf-8'))
+    before = _snapshot(tmp_path)
+    for command in [('show', 'AGENTS.md'), ('init',), ('docs',)]:
+        code, output = _flowguard(tmp_path, *command)
+        assert code == 2 and f'AGENTS.md:{line}: {reason}' in output, (command, output)
+        assert _snapshot(tmp_path) == before
+        assert not (tmp_path / '.flowguard').exists()
+
+
+@pytest.mark.parametrize('excess', [0, 1], ids=['4-KiB', '4-KiB-plus-one-byte'])
+def test_region_size_advisory_only_in_init_and_preview(tmp_path, excess):
+    empty = '\r\n'.join([OWNER_START, OWNER_HEADER, '- Retain records. (rule.records; doc docs/body.md: "")',
+                            OWNER_END, ''])
+    # A non-ASCII character adds three bytes, in addition to the ASCII filler, on a CRLF project.
+    words = 'w' * (4096 + excess - len(empty.encode('utf-8')) - 3) + '\u4f8b'
+    _commit(tmp_path, {
+        'app.py': 'def fee(days): return 2 * days\n',
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/*.md"]\n',
+        'docs/body.md': words + '\n',
+        '.flowguard/rules.toml': _owner_rules(('records', 'Retain records.', f'doc docs/body.md "{words}"')),
+        'CLAUDE.md': '<!-- flowguard:start -->\n## FlowGuard rules for the project agent\n<!-- flowguard:end -->\n',
+    })
+    (tmp_path / 'AGENTS.md').write_bytes(b'\xef\xbb\xbf# Agent instructions\r\n')
+    phrase = "the owner's rules for every task take"
+    before = _snapshot(tmp_path)
+    for command in [('show', 'CLAUDE.md'), ('show', 'AGENTS.md'), ('init',)]:
+        code, output = _flowguard(tmp_path, *command)
+        assert code == 0, (command, output)
+        expected = ([f'{phrase} 4097 bytes of AGENTS.md: keep every_task for rules every task needs']
+                    if excess and command != ('show', 'CLAUDE.md') else [])
+        assert [line for line in output.splitlines() if phrase in line] == expected, (command, output)
+        if command[0] == 'show':
+            assert _snapshot(tmp_path) == before
+    for command in [('new-task',), ('check', '--static'), ('docs',)]:
+        code, output = _flowguard(tmp_path, *command)
+        assert code == 0 and phrase not in output, (command, output)
+
 
 # The block shortens a path to its file name when no other file of the repository has that name.
 
