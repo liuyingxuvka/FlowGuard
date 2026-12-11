@@ -1,0 +1,62 @@
+{
+  "fixture_text_sha256": {
+    "BATCH_EXPORT": "645841df2be7cca511b2212f40e4f45911a943362126bc9813c0569943e2f3f7",
+    "CHECKOUT": "1c1fd5868250610dbb48c745c3ba7326634b7064f044989744337c35e80210a5",
+    "DRIFTED_EXPORT": "a251760de49484745c1283185a2cfa713d8008a0d986ada0d56effe36c6121d0",
+    "TEST_FEES": "48880ec3af8dae6bdcbfd8b43a9015e82889be8c97fee4c5b4346f4ecf1192bf"
+  },
+  "frozen_candidate_gate": false,
+  "results": {
+    "provisional-current": {
+      "clean": {
+        "exit": 0,
+        "has_tests_line": false,
+        "line_kinds": [],
+        "lines": 1,
+        "raw_bytes": 44,
+        "red_lines": 0,
+        "without_duration_field_bytes": 37
+      },
+      "demo_exit": 0,
+      "edited": {
+        "exit": 1,
+        "has_tests_line": false,
+        "line_kinds": [
+          "red",
+          "red"
+        ],
+        "lines": 3,
+        "raw_bytes": 457,
+        "red_lines": 2,
+        "without_duration_field_bytes": 450
+      },
+      "script_sha256": "331dbf175aeb5e4d8a4fe47a16dcbcbb27e223d23dffaaea843b384205d62115"
+    },
+    "v7.0.0": {
+      "clean": {
+        "exit": 0,
+        "has_tests_line": false,
+        "line_kinds": [],
+        "lines": 1,
+        "raw_bytes": 44,
+        "red_lines": 0,
+        "without_duration_field_bytes": 37
+      },
+      "demo_exit": 0,
+      "edited": {
+        "exit": 1,
+        "has_tests_line": false,
+        "line_kinds": [
+          "red"
+        ],
+        "lines": 2,
+        "raw_bytes": 265,
+        "red_lines": 1,
+        "without_duration_field_bytes": 258
+      },
+      "script_sha256": "278da61970795ac5e8702157225babd8509bf8ebb1dfec429a438f3750f724c7"
+    }
+  },
+  "shape": "Count the FlowGuard block; record raw bytes and bytes without the trailing duration field.",
+  "snapshot": "c512a26f3e28ed2ea9fb110dd56aab72b2476713"
+}
