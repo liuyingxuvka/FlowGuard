@@ -81,8 +81,14 @@ c56678481537e53de50acd1409dd2abd97b763c65394ff8364e50a748fb124ab  ./removals/r6-
 da1c5c67aa4178291eda03e9154f203ff752422c8240c6192ec7766a6a9580a1  ./s6-candidate-counts.json
 3fa45b67bb6220464bb926f04d6f08c013552b6baec9e3722db9cd7a080fc3c4  ./u10a-work/draft-target-final.txt
 8da097e3b1c7a4ba0c8b7ea3b94e0bccdbc426d821e7c91fa0b271ec212140b0  ./u10a-work/draft-tree.txt
+086939e602134c4ac62c2c94f9d4ace4dadf0f6ad0ea283bb7d91884436abe88  ./u10a-work/final-modes.json
+9cbf393914925e8f1cb706df1a95ba6750e5c1092a61542ef930e72f2c0d1d4b  ./u10a-work/final-repro-results.json
+64c596ca2c1effa705ea83c9bcf22d68f52a192a2d0f106f8b7ef42772973e56  ./u10a-work/final-rerun-and-stopped-duplicate.json
+9c76cdb7b4fd84380c0c9a680b3e10a92e12da13fdca700ef2a94b955884b6ab  ./u10a-work/pinned-counts-g.json
+9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  ./u10a-work/target-g.exit
 97a72acb1a949a22c1f8a996a2c50a7ebc9d4dfd47847fdaa6590c1a8fa4bb81  ./u10a-work/u10a-candidate.final.patch
 e6fb39621e62833da1b7be13c504524ec77d38e8b986f98704be3f7e1c1bdcea  ./u10a-work/u10a-candidate.patch
+38d8382bec60e7df566e913027bfe697a8d81968b5d08cbd4e97e407f66f00a3  ./u10a-work/u10a-validation.md
 ae90f921847456faf32e9268138002dc3a0446df62affcb47692899bafaab817  ./u6/count-reference-pair.py
 b55abf256fad43d2a687944f3d9267767ce2a910d967b90cebef252aca315151  ./u6/root-design.md
 bc0ba6b2c9f8eb64e58ac9193cb1115984ae890701e1771553714b49dffc5433  ./u6/s6-7.0.0-counts.json
