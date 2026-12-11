@@ -92,12 +92,14 @@ a060fc71e427eb03d14471b4de0f1dd6086937effd1a1b061cf050de77fda294  ./u10a-sentine
 64c596ca2c1effa705ea83c9bcf22d68f52a192a2d0f106f8b7ef42772973e56  ./u10a-work/final-rerun-and-stopped-duplicate.json
 03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8  ./u10a-work/matrix.receipt
 9c76cdb7b4fd84380c0c9a680b3e10a92e12da13fdca700ef2a94b955884b6ab  ./u10a-work/pinned-counts-g.json
+1e5d3e0d113e8f25743a747c9cb93894de177b1dc6378ab0cb3887165efd8b19  ./u10a-work/scope-final-tree.txt
 83345ba850d81acd4e5658b1e8cddf3185866c0425ef834b9b7089681adc1dde  ./u10a-work/scope-fix-tree.txt
 e15b864c7a8c457b85f4ff04d4487a78b41a58cbd4b11a69976d784785ba4308  ./u10a-work/sentinel-fix-tree.txt
 f24f3e39cd69b3551307a17d247a6f0cbca0b11f5de2ba19a50640d233dc8c24  ./u10a-work/sentinel-matrix.json
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  ./u10a-work/target-g.exit
 97a72acb1a949a22c1f8a996a2c50a7ebc9d4dfd47847fdaa6590c1a8fa4bb81  ./u10a-work/u10a-candidate.final.patch
 e6fb39621e62833da1b7be13c504524ec77d38e8b986f98704be3f7e1c1bdcea  ./u10a-work/u10a-candidate.patch
+3371308ef2dde4c3a2e308ce132f47588a3df785bf580d8a7bbebca54d50bbfa  ./u10a-work/u10a-candidate.scope-final.patch
 a3174c1eb1e22f9da65a710e2c046637fa7f3fcfdf89d09930fac984e040cb94  ./u10a-work/u10a-candidate.scope.patch
 336661739f6f3bc10e2468247a2f828ef89c4d37a35ca7baeb6f2b68fe7d34bd  ./u10a-work/u10a-candidate.sentinel.patch
 38d8382bec60e7df566e913027bfe697a8d81968b5d08cbd4e97e407f66f00a3  ./u10a-work/u10a-validation.md
