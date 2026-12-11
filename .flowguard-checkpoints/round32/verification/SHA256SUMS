@@ -339,6 +339,7 @@ b3be9d0701767ebe04f5816233cd6e0a558649038c12d9d94db0318e83dcab24  ./u8/README.md
 9c084801a392f1fa563fb4881077f018910c0e57e179027bb507090095b80494  ./v1/offline-controller.py
 de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-sandbox.py
 5ffd5c9cd5ae0ab2aad27f5b190a4ccb6dc1373c8760b56f58825dd1886e2339  ./v1/synthetic-cases-draft.md
+42aaf52e7e8555d42f0fe05de302c36a3cd9ba0684cdb6746582ec5c5c934573  ./vendor-advisory-preparation/u13a-v7-addendum.md
 11d1bd3e84bee66af7d589fa89bfa2f4747d3c85cfb71a7e43f0f345769dab86  ./verification-preparation/P11-public-history.md
 9fc418020a06455bfb5216acabdd664ae82f175c07419115e62cb5d9d0ee4558  ./verification-preparation/acceptance.md
 196ff620088d74f955795bbd5dcca9a1e6caf5410d1f3a496681eebe8ec6084e  ./verification-preparation/census-history.py
