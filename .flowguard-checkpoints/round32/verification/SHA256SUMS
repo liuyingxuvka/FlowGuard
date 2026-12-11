@@ -40,6 +40,10 @@ bf37be3b29f2a1fe6cce629df8f321770c6c149ff55d65b6a4b2b884ba1145d4  ./draft-compar
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
 be50313fbb94428fbb7a90fdaa0ed4c5c780a6844953ece89bb36b394cb71f0a  ./evaluation-preflight/controls-summary.json
 a2e779bae600b083e624b042f071f49cfd970854f9239c6c1bed106877334bb3  ./evaluation-preflight/oracle-bridge.py
+c631516406156ef4e69ef1697372ef8ab44c35d94009fd5769daa25351f8a03e  ./fb19-deep-reach-preflight/FB19-site-audit.md
+9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  ./fb19-deep-reach-preflight/direct.exit
+6d570d27be3da0dd9e69630e21e9e26aa519bc30a2ca640c38ea37a60b913f59  ./fb19-deep-reach-preflight/probe.py
+5a750d1926eef36dbefc28e19b19a6c8d1bc8b662b091990e22582051c4ada4e  ./fb19-deep-reach-preflight/proof.json
 f458ebb9f744cd3b1b995c7e88499817d7782d484bc5785eff9efd487b981945  ./first-use-reference/AGENTS.after.md
 c3810d5bd267a612b26c2439668864443566952a741649ff8deb34a5ad68ecf0  ./first-use-reference/AGENTS.before.md
 6c7f0830380ed5870c0292d675b1ad86b85fb0576f76bfc0cccc5f0511b6e534  ./first-use-reference/AGENTS.block.md
