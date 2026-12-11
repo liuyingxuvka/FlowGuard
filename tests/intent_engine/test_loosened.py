@@ -7,6 +7,8 @@ Each fixture commits its baseline and edits the working tree; the lines are `own
 """
 from contextlib import closing
 
+import pytest
+
 from flowguard.intent import anchors, owners, signals
 from flowguard.intent.config import load_config
 from flowguard.map import requests
@@ -415,6 +417,32 @@ def test_an_already_committed_request_adds_no_recorded_line(tmp_path):
     _commit(root)
     status, output = _static(root, '--base', 'HEAD')
     assert status == 0 and 'recorded: ' not in output, output
+
+
+@pytest.mark.parametrize('before,after,text_edit,expected', [
+    (False, True, False, 'recorded: rule.fees now applies to every task'),
+    (True, False, False, 'loosened: rule.fees no longer applies to every task'),
+    (True, False, True, 'loosened: rule.fees no longer applies to every task (text also changed)'),
+    (False, True, True, 'impact: rules: rule.fees text changed'),
+])
+def test_every_task_flip_is_reported_once_in_the_same_catalog_sink(tmp_path, before, after, text_edit, expected):
+    def rule(enabled, text):
+        return (f'[rule.fees]\ntext = "{text}"\nsource = \'doc fees.md "Keep the same fee."\'\n'
+                + ('every_task = true\n' if enabled else ''))
+
+    root = _commit(tmp_path, {
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["fees.md"]\n',
+        'fees.md': 'Keep the same fee.\n',
+        'fees.py': 'def fee():\n    return 2\n',
+        '.flowguard/rules.toml': rule(before, 'Keep the same fee.'),
+    })
+    _write(root, {'.flowguard/rules.toml': rule(after, 'Use the same fee.' if text_edit else 'Keep the same fee.')})
+    status, output = _static(root, '--all')
+    assert status == 0, output
+    for report in (output, _cli_fixture.last(root)):
+        changes = [line for line in report.splitlines() if line.startswith(('recorded:', 'loosened:', 'impact:'))
+                   and 'rule.fees' in line]
+        assert len(changes) == 1 and expected in changes[0], report
 
 
 def test_archive_notice_does_not_certify_an_invalid_pair(tmp_path):

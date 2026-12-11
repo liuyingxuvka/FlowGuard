@@ -27,6 +27,7 @@ from flowguard.structure.query import may_share, tokens
 from flowguard.structure.store import RemovedConfigKey
 from . import cache
 from .config import INIT_MARK, NPM_PACKAGE_PROBE, RECORDED_PYTHON, find_root, load_config
+from .docs import RULES_START
 from .run_report import (BASELINE_FAMILIES as BASELINE_FAMILIES, BRIEF_WIDTH as BRIEF_WIDTH, KNOWN_ORDER as KNOWN_ORDER, KNOWN_WORDS,
                          _brief_backlog_details, _brief_line, _brief_reds, _brief_selection, _catalog_result, _failed_tail, _finding_line,
                          _finding_state, _kept_lines, _known_brief, _known_line, _known_order, _last_reds,
@@ -1666,9 +1667,14 @@ def show(cfg, query=None, *, full=False, last=False):
         if query:
             raise ValueError('show --last takes no NAME: python -m flowguard show --last')
         return show_last(cfg, full)
-    if query == 'AGENTS.md' or (query in RULES_FILES and (cfg.root / query).is_file()
-                                and _rules_block(_readable_rules(cfg.root / query)[0]) is not None):
+    if query == 'AGENTS.md':
         return _show_init_preview(cfg, query)
+    if query == 'CLAUDE.md':
+        from . import docs
+        path = cfg.root / query
+        can_write = docs.write_guard(cfg.root)
+        if can_write(path) and path.is_file() and _rules_block(_readable_rules(path)[0]) is not None:
+            return _show_init_preview(cfg, query, can_write=can_write)
     from .sources import catalog, catalog_files
     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
         return show_catalog(cfg, query, full)      # without a catalog file these names are looked up as before
@@ -2058,12 +2064,14 @@ def write_docs(cfg):
     regions it could not write; without a saved summary nothing is saved."""
     from . import docs
     agents = cfg.root / 'AGENTS.md'
-    if agents.is_file() and agents.resolve().is_relative_to(cfg.root):
-        decoded, _ = _rules_text(agents)
-        if decoded is not None:
-            docs.owner_region_bounds(agents.name, decoded[0])
+    can_write = docs.write_guard(cfg.root)
+    docs.require_write_path(cfg.root, agents, can_write)
+    docs.cache_write_paths(cfg, can_write)
+    decoded, _ = _rules_text(agents)
+    if decoded is not None:
+        docs.validate_owner_region_for_docs(agents.name, decoded[0])
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
-        done = docs.rewrite(graph)
+        done = docs.rewrite(graph, can_write)
         saved = cache.structure_summary(cfg)
         if saved is not None:
             left = sum(bool(problem) for *_, problem in done)
@@ -2071,7 +2079,16 @@ def write_docs(cfg):
                 cache.save_structure(graph.con, dict(saved, regions=left, unwritable=left))
     for document, line, kind, argument, problem in done:
         print(f'{document}:{line} generate {kind} {argument}: ' + (problem or 'rewritten') if kind else problem)
-    if not done:
+    owner_changed = False
+    if decoded is not None:
+        text, bom, encoding = _readable_rules(agents)
+        region, _ = docs.owner_region(cfg, newline=docs.line_ending(text))
+        updated, line = docs.replace_owner_region(text, region, docs.owner_region_bounds(agents.name, text))
+        owner_changed = updated != text
+        if owner_changed:
+            agents.write_bytes(bom + updated.encode(encoding))
+            print(f'AGENTS.md:{line} every-task rules: ' + ('rewritten' if region else 'removed'))
+    if not done and not owner_changed:
         print('no generated region is out of date')
     return int(any(problem for *_, problem in done))
 
@@ -4235,6 +4252,7 @@ def _legacy_agents(content, rules, newline, languages):
     def section(match):
         if 'flowguard' not in match['body'].lower() or not LEGACY_WORDS.search(match['body']):
             return match.group(0)
+        _require_owner_outside_rules(content, match.start(), match.end())
         removed.append(match['title'].strip())
         return '' if len(removed) > 1 or '<!-- flowguard:start -->' in content else rules + newline
     content = LEGACY_SECTION.sub(section, content)
@@ -4277,25 +4295,66 @@ CI_STATIC = '''# Merge these steps into the project CI after installing FlowGuar
 OWNER_BLOCK = re.compile(r'^# FlowGuard rules for the project agent[ \t]*\r?\n.*?(?=^#{1,6} |^<!-- flowguard:start -->|\Z)',
                          re.M | re.S)
 RULES_HEADING = re.compile(r'^## FlowGuard rules for the project agent\s*$', re.M)
+RULES_SECTION = re.compile(r'^## FlowGuard rules for the project agent\s*\n.*?(?=^## |\Z)', re.M | re.S)
+RULES_END = re.compile(r'^ {0,3}<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
+INLINE_RULES_END = re.compile(r'<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
 RULES_FILES = ('AGENTS.md', 'CLAUDE.md')
 NO_RULES_BLOCK = 'no FlowGuard rules block: python -m flowguard init writes it, the sentinel and the CI step'
 
 
-def _rules_rewritten(content, rules, newline):
+def _rules_outside_fences(content):
+    """Hide fenced examples without moving the offsets of the surrounding Markdown."""
+    if '```' not in content and '~~~' not in content:
+        return content
+    from .docs import _outside_fences
+    lines = []
+    for original, visible in zip(content.splitlines(keepends=True), _outside_fences(content)):
+        size = len(original.rstrip('\r\n'))
+        lines.append(original if visible else ' ' * size + original[size:])
+    return ''.join(lines)
+
+
+def _rules_end(content, offset):
+    return INLINE_RULES_END.match(content, offset) or RULES_END.search(content, offset)
+
+
+def _require_owner_outside_rules(content, start, stop):
+    from . import docs
+    if docs.OWNER_START in content:
+        bounds = docs.owner_region_bounds('AGENTS.md', content)
+        first = len((content[:start] + '.').splitlines())
+        last = len((content[:stop - 1] + '.').splitlines())
+        docs.require_disjoint_owner_region('AGENTS.md', bounds, first, last, 'shared rules block')
+
+
+def _rules_rewritten(content, rules, newline, *, protect_owner=False):
     """(content, held): `content` with its FlowGuard rules block replaced by `rules`, as init writes AGENTS.md and
     CLAUDE.md, and whether it held one: the block between `<!-- flowguard:start -->` and `<!-- flowguard:end -->` (an
     owner's level-one block beside it is removed), a `## FlowGuard rules for the project agent` section or the
     owner's level-one block."""
-    if '<!-- flowguard:start -->' in content:
-        before, _, rest = content.partition('<!-- flowguard:start -->')
-        _, _, after = rest.partition('<!-- flowguard:end -->')
-        content = before + rules + (newline + after.lstrip('\r\n') if after.strip() else '')
-        return OWNER_BLOCK.sub('', content, count=1), True
-    if RULES_HEADING.search(content):
-        return re.sub(r'^## FlowGuard rules for the project agent\s*\n.*?(?=^## |\Z)', lambda _: rules + newline,
-                      content, count=1, flags=re.M | re.S), True
-    if OWNER_BLOCK.search(content):
-        return OWNER_BLOCK.sub(lambda match: rules + (newline if match.end() < len(content) else ''), content, count=1), True
+    def replace(text, first, last, replacement):
+        if protect_owner:
+            _require_owner_outside_rules(text, first, last)
+        return text[:first] + replacement + text[last:]
+
+    visible = _rules_outside_fences(content)
+    if start := RULES_START.search(visible):
+        end = _rules_end(visible, start.end())
+        original = content
+        updated = rules.rstrip('\r\n') if end else rules
+        content = replace(content, start.start(), end.end() if end else len(content), updated)
+        if duplicate := OWNER_BLOCK.search(_rules_outside_fences(content)):
+            if protect_owner:
+                # Translate a duplicate after the refreshed block back to the original file's offsets.
+                shift = len(content) - len(original) if duplicate.start() >= start.start() + len(updated) else 0
+                _require_owner_outside_rules(original, duplicate.start() - shift, duplicate.end() - shift)
+            content = content[:duplicate.start()] + content[duplicate.end():]
+        return content, True
+    if section := RULES_SECTION.search(visible):
+        return replace(content, section.start(), section.end(), rules + newline), True
+    if owner := OWNER_BLOCK.search(visible):
+        separator = newline if owner.end() < len(content) else ''
+        return replace(content, owner.start(), owner.end(), rules + separator), True
     return content, False
 
 
@@ -4321,12 +4380,14 @@ def _readable_rules(path):
 
 def _rules_block(content):
     """The installed block's text, or None if none of init's forms is present."""
-    if '<!-- flowguard:start -->' in content:
-        return content.partition('<!-- flowguard:start -->')[2].partition('<!-- flowguard:end -->')[0]
-    if heading := RULES_HEADING.search(content):
-        return re.split(r'^## ', content[heading.end():], maxsplit=1, flags=re.M)[0]
-    owner = OWNER_BLOCK.search(content)
-    return owner.group(0) if owner else None
+    visible = _rules_outside_fences(content)
+    if start := RULES_START.search(visible):
+        end = _rules_end(visible, start.end())
+        return content[start.end():end.start()] if end else content[start.end():]
+    if heading := RULES_HEADING.search(visible):
+        return re.split(r'^## ', visible[heading.end():], maxsplit=1, flags=re.M)[0]
+    owner = OWNER_BLOCK.search(visible)
+    return content[owner.start():owner.end()] if owner else None
 
 
 def _rule_differences(content):
@@ -4348,16 +4409,20 @@ def _partial_installation(cfg):
     return _plugin_loaded(cfg)
 
 
-def _show_init_preview(cfg, name):
+def _show_init_preview(cfg, name, *, can_write=None):
+    from . import docs
     from .differences import display
-    words = _readable_rules(cfg.root / name)[0]
+    can_write = can_write or docs.write_guard(cfg.root)
+    path = cfg.root / name
+    docs.require_write_path(cfg.root, path, can_write)
+    words = _readable_rules(path)[0]
     lines = [f'show {name}']
     for number, current, expected in _rule_differences(words):
         lines.extend([f'rule {number} differs', f'  current: {number}. {current or "(absent)"}',
                       f'  init: {number}. {expected or "(absent)"}'])
     lines.append(f'skill: v{__version__} .agents/skills/flowguard (flowguard-skill-{__version__}.zip)')
     display('\n'.join(lines))
-    return init(cfg, preview=True, owner_advisory=name == 'AGENTS.md')
+    return init(cfg, preview=True, owner_advisory=name == 'AGENTS.md', can_write=can_write)
 
 
 def _stale_rules(cfg):
@@ -4370,13 +4435,13 @@ def _stale_rules(cfg):
             unreadable[name] = problem
             continue
         text = normalize_newlines(decoded[0].encode('utf-8')).decode('utf-8')
-        if '<!-- flowguard:start -->' in text:
-            block = '<!-- flowguard:start -->' + text.partition('<!-- flowguard:start -->')[2].partition(
-                '<!-- flowguard:end -->')[0] + '<!-- flowguard:end -->'
-            outdated = block != PROJECT_RULES.rstrip('\n')
+        visible = _rules_outside_fences(text)
+        if start := RULES_START.search(visible):
+            end = _rules_end(visible, start.end())
+            outdated = end is None or text[start.start():end.end()] != PROJECT_RULES.rstrip('\n')
         else:
-            outdated = RULES_HEADING.search(text)
-        if outdated or OWNER_BLOCK.search(text):
+            outdated = RULES_HEADING.search(visible)
+        if outdated or OWNER_BLOCK.search(visible):
             stale[name] = tuple(number for number, _, _ in _rule_differences(text))
     return stale, unreadable
 
@@ -4406,15 +4471,17 @@ def _ci_command_diff(fragment, generated, name):
                              lineterm=''))
 
 
-def init(cfg, *, preview=False, owner_advisory=True):
+def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
     from . import docs
 
+    can_write = can_write or docs.write_guard(cfg.root)
     agents = cfg.root / 'AGENTS.md'
+    docs.require_write_path(cfg.root, agents, can_write)
     content, bom, encoding = _readable_rules(agents)
-    docs.owner_region_bounds(agents.name, content)
-    newline = '\r\n' if '\r\n' in content else '\n'
+    owner_bounds = docs.owner_region_bounds(agents.name, content)
+    newline = docs.line_ending(content)
+    region, _ = docs.owner_region(cfg, newline=newline)
     if owner_advisory:
-        region, _ = docs.owner_region(cfg, newline=newline)
         size = len(region.encode(encoding))
         if size > 4096:
             print(f"the owner's rules for every task take {size} bytes of AGENTS.md: "
@@ -4422,29 +4489,53 @@ def init(cfg, *, preview=False, owner_advisory=True):
     planned = []
 
     def write(path, content, **options):
+        docs.require_write_path(cfg.root, path, can_write)
         if preview:
-            planned.append(cfg.rel(path))
+            planned.append(path.relative_to(cfg.root).as_posix())
         else:
             path.write_text(content, **options)
 
     def remove(path):
+        docs.require_write_path(cfg.root, path, can_write)
         if preview:
             planned.append(cfg.rel(path) + ' (remove generated registration)')
         else:
             path.unlink()
 
     pyproject = cfg.root / 'pyproject.toml'
-    text = pyproject.read_bytes().decode('utf-8') if pyproject.is_file() else ''
     fragment = cfg.root / '.flowguard/ci.yml'
+    sentinel = cfg.root / 'tests/test_flowguard_intent.py'
+    docs.require_write_path(cfg.root, pyproject, can_write)
+    if not cfg.intent.is_dir():
+        docs.require_write_path(cfg.root, cfg.intent, can_write, directory=True)
+    text = pyproject.read_bytes().decode('utf-8') if pyproject.is_file() else ''
     held_fragment = fragment.is_file()
     write_fragment = not held_fragment and not _plugin_loaded(cfg)
     if '[tool.flowguard]' not in text:
         ending = '\r\n' if '\r\n' in text else '\n'
         text = text.rstrip() + ending * 2 + '[tool.flowguard]' + ending
-    sentinel = cfg.root / 'tests/test_flowguard_intent.py'
     held_sentinel = _sentinel_tree(sentinel, sentinel.read_text(encoding='utf-8')) if sentinel.exists() else None
     if held_sentinel is not None and held_sentinel not in {_sentinel_tree(sentinel, known) for known in (SENTINEL, *EARLIER_SENTINELS)}:
         raise ValueError(f'{sentinel}: an existing test needs merging with the intent sentinel')
+    from .deps import npm_packages, static_only
+    packages = npm_packages(cfg.root)
+    # Plan both AGENTS.md regions before creating test wiring, caches or directories.
+    rules = PROJECT_RULES.replace('\n', newline)
+    original = content
+    content, notes = _legacy_agents(content, rules, newline, bool(packages))
+    if owner_bounds is not None and content != original:
+        _rules_rewritten(original, rules, newline, protect_owner=True)
+    content, held = _rules_rewritten(content, rules, newline, protect_owner=True)
+    if not held:
+        gap = 0 if not content or content.endswith(newline * 2) else 1 if content.endswith(newline) else 2
+        content += newline * gap + rules
+    content, _ = docs.replace_owner_region(content, region, docs.owner_region_bounds(agents.name, content))
+    if packages or held_sentinel is None:
+        docs.cache_write_paths(cfg, can_write)
+    if write_fragment:
+        docs.require_write_path(cfg.root, fragment, can_write)
+    if held_sentinel != _sentinel_tree(sentinel, SENTINEL):
+        docs.require_write_path(cfg.root, sentinel, can_write)
     if not preview:
         cfg.intent.mkdir(parents=True, exist_ok=True)
         sentinel.parent.mkdir(parents=True, exist_ok=True)
@@ -4455,11 +4546,10 @@ def init(cfg, *, preview=False, owner_advisory=True):
         write(sentinel, SENTINEL, encoding='utf-8')
     elif preview:
         planned.append(cfg.rel(sentinel) + ' (existing sentinel)')
-    from .deps import npm_packages, static_only
     if write_fragment:
         write(fragment, CI_STATIC if static_only(cfg) else CI_PYTEST, encoding='utf-8')
     elif held_fragment:
-        name = cfg.rel(fragment)
+        name = fragment.relative_to(cfg.root).as_posix()
         print(f'Kept existing {name}.')
         static = static_only(cfg)
         delta = _ci_command_diff(fragment, CI_STATIC if static else CI_PYTEST, name)
@@ -4472,20 +4562,13 @@ def init(cfg, *, preview=False, owner_advisory=True):
                   f'Use python -m flowguard show AGENTS.md to review the command changes before editing {name}.')
     else:
         print('CI fragment not written: pytest already loads the plugin')
-    # Bytes outside the replaced block are kept, including their line endings.
-    rules = PROJECT_RULES.replace('\n', newline)
-    packages = npm_packages(cfg.root)
-    content, notes = _legacy_agents(content, rules, newline, bool(packages))
-    content, held = _rules_rewritten(content, rules, newline)
-    if not held:
-        content = (content.rstrip() + newline + newline if content.strip() else '') + rules
     if preview:
         planned.append(cfg.rel(agents))
     else:
         agents.write_bytes(bom + content.encode(encoding))
     notes += _legacy_instructions(content)
     claude = cfg.root / 'CLAUDE.md'         # a block there is rewritten too; init writes none into it
-    if claude.is_file():
+    if can_write(claude) and claude.is_file():
         instructions, bom, encoding = _readable_rules(claude)
         ending = '\r\n' if '\r\n' in instructions else '\n'
         rewritten, held = _rules_rewritten(instructions, PROJECT_RULES.replace('\n', ending), ending)

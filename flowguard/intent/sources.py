@@ -1630,13 +1630,24 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
             current = new.rules.get(identifier)
             if current is None:
                 add(subject, RULES, f'{subject} removed from {RULES}')
-            elif entry.source != current.source:
-                add(subject, RULES, f'{subject} changed source', detail=(f'source: {entry.source} -> {current.source}',))
+                continue
+            scope = ('now applies to every task' if current.every_task else 'no longer applies to every task'
+                     ) if current.every_task != entry.every_task else ''
+            if entry.source != current.source:
+                revised = f'{subject} changed source' + (f' and {scope}' if scope else '')
+                add(subject, RULES, revised, detail=(f'source: {entry.source} -> {current.source}',))
+            elif scope and not current.every_task:
+                revised = f'{subject} {scope}' + (' (text also changed)' if entry.text != current.text else '')
+                add(subject, RULES, revised)
             elif entry.text != current.text:
                 src = parse(current.source, strict=True)
                 origin = src.rids[0] if src.rids else src.path
                 lines.append(Line('impact', f'rules:{subject}', '', f'rules: {subject} text changed since task start '
-                                  f'(source {origin} unchanged)', places=(f'{RULES}:{subject}',)))
+                                  f'(source {origin} unchanged' + (f', {scope}' if scope else '') + ')',
+                                  places=(f'{RULES}:{subject}',)))
+            elif scope:
+                lines.append(Line('recorded', f'recorded:{subject}', '', f'{subject} {scope}',
+                                  places=(f'{RULES}:{subject}',)))
         if f'rules-file:{RULES}' not in baseline_invalid:
             additions = [(entry, parse(entry.source, strict=True)) for identifier, entry in new.rules.items()
                          if identifier not in old.rules and f'rules-entry:rule.{identifier}' not in baseline_invalid]
