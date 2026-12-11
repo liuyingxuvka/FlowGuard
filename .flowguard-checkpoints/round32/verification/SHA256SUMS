@@ -112,6 +112,10 @@ a033fc26eed84d548ee4c39cd7df973c7cb981b07017fa100e1128ba392b2778  ./run-report-d
 52ef7929a37741d2471df37bc2362a0eed65d28ad163968b98014e0f178c8cb2  ./run-report-draft/reconstruction.md
 4612153d4dedd363cdb830d43b46585b8fb52030a6433a58ef612fd30535770f  ./run-report-draft/sha256
 763fcab361188bfee963312c791f23edd5ff200787456904d765e84d69127b5e  ./run-report-draft/tree
+5122de05a6fba6185949bdba239aae571a0e76fe6765f7f22c936e847ca1a839  ./run-report-expectations/changed-paths.txt
+1bbcb5cf806025e05aeb5363b38219cde21a744a88b112b657ed8f943ac05e7a  ./run-report-expectations/expectations.patch
+10032474c7a0d8cd0688be5f5b4317bdde8fcabf4683701bcda74a1ec069482e  ./run-report-expectations/recovery.md
+2922131b085d847327f5dc4ec5f7166487b128426d2aaf08e099cce4202b8e25  ./run-report-expectations/tree
 da1c5c67aa4178291eda03e9154f203ff752422c8240c6192ec7766a6a9580a1  ./s6-candidate-counts.json
 fd35f04e2542e5e01717800baae52c859ead615e251f485b81aeefb64a39e549  ./u10a-sentinel-control/colliding-name.json
 7d299b058f3f5c20ad9b58a76206767c7d810b46517c89132f920d9ee85ced7e  ./u10a-sentinel-control/reserved-path-ordinary.json
