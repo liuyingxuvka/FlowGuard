@@ -1,0 +1,6 @@
+[tool.flowguard]
+authority_docs = ["policy.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

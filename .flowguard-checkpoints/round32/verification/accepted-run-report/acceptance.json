@@ -1,0 +1,29 @@
+{
+  "parent": "85345c20003f3ce540ca91017ab946549bdbd7b0",
+  "tree": "4a59f4f7aac129ed756ea5fc4b6023fb38db5cfb",
+  "accepted_commit": "ef79433b8792e531b068879ebd98ff496b1297d3",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 0,
+  "passed": 3898,
+  "platform_skips": 2,
+  "deselected": 1,
+  "warnings": 3,
+  "subtests_passed": 28,
+  "unverified": 24,
+  "flowguard_red": 0,
+  "impact": 3,
+  "not_compared": 5,
+  "ordinary_selected": 3894,
+  "latest_focused_passed": 4,
+  "isolated_targeted_passed": 406,
+  "clean_receipt_growth_bytes": [
+    462,
+    465
+  ],
+  "whole_processes_drained": 1517
+}

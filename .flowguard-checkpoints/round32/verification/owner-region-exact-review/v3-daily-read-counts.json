@@ -1,0 +1,60 @@
+{
+  "candidate_tree": "defe826ba0d310949388f920872f476cee1227d0",
+  "counts": [
+    {
+      "case": "every-task",
+      "command": "check-static-warm",
+      "reference_7_0": 32,
+      "accepted_base": 32,
+      "candidate": 32,
+      "allowance": 6,
+      "passes": true
+    },
+    {
+      "case": "every-task",
+      "command": "new-task",
+      "reference_7_0": 68,
+      "accepted_base": 68,
+      "candidate": 68,
+      "allowance": 6,
+      "passes": true
+    },
+    {
+      "case": "existing-marker",
+      "command": "check-static-warm",
+      "reference_7_0": 33,
+      "accepted_base": 33,
+      "candidate": 33,
+      "allowance": 6,
+      "passes": true
+    },
+    {
+      "case": "existing-marker",
+      "command": "new-task",
+      "reference_7_0": 69,
+      "accepted_base": 69,
+      "candidate": 69,
+      "allowance": 6,
+      "passes": true
+    },
+    {
+      "case": "ordinary",
+      "command": "check-static-warm",
+      "reference_7_0": 32,
+      "accepted_base": 32,
+      "candidate": 32,
+      "allowance": 0,
+      "passes": true
+    },
+    {
+      "case": "ordinary",
+      "command": "new-task",
+      "reference_7_0": 68,
+      "accepted_base": 68,
+      "candidate": 68,
+      "allowance": 0,
+      "passes": true
+    }
+  ],
+  "legacy_every_task_control_has_no_new_key": true
+}
