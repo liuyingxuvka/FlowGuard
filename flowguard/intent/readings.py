@@ -6,6 +6,9 @@ import re
 import subprocess
 
 
+FLOWGUARD_PYTEST_FAILURE = 'FlowGuard code failed during pytest'
+
+
 def project_module(name, cfg):
     """A missing child of a project package is a code failure too."""
     head = (name or '').split('.')[0]
