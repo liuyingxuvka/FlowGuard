@@ -57,6 +57,11 @@ c42d1d2de2c8e1179d341b6b8592fa843f6c931fde4a846ba100c52ca3e8d78a  ./comparison-p
 587f1f7151c635d956f74fb61d9289d5d7a04e3512adfca7291cf7be89e1fcc9  ./comparison-preflight/value-summary-draft-controls.json
 83c3e5f3e63f41e099aa3424f11183f29f8b5314514d56e56622a134bb3cc156  ./comparison-preflight/verify-visible-drafts.py
 8b9bc31067b5d13378c801b5182dfe528d6a979ab2625cb79e69ef887abf48b1  ./comparison-preflight/visible-native-drafts.json
+ee5f26fdf7d917a22df2171ee4812da36164f8deaf871c71d69432375b53da95  ./default-read-census-preparation/aggregate_draft.py
+8f2d9172493269835fb67b4ad6f5c771584290c6a2ad647924460cde4f35111a  ./default-read-census-preparation/recipe.md
+49707b02c35578270bb17fdeb717eb318bb7f2a7d6ae0dd04e96494785d6fac7  ./default-read-census-preparation/synthetic-control.json
+28e97f5db6586576a520e39c2ce5f9c13278369b18587a94dd757bd25a02d381  ./default-read-census-preparation/synthetic-gate-math.json
+01475940723f608c2c79a8caccd71f7de4f49a7fa5f1f82113663e141af0bd56  ./default-read-census-preparation/synthetic_probe.py
 65f2963e7657b9229a440c6eb3f885e7bc6836d98b443038b2a6f5e74f9f0663  ./draft-comparison-receipts/preliminary-practice-brief-pair.json
 bf37be3b29f2a1fe6cce629df8f321770c6c149ff55d65b6a4b2b884ba1145d4  ./draft-comparison-receipts/v1-fixtures-provisional-summary.json
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
