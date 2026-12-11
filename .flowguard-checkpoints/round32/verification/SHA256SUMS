@@ -137,6 +137,9 @@ d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./owner-region
 e9b0d55f11ac8e95bbe0a604db6a4a8adbcb4206e87f6863115fa8845567ebe2  ./owner-region-first-review/hold.txt
 8843bb8af338a1d69a39863a17ac369392028fe036be85d92dbf9e52c5aea686  ./owner-region-first-review/identity.txt
 e07f2c75e0a4b66d074a36ed1ab620082df9a3eb1faa749391cecc4a0d14b540  ./owner-region-first-review/indented-code.markdown-ast.txt
+4021b42fefa8cefcd318c3cecdf1b90d5c1d44b336bee5bab897b369eb0a2959  ./owner-region-v3-quoted-marker-hold/hold.txt
+30134edd91c360c15d4fe50c23e75faea9f2bf1e26b7b158b832e85ed9e85c36  ./owner-region-v3-quoted-marker-hold/ordinary.receipt
+2295fdecfe146c749e00dffc332a24c65040b11c2e835716c2c4e80e202a848b  ./owner-region-v3-quoted-marker-hold/quoted-doc-markers.json
 23c0b76c586d571be1dcb7ebaadf024426ef2ffac338bca801076272310733f2  ./owner-region-writing-candidate/v2-identity.txt
 79f22b4a4e7ea2064be11fd9b4faa5b81f728b5ddab2738c6ab9f7a78a99d0da  ./owner-region-writing-candidate/v2-root-writer-and-audit-proof.json
 0901f8ca00a0525ea6d6fe4004fef5ad25541f40d054142c48d774f2c454098f  ./owner-region-writing-exact-review/v3-author-targeted.receipt
