@@ -402,6 +402,9 @@ d5ee65efba1477a6968e5924f5045760219e88ec5ef173b5fb49338c88ee6e1c  ./site-history
 e76dea360791eeef50d16d30c7c1a761c44f235b9838511fdf81be27eb427a6a  ./site-history-candidate/candidate-v1.patch
 ca57f97ef7d722371bcdf84813f4de4a87f06b0efcd470344e38c5b363c59a9e  ./site-history-live-source/candidate-v2-identity.txt
 c8b26ff4b6138a9daae3a116ae86c9d2ddeb55518918e5f075019b52f6e0b75c  ./site-history-live-source/candidate-v2.patch
+52a11241dd560763d3b54b2a2033339742fdf219e46e34a564fb3e943def492c  ./site-history-model-inventory-hold/author-scope.failure
+428a69b681e67a924108835a1ca90e87d44989db87c4841dea787e16ee31a993  ./site-history-model-inventory-hold/focused.receipt
+43627c73c34ce9efb56758a2fafab6ac13f2d674fe82422ee457b69ae3af747c  ./site-history-model-inventory-hold/new-model-reproduction.json
 553ab0edb25d7122427940c4fed01328e932e8eaef691a2822b1be673b0c256c  ./site-history-projection/projection-and-span.patch
 3b92b1571562fe40667cb231c81ad0669f368c74dad6dceeeece4a3eaa07e314  ./site-history-projection/projection-and-span.txt
 bff5a4f2ca5781dc7192b665f6aa3da7c71d7d073e059f643f789927c4f3b616  ./standing-review-preflight/public-head-source-anchors.md
