@@ -230,10 +230,8 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
         facts.append(('; '.join(tail), 'last-run fact' if has_last_run_fact else 'catalog error',
                       '; '.join(fact_commands)))
 
-    agents_path = cfg.root / 'AGENTS.md'
-    agents = (_rules_text(agents_path) if not agents_path.is_file() or agents_path.resolve().is_relative_to(cfg.root)
-              else (('', b'', 'utf-8'), ''))
-    stale, unreadable = _stale_rules(cfg, agents=agents)
+    instruction_files = _project_rule_files(cfg)
+    stale, unreadable = _stale_rules(cfg, instruction_files=instruction_files)
     instructions = [(f'{error}; its FlowGuard rules block is not compared', f'python -m flowguard show {file}')
                     for file, error in unreadable.items()]
     if stale:
@@ -244,17 +242,21 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
             f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
             f'rewrites {"them" if len(stale) > 1 else "it"}' + differences,
             '; '.join(f'python -m flowguard show {file}' for file in stale)))
-    if _partial_installation(cfg, agents=agents):
+    if _partial_installation(cfg, instruction_files=instruction_files):
         instructions.append((NO_RULES_BLOCK, 'python -m flowguard show AGENTS.md'))
 
     delivered_rules = ()
-    if agents[0] is not None:
-        owner = docs.read_owner_region(agents[0][0])
+    agents = instruction_files['AGENTS.md']
+    if agents is None or agents[0] is not None:
+        owner = docs.read_owner_region('' if agents is None else agents[0][0])
         notice, delivered_rules = docs.owner_instruction(cfg, found.rules.values(), owner)
         if notice:
             message, step = notice
             instructions.insert(0, (f'{docs.OWNER_INSTRUCTIONS}: {message} -> {step}',
                                     'python -m flowguard check --static --all'))
+    if any(rule.every_task for rule in found.rules.values()):
+        if notice := _claude_import_notice(cfg, instruction_files['CLAUDE.md']):
+            instructions.append((notice, 'python -m flowguard show AGENTS.md'))
 
     rules = sorted((rule for rule in found.rules.values() if not rule.every_task or rule.id not in delivered_rules),
                    key=lambda rule: not rule.every_task)
@@ -4312,6 +4314,9 @@ RULES_SECTION = re.compile(r'^## FlowGuard rules for the project agent\s*\n.*?(?
 RULES_END = re.compile(r'^ {0,3}<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
 INLINE_RULES_END = re.compile(r'<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
 RULES_FILES = ('AGENTS.md', 'CLAUDE.md')
+CLAUDE_FILES = ('CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md')
+CLAUDE_IMPORT_NOTICE = ('Claude Code may skip AGENTS.md by default -> '
+                        'check that its project instructions import the shared file')
 NO_RULES_BLOCK = 'no FlowGuard rules block: python -m flowguard init writes it, the sentinel and the CI step'
 
 
@@ -4391,6 +4396,32 @@ def _readable_rules(path):
     return decoded
 
 
+def _project_rules_file(cfg, name):
+    """Read a present instruction file only inside this project."""
+    path = cfg.root / name
+    if path.is_file() and path.resolve().is_relative_to(cfg.root):
+        return _rules_text(path)
+    return None
+
+
+def _project_rule_files(cfg):
+    return {name: _project_rules_file(cfg, name) for name in RULES_FILES}
+
+
+def _claude_import_notice(cfg, root_claude):
+    from . import docs
+
+    read_any = False
+    for name in CLAUDE_FILES:
+        document = root_claude if name == 'CLAUDE.md' else _project_rules_file(cfg, name)
+        if document is None or document[0] is None:
+            continue
+        read_any = True
+        if docs.imports_shared_agents(cfg.root, name, document[0][0]):
+            return None
+    return CLAUDE_IMPORT_NOTICE if read_any else None
+
+
 def _rules_block(content):
     """The installed block's text, or None if none of init's forms is present."""
     visible = _rules_outside_fences(content)
@@ -4411,13 +4442,14 @@ def _rule_differences(content):
             for number in sorted(now.keys() | expected.keys()) if now.get(number) != expected.get(number)]
 
 
-def _partial_installation(cfg, *, agents=None):
+def _partial_installation(cfg, *, instruction_files=None):
     pyproject = cfg.root / 'pyproject.toml'
     if pyproject.is_file() and 'flowguard' in tomllib.loads(pyproject.read_text(encoding='utf-8-sig')).get('tool', {}):
         return False
-    for name in RULES_FILES:
-        words, _ = agents if name == 'AGENTS.md' and agents is not None else _rules_text(cfg.root / name)
-        if words is None or _rules_block(words[0]):
+    if instruction_files is None:
+        instruction_files = _project_rule_files(cfg)
+    for document in instruction_files.values():
+        if document is not None and (document[0] is None or _rules_block(document[0][0])):
             return False
     return _plugin_loaded(cfg)
 
@@ -4438,12 +4470,16 @@ def _show_init_preview(cfg, name, *, can_write=None):
     return init(cfg, preview=True, owner_advisory=name == 'AGENTS.md', can_write=can_write)
 
 
-def _stale_rules(cfg, *, agents=None):
+def _stale_rules(cfg, *, instruction_files=None):
     """Files with outdated FlowGuard blocks and the differing rule numbers, plus unreadable files."""
     from flowguard.map.common import normalize_newlines
+    if instruction_files is None:
+        instruction_files = _project_rule_files(cfg)
     stale, unreadable = {}, {}
-    for name in RULES_FILES:
-        decoded, problem = agents if name == 'AGENTS.md' and agents is not None else _rules_text(cfg.root / name)
+    for name, document in instruction_files.items():
+        if document is None:
+            continue
+        decoded, problem = document
         if problem:
             unreadable[name] = problem
             continue
@@ -4494,11 +4530,16 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
     owner_bounds = docs.owner_region_bounds(agents.name, content)
     newline = docs.line_ending(content)
     region, _ = docs.owner_region(cfg, newline=newline)
+    claude = cfg.root / 'CLAUDE.md'
+    refresh_claude = can_write(claude) and claude.is_file()
+    claude_document = _project_rules_file(cfg, claude.name) if owner_advisory or refresh_claude else None
     if owner_advisory:
         size = len(region.encode(encoding))
         if size > 4096:
             print(f"the owner's rules for every task take {size} bytes of AGENTS.md: "
                   'keep every_task for rules every task needs')
+        if notice := _claude_import_notice(cfg, claude_document):
+            print(notice)
     planned = []
 
     def write(path, content, **options):
@@ -4580,9 +4621,11 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
     else:
         agents.write_bytes(bom + content.encode(encoding))
     notes += _legacy_instructions(content)
-    claude = cfg.root / 'CLAUDE.md'         # a block there is rewritten too; init writes none into it
-    if can_write(claude) and claude.is_file():
-        instructions, bom, encoding = _readable_rules(claude)
+    if refresh_claude and claude_document is not None:
+        decoded, problem = claude_document
+        if problem:
+            raise ValueError(problem)
+        instructions, bom, encoding = decoded
         ending = '\r\n' if '\r\n' in instructions else '\n'
         rewritten, held = _rules_rewritten(instructions, PROJECT_RULES.replace('\n', ending), ending)
         if held and rewritten != instructions:
