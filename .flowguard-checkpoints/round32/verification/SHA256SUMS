@@ -19,6 +19,11 @@ efe9a2970c0800f05f5a35653e9002a09d1f0314fdb054499312cc1ce79b5a72  ./first-use-re
 f68cd0c481f9f3c5ae37ad8a44428259ba16f344b5c82db3069e5b0f796f9fae  ./first-use-reference/latest-practice-counts.json
 688e999dad6228e2a75721b35edf1b2f0ebb922de65ffc7270cbaec30a6c2278  ./first-use-reference/measure-first-use.py
 e147e14c51d3db815a803aa840c7f02291e3ab16230e59fb8c2e12aae84442fa  ./first-use-reference/measurements.json
+ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflight/demo-comparison.json
+0228b9dafec6ad5e2a97f2e295fd310e2f41bb723525a66f10c30015b3833941  ./gate-preflight/dynamic-preflight-self-check.py
+7b250cae3bf3605a6b7f8754534acfc2d9c80af66b2fb09de0bad5810bf3fcc6  ./gate-preflight/dynamic-preflight.md
+797ba2e3a40ad0588ae7893fc5ff8adcd67e45049aeb77690b7f7a63ceeaac01  ./gate-preflight/dynamic-preflight.py
+0272864d8a0a382215f2feecfe85add29b2b85937723d93e2ec006ad0f59bc90  ./gate-preflight/measure-demo.py
 f6b90dd94c52a3a1799e246a61093c38591b1e4e36e40e32715d69ddc60a0783  ./native-outcome-controls/README.md
 14ddef48fbd9b27b1ee0090b23050b857eac131e72362a48c47ef2073a0e7f94  ./native-outcome-controls/broken.test.mjs
 17ad72e896eff6c35c6c4f876d603a2d68410ad80a2c0a641bd366dbf5045054  ./native-outcome-controls/fees.test.mjs
