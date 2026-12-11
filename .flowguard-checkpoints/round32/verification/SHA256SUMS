@@ -216,6 +216,9 @@ de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-san
 5ffd5c9cd5ae0ab2aad27f5b190a4ccb6dc1373c8760b56f58825dd1886e2339  ./v1/synthetic-cases-draft.md
 577537c187c5e28be02de2ad21a8ea2c27f221ae72f19654adf92cde322353f0  ./vitest-multi-project-baseline/multi-project-counts.json
 15df4b5e6b387499861dd584e62f376e9c39c651a8efd23ea9098f3ea739782c  ./vitest-outcome-transport-review/u11a-independent-and-transport.json
+bd8ac857a563d1120c247886c635238b82f7baa010d5dcdb6589f7d6d8eb89dc  ./vitest-partial-overlap-baseline/previous-overlap-counts.json
+7e9df0633efb61a2196f167d922b7a5de38b6163542ff8fbdaca3c71911195ac  ./vitest-partial-overlap-baseline/probe.py
+1c6152a01b8d0e8df469fa390f44bad2ef8c1baf8a959b84046d1ea1a0fa0078  ./vitest-partial-overlap-baseline/verify-new-overlap.py
 f76798bfd22ff4d6009ce33df11cd3864d6b048cb09064edd97edd6abae3402b  ./vitest-root-reporter-preflight/receipts.json
 f85c6efd72bc09b6ac544b2ea53957f58002b5ae29b91f7bc6753fb6ac2ce65e  ./vitest-root-reporter-preflight/replay.md
 b54b490bd3760ba8837d088d9b460f0014f9cbb40e1f0987b3134a814a024ee1  ./vitest-root-reporter-preflight/synthetic-vitest-reporter.tar.gz
