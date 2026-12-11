@@ -82,6 +82,9 @@ bb2b0f60c3a9bd557a1bac98828f0caa16abc9b7f9c08067b24b007e16d5acd7  ./removals/r4-
 8033850b7d633f6d667621aa75fc1247052b4042f65e1f2a1089dc0a0d409650  ./removals/r6-input-paths.md
 c56678481537e53de50acd1409dd2abd97b763c65394ff8364e50a748fb124ab  ./removals/r6-paths.md
 da1c5c67aa4178291eda03e9154f203ff752422c8240c6192ec7766a6a9580a1  ./s6-candidate-counts.json
+fd35f04e2542e5e01717800baae52c859ead615e251f485b81aeefb64a39e549  ./u10a-sentinel-control/colliding-name.json
+7d299b058f3f5c20ad9b58a76206767c7d810b46517c89132f920d9ee85ced7e  ./u10a-sentinel-control/reserved-path-ordinary.json
+a060fc71e427eb03d14471b4de0f1dd6086937effd1a1b061cf050de77fda294  ./u10a-sentinel-control/superseded-check.json
 3fa45b67bb6220464bb926f04d6f08c013552b6baec9e3722db9cd7a080fc3c4  ./u10a-work/draft-target-final.txt
 8da097e3b1c7a4ba0c8b7ea3b94e0bccdbc426d821e7c91fa0b271ec212140b0  ./u10a-work/draft-tree.txt
 086939e602134c4ac62c2c94f9d4ace4dadf0f6ad0ea283bb7d91884436abe88  ./u10a-work/final-modes.json
