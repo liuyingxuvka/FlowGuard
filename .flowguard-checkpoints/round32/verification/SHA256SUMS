@@ -216,6 +216,13 @@ de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-san
 5ffd5c9cd5ae0ab2aad27f5b190a4ccb6dc1373c8760b56f58825dd1886e2339  ./v1/synthetic-cases-draft.md
 577537c187c5e28be02de2ad21a8ea2c27f221ae72f19654adf92cde322353f0  ./vitest-multi-project-baseline/multi-project-counts.json
 15df4b5e6b387499861dd584e62f376e9c39c651a8efd23ea9098f3ea739782c  ./vitest-outcome-transport-review/u11a-independent-and-transport.json
+5a1142b03839054851f919269a8fcc0933ad6419b49087e5b121d8aa43b72adc  ./vitest-partial-exact-review/accepted-same-plan-overlap.json
+f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae  ./vitest-partial-exact-review/accepted-same-plan-overlap.receipt
+7906f00956aff6b2f3b2c84984951a1f4c89ca174d5e5a20955036431730c6e2  ./vitest-partial-exact-review/all-skipped.json
+d56984614acd6a71df532dcb49f4a0c312511de4c77ef7db8862cff604ea8d59  ./vitest-partial-exact-review/final-identity.txt
+82c18a3ad7882301d2902d68717315f30e74e09369f0cb8fdac377a1549c994a  ./vitest-partial-exact-review/independent-signoff.json
+1debc8acf9ae13dd152c77f35353b7b122e4f75cb4deb3c792a9e796bcb809af  ./vitest-partial-exact-review/mixed-and-interrupted.json
+c7af9c711ce16cab6fe60a90916ea0b1d939ea58c8607a65779c8fa97386434c  ./vitest-partial-exact-review/native-matrix.json
 8b8742a513eb7cc4f01f5f4bbaa098e5de9c1b0573e55e0141dd19e15b8208d7  ./vitest-partial-first-review/hold-native-static-red.json
 e50d431ce9782ae17fc6767bc3d50bd105b75d2ff2cfea1fc0750579c3d56161  ./vitest-partial-first-review/identity.txt
 5a1142b03839054851f919269a8fcc0933ad6419b49087e5b121d8aa43b72adc  ./vitest-partial-first-review/same-plan-overlap.json
