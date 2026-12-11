@@ -1,0 +1,28 @@
+{
+  "approved_practice_source_commit": "fda35de36e162a7a136d87687605c6aa571b68b9",
+  "archive_convention": "Use the approved filtered git archive. Extract to a new directory using the provided safe extractor (tarfile data filter; reject Git history entries). Verify the resulting complete receipt against the approved one.",
+  "baseline_convention": "Initialize new SHA-1 Git history on main, disable templates, disable core.autocrlf for git add, force-add the software subtree, and create one unsigned root commit: Synthetic practice baseline. Author/committer FlowGuard practice <practice@example.invalid>; both dates 2000-01-01T00:00:00Z.",
+  "counts": {
+    "dependency_blocked": false,
+    "exit": 0,
+    "physical_stdout_lines": 8,
+    "raw_stderr_bytes": 0,
+    "raw_stdout_utf8_bytes": 1226
+  },
+  "environment_convention": "Private HOME, TMPDIR, NUMBA_CACHE_DIR and all four XDG directories; QT_QPA_PLATFORM=offscreen. Disable system and global Git configuration; use C.UTF-8, UTC and UTF-8 Python I/O.",
+  "execution_argv": [
+    "$REFERENCE_PYTHON",
+    "-B",
+    "-m",
+    "flowguard",
+    "new-task"
+  ],
+  "flowguard_version": "7.0.0",
+  "frozen_candidate_or_historical_pin_gate_claim": false,
+  "practice_archive_sha256": "6290d2e3c5081039ce1d982d58b95269272bd5c7f8d51b8b7d6ebc4929dbc68c",
+  "project_tests_or_startup": false,
+  "python_version": "3.11",
+  "scope": "FlowGuard 7.0.0 reference only on approved latest practice source",
+  "synthetic_baseline_commit": "11418bde8812635e5778260c3b5e25f6323de062",
+  "working_directory": "software subtree in the isolated extraction"
+}
