@@ -63,6 +63,7 @@ d7269866094fd4745e41f05e5d3106237140b7cab783877a55d5256d90f16326  ./native-error
 618a1c1826f41c3831284d08bb622ac1da0d3ec50e7d880361daadf34a220d6a  ./native-error-preparation/u10d-internal-controls.json
 5d7be156bdcc25b46ea962c1d57ca2ffd18ace1867309072b68ae3eb0ec18c42  ./native-error-preparation/u10d-native-hook-notes.md
 45c6ebfc3b9f9a0e2f955e23010f5c319c4a44892e4d65fa0e25bd88f645bc74  ./native-error-preparation/u10d-native-internal-probe.py
+7965070cab6ead5fde8fb88d5487512e81545c28403832ad6a3f5c75606ce604  ./native-error-replacement-review/aggregate-replacement-proof.json
 df6b47727dcb29447e075ff0b4e21c0716ad3b94bd0bf26c0864a821fd94715c  ./native-failure-cause-draft/base
 f0ee6e0931eed6b13c008864819e77b56a4a535cedde9c376a72218eb36da776  ./native-failure-cause-draft/candidate-focused.receipt
 870412074a1bd94080f492cfe7b463a3f863b6e64d6046d60bf6a486eda12c65  ./native-failure-cause-draft/candidate.patch
