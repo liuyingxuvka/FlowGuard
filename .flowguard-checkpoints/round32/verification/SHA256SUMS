@@ -242,6 +242,9 @@ da1c5c67aa4178291eda03e9154f203ff752422c8240c6192ec7766a6a9580a1  ./s6-candidate
 69f9966be6485a7baa2cacc35ef374ea7a515e77b28739a30a0380fc7c1242bf  ./saved-input-fixture-preflight/evidence.md
 f5ca649a679012e1f2c2033fd0c3d86efb9028a827e9577d5fec633c6902acaf  ./saved-input-fixture-preflight/literal-row-controls.json
 b33ffbf829fe2e43222d3a261448ae1bb495aeaa36ebdcdc578c0251c48548da  ./saved-input-fixture-preflight/tagged-input-controls.json
+bff5a4f2ca5781dc7192b665f6aa3da7c71d7d073e059f643f789927c4f3b616  ./standing-review-preflight/public-head-source-anchors.md
+4c082d46e5eedbcf3ef21ada08a1118d12fc142aad22b1531ad4302df43e0df2  ./standing-review-preflight/standing-review-baseline.json
+6b1f859dc4186fad0f4d5f1d37c2546d2d5e744577a6a050eea3d0cb580af1cd  ./standing-review-preflight/standing-review-preflight.md
 fd35f04e2542e5e01717800baae52c859ead615e251f485b81aeefb64a39e549  ./u10a-sentinel-control/colliding-name.json
 7d299b058f3f5c20ad9b58a76206767c7d810b46517c89132f920d9ee85ced7e  ./u10a-sentinel-control/reserved-path-ordinary.json
 a060fc71e427eb03d14471b4de0f1dd6086937effd1a1b061cf050de77fda294  ./u10a-sentinel-control/superseded-check.json
