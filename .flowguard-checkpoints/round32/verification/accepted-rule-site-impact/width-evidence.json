@@ -1,0 +1,45 @@
+{
+  "step_characters": 99,
+  "uncrowded": {
+    "id_characters": 110,
+    "bare_qualified_characters": 251,
+    "shown_characters_excluding_named_path": 168,
+    "shown": "impact: edited rule at a.py:f: quote: python -m flowguard show --last -> keep to these words; if the code departs from them on purpose, ask the owner before changing either",
+    "saved": {
+      "name": "rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "words": "rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa at a.py:f: owner R2: \"Each independent checkout must retain the recorded limit even if a later implementation handles invoice imports another way.\"",
+      "detail": [
+        "owner R2 (quote: python -m flowguard show rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+      ],
+      "places": [
+        "a.py:f"
+      ]
+    }
+  },
+  "crowded": [
+    {
+      "id_characters": 41,
+      "bare_qualified_characters": 190,
+      "shown_characters_excluding_named_path": 194,
+      "shown": "impact: a.py:f: python -m flowguard show rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> keep to these words; if the code departs from them on purpose, ask the owner before changing either +1 more",
+      "saved_source": "rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa at a.py:f: owner R2: \"Each independent checkout must retain the recorded limit even if a later implementation handles invoice imports another way.\"",
+      "saved_pointer": "owner R2 (quote: python -m flowguard show rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+    },
+    {
+      "id_characters": 51,
+      "bare_qualified_characters": 200,
+      "shown_characters_excluding_named_path": 200,
+      "shown": "impact: python -m flowguard show rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> keep to these words; if the code departs from them on purpose, ask the owner before changing either +1 more",
+      "saved_source": "rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa at a.py:f: owner R2: \"Each independent checkout must retain the recorded limit even if a later implementation handles invoice imports another way.\"",
+      "saved_pointer": "owner R2 (quote: python -m flowguard show rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+    },
+    {
+      "id_characters": 52,
+      "bare_qualified_characters": 201,
+      "shown_characters_excluding_named_path": 176,
+      "shown": "impact: edited rule at a.py:f: quote: python -m flowguard show --last -> keep to these words; if the code departs from them on purpose, ask the owner before changing either +1 more",
+      "saved_source": "rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa at a.py:f: owner R2: \"Each independent checkout must retain the recorded limit even if a later implementation handles invoice imports another way.\"",
+      "saved_pointer": "owner R2 (quote: python -m flowguard show rule.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+    }
+  ]
+}

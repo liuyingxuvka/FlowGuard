@@ -1,0 +1,334 @@
+{
+  "clean": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "touched_source": {
+    "check --static": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "show --last --full": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "pytest": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": true,
+      "changed": []
+    }
+  },
+  "touched_region": {
+    "check --static": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "pytest": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+      ],
+      "findings": [],
+      "passed": true,
+      "changed": []
+    },
+    "show --last --full": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    }
+  },
+  "historical_fresh_brief": {
+    "code": 0,
+    "drift": [
+      "instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+    ],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "historical_quiet": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "historical_all": {
+    "code": 0,
+    "drift": [
+      "before: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+    ],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "historical_other_file": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "historical_moved": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "historical_moved_all": {
+    "code": 0,
+    "drift": [
+      "before: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+    ],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "repair": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": [
+      "AGENTS.md"
+    ]
+  },
+  "repaired_brief": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "repair_stayed_between_anchors": true,
+  "coherent_moved_crlf_bom": {
+    "check --static": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "check --static --all": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    }
+  },
+  "deleted_region": {
+    "code": 0,
+    "drift": [
+      "impact: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+    ],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "deleted_region_docs": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": [
+      "AGENTS.md"
+    ]
+  },
+  "deleted_region_restored": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "no_every_task": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "added_every_task": {
+    "code": 0,
+    "drift": [
+      "impact: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+    ],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "added_every_task_project_file_from_docs": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": [
+      "AGENTS.md"
+    ]
+  },
+  "disabled_last": {
+    "code": 0,
+    "drift": [
+      "impact: instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+    ],
+    "findings": [
+      "loosened: rule.demo no longer applies to every task -> name it in your report; loosening an agreement is the owner's decision"
+    ],
+    "passed": false,
+    "changed": []
+  },
+  "disabled_last_removed_by_docs": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": [
+      "AGENTS.md"
+    ]
+  },
+  "disabled_last_clean": {
+    "code": 0,
+    "drift": [],
+    "findings": [
+      "loosened: rule.demo no longer applies to every task -> name it in your report; loosening an agreement is the owner's decision"
+    ],
+    "passed": false,
+    "changed": []
+  },
+  "orphan-marker": {
+    "check --static": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-start --> marker opens it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "docs": {
+      "code": 2,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "actual_writer_error": "flowguard: AGENTS.md:3: no <!-- flowguard:owner-start --> marker opens it"
+  },
+  "unclosed-marker": {
+    "check --static": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "docs": {
+      "code": 2,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "actual_writer_error": "flowguard: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it"
+  },
+  "duplicate-marker": {
+    "check --static": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:4: duplicate <!-- flowguard:owner-start --> marker -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "docs": {
+      "code": 2,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "actual_writer_error": "flowguard: AGENTS.md:4: duplicate <!-- flowguard:owner-start --> marker"
+  },
+  "overlap": {
+    "check --static": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:22: the every-task rules region overlaps the generated listing at AGENTS.md:20 +1 more: python -m flowguard show --last"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "docs": {
+      "code": 2,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "actual_writer_error": "flowguard: AGENTS.md:22: the every-task rules region overlaps the generated listing at AGENTS.md:20 -> move the owner region outside that block"
+  },
+  "unwritable_symlink": {
+    "check --static": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "docs": {
+      "code": 2,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "actual_writer_error": "flowguard: AGENTS.md: cannot write through a link or outside the project"
+  },
+  "ignored_current_fresh_brief": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "ignored_current_all": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "ignored_current_docs": [
+    "no generated region is out of date"
+  ],
+  "ignored_current_bytes_identical": true
+}

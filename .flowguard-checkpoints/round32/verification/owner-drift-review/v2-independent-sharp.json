@@ -1,0 +1,46 @@
+{
+  "ignored_current_fresh_brief": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "ignored_current_all": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "ignored_current_docs": [
+    "no generated region is out of date"
+  ],
+  "ignored_current_bytes_identical": true,
+  "quote_when_well_formed": {
+    "code": 0,
+    "drift": [],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "quote_with_duplicate_end": {
+    "code": 0,
+    "drift": [
+      "impact: instructions:AGENTS.md: AGENTS.md:7: duplicate <!-- flowguard:owner-end --> marker -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+    ],
+    "findings": [],
+    "passed": false,
+    "changed": []
+  },
+  "duplicate_end_docs": {
+    "code": 2,
+    "lines": [
+      "flowguard: AGENTS.md:7: duplicate <!-- flowguard:owner-end --> marker"
+    ],
+    "changed": [],
+    "created": [],
+    "removed": [],
+    "watched_changed": []
+  }
+}
