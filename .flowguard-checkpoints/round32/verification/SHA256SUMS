@@ -2,6 +2,8 @@ ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-pre
 9e23b34021f34372f30a3cb1fe2cf74ddeb078126bdb2a3dc62345604776f5e1  ./c-report-prep/u11-preflight.md
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
 79e368d0b2f0948ae9b2139000aa2d4f8865a19c9d37ec56fedb7e04a96d1927  ./c-report/outcome-parity.md
+65f2963e7657b9229a440c6eb3f885e7bc6836d98b443038b2a6f5e74f9f0663  ./draft-comparison-receipts/preliminary-practice-brief-pair.json
+bf37be3b29f2a1fe6cce629df8f321770c6c149ff55d65b6a4b2b884ba1145d4  ./draft-comparison-receipts/v1-fixtures-provisional-summary.json
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
 f458ebb9f744cd3b1b995c7e88499817d7782d484bc5785eff9efd487b981945  ./first-use-reference/AGENTS.after.md
 c3810d5bd267a612b26c2439668864443566952a741649ff8deb34a5ad68ecf0  ./first-use-reference/AGENTS.before.md
