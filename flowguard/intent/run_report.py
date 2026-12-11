@@ -180,14 +180,21 @@ def _recounted(cfg, line, stamp, collection, result_rules):
 def _package(run):
     """The folder of a vitest slot's package as the lines name it (`web/`), '' for the repository's top folder, for the
     `repo` slot and for a vitest run 5.0 recorded without its package."""
-    folder = run['scope'].partition('vitest:')[2]
+    scope = run['scope']
+    folder = scope.partition(':')[2] if scope.startswith((cache.VITEST, cache.VITEST_PARTIAL)) else ''
     return '' if folder in ('', '.') else folder + '/'
 
 
 def _slot_label(run):
     """What the brief calls a slot's last run: a vitest package's by its folder (`web/`, `vitest` for the top folder), the
     other slots by their run (`pytest`, `check`, `check --static`)."""
-    return 'partial pytest' if run['scope'] == cache.PARTIAL else _package(run) or run['run']
+    scope = run['scope']
+    if scope == cache.PARTIAL:
+        return 'partial pytest'
+    package = _package(run)
+    if scope.startswith(cache.VITEST_PARTIAL):
+        return f'partial vitest {package}'.rstrip()
+    return package or run['run']
 
 
 def _ledger_red(line):
@@ -268,7 +275,9 @@ def _red_tail(still, runs, last, reds, collection):
         parts.append(f'{len(reds["results"])} red in the intent results'
                      + (f' (complete collection at {_when(made)})' if made is not None else ''))
     if still:
-        single_full = list(still) == [latest] and all(run['stamp'] is None or run['scope'] not in cache.NARROW_RUNS
+        single_full = list(still) == [latest] and all(run['stamp'] is None or
+                                                    (run['scope'] not in cache.NARROW_RUNS
+                                                     and not run['scope'].startswith(cache.VITEST_PARTIAL))
                                                     for run in runs)
         where = '' if single_full else f'{"s" * (len(still) > 1)} of {" and ".join(still)}'
         parts.append(f'{sum(still.values())} red in the last run{where}')
@@ -426,7 +435,7 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     version = run.get('version')
     who = f'FlowGuard {version}' if version else 'FlowGuard'
     package = _package(run)
-    name = f'{run["run"]} {package}' if package else _slot_label(run)
+    name = f'{run["run"]} {package}' if package and run['scope'].startswith(cache.VITEST) else _slot_label(run)
     started = run.get('started') and (f'a {run["run"]} run' + (f' of {package}' if package else '')
                                       + f' started at {_when(run["started"])} did not report')
     if run['stamp'] is None:        # a start note alone (`cache.stamp_start`)

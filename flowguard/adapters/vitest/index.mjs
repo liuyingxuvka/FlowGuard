@@ -73,7 +73,7 @@ function sourceMap(code, file, starts, inserts) {
   return { version: 3, sources: [file], sourcesContent: [code], names: [], mappings };
 }
 
-export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }) {
+export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, runStarted }) {
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   const preparation = prepareSeconds ?? plan.prepare_seconds;
   if (typeof preparation !== 'number' || !Number.isFinite(preparation) || preparation < 0) {
@@ -85,6 +85,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
   const runtimePath = normalize(RUNTIME, windows);
   let viteRoot = root, injected = false;
   const available = typeof process.getBuiltinModule === 'function';
+  const provide = { flowguardRunStarted: runStarted ?? null };
   const lookup = (id) => {
     const key = normalize(id, windows);
     if (files.has(key)) return files.get(key);
@@ -103,7 +104,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
       process.env.FLOWGUARD_VITEST_PYTHON = JSON.stringify(python);
       process.env.FLOWGUARD_VITEST_ROOT = root;
       process.env.FLOWGUARD_VITEST_PREPARE_SECONDS = String(preparation);
-      return { test: { globalSetup: [GLOBAL_SETUP] } };
+      return { test: { globalSetup: [GLOBAL_SETUP], provide } };
     },
     configResolved(config) {
       viteRoot = config.root;
@@ -156,7 +157,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
       process.env.FLOWGUARD_VITEST_SESSION = sessionFile;
       return context.injectTestProjects?.({
         test: { name: 'flowguard', root: session, include: [SESSION], exclude: [], globals: true, environment: 'node', setupFiles: [],
-          globalSetup: [], sequence: { groupOrder: LAST } },
+          globalSetup: [], sequence: { groupOrder: LAST }, provide },
       });
     },
     async resolveId(id, importer) {
