@@ -305,12 +305,13 @@ def test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_s
     assert summary in result.stdout and result.returncode == 1, output       # never passes because FlowGuard broke
     lines = block(result)
     assert result.stdout.index(summary) < result.stdout.index(lines[0]), output
-    assert lines[1:] == ["red: session: FlowGuard internal error: KeyError: 'src/app/comparison_commands.py' "
-                         "(flowguard/intent/plugin.py:" + lines[1].rpartition('plugin.py:')[2]], lines
-    assert lines[1].endswith(' _verify)') and lines[0].split(': ', 1)[1].startswith('1 red;'), lines
+    assert lines[1] == f'tests: 2 of 2 selected ran, {int(failing)} failed; FlowGuard failed while recording its verdict'
+    assert lines[2:] == ["red: session: FlowGuard internal error: KeyError: 'src/app/comparison_commands.py' "
+                         "(flowguard/intent/plugin.py:" + lines[2].rpartition('plugin.py:')[2]], lines
+    assert lines[2].endswith(' _verify)') and lines[0].split(': ', 1)[1].startswith('1 red;'), lines
     shown = last(root)
     outcome = 'pytest: exit 1, 1 failed' if failing else 'pytest: exit 1 (FlowGuard red; 0 tests failed)'
-    assert outcome in shown.splitlines() and lines[1] in shown, shown
+    assert outcome in shown.splitlines() and lines[1] + '\n' + lines[2] in shown, shown
     assert '    Traceback (most recent call last):' in shown and "    KeyError: 'src/app/comparison_commands.py'" in shown, shown
     assert 'in broken' in shown, shown
 

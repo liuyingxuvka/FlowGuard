@@ -99,7 +99,7 @@ import re as _re
 from flowguard import __version__
 from flowguard.intent.signals import Line
 
-SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(red|before|known|known fixed\?|resolved|changed|impact|loosened|recorded|not checked in this run|not compared): |\+\d+ more: )')
+SHAPE = _re.compile(r'^(FlowGuard \d+\.\d+ \(|(tests|red|before|known|known fixed\?|resolved|changed|impact|loosened|recorded|not checked in this run|not compared): |\+\d+ more: )')
 VERSION = '.'.join(__version__.split('.')[:2])
 
 
@@ -1194,7 +1194,7 @@ def _counted(root, block):
     from flowguard.intent.signals import NOT_CHECKED
     # the `not checked in this run` line says what the run did not judge; the first line counts findings only
     kinds = Counter(line['kind'] for line in last['lines'] if line['kind'] != NOT_CHECKED)
-    counts = block[0].partition('): ')[2].rpartition('; ')[0]          # `1 red, 2 known; 3.4 s`: before the seconds
+    counts = block[0].partition('): ')[2].partition('; ')[0]          # Finding counts precede the note and seconds.
     said = {kind: int(number) for number, kind in _re.findall(r'(\d+) (known fixed\?|not compared|[a-z]+)', counts)}
     assert said == {kind: kinds[kind] for kind in [*kinds, 'red'] if kinds[kind] or kind == 'red'}, (said, kinds)
     return Counter((line['kind'], line['name']) for line in last['lines'])
@@ -1327,7 +1327,8 @@ def test_the_block_follows_pytests_summary_with_every_reporter_option_and_after_
     result = _run(tmp_path / 'p')
     lines = result.stdout.splitlines()
     start = next(index for index, line in enumerate(lines) if line.startswith('FlowGuard '))
-    assert result.returncode == 2 and lines[start + 1:] == [changed], lines
+    assert result.returncode == 2 and lines[start + 1:] == [
+        'tests: 1 of 2 selected ran, 0 failed -> run the full suite before reporting the tests as passed', changed], lines
     assert any('KeyboardInterrupt' in line for line in lines[:start]) and _re.search(r'\d+ passed in ', lines[start - 1]), lines
 
 
@@ -1399,6 +1400,7 @@ def test_the_first_line_of_a_pytest_session_that_ended_early_counts_the_tests_th
         shown = block(result)
         assert result.returncode == code and untimed(shown[0]) == (
             f'{heading}; run ended early (exit {code}): {ran} of 3 selected tests ran, the rest not checked'), (mode, result.stdout)
+        assert shown[1].startswith(f'tests: {ran} of 3 selected ran, '), shown
         assert (unobserved in shown[1:]) == (mode == 'fail') and uncalled not in shown[1:], (mode, result.stdout)
         assert untimed(last(tmp_path).splitlines()[2]) == untimed(shown[0]), mode
     environment = {name: value for name, value in os.environ.items() if name != 'MODE'}
@@ -1438,6 +1440,7 @@ def test_the_early_end_and_the_completion_policy_count_the_same_tests(tmp_path):
         assert [lines[start].rpartition('; ')[0], *lines[start + 1:-1]] == [
             f'FlowGuard {VERSION} (since {head}{recorded}): 0 red, 1 not compared; '
             'run ended early (exit 1): 0 of 4 selected tests ran, the rest not checked',
+            'tests: 0 of 4 selected ran, 0 failed; 3 selected tests did not run -> run the full suite before reporting the tests as passed',
             unobserved,
         ] and lines[-1].startswith('!!!') and 'Exit: enough' in lines[-1], (policy, result.stdout)
 

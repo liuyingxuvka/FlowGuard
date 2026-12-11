@@ -836,7 +836,7 @@ def test_fixed_11_three_changed_unregistered_copies_give_only_their_not_compared
     title, *lines = _block(text)
     head = _git(tmp_path, 'rev-parse', 'HEAD').strip()
     assert re.fullmatch(rf'FlowGuard \d+\.\d+ \(since {head[:7]}, recorded by this run\): '
-                        r'0 red, 7 not compared; \d+\.\d s', title), text
+                        r'0 red, 7 not compared; no project tests run; \d+\.\d s', title), text
     # None of the changed functions has a flowguard comment: the copy they left behind is no finding.
     assert lines == ['not compared: 7 functions (3/20 inputs not compared: non-finite JSON number) -> not a failure'], text
 

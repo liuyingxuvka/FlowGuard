@@ -10,7 +10,7 @@ import pytest
 from flowguard import __version__
 from flowguard.intent import cache, cli
 from flowguard.intent.config import load_config
-from tests.intent_engine._cli_fixture import SOURCE, last
+from tests.intent_engine._cli_fixture import SOURCE, block, last
 from tests.intent_engine.test_last_run import _slot, _window
 from tests.intent_engine.test_plugin import run
 from tests.intent_engine.test_static_check import _commit, _flowguard, _write
@@ -205,6 +205,10 @@ def test_store_keeps_repeated_native_invocations_separate(tmp_path):
     stamp.unlink()
     early = run(tmp_path, '-x', '--keep-duplicates', 'tests', 'tests')
     assert early.returncode == 1 and '1 failed' in early.stdout and '1 passed' not in early.stdout, early.stdout
+    title, tests = block(early)
+    assert 'run ended early (exit 1): 1 of 2 selected tests ran, the rest not checked;' in title, title
+    assert tests == ('tests: 1 of 2 selected ran, 1 failed; 1 selected test did not run '
+                     '-> run the full suite before reporting the tests as passed'), tests
     partial = cache.read_last(cfg, cache.PARTIAL)
     assert partial['selection'] == ['ended early'] and cache.read_last(cfg) == complete
     tests = cache.saved_pytest_tests(partial)
@@ -404,11 +408,17 @@ def test_killed_pytest_leaves_one_start_note_above_the_full_result(tmp_path):
     assert shown[0] == f'FlowGuard {__version__}: a pytest run started at {at} did not report', shown
     assert shown[1].startswith(f'FlowGuard {__version__} last run: pytest at '), shown
     assert shown[2] == 'pytest: exit 0, 0 failed', shown
-    assert cache.read_last(cfg) == complete and _flowguard(tmp_path)[1] == brief
+    fact = (f'the last pytest run (started {at}) gave no result: killed or crashed before '
+            "FlowGuard's verdict -> rerun it; python -m flowguard show --last")
+    current = _flowguard(tmp_path)[1]
+    assert current.splitlines().count(fact) == 1
+    assert current.replace(fact + '\n', '') == brief
+    assert cache.read_last(cfg) == complete
 
     assert run(tmp_path).returncode == 0
     assert 'did not report' not in last(tmp_path)
     assert cache.read_last(cfg, cache.PARTIAL) is None
+    assert _flowguard(tmp_path)[1] == brief
 
 
 def test_older_reports_preserve_a_newer_pytest_start_without_stale_lines(tmp_path):
