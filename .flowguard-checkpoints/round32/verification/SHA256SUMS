@@ -147,6 +147,11 @@ bc4037653b092c70666212a9ed8e2755edd98b2f21d75f1a4272a2657ced6b44  ./owner-drift-
 c256841213da497830249e5425e8864106fa9df54da37943d4e4aba56e55ad23  ./owner-drift-review/v1-independent-hold.json
 f1eac4fbd2fab1b838dca95a8c71c4f6d4923013139694db90ceb47ed5fad273  ./owner-drift-review/v1-partial-rule-delivery.json
 46fe8e8e453e1110a31613c39054a25283709378e8667070f1b8f1a18a9302b3  ./owner-drift-review/v1-unclosed-control.json
+b95d4bd2071bab4b655c58d11a775095dedb2a14df086f4570c9bdffbd423b5c  ./owner-drift-review/v2-independent-malformed-baseline.json
+78e4eaacc2f414f704a0f84ee5cd06194b167bf9aae84a074bcb3a6c2ba73735  ./owner-drift-review/v2-independent-native.json
+40a69aeeb6f41661f5567511703616ea05b417085d89bedcfd54a7dc02a5026d  ./owner-drift-review/v2-independent-partial-delivery.json
+7d5cb96cc3cd170a30f836e1ed518b60d88e37d5dedfe988e3fef9b1d74da442  ./owner-drift-review/v2-independent-sharp.json
+83d9e48e121ef451c021e77675b4dc7252019dadce1397ebc488dac152d2ae29  ./owner-drift-review/v2-independent-unclosed.json
 428a69b681e67a924108835a1ca90e87d44989db87c4841dea787e16ee31a993  ./owner-region-exact-review/v3-author-focused.receipt
 1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./owner-region-exact-review/v3-daily-read-counts.json
 d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./owner-region-exact-review/v3-identity.txt
