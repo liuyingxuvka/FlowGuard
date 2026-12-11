@@ -1,4 +1,5 @@
 """Pytest records what it collected, what it ran, and a start with no verdict."""
+from importlib.util import find_spec
 import os
 import subprocess
 import sys
@@ -21,28 +22,269 @@ def _project(root, files):
     return load_config(root)
 
 
+def test_test_store_holds_the_reported_ordinary_phases(tmp_path):
+    cfg = _project(tmp_path, {'tests/test_phases.py': '''
+        import pytest
+
+        @pytest.mark.parametrize('value', [1], ids=['case:one'])
+        def test_pass(value):
+            assert value == 1
+
+        @pytest.fixture
+        def bad_setup():
+            raise RuntimeError('separate setup failure')
+
+        def test_setup(bad_setup):
+            pass
+
+        @pytest.fixture
+        def bad_teardown():
+            yield
+            raise RuntimeError('separate teardown failure')
+
+        def test_both(bad_teardown):
+            assert False
+
+        @pytest.mark.skipif(True, reason='fixture uses the supported platform skip')
+        def test_skipped():
+            assert False
+
+        @pytest.mark.xfail(reason='fixture expects failure')
+        def test_xfail():
+            assert False
+
+        @pytest.mark.xfail(reason='fixture expects failure', strict=False)
+        def test_xpass():
+            pass
+
+        @pytest.mark.xfail(reason='fixture expects failure', strict=True)
+        def test_strict_xpass():
+            pass
+    '''})
+    native = run(tmp_path, '-p', 'no:flowguard.intent.plugin', plugin=False)
+    guarded = run(tmp_path)
+    assert guarded.returncode == native.returncode == 1, guarded.stdout + guarded.stderr
+    for count in ('2 failed', '1 passed', '1 skipped', '1 xfailed', '1 xpassed', '2 errors'):
+        assert count in native.stdout and count in guarded.stdout, (count, native.stdout, guarded.stdout)
+    receipt = cache.read_last(cfg)
+    assert receipt['pytest'] == dict(errors=2, exit=1, failed=2, stopped='')
+    passed = dict(setup='passed', call='passed', teardown='passed')
+    outcomes = {'test_pass[case:one]': passed,
+                'test_setup': dict(setup='failed', teardown='passed'),
+                'test_both': dict(passed, call='failed', teardown='failed'),
+                'test_skipped': dict(setup='skipped', teardown='passed'),
+                'test_xfail': dict(passed, call='xfailed'), 'test_xpass': dict(passed, call='xpassed'),
+                'test_strict_xpass': dict(passed, call='failed')}
+    items = {'tests/test_phases.py::' + name: dict(selected=True, phases=phases) for name, phases in outcomes.items()}
+    assert cache.saved_pytest_tests(receipt) == dict(selection_known=True, collection_errors=[], items=items)
+    assert 'tests not recorded by FlowGuard 7.0' not in last(tmp_path)
+
+
+def test_test_store_distinguishes_deselection_and_ending_before_a_selected_test(tmp_path):
+    cfg = _project(tmp_path, {'tests/test_cases.py': '''
+        def test_first(): assert False
+        def test_never_started(): pass
+        def test_excluded(): pass
+    '''})
+    result = run(tmp_path, '-k', 'not excluded', '-x')
+    assert result.returncode == 1 and '1 failed, 1 deselected' in result.stdout, result.stdout + result.stderr
+    first, unrun, excluded = ('tests/test_cases.py::test_' + name for name in ('first', 'never_started', 'excluded'))
+    tests = cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))
+    assert tests == dict(selection_known=True, collection_errors=[], items={
+        first: dict(selected=True, phases=dict(setup='passed', call='failed', teardown='passed')),
+        unrun: dict(selected=True, phases={}), excluded: dict(selected=False, phases={}),
+    })
+    result = run(tmp_path, '-k', 'no_item_matches')
+    assert result.returncode == 5, result.stdout + result.stderr
+    assert cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL)) == dict(
+        selection_known=True, collection_errors=[],
+        items={node: dict(selected=False, phases={}) for node in (first, unrun, excluded)})
+
+
+def test_store_keeps_repeated_native_invocations_separate(tmp_path):
+    cfg = _project(tmp_path, {'tests/test_repeat.py': '''
+        from pathlib import Path
+
+        def test_repeat():
+            stamp = Path('first-execution')
+            first = not stamp.exists()
+            stamp.touch()
+            assert not first
+    '''})
+    stamp = tmp_path / 'first-execution'
+    stamp.touch()
+    assert run(tmp_path).returncode == 0
+    complete = cache.read_last(cfg)
+    stamp.unlink()
+
+    arguments = ('--keep-duplicates', 'tests/test_repeat.py', 'tests/test_repeat.py')
+    result = run(tmp_path, *arguments)
+    assert result.returncode == 1 and '1 failed, 1 passed' in result.stdout, result.stdout + result.stderr
+    node = 'tests/test_repeat.py::test_repeat'
+    failed = dict(setup='passed', call='failed', teardown='passed')
+    passed = dict(failed, call='passed')
+    tests = cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))
+    assert tests['items'] == {node: dict(selected=True, selected_count=2, reported_count=2,
+                                        executions=[dict(phases=failed), dict(phases=passed)])}
+
+    stamp.unlink()
+    early = run(tmp_path, '-x', '--keep-duplicates', 'tests', 'tests')
+    assert early.returncode == 1 and '1 failed' in early.stdout and '1 passed' not in early.stdout, early.stdout
+    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert partial['selection'] == ['ended early'] and cache.read_last(cfg) == complete
+    tests = cache.saved_pytest_tests(partial)
+    assert tests['items'] == {node: dict(selected=True, selected_count=2, reported_count=1, phases=failed)}
+
+
+def test_native_rerun_is_readable_and_does_not_count_as_a_second_selected_item(tmp_path):
+    cfg = _project(tmp_path, {
+        'tests/test_attempt.py': '''
+            from pathlib import Path
+
+            def test_attempt():
+                attempted = Path('attempted')
+                was_attempted = attempted.exists()
+                attempted.touch()
+                assert was_attempted and not Path('keep-failing').exists()
+        ''',
+        'conftest.py': '''
+            import pytest
+            from _pytest.runner import runtestprotocol
+
+            @pytest.hookimpl(tryfirst=True)
+            def pytest_runtest_protocol(item, nextitem):
+                reports = runtestprotocol(item, nextitem=nextitem, log=False)
+                failed = any(report.failed for report in reports)
+                for report in reports:
+                    if report.failed:
+                        report.outcome = 'rerun'
+                    item.ihook.pytest_runtest_logreport(report=report)
+                if failed:
+                    runtestprotocol(item, nextitem=nextitem)
+                return True
+
+            @pytest.hookimpl(tryfirst=True)
+            def pytest_report_teststatus(report, config):
+                if report.outcome == 'rerun':
+                    return 'rerun', 'R', 'RERUN'
+        ''',
+    })
+    result = run(tmp_path)
+    assert result.returncode == 0 and '1 passed, 1 rerun' in result.stdout, result.stdout + result.stderr
+    complete = cache.read_last(cfg)
+    node = 'tests/test_attempt.py::test_attempt'
+    first = dict(setup='passed', call='rerun', teardown='passed')
+    passed, failed = dict(first, call='passed'), dict(first, call='failed')
+    assert cache.saved_pytest_tests(complete)['items'] == {node: dict(
+        selected=True, executions=[dict(phases=first), dict(phases=passed)])}
+    assert 'last run: pytest' in last(tmp_path)
+
+    (tmp_path / 'keep-failing').touch()
+    result = run(tmp_path, '-x', '--keep-duplicates', 'tests', 'tests')
+    assert result.returncode == 1 and '1 failed, 1 rerun' in result.stdout, result.stdout + result.stderr
+    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert partial['selection'] == ['ended early'] and cache.read_last(cfg) == complete
+    assert cache.saved_pytest_tests(partial)['items'] == {node: dict(
+        selected=True, selected_count=2, reported_count=1, executions=[dict(phases=first), dict(phases=failed)])}
+
+
+def test_store_reads_the_final_report_after_outer_pytest_wrappers(tmp_path):
+    cfg = _project(tmp_path, {
+        'tests/test_result.py': 'def test_result(): pass\n',
+        'conftest.py': '''
+            import pytest
+
+            @pytest.hookimpl(wrapper=True, tryfirst=True)
+            def pytest_runtest_makereport(item, call):
+                report = yield
+                if report.when == 'call':
+                    report.outcome = 'failed'
+                    report.longrepr = 'Native final call failed'
+                return report
+        ''',
+    })
+    result = run(tmp_path)
+    assert result.returncode == 1 and 'Native final call failed' in result.stdout, result.stdout + result.stderr
+    tests = cache.saved_pytest_tests(cache.read_last(cfg))
+    assert tests['items'] == {'tests/test_result.py::test_result': dict(
+        selected=True, phases=dict(setup='passed', call='failed', teardown='passed'))}
+
+
+@pytest.mark.parametrize('terminal', [True, False])
+def test_subtest_reports_stay_separate_from_ordinary_test_invocations(tmp_path, terminal):
+    native_subtests = find_spec('_pytest.subtests') is not None
+    if native_subtests:
+        source = '''
+            def test_subtests(subtests):
+                with subtests.test('first check'):
+                    assert False
+                with subtests.test('second check'):
+                    assert True
+        '''
+        node = 'tests/test_subtests.py::test_subtests'
+    else:
+        source = '''
+            import unittest
+
+            class Cases(unittest.TestCase):
+                def test_subtests(self):
+                    with self.subTest('first check'):
+                        self.assertTrue(False)
+                    with self.subTest('second check'):
+                        self.assertTrue(True)
+        '''
+        node = 'tests/test_subtests.py::Cases::test_subtests'
+    cfg = _project(tmp_path, {'tests/test_subtests.py': source})
+    environment = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1',
+                       PYTHONPATH=SOURCE + os.pathsep + os.environ.get('PYTHONPATH', ''))
+    if terminal:
+        result = run(tmp_path, env=environment)
+    else:
+        result = subprocess.run([sys.executable, '-m', 'pytest', '-p', 'no:terminal', '-p', 'flowguard.intent.plugin'],
+                                cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1, result.stdout + result.stderr
+    tests = cache.saved_pytest_tests(cache.read_last(cfg))
+    call = 'passed' if native_subtests and not terminal else 'failed'
+    item = dict(selected=True, phases=dict(setup='passed', call=call, teardown='passed'))
+    if native_subtests:
+        item['subtests'] = ['failed', 'passed']
+    assert tests['items'] == {node: item}
+
+
 @pytest.mark.parametrize('mode', ['--collect-only', '--setup-only', '--setup-plan'])
 def test_non_running_pytest_modes_keep_the_previous_full_result(tmp_path, mode):
     cfg = _project(tmp_path, {'tests/test_value.py': '''
+        import pytest
         from pathlib import Path
 
-        def test_value():
+        @pytest.fixture
+        def observed_setup():
+            Path('setup-ran').touch()
+
+        def test_value(observed_setup):
             Path('call-ran').touch()
             assert False
     '''})
     assert run(tmp_path).returncode == 1
     (tmp_path / 'call-ran').unlink()
+    (tmp_path / 'setup-ran').unlink()
     complete = cache.read_last(cfg)
 
     collected = run(tmp_path, mode)
     assert collected.returncode == 0 and not (tmp_path / 'call-ran').exists(), collected.stdout + collected.stderr
+    assert (tmp_path / 'setup-ran').exists() == (mode == '--setup-only')
     shown = last(tmp_path).splitlines()
     assert shown[0].startswith(f'FlowGuard {__version__} last run: partial pytest at '), shown
     assert shown[0].endswith(f' ({mode})'), shown
     assert shown[1] == f'pytest {mode}: exit 0, no test ran', shown
     assert 'pytest: exit 1, 1 failed' in shown and 'did not report' not in '\n'.join(shown), shown
     assert cache.read_last(cfg) == complete
-    assert 'started' not in cache.read_last(cfg, cache.PARTIAL)
+    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert 'started' not in partial
+    test = 'tests/test_value.py::test_value'
+    tests = cache.saved_pytest_tests(partial)
+    phases = dict(setup='passed', teardown='passed') if mode == '--setup-only' else {}
+    assert tests == dict(selection_known=True, collection_errors=[], items={test: dict(selected=True, phases=phases)})
 
 
 def test_killed_pytest_leaves_one_start_note_above_the_full_result(tmp_path):
@@ -196,6 +438,43 @@ def test_collection_error_does_not_replace_a_complete_file_receipt(tmp_path):
     result = run(tmp_path, '--collect-only', '--continue-on-collection-errors')
     assert result.returncode == 1 and 'fixture collection failed' in result.stdout, result.stdout + result.stderr
     assert cache.read(cfg)['test_collection'] == previous
+
+
+@pytest.mark.parametrize('final_wrapper', [False, True])
+def test_collection_error_saves_partial_even_when_every_collected_test_runs(tmp_path, final_wrapper):
+    cfg = _project(tmp_path, {'tests/test_a.py': 'def test_first(): pass\n',
+                             'tests/test_b.py': 'def test_second(): pass\n',
+                             'tests/test_flowguard_intent.py': 'def test_flowguard_intent(): pass\n'})
+    assert run(tmp_path).returncode == 0
+    complete = cache.read_last(cfg)
+    earlier_files = cache.read(cfg)['test_collection']
+    if final_wrapper:
+        _write(tmp_path, {'conftest.py': '''
+            import pytest
+
+            @pytest.hookimpl(wrapper=True, tryfirst=True)
+            def pytest_make_collect_report(collector):
+                report = yield
+                if collector.nodeid == 'tests/test_b.py':
+                    report.outcome = 'failed'
+                    report.longrepr = 'fixture collection failed'
+                return report
+        '''})
+    else:
+        _write(tmp_path, {'tests/test_b.py': 'raise ImportError("fixture collection failed")\n'})
+    result = run(tmp_path, '--continue-on-collection-errors')
+    assert result.returncode == 1 and 'fixture collection failed' in result.stdout, result.stdout + result.stderr
+    assert '2 passed, 1 error' in result.stdout, result.stdout
+    partial = cache.read_last(cfg, cache.PARTIAL)
+    test = 'tests/test_a.py::test_first'
+    assert partial['selection'] == ['collection failed']
+    assert partial['pytest']['exit'] == 1
+    if not final_wrapper:
+        assert partial['pytest'] == dict(errors=1, exit=1, failed=0, stopped='')
+    assert cache.saved_pytest_tests(partial) == dict(selection_known=True, collection_errors=['tests/test_b.py'],
+        items={test: dict(selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))})
+    assert 'started' not in partial and partial['stamp'] > complete['stamp']
+    assert cache.read_last(cfg) == complete and cache.read(cfg)['test_collection'] == earlier_files
 
 
 def test_unfiltered_empty_collection_can_retire_the_only_test(tmp_path):

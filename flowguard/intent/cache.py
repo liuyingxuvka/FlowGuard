@@ -1215,6 +1215,55 @@ def read_last(cfg, scope=REPO):
     return next((run for run in read_runs(cfg) if run['scope'] == scope), None)
 
 
+_PYTEST_STATUSES = ('passed', 'failed', 'skipped', 'xfailed', 'xpassed', 'rerun')
+
+
+def _pytest_execution(execution):
+    if not isinstance(execution, dict) or not isinstance(phases := execution.get('phases'), dict):
+        return False
+    subtests = execution.get('subtests', ())
+    return (isinstance(subtests, (list, tuple)) and all(status in _PYTEST_STATUSES for status in subtests)
+            and all(phase in ('setup', 'call', 'teardown') and status in _PYTEST_STATUSES for phase, status in phases.items()))
+
+
+def _pytest_test_entry(entry):
+    if not isinstance(entry, dict) or 'selected' not in entry:
+        return False
+    selected = entry['selected']
+    if selected is not None and type(selected) is not bool:
+        return False
+    if 'selected_count' in entry or 'reported_count' in entry:
+        count, reported = entry.get('selected_count'), entry.get('reported_count')
+        if selected is not True or type(count) is not int or count < 2 or type(reported) is not int or reported < 0:
+            return False
+    if 'executions' not in entry:
+        return _pytest_execution(entry)
+    executions = entry['executions']
+    return ('phases' not in entry and 'subtests' not in entry and isinstance(executions, list) and len(executions) > 1
+            and all(_pytest_execution(execution) for execution in executions))
+
+
+def saved_pytest_tests(run):
+    """Read ordinary test evidence for a finished pytest verdict, if the writer recorded it."""
+    if run['run'] != 'pytest' or run['stamp'] is None:
+        return None
+    if 'tests' not in run:
+        version = run.get('version')
+        match = re.match(r'^(\d+)\.(\d+)(?:\.|$)', version) if isinstance(version, str) else None
+        if match and tuple(map(int, match.groups())) > (7, 0):
+            raise ValueError(f'saved pytest run by FlowGuard {version} is missing its test outcomes. Run pytest again.')
+        return None
+    tests = run['tests']
+    if isinstance(tests, dict) and {'selection_known', 'items', 'collection_errors'} <= tests.keys():
+        items, errors = tests['items'], tests['collection_errors']
+        if (type(tests['selection_known']) is bool and isinstance(errors, list)
+                and all(node is None or (isinstance(node, str) and node) for node in errors)
+                and isinstance(items, dict)
+                and all(isinstance(node, str) and node and _pytest_test_entry(entry) for node, entry in items.items())):
+            return tests
+    raise ValueError('saved pytest run has invalid test outcomes. Run pytest again.')
+
+
 def _dependency_records(encoded):
     """Read flat receipts or the compact array of shared values and per-rule records."""
     stored = json.loads(encoded)

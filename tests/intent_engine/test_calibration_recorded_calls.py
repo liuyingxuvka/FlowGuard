@@ -179,6 +179,11 @@ def test_the_named_test_is_recorded_after_twenty_inputs_from_earlier_tests(tmp_p
     rows = _results(root)['FEE[shop.fees.late_fee:rows]']
     assert rows['verdict'] == 'ok', rows
     assert Counter((root / 'runs.log').read_text(encoding='utf-8').split())['tests/test_fees.py::test_fee'] == 1
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+    tests = cache.saved_pytest_tests(cache.read_last(load_config(root)))
+    assert tests['items']['tests/test_fees.py::test_fee'] == dict(
+        selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))
 
 
 def test_a_named_test_that_fails_in_the_ordinary_run_makes_its_rows_red(tmp_path):
