@@ -313,6 +313,8 @@ ea5b88bfdf47a4748dfa67b403c14890130e73084d3f687f4b60f401304c8c91  ./rule-deliver
 4394cd6bfb82ef8a177e7911d5b9af6df9d98ac1eabfd5138e740d851940d3f7  ./rule-site-preparation/u14-accepted-u13a-addendum.md
 11eaf7ba66bb09740db6b2cd79fe92fd83819a48d0b00fa1ab08c6b77c8ae6f5  ./rule-site-review/candidate-v1-identity.txt
 84d09e1a2ceaede0a4b3113bb19f7ce8eed387bc604bc23d50ada4b0c2492385  ./rule-site-review/candidate-v1.patch
+bfc74a9826425b14c99cf3a6f2d91539fff20094a0164e22dfab8229b3455107  ./rule-site-review/candidate-v2-identity.txt
+bc604eb40ec88628edccd5bffc9e46742cb51c3429d88386def6675ae3b8d7ec  ./rule-site-review/candidate-v2.patch
 12bc976aea4e103b2688dc779aa7c017edb12237de62ac0c8bcb46703b8bb05b  ./rule-site-review/u14a-initial-identity.txt
 927cd462f83906e77e5f8112a86fe2099eb85526d8fba447553d9ad04b3146b9  ./rule-site-review/u14a-initial-source.patch
 23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./run-report-draft/base
