@@ -455,6 +455,13 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
             for reason in detail:
                 group = reasons.setdefault(reason, set())
                 group.update(line['places'])
+    internals = list(run.get('pytest_internal_errors', ()))
+    internal = (run.get('pytest') or {}).get('internal_error')
+    if internal and internal['origin'] == 'pytest':
+        internals.append(internal)
+    for internal in internals:
+        lines.append(internal['text'])
+        lines.extend('    ' + row for row in internal['detail'])
     if snapshot := next((line for line in run['lines'] if line['name'] == STANDING_BACKLOG), None):
         shown = (Line(**line) for line in run['lines'] if line['kind'] in ('before', 'known') and line is not snapshot)
         lines.extend(saved_backlog(Line(**snapshot), tuple(shown)))

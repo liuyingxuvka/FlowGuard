@@ -2534,10 +2534,13 @@ def check(cfg, *, everything=False, deep=False, base=None):
     own.touched |= members
     found.issues = _uncovered_alone(found.issues, [*deliveries, own.delivery()], index)
     lines, ignored = signals.collect([*deliveries, own.delivery()], found, everything=everything)
+    internal_errors = [error for batch in reports.pytest_batches
+                       if (error := batch.outcome.get('internal_error')) and error['origin'] == 'pytest']
     if own.code and not any(line.kind == 'red' for line in lines):
         # pytest failed where no finding says why (an internal or usage error, an interruption): never a quiet pass.
+        trace = {'INTERNALERROR> ' + row for error in internal_errors for row in error['detail']}
         own.red('test', 'test:pytest', 'pytest', f'exit {own.code}', f'read {own.output} and correct the reported error',
-                detail=own.tail)
+                detail=[row for row in own.tail if row not in trace])
         lines, ignored = signals.collect([*deliveries, own.delivery()], found, everything=everything)
     coverage_started = time.perf_counter()
     checked = reports.agreement_results | {name for name in own.ran if name.startswith('same:')}
@@ -2563,6 +2566,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
             function_tests.setdefault(target, set()).update(tests)
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds, tests_line=tests_line,
+                                          pytest_internal_errors=internal_errors,
                                           compared=tuple(dict.fromkeys(reports.copy_comparisons)),
                                           timing=_agreement_timing(coverage_seconds, seconds, 'check', found,
                                                                    reports.changed_points),
