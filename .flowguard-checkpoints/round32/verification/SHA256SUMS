@@ -142,6 +142,7 @@ d4e15a49c1bacc2ecb63b367454d4a028bc2ab8d87cb4da918e54a8126c4b4b5  ./observed-ear
 43ef9c313c75294057729029af366d288f835abe4f5d50706c6961f926af6864  ./owner-drift-review/candidate-v1.patch
 99f52df87337f4fbd975deb95cb96daad8b44434c70d9a04da40abea582c7461  ./owner-drift-review/p7-method-preflight.md
 3de17abacf062f9457aac44650651ab6827900e484a71eaa40a12841ac3ca622  ./owner-drift-review/u13b-preflight.md
+c256841213da497830249e5425e8864106fa9df54da37943d4e4aba56e55ad23  ./owner-drift-review/v1-independent-hold.json
 428a69b681e67a924108835a1ca90e87d44989db87c4841dea787e16ee31a993  ./owner-region-exact-review/v3-author-focused.receipt
 1909e6363b899c7452dfff26c801fd315bccaeae2c171e7ae634cd73453ec710  ./owner-region-exact-review/v3-daily-read-counts.json
 d14c31b856780194a30d5e8d114c090fefeb190dbe804a54b5c26c207e67fca0  ./owner-region-exact-review/v3-identity.txt
