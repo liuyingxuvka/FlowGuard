@@ -1580,6 +1580,220 @@ def _vitest_project_outcomes(root, home, *arguments, plain=False):
     return code, text, tests
 
 
+@pytest.fixture()
+def worker_evidence(vitest_home, tmp_path, monkeypatch):
+    """Observe the Python stdin without replacing Vitest's execution or FlowGuard's verdict."""
+    root = vitest_home / tmp_path.name
+    _commit(root, {
+        'package.json': '{"name":"evidence","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'vitest.config.mjs': '''
+            import { appendFileSync } from 'node:fs';
+            import { defineConfig } from 'vitest/config';
+            const discovery = {
+              name: 'observe-discovery',
+              configureVitest({ project }) {
+                const glob = project.globTestFiles;
+                let nativeCalled = false;
+                function observed(...filters) {
+                  appendFileSync('audit.log', filters.length ? 'native glob\\n' : 'adapter glob\\n');
+                  if (filters.length) nativeCalled = true;
+                  return glob.apply(this, filters);
+                }
+                Object.defineProperty(project, 'globTestFiles', { get() {
+                  return nativeCalled && process.env.FLOWGUARD_TEST_HIDE_GLOB ? undefined : observed;
+                } });
+              },
+            };
+            export default defineConfig({
+              plugins: [discovery],
+              test: { globalSetup: './setup.mjs', include: ['tests/*.test.ts', 'flowguard.static.test.mjs'] },
+            });
+        ''',
+        'setup.mjs': '''
+            import { appendFileSync } from 'node:fs';
+            export default () => appendFileSync('audit.log', 'user setup\\n');
+        ''',
+        'src/fee.ts': '// flowguard: same FEE\nexport function fee(x: number) { return x * 2; }\n',
+        'tests/cases.test.ts': '''
+            import { describe, expect, it } from 'vitest';
+            import { fee } from '../src/fee';
+            describe('suite > literal', () => {
+              it('charges', () => expect(fee(2)).toBe(4));
+              it.skip('declared skip', () => { throw Error('skipped body'); });
+            });
+            it('FlowGuard execution side', () => expect(fee(1)).toBe(2));
+            it('duplicate', () => expect(true).toBe(true));
+            it('duplicate', () => expect(true).toBe(true));
+        ''',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wired evidence fixture')
+    messages = tmp_path / 'worker.jsonl'
+    audit = root / 'audit.log'
+    _write(tmp_path, {'sitecustomize.py': '''
+        import io
+        import os
+        import sys
+        from pathlib import Path
+
+        if '--worker-verdict' in sys.argv:
+            raw = sys.stdin.buffer.read()
+            with Path(os.environ['FLOWGUARD_TEST_WORKER_STDIN']).open('ab') as stream:
+                stream.write(raw + b'\\n')
+            sys.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8')
+    '''})
+    monkeypatch.setenv('FLOWGUARD_TEST_WORKER_STDIN', str(messages))
+    monkeypatch.setenv('PYTHONPATH', str(tmp_path) + os.pathsep + os.environ.get('PYTHONPATH', ''))
+
+    def run(*arguments, expected_reports=1, retained_leases=0):
+        messages.unlink(missing_ok=True)
+        audit.unlink(missing_ok=True)
+        earlier_leases = _lease_rows(root) if (root / '.flowguard/cache/task.sqlite').is_file() else []
+        invocation = [_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--reporter=json', *arguments]
+        result = subprocess.run(invocation, cwd=root, stdin=subprocess.DEVNULL, env=_environment(), capture_output=True,
+                                encoding='utf-8', timeout=600)
+        assert len(TITLE.findall(result.stderr)) == 1 and not TITLE.search(result.stdout), result.stderr
+        native = json.loads(result.stdout)
+        assert 'flowguardSessionVerdict' not in result.stdout and 'flowguardObservationFaults' not in result.stdout
+        envelopes = list(map(json.loads, messages.read_bytes().splitlines()))
+        assert len(envelopes) == expected_reports, envelopes
+        evidence = envelopes[0]
+        assert envelopes == [evidence] * expected_reports, envelopes
+        assert evidence['faults'] == [], evidence
+        assert not list((root / '.flowguard/cache/vitest').glob('obs-*'))
+        assert len(_lease_rows(root)) == len(earlier_leases) + retained_leases
+        return result.returncode, native, evidence['tests'], audit.read_text(encoding='utf-8').splitlines()
+
+    return root, run
+
+
+@pytest.mark.parametrize('pool', ['threads', 'forks'])
+def test_vitest_worker_receives_native_outcomes_once(worker_evidence, pool):
+    _, run = worker_evidence
+    code, native, tests, audit = run(f'--pool={pool}', '--maxWorkers=2')
+    assert code == 0 and native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
+    assert (tests['total_files'], tests['selection_known'], tests['filters'], tests['end']) == (1, True, [], None), tests
+    module, = tests['modules'].values()
+    assert (module['file'], module['state'], module['errors']) == ('tests/cases.test.ts', 'passed', 0), module
+    cases = list(module['cases'].values())
+    assert sorted((case['name'], case['state'], case['name_match']) for case in cases) == [
+        ('FlowGuard execution side', 'passed', None), ('duplicate', 'passed', None), ('duplicate', 'passed', None),
+        ('suite > literal > charges', 'passed', None), ('suite > literal > declared skip', 'skipped', None),
+    ], cases
+    assert any(row['name'].endswith('session.test.mjs') for row in native['testResults']), native
+
+    code, native, tests, audit = run(f'--pool={pool}', '-t', '^suite > literal charges$')
+    assert code == 0 and native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
+    assert (tests['total_files'], tests['filters'], tests['end']) == (
+        1, ['name'], {'reason': 'passed', 'unhandled_errors': 0}), tests
+    module, = tests['modules'].values()
+    matched, = [case for case in module['cases'].values() if case['name_match'] is True]
+    assert matched == {'name': 'suite > literal > charges', 'state': 'passed', 'name_match': True}
+    assert all(case['state'] == 'skipped' and case['name_match'] is False
+               for case in module['cases'].values() if case is not matched), module
+
+
+def test_vitest_worker_distinguishes_empty_selection_and_unknown_file_total(worker_evidence, monkeypatch):
+    _, run = worker_evidence
+    code, native, tests, audit = run('missing-file')
+    assert code == 1 and not native['testResults'] and audit == ['native glob', 'adapter glob']
+    assert tests == {'total_files': 1, 'selection_known': True, 'filters': ['file'], 'modules': {},
+                     'end': {'reason': 'failed', 'unhandled_errors': 0}}, tests
+    code, native, tests, audit = run('-t', '^never matched$')
+    assert code == 0 and native['testResults'] and audit == ['native glob', 'adapter glob', 'user setup']
+    assert (tests['total_files'], tests['filters'], tests['end']) == (
+        1, ['name'], {'reason': 'passed', 'unhandled_errors': 0}), tests
+    module, = tests['modules'].values()
+    assert len(module['cases']) == 5 and all(case['state'] == 'skipped' and case['name_match'] is False
+                                             for case in module['cases'].values()), tests
+    monkeypatch.setenv('FLOWGUARD_TEST_HIDE_GLOB', '1')
+    code, native, tests, audit = run('cases.test.ts')
+    assert code == 0 and native['success'] and audit == ['native glob', 'user setup']
+    assert tests['total_files'] is None and tests['end']['reason'] == 'passed', tests
+
+
+@pytest.mark.parametrize('inherited', [True, False], ids=['inherited', 'standalone'])
+def test_vitest_worker_inventories_each_project_once_and_preserves_module_identity(worker_evidence, inherited):
+    root, run = worker_evidence
+    config = root / 'vitest.config.mjs'
+    prior = config.read_text(encoding='utf-8')
+    wiring = 'extends: true' if inherited else 'plugins: [discovery]'
+    projects = ", ".join(f"{{ {wiring}, test: {{ name: '{name}', include: ['tests/*.test.ts'], globalSetup: [] }} }}"
+                         for name in ('left', 'right'))
+    revised = prior.replace('test: { globalSetup:', f'test: {{ projects: [{projects}], globalSetup:')
+    assert revised != prior
+    _commit(root, {'vitest.config.mjs': revised}, message='wired two ordinary projects')
+    # The inherited config prepares in the root and both projects. Existing worker reports release two leases.
+    code, native, tests, audit = run('--maxWorkers=2', expected_reports=2 if inherited else 1,
+                                     retained_leases=int(inherited))
+    assert code == 0 and native['success'], native
+    assert audit.count('native glob') == audit.count('adapter glob') == 2, audit
+    end = None if inherited else {'reason': 'passed', 'unhandled_errors': 0}
+    assert (tests['total_files'], tests['selection_known'], tests['end']) == (2, inherited, end), tests
+    left, right = sorted(tests['modules'].values(), key=lambda module: module['project'])
+    assert (left['project'], right['project']) == ('left', 'right'), tests
+    assert left['file'] == right['file'] == 'tests/cases.test.ts'
+    assert len(left['cases']) == len(right['cases']) == 5 and set(left['cases']).isdisjoint(right['cases']), tests
+
+    code, native, tests, audit = run('--project', 'right', retained_leases=2 * int(inherited))
+    assert code == 0 and native['success'] and audit.count('native glob') == audit.count('adapter glob') == 1, audit
+    assert tests['total_files'] == 1 and tests['filters'] == ['project'] and tests['end']['reason'] == 'passed', tests
+    module, = tests['modules'].values()
+    assert module['project'] == 'right' and module['cases'] == right['cases'], tests
+
+
+def test_vitest_worker_preserves_bail_and_collection_error(worker_evidence):
+    root, run = worker_evidence
+    _write(root, {'tests/bail.test.ts': '''
+        import { expect, it } from 'vitest';
+        it('passed before bail', () => expect(1).toBe(1));
+        it('failed before bail', () => expect(1).toBe(2));
+        it('pending after bail', () => expect(1).toBe(1));
+    '''})
+    code, native, tests, audit = run('bail.test.ts', '--bail=1')
+    assert code == 1 and not native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
+    assert tests['total_files'] == 2 and tests['end'] == {'reason': 'interrupted', 'unhandled_errors': 0}, tests
+    module, = tests['modules'].values()
+    assert {case['name']: case['state'] for case in module['cases'].values()} == {
+        'passed before bail': 'passed', 'failed before bail': 'failed', 'pending after bail': 'pending',
+    }, tests
+    _write(root, {'tests/broken.test.ts': "throw Error('import failed');\n"})
+    code, native, tests, audit = run('broken.test.ts')
+    assert code == 1 and not native['success'] and audit == ['native glob', 'adapter glob', 'user setup']
+    assert tests['total_files'] == 3 and tests['end'] == {'reason': 'failed', 'unhandled_errors': 0}, tests
+    module, = tests['modules'].values()
+    assert (module['state'], module['errors'], module['cases']) == ('failed', 1, {}), module
+
+
+def test_vitest_worker_stdin_stays_within_the_reference_allowance(vitest_home, tmp_path):
+    from tests.intent_engine.fixtures import count_runs, reference_projects
+    from tests.intent_engine.test_not_heavier import BASELINE, REFERENCE
+
+    root = vitest_home / 'worker-counts'
+    assert reference_projects.build('vitest', root) == REFERENCE['projects']['vitest']
+    # The reference fixture has one ordinary test; its allowance includes the fixed envelope and module fields.
+    per_test = 384
+    for step, tool, arguments, *_ in count_runs.VITEST_STEPS:
+        stats, run = count_runs.count(sys.executable, root, tool, *arguments, out=tmp_path / step)
+        prior = BASELINE['vitest'][step]['stdin_bytes']
+        assert stats['exit'] == 0 and stats['counted_processes'] == 2, run.stdout + run.stderr
+        assert prior < stats['stdin_bytes'] <= prior + per_test, (REFERENCE['commit'], step, stats['stdin_bytes'], prior)
+
+
+@pytest.mark.parametrize(('payload', 'problem'), [
+    ([], 'needs faults and tests'),
+    ({'faults': [{'phase': 'write', 'message': 'denied', 'file': '../outside'}], 'tests': {}}, 'not a Vitest observation file'),
+    ({'faults': [], 'tests': {'total_files': True, 'selection_known': True, 'filters': [], 'modules': {}, 'end': None}}, 'test file total'),
+    ({'faults': [], 'tests': {'total_files': 0, 'selection_known': True, 'filters': [], 'modules': {},
+                             'end': {'reason': 'guessed', 'unhandled_errors': 0}}}, 'test run end'),
+])
+def test_vitest_worker_rejects_invalid_transport(payload, problem):
+    from flowguard.intent.vitest import _worker_input
+
+    with pytest.raises(ValueError, match=problem):
+        _worker_input(json.dumps(payload))
+
+
 @pytest.mark.parametrize('pool', ['threads', 'forks'])
 def test_observation_write_failures_preserve_application_results_and_the_verdict(vitest_home, monkeypatch, pool):
     root = vitest_home / f'observation-sink-{pool}'
@@ -1756,7 +1970,9 @@ def test_worker_verdict_keeps_static_red_when_its_receipt_cannot_be_saved(tmp_pa
     monkeypatch.setattr(cache, 'keep_last', disk_error)
     faults = [{'phase': 'write the observation', 'message': f'{storage_fault}: original recorder storage failure', 'file': ''}]
     monkeypatch.setenv('FLOWGUARD_VITEST_PREPARE_SECONDS', str(prepared['seconds']))
-    status = vitest.report(tmp_path, prepared['plan'], observations, worker_faults=faults)
+    status = vitest.report(tmp_path, prepared['plan'], observations, worker_input={
+        'faults': faults, 'tests': {'total_files': None, 'selection_known': False, 'filters': [], 'modules': {}, 'end': None},
+    })
     verdict = json.loads(capsys.readouterr().out)
     assert (status, verdict['status'], verdict['red']) == (1, 1, 0), verdict
     assert 'red: ' + finding in verdict['text'], verdict

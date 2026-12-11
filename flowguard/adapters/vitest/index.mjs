@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { registerRootReporter } from './global-setup.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME = path.join(HERE, 'runtime.mjs');
@@ -121,6 +122,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds }
     },
     // Vitest 4.1 caches transforms on disk: the plan and runtime location belong to that key
     configureVitest(context) {
+      registerRootReporter(context.vitest);
       context.experimental_defineCacheKeyGenerator?.(({ id }) => {
         const entry = lookup(id);
         if (!entry) return '';
