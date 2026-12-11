@@ -327,6 +327,8 @@ ea5b88bfdf47a4748dfa67b403c14890130e73084d3f687f4b60f401304c8c91  ./rule-deliver
 8c67f649c50a429c82cf948cd10bb2bd4016c0a8cc6a10691de092ea2a1f5d1d  ./rule-delivery-preflights/u18a-a1-count-acceptance.md
 fe66c693dfdf89e74826c31932a386533d8e1cb8f0d1d39292f9a546317f4d3c  ./rule-site-crowding/candidate-v3-identity.txt
 76812b56e0701068e902f3eba28dc882a70a909a0a705e47841a61478c958276  ./rule-site-crowding/candidate-v3.patch
+3cb65cc48398b236222a76edd1021d2f862259a6d9ee4ba41d44573a85c9688b  ./rule-site-lookup-candidate/candidate-v2-identity.txt
+77bb185692f1095eaa8b739dbfe1caa626e8a8dc637b13819029831f9e72aff7  ./rule-site-lookup-candidate/candidate-v2.patch
 1e6dd72db7ec0cd2199ed7c52da2538675516eac140cff8b455febcde350fdde  ./rule-site-lookup-draft/u14b-first-source.patch
 68593b293e5ec57ef966f09b5cc6f552b1c626688588e32926a1570b91bec7d1  ./rule-site-lookup-draft/u14b-first-source.txt
 4394cd6bfb82ef8a177e7911d5b9af6df9d98ac1eabfd5138e740d851940d3f7  ./rule-site-preparation/u14-accepted-u13a-addendum.md
