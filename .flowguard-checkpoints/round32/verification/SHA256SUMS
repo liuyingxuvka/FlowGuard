@@ -139,6 +139,10 @@ e9b0d55f11ac8e95bbe0a604db6a4a8adbcb4206e87f6863115fa8845567ebe2  ./owner-region
 e07f2c75e0a4b66d074a36ed1ab620082df9a3eb1faa749391cecc4a0d14b540  ./owner-region-first-review/indented-code.markdown-ast.txt
 23c0b76c586d571be1dcb7ebaadf024426ef2ffac338bca801076272310733f2  ./owner-region-writing-candidate/v2-identity.txt
 79f22b4a4e7ea2064be11fd9b4faa5b81f728b5ddab2738c6ab9f7a78a99d0da  ./owner-region-writing-candidate/v2-root-writer-and-audit-proof.json
+55c052f085f72ffab00d68993bcd05a1287c94db999670ddd8ef2c053c45edb3  ./owner-region-writing-v2-hold/accepted-flag-audit.json
+73156291f1e63d0c1a10ff514391b5f652a9ac5c13ab8d36dff2928dfe5f0a48  ./owner-region-writing-v2-hold/accepted-writer-edges.json
+644ba33d8634c4cb280d93eda2fdcad12cd9b9af9adf8b1bf6b70222c6aec8b1  ./owner-region-writing-v2-hold/held-v2-writer-edges.json
+e5314c2fff2be03e7beb1499f9b4b0e11015929a57e11b8e26b287f73e72d1af  ./owner-region-writing-v2-hold/hold.txt
 04e7e989a17e53e59e32eec00d9a81e6de41df07d0aada6a9030cbaba326d9e0  ./r2/candidate-and-migration.sh
 e6acc422c2553e933cfb57c4c38f55843c7b2f456a071bff66b3acd488d8b236  ./r2/observed.json
 dc6006a9a7c87af1eb484a19be31309c9aba812b964b0aa6a36dd32b904ac949  ./r2/per_home_flow_fixture.py
