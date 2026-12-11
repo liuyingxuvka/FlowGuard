@@ -3,8 +3,12 @@ the catalog, the new finding fields and the session's comparison commit on the e
 from contextlib import closing
 from dataclasses import asdict
 import json
+from pathlib import Path
 import re
+from shutil import copyfile
 import time
+
+import pytest
 
 from flowguard import __version__
 from flowguard.intent import cache, cli, sources
@@ -36,6 +40,49 @@ def test_the_last_run_round_trips_through_the_cache_meta_and_is_none_before_any_
     with cache.task_writer(cfg) as con:
         cache.save_last(con, dict(payload, lines=[]))       # the next run replaces it
     assert cache.read_last(cfg)['lines'] == []
+
+
+def test_7_0_receipt_and_task_db_are_read_without_inventing_tests(tmp_path, capsys):
+    fixtures = Path(__file__).parent / 'fixtures'
+    cfg = load_config(tmp_path)
+    cfg.cache.mkdir(parents=True)
+    copyfile(fixtures / 'task_7_0.sqlite', cfg.cache / 'task.sqlite')
+    exact = json.loads((fixtures / 'receipt_7_0.json').read_bytes())
+    saved = cache.read_last(cfg)
+    assert saved == exact and 'tests' not in saved
+    assert cache.saved_pytest_tests(saved) is None
+    assert cli.show_last(cfg) == 0
+    shown = capsys.readouterr().out.splitlines()
+    assert 'tests not recorded by FlowGuard 7.0' in shown
+    assert exact['title'] in shown and cache.read_last(cfg) == exact
+
+
+def test_saved_test_evidence_is_required_only_for_applicable_finished_receipts(tmp_path, capsys):
+    cfg = load_config(tmp_path)
+    newer = dict(_slot(cache.REPO, 10.0, run='pytest'), version='8.0.0')
+    cache.keep_last(cfg, newer)
+    assert cache.read_last(cfg) == newer
+    with pytest.raises(ValueError, match='saved pytest run by FlowGuard 8.0.0 is missing its test outcomes'):
+        cli.show_last(cfg)
+    assert not capsys.readouterr().out
+
+    unknown = dict(selection_known=False, collection_errors=[],
+                   items={'tests/test_probe.py::test_setup': dict(selected=None, phases=dict(setup='passed'))})
+    written = dict(newer, tests=unknown)
+    cache.keep_last(cfg, written)
+    assert cache.saved_pytest_tests(cache.read_last(cfg)) == unknown
+    assert cli.show_last(cfg) == 0
+    assert 'tests not recorded' not in capsys.readouterr().out
+    cache.keep_last(cfg, dict(newer, tests=dict(unknown, items='not a table')))
+    with pytest.raises(ValueError, match='saved pytest run has invalid test outcomes'):
+        cli.show_last(cfg)
+
+    cache.keep_last(cfg, dict(newer, run='check --static'))
+    cache.keep_last(cfg, started=(cache.PARTIAL, 30.0, 'pytest', 0))
+    assert cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL)) is None
+    assert cli.show_last(cfg) == 0
+    shown = capsys.readouterr().out
+    assert 'did not report' in shown and 'test outcomes' not in shown
 
 
 def test_show_last_keeps_the_standing_backlog_as_saved_and_names_each_undisplayed_issue(tmp_path, capsys):

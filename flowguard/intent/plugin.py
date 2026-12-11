@@ -19,6 +19,7 @@ import re
 import sys
 import threading
 import time
+from types import CodeType
 
 import pytest
 from _pytest.python import importtestmodule, path_matches_patterns
@@ -34,6 +35,7 @@ FLOW_STEP = 'make the observed path follow flow {id}'
 NO_SKIP = 'this suite allows no skip, expected failure or early exit: a check that did not run is never reported as fine'
 _CURRENT = None
 _SIGNALS = ContextVar('flowguard_signals', default=None)
+_TEST_REPORT = ContextVar('flowguard_test_report', default=None)
 _COMMAND_PHASES = {'hooks': 'pytest hooks', 'baseline runs': 'pytest baseline runs',
                    'current runs': 'pytest current runs', 'verification': 'pytest verification'}
 # the finding family of a declaration's intent items by their kind (a rule's are `rule:`)
@@ -110,6 +112,10 @@ class Session:
         self.marked = []                 # `file:line` of each collected test marked pytest.mark.rule, which 5.0 removed
         self.sentinel = None
         self.ordinary_selected, self.early_exit, self.session_errors = set(), [], []
+        self.ordinary_selection_known = False
+        self.selected_tests, self.deselected_tests, self.collection_errors = set(), set(), set()
+        self.repeated_selection, self.test_reports = {}, {}
+        self.reported_duplicates = Counter()
         self.failures = dict(failed=0, error=0)     # pytest's own counts of the session's failed and error reports
         self.pytest_outcome = None                   # `session_outcome`, fixed with the session's verdict (`_verify`)
         self.selection = ()                         # why the run is partial, fixed with its verdict
@@ -152,6 +158,26 @@ class Session:
     def run_scope(self):
         from .cache import PARTIAL, REPO
         return PARTIAL if self.selection else REPO
+
+    def test_evidence(self):
+        """Record each ordinary ID once with its selection decision and reported phases."""
+        selected = dict.fromkeys(self.deselected_tests, False)
+        selected.update(dict.fromkeys(self.selected_tests, True))
+        items = {}
+        for node in selected.keys() | self.test_reports.keys():
+            entry = items[node] = dict(selected=selected.get(node))
+            executions = self.test_reports.get(node, ())
+            if len(executions) > 1:
+                entry['executions'] = executions
+            elif executions:
+                entry.update(executions[0])
+            else:
+                entry['phases'] = {}
+            if node in self.repeated_selection:
+                entry['selected_count'] = self.repeated_selection[node]
+                entry['reported_count'] = self.reported_duplicates[node]
+        return dict(selection_known=self.ordinary_selection_known, items=items,
+                    collection_errors=sorted(self.collection_errors, key=lambda node: node or ''))
 
     @property
     def runtime(self):
@@ -1818,7 +1844,8 @@ class Observations:
                                 title=self.block(seconds).partition('\n')[0], seconds=seconds,
                                 compared=[*self.compared, *self.copy_comparisons],
                                 pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing,
-                                function_tests={target: sorted(tests) for target, tests in self.function_tests.items()})
+                                function_tests={target: sorted(tests) for target, tests in self.function_tests.items()},
+                                tests=self.state.test_evidence())
 
     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
         """Add `what` to the finding (name, function) of this session; returns that key."""
@@ -2057,6 +2084,8 @@ def _selection(state, missing, declared, early, no_test):
         reasons.append(f'deselected {count} test{"s" if count != 1 else ""}')
     if missing:
         reasons.append(f'selected {len(state.selected)} of {len(declared)} intent items')
+    if state.collection_errors:
+        reasons.append('collection failed')
     if early:
         reasons.append('ended early')
     if no_test:
@@ -2341,6 +2370,31 @@ def _finish_collection(session, state):
                        *(item for item in session.items if item.name == SENTINEL)]
 
 
+@cache
+def _sentinel_code():
+    from .cli import SENTINEL as source
+    compiled = compile(source, '<FlowGuard sentinel>', 'exec', dont_inherit=True)
+    return next(code for code in compiled.co_consts if isinstance(code, CodeType) and code.co_name == SENTINEL)
+
+
+def _is_reported_test(item, state):
+    """Exclude the generated sentinel from evidence without filtering user tests that share its name or path."""
+    if isinstance(item, IntentItem):
+        return False
+    if item.name != SENTINEL or not isinstance(item, pytest.Function) or not isinstance(item.parent, pytest.Module):
+        return True
+    from .deps import SENTINEL_FILE
+    if item.path not in (item.config.rootpath / SENTINEL_FILE, state.cfg.root / SENTINEL_FILE):
+        return True
+    code = getattr(item.obj, '__code__', None)
+    if not isinstance(code, CodeType):
+        return True
+    generated = _sentinel_code()
+    # Pytest already loaded the function. Compare executable code while permitting layout changes in earlier templates.
+    return code.replace(co_filename=generated.co_filename, co_firstlineno=generated.co_firstlineno,
+                        co_linetable=generated.co_linetable) != generated
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtestloop(session):
     state = session.config._flowguard_intent
@@ -2348,6 +2402,11 @@ def pytest_runtestloop(session):
         raise pytest.UsageError('another selection changed the full ordinary collection')
     state.selected = {i.nodeid for i in session.items if isinstance(i, IntentItem)}
     state.ordinary_selected = {i.nodeid for i in session.items if not isinstance(i, IntentItem) and i.name != SENTINEL}
+    reported = [item.nodeid for item in session.items if _is_reported_test(item, state)]
+    state.selected_tests = set(reported)
+    state.ordinary_selection_known = True
+    if len(reported) != len(state.selected_tests):
+        state.repeated_selection = {node: count for node, count in Counter(reported).items() if count > 1}
 
 
 def pytest_deselected(items):
@@ -2357,6 +2416,7 @@ def pytest_deselected(items):
     ordinary = {item.nodeid for item in items if not isinstance(item, IntentItem)}
     if _CURRENT is not None and ordinary:
         _CURRENT.ordinary_deselected = True
+        _CURRENT.deselected_tests.update(item.nodeid for item in items if _is_reported_test(item, _CURRENT))
         # Pytest's own filters already have a reason in the selection. Only a separate plugin's deselection adds a count.
         caller = sys._getframe(1)
         while caller is not None and caller.f_globals.get('__name__', '').startswith('pluggy.'):
@@ -2461,12 +2521,34 @@ def _skip_reason(report):
     return text.removeprefix('Skipped: ')
 
 
+@contextmanager
+def _record_test_reports(state, nodeid):
+    """Associate final native reports with one selected item's protocol, including its retry attempts."""
+    reports = []
+    token = _TEST_REPORT.set((nodeid, reports) if nodeid is not None else None)
+    try:
+        yield
+    finally:
+        _TEST_REPORT.reset(token)
+        if reports:
+            state.test_reports.setdefault(nodeid, []).extend(reports)
+            if nodeid in state.repeated_selection:
+                state.reported_duplicates[nodeid] += 1
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):
     state = item.config._flowguard_intent
     from .runtime import _PRIVATE
-    if _PRIVATE.get() or state.mode:
+    if _PRIVATE.get():
         yield
+        return
+    ordinary = not isinstance(item, IntentItem) and item.name != SENTINEL
+    # Setup-plan reports dummy fixtures. Setup-only reports actual fixture phases.
+    nodeid = item.nodeid if state.mode != COLLECTION_SELECTORS['setupplan'] and _is_reported_test(item, state) else None
+    if state.mode:
+        with _record_test_reports(state, nodeid):
+            yield
         return
     if isinstance(item, IntentItem):
         # Evaluate before pytest sets up this intent item. A source test replay
@@ -2480,7 +2562,6 @@ def pytest_runtest_protocol(item, nextitem):
         except Exception as error:
             item._evaluation_error = error, error.__traceback__
     state.last_test = item.nodeid
-    ordinary = not isinstance(item, IntentItem) and item.name != SENTINEL
     capture = None
     with ExitStack() as scopes:
         with state.timed('hooks'):  # entering the test's observation scopes is FlowGuard's own work
@@ -2503,7 +2584,8 @@ def pytest_runtest_protocol(item, nextitem):
                     state.observations.capture = capture
                     scopes.callback(setattr, state.observations, 'capture', None)
         try:
-            yield
+            with _record_test_reports(state, nodeid):
+                yield
         finally:
             if capture:
                 with state.timed('hooks'):
@@ -2519,6 +2601,30 @@ def pytest_report_teststatus(report, config):
     in the summary. The exit status does not change; no warning, skip or xfail is involved."""
     if report.when == 'call' and report.passed and getattr(report, 'flowguard_unverified', False):
         return 'unverified', 'U', 'UNVERIFIED'
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_logreport(report):
+    yield
+    active = _TEST_REPORT.get()
+    if active is None or report.nodeid != active[0]:
+        return
+    from .runtime import _PRIVATE
+    if _PRIVATE.get():
+        return
+    _, reports = active
+    status = report.outcome
+    if hasattr(report, 'wasxfail'):
+        status = {'passed': 'xpassed', 'skipped': 'xfailed'}.get(status, status)
+    builtin = getattr(sys.modules.get('_pytest.subtests'), 'SubtestReport', ())
+    external = getattr(sys.modules.get('pytest_subtests.plugin'), 'SubTestReport', ())
+    subtest = isinstance(report, builtin) or isinstance(report, external)
+    if not reports or not subtest and report.when in reports[-1]['phases']:
+        reports.append(dict(phases={}))
+    if subtest:
+        reports[-1].setdefault('subtests', []).append(status)
+    else:
+        reports[-1]['phases'][report.when] = status
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -2666,6 +2772,15 @@ def pytest_make_collect_report(collector):
         state.readings[report.nodeid] = dict(outcome='failed', kind=kind, reason=reason, phase='collect', seconds=0.0)
 
 
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_collectreport(report):
+    yield
+    if _CURRENT is not None and report.failed:
+        from .runtime import _PRIVATE
+        if not _PRIVATE.get():
+            _CURRENT.collection_errors.add(report.nodeid or None)
+
+
 def _meta(con, name, value):
     from .cache import put_meta
     put_meta(con, name, _json(value))
@@ -2703,7 +2818,7 @@ def _save_ordinary_collection(con, session, state):
     completed = {pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED}
     if collecting:
         completed.add(pytest.ExitCode.NO_TESTS_COLLECTED)
-    if (session.exitstatus not in completed or state.session_errors
+    if (session.exitstatus not in completed or state.session_errors or state.collection_errors
             or state.early_exit or state.ordinary_deselected or state.mode and not collecting
             or any(getattr(options, name, None) for name in filters) or _collection_overrides(options)
             or any(reading['phase'] == 'collect' for reading in state.readings.values())):
@@ -2899,7 +3014,7 @@ def _internal_error(session, state, error):
         state.internal_block = signals.render_block([line], title=heading)
         payload = signals.last_run([line], 0, scope=state.run_scope, run='pytest', stamp=state.started, baseline=None,
                                    kind='HEAD', title=heading, seconds=state.tool_seconds, pytest=state.pytest_outcome,
-                                   selection=state.selection)
+                                   selection=state.selection, tests=state.test_evidence())
     # the reds the verdict had found before it failed, then its own error
     state.session_red.extend(['red: ' + found.text for found in (observed.session_red if observed is not None else ())]
                              + ['red: ' + line.text])
@@ -2992,7 +3107,11 @@ def _verify(session, exitstatus):
         early = '' if no_test else ended_early(session, state, ended, unrun)
         if not cache_refused:
             missing = _missing(state, declared)
-            state.selection = _selection(state, missing, declared, bool(early or state.early_exit), no_test)
+            # A native stop can leave an uncovered selection even when the legacy reading has no distinct node left.
+            stopped = not state.no_test and (session.shouldfail or session.shouldstop) and (
+                not state.selected_tests <= state.test_reports.keys() or any(
+                    state.reported_duplicates[node] < count for node, count in state.repeated_selection.items()))
+            state.selection = _selection(state, missing, declared, bool(early or state.early_exit or stopped), no_test)
         flowguard_red = False
         if observed is not None and observed.report(finished=not early) and not no_test:
             flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
