@@ -1,0 +1,16 @@
+{
+  "instructions": {
+    "exit": 0,
+    "prompt_present": true,
+    "synthetic_instruction_present": true,
+    "synthetic_note_present": false,
+    "top_level_entries": 7
+  },
+  "notes": {
+    "exit": 0,
+    "prompt_present": true,
+    "synthetic_instruction_present": false,
+    "synthetic_note_present": false,
+    "top_level_entries": 7
+  }
+}
