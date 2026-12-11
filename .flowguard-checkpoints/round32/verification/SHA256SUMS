@@ -355,6 +355,11 @@ de1eb03b9d2ac692bf844e7944b90e264b2e4887fe99ac1fae30ef60cc85866e  ./v1/probe-san
 42aaf52e7e8555d42f0fe05de302c36a3cd9ba0684cdb6746582ec5c5c934573  ./vendor-advisory-preparation/u13a-v7-addendum.md
 36b779eb73043d469159bf9f97ea7dacc8b31f27e2f649519dea55f30e873dc5  ./vendor-advisory-review/candidate-v1-identity.txt
 adf6e002801c24b7138d7275c9dfc43ba033231551d87a1a0c9336764e25df8d  ./vendor-advisory-review/candidate-v1.patch
+561a7fd04637379c4d0642e083b8463c57b39b4b50755d62b1a61cbe26066a33  ./vendor-advisory-review/claude-direct-import-evidence.md
+aad6336435abfdd7499c997469528548ab7894884a059f87a7ecb2d1670540f8  ./vendor-advisory-review/v1-author-reads.json
+01cfa8e2d296b7aad7706d1755fae2ab285a60890edede64cf1c6af231b5aa18  ./vendor-advisory-review/v1-independent-active-path.json
+5f915a1f656c3fc4ac154615ebc95f42bdab0cf8f6a3a78a9db341d6bcd8ac00  ./vendor-advisory-review/v1-independent-boundaries.json
+05f67799b8d8e757845a9419d77c0682ae58494f2f2ac04ddff21c0a8ca067c0  ./vendor-advisory-review/v1-independent-imports.json
 11d1bd3e84bee66af7d589fa89bfa2f4747d3c85cfb71a7e43f0f345769dab86  ./verification-preparation/P11-public-history.md
 9fc418020a06455bfb5216acabdd664ae82f175c07419115e62cb5d9d0ee4558  ./verification-preparation/acceptance.md
 196ff620088d74f955795bbd5dcca9a1e6caf5410d1f3a496681eebe8ec6084e  ./verification-preparation/census-history.py
