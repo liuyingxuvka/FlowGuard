@@ -126,6 +126,7 @@ class Session:
         self.start_error = None                     # the task cache refused the start, reported with the map checks
         self.addopts_env = os.environ.get('PYTEST_ADDOPTS', '')
         self.internal_block = ''        # the block of FlowGuard's own error when the session has no observations
+        self.native_internal = None     # configuration and startup can fail before pytest reaches session finish
         self.ordinary_files, self.ordinary_deselected = set(), False
         self.node_files = set()                     # files named by individual pytest node selectors
         self.plugin_deselected = set()
@@ -2136,6 +2137,7 @@ def _session(config):
         state.owns_root = hold_root(state.cfg.root)
         state.previous_session, _CURRENT = _CURRENT, state
         config.add_cleanup(state.close)
+        config.add_cleanup(partial(_internal_error_at_cleanup, state))
     config._flowguard_intent.guard_process_exit(config)
     return config._flowguard_intent
 
@@ -2451,6 +2453,56 @@ def pytest_deselected(items):
 def pytest_keyboard_interrupt(excinfo):
     if _CURRENT is not None and isinstance(excinfo.value, pytest.exit.Exception):
         _CURRENT.early_exit.append(f'the run was ended early by pytest.exit({excinfo.value.msg!r})')
+
+
+def _native_internal_context(trace):
+    """Find the actual pytest phase and item in the hook calls that reached the error."""
+    from pluggy import HookCaller
+    from traceback import FrameSummary
+    from _pytest.main import wrap_session
+
+    session, item, phase = None, None, 'pytest'
+    stages = {'pytest_configure': 'configuration', 'pytest_sessionstart': 'session start',
+              'pytest_collection': 'collection', 'pytest_runtestloop': 'test run'}
+    while True:
+        frame = trace.tb_frame
+        code = frame.f_code
+        if code is wrap_session.__code__:
+            session = frame.f_locals['session']
+        if code in (HookCaller.__call__.__code__, HookCaller.call_historic.__code__):
+            hook = frame.f_locals['self'].name
+            phase = stages.get(hook, phase)
+            if hook.startswith('pytest_runtest_'):
+                arguments = frame.f_locals['kwargs']
+                if isinstance(test := arguments.get('item'), pytest.Item):
+                    item = test.nodeid
+                if isinstance(report := arguments.get('report'), pytest.TestReport):
+                    item, phase = report.nodeid, report.when
+                if (call := arguments.get('call')) is not None:
+                    phase = call.when
+                elif hook in ('pytest_runtest_setup', 'pytest_runtest_call', 'pytest_runtest_teardown'):
+                    phase = hook.removeprefix('pytest_runtest_')
+        if trace.tb_next is None:
+            return session, phase, item, FrameSummary(code.co_filename, trace.tb_lineno, code.co_name, lookup_line=False)
+        trace = trace.tb_next
+
+
+def pytest_internalerror(excrepr, excinfo):
+    """Keep pytest's original diagnostic and let its native reporter print it."""
+    from .runtime import _PRIVATE
+    state = _CURRENT
+    if state is None or _PRIVATE.get():
+        return
+    session, phase, item, where = _native_internal_context(excinfo.tb)
+    if session is not None and session.config is not state.config:
+        return
+    own = _flowguard_exception(excinfo, state.cfg.root)
+    context = f' in {item}' if item else f' during {phase}'
+    label = 'FlowGuard internal error' if own else 'pytest internal error'
+    line = internal_error_line(excinfo.value, where=where, root=state.cfg.root, context=context, label=label,
+                               detail=tuple(str(excrepr).splitlines()))
+    line = replace(line, name='session:pytest internal error')
+    state.native_internal = dict(session=session, phase=phase, item=item, own=own, line=line, type=excinfo.typename)
 
 
 def _missing(state, declared):
@@ -2979,19 +3031,19 @@ class Block:
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_sessionfinish(self, session, exitstatus):
         result = yield
-        _display(session)
+        _display(session.config._flowguard_intent)
         return result
 
 
-def _display(session):
+def _display(state):
     """Print the block as the verdict fixed it (`_final`: its time is FlowGuard's own work in the session). A console
     that cannot take it leaves the committed verdict as it is and records why in the observations."""
-    state = session.config._flowguard_intent
-    text = state.observations.text if state.observations is not None else state.internal_block
+    observed = state.observations
+    text = (observed.text if observed is not None else '') or state.internal_block
     if not text:
         return
     from .differences import display
-    reporter = session.config.pluginmanager.get_plugin('terminalreporter')
+    reporter = state.config.pluginmanager.get_plugin('terminalreporter')
     if reporter is not None and reporter._tw.width_of_current_line:
         reporter._tw.line()             # never after the progress line of the last test
     try:
@@ -3050,9 +3102,14 @@ def finish_verified(session, exitstatus):
         observed = state.observations
         if observed is not None and observed.session_red:
             state.session_red.extend(observed.text.splitlines() or ['red: ' + line.text for line in observed.session_red])
+        state.native_internal = None
     except Exception as error:      # R106: FlowGuard's own error, reported with its text after pytest's summary
         state.selection += ('FlowGuard internal error',)
         _internal_error(session, state, error)
+    _append_pytest_batch(state)
+
+
+def _append_pytest_batch(state):
     collector = _SIGNALS.get()
     if collector is not None and state.previous_session is None and state.pytest_outcome is not None:
         collector.pytest_batches.append(state.pytest_batch())
@@ -3061,70 +3118,140 @@ def finish_verified(session, exitstatus):
 _PACKAGE = Path(__file__).resolve().parents[1]      # FlowGuard's own code, which an internal error's line names
 
 
-def internal_error_line(error):
+def internal_error_line(error, *, where=None, root=None, context='', label='FlowGuard internal error', detail=None):
     """The red line of FlowGuard's own error at session finish (R106): `session: FlowGuard internal error: TYPE: TEXT
     (FILE:LINE FUNCTION)`, the place the innermost frame of FlowGuard's own code (else the innermost frame), and the
     whole traceback as its detail, which show --last prints."""
     import traceback
     from .signals import Line
     from ..structure.store import MapCacheError
-    reported = error.__cause__ if isinstance(error, MapCacheError) and error.__cause__ is not None else error
-    frames = traceback.extract_tb(reported.__traceback__)
-    own = [frame for frame in frames if Path(frame.filename).resolve().is_relative_to(_PACKAGE)]
-    where = (own or frames)[-1]
+    reported = error
+    if where is None:
+        reported = error.__cause__ if isinstance(error, MapCacheError) and error.__cause__ is not None else error
+        frames = traceback.extract_tb(reported.__traceback__)
+        own = [frame for frame in frames if Path(frame.filename).resolve().is_relative_to(_PACKAGE)]
+        where = (own or frames)[-1]
     path = Path(where.filename).resolve()
-    file = path.relative_to(_PACKAGE.parent).as_posix() if path.is_relative_to(_PACKAGE) else where.filename
-    text = f'session: FlowGuard internal error: {type(reported).__name__}: {reported} ({file}:{where.lineno} {where.name})'
-    detail = tuple(''.join(traceback.format_exception(type(error), error, error.__traceback__)).rstrip().splitlines())
+    file = where.filename
+    if path.is_relative_to(_PACKAGE):
+        file = path.relative_to(_PACKAGE.parent).as_posix()
+    elif root is not None and path.is_relative_to(root):
+        file = path.relative_to(root).as_posix()
+    text = f'session: {label}{context}: {type(reported).__name__}: {reported} ({file}:{where.lineno} {where.name})'
+    if detail is None:
+        detail = tuple(''.join(traceback.format_exception(type(error), error, error.__traceback__)).rstrip().splitlines())
     return Line('red', 'session:internal error', '', text, '', (), detail)
 
 
-def _internal_error(session, state, error):
+def _bare_error_verdict(state, lines, batch, note, tests_line):
+    """Make a verdict from the evidence that exists even if verification never ran."""
+    from . import signals
+    heading = signals.title(lines, baseline=None, kind='HEAD', seconds=state.tool_seconds, note=note)
+    state.internal_block = signals.render_block(lines, title=heading, tests_line=tests_line)
+    return signals.last_run(lines, 0, scope=state.run_scope, run='pytest', stamp=state.started, baseline=None,
+                            kind='HEAD', title=heading, seconds=state.tool_seconds, pytest=state.pytest_outcome,
+                            selection=state.selection, tests=batch.tests, tests_line=tests_line)
+
+
+def _native_error_lines(state, native):
+    """Keep the diagnostic beside pytest's outcome and return its FlowGuard finding, if any."""
+    own, line = native['own'], native['line']
+    diagnostic = dict(phase=native['phase'], item=native['item'], origin='flowguard' if own else 'pytest')
+    if own:
+        state.flowguard_check_error = True
+    else:
+        diagnostic.update(text=line.text.removeprefix('session: '), detail=line.detail)
+    state.pytest_outcome['internal_error'] = diagnostic
+    return [line] if own else []
+
+
+def _native_error_payload(state, session, native):
+    """Publish the unfinished native run when there are no observations to verify."""
+    from . import signals
+    session = session if session is not None else native['session']
+    state.selection = (_selection(state, (), (), True, '') if state.ordinary_selection_known else ('ended early',))
+    state.pytest_outcome = (session_outcome(session, state) if session is not None else
+                            dict(exit=int(pytest.ExitCode.INTERNAL_ERROR), failed=state.failures['failed'],
+                                 errors=state.failures['error'], stopped=''))
+    lines = _native_error_lines(state, native)
+    state.session_red.extend('red: ' + line.text for line in lines)
+    batch = state.pytest_batch()
+    note, tests_line = signals.pytest_test_report((batch,))
+    collector = _SIGNALS.get()
+    if collector is not None and state.previous_session is None:
+        collector.deliveries.append(signals.delivery([], lines))
+        return
+    return _bare_error_verdict(state, lines, batch, note, tests_line)
+
+
+def _internal_error_at_cleanup(state):
+    """pytest configuration and startup can fail before pytest calls session finish."""
+    if state.native_internal is not None:
+        _internal_error(None, state)
+        _append_pytest_batch(state)
+        _display(state)
+
+
+def _verdict_error_payload(session, state, error, native):
     """What the session gives when FlowGuard's own verdict failed (`finish_verified`, R106): the block, its lines so far
     and the internal error's red line after pytest's own summary (`Block`), a non-zero exit (a run never passes because
-    FlowGuard broke), junit's flowguard::session case, and show --last with the whole traceback. A cache that cannot
-    take that record is said on stderr with its error's text."""
+    FlowGuard broke), junit's flowguard::session case, and show --last with the whole traceback."""
     from . import signals
-    from .cache import save_last, task_writer
-    from ..structure.store import MapCacheError
     line = internal_error_line(error)
-    flowguard_red = session.exitstatus == pytest.ExitCode.OK
+    flowguard_red = native is None and session.exitstatus == pytest.ExitCode.OK
     if flowguard_red:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     state.pytest_outcome = session_outcome(session, state)
     if flowguard_red:
         state.pytest_outcome['flowguard_red'] = True
+    lines = _native_error_lines(state, native) if native is not None else []
+    lines.append(line)
     batch = state.pytest_batch()
     note, tests_line = signals.pytest_test_report((batch,))
     observed = state.observations
     if observed is not None:
-        observed.lines = [*observed.lines, line]
+        observed.lines = [*observed.lines, *(found for found in lines if found not in observed.lines)]
         observed.note = observed.note or note
         observed.tests_line = tests_line
         observed.final = _seconds(state)
         observed.text = observed.block(observed.final)
         payload = observed.last(observed.final, tests=batch.tests)
     else:       # the session ended before it could compare anything (its collection did not finish)
-        heading = signals.title([line], baseline=None, kind='HEAD', seconds=state.tool_seconds, note=note)
-        state.internal_block = signals.render_block([line], title=heading, tests_line=tests_line)
-        payload = signals.last_run([line], 0, scope=state.run_scope, run='pytest', stamp=state.started, baseline=None,
-                                   kind='HEAD', title=heading, seconds=state.tool_seconds, pytest=state.pytest_outcome,
-                                   selection=state.selection, tests=batch.tests, tests_line=tests_line)
+        payload = _bare_error_verdict(state, lines, batch, note, tests_line)
     collector = _SIGNALS.get()
     if collector is not None and state.previous_session is None:
-        collector.deliveries.append(signals.delivery([], [line]))
+        collector.deliveries.append(signals.delivery([], lines))
         if observed is not None:
             observed.text = ''
         else:
             state.internal_block = ''
     # the reds the verdict had found before it failed, then its own error
     state.session_red.extend(['red: ' + found.text for found in (observed.session_red if observed is not None else ())]
-                             + ['red: ' + line.text])
+                             + ['red: ' + found.text for found in lines])
+    return payload
+
+
+def _internal_error(session, state, error=None):
+    """Keep the internal-error verdict once and report any refusal from the task cache."""
+    from .cache import save_last, task_writer
+    from ..structure.store import MapCacheError
+    native = state.native_internal
+    state.native_internal = None
+    if error is not None:
+        payload = _verdict_error_payload(session, state, error, native)
+        error_type = type(error).__name__
+    else:
+        payload = _native_error_payload(state, session, native)
+        if payload is None:     # an enclosing check owns the verdict
+            return
+        error_type = native['type']
     try:
         with task_writer(state.cfg) as con:
+            if native is not None:
+                _save_readings(con, state)
             save_last(con, payload)
     except MapCacheError as failure:
-        print(f'FlowGuard: show --last could not keep the internal error ({type(error).__name__}): {failure}',
+        print(f'FlowGuard: show --last could not keep the internal error ({error_type}): {failure}',
               file=sys.stderr)
 
 
@@ -3170,6 +3297,10 @@ def ended_early(session, exitstatus, unrun):
 
 def _verify(session, exitstatus):
     state = session.config._flowguard_intent
+    native, observed = state.native_internal, state.observations
+    if native is not None and observed is None:
+        _internal_error(session, state)
+        return
     from .calibration import probe_context
     if probe_context(session.config):
         declared = set(state.model.declared_items()) if state.model is not None else set()
@@ -3177,7 +3308,7 @@ def _verify(session, exitstatus):
         return  # Unselected intent is not part of this ordinary-test probe.
     model = state.get_model()
     with state.timed('verification'), state.baseline_metadata_timing():
-        from . import cache
+        from . import cache, signals
         from ..structure.store import MapCacheError
         declared = set(model.declared_items())
         ended, unrun = exitstatus, len(_unrun(state))     # as pytest ended the session; before the completion policy runs
@@ -3188,15 +3319,16 @@ def _verify(session, exitstatus):
             unfinished = state.complete_collection - state.completed
             if unfinished:
                 state.session_errors.append('complete collection did not finish: ' + ', '.join(sorted(unfinished)[:3]))
-                session.exitstatus = pytest.ExitCode.TESTS_FAILED
-        _completion_policy(session, state, declared)
+                if native is None:
+                    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        if native is None:
+            _completion_policy(session, state, declared)
         if not state.no_test:
             state.rule_contracts()
-        observed = state.observations
         error = observed.baseline_error if observed is not None else None
         cache_refused = isinstance(error, MapCacheError) and error.path.name == 'task.sqlite'
         # Judge the stop before using the final exit and per-item evidence to describe it in the block.
-        early = not no_test and ended_early(session, ended, unrun)
+        early = native is not None or not no_test and ended_early(session, ended, unrun)
         if not cache_refused:
             missing = _missing(state, declared)
             # A native stop can leave an uncovered selection even when the legacy reading has no distinct node left.
@@ -3205,8 +3337,11 @@ def _verify(session, exitstatus):
                     state.reported_duplicates[node] < count for node, count in state.repeated_selection.items()))
             early = bool(early or state.early_exit or stopped)
             state.selection = _selection(state, missing, declared, early, no_test)
+        elif native is not None:
+            state.selection = ('ended early',)
         flowguard_red = False
-        if observed is not None and observed.report(finished=not early) and not no_test:
+        reported_red = observed is not None and observed.report(finished=not early)
+        if native is None and reported_red and not no_test:
             flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
         state.session_red[:0] = state.session_errors
@@ -3214,13 +3349,19 @@ def _verify(session, exitstatus):
         state.pytest_outcome = session_outcome(session, state)
         if flowguard_red:
             state.pytest_outcome['flowguard_red'] = True
+        collector = _SIGNALS.get()
+        if native is not None:
+            lines = _native_error_lines(state, native)
+            observed.lines.extend(lines)
+            observed.session_red.extend(lines)
+            if collector is not None and state.previous_session is None and lines:
+                collector.deliveries.append(signals.delivery([], lines))
         tests = None
         if observed is not None:
-            if _SIGNALS.get() is None:
-                from .signals import pytest_test_report
+            if collector is None:
                 batch = state.pytest_batch(early=early)
                 tests = batch.tests
-                note, observed.tests_line = pytest_test_report((batch,))
+                note, observed.tests_line = signals.pytest_test_report((batch,))
                 observed.note = no_test or note
                 observed.text = observed.block(observed.seconds())
             if cache_refused:
@@ -3238,7 +3379,8 @@ def _verify(session, exitstatus):
         available_cache = any((state.cfg.cache / name).is_file() for name in ('map.sqlite', 'task.sqlite'))
         if not (available_cache or state.events or map_error or mapping is not None):
             return
-        complete = not state.no_test and mapping is not None and not missing and state.sentinel == 'ok' and not state.session_errors
+        complete = (native is None and not state.no_test and mapping is not None and not missing
+                    and state.sentinel == 'ok' and not state.session_errors)
         records = {}
         if complete:
             from .deps import Now, record

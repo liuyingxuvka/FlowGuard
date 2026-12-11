@@ -6,6 +6,7 @@ import re
 from shutil import copytree, ignore_patterns
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 import flowguard
 import pytest
@@ -22,6 +23,245 @@ from tests.intent_engine.test_static_check import _write
 TITLE = re.compile(r'^FlowGuard \d+\.\d+ \(.*\): (\d+) red[,;].*;? \d+\.\d s$')
 STEP = ' -> run the full suite before reporting the tests as passed'
 FLOWGUARD_FAILURE = 'FlowGuard code failed during pytest'
+
+
+def _native_internal_run(root, *arguments, guarded=True, terminal=True):
+    env = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1', PYTHONPATH=cli.SOURCE)
+    plugin = 'flowguard.intent.plugin' if guarded else 'no:flowguard.intent.plugin'
+    display = ('-q',) if terminal else ('-p', 'no:terminal')
+    return subprocess.run([sys.executable, '-u', '-m', 'pytest', *display, '-p', plugin, *arguments], cwd=root,
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+
+
+@pytest.mark.parametrize(('hook', 'argument', 'phase', 'finished'), [
+    ('pytest_configure', 'config', 'configuration', False),
+    ('pytest_sessionstart', 'session', 'session start', False),
+    ('pytest_collection_modifyitems', 'items', 'collection', True),
+])
+@pytest.mark.parametrize('own', [True, False], ids=['FlowGuard fault', 'project fault'])
+def test_native_internal_error_keeps_its_origin_and_the_pytest_exit(tmp_path, hook, argument, phase, finished, own):
+    failing_line = 'object()' if own else 'ProjectLine()'
+    cfg = _project(tmp_path, {'tests/test_startup.py': 'def test_startup(): pass\n', 'conftest.py': f'''
+        from pathlib import Path
+        import pytest
+        from flowguard.intent.signals import title
+
+        class ProjectLine:
+            @property
+            def name(self):
+                raise RuntimeError('project hook failure')
+
+        @pytest.hookimpl(tryfirst=True)
+        def {hook}({argument}):
+            title([{failing_line}], baseline=None, kind='HEAD', seconds=0)
+
+        def pytest_sessionfinish(session, exitstatus):
+            Path('session-finished').touch()
+    '''})
+    marker = tmp_path / 'session-finished'
+    native = _native_internal_run(tmp_path, guarded=False)
+    assert marker.exists() is finished
+    marker.unlink(missing_ok=True)
+    guarded = _native_internal_run(tmp_path)
+    assert guarded.returncode == native.returncode == 3, guarded.stdout
+    assert marker.exists() is finished
+    error = "AttributeError: 'object' object has no attribute 'name'" if own else 'RuntimeError: project hook failure'
+    assert 'INTERNALERROR> ' + error in native.stdout and 'INTERNALERROR> ' + error in guarded.stdout
+    title, tests, *findings = cli.block(guarded)
+    assert guarded.stdout.index('INTERNALERROR> ' + error) < guarded.stdout.index(title)
+    assert '; run ended early (exit 3); ' in title
+    assert TITLE.fullmatch(title).group(1) == str(int(own))
+    assert tests == 'tests: no test ran' + ('; ' + FLOWGUARD_FAILURE if own else '') + STEP
+    receipt = cache.read_last(cfg, cache.PARTIAL)
+    assert receipt['pytest']['exit'] == 3 and not receipt.get('started')
+    diagnostic = receipt['pytest']['internal_error']
+    assert diagnostic['phase'] == phase and diagnostic['item'] is None
+    assert diagnostic['origin'] == ('flowguard' if own else 'pytest')
+    shown = cli.last(tmp_path).splitlines()
+    assert shown[shown.index(title) + 1] == tests
+    if own:
+        line, = findings
+        assert re.fullmatch(r'red: session: FlowGuard internal error during ' + phase + ': ' + re.escape(error)
+                            + r' \(flowguard/intent/signals\.py:\d+ <genexpr>\)', line), line
+        assert shown[shown.index(title) + 2] == line
+    else:
+        assert findings == []
+        assert 'FlowGuard internal error' not in '\n'.join(shown)
+        assert re.fullmatch(r'pytest internal error during ' + phase + ': RuntimeError: project hook failure'
+                            r' \(conftest\.py:\d+ name\)', shown[shown.index(title) + 2])
+    assert any('Traceback (most recent call last)' in row for row in shown)
+
+
+def test_recorder_internal_error_keeps_the_current_item_and_earlier_complete_run(tmp_path):
+    cfg = _project(tmp_path, {'tests/test_solo.py': '''
+        def test_passed():
+            pass
+
+        def test_solo():
+            pass
+
+        def test_unrun():
+            pass
+
+        def test_filtered():
+            pass
+    '''})
+    assert run(tmp_path).returncode == 0
+    full = cache.read_last(cfg)
+    _write(tmp_path, {'conftest.py': '''
+        from pathlib import Path
+        import pytest
+        from flowguard.intent.runtime import Runtime
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_runtest_logreport(report):
+            if report.nodeid.endswith('::test_solo') and report.when == 'call':
+                Runtime(Path.cwd())._record(object(), None, raised=True)
+    '''})
+    native = _native_internal_run(tmp_path, '-k', 'not filtered', guarded=False)
+    guarded = _native_internal_run(tmp_path, '-k', 'not filtered', '--junitxml=run.xml')
+    assert guarded.returncode == native.returncode == 3, guarded.stdout
+    error = "AttributeError: 'object' object has no attribute 'unrecorded_arguments'"
+    assert 'INTERNALERROR> ' + error in native.stdout and 'INTERNALERROR> ' + error in guarded.stdout
+    title, tests, red = cli.block(guarded)
+    assert tests == ('tests: 2 of 3 selected ran, 0 failed; 1 selected test did not run; '
+                     '1 deselected (-k not filtered) not run; '
+                     + FLOWGUARD_FAILURE + STEP)
+    assert re.fullmatch(r'red: session: FlowGuard internal error in tests/test_solo\.py::test_solo: '
+                        + re.escape(error) + r' \(flowguard/intent/runtime\.py:\d+ _record\)', red)
+    assert guarded.stdout.index('INTERNALERROR> ' + error) < guarded.stdout.index(title)
+    assert cache.read_last(cfg) == full
+    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert partial['pytest']['internal_error'] == dict(phase='call', item='tests/test_solo.py::test_solo',
+                                                      origin='flowguard')
+    evidence = cache.saved_pytest_tests(partial)['items']
+    assert evidence['tests/test_solo.py::test_passed']['phases'] == dict(setup='passed', call='passed', teardown='passed')
+    assert evidence['tests/test_solo.py::test_solo']['phases'] == dict(setup='passed', call='passed')
+    assert evidence['tests/test_solo.py::test_unrun']['phases'] == {}
+    assert evidence['tests/test_solo.py::test_filtered'] == dict(selected=False, phases={})
+    xml = ET.parse(tmp_path / 'run.xml')
+    failures = list(xml.findall(".//testcase[@classname='flowguard'][@name='session']/failure"))
+    assert len(failures) == 1 and red in failures[0].text
+
+
+@pytest.mark.parametrize('own', [True, False], ids=['FlowGuard fault', 'project fault'])
+def test_native_internal_error_preserves_the_comparison_already_reached(tmp_path, own):
+    cfg = _project(tmp_path, {
+        'app.py': '''
+            # flowguard: same SCALE ref
+            def reference(value: int) -> int:
+                return value * 2
+
+            # flowguard: same SCALE
+            def copy(value: int) -> int:
+                return value * 2
+        ''',
+        'tests/test_values.py': '''
+            from app import reference
+
+            def test_first():
+                assert reference(3) == 6
+
+            def test_second():
+                assert reference(4) == 8
+
+            def test_third():
+                assert reference(5) == 10
+        ''',
+    })
+    assert run(tmp_path).returncode == 0
+    full = cache.read_last(cfg)
+    app = tmp_path / 'app.py'
+    app.write_text('return value * 3'.join(app.read_text(encoding='utf-8').rsplit('return value * 2', 1)),
+                   encoding='utf-8')
+    failure = 'Runtime(Path.cwd())._record(object(), None, raised=True)' if own else \
+        'raise RuntimeError("project teardown hook failed")'
+    _write(tmp_path, {'conftest.py': f'''
+        from pathlib import Path
+        from flowguard.intent.runtime import Runtime
+
+        def pytest_runtest_logreport(report):
+            if report.nodeid.endswith('::test_second') and report.when == 'teardown':
+                {failure}
+    '''})
+    native = _native_internal_run(tmp_path, guarded=False)
+    guarded = _native_internal_run(tmp_path)
+    assert guarded.returncode == native.returncode == 3, guarded.stdout
+    error = "AttributeError: 'object' object has no attribute 'unrecorded_arguments'" if own else \
+        'RuntimeError: project teardown hook failed'
+    assert 'INTERNALERROR> ' + error in native.stdout and 'INTERNALERROR> ' + error in guarded.stdout
+
+    title, tests, *findings = cli.block(guarded)
+    assert f'(since {full["baseline"][:7]}' in title
+    assert TITLE.fullmatch(title).group(1) == str(1 + own)
+    assert '; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; ' in title
+    assert tests == ('tests: 2 of 3 selected ran, 0 failed; 1 selected test did not run'
+                     + ('; ' + FLOWGUARD_FAILURE if own else '') + STEP)
+    copy_red, = [line for line in findings if line.startswith('red: same SCALE: ')]
+    assert 'on value=3' in copy_red and 'returns 6' in copy_red and 'returns 9' in copy_red
+    assert guarded.stdout.index('INTERNALERROR> ' + error) < guarded.stdout.index(title)
+
+    assert cache.read_last(cfg) == full
+    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert partial['baseline'] == full['baseline'] and partial['pytest']['exit'] == 3
+    diagnostic = partial['pytest']['internal_error']
+    assert diagnostic['phase'] == 'teardown' and diagnostic['item'] == 'tests/test_values.py::test_second'
+    shown = cli.last(tmp_path).splitlines()
+    assert shown[shown.index(title) + 1] == tests and shown.count(copy_red) == 1
+    if own:
+        red, = [line for line in findings if line.startswith('red: session: FlowGuard internal error in ')]
+        assert 'tests/test_values.py::test_second: ' + error in red and shown.count(red) == 1
+        assert diagnostic['origin'] == 'flowguard'
+    else:
+        assert findings == [copy_red] and diagnostic['origin'] == 'pytest'
+        detail, = [line for line in shown if line.startswith('pytest internal error in ')]
+        assert 'tests/test_values.py::test_second: ' + error in detail and 'conftest.py:' in detail
+        assert shown.index(copy_red) < shown.index(detail)
+
+
+@pytest.mark.parametrize('terminal', [True, False], ids=['terminal', 'no terminal'])
+def test_early_internal_error_prints_when_the_task_cache_refuses_it(tmp_path, terminal):
+    cfg = _project(tmp_path, {'tests/test_startup.py': 'def test_startup(): pass\n', 'conftest.py': '''
+        import errno
+        import pytest
+        from flowguard.intent import cache
+        from flowguard.intent.signals import title
+
+        def refuse(con, payload):
+            raise OSError(errno.EACCES, 'receipt write refused')
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_configure(config):
+            cache.save_last = refuse
+            title([object()], baseline=None, kind='HEAD', seconds=0)
+    '''})
+    guarded = _native_internal_run(tmp_path, terminal=terminal)
+    assert guarded.returncode == 3, guarded.stdout
+    assert 'INTERNALERROR> AttributeError:' in guarded.stdout
+    assert 'FlowGuard: show --last could not keep the internal error (AttributeError):' in guarded.stdout
+    assert 'receipt write refused' in guarded.stdout
+    title, tests, red = cli.block(guarded)
+    assert '; run ended early (exit 3); ' in title and tests.startswith('tests: no test ran')
+    assert red.startswith('red: session: FlowGuard internal error during configuration:')
+    assert cache.read_last(cfg, cache.PARTIAL) is None
+
+
+def test_check_renders_one_block_for_an_internal_error_before_sessionfinish(tmp_path, capsys):
+    cfg = _project(tmp_path, {'tests/test_startup.py': 'def test_startup(): pass\n', 'conftest.py': '''
+        from flowguard.intent.signals import title
+
+        def pytest_sessionstart(session):
+            title([object()], baseline=None, kind='HEAD', seconds=0)
+    '''})
+    assert cli.check(cfg, everything=True) == 1
+    output = capsys.readouterr().out
+    title, tests, red = cli.block(output)
+    assert '; run ended early (exit 3); ' in title and tests == 'tests: no test ran; ' + FLOWGUARD_FAILURE + STEP
+    assert red.startswith('red: session: FlowGuard internal error during session start: AttributeError:')
+    assert output.index('INTERNALERROR> AttributeError:') < output.index(title)
+    assert cache.read_last(cfg, cache.PARTIAL) is None
+    shown = cli.last(tmp_path).splitlines()
+    assert shown[shown.index(title) + 1:shown.index(title) + 3] == [tests, red]
 
 
 @pytest.mark.parametrize(('arguments', 'failure', 'status', 'note', 'line'), [
