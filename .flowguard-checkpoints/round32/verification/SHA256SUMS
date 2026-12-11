@@ -117,6 +117,17 @@ bb2b0f60c3a9bd557a1bac98828f0caa16abc9b7f9c08067b24b007e16d5acd7  ./removals/r4-
 622a2f6a67eb2016435f9c0e2e9130aa7f8cb4cdd1358bdc8debe888dece7785  ./removals/r4-options.md
 8033850b7d633f6d667621aa75fc1247052b4042f65e1f2a1089dc0a0d409650  ./removals/r6-input-paths.md
 c56678481537e53de50acd1409dd2abd97b763c65394ff8364e50a748fb124ab  ./removals/r6-paths.md
+3c3a3f412fca5b3b4af87e010f51643be7079b671591298033a911a1dd2d4a08  ./reviewed-native-failure/isolated-focused.receipt
+19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/late-repeat.receipt
+fe82d8e95ce5448cdd9fedf0ed7be485fc04798545cd616c7811510f1e6238af  ./reviewed-native-failure/primary-focused.receipt
+fdfcedc7c5ffaae5ffc9bdb182b0d336c0649e42a0a25aa705c52e65171ad293  ./reviewed-native-failure/published-7-release.json
+b1056822227efec8e21ae629e4f89ee5f4758357c6d8c90e78d896ff4a5f01a9  ./reviewed-native-failure/published-7-skill-content.json
+2e6736e1d9c90c70019945a4a83e5a9deaae92eab24a2bc1fa88859253e9ee97  ./reviewed-native-failure/real-retries.log
+19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/real-retries.receipt
+19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/spot8.receipt
+19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/spot9.receipt
+19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/spot90.receipt
+a784e0bb32176863fe49004459a96c98c4c45866eb133969b313f746cb3ecb2f  ./reviewed-native-failure/verification.md
 0056d13458de1b4317c28673c3aa3e30ac18eca4fd367021d50913ebd98da7f5  ./reviewed-run-report/direct.receipt
 9bb58593513664f531b1a5531e463822371dc87373f387b9261ca222872cfa3b  ./reviewed-run-report/independent-review.md
 294b91e958c513910677b941b94c817d4bc83e311e5646285de0d5b3964e71b7  ./reviewed-run-report/nearby.receipt
