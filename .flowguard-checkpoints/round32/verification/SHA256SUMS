@@ -1,3 +1,7 @@
+e583198de510b8cb252f9eabf34571d2418d29718a31b536e522cc13c1b869c3  ./accepted-pytest-test-receipt/acceptance.json
+23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./accepted-pytest-test-receipt/exact-signoff.commit
+5ccdcbe013b2f1013806ba075a0f087fbfe860529d20b851549cf5bf71986cf0  ./accepted-pytest-test-receipt/focused.receipt
+de2ae2ed8c5dd9e843510ee740c836ec3c95de8011d5f629f0789865b2e071f0  ./accepted-pytest-test-receipt/ordinary.receipt
 cdecb1b51b5e8ed4c719a717b9e11d59ba920d1486d7bd78aabde8e37d83103f  ./accepted-r6/accepted-r6.json
 ce92a550b56e5b5b6a4ee99e37b627b5dfdbccbc026165213f3c852cc8dc1df4  ./accepted-r6/native-collection-before.json
 6415a4254026d8ffdd1c597b6e885a8698144c7dad6270b4e8b8cd58def95193  ./batch-b-close/batch-b-accepted.json
