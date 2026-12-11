@@ -2294,12 +2294,14 @@ def static_lines(observations):
     """The saved map checks of this vitest run (the `signals.last_run` payload with its `title_parts` that
     `check --static` writes for flowguard.static.test.mjs into the observations folder), its lines as `signals.Line`;
     None when the static test did not run in it. The report reads its lines, seconds and ignored count."""
-    from .signals import KINDS, Line
+    from .signals import KINDS, Line, RuleSiteQuote
     path = Path(observations) / STATIC
     if not path.is_file():
         return None
     saved = json.loads(path.read_text(encoding='utf-8'))
-    lines = [Line(**dict(line, places=tuple(line['places']), detail=tuple(line['detail']))) for line in saved['lines']]
+    lines = [Line(**dict(line, places=tuple(line['places']), detail=tuple(line['detail']),
+                         rule_site=RuleSiteQuote(**line['rule_site']) if line.get('rule_site') else None))
+             for line in saved['lines']]
     for line in lines:
         if line.kind not in KINDS:
             raise ValueError(f'{path}: {line.name}: kind {line.kind!r} is not one of signals.KINDS')
