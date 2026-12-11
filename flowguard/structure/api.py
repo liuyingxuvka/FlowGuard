@@ -29,6 +29,7 @@ from .query import Rows, may_share, tokens
 NODE_COLS = ("id", "file", "module", "qual", "kind", "cls", "line", "end_line", "sig", "doc", "fp", "size", "effects", "build")
 SIMILAR = 0.85
 PRISMA_CLIENT = re.compile(r'(^|/)(@prisma/client|\.prisma/client|generated/prisma)(/|$)')
+_ANONYMOUS_POSITION = re.compile(r'<anonymous@\d+,\d+>')
 
 
 def _label_spellings(tables):
@@ -2517,9 +2518,8 @@ def _without_moves(delta):
     another id: one id is removed and one added, or an id now names the next callback ("changed"). With
     positions aside, a callback whose old and new code (fingerprint) both occur again at the same place of
     the same function only moved; its row is dropped. A row with a part that occurs only on one side stays."""
-    import re
     from collections import Counter
-    position = re.compile(r"<anonymous@\d+,\d+>")
+    position = _ANONYMOUS_POSITION
     def key(ident, fp):
         return position.sub("<anonymous>", ident), fp
     rows = [row for row in delta if position.search(row[0])]

@@ -16,7 +16,8 @@ from .api import IntentError
 from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_requests, added_since, exact_quote, offer_path,
                                     quote_matches, read_offer_bytes, read_request_bytes, request_states, requests_elsewhere,
                                     sidecar_fields)
-from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run, normalize_newlines
+from flowguard.map.common import (content_digest, decode_text, document_text, git_blob, git_common_directory, git_head,
+                                  git_run, normalize_newlines, sha256_bytes)
 from flowguard.structure.readers.registry import RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP, retired_source
 
 
@@ -1148,6 +1149,12 @@ def _plain(path, symbol):
     return '.' not in symbol and language_for(path) in ('python', *ECMA)
 
 
+def _code_site_names(path, symbol, functions, constants, declarations):
+    if _plain(path, symbol):
+        return functions, declarations()
+    return functions + constants, []
+
+
 def _site_names(path, symbol, functions, constants, declarations, schemas, models, class_field):
     """(functions, declarations, fields, tables): what one `path:symbol` site names in one version of its file, the one
     reading of a site's symbol for the map now (`site_resolver`) and for the baseline (`_named_at_baseline`); the site
@@ -1160,11 +1167,7 @@ def _site_names(path, symbol, functions, constants, declarations, schemas, model
     class of the file named `model` has its field `name` written, as the map binds writes to it. `tables` are the
     tables and columns the file's SQL statements name (`sql.named`)."""
     from ..structure.readers.sql import named as named_sql
-    found, declared = list(functions.get(symbol, ())), []
-    if _plain(path, symbol):
-        declared = declarations()
-    else:
-        found += constants
+    found, declared = _code_site_names(path, symbol, list(functions.get(symbol, ())), constants, declarations)
     model, dot, name = symbol.rpartition('.')
     sql = [schema for schema in schemas if schema['kind'] == 'sql']
     fields = [symbol for schema in schemas if schema['kind'] == 'prisma' for item in schema['models']
@@ -1326,6 +1329,173 @@ def site_resolver(graph, change=None):
     return resolve
 
 
+def _pin_digest(value):
+    return sha256_bytes(json.dumps(value, sort_keys=True).encode('utf-8'))
+
+
+def _pin_facts(value):
+    """Schema facts without their locations or the reader's raw block hashes."""
+    if isinstance(value, dict):
+        return {key: _pin_facts(item) for key, item in value.items() if key not in ('line', 'end', 'offset', 'fp')}
+    if isinstance(value, list):
+        return [_pin_facts(item) for item in value]
+    return value
+
+
+def _sql_pin_order(rows, source):
+    """The schema keeps CREATE and change rows separately. Read their order within a shared line only when needed."""
+    creates = {row['line'] for row in rows if row['verb'] == 'create'}
+    tied = creates & {row['line'] for row in rows if row['verb'] != 'create'}
+    if not tied:
+        return sorted(rows, key=lambda row: row['line']) or None
+
+    from collections import defaultdict, deque
+    from ..structure.readers.sql import line_of, statements
+
+    def key(line, row):
+        return line, row['verb'], row['schema'], row['table']
+
+    data = source()
+    if data is None:
+        return None
+    text = normalize_newlines(data).decode('utf-8-sig', errors='replace')
+    offsets = defaultdict(deque)
+    for row in statements(text):
+        line = line_of(text, row['offset'])
+        if line in tied and row['verb'] in ('create', 'copy', 'alter', 'drop'):
+            offsets[key(line, row)].append(row['offset'])
+    ordered = []
+    for row in rows:
+        line = row['line']
+        if line not in tied:
+            ordered.append(((line, 0), row))
+        elif held := offsets.get(key(line, row)):
+            ordered.append(((line, held.popleft()), row))
+        else:
+            return None
+    if any(offsets.values()):
+        return None
+    return [row for _, row in sorted(ordered, key=lambda item: item[0])]
+
+
+def _sql_pin_facts(schema, symbol, models, source):
+    from ..structure.readers.sql import named
+
+    creates = [dict(row, table=row['name'], verb='create') for row in schema['tables']]
+    rows = _sql_pin_order(creates + schema['changes'], source)
+    if not rows or not symbol:
+        return rows
+    matches = _sql_site_parts(named(schema), symbol, models())
+    if len(matches) != 1:
+        return None
+    table, column = next(iter(matches))
+    rows = [row for row in rows if table in (row['table'].casefold(), row.get('rename', '').casefold())]
+    if len({row['schema'].casefold() for row in rows}) != 1:
+        return None                     # the short name cannot identify two qualified tables
+    if column:
+        def column_facts(row):
+            fields = {key: [item for item in row[key] if item['name'].casefold() == column]
+                      for key in ('columns', 'add', 'retype') if key in row}
+            for key in ('checks', 'ranges'):
+                if key in row:
+                    fields[key] = [item for item in row[key] if item['column'].casefold() == column]
+            if 'drop' in row:
+                fields['drop'] = [name for name in row['drop'] if name.casefold() == column]
+            if any(fields.values()) or row['verb'] != 'alter' or 'rename' in row:
+                return dict(row, **fields)
+            return None
+        rows = [part for row in rows if (part := column_facts(row)) is not None]
+    return rows or None
+
+
+def _schema_pin(schema, symbol, models, source):
+    if schema['kind'] == 'sql':
+        facts = _sql_pin_facts(schema, symbol, models, source)
+    elif symbol:
+        model_name, _, field_name = symbol.rpartition('.')
+        fields = [[model['kind'], model['name'], model['table'], field] for model in schema['models']
+                  if model['name'] == model_name for field in model['fields'] if field['name'] == field_name]
+        facts = fields[0] if len(fields) == 1 else None
+    else:
+        facts = schema['models'] + schema['enums'] or None
+    return _pin_digest(_pin_facts(facts)) if facts is not None else None
+
+
+def _file_pin(rows, language):
+    from functools import cache
+    from ..structure import store
+    from ..structure.api import _ANONYMOUS_POSITION
+    from ..structure.readers.registry import ECMA
+
+    if not rows:
+        return None
+    if language not in ECMA:
+        return _pin_digest(sorted((qual, fp) for qual, _, fp, _ in rows))
+    # A duplicate declaration can acquire a line suffix on itself or an enclosing scope. Rebuild its name from
+    # the exact scope recorded by the reader. Anonymous callbacks use the same spelling as the map's move check.
+    positional = {qual: store.unpack(raw) for qual, kind, _, raw in rows
+                  if kind != 'const' and '@' in qual}
+
+    @cache
+    def stable(qual):
+        if found := positional.get(qual):
+            scope, declared = found['scope'], found['declared_qual']
+            if scope:
+                return stable(scope) + _ANONYMOUS_POSITION.sub('<anonymous>', declared[len(scope):])
+            return _ANONYMOUS_POSITION.sub('<anonymous>', declared)
+        return _ANONYMOUS_POSITION.sub('<anonymous>', qual)
+
+    return _pin_digest(sorted((stable(qual), fp) for qual, _, fp, _ in rows))
+
+
+def site_pin(graph, site):
+    """The mapped source fingerprint of a site, or None when no unique declaration can be pinned.
+
+    A named code declaration keeps its map fingerprint, or the semantic stamp of an unindexed constant.
+    Whole files use only real declarations. A schema site uses its own fact rows, regardless of their positions
+    or which functions write it. This does not declare new valid catalog sites or change what the map can read.
+    """
+    from ..structure import store
+    from ..structure.readers.registry import ECMA, SCHEMA_LANGUAGES, language_for
+    from .anchor_syntax import _declared_name
+
+    path, colon, symbol = site.rpartition(':')
+    path, symbol = (path, symbol) if colon else (site, '')
+    held = graph.con.execute('SELECT parse_error, sha FROM file WHERE path = ?', (path,)).fetchone()
+    if held is None or held[0] or colon and not symbol:
+        return None
+
+    def source():
+        file = graph.root / path
+        data = file.read_bytes()
+        return data if content_digest(file, data=data) == held[1] else None
+
+    language = language_for(path)
+    if language in SCHEMA_LANGUAGES:
+        rows = [schema for file, schema in graph._schema_rows() if file == path]
+        if len(rows) != 1 or not rows[0]:
+            return None
+        return _schema_pin(rows[0], symbol, graph._models, source)
+    rows = graph.con.execute("SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN "
+                             "('function', 'method', 'class', 'const', 'interface', 'enum')", (path,)).fetchall()
+    if not colon:
+        return _file_pin(rows, language)
+    candidates = [fp for qual, kind, fp, raw in rows if kind in ('function', 'method', 'class')
+                  and (_declared_name(path, qual, store.unpack(raw)) if language in ECMA else qual) == symbol]
+    constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
+
+    def declarations():
+        data = source()
+        return _declarations(path, data, symbol) if data is not None else None
+
+    candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations)
+    if declared is None or len(candidates) + len(declared) != 1:
+        return None
+    if candidates:
+        return candidates[0]
+    return constants[0] if constants else _pin_digest(declared[0])
+
+
 def site_navigation(graph, catalog):
     """Validated explicit places and declaration IDs. A Known entry with a broken site cannot supply a call link."""
     entries = [(f'{table}.{entry.id}', entry.sites)
@@ -1404,6 +1574,10 @@ def named_test(graph, name):
 
 
 def _sql_site(tables, symbol, models):
+    return {f'{table}.{column}' if column else table for table, column in _sql_site_parts(tables, symbol, models)}
+
+
+def _sql_site_parts(tables, symbol, models):
     """The tables (`table`) or columns (`table.column`) of one SQL file that a site's symbol names, by the names its
     statements spell (`sql.named`, casefolded as SQL compares them) or through the Prisma model mapped to that table
     and the field mapped to that column (`Assignment.fteShare` for `assignments.fte_share`)."""
@@ -1413,14 +1587,14 @@ def _sql_site(tables, symbol, models):
         model = models.table_model(table)
         if not dot:
             if symbol.casefold() == key or model == symbol:
-                found.add(key)
+                found.add((key, ''))
             continue
         if head.casefold() == key and tail.casefold() in columns:
-            found.add(f'{key}.{tail.casefold()}')
+            found.add((key, tail.casefold()))
         elif model == head:
             field = models.field(model, tail)[0]
             if field is not None and str(field.get('column') or tail).casefold() in columns:
-                found.add(f'{key}.{str(field.get("column") or tail).casefold()}')
+                found.add((key, str(field.get('column') or tail).casefold()))
     return found
 
 
