@@ -1,0 +1,306 @@
+{
+  "tree": "eac2bc9c2b9a5be70d8b588cec835c5150237583",
+  "base_commit": "0f63a00a760e07046b152819a3c046c7e9909680",
+  "patch_sha256": "19898f347fe6a8aa7054ad000ab3de21c96d35e94f435640e7bcc15d3de27512",
+  "vitest": "4.1.11",
+  "targeted_passed": 25,
+  "author_native_routes": {
+    "bail": {
+      "blocks": 1,
+      "exit": 1,
+      "global_setup": true,
+      "leases_left": 0,
+      "native_json": true,
+      "native_states": {
+        "failed": 1,
+        "passed": 1,
+        "pending": 1,
+        "skipped": 1
+      },
+      "new_output_rows": 0,
+      "new_receipt_fields": 0,
+      "observation_directories_left": 0,
+      "reported_modules": 1,
+      "reports": 1,
+      "route": "controller",
+      "saved_scope": "vitest:.",
+      "terminal_reason": "interrupted",
+      "total_files": 1
+    },
+    "collection": {
+      "blocks": 1,
+      "exit": 1,
+      "global_setup": true,
+      "leases_left": 0,
+      "native_json": true,
+      "native_states": {
+        "failed": 0,
+        "passed": 0,
+        "pending": 0,
+        "skipped": 0
+      },
+      "new_output_rows": 0,
+      "new_receipt_fields": 0,
+      "observation_directories_left": 0,
+      "reported_modules": 1,
+      "reports": 1,
+      "route": "controller",
+      "saved_scope": "vitest:.",
+      "terminal_reason": "failed",
+      "total_files": 2
+    },
+    "file filter": {
+      "blocks": 1,
+      "exit": 0,
+      "global_setup": true,
+      "leases_left": 0,
+      "native_json": true,
+      "native_states": {
+        "failed": 0,
+        "passed": 3,
+        "pending": 0,
+        "skipped": 1
+      },
+      "new_output_rows": 0,
+      "new_receipt_fields": 0,
+      "observation_directories_left": 0,
+      "reported_modules": 1,
+      "reports": 1,
+      "route": "controller",
+      "saved_scope": "vitest:.",
+      "terminal_reason": "passed",
+      "total_files": 1
+    },
+    "file no match": {
+      "blocks": 1,
+      "exit": 1,
+      "global_setup": false,
+      "leases_left": 0,
+      "native_json": true,
+      "native_states": {
+        "failed": 0,
+        "passed": 0,
+        "pending": 0,
+        "skipped": 0
+      },
+      "new_output_rows": 0,
+      "new_receipt_fields": 0,
+      "observation_directories_left": 0,
+      "reported_modules": 0,
+      "reports": 1,
+      "route": "controller",
+      "saved_scope": "vitest:.",
+      "terminal_reason": "failed",
+      "total_files": 1
+    },
+    "name no match": {
+      "blocks": 1,
+      "exit": 0,
+      "global_setup": true,
+      "leases_left": 0,
+      "native_json": true,
+      "native_states": {
+        "failed": 0,
+        "passed": 0,
+        "pending": 0,
+        "skipped": 4
+      },
+      "new_output_rows": 0,
+      "new_receipt_fields": 0,
+      "observation_directories_left": 0,
+      "reported_modules": 1,
+      "reports": 1,
+      "route": "controller",
+      "saved_scope": "vitest:.",
+      "terminal_reason": "passed",
+      "total_files": 1
+    },
+    "worker": {
+      "blocks": 1,
+      "exit": 0,
+      "global_setup": true,
+      "leases_left": 0,
+      "native_json": true,
+      "native_states": {
+        "failed": 0,
+        "passed": 3,
+        "pending": 0,
+        "skipped": 1
+      },
+      "new_output_rows": 0,
+      "new_receipt_fields": 0,
+      "observation_directories_left": 0,
+      "reported_modules": 1,
+      "reports": 1,
+      "route": "worker",
+      "saved_scope": "vitest:.",
+      "terminal_reason": null,
+      "total_files": 1
+    }
+  },
+  "transport": {
+    "vitest": {
+      "allowance_per_ordinary_case": 384,
+      "counted_processes": 2,
+      "ordinary_cases": 1,
+      "project_reads": 77,
+      "reference_stdin_bytes": 2,
+      "stdin_bytes": 285
+    },
+    "vitest again": {
+      "allowance_per_ordinary_case": 384,
+      "counted_processes": 2,
+      "ordinary_cases": 1,
+      "project_reads": 26,
+      "reference_stdin_bytes": 2,
+      "stdin_bytes": 285
+    }
+  },
+  "independent_routes": {
+    "bail": {
+      "end": {
+        "reason": "interrupted",
+        "unhandled_errors": 0
+      },
+      "exit": 1,
+      "leases": 0,
+      "native_json": true,
+      "observations_cleaned": true,
+      "one_additional_ordinary_glob": true,
+      "one_report": "controller",
+      "saved_slot": "vitest:.",
+      "stdin_bytes": 475
+    },
+    "file-filter": {
+      "end": {
+        "reason": "passed",
+        "unhandled_errors": 0
+      },
+      "exit": 0,
+      "leases": 0,
+      "native_json": true,
+      "observations_cleaned": true,
+      "one_additional_ordinary_glob": true,
+      "one_report": "controller",
+      "saved_slot": "vitest:.",
+      "stdin_bytes": 475
+    },
+    "no-file": {
+      "end": {
+        "reason": "failed",
+        "unhandled_errors": 0
+      },
+      "exit": 1,
+      "leases": 0,
+      "native_json": true,
+      "observations_cleaned": true,
+      "one_additional_ordinary_glob": true,
+      "one_report": "controller",
+      "saved_slot": "vitest:.",
+      "stdin_bytes": 141
+    },
+    "worker": {
+      "end": null,
+      "exit": 0,
+      "leases": 0,
+      "native_json": true,
+      "observations_cleaned": true,
+      "one_additional_ordinary_glob": true,
+      "one_report": "worker",
+      "saved_slot": "vitest:.",
+      "stdin_bytes": 611
+    }
+  },
+  "invalid_payload_exit": {
+    "bare-list": 2,
+    "invalid-count": 2
+  },
+  "multi_project": {
+    "inherited": {
+      "project-filter": {
+        "native_exit": 0,
+        "routes": [
+          "controller"
+        ],
+        "actual_project_ids": [
+          "right"
+        ],
+        "shared_case_projects": 1,
+        "adapter_globs_observed": {
+          "right": 1
+        },
+        "total_files": [
+          1
+        ],
+        "selection_known": [
+          true
+        ],
+        "flowguard_verdicts": 1
+      },
+      "worker": {
+        "native_exit": 0,
+        "routes": [
+          "worker",
+          "worker"
+        ],
+        "actual_project_ids": [
+          "left",
+          "right"
+        ],
+        "shared_case_projects": 2,
+        "adapter_globs_observed": {
+          "left": 1,
+          "right": 1
+        },
+        "total_files": [
+          2,
+          2
+        ],
+        "selection_known": [
+          true,
+          true
+        ],
+        "flowguard_verdicts": 1
+      }
+    },
+    "standalone": {
+      "project-filter": {
+        "native_exit": 0,
+        "routes": [
+          "controller"
+        ],
+        "actual_project_ids": [
+          "right"
+        ],
+        "shared_case_projects": 1,
+        "adapter_globs_observed": {},
+        "total_files": [
+          1
+        ],
+        "selection_known": [
+          false
+        ],
+        "flowguard_verdicts": 1
+      },
+      "worker": {
+        "native_exit": 0,
+        "routes": [
+          "controller"
+        ],
+        "actual_project_ids": [
+          "left",
+          "right"
+        ],
+        "shared_case_projects": 2,
+        "adapter_globs_observed": {},
+        "total_files": [
+          2
+        ],
+        "selection_known": [
+          false
+        ],
+        "flowguard_verdicts": 1
+      }
+    }
+  }
+}

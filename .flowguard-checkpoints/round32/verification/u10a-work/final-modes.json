@@ -1,0 +1,35 @@
+{
+  "--collect-only": {
+    "collection_errors": [],
+    "items": {
+      "tests/test_modes.py::test_stages": {
+        "phases": {},
+        "selected": true
+      }
+    },
+    "selection_known": true
+  },
+  "--setup-only": {
+    "collection_errors": [],
+    "items": {
+      "tests/test_modes.py::test_stages": {
+        "phases": {
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      }
+    },
+    "selection_known": true
+  },
+  "--setup-plan": {
+    "collection_errors": [],
+    "items": {
+      "tests/test_modes.py::test_stages": {
+        "phases": {},
+        "selected": true
+      }
+    },
+    "selection_known": true
+  }
+}
