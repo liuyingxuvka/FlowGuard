@@ -42,6 +42,12 @@ ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflig
 7b250cae3bf3605a6b7f8754534acfc2d9c80af66b2fb09de0bad5810bf3fcc6  ./gate-preflight/dynamic-preflight.md
 797ba2e3a40ad0588ae7893fc5ff8adcd67e45049aeb77690b7f7a63ceeaac01  ./gate-preflight/dynamic-preflight.py
 0272864d8a0a382215f2feecfe85add29b2b85937723d93e2ec006ad0f59bc90  ./gate-preflight/measure-demo.py
+3c1953fc31dd866eff2c4495d504fc0fb2855237c286ccdfaba5072ab096312e  ./native-error-preparation/u10c-frame-controls.json
+d7269866094fd4745e41f05e5d3106237140b7cab783877a55d5256d90f16326  ./native-error-preparation/u10c-native-frame-notes.md
+1b17452afdd2cda35f91e87879ab51bc8bdadc6e249f1e3535c2c278bac814dd  ./native-error-preparation/u10c-native-frame-probe.py
+618a1c1826f41c3831284d08bb622ac1da0d3ec50e7d880361daadf34a220d6a  ./native-error-preparation/u10d-internal-controls.json
+5d7be156bdcc25b46ea962c1d57ca2ffd18ace1867309072b68ae3eb0ec18c42  ./native-error-preparation/u10d-native-hook-notes.md
+45c6ebfc3b9f9a0e2f955e23010f5c319c4a44892e4d65fa0e25bd88f645bc74  ./native-error-preparation/u10d-native-internal-probe.py
 f6b90dd94c52a3a1799e246a61093c38591b1e4e36e40e32715d69ddc60a0783  ./native-outcome-controls/README.md
 14ddef48fbd9b27b1ee0090b23050b857eac131e72362a48c47ef2073a0e7f94  ./native-outcome-controls/broken.test.mjs
 17ad72e896eff6c35c6c4f876d603a2d68410ad80a2c0a641bd366dbf5045054  ./native-outcome-controls/fees.test.mjs
