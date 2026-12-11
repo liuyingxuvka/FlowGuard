@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import cells as C
 from ..map.common import NO_TEXT
+from .readings import FLOWGUARD_PYTEST_FAILURE
 from .sources import ACTS, SHA
 
 
@@ -595,6 +596,7 @@ class PytestBatch:
     selection: tuple = ()
     own_failure: bool = False
     agreement_stop: bool = False
+    execution_failure: bool = False
 
 
 def pytest_selectors(selection):
@@ -614,14 +616,18 @@ def _pytest_item(entry):
               for execution in finals)
     if not ran and not finals:
         ran = int(any('call' in execution['phases'] for execution in executions))
-    failed = sum('failed' in execution['phases'].values() or 'failed' in execution.get('subtests', ())
+    failed = sum(any(status == 'failed' and phase not in execution.get('flowguard_errors', ())
+                     for phase, status in execution['phases'].items())
+                 or any(status == 'failed' and index not in execution.get('flowguard_subtest_errors', ())
+                        for index, status in enumerate(execution.get('subtests', ())))
                  for execution in finals)
     skipped = sum('skipped' in execution['phases'].values() for execution in finals)
     xfailed = sum('xfailed' in execution['phases'].values() for execution in finals)
     selected = entry.get('selected_count', int(entry['selected'] is True))
     reported = entry.get('reported_count', int(any(execution['phases'] or execution.get('subtests')
                                                  for execution in executions)))
-    return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported
+    own = any(execution.get('flowguard_errors') or execution.get('flowguard_subtest_errors') for execution in finals)
+    return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported, own
 
 
 def pytest_test_report(batches, *, check=False):
@@ -631,8 +637,8 @@ def pytest_test_report(batches, *, check=False):
     items, deselected, collections = {}, set(), set()
     selectors = tuple(dict.fromkeys(reason for batch in batches for reason in pytest_selectors(batch.selection)))
     modes = {batch.outcome.get('mode') for batch in batches}
-    if modes <= {'--collect-only', '--setup-plan'} and all(not batch.outcome['exit'] and not batch.own_failure
-                                                           for batch in batches):
+    if modes <= {'--collect-only', '--setup-plan'} and all(
+            not (batch.outcome['exit'] or batch.own_failure or batch.execution_failure) for batch in batches):
         return '', ''
     known = all(batch.tests is not None and batch.tests['selection_known'] for batch in batches)
     for batch in batches:
@@ -646,12 +652,13 @@ def pytest_test_report(batches, *, check=False):
             counts = _pytest_item(entry)
             # The same ID can occur in several current batches. Keep a failure even after a later pass.
             items[node] = tuple(map(max, zip(items[node], counts))) if node in items else counts
-    selected, ran, failed, skipped, xfailed, reported = map(sum, zip((0, 0, 0, 0, 0, 0), *items.values()))
+    selected, ran, failed, skipped, xfailed, reported, own = map(sum, zip((0, 0, 0, 0, 0, 0, 0), *items.values()))
     excluded = len(deselected - items.keys())
     unknown = any(batch.tests is None for batch in batches)
     early_batches = [batch for batch in batches if 'ended early' in batch.selection or batch.outcome['exit'] in (2, 3)]
     early = bool(early_batches)
     own_failure = any(batch.own_failure for batch in batches)
+    execution_failure = own or any(batch.execution_failure for batch in batches)
     native_empty = any(batch.outcome['exit'] in (4, 5) for batch in batches)
     setup_only = modes == {'--setup-only'}
     no_body = bool((skipped or xfailed) and not ran)
@@ -679,7 +686,7 @@ def pytest_test_report(batches, *, check=False):
     elif check and not ran:
         note = 'no project tests run'
     other_stop = any(not batch.agreement_stop for batch in early_batches)
-    if not (failed or other_stop or unknown or collections or native_empty or setup_only or own_failure
+    if not (failed or other_stop or unknown or collections or native_empty or setup_only or own_failure or execution_failure
             or no_body and not early):
         return note, ''
     if setup_only:
@@ -710,6 +717,8 @@ def pytest_test_report(batches, *, check=False):
         parts.append(f'{excluded} deselected{how} not run')
     if own_failure:
         parts.append('FlowGuard failed while recording its verdict')
+    if execution_failure:
+        parts.append(FLOWGUARD_PYTEST_FAILURE)
     if len(batches) > 1:
         if unknown:
             missing = sum(batch.tests is None for batch in batches)

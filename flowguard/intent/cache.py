@@ -1222,7 +1222,13 @@ def _pytest_execution(execution):
     if not isinstance(execution, dict) or not isinstance(phases := execution.get('phases'), dict):
         return False
     subtests = execution.get('subtests', ())
+    own_errors = execution.get('flowguard_errors', ())
+    own_subtests = execution.get('flowguard_subtest_errors', ())
     return (isinstance(subtests, (list, tuple)) and all(status in _PYTEST_STATUSES for status in subtests)
+            and isinstance(own_errors, (list, tuple))
+            and all(isinstance(phase, str) and phases.get(phase) == 'failed' for phase in own_errors)
+            and isinstance(own_subtests, (list, tuple))
+            and all(type(index) is int and 0 <= index < len(subtests) and subtests[index] == 'failed' for index in own_subtests)
             and all(phase in ('setup', 'call', 'teardown') and status in _PYTEST_STATUSES for phase, status in phases.items()))
 
 
@@ -1239,7 +1245,8 @@ def _pytest_test_entry(entry):
     if 'executions' not in entry:
         return _pytest_execution(entry)
     executions = entry['executions']
-    return ('phases' not in entry and 'subtests' not in entry and isinstance(executions, list) and len(executions) > 1
+    return (not {'phases', 'subtests', 'flowguard_errors', 'flowguard_subtest_errors'} & entry.keys()
+            and isinstance(executions, list) and len(executions) > 1
             and all(_pytest_execution(execution) for execution in executions))
 
 
@@ -1256,8 +1263,10 @@ def saved_pytest_tests(run):
     tests = run['tests']
     if isinstance(tests, dict) and {'selection_known', 'items', 'collection_errors'} <= tests.keys():
         items, errors = tests['items'], tests['collection_errors']
+        own_errors = tests.get('flowguard_collection_errors', ())
         if (type(tests['selection_known']) is bool and isinstance(errors, list)
                 and all(node is None or (isinstance(node, str) and node) for node in errors)
+                and isinstance(own_errors, (list, tuple)) and all(node in errors for node in own_errors)
                 and isinstance(items, dict)
                 and all(isinstance(node, str) and node and _pytest_test_entry(entry) for node, entry in items.items())):
             return tests
