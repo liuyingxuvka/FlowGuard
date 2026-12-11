@@ -152,6 +152,9 @@ a5638e569afe9264e96c84964129c2fb73990783f8150af46e6e5ea107d452b9  ./owner-region
 73156291f1e63d0c1a10ff514391b5f652a9ac5c13ab8d36dff2928dfe5f0a48  ./owner-region-writing-v2-hold/accepted-writer-edges.json
 644ba33d8634c4cb280d93eda2fdcad12cd9b9af9adf8b1bf6b70222c6aec8b1  ./owner-region-writing-v2-hold/held-v2-writer-edges.json
 e5314c2fff2be03e7beb1499f9b4b0e11015929a57e11b8e26b287f73e72d1af  ./owner-region-writing-v2-hold/hold.txt
+d14b688ec5de872b8bf9d1bc1ba03992d236434f1ab772905ef3c17e305c819e  ./owner-region-writing-v4-overlap-hold/docs-overlap.json
+320d94c269c1e5519d06e4affa35aefb71faea917f022ffcdb49fb493a13ca49  ./owner-region-writing-v4-overlap-hold/hold.txt
+5e0dc884791494e2bfa3e2fc353c89781c4d4e40a91f92ba9380a25685220462  ./owner-region-writing-v4-overlap-hold/init-overlap.json
 0e8057d395bae9ce9c96338f296696f8f58ca5a4896f7f53135a4d784d82a37f  ./owner-region-writing-v4-review/v4-identity.txt
 b9d267efa2c2be7a6ec45f5c9f9c4a179f0f77736219d29d27301abfafa2415f  ./owner-region-writing-v4-review/v4-independent-outside-span.json
 292b2bd0699396d15d1359a12dd554f6ac44d881e956b8693be6c398ab2861d2  ./owner-region-writing-v4-review/v4-independent-quotes.json
