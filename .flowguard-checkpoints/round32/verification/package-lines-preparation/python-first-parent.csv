@@ -1,0 +1,39 @@
+commit,parent,unit,added,removed,net,files,summary
+4a957dd67938d4a62f699d56dbef2cc6c7650a39,1978ef770b86001ab427941ea8888c304fefbe3d,,0,0,0,0,Store the owner's words on the 7.1 scope and on skipping 7.0 timing
+4bf429a557b7cee3eb1c4a2277b31282aab5a959,4a957dd67938d4a62f699d56dbef2cc6c7650a39,,0,0,0,0,Store the owner's words on taking 7.1 to the ideal
+2b0ad3f7038e4316c412babadca34da12e066d13,4bf429a557b7cee3eb1c4a2277b31282aab5a959,,0,0,0,0,Store the owner's words on approving the 7.1 direction first
+eb3083eedac29be2b906516aaa6d7864de82abd0,2b0ad3f7038e4316c412babadca34da12e066d13,,0,0,0,0,Store the owner's words asking for the 7.1 direction in plain words
+2373e1c9f06d0c0ebfbeb2e864d56ddcd226034e,eb3083eedac29be2b906516aaa6d7864de82abd0,,0,0,0,0,Store the owner's words on keeping the long-term goal in 7.1
+a092e57b2ba28ee078425f331519f97b7740abaf,2373e1c9f06d0c0ebfbeb2e864d56ddcd226034e,,0,0,0,0,Store the owner's approval of the direction and of 8.0
+2ea1f925ecd32f67fd7ea759222f4b696d6eaf8a,a092e57b2ba28ee078425f331519f97b7740abaf,,0,0,0,0,Store the owner's words on weighing another AI's feedback for 8.0
+ffa899369971865d4ae1c73d71e832f501508271,2ea1f925ecd32f67fd7ea759222f4b696d6eaf8a,,0,0,0,0,Add 7.0 reference fixtures for the 8.0 comparisons
+fdcdbe016ef36bfe7eb65de2d6be0623960a6ea5,ffa899369971865d4ae1c73d71e832f501508271,,0,0,0,0,Recapture the 7.0 references with Vitest counts and whole repeats
+09c8677364d4ba1be7affffbdbd307c6dfb7f749,fdcdbe016ef36bfe7eb65de2d6be0623960a6ea5,U1 (every_task part),14,6,8,1,Accept every_task in rules.toml and keep 7.0 catalog files' meaning
+b050c11e1ddfc6652d0fe735daed05533a49ecc7,09c8677364d4ba1be7affffbdbd307c6dfb7f749,U2a,186,65,121,5,Resolve rule sites with the known-site resolver
+e4a628e5a7d0757f9d3e675be2e135060679284a,b050c11e1ddfc6652d0fe735daed05533a49ecc7,U2a follow-up,57,24,33,3,"Judge rule sites by normalized rules.toml, excluded files and rule edits"
+1d220b7ff1a7d853191e30be326b2af7b4bc064f,e4a628e5a7d0757f9d3e675be2e135060679284a,U2b,85,5,80,3,Read calibrated_by test names with one parser and find them on the map
+e67c6a51b3a4fede90b59e75fcbf307caaa10ecc,1d220b7ff1a7d853191e30be326b2af7b4bc064f,U2b follow-up,62,49,13,5,Keep 7.0's meaning of calibrated_by names; refuse only a backslash
+94e3ad9a123c504093e1b687cafa94c9ac2c455c,e67c6a51b3a4fede90b59e75fcbf307caaa10ecc,,0,0,0,0,Merge remote-tracking branch 'origin/round32' into round32
+199c1db4d6e064f0d545b8c9dd3ef999ed48eaa2,94e3ad9a123c504093e1b687cafa94c9ac2c455c,,0,0,0,0,Store the owner's request to hand the 8.0 work to another AI
+0a1697ff6165702c93ccd845da67baf8825ae188,199c1db4d6e064f0d545b8c9dd3ef999ed48eaa2,U3a,217,42,175,3,Show where the wording of a recorded rule comes from
+74c8f879f5788119bdf1c181ecb0265db40a4e07,0a1697ff6165702c93ccd845da67baf8825ae188,U3b,68,14,54,4,Report newly stored request entries from the task baseline
+abc6acabc5dd597894d3c499d30fbcce6a16e090,74c8f879f5788119bdf1c181ecb0265db40a4e07,U4,128,88,40,3,Keep important task details visible in the eight-line brief
+9e154cdea49a87eb60a701072580431870b6531c,abc6acabc5dd597894d3c499d30fbcce6a16e090,U5,82,35,47,3,Show the most important failures in full and name each loosening
+91b76d8287b571da97d75c3af22fd6271f59132d,9e154cdea49a87eb60a701072580431870b6531c,U6a/S6,124,46,78,2,Bound targeted write lookups and enforce reference counts
+867f3a024b90c252e78b74d38e9032a9249343e9,91b76d8287b571da97d75c3af22fd6271f59132d,U7,122,56,66,6,Keep unrelated coverage gaps in the full report
+561c41b412105ba4af4ce492f12ba2469b38b993,867f3a024b90c252e78b74d38e9032a9249343e9,U8a,53,16,37,1,Discover disjoint groups of same-name functions
+72bda82d40bc06d48c669de466ed98d2edd28be7,561c41b412105ba4af4ce492f12ba2469b38b993,U8b,0,0,0,0,Exercise saved reviews across the copy grouping upgrade
+aba40775d37c8d2ec987a7312fe3471d9e531671,72bda82d40bc06d48c669de466ed98d2edd28be7,U9,11,12,-1,1,Use the Vitest run's preparation value
+083de21881e2b205829e2b67cad4ecadffee79b1,aba40775d37c8d2ec987a7312fe3471d9e531671,R1,104,91,13,8,Retire the unused Python states declaration
+ca423ddd49d7cbcd8bc2390cabf88e06b532f7ac,083de21881e2b205829e2b67cad4ecadffee79b1,R2,320,413,-93,12,Retire five unused rule declaration options
+7b519164a250a05fc1a6bdd1138006f7d5ed5a53,ca423ddd49d7cbcd8bc2390cabf88e06b532f7ac,R4,32,11,21,3,Retire the unused check report size setting
+69b8dec41080247f04e248317122eb778565728f,7b519164a250a05fc1a6bdd1138006f7d5ed5a53,R6,347,862,-515,17,"Retire the C, C++ and C# readers"
+85345c20003f3ce540ca91017ab946549bdbd7b0,69b8dec41080247f04e248317122eb778565728f,U10a,184,9,175,4,Preserve native pytest outcomes in the run receipt
+ef79433b8792e531b068879ebd98ff496b1297d3,85345c20003f3ce540ca91017ab946549bdbd7b0,U10b,230,56,174,4,Report what the current pytest run actually checked
+7824d73f89dde6ee9e19541d7606dec3bf71726e,ef79433b8792e531b068879ebd98ff496b1297d3,U10c,111,19,92,4,Name FlowGuard faults reported by native pytest
+0f63a00a760e07046b152819a3c046c7e9909680,7824d73f89dde6ee9e19541d7606dec3bf71726e,U10d,201,40,161,4,Preserve native pytest internal error reports
+0473f1dadaed388c334f9f08e6ee911ea5643e24,0f63a00a760e07046b152819a3c046c7e9909680,U11a,57,14,43,1,Carry native Vitest outcomes through worker reports
+9024b7bdf27eb04ee84496d70427e5a187e0b57a,0473f1dadaed388c334f9f08e6ee911ea5643e24,U11b,237,48,189,3,Keep partial Vitest reports alongside complete runs
+e760b39c53522f075b5b550797908a313f5d25fa,9024b7bdf27eb04ee84496d70427e5a187e0b57a,U12a,81,5,76,2,Render the owner's rules for every task
+4ce046a2590baa45cdf3dbab33176d87e3a72189,e760b39c53522f075b5b550797908a313f5d25fa,U12b,344,93,251,3,Guard project instruction writes
+879a3d5aed0846ee94b0476556e34d9588b58187,4ce046a2590baa45cdf3dbab33176d87e3a72189,U13a,283,40,243,3,Report stale owner instructions without failing checks
