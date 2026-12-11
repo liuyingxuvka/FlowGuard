@@ -24,8 +24,12 @@ efe9a2970c0800f05f5a35653e9002a09d1f0314fdb054499312cc1ce79b5a72  ./first-use-re
 f68cd0c481f9f3c5ae37ad8a44428259ba16f344b5c82db3069e5b0f796f9fae  ./first-use-reference/latest-practice-counts.json
 688e999dad6228e2a75721b35edf1b2f0ebb922de65ffc7270cbaec30a6c2278  ./first-use-reference/measure-first-use.py
 e147e14c51d3db815a803aa840c7f02291e3ab16230e59fb8c2e12aae84442fa  ./first-use-reference/measurements.json
-b188a102b4b41b45a92e4ccf312f3cafa0752db1a2510993e81b9b1fa788aca7  ./gate-and-experiment-preflight/d3-pair-receipts.py
+743ced7e3424670d0ffbcccbb0f0112d70e58ddb16c803f901d91962b18d8d86  ./gate-and-experiment-preflight/d3-pair-receipts.py
 d5a917e67754ec15696dbd0b7eefab5b5418d6a1b4c90e17272dcb00c412d625  ./gate-and-experiment-preflight/evidence-status.md
+4f9f78678b5384b9e69fcaa2436fa7ddb1cac8fbc7dd90123b17fb50c29ad6ca  ./gate-and-experiment-preflight/instruction-render-preflight.json
+8d0b2faae3aac23c59a4e616f46d7d5366f9237caadd138a10e9544c3aa67350  ./gate-and-experiment-preflight/neutral-probe-summary.json
+af1d32113232ac7fccb1f2ae52e5a842a6de8d264c8257db92bead36456b1c20  ./gate-and-experiment-preflight/preflight-verification.md
+51b6cdd97b3613036b9259429d60d36cfc45549e9b7f4d32d78d45e12ae45ba7  ./gate-and-experiment-preflight/run-d3-pair.sh
 09b4b7fac1dd558f97468f1c2ed361a17d28df63066923bdd6fc421d3787ab07  ./gate-and-experiment-preflight/runner-capability-audit.md
 ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflight/demo-comparison.json
 0228b9dafec6ad5e2a97f2e295fd310e2f41bb723525a66f10c30015b3833941  ./gate-preflight/dynamic-preflight-self-check.py

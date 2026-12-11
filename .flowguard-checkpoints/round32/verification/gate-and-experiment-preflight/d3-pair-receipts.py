@@ -53,12 +53,14 @@ def read_receipts(path):
     return {key: json.loads(value) for key, value in meta.items()}, result, readings
 
 
-def read_native(path, complete):
+def read_native(path, complete, readings):
     ordinary = {
         item for item in complete
         if not item.startswith('tests/intent/') and item != 'tests/test_flowguard_intent.py::test_flowguard_intent'
     }
     require(ordinary, f'{path}: no ordinary items in the completed collection')
+    recorded = {test: (outcome, phase) for test, outcome, _, _, phase in readings}
+    require(set(recorded) == ordinary, f'{path}: final outer native records do not match the collection')
     outcomes = {}
     for line in path.read_text(encoding='utf-8').splitlines():
         match = STATUS.match(ANSI.sub('', line))
@@ -68,6 +70,17 @@ def read_native(path, complete):
         require(item not in outcomes or outcomes[item] == state, f'{path}: conflicting verdicts for {item}')
         outcomes[item] = state
     require(ordinary == set(outcomes), f'{path}: native outcomes missing for {sorted(ordinary - set(outcomes))[:10]}')
+    for item, state in outcomes.items():
+        reported_outcome, phase = recorded[item]
+        expected = {
+            'PASSED': ('passed', 'call'),
+            'FAILED': ('failed', 'call'),
+            'ERROR': ('failed', phase),
+            'SKIPPED': ('skipped', phase),
+            'XFAIL': ('skipped', phase),
+            'XPASS': ('passed', 'call'),
+        }[state]
+        require((reported_outcome, phase) == expected, f'{path}: native status differs from outer report for {item}')
     return dict(sorted(outcomes.items()))
 
 
@@ -101,6 +114,8 @@ def load_arm(root, exit_status, deep):
     require(last['scope'] == 'repo' and last['run'] == 'check' and last['version'] == '7.0.0'
             and isinstance(baseline, str) and len(baseline) >= 7 and PIN.startswith(baseline),
             f'{root}: wrong report source')
+    require(exit_status == int(any(line['kind'] == 'red' for line in last['lines'])),
+            f'{root}: command exit does not match the final report')
     live = {item: row for item, row in results.items() if row['payload'].get('kind') == 'live'}
     require(bool(live) is deep, f'{root}: live checks absent or in wrong mode')
     if deep:
@@ -112,7 +127,7 @@ def load_arm(root, exit_status, deep):
     output = {
         'command_exit': exit_status,
         'attempt': attempt,
-        'native': read_native(cache / 'check-output.txt', complete['collected_nodeids']),
+        'native': read_native(cache / 'check-output.txt', complete['collected_nodeids'], readings),
         'lines': last['lines'],
         'ignored_entries': last.get('ignored_entries', []),
         'compared': last['compared'],
