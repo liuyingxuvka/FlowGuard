@@ -1112,7 +1112,8 @@ def _unloadable(cfg):
 
 
 def prepare(root, package=None):
-    """{'status': 'on', 'plan', 'adapter', 'seconds'} with the plan of this vitest run, or {'status': 'off', 'reason',
+    """{'status': 'on', 'plan', 'adapter', 'seconds', 'started'} with this vitest run's plan and lease stamp, or
+    {'status': 'off', 'reason',
     'seconds'} for a run that has nothing to observe (no `same NAME` mark outside test code, and no test-side one
     this change edits or whose constant it alters, which a rule may bind: `OFF`), a baseline commit, no static test
     wired in its package (`package`, the folder of its vitest config; the root when not given) and nothing else only
@@ -1172,12 +1173,14 @@ def prepare(root, package=None):
     scope = cache.vitest_scope(cfg, package)
     # The run's report replaces its start note; one that never reports (killed, timed out) leaves it, and show --last
     # says so above the package's earlier lines. Each active run leases this plan, independent of the package note.
-    cache.keep_last(cfg, started=(scope, time.time(), 'vitest', since) if on else None, plan=path)
+    preparation_stamp = time.time() if on else None
+    cache.keep_last(cfg, started=(scope, preparation_stamp, 'vitest', since) if on else None, plan=path)
     data['prepare_seconds'] = time.perf_counter() - started
     atomic_write_text(path, json.dumps(data, ensure_ascii=False))
     if not on:
         return dict(status='off', reason=OFF, seconds=data['prepare_seconds'])
-    return dict(status='on', plan=path.as_posix(), adapter=(ADAPTER / 'index.mjs').as_posix(), seconds=data['prepare_seconds'])
+    return dict(status='on', plan=path.as_posix(), adapter=(ADAPTER / 'index.mjs').as_posix(),
+                seconds=data['prepare_seconds'], started=preparation_stamp)
 
 
 def _baseline(cfg):
@@ -1257,7 +1260,8 @@ export default async function flowguard() {
     const answer = JSON.parse(run.stdout.trim().split('\\n').pop());
     if (answer.status !== 'on') return null;
     const { flowguardPlugin } = await import(pathToFileURL(answer.adapter).href);
-    return flowguardPlugin({ plan: answer.plan, python: [command, ...prefix], root: ROOT, prepareSeconds: answer.seconds });
+    return flowguardPlugin({ plan: answer.plan, python: [command, ...prefix], root: ROOT, prepareSeconds: answer.seconds,
+      runStarted: answer.started });
   }
   if (process.env.FLOWGUARD_PYTHON) {
     throw new Error('FlowGuard: FLOWGUARD_PYTHON cannot import flowguard for the vitest execution side; set it to '
@@ -1862,7 +1866,8 @@ def _rule_shown(item):
 
 
 def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None, static_reported=False,
-          argument_refusals=None, recording_stopped=frozenset(), recording_complete=True, tests_ran=False):
+          argument_refusals=None, recording_stopped=frozenset(), recording_complete=True, tests_ran=False,
+          finished=True, partial=False):
     """What this run found, as the 4.3 block reads it (`delivered`): `delivery` holds same-name copies as family
     'same' (one member per input: red where this change broke a pair that agreed at the baseline, before where the
     copies already differed on that input, `signals.copy_partition`), the changed line of each planned function (a
@@ -1876,7 +1881,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     or with the reason its source cannot be sealed, only when this change edits it or writes its mark (R99); so is a
     rule's home this change edits. Unreached is one `not checked in this run` line per function, `NAME (file:line) not
     reached by any test`, named as pytest names it (`same:NAME`, else `rule:ID`, its detail the rules whose home it is),
-    where the run proves it: every worker's recording was complete (`recording_complete`), and either the recorder of
+    where the run proves it: its selected ordinary tests finished, every worker's recording was complete
+    (`recording_complete`), and either the recorder of
     the function was installed in a worker whose tests ran and none of them entered it (`function_tests`), or a
     worker reported the tests it ran (`tests_ran`) and none loaded the module of a function whose recorder that module
     installs (its `test_coverage`); otherwise it stays the not compared item it was. A test-side mark the plan holds as a possible rule's home (`plan`) is judged
@@ -1918,7 +1924,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         # The recorder of the function was installed in a worker that ran tests, and none of them entered it; or no
         # worker that ran tests loaded its module, which would have installed it. Without a complete recording, or a
         # worker that reported its tests, an absent entry may be a lost recording, never evidence of no call.
-        if not recording_complete or calls.get(ident):
+        if not finished or not recording_complete or calls.get(ident):
             return False
         if ident in function_tests:
             return not function_tests[ident]
@@ -1932,7 +1938,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         said_unreached.add(ident)
         point, rules = points[ident], sorted(homed.get(ident, ()))
         name = f'same:{point["name"]}' if point['anchored'] else f'rule:{rules[0]}'
-        lines.append(signals.unreached(name, ident, point['name'], f'{point["rel"]}:{point["target_line"]}', rules))
+        lines.append(signals.unreached(name, ident, point['name'], f'{point["rel"]}:{point["target_line"]}', rules,
+                                       selected=partial))
     started = time.perf_counter()
     rows, reasons_by_point, real_reasons, cuts, jobs, shared = closed_rows(data, records)
     sealed_seconds = time.perf_counter() - started
@@ -2416,7 +2423,9 @@ def _worker_count(value):
 
 
 def _validate_worker_tests(tests):
-    if (not isinstance(tests, dict) or set(tests) != {'total_files', 'selection_known', 'filters', 'modules', 'end'}
+    required = {'total_files', 'selection_known', 'filters', 'modules', 'end'}
+    if (not isinstance(tests, dict) or not required <= tests.keys() <= required | {'agreement_failure'}
+            or ('agreement_failure' in tests and tests['agreement_failure'] is not True)
             or not isinstance(tests['selection_known'], bool)):
         raise ValueError('Vitest test evidence needs total_files, selection_known, filters, modules and end')
     total = tests['total_files']
@@ -2450,6 +2459,121 @@ def _validate_worker_tests(tests):
         raise ValueError('Vitest test run end needs a reason and an unhandled error count')
 
 
+@dataclasses.dataclass(frozen=True)
+class _TestReport:
+    finished: bool = True
+    partial: bool = False
+    note: str = ''
+    details: tuple[str, ...] = ()
+    explain: bool = False
+
+    def line(self, *faults):
+        from .signals import RUN_FULL_SUITE
+        if not (self.explain or faults):
+            return ''
+        return 'tests: ' + '; '.join((*self.details, *faults)) + (f' -> {RUN_FULL_SUITE}' if self.partial else '')
+
+
+def _test_report(tests, *, static_red=False):
+    """Use native results for the selected ordinary files and cases. A worker can see those results before run end."""
+    if tests is None:       # The older direct report protocol did not send native evidence.
+        return _TestReport()
+    from collections import Counter
+
+    modules = tests['modules'].values()
+    filters = set(tests['filters'])
+    file_count = len({(module['project'], module['file']) for module in modules})
+    total = tests['total_files']
+    selection_known = tests['selection_known'] or (total is not None and file_count == total)
+    outstanding_files = sum(module['state'] in (None, 'queued', 'pending') for module in modules)
+    file_errors = sum(module['errors'] or 0 for module in modules)
+    counts, excluded = Counter(), 0
+    for module in modules:
+        for case in module['cases'].values():
+            if case['name_match'] is False and case['state'] == 'skipped':
+                excluded += 1
+            else:
+                counts[case['state']] += 1
+    passed, failed, skipped, pending = (counts[state] for state in ('passed', 'failed', 'skipped', 'pending'))
+    reported = passed + failed + skipped
+    selected = reported + pending
+    end = tests['end'] or {}
+    unhandled = end.get('unhandled_errors', 0)
+    early = bool(end and (end['reason'] == 'interrupted' or outstanding_files or pending))
+    finished = bool(selection_known and not (early or outstanding_files or pending or file_errors or unhandled))
+    no_name_match = finished and excluded and not selected
+    no_tests = selection_known and not file_count
+    all_skipped = finished and skipped and not (passed or failed)
+    fewer_files = total is not None and file_count < total
+    partial = bool(filters or fewer_files or not finished or no_tests or no_name_match or all_skipped)
+    only_agreement_failure = (static_red and tests.get('agreement_failure') and (end or finished)
+                              and not (failed or file_errors or unhandled))
+
+    noun = f'test file{"s" if file_count != 1 or total not in (None, 1) else ""}'
+    if total is None:
+        file_scope = f'{file_count} {noun} selected, total unknown' if tests['selection_known'] else 'total unknown'
+    elif 'project' in filters and tests['selection_known']:
+        file_scope = f'{file_count} of {total} {noun} selected in active projects'
+    elif tests['selection_known']:
+        file_scope = f'{file_count} of {total} {noun} selected'
+    else:
+        file_scope = ''
+    case_selection_known = selection_known and not (outstanding_files or file_errors or filters & {'location', 'test-id', 'tags'})
+    if early:
+        note = 'run ended early'
+        if case_selection_known and pending:
+            note += f': {reported} of {selected} selected tests reported results, the rest not checked'
+    elif failed:
+        note = f'{failed} test{"s" * (failed != 1)} failed'
+    elif no_name_match:
+        note = 'no test matched the name filter'
+    elif no_tests:
+        note = 'no project test ran'
+    elif file_errors:
+        note = f'{file_errors} test file error{"s" * (file_errors != 1)}'
+    elif unhandled:
+        note = f'{unhandled} unhandled test run error{"s" * (unhandled != 1)}'
+    elif all_skipped:
+        note = 'all selected tests were skipped'
+    elif partial:
+        if excluded and finished and case_selection_known:
+            scope = f'{selected} of {selected + excluded} tests selected'
+            if filters - {'name'} or total is None:
+                scope += f' in selected files{", " + file_scope if file_scope else ""}'
+        else:
+            scope = file_scope
+        note = f'partial run ({scope})' if scope else 'partial run'
+    else:
+        note = 'total unknown' if total is None else ''
+
+    details = []
+    if no_name_match:
+        details.append(note)
+    elif reported or pending:
+        details.append(f'{passed} passed, {failed} failed')
+    elif no_tests or file_errors:
+        details.append('no project test ran')
+    else:
+        details.append('no project test result reported')
+    if skipped:
+        details.append(f'{skipped} skipped')
+    if pending:
+        details.append(f'{pending} test{"s" * (pending != 1)} did not finish')
+    if outstanding_files:
+        details.append(f'{outstanding_files} selected test file{"s" * (outstanding_files != 1)} did not finish')
+    if file_errors:
+        details.append(f'{file_errors} test file error{"s" * (file_errors != 1)}')
+    if unhandled:
+        details.append(f'{unhandled} unhandled test run error{"s" * (unhandled != 1)}')
+    if excluded:
+        details.append(f'{excluded} deselected by the name filter')
+    if file_scope and (total is None or fewer_files or filters - {'name'}):
+        details.append(file_scope)
+    return _TestReport(finished and bool(passed or failed), partial, note, tuple(details),
+                       bool((failed or early or no_tests or no_name_match or all_skipped or file_errors or unhandled)
+                            and not only_agreement_failure))
+
+
 def _report_once(root, plan_path, observations, package, *, worker_input=None):
     """Judge the run, store its lines for show --last and release its plan lease. A missing plan leaves the recorded
     calls unjudged and the static checks visible."""
@@ -2465,11 +2589,17 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
         raise ValueError(message) from error
     if not math.isfinite(prepare) or prepare < 0:
         raise ValueError(message)
+    lease_stamp = os.environ.get('FLOWGUARD_VITEST_STARTED') if worker_input is not None else None
+    preparation_stamp = float(lease_stamp) if lease_stamp is not None else None
+    if preparation_stamp is not None and not math.isfinite(preparation_stamp):
+        raise ValueError('FLOWGUARD_VITEST_STARTED must be a finite number')
     started = time.perf_counter()
     cfg = load_config(root)
     data = _held_plan(Path(plan_path))
     static = static_lines(observations)
     faults = worker_input['faults'] if worker_input is not None else ()
+    tests = worker_input['tests'] if worker_input is not None else None
+    test_report = _test_report(tests, static_red=bool(static and any(line.kind == 'red' for line in static['lines'])))
     reasons = [f'{fault["phase"]}: {fault["message"]}' for fault in faults]
     records = _observations(observations, {fault['file'] for fault in faults if fault['file']}, unreadable=reasons)
     recorded = sum(record.get('record_seconds', 0) for record in records)
@@ -2494,7 +2624,8 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
             result = judge(cfg, data, [record for record in records if 'id' in record], package, named,
                            function_tests=function_tests, static_reported=static is not None,
                            argument_refusals=refusals, recording_stopped=stopped, recording_complete=not reasons,
-                           tests_ran=any('function_tests' in record for record in records))
+                           tests_ran=any('function_tests' in record for record in records),
+                           finished=test_report.finished, partial=test_report.partial)
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if reasons:
@@ -2554,30 +2685,34 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
                                 files=result['changed_files'], observations=sites)
     # the preparation's waits for the cache's write lock, which vitest did not show, as its start note keeps them in
     # this package's slot (`prepare`), read before this report replaces the note
-    waits = cache.start_waits(cfg, cache.vitest_scope(cfg, package))
+    waits = cache.start_waits(cfg, cache.vitest_scope(cfg, package), started=preparation_stamp)
     def title(note):
         return signals.title(lines, baseline=result['baseline'], kind=result['baseline_kind'], ahead=result['baseline_ahead'],
                              seconds=seconds, note=note)
 
     from ..structure.store import MapCacheError
-    wait = waited_note(waits)
-    heading = title(wait)
+    notes = tuple(filter(None, (test_report.note, waited_note(waits))))
+    heading = title('; '.join(notes))
+    test_faults = ('FlowGuard failed while recording the test run',) if tests is not None and reasons else ()
+    tests_line = test_report.line(*test_faults)
     if static:
         ignored = signals.Ignored(ignored + static['ignored'], ignored.entries | set(static.get('ignored_entries', ())))
     # This package's slot replaces its own preparation note. The verdict already exists if the receipt cannot be kept.
     try:
         cache.keep_last(cfg, signals.last_run(lines, ignored,
-                                              scope=cache.vitest_scope(cfg, package), run='vitest', stamp=time.time(),
+                                              scope=cache.vitest_scope(cfg, package, partial=test_report.partial),
+                                              run='vitest', stamp=time.time(),
                                               baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
                                               seconds=seconds, compared=result['comparisons'], timing=timing,
-                                              function_tests=result.get('function_tests')),
-                        release=Path(plan_path))
+                                              function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line),
+                        release=Path(plan_path), release_started=preparation_stamp)
     except MapCacheError as error:
         if worker_input is None or not _report_storage_failure(error):
             raise
         note = f'the verdict was not saved for show --last: {error}'
-        heading = title(f'{wait}; {note}' if wait else note)
-    return dict(text=signals.render_block(lines, title=heading, files=files), status=int(bool(red)), red=mine)
+        heading = title('; '.join((*notes, note)))
+        tests_line = test_report.line(*test_faults, 'FlowGuard failed while saving its verdict')
+    return dict(text=signals.render_block(lines, title=heading, files=files, tests_line=tests_line), status=int(bool(red)), red=mine)
 
 
 def main(argv=None):

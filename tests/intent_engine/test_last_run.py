@@ -437,6 +437,76 @@ def test_a_vitest_run_that_never_reported_says_so_above_its_packages_earlier_lin
     assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 1
 
 
+def test_a_vitest_partial_is_visible_until_its_own_packages_full_run_covers_it(tmp_path, capsys):
+    for folder in ('web', 'api'):
+        _package(tmp_path, folder)
+    cfg = load_config(tmp_path)
+    cache.keep_last(cfg, _slot('vitest:web', 10.0))
+    cache.keep_last(cfg, _slot('vitest-partial:web', 20.0, [RED]))
+    cache.keep_last(cfg, _slot('vitest-partial:api', 25.0))
+    cache.keep_last(cfg, _slot('vitest:api', 30.0))
+    cache.keep_last(cfg, _slot('repo', 40.0, run='check'))
+    assert [run['scope'] for run in cache.read_runs(cfg)] == ['repo', 'vitest:api', 'vitest-partial:web', 'vitest:web']
+    assert cli.show_last(cfg) == 0
+    headings = [line.rpartition(' at ')[0] for line in capsys.readouterr().out.splitlines() if ' last run: ' in line]
+    assert headings == ['FlowGuard 6.1.0 last run: check', 'FlowGuard 6.1.0 last run: vitest api/',
+                        'FlowGuard 6.1.0 last run: partial vitest web/', 'FlowGuard 6.1.0 last run: vitest web/']
+    assert cli.screen(cfg) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == ('1 red in the last run of partial vitest web/: '
+                                                      'python -m flowguard show --last')
+
+    cache.keep_last(cfg, _slot('vitest:web', 20.0))
+    assert [run['scope'] for run in cache.read_runs(cfg)] == ['repo', 'vitest:api', 'vitest:web']
+    cache.keep_last(cfg, _slot('vitest-partial:web', 50.0, [RED]))
+    (tmp_path / 'web/vitest.config.mjs').unlink()
+    assert [run['scope'] for run in cache.read_runs(cfg)] == ['repo', 'vitest:api']
+
+
+def test_vitest_reports_clear_only_their_own_start_and_lease_of_a_shared_plan(tmp_path, monkeypatch):
+    _package(tmp_path, 'web')
+    cfg = load_config(tmp_path)
+    full, partial = 'vitest:web', 'vitest-partial:web'
+    plan = tmp_path / 'plan-active.json'
+    monkeypatch.setattr(cache, 'LEASE_SECONDS', 10**12)
+    monkeypatch.setattr(common, 'LOCK_WAITS', [(tmp_path / 'cached-map', 1.0)])
+    cache.keep_last(cfg, _slot(full, 10.0, [RED]))
+    cache.keep_last(cfg, started=(full, 30.0, 'vitest', 0), plan=plan)
+    cache.keep_last(cfg, started=(full, 20.0, 'vitest', 1), plan=plan)
+    cache.keep_last(cfg, started=(full, 25.0, 'vitest', 1), plan=plan)
+    assert cache.start_waits(cfg, full, started=20.0) == ()
+    assert cache.start_waits(cfg, full, started=30.0) == (('cached-map', 1.0),)
+
+    cache.keep_last(cfg, _slot(partial, 40.0), release=plan, release_started=20.0)
+    assert cache.read_last(cfg, full)['started'] == 30.0
+    assert cache.read_last(cfg, full)['lines'][0]['kind'] == 'red'
+    assert cache.read_last(cfg, partial)['stamp'] == 40.0
+    cache.keep_last(cfg, _slot(full, 41.0), release=plan, release_started=25.0)
+    assert cache.read_last(cfg, full)['started'] == 30.0 and cache.read_last(cfg, partial) is None
+    with cache.task_reader(cfg.cache / 'task.sqlite') as con:
+        assert cache._plan_leases(con) == [[plan.name, 30.0]]
+
+    cache.keep_last(cfg, _slot(partial, 42.0), release=plan, release_started=30.0)
+    assert cache.read_last(cfg, full) == _slot(full, 41.0)
+    assert cache.read_last(cfg, partial) == _slot(partial, 42.0)
+    with cache.task_reader(cfg.cache / 'task.sqlite') as con:
+        assert cache._plan_leases(con) == []
+
+
+def test_legacy_vitest_partial_reports_clear_an_unambiguous_start_only_note(tmp_path, monkeypatch):
+    cfg = load_config(tmp_path)
+    plan = tmp_path / 'plan-active.json'
+    monkeypatch.setattr(cache, 'LEASE_SECONDS', 10**12)
+    since = len(common.LOCK_WAITS)
+    cache.keep_last(cfg, started=('vitest:.', 10.0, 'vitest', since), plan=plan)
+    cache.keep_last(cfg, started=('vitest:.', 20.0, 'vitest', since), plan=plan)
+
+    cache.keep_last(cfg, _slot('vitest-partial:.', 30.0), release=plan)
+    pending = cache.read_last(cfg, 'vitest:.')
+    assert pending['stamp'] is None and pending['started'] == 20.0
+    cache.keep_last(cfg, _slot('vitest-partial:.', 40.0), release=plan)
+    assert cache.read_runs(cfg) == [_slot('vitest-partial:.', 40.0)]
+
+
 def test_old_map_last_run_is_not_read_as_a_current_task_receipt(tmp_path, capsys):
     """The old format's one last_lines row can stay on disk until rebuilding, but is never read."""
     from flowguard.structure.store import connect

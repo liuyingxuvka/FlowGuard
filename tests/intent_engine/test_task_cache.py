@@ -509,7 +509,7 @@ def test_cache_writer_keys_and_tables_have_one_owner(tmp_path):
     assert cli.main(['new-task'], cwd=tmp_path) == 0
     assert cli.main(['check', '--static'], cwd=tmp_path) == 0
     assert run(tmp_path).returncode == 0
-    dynamic_keys = {cache._last_key(scope) for scope in (cache.REPO, cache.STATIC, 'vitest:web')}
+    dynamic_keys = {cache._last_key(scope) for scope in (cache.REPO, cache.STATIC, 'vitest:web', 'vitest-partial:web')}
     literal_keys = set()
     for module in (cache, plugin, vitest, store):
         tree = ast.parse(Path(module.__file__).read_text(encoding='utf-8'))
