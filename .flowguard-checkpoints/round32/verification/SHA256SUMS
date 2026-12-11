@@ -311,6 +311,8 @@ ea5b88bfdf47a4748dfa67b403c14890130e73084d3f687f4b60f401304c8c91  ./rule-deliver
 6bd86344f6d4834c8aa596433543c01aee376a04f1295ff91fd5bfea3cf516ed  ./rule-delivery-preflights/u18a-a1-baseline-counts.json
 8c67f649c50a429c82cf948cd10bb2bd4016c0a8cc6a10691de092ea2a1f5d1d  ./rule-delivery-preflights/u18a-a1-count-acceptance.md
 4394cd6bfb82ef8a177e7911d5b9af6df9d98ac1eabfd5138e740d851940d3f7  ./rule-site-preparation/u14-accepted-u13a-addendum.md
+12bc976aea4e103b2688dc779aa7c017edb12237de62ac0c8bcb46703b8bb05b  ./rule-site-review/u14a-initial-identity.txt
+927cd462f83906e77e5f8112a86fe2099eb85526d8fba447553d9ad04b3146b9  ./rule-site-review/u14a-initial-source.patch
 23d011e162322cdd24e096f4f5e87b59541e2558e2246272b4dc8d362ee7122c  ./run-report-draft/base
 1b68fa1c522b5d2f19a155ca8043678f381a125f2444f8422c23cbb479ec6e3a  ./run-report-draft/candidate.patch
 1ead07f30d62f957d6e8db31e0e520d2552724c4cc6de5ea5758c8b4da1801fc  ./run-report-draft/d3-incomplete-controls.json
