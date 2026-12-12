@@ -533,9 +533,9 @@ class _Installation:
     previous: types.CodeType
 
 
-def installed_origin(fn):
+def installed_origin(fn, *, follow=True):
     # Every capture asks this of every function it walks.
-    if type(fn) is not types.FunctionType or hasattr(fn, '__wrapped__'):
+    if follow and (type(fn) is not types.FunctionType or hasattr(fn, '__wrapped__')):
         fn = unwrap(fn)
     entry = _INSTALLED.get(fn)
     return entry[0] if entry is not None else None

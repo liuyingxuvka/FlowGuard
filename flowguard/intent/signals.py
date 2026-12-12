@@ -707,6 +707,19 @@ def _pytest_item(entry):
     return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported, own
 
 
+def complete_pytest_observation(tests):
+    """All selected tests accounted for and at least one real test body observed."""
+    if not tests['selection_known'] or tests['collection_errors']:
+        return False
+    any_ran = False
+    for entry in tests['items'].values():
+        selected, ran, _, skipped, xfailed, reported, own = _pytest_item(entry)
+        if not selected or reported != selected or ran + skipped + xfailed < selected or own:
+            return False
+        any_ran |= bool(ran)
+    return any_ran
+
+
 def pytest_test_report(batches, *, check=False):
     """Title note and optional tests line, based only on ordinary evidence from this invocation."""
     if not batches:

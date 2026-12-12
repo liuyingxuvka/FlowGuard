@@ -120,6 +120,27 @@ def test_fixed_handlers_preserve_the_six_existing_lw_context_controls(repo):
                      'Swallow.__exit__:may return true':1,'Lambda:__exit__ may return true':1}
 
 
+def test_except_body_spans_exclude_headers_and_use_utf8_byte_offsets(repo):
+    repo.write({'rates.py': """
+        async def quote():
+            try: await first()
+            except ValueError as \u00e9: return '\u00e9'
+            try: await second()
+            except ValueError:
+                # The body starts at the nested try, not this comment.
+                try: await retry()
+                except ValueError: await log()
+                return False  # outside the span
+    """})
+    mapped = repo.build()
+    spans = {row['line']: tuple(row['body_at']) for row in mapped.handlers(language='python')}
+    assert spans == {
+        3: (3, 29, 3, 40),  # Both the exception alias and the value use two bytes.
+        5: (7, 8, 9, 20),
+        8: (8, 27, 8, 38),
+    }
+
+
 def test_call_aliases_and_finally_exit_share_the_same_source_reader(repo):
     repo.write({'probe.py': '''
         from pytest import skip as hidden

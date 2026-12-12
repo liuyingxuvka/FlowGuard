@@ -4,10 +4,14 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+from collections import Counter
+from contextvars import copy_context
+from threading import Thread
 
+import pytest
 
 from flowguard.intent.flow import Capture
-from flowguard.intent.runtime import Runtime, _HUB, _PRIVATE
+from flowguard.intent.runtime import HandlerReach, Runtime, _HUB, _PRIVATE
 from flowguard.intent.tracer import Footprint
 from tests.test_pure_verification_isolation import make_case
 
@@ -114,3 +118,265 @@ def test_dynamic_monitor_does_not_keep_finished_code_objects(tmp_path):
     assert calls == [(name, phase) for _ in range(8)
                      for name in ('<module>', 'entry') for phase in ('call', 'return')]
     assert not runtime.issues
+
+
+def _handler_program():
+    import ast
+
+    source = '''class DéjàVu(Exception):
+    pass
+
+def select(key):
+    try:
+        if key == "first":
+            raise DéjàVu
+        return {"ok": 7}[key]
+    except DéjàVu: return 11
+    except KeyError: return 13
+
+def twin(first, second):
+    try:
+        first = int(first)
+    except ValueError: first = 3
+    try:
+        second = int(second)
+    except ValueError: second = 4
+    return first + second
+'''
+    scope = {}
+    exec(compile(source, 'shop.py', 'exec'), scope)
+    sites = {}
+    for function in ast.parse(source).body[1:]:
+        sites[function.name] = [
+            (handler.type.id, handler.lineno, (handler.body[0].lineno, handler.body[0].col_offset,
+                                               handler.body[-1].end_lineno, handler.body[-1].end_col_offset))
+            for handler in ast.walk(function) if isinstance(handler, ast.ExceptHandler)]
+    return scope['select'], scope['twin'], sites
+
+
+def test_only_entering_the_handler_body_counts_even_on_one_line(tmp_path):
+    select, twin, sites = _handler_program()
+    ambient = tuple(_HUB.records), _HUB.tool, sys.gettrace()
+    with HandlerReach(Runtime(tmp_path, previous={})) as reach:
+        reach.bind(select.__code__, sites['select'] + [('absent', 99, (99, 0, 99, 5))])
+        reach.bind(twin.__code__, sites['twin'])
+        with reach.test('test_normal'):
+            assert select('ok') == 7 and twin('1', '2') == 3
+        with reach.test('test_next'):
+            # Both match expressions are evaluated. Only the second handler is entered.
+            assert select('other') == 13 and twin('1', 'x') == 5
+    assert not reach.issues
+    assert reach.hits == ({('DéjàVu', 9): set(), ('KeyError', 10): {'test_next'},
+                           ('ValueError', 15): set(), ('ValueError', 18): {'test_next'}}
+                          if hasattr(sys, 'monitoring') else {})
+    assert (tuple(_HUB.records), _HUB.tool, sys.gettrace()) == ambient
+
+
+def test_two_named_tests_both_see_reach_and_non_reach_offsets_disable_once(tmp_path):
+    select, _, sites = _handler_program()
+    runtime = Runtime(tmp_path, previous={})
+    disabled, kept = Counter(), Counter()
+    mon = getattr(sys, 'monitoring', None)
+    with HandlerReach(runtime) as reach:
+        reach.bind(select.__code__, sites['select'])
+        tool = _HUB.tool
+        if mon:
+            def count(code, offset):
+                result = previous(code, offset)
+                if code is select.__code__:
+                    (disabled if result is mon.DISABLE else kept)[offset] += 1
+                return result
+
+            previous = mon.register_callback(tool, mon.events.INSTRUCTION, count)
+        try:
+            for name in ('test_select[1]', 'test_select[2]'):
+                reach.bind(select.__code__, sites['select'])
+                with reach.test(name), runtime.record({select.__code__: 'READ'}):
+                    assert _HUB.tool == tool
+                    assert select('first') == select('first') == 11
+        finally:
+            if mon:
+                mon.register_callback(tool, mon.events.INSTRUCTION, previous)
+    assert not reach.issues and not runtime.issues
+    assert [event['phase'] for event in runtime.events] == ['call', 'return'] * 4
+    if mon:
+        assert reach.hits[('DéjàVu', 9)] == {'test_select[1]', 'test_select[2]'}
+        assert list(kept.values()) == [4]
+        assert disabled and max(disabled.values()) == 1
+    else:
+        assert reach.hits == {}
+
+
+def test_handler_reach_ignores_private_stale_thread_and_outside_calls(tmp_path):
+    select, _, sites = _handler_program()
+    with HandlerReach(Runtime(tmp_path, previous={})) as reach:
+        reach.bind(select.__code__, sites['select'])
+        assert select('first') == 11
+        with reach.test('previous'):
+            stale = copy_context()
+        with reach.test('current'):
+            assert stale.run(select, 'first') == 11
+            token = _PRIVATE.set(True)
+            try:
+                assert select('first') == 11
+            finally:
+                _PRIVATE.reset(token)
+            values = []
+            thread = Thread(target=copy_context().run, args=(lambda: values.append(select('first')),))
+            thread.start()
+            thread.join()
+            assert values == [11]
+            assert all(not hits for hits in reach.hits.values())
+            assert select('first') == 11
+    assert not reach.issues
+    assert reach.hits == ({('DéjàVu', 9): {'current'}, ('KeyError', 10): set()} if hasattr(sys, 'monitoring') else {})
+
+
+def test_handler_exceptional_exit_preserves_the_surrounding_observer(tmp_path):
+    select, _, sites = _handler_program()
+    runtime = Runtime(tmp_path, previous={})
+    mon = getattr(sys, 'monitoring', None)
+    with runtime.record({select.__code__: 'SELECT'}):
+        tool, records = _HUB.tool, tuple(_HUB.records)
+        if mon:
+            before = mon.get_local_events(tool, select.__code__)
+        with pytest.raises(LookupError, match='project failure'):
+            with HandlerReach(runtime) as reach, reach.test('test_example'):
+                reach.bind(select.__code__, sites['select'])
+                if mon:
+                    assert mon.get_local_events(tool, select.__code__) == before | mon.events.INSTRUCTION
+                assert select('other') == 13
+                raise LookupError('project failure')
+        assert (tuple(_HUB.records), _HUB.tool) == (records, tool)
+        if mon:
+            assert mon.get_local_events(tool, select.__code__) == before
+        assert select('ok') == 7
+    assert [event['value'] for event in runtime.events if event['phase'] == 'return'] == [13, 7]
+    assert not reach.issues and not runtime.issues
+
+
+def test_missing_or_rejected_binding_never_counts_as_an_unreached_handler(tmp_path, monkeypatch):
+    select, _, sites = _handler_program()
+    runtime = Runtime(tmp_path, previous={})
+    mon = getattr(sys, 'monitoring', None)
+    if mon is None:
+        with HandlerReach(runtime) as reach:
+            reach.bind(select.__code__, sites['select'])
+            assert not reach.active and not reach.hits
+        return
+    install = mon.set_local_events
+
+    def reject(tool, code, events):
+        if code is select.__code__ and events & mon.events.INSTRUCTION:
+            raise RuntimeError('binding refused')
+        install(tool, code, events)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mon, 'set_local_events', reject)
+        with HandlerReach(runtime) as reach:
+            reach.bind(select.__code__, sites['select'])
+            assert select('other') == 13
+        assert not reach.hits and any('binding refused' in issue for issue in reach.issues)
+    with HandlerReach(runtime) as reach:
+        reach.bind(select.__code__, sites['select'])
+        assert reach.hits
+        installed = mon.get_local_events(_HUB.tool, select.__code__)
+        install(_HUB.tool, select.__code__, installed & ~mon.events.INSTRUCTION)
+    assert not reach.hits and any('removed' in issue for issue in reach.issues)
+
+
+def test_failed_handler_cleanup_reports_the_failure_without_masking_project_errors(tmp_path, monkeypatch):
+    select, _, sites = _handler_program()
+    runtime = Runtime(tmp_path, previous={})
+    mon = getattr(sys, 'monitoring', None)
+    ambient = tuple(_HUB.records), tuple(_HUB.reaches), _HUB.tool
+    if mon:
+        install = mon.set_local_events
+
+        def reject_release(tool, code, events):
+            install(tool, code, events)
+            if code is select.__code__ and not events & mon.events.INSTRUCTION:
+                raise RuntimeError('release refused')
+
+        monkeypatch.setattr(mon, 'set_local_events', reject_release)
+    with pytest.raises(LookupError, match='original failure'):
+        with HandlerReach(runtime) as reach, reach.test('test_example'):
+            reach.bind(select.__code__, sites['select'])
+            tool = _HUB.tool
+            assert select('other') == 13
+            if mon:
+                assert reach.hits[('KeyError', 10)] == {'test_example'}
+            raise LookupError('original failure')
+    assert not reach.bindings and not reach.active and not reach.hits
+    assert (tuple(_HUB.records), tuple(_HUB.reaches), _HUB.tool) == ambient
+    if mon:
+        assert any('release refused' in issue for issue in reach.issues)
+        if _HUB.tool is None:
+            assert mon.get_tool(tool) is None
+        else:
+            assert not mon.get_local_events(tool, select.__code__) & mon.events.INSTRUCTION
+    else:
+        assert not reach.issues
+
+
+def test_cleanup_handler_is_observed_on_both_normal_and_exceptional_exit(tmp_path):
+    source = """def close(action, cleanup):
+    try:
+        action()
+    finally:
+        try:
+            cleanup()
+        except OSError:
+            pass
+"""
+    namespace = {}
+    exec(compile(source, 'cleanup.py', 'exec'), namespace)
+    close = namespace['close']
+
+    def fail():
+        raise LookupError('action failed')
+
+    def broken():
+        raise OSError('cleanup failed')
+
+    def ok():
+        return None
+
+    with HandlerReach(Runtime(tmp_path, previous={})) as reach:
+        reach.bind(close.__code__, [('OSError', 7, (8, 12, 8, 16))])
+        for cleanup, name in [(ok, 'clean'), (broken, 'broken')]:
+            with reach.test('normal-' + name):
+                close(ok, cleanup)
+            with reach.test('exceptional-' + name), pytest.raises(LookupError, match='action failed'):
+                close(fail, cleanup)
+    assert not reach.issues
+    assert reach.hits == ({('OSError', 7): {'normal-broken', 'exceptional-broken'}}
+                          if hasattr(sys, 'monitoring') else {})
+
+
+def test_replaced_callback_with_local_events_still_armed_invalidates_absence(tmp_path):
+    select, _, sites = _handler_program()
+    mon = getattr(sys, 'monitoring', None)
+    with HandlerReach(Runtime(tmp_path, previous={})) as reach:
+        reach.bind(select.__code__, sites['select'])
+        if mon:
+            mon.register_callback(_HUB.tool, mon.events.INSTRUCTION, lambda code, offset: None)
+        with reach.test('real_test'):
+            assert select('other') == 13
+    assert not reach.hits
+    assert bool(reach.issues) == bool(mon)
+    if mon:
+        assert any('callback' in issue for issue in reach.issues)
+
+
+def test_handler_observation_does_not_format_project_constants(tmp_path):
+    source = 'def parse(s):\n    try: return int(s)\n    except ValueError: return 0x' + 'F' * 4000
+    namespace = {}
+    exec(compile(source, 'large.py', 'exec'), namespace)
+    parse = namespace['parse']
+    with HandlerReach(Runtime(tmp_path, previous={})) as reach:
+        reach.bind(parse.__code__, [('ValueError', 3, (3, 23, 3, len(source.splitlines()[2])))])
+        with reach.test('example'):
+            assert parse('x').bit_length() == 16000
+    assert not reach.issues
+    assert reach.hits == ({('ValueError', 3): {'example'}} if hasattr(sys, 'monitoring') else {})

@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 import importlib
+import subprocess
 import sys
 import uuid
 
@@ -114,6 +115,21 @@ def test_external_debugger_is_not_removed_by_the_probe_boundary(tmp_path):
 
 
 def test_new_foreign_trace_is_retained_and_marks_the_ordinary_scope_unknown(tmp_path):
+    # Changing the process tracer must invalidate this capture without also invalidating
+    # the surrounding project's unrelated observations.
+    root = Path(__file__).resolve().parents[2]
+    script = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from tests.intent_engine.test_probe_observer_boundary import _change_trace
+_change_trace(Path(sys.argv[2]))
+"""
+    result = subprocess.run([sys.executable, '-I', '-c', script, str(root), str(tmp_path)],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _change_trace(tmp_path):
     _, index, _, _, model = project(tmp_path)
     ambient = sys.gettrace()
 

@@ -212,6 +212,37 @@ def test_twenty_unique_samples_remove_the_hook_and_later_scopes_do_not_reinstall
     assert len(runtime.readings) == 20
 
 
+@pytest.mark.parametrize('route, caller, verdict', [('pick', 'exercise', 'ok'), ('helper', 'helper', 'grey')])
+def test_repeated_opaque_inputs_keep_the_real_caller(tmp_path, monkeypatch, route, caller, verdict):
+    from flowguard.intent.anchors import collect_sources
+    from flowguard.intent.flow import Capture, Flow, Node, runtime_check
+
+    app = module(tmp_path, monkeypatch, f"""
+# flowguard: event PICK(value: object)
+def pick(value):
+    return 7
+def helper(value):
+    return pick(value)
+# flowguard: event CASE()
+def exercise():
+    return {route}(object())
+""")
+    index = collect_sources(tmp_path, [(Path(app.__file__).name, app.__name__, True)])
+    flow = Flow('READ', 'assumed: caller must be direct',
+                (Node('case', 'CASE'), Node('reading', 'PICK', phase='return', caller='case'),
+                 Node('done', 'CASE', phase='return')), (('case', 'reading'), ('reading', 'done')))
+    runtime = Runtime(tmp_path, previous={})
+    with runtime.hook(app.pick):
+        for i in range(22):
+            with Capture(tmp_path, index, str(i), models=[flow], _ordinary=True) as capture:
+                assert app.exercise() == 7
+            assert not capture.issues
+            called, = [e for e in capture.events if e.anchor == 'PICK' and e.phase == 'call']
+            assert called.caller[1] == caller, i + 1
+            assert runtime_check(flow, capture.events, index)['verdict'] == verdict, i + 1
+    assert [reading.calls for reading in runtime.readings] == [1] * 19 + [3]
+
+
 def test_refused_calls_never_take_the_hook_off_and_twenty_readings_count_them_all(tmp_path, monkeypatch):
     """A call whose arguments are no JSON data is no distinct input: forty of them leave the hook on, and a JSON call
     after them is recorded. Twenty keep a reading each and the later ones join the last, which counts every call and

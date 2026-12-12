@@ -73,19 +73,22 @@ def project_path(filename):
 def _notify(module):
     filename = getattr(module, '__file__', None)
     if filename:
-        for root, callback in tuple(_finder.observers):
-            if _finder.project(filename, root):
+        for root, callback, before in tuple(_finder.observers):
+            if before is None and _finder.project(filename, root):
                 callback(module)
 
 
 @contextmanager
-def observe_imports(root, callback, *, unwatched=()):
+def observe_imports(root, callback, *, unwatched=(), before_exec=None):
     """Offer existing imports in loader order and notify after each new verified load.
+
+    A before_exec listener instead receives new source modules before their first
+    instruction. Other loaders cannot prove that boundary and stay unobserved.
 
     An observer may already know raw filenames that have no points to bind. That only
     filters initial modules: a newly loaded module can also supply runtime event code.
     """
-    observer = (Path(root).resolve(), callback)
+    observer = (Path(root).resolve(), callback, before_exec)
     _finder.observers.append(observer)
     try:
         for module in _finder.initial_modules(observer[0]):
@@ -101,7 +104,12 @@ def observe_imports(root, callback, *, unwatched=()):
 
 class _Source(machinery.SourceFileLoader):
     def exec_module(self, module):
-        super().exec_module(module)
+        self._pending = [before for root, _, before in tuple(_finder.observers)
+                         if before is not None and _finder.project(self.path, root)]
+        try:
+            super().exec_module(module)
+        finally:
+            self._pending = ()
         _notify(module)
 
     def get_code(self, fullname):
@@ -117,10 +125,14 @@ class _Source(machinery.SourceFileLoader):
             linecache.cache.pop(self.path, None)
         _remember(fullname, self.path, fingerprint)
         if header[:4] == util.MAGIC_NUMBER and header[4:8] == b'\x03\0\0\0' and header[8:] == fingerprint:
-            return super().get_code(fullname)
-        code = self.source_to_code(source, self.path)
-        if not sys.dont_write_bytecode:
-            self.set_data(cached, _bootstrap_external._code_to_hash_pyc(code, fingerprint, checked=True))
+            code = super().get_code(fullname)
+        else:
+            code = self.source_to_code(source, self.path)
+            if not sys.dont_write_bytecode:
+                self.set_data(cached, _bootstrap_external._code_to_hash_pyc(code, fingerprint, checked=True))
+        for callback in getattr(self, '_pending', ()):
+            callback(self.path, code, source)
+        self._pending = ()
         return code
 
 
