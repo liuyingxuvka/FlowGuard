@@ -284,6 +284,7 @@ a6b3721824cd5e7bc072e2997e546cd3976c7547b65d4d00eb14badcfe6bb17e  ./candidate-ov
 8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./candidate-verified-review-cold-start/author-cold-verified.receipt
 07cf7a7cbb5262b01c6e97358707ce3f81bd03b54b15437a4773e3d4fc2419ae  ./candidate-verified-review-cold-start/candidate-cold-verified-identity.txt
 fcc12ac93d48d47c6dc2bf9261e71a0538c85980f0cdffa3d8c15266aabeb76d  ./candidate-verified-review-cold-start/candidate-cold-verified.patch
+9a48bbd3c6a12dd2a1ef2e2bd38625ba758262d9e922c8e78c844a135c62b1b9  ./catch-observation-development/reach-01.patch
 bcd1705a938c200f54dcc7ea6a885a2912e747a403297661699af377e97ec9cc  ./comparison-preflight/app-server-protocol-draft.json
 4d27c4ff7da753a11d03fabeb16f62644bef38977e1702437a6116d605f9941e  ./comparison-preflight/exact-retry-counts.json
 98c63b161b92b9d7a92f1faa94796f8d592c306e269ea3b09a7a79347d6db90a  ./comparison-preflight/report-value-counts.py
