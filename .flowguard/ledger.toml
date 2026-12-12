@@ -706,7 +706,7 @@ reason = "When the map cannot supply locations absent from a saved finding, show
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/ledger.py:handler_report:(MapError, OSError, RuntimeError)"]
-count = 1
+count = 2
 reason = "If saved observations or source identities cannot be read, show the error and mark reach unknown. No missing evidence may change the ledger verdict."
 rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
@@ -891,6 +891,11 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 count = 1
 reason = "An intent source this change kept that does not hold now, whose state at the baseline is not known because the baseline's document holds its words but the baseline's pyproject.toml cannot be read for its authority_docs, is grey with the file's text and what is wrong now, never red nor before: whether this change broke it is not known, as without a baseline, and pytest's outcome stays its own (R85)."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
+["flowguard/intent/vitest.py:_catch_reach:(MapError, OSError, RuntimeError)"]
+count = 1
+reason = "If sources or ledger evidence cannot be checked, report the error and withhold the catch observations. Preserve the actual project test results and checks."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/vitest.py:_observations:(PermissionError, FileNotFoundError)"]
 count = 1

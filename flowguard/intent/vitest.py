@@ -50,16 +50,30 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _key(cfg, commit, changed, kind, *, paths=None, retired=()):
+def _reach_context(cfg):
+    """A complete observation names the code under test, even when the comparison uses an older task start."""
+    from ..map.common import git_common_directory, git_head
+    from . import ledger
+    digest = ledger.reach_digest(cfg)
+    if digest is None:
+        return {}
+    return dict(ledger=digest, commit=git_head(cfg.root) if git_common_directory(cfg.root) is not None else None)
+
+
+def _key(cfg, commit, changed, kind, *, paths=None, retired=(), reach=None):
     """The plan's fingerprint; `kind` is part of it, as the plan's title says whether its commit is a recorded
     task start or HEAD, and so are rules.toml and known.toml, whose entries the plan keeps with their sites
     resolved. The modules of the records the plan keeps by their fields (`health.Issue`, `sources.Known`) are part of
     it too: a plan cached before one of them changed would rebuild records of fields that are no longer theirs.
-    Retired comment and declared-site findings are part of the key even without a changed TS/JS file."""
-    from ..structure.store import reader_digest
-    from . import anchors, config, health, owners, sources
+    Retired comment and declared-site findings are part of the key even without a changed TS/JS file.
+    The ledger's scope and mapped inventory can change independently of the diff. Without a diff, two concurrent
+    runs must still lease different plans if their handler sources differ."""
+    from ..map.common import content_digest
+    from ..map.inventory import list_files
+    from ..structure.store import mapped, reader_digest
+    from . import anchors, config, health, ledger, owners, sources
     from .sources import CATALOG_FILES
-    analysis = (anchors, config, health, owners, sources)
+    analysis = (anchors, config, health, ledger, owners, sources)
     own = [Path(__file__), *(Path(module.__file__) for module in analysis), *sorted(ADAPTER.glob('*.mjs'))]
     parts = [commit, kind, reader_digest(cfg.root, paths=paths), *(_digest(path.read_bytes()) for path in own)]
     for rel in [*changed, *CATALOG_FILES]:
@@ -67,6 +81,15 @@ def _key(cfg, commit, changed, kind, *, paths=None, retired=()):
         parts.append(rel + ':' + (_digest(path.read_bytes()) if path.is_file() else 'deleted'))
     if retired:
         parts.append(json.dumps(retired, ensure_ascii=False, sort_keys=True))
+    if reach is None:
+        reach = _reach_context(cfg)
+    if reach:
+        covered = ledger._scope(cfg)
+        candidates = [rel for rel in (paths if paths is not None else list_files(cfg.root)) if _ecma(rel) and covered(rel)]
+        inventory = mapped(cfg.root, candidates)
+        parts.append(json.dumps([reach, inventory]))
+        if not commit or kind == 'missing':
+            parts.extend(content_digest(cfg.root / rel) for rel in inventory)
     return _digest('\n'.join(parts).encode())[:20]
 
 
@@ -161,17 +184,11 @@ def _members(holder, obj, source, insert, shared):
 
 def _declarations(source, tree):
     from ..structure.readers.common import text
+    from ..structure.readers.ecma import module_statements
     found = {}
     locate = _coordinates(source)
-    directive = True
     first = None
-    for statement in tree.root_node.named_children:
-        if statement.type in ('hash_bang_line', 'comment'):
-            continue
-        if directive and statement.type == 'expression_statement' and [
-                child.type for child in statement.named_children if child.type != 'comment'] == ['string']:
-            continue
-        directive = False
+    for statement in module_statements(tree.root_node):
         if first is None:
             first = locate(statement.start_byte)
         inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
@@ -855,11 +872,49 @@ UNRUN_CONSTRUCTS = {'enum_declaration': 'holds an enum', 'internal_module': 'hol
 NO_BASELINE = 'no baseline'     # a copy's version at the baseline when the run has none to compare with
 
 
-def plan(cfg, commit, changed, key):
+def _catch_files(cfg, graph, sources):
+    """Plan every non-raising catch in ledger scope, independently of the functions selected for wrapping.
+    The ledger keeps the reader's display positions. Only insertion points use JavaScript UTF-16 columns."""
+    from ..map.common import content_digest, normalize_newlines
+    from . import ledger
+    covered, by_file = ledger._scope(cfg), {}
+    for row in graph.handlers():
+        if row['kind'] == 'catch' and row['non_raising'] and covered(row['file']):
+            by_file.setdefault(row['file'], []).append(row)
+    if not by_file:
+        return {}
+    mapped = {rel: (sha, error) for rel, sha, error in graph.con.execute('SELECT path, sha, parse_error FROM file')
+              if rel in by_file}
+    files = {}
+    for rel, rows in by_file.items():
+        path = cfg.root / rel
+        sha, error = mapped[rel]
+        raw = sources.get(rel)
+        if raw is None and path.is_file():
+            raw = path.read_bytes()
+        current = raw is not None and content_digest(path, data=raw) == sha
+        source = normalize_newlines(raw).removeprefix(b'\xef\xbb\xbf') if current else b''
+        locate = _coordinates(source)
+        first = rows[0].get('module_byte')
+        entry = locate(first) if current and first is not None else None
+        sites = []
+        for row in rows:
+            line, column = row['line'], row['column']
+            body = row.get('body_byte')
+            at = locate(body) if body and source[body - 1:body] == b'{' else None
+            sites.append(dict(id=f'{rel}:{line}:{column}', key=ledger._handler_key(row)[0], line=line, column=column, at=at))
+        safe = (not error and entry is not None and not rows[0].get('global_this_bound', True)
+                and all(site['at'] is not None for site in sites))
+        reach = dict(source=sha, sha=_digest(source), sites=sites, entry=entry, safe=safe)
+        files[path.as_posix()] = dict(points=[], reach=reach)
+    return files
+
+
+def plan(cfg, commit, changed, key, *, reach=None):
     """The points to observe and everything the Node adapter needs, as one JSON-ready dict. Without a baseline commit
     (`commit` None: outside Git, before the first commit, a recorded task start this repository lacks) nothing has
-    changed and only the same-name copies are planned, each with no version at the baseline (`NO_BASELINE`): as in
-    pytest, copies that disagree are then red (design 4.7, D13: the title says nothing was compared)."""
+    changed and the same-name copies have no version at the baseline (`NO_BASELINE`): as in pytest, copies that
+    disagree are then red (design 4.7, D13: the title says nothing was compared). Ledger catches need no baseline."""
     from collections import Counter
     from contextlib import closing
     from ..map.common import git_blob, git_renames
@@ -1025,11 +1080,14 @@ def plan(cfg, commit, changed, key):
                                changed=changed_source, marked=newly_marked,
                                consts=numbers.get((rel, qual), []) + extra_numbers, labels=sorted(set(strings.get((rel, qual), [])))))
         known, inputs = _catalog(cfg, graph)
+        if reach is None:
+            reach = _reach_context(cfg)
+        files = _catch_files(cfg, graph, sources) if reach else {}
+        header = dict(reach=reach) if files else {}
     groups = {}
     for point in points:
         if point['anchored']:
             groups.setdefault(point['name'], []).append(point)
-    files = {}
     from .cells import OTHER
     shared = {point['id']: (list(point['consts']), list(point['labels'])) for point in points}
     for point in points:
@@ -1043,7 +1101,7 @@ def plan(cfg, commit, changed, key):
     for point in points:
         files.setdefault(point['file'], dict(points=[]))['points'].append(point)
     return dict(key=key, root=cfg.root.as_posix(), baseline=commit, limit=LIMIT, files=files, unplanned=unplanned,
-                touched=sorted(touched), known=known, inputs=inputs, old_parameters=took)
+                touched=sorted(touched), known=known, inputs=inputs, old_parameters=took, **header)
 
 
 def _binding_edited(cfg, graph, rel, skip, old_sources, modules):
@@ -1114,8 +1172,8 @@ def _unloadable(cfg):
 def prepare(root, package=None):
     """{'status': 'on', 'plan', 'adapter', 'seconds', 'started'} with this vitest run's plan and lease stamp, or
     {'status': 'off', 'reason',
-    'seconds'} for a run that has nothing to observe (no `same NAME` mark outside test code, and no test-side one
-    this change edits or whose constant it alters, which a rule may bind: `OFF`), a baseline commit, no static test
+    'seconds'} for a run that has nothing to observe (no in-package ledger catches, no `same NAME` mark outside
+    test code, and no test-side one this change edits or whose constant it alters), a baseline commit, no static test
     wired in its package (`package`, the folder of its vitest config; the root when not given) and nothing else only
     its report says for this change: an invalid known.toml or rules.toml, or a known entry whose sites the change
     touches, which then gets a report without observations when the change edits TS/JS declarations, and an intent
@@ -1150,12 +1208,13 @@ def prepare(root, package=None):
         findings, _ = _index_findings(anchors.Index((), comments), old=frozenset())
         retired.extend(_plan_input(issue) for issue in findings)
     # Same-name functions are always planned, including runs without a source change.
-    key = _key(cfg, commit or label or '', changed, kind or 'none', paths=paths, retired=retired)
+    reach = _reach_context(cfg)
+    key = _key(cfg, commit or label or '', changed, kind or 'none', paths=paths, retired=retired, reach=reach)
     path = cfg.cache / 'vitest' / f'plan-{key}.json'
     # Without a baseline commit no diff names the files a plan has read, so such a plan is made again on every run.
     data = _held_plan(path) if commit is not None else None
     if data is None:
-        data = plan(cfg, commit, changed, key)
+        data = plan(cfg, commit, changed, key, reach=reach)
         data['inputs'].extend(retired)
         data.update(baseline=label, baseline_kind=kind)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1165,7 +1224,8 @@ def prepare(root, package=None):
     reported = bool(touched) and bool(data['inputs'] or any(touched.intersection(entry['nodes']) or files.intersection(entry['files'])
                                                             for entry in data['known']))
     refused = bool(retired) or any(issue['step'] == RETIRED_SOURCE_STEP for issue in data['inputs'])
-    on = bool(data['files'] or data['unplanned'] or reported or refused or commit is None or _wired(cfg, package))
+    observe = any(entry['points'] or _inside(cfg, file, package) for file, entry in data['files'].items())
+    on = bool(observe or data['unplanned'] or reported or refused or commit is None or _wired(cfg, package))
     if not on and (touched or any((cfg.root / rel).is_relative_to(cfg.intent) for rel in differs)):
         # an intent file that does not load is a red line only the report says (`judge`), read again on each run as
         # the plan holds no intent file
@@ -1218,9 +1278,9 @@ MODULE = GENERATED + '''
 // config): `vite build`, `vite` and `vite preview` get no plugin and start no Python, nor does a build or server
 // that a test starts (in a vitest worker, VITEST_WORKER_ID is set, also for its child processes), and the plugin
 // applies only to the servers vitest itself starts, so the software itself is never changed. In a vitest run it
-// records functions marked `flowguard: same NAME`; without one it adds nothing, unless flowguard.static.test.mjs is
-// next to this file, there is no baseline commit, known.toml or rules.toml has a line for the change or an intent
-// file does not load: then it adds the block only.
+// records functions marked `flowguard: same NAME` and observes catches in ledger scope. Without either it adds
+// only the closing block if flowguard.static.test.mjs is next to this file, there is no baseline commit,
+// known.toml or rules.toml has a line for the change or an intent file does not load.
 // Comparison runs after the tests, and FlowGuard's lines follow the test summary. Python is found as flowguard.static.test.mjs finds it: FLOWGUARD_PYTHON, then the
 // interpreter that ran `flowguard init` on this machine, recorded in @RECORDED@ (git-ignored), then `python3`,
 // `python` and, on Windows, `py -3`. When none finds the FlowGuard project package, the
@@ -1595,10 +1655,20 @@ def _observations(directory, interrupted=(), *, unreadable=None):
     return records
 
 
+def _test_labels(labels):
+    from collections import Counter
+
+    def visible(text):
+        return text if text.isprintable() else repr(text)[1:-1]
+
+    labels = {task: visible(label) for task, label in labels.items()}
+    copies = Counter(labels.values())
+    return {task: f'{label} [{visible(task)}]' if copies[label] > 1 else label for task, label in labels.items()}
+
+
 def _observed_details(cfg, records):
     """The reported Vitest test identities and input-only refusals per observation point, and the points whose
     recording stopped at twenty distinct inputs: a later call of theirs was neither recorded nor counted."""
-    from collections import Counter
     observed, refusals, stopped = {}, {}, set()
     for record in records:
         for point, tests in record.get('function_tests', {}).items():
@@ -1611,8 +1681,7 @@ def _observed_details(cfg, records):
     result = {}
     for point, tests in observed.items():
         labels = {task: f'{cfg.rel(Path(location["file"]))}::{location["name"]}' for task, location in tests.items()}
-        copies = Counter(labels.values())
-        result[point] = sorted(f'{label} [{task}]' if copies[label] > 1 else label for task, label in labels.items())
+        result[point] = sorted(_test_labels(labels).values())
     return result, refusals, stopped
 
 
@@ -2578,6 +2647,85 @@ def _test_report(tests, *, static_red=False):
                             and not only_agreement_failure))
 
 
+def _catch_reach(cfg, data, records, tests, report, package, problems):
+    """Only a complete, matching set of worker observations can establish that a catch was never entered."""
+    from ..map.common import MapError
+    from . import ledger
+    if (not data or not data.get('reach') or problems or not report.finished or report.partial
+            or not tests or tests['total_files'] is None):
+        return None
+    modules = tests['modules'].values()
+    if len({(m['project'], m['file']) for m in modules}) != tests['total_files']:
+        return None
+    labels, required = {}, set()
+    for module in modules:
+        for task, case in module['cases'].items():
+            if task in labels:
+                return None
+            labels[task] = f'{module["file"]}::{case["name"]}'
+            if case['state'] in ('passed', 'failed'):
+                required.add(task)
+    if not required:
+        return None
+    # Disambiguate against all tests, including a same-name test that missed this catch.
+    labels = _test_labels(labels)
+    inventory, sources = {}, {}
+    for filename, entry in data['files'].items():
+        if reach := entry.get('reach'):
+            path = Path(filename)
+            if not path.is_relative_to(cfg.root):
+                return None
+            file = path.relative_to(cfg.root).as_posix()
+            for site in reach['sites']:
+                inventory[site['id']] = (file, site, reach['safe'])
+            if package is None or path.is_relative_to(package):
+                sources[file] = reach['source']
+    if not sources:
+        return None
+
+    observed, hits = set(), {}
+    for record in records:
+        if 'handler_tests' not in record and 'handler_sites' not in record:
+            continue
+        tasks, sites = record.get('handler_tests'), record.get('handler_sites')
+        if (not isinstance(tasks, list) or not isinstance(sites, dict)
+                or not all(isinstance(task, str) and task in labels for task in tasks)):
+            return None
+        # Never merge a prior worker summary (e.g. an earlier watch run) with a new result for the same test.
+        task_ids = set(tasks)
+        if len(task_ids) != len(tasks) or not observed.isdisjoint(task_ids):
+            return None
+        observed.update(task_ids)
+        for ident, entered in sites.items():
+            if (ident not in inventory or not isinstance(entered, list)
+                    or not all(isinstance(task, str) and task in task_ids for task in entered)):
+                return None
+            hits.setdefault(ident, set()).update(entered)
+    # A test can skip itself after entering aroundEach. Static skips never start.
+    if not required <= observed:
+        return None
+    rows = []
+    for ident, (file, site, safe) in inventory.items():
+        if file not in sources:
+            continue
+        names = None
+        if ident in hits and safe:
+            # A dynamically skipped test might be the only visit. It proves neither coverage nor absence.
+            entered = hits[ident]
+            if not entered or not entered.isdisjoint(required):
+                names = sorted(labels[task] for task in entered if task in required)
+        rows.append([site['key'], site['line'], site['column'], names])
+    evidence = dict(data['reach'], sources=sources, sites=rows, skipped=len(labels) - len(required))
+    try:
+        if ledger.reach_digest(cfg) == evidence['ledger']:
+            _, changed = ledger._observed_handlers(cfg, evidence, vitest=True)
+            if not changed:
+                return evidence
+    except (MapError, OSError, RuntimeError) as error:
+        problems.append(f'catch observation: {error}')
+    return None
+
+
 def _report_once(root, plan_path, observations, package, *, worker_input=None):
     """Judge the run, store its lines for show --last and release its plan lease. A missing plan leaves the recorded
     calls unjudged and the static checks visible."""
@@ -2630,6 +2778,7 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
                            argument_refusals=refusals, recording_stopped=stopped, recording_complete=not reasons,
                            tests_ran=any('function_tests' in record for record in records),
                            finished=test_report.finished, partial=test_report.partial)
+    reach = _catch_reach(cfg, data, records, tests, test_report, package, reasons)
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
     if reasons:
@@ -2703,13 +2852,13 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
         ignored = signals.Ignored(ignored + static['ignored'], ignored.entries | set(static.get('ignored_entries', ())))
     # This package's slot replaces its own preparation note. The verdict already exists if the receipt cannot be kept.
     try:
-        cache.keep_last(cfg, signals.last_run(lines, ignored,
-                                              scope=cache.vitest_scope(cfg, package, partial=test_report.partial),
-                                              run='vitest', stamp=time.time(),
-                                              baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
-                                              seconds=seconds, compared=result['comparisons'], timing=timing,
-                                              function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line),
-                        release=Path(plan_path), release_started=preparation_stamp)
+        payload = signals.last_run(lines, ignored, scope=cache.vitest_scope(cfg, package, partial=test_report.partial),
+                                   run='vitest', stamp=time.time(), baseline=result['baseline'], kind=result['baseline_kind'],
+                                   title=heading, seconds=seconds, compared=result['comparisons'], timing=timing,
+                                   function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line)
+        if reach:
+            payload['handler_reach'] = dict(reach, started=preparation_stamp)
+        cache.keep_last(cfg, payload, release=Path(plan_path), release_started=preparation_stamp)
     except MapCacheError as error:
         if worker_input is None or not _report_storage_failure(error):
             raise

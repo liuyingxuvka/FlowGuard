@@ -13,6 +13,7 @@ const now = clock?.now.bind(clock);
 const stringify = JSON.stringify.bind(JSON);
 const finite = Number.isFinite;
 const apply = Reflect.apply, read = Reflect.get, own = Object.hasOwn;
+const create = Object.create, keys = Object.keys;
 const source = Function.prototype.toString;
 const Wrapper = Proxy;
 const testState = runner.expect.getState;
@@ -32,8 +33,25 @@ if (enabled && typeof runner.aroundEach === 'function') {
   const { AsyncLocalStorage } = builtin('async_hooks');
   S.testContext ??= new AsyncLocalStorage();
   S.pointTests ??= new Map();
+  const modules = runner.inject('flowguardHandlerReach') && runner.inject('flowguardTestEvidence')?.modules;
+  if (modules) {
+    S.handlerTests = create(null);
+    S.handlerSites = create(null);
+    const currentTest = S.testContext.getStore.bind(S.testContext);
+    S.registerHandlers = (ids) => {
+      for (const id of ids) S.handlerSites[id] ??= create(null);
+      return S.reach;
+    };
+    S.reach = (id) => {
+      const test = currentTest();
+      // A cycle can call a hoisted function before its module registers the remaining sites.
+      if (test?.open && own(S.handlerTests, test.id)) (S.handlerSites[id] ??= create(null))[test.id] = true;
+    };
+  }
   runner.aroundEach(async (run, { task }) => {
     S.testsRan = true;
+    // Include workers that loaded no observed modules, excluding FlowGuard's own static and session files.
+    if (modules && own(modules, task.file.id)) S.handlerTests[task.id] = true;
     const location = create(null);
     location.file = task.file.filepath;
     location.name = task.fullTestName ?? task.name;
@@ -47,7 +65,7 @@ const primitive = (value) => value === null || typeof value === 'boolean' || typ
 const types = builtin?.('util').types;
 const prototypeOf = Object.getPrototypeOf, descriptorsOf = Object.getOwnPropertyDescriptors;
 const descriptorOf = Object.getOwnPropertyDescriptor, ownKeys = Reflect.ownKeys, isArray = Array.isArray;
-const defineProperty = Object.defineProperty, create = Object.create, setPrototypeOf = Object.setPrototypeOf;
+const defineProperty = Object.defineProperty, setPrototypeOf = Object.setPrototypeOf;
 const assign = Object.assign;
 const ObjectPrototype = Object.prototype, ArrayPrototype = Array.prototype;
 const DatePrototype = Date.prototype, dateTime = DatePrototype.getTime;
@@ -147,6 +165,12 @@ if (enabled) runner.afterAll(function flush({}, suite) {
         tests.clear();
       }
       result.function_tests = coverage;
+    }
+    const handlers = S.handlerTests && keys(S.handlerTests);
+    if (handlers?.length) {
+      result.handler_tests = setPrototypeOf(handlers, null);
+      result.handler_sites = create(null);
+      for (const id of keys(S.handlerSites)) result.handler_sites[id] = setPrototypeOf(keys(S.handlerSites[id]), null);
     }
     write(result, 'write the observation summary');
   } catch (error) {

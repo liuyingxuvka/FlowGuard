@@ -463,6 +463,19 @@ def _inline_import_type_error(error):
             and [child.type for child in arguments.named_children if child.type not in COMMENTS] == ['string'])
 
 
+def module_statements(program):
+    """Module statements after the hashbang and directive prologue, where a recorder can be installed."""
+    directive = True
+    for statement in program.named_children:
+        if statement.type in ('hash_bang_line', 'comment'):
+            continue
+        if directive and statement.type == 'expression_statement' and [
+                child.type for child in statement.named_children if child.type != 'comment'] == ['string']:
+            continue
+        directive = False
+        yield statement
+
+
 def extract(root, rel, data, module, is_test):
     from .registry import language_for
     from .context import propagate_names
@@ -747,6 +760,35 @@ def extract(root, rel, data, module, is_test):
             if item.type not in FUNCTIONS | CLASSES:
                 stack.extend(item.named_children)
 
+    def module_binds_global_this():
+        """A module helper sees module bindings, including a var inside a block, but no catch or function locals.
+        Treat an escaped identifier in a binding as a possible spelling of globalThis."""
+        if b'globalThis' not in source and b'\\u' not in source:
+            return False
+        for item in own_nodes(tree.root_node):
+            if item.type == 'import_specifier':
+                binding = field(item, 'alias') or field(item, 'name')
+            elif item.type in ('import_clause', 'namespace_import', 'import_alias', 'import_require_clause'):
+                binding = next((child for child in item.named_children if child.type == 'identifier'), None)
+            elif item.type == 'variable_declarator' and (item.parent.type == 'variable_declaration'
+                    or item.parent.parent.type in ('program', 'export_statement')):
+                binding = field(item, 'name')
+            elif item.type == 'for_in_statement' and text(field(item, 'kind'), source) == 'var':
+                binding = field(item, 'left')
+            elif item.type == 'assignment_expression' and item.children[0].type == 'using':
+                binding = field(item, 'left')
+            elif item.type in ('function_declaration', 'generator_function_declaration', 'class_declaration',
+                               'abstract_class_declaration', 'enum_declaration', 'internal_module', 'module'):
+                binding = field(item, 'name')
+            else:
+                continue
+            if binding is None:
+                continue
+            names = {text(binding, source)} if binding.type == 'type_identifier' else bound_names(binding)
+            if any(name == 'globalThis' or '\\u' in name for name in names):
+                return True
+        return False
+
     def logged(statement):
         """`console.error(...)`, `logger.warn(...)`, `this.logger.info(...)`: a statement that only logs."""
         call = unwrap(statement.named_children[0]) if statement.type == 'expression_statement' and statement.named_children else None
@@ -869,6 +911,7 @@ def extract(root, rel, data, module, is_test):
             ends=ending(body, handed | ({'throw'} if any(item.type == 'throw_statement' for item in throws) else set()),
                         parameters),
             body=text(body, source), **({'body_key': fingerprint(body, source)} if body is not None else {}),
+            body_byte=body.start_byte + 1 if body is not None and source.startswith(b'{', body.start_byte) else None,
             **position(node, source)))
 
     # ---- string literals that decide or name a value -----------------------------------------
@@ -2281,6 +2324,12 @@ def extract(root, rel, data, module, is_test):
     module_raisers = raising_helpers()
     names, mutations = scoped_names(tree.root_node)
     visit(tree.root_node, shadows=frozenset(names | mutations))
+    catches = [row for row in out['handlers'] if row['non_raising']]
+    if catches and not tree.root_node.has_error:
+        entry = next(module_statements(tree.root_node), None)
+        hidden = module_binds_global_this()
+        for row in catches:
+            row.update(module_byte=entry.start_byte if entry is not None else None, global_this_bound=hidden)
     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']
     possible_objects = {row['name'] for row in out['value_sets'] if row['kind'] == 'const-object'}
     possible_objects.update(row['alias'] for row in out['bindings'] if row['name'] not in ('default', '*'))
