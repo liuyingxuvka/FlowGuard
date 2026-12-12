@@ -1,0 +1,44 @@
+{
+  "after": {
+    "repo": {
+      "kind": "pytest",
+      "matched_tests": false,
+      "native": {
+        "errors": 1,
+        "exit": 1,
+        "failed": 0,
+        "stopped": ""
+      },
+      "selection": []
+    }
+  },
+  "before": {
+    "repo": {
+      "kind": "pytest",
+      "matched_tests": false,
+      "native": {
+        "errors": 0,
+        "exit": 0,
+        "failed": 0,
+        "stopped": ""
+      },
+      "selection": []
+    }
+  },
+  "failing_collection_argv": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--continue-on-collection-errors"
+  ],
+  "full_argv": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "retains_valid_ordinary_test": true,
+  "scope": "synthetic before control for preserving the full pytest receipt",
+  "source": "69b8dec41080247f04e248317122eb778565728f"
+}

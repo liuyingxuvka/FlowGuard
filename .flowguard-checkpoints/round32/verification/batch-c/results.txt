@@ -1,0 +1,4 @@
+original exact original confirmed before fault, reported FileNotFoundError
+body exact original confirmed before fault, reported FileNotFoundError
+invalid-sidecar exact original confirmed before fault, reported ValueError
+missing-sidecar exact original confirmed before fault, reported FileNotFoundError

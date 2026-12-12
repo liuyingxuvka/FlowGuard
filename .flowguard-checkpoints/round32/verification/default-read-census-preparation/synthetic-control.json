@@ -1,0 +1,20 @@
+{
+  "kind": "synthetic-control-only",
+  "prisma": {
+    "non_null_column_declarations": 2,
+    "optional_column_declarations": 1
+  },
+  "python": {
+    "map_getattr_rows": 4,
+    "map_rows_without_default_operand": 1,
+    "syntax_default_without_field_binding": 1,
+    "syntax_occurrences_with_default": 4,
+    "typed_known_optional_dataclass_control": 1,
+    "typed_pydantic_requiredness_unproven": 1,
+    "typed_unique_required_dataclass_control": 1
+  },
+  "ts": {
+    "nullish_default_syntax_occurrences": 2,
+    "zod_number_keys_with_bounds_including_optional_and_nullable": 3
+  }
+}
