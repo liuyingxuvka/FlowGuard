@@ -1,0 +1,2 @@
+loosened: ledger: ledger.py:handler_report:(MapError, OSError, RuntimeError) entry changed (count +1) -> name it in your report; loosening an agreement is the owner's decision
+loosened: ledger: vitest.py:_catch_reach:(MapError, OSError, RuntimeError) entry added -> name it in your report; loosening an agreement is the owner's decision

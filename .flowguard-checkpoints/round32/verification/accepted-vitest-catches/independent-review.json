@@ -1,0 +1,8 @@
+{
+  "decision": "accept",
+  "sha256": "7e8eb5d6c04508af06a26ae8b10ad859285708518d09a443f809e83b7625a82c",
+  "reviewer": "Two independent cumulative reviews of the Vitest runtime, source plan, worker matching, cache and ledger",
+  "review": "Both accepted the final patch after reproducing and rechecking query imports, dynamic skips and escaped titles. Confirmed distinct native IDs for same-name cases, duplicate worker rejection, skipped-only visits unobserved, package isolation and late results preserving newer evidence. The runner can label an excluded test as skipped. The summary explicitly limits its evidence to observed tests on matching sources and gives the skipped or excluded count. Copied function text can contain observation code, though detached execution was checked.",
+  "parent": "f5ec7302f5a2700bb920c09b541b4aa4487eb476",
+  "tree": "cfc0223a99b8f3a686285654548629ee71fa8349"
+}
