@@ -515,6 +515,14 @@ e533569eea652fb9f3cfc08441f4d47bb6ec23440af83fbfd651bbc265be88b4  ./structural-r
 6cd90464c2b3defefd91a8bbabf616eadad97b65d77b744cfe1bd67363bdde9f  ./structural-review-canonical-gate/run-author-approved.sh
 0be70f86fde65a86e94d09e881ab0c2f1d07480d9f05b9a1d9709162c241bff2  ./structural-review-canonical-gate/start-next.sh
 42dbd2ff90f004c7400cb53a54e397185bc616f25744cab172fecda7a3a1f334  ./structural-review-canonical-gate/u16d-proof-preflight.md
+23a92291af8d599ea856b6c0b905c62330f8e886a7f1035a8bd264799071e0f9  ./structural-review-compatibility-repair/candidate-compat.identity
+adfde969f5410246f62c3fc3ca8573d958c8eaac0575572cb5eb361547148e35  ./structural-review-compatibility-repair/candidate-compat.patch
+f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae  ./structural-review-compatibility-repair/compat-repair-targeted.receipt
+4ab8588d7c56e3681645b8c07a17553a4d503bf6b6067e07b26472bfa1375b9f  ./structural-review-compatibility-repair/compat-review.json
+f78ecc9e5371ec572f6f24a9f6524b4cc8667ff1a6de6cd22802a5efd69ae42a  ./structural-review-compatibility-repair/legacy-label-v1.toml
+8406c844a33c25f3899f6db7d5e9e7171e9e4bf4167d13df68dc5ff6272b3326  ./structural-review-compatibility-repair/recover-initial-failure.py
+2a438902ae050e64bc5fcdd8dbd9ebf56a515d0c145d2a73593577e5cabf3040  ./structural-review-compatibility-repair/retry-compat-when-diagnosed.sh
+3efbe3c5369b6c02ec0117448b679d46b686cfe76ae159c802b421599eabff72  ./structural-review-compatibility-repair/run-author-compat.sh
 d8f5a66469816d88acd77a828760f06a10b0efd85624a63090a19419078ecce2  ./structural-review-proof-initial/candidate-initial.identity
 d3c6a61442949e1e2b3aadfbc5ee27fc6f44411f8e968573e421120bb86ab297  ./structural-review-proof-initial/candidate-initial.patch
 b04401c8d5b107459ba0bedb70e4b7ee12b061bfcdcec35ec2cd30523a2e2e42  ./structural-review-proof-initial/legacy-writer-v1.toml
