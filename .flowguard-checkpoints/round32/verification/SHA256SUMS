@@ -360,6 +360,13 @@ b1056822227efec8e21ae629e4f89ee5f4758357c6d8c90e78d896ff4a5f01a9  ./reviewed-nat
 19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/spot9.receipt
 19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/spot90.receipt
 a784e0bb32176863fe49004459a96c98c4c45866eb133969b313f746cb3ecb2f  ./reviewed-native-failure/verification.md
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./reviewed-question-brief/author-focused.receipt
+a305ab0e70c94b36e81b419c3ac3054b4e056b3f4a506b6b1dcfe1b8cac67124  ./reviewed-question-brief/brief-counts.json
+1314b45483d3c680fcb0a57fa960b778cbc671cc6b65812593809e12a01ce096  ./reviewed-question-brief/final-scoped.json
+7846dbf23a98db37514b681875fd5e4d4dc8f90c8a3d1d28798894e54c40928c  ./reviewed-question-brief/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./reviewed-question-brief/independent-focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./reviewed-question-brief/ledger.receipt
+26e3170bd9e73e0150dee0ce076e0107bc98e76e9d9ce7609864282a8a3fdb31  ./reviewed-question-brief/verified-candidate-identity.txt
 0056d13458de1b4317c28673c3aa3e30ac18eca4fd367021d50913ebd98da7f5  ./reviewed-run-report/direct.receipt
 9bb58593513664f531b1a5531e463822371dc87373f387b9261ca222872cfa3b  ./reviewed-run-report/independent-review.md
 294b91e958c513910677b941b94c817d4bc83e311e5646285de0d5b3964e71b7  ./reviewed-run-report/nearby.receipt
