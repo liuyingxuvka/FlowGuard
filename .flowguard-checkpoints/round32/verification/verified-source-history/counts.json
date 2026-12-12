@@ -1,0 +1,32 @@
+{
+  "absent_path_occurrences": {},
+  "archived_paths_observed": 48,
+  "archived_paths_with_multiple_versions": 0,
+  "coverage": {
+    "invalid_catalog_inputs": 0,
+    "python_path_observations_examined": 47566
+  },
+  "distinct_refs": {
+    "catalog": 16
+  },
+  "head": {
+    "catalog": {
+      "holds-via-pick": 1,
+      "holds-via-request": 15
+    }
+  },
+  "head_coverage": {
+    "invalid_catalog_inputs": 0,
+    "python_path_observations_examined": 2
+  },
+  "history": {
+    "catalog": {
+      "holds-via-pick": 12,
+      "holds-via-request": 4127
+    }
+  },
+  "history_range_commits": 769,
+  "missing_vetted_versions": {},
+  "scans_requested": "head-and-history",
+  "transitions": {}
+}

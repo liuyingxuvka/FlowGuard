@@ -1,0 +1,9 @@
+# Visibility of unverified agreements in the daily report
+
+A read-only display exercise by Codex on the tree 5b411db10ae5df49064a3a76fe322ad4e093f4ac. The previous accepted run is 060fdf8eb98a7fc686d9a215e33d35340cf193a6. No changes to FlowGuard, its tests, or its recorded results are included. This is not a release score or an independent AI trial.
+
+Run python signal-check.py with this source tree visible. summary-input.json preserves the two affected comparison rows and the selection notice from that run. All per-source explanations except the selection marker have been left out of the display fixture. The daily text without them matches the original report. No comparison outcome or check is recomputed. The other examples are synthetic. signal-compare.json captures both views.
+
+The selection notice in 22 available acceptance logs from U10a through U17a reported that every configured test file and intent check was selected. Each of the 22 reports had the same backlog line. This observation is about this repository only. The full suite is not guaranteed to have run merely by selecting those paths. Those summaries alone do not tell us which checks were omitted. The stored U17a observations show two unverified comparisons on one rule. The first view folded both behind a selection notice, and the prototype made both names visible. Neither proves a bug in the rule.
+
+Follow up while working on daily coverage reporting. Limit any compact wording to the specific selection notice when actionable items compete for the same line. Keep single notices, ordinary scope failures, explicitly required test selectors, untouched history, owner-controlled exceptions, original counts and complete explanations. Check mixed active and inactive cases, the existing display budget and a second project check with unresolved dependencies plus an unverified agreement. Do not infer an end-to-end or blind-user improvement from these display fixtures.

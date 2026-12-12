@@ -1,0 +1,47 @@
+[
+  {
+    "detail": [
+      "not compared: SENTINEL_CHECK is called inside another function, not by the scenario test itself; another input cannot be put into that call -> strengthen or split the lower contract",
+      "flowguard:not-compared:review"
+    ],
+    "function": "",
+    "kind": "not compared",
+    "name": "not compared:INTENT_SENTINEL[flowguard.intent.plugin.sentinel:cells]",
+    "places": [
+      "tests/intent/archive_and_sources.py:69",
+      "flowguard/intent/plugin.py:2612",
+      "docs/intent-contracts.md"
+    ],
+    "step": "not a failure",
+    "text": "INTENT_SENTINEL[flowguard.intent.plugin.sentinel:cells]"
+  },
+  {
+    "detail": [
+      "not compared: SENTINEL_CHECK is called inside another function, not by the scenario test itself; another input cannot be put into that call -> strengthen or split the lower contract",
+      "flowguard:not-compared:review"
+    ],
+    "function": "",
+    "kind": "not compared",
+    "name": "not compared:INTENT_SENTINEL[flowguard.intent.plugin.sentinel:rows]",
+    "places": [
+      "tests/intent/archive_and_sources.py:69",
+      "flowguard/intent/plugin.py:2612",
+      "docs/intent-contracts.md"
+    ],
+    "step": "not a failure",
+    "text": "INTENT_SENTINEL[flowguard.intent.plugin.sentinel:rows]"
+  },
+  {
+    "detail": [
+      "flowguard:not-compared:scope"
+    ],
+    "function": "",
+    "kind": "not compared",
+    "name": "check:test selection used the full scope",
+    "places": [
+      "flowguard/__main__.py"
+    ],
+    "step": "selected all configured test files and intent checks",
+    "text": "test dependencies in flowguard/__main__.py (+297 more; show --last)"
+  }
+]

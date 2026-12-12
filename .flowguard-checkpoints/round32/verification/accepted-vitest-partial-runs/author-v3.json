@@ -1,0 +1,61 @@
+{
+  "accepted_parent": "0473f1dadaed388c334f9f08e6ee911ea5643e24",
+  "tree": "cc6704d6426f5977677c35f06b6f3c0006ff782e",
+  "patch_sha256": "6b0fcee47f86e74f47a4b3f88f31221df4cceab0d9b56bd387daffc68d37e0b5",
+  "new_task": {
+    "exit": 0,
+    "fully_drained": true,
+    "reaped_descendants": 0
+  },
+  "targeted": {
+    "exit": 0,
+    "fully_drained": true,
+    "reaped_descendants": 60,
+    "passed": 59,
+    "selection": "targeted-v3/selection.txt"
+  },
+  "pinned_vitest": "4.1.11",
+  "worker_reference": {
+    "vitest": {
+      "counted_processes": 2,
+      "stdin_bytes": 285
+    },
+    "vitest again": {
+      "counted_processes": 2,
+      "stdin_bytes": 285
+    }
+  },
+  "static_guard_skip_controls": {
+    "clean_skip_tests_row_verified": true,
+    "agreement_only_tests_row": null,
+    "agreement_only_native_end_at_worker": null,
+    "ordinary_and_agreement_tests_row": "tests: 0 passed, 1 failed; 2 skipped"
+  },
+  "static_guard_bail": {
+    "tests_row": null,
+    "native_end": {
+      "reason": "interrupted",
+      "unhandled_errors": 0
+    }
+  },
+  "same_plan_reverse_completion": {
+    "exit": 0,
+    "fully_drained": true,
+    "reaped_descendants": 1,
+    "same_prepared_plan": true,
+    "after_newer_finishes_lease_for_older_stays": true,
+    "after_newer_finishes_lease_for_newer_stays": false,
+    "after_both_finish_no_leases": true,
+    "seed_complete_raw_preserved_after_newer": true,
+    "seed_complete_raw_preserved_after_both": true,
+    "partial_scopes_after_newer": [
+      "last_lines:vitest-partial:."
+    ],
+    "partial_scopes_after_both": [
+      "last_lines:vitest-partial:."
+    ],
+    "seed_slot_count": 1,
+    "both_native_filtered_cases_passed": true
+  },
+  "handoff_v01_v08_wording_present": false
+}

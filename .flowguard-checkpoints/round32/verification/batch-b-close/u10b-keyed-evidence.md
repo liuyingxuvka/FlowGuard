@@ -1,0 +1,17 @@
+# U10b preparation against the reviewed U10a draft
+
+This is an off-tree read-through. It does not implement U10b or change the package. The U10a input reviewed here has tree 4297012a and hash 97a72acb. Apply the late P1 rule before interpreting the examples in the earlier plan. The complete original scenario table remains absent from the handoff.
+
+## Native evidence
+
+Read the typed tests receipt through its existing reader. At normal scale an item stores its selected state and its actual phases. A selected item with no phases remains distinct from unknown selection. Two reports with the same ID can be separate selected items, or be two attempts for one selected item. Use the recorded selected and reported counts for duplicate items to keep the native selection and early-end denominator. The plain map and optional executions do not turn a retry into a second selected test. A default Pytest parent report becomes failed for a failed subtest. Include separately captured failed subtests when the native terminal plugin did not reclassify the parent. Setup-only runs need truthful wording because the ordinary test body did not run. A failed collection cannot contribute a count for uncollected items.
+
+The independent real wrapper, duplicate, bail, rerun, subtests, and saved legacy examples used for U10a have sanitized observations under the review directory. Continue to use ordinary controls for native verdicts. The exact same test cannot be inferred to have run in a newly started process from an older complete receipt. Distinguish genuine selected cases that ran, explicitly skipped/deselected cases, and a registered ID never reached.
+
+## Product owners and display
+
+The native owner is Observations and the pytest finish hooks in plugin.py. The existing SignalReports bridge supplies _check and the final invocation in cli.py. Pass real native evidence at that bridge, with per-batch provenance so multiple check batches cannot silently overwrite a previous failure or inflate the distinct selected-test count. The no-pytest route can be distinguished directly from this bridge, including a cached check. The output owners are signals.title and the existing tests_line slot of signals.render_block. Use run_report._run_lines and the brief's fact assembly for the saved and early-start views. Maintain the preserved older receipt state and the established one report block.
+
+A fully successful run keeps the ordinary short display. A successful subset carries the title note. An eligible tests line goes directly below the title and before the first red. A FlowGuard-only red does not qualify on its own. A check that started no native pytest batch gets the title note and no extra tests line. An actual native no-test run keeps its native exit and gets the eligible output. Keep using the agreed full-suite instruction for an eligible partial case. U10c owns finer origin classification and U10d the internal-error paths. Avoid adding a second origin policy in this step.
+
+Suggested controls are the verified one-file positive, a selected file that did not collect, native no-selection, setup-only, successful subset, project failure with and without a FlowGuard red, and the exact fee-drift sample with FlowGuard-only red. Preserve its two direct reasons and compact three lines. Include one check run from a warm valid cache that did not invoke pytest, one that actually calls it, and a synthetic multi-batch case where a later pass cannot erase an earlier native failure.

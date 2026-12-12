@@ -1,0 +1,30 @@
+{
+  "author-integrated": {
+    "passed": 215,
+    "failed": 1,
+    "failed_cases": []
+  },
+  "author-repair-targeted": {
+    "passed": 15,
+    "failed": 1,
+    "failed_cases": [
+      "tests/intent_engine/test_structure_inventory.py::test_review_of_field_declarations_names_the_split_enum_and_effective_sql_check"
+    ]
+  },
+  "author-final": {
+    "passed": 220,
+    "failed": 1,
+    "failed_cases": [
+      "tests/intent_engine/test_structure_inventory.py::test_review_of_field_declarations_names_the_split_enum_and_effective_sql_check"
+    ]
+  },
+  "locator-targeted": {
+    "passed": 27,
+    "failed": 3,
+    "failed_cases": [
+      "tests/intent_engine/test_backlog_reviews.py::test_delete_review_expires_when_the_selector_import_changes",
+      "tests/intent_engine/test_backlog_reviews.py::test_review_can_name_a_typescript_interface",
+      "tests/intent_engine/test_backlog_reviews.py::test_pair_review_expiry_names_a_separately_edited_registration"
+    ]
+  }
+}

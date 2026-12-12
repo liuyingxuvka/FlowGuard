@@ -1,0 +1,19 @@
+diff --git a/flowguard/intent/owners.py b/flowguard/intent/owners.py
+index 06020b3d..07649503 100644
+--- a/flowguard/intent/owners.py
++++ b/flowguard/intent/owners.py
+@@ -1365,9 +1365,12 @@ def _pair_review_basis(pairs, owner, target, missing, members, unconfirmed):
+     nodes = {}
+     for ident in operation_nodes:
+         node = graph.node(ident)
+-        if node is None or position_spelling(graph, ident) == ident:
++        if node is None or node['kind'] not in ('function', 'method'):
+             return (), ()
+-        nodes[ident] = position_spelling(graph, ident)
++        site = position_spelling(graph, ident)
++        if site == ident:
++            return (), ()
++        nodes[ident] = site
+     if len(nodes) != len(set(nodes.values())):
+         return (), ()
+     sites.update(nodes[ident] for ident in members)

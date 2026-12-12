@@ -1,0 +1,85 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index d142314e..41a22691 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2652,7 +2652,7 @@ def _uncovered_alone(issues, deliveries, index):
+ def check(cfg, *, everything=False, deep=False, base=None):
+     """Run the one ordinary pytest route; source validation executes no code. The 4.3 block at the end: the findings
+     of its pytest batch (`plugin.collect_signals().deliveries`), its own (the intent results, the comments, the
+-    same-name copies no batch compared) and the static ones with copy discovery (`_owner_findings`), through one
++    same-name copies) and the static ones with copy discovery (`_owner_findings`), through one
+     `signals.collect`, one line per (kind, name, function); `everything` (`--all`) lists every old finding and has no
+     budget. The first line counts FlowGuard's own seconds: its batch's
+     and check's own work besides pytest; the lines are kept for `show --last` with that first line, and a place is
+@@ -2693,11 +2693,13 @@ def check(cfg, *, everything=False, deep=False, base=None):
+     issues, lines = _index_findings(index, old=found.old_parameters)
+     own.issues += issues
+     own.lines += lines
+-    # A same-name group the batch compared (a changed copy it observed, or copies it found differing) is its own.
+-    compared = {item['name'] for part in reports for item in part['items'] if item.get('file')}
+-    compared |= {name for part in reports for name in part.get('checked_copies', ())}
+-    compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
+-    compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
++    # A test batch can compare a group on only some inputs. Full checks still try its source witnesses.
++    compared = set()
++    if not everything:
++        compared = {item['name'] for part in reports for item in part['items'] if item.get('file')}
++        compared |= {name for part in reports for name in part.get('checked_copies', ())}
++        compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
++        compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
+     copy_updates = {}
+     same_issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
+                                                            found.old_parameters, memos=cache.sealed_copy_results(cfg),
+diff --git a/tests/intent_engine/test_owner_copies.py b/tests/intent_engine/test_owner_copies.py
+index cf6b4743..000fd3ae 100644
+--- a/tests/intent_engine/test_owner_copies.py
++++ b/tests/intent_engine/test_owner_copies.py
+@@ -706,6 +706,48 @@ def test_check_leaves_the_choice_between_copies_when_none_is_the_owner(tmp_path)
+                    '-> decide which copy is right, then make the others agree'], text
+ 
+ 
++def test_same_value_norule_reported_by_all(tmp_path):
++    # The ordinary test observes one Boolean input. The complete check must still try the other one.
++    reference = '# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> int:\n    return 1 if enabled else 0\n'
++    peer = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
++    test = 'from checkout import live_quote\n\ndef test_disabled():\n    assert live_quote(False) == 0\n'
++    _project(tmp_path, {'checkout.py': reference, 'exporter.py': peer, 'tests/test_quote.py': test})
++    agreeing = _git(tmp_path, 'rev-parse', 'HEAD').strip()
++    exporter = tmp_path / 'exporter.py'
++    exporter.write_text(peer.replace('return 1', 'return 2'), encoding='utf-8')
++    _git(tmp_path, 'add', 'exporter.py')
++    _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Diverge on True')
++
++    def disagreements(output):
++        return [line for line in output.splitlines() if line.startswith(('before: same QUOTE ', 'red: same QUOTE:'))]
++
++    result = _pytest(tmp_path)
++    assert result.returncode == 0 and '1 passed' in result.stdout and not disagreements(result.stdout), _text(result)
++    code, text = _check(tmp_path)
++    assert code == 0 and not disagreements(text), text
++
++    witness = ('on enabled=True: the reference checkout.py:live_quote returns 1, exporter.py:export_quote returns 2 '
++               '-> make exporter.py:export_quote agree with the reference')
++    code, text = _check(tmp_path, '--all')
++    before = ['before: same QUOTE disagreed at task start ' + witness]
++    assert code == 0 and 'test_disabled PASSED' in text and disagreements(text) == before, text
++    shown = _cli_fixture.last(tmp_path)
++    assert disagreements(shown) == before, shown
++
++    code, text = _check(tmp_path, '--all', '--base', agreeing)
++    red = ['red: same QUOTE: ' + witness]
++    assert code == 1 and disagreements(text) == red, text
++
++    # When the project tests also observe the mismatch, report that pair only once.
++    (tmp_path / 'tests/test_quote.py').write_text(test + '    assert live_quote(True) == 1\n', encoding='utf-8')
++    code, text = _check(tmp_path, '--all', '--base', agreeing)
++    assert code == 1 and disagreements(text) == red, text
++
++    exporter.write_text(peer, encoding='utf-8')
++    code, text = _check(tmp_path, '--all', '--base', agreeing)
++    assert code == 0 and not disagreements(text), text
++
++
+ KNOWN_LIMIT = (
+     '[known.limit]\nsites = ["limits.py:chart", "limits.py:calendar"]\nwhy = "the copies disagree at 4"\nact = "ask"\n'
+     'ask = "which limit is right?"\nfinding = "same:LIMIT"\n')

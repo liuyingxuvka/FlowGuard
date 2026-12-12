@@ -1,0 +1,25 @@
+{
+  "tests": {
+    "311": {
+      "passed": 389,
+      "skipped": 2,
+      "unverified": 18
+    },
+    "312": {
+      "passed": 389,
+      "skipped": 2,
+      "unverified": 18
+    },
+    "313": {
+      "passed": 389,
+      "skipped": 2,
+      "unverified": 18
+    }
+  },
+  "notices": [
+    "loosened: ledger: plugin.py:Observations._handler_inputs:(MapError, OSError) entry added -> name it in your report; loosening an agreement is the owner's decision",
+    "loosened: ledger: runtime.py:HandlerReach.__exit__:(RuntimeError, ValueError, OSError) entry added -> name it in your report; loosening an agreement is the owner's decision",
+    "loosened: ledger: runtime.py:HandlerReach.bind:(RuntimeError, ValueError, OSError) entry added -> name it in your report; loosening an agreement is the owner's decision"
+  ],
+  "tree": "bc34a6693ee8cd0a1d6549f78ff73519ea2264b7"
+}

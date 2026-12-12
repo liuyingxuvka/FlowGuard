@@ -1,0 +1,12 @@
+{
+  "actual_code_change_line": [
+    "impact: AGENTS.md:3 describes app.ts, which this change edits -> reread that text and correct it if it no longer holds"
+  ],
+  "after_unrelated_generated_refresh": [
+    "impact: rules: rule.demo text changed since task start (source R7 unchanged) | AGENTS.md:3 describes app.ts, which this change edits -> reread that text and correct it if it no longer holds"
+  ],
+  "combined_lines": [
+    "FlowGuard 7.0 (since cfbec21): 0 red, 2 impact",
+    "impact: rules: rule.demo text changed since task start (source R7 unchanged) | AGENTS.md:3 describes app.ts, which this change edits -> reread that text and correct it if it no longer holds"
+  ]
+}

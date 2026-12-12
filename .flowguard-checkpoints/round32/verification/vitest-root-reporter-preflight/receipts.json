@@ -1,0 +1,110 @@
+{
+  "no-file": {
+    "command": [
+      "node",
+      "./node_modules/vitest/vitest.mjs",
+      "run",
+      "--reporter=json",
+      "does-not-exist.test.mjs"
+    ],
+    "event_counts": {
+      "after-set-server": 1,
+      "configure": 1,
+      "root-close": 1,
+      "root-end": 1,
+      "root-init": 1,
+      "root-start": 1
+    },
+    "events": [
+      {
+        "type": "configure"
+      },
+      {
+        "reporterCopies": 1,
+        "root": true,
+        "type": "after-set-server"
+      },
+      {
+        "root": true,
+        "type": "root-init"
+      },
+      {
+        "specifications": 0,
+        "type": "root-start"
+      },
+      {
+        "cases": [],
+        "errors": 0,
+        "modules": 0,
+        "reason": "failed",
+        "type": "root-end"
+      },
+      {
+        "type": "root-close"
+      }
+    ],
+    "exit": 1,
+    "native_json": true
+  },
+  "selected": {
+    "command": [
+      "node",
+      "./node_modules/vitest/vitest.mjs",
+      "run",
+      "--reporter=json",
+      "selected.test.mjs"
+    ],
+    "event_counts": {
+      "after-set-server": 1,
+      "configure": 1,
+      "global-setup": 1,
+      "global-teardown": 1,
+      "root-close": 1,
+      "root-end": 1,
+      "root-init": 1,
+      "root-module-end": 1,
+      "root-start": 1
+    },
+    "events": [
+      {
+        "type": "configure"
+      },
+      {
+        "reporterCopies": 1,
+        "root": true,
+        "type": "after-set-server"
+      },
+      {
+        "root": true,
+        "type": "root-init"
+      },
+      {
+        "specifications": 1,
+        "type": "root-start"
+      },
+      {
+        "type": "global-setup"
+      },
+      {
+        "type": "root-module-end"
+      },
+      {
+        "cases": [
+          "passed"
+        ],
+        "errors": 0,
+        "modules": 1,
+        "reason": "passed",
+        "type": "root-end"
+      },
+      {
+        "type": "global-teardown"
+      },
+      {
+        "type": "root-close"
+      }
+    ],
+    "exit": 0,
+    "native_json": true
+  }
+}

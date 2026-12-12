@@ -1,0 +1,96 @@
+{
+  "head": "9024b7bdf27eb04ee84496d70427e5a187e0b57a",
+  "tree": "defe826ba0d310949388f920872f476cee1227d0",
+  "counts": [
+    {
+      "fixture": "intent",
+      "command": "check --static",
+      "observed": 34,
+      "original": 34,
+      "allowance": 0,
+      "stages_loaded": 15,
+      "stages_saved": 0,
+      "project": {
+        ".flowguard/rules.toml": 1,
+        "app/__init__.py": 2,
+        "app/fees.py": 4,
+        "app/orders.py": 2,
+        "docs/fees.md": 2,
+        "policy.txt": 1,
+        "pyproject.toml": 13,
+        "tests/intent/window.py": 3,
+        "tests/test_fees.py": 2,
+        "tests/test_flowguard_intent.py": 2,
+        "tests/test_orders.py": 2
+      },
+      "passes": true
+    },
+    {
+      "fixture": "intent",
+      "command": "new-task",
+      "observed": 70,
+      "original": 70,
+      "allowance": 0,
+      "stages_loaded": 15,
+      "stages_saved": 0,
+      "project": {
+        ".flowguard/rules.toml": 6,
+        "app/__init__.py": 4,
+        "app/fees.py": 6,
+        "app/orders.py": 4,
+        "docs/fees.md": 4,
+        "policy.txt": 3,
+        "pyproject.toml": 26,
+        "tests/intent/window.py": 5,
+        "tests/test_fees.py": 4,
+        "tests/test_flowguard_intent.py": 4,
+        "tests/test_orders.py": 4
+      },
+      "passes": true
+    },
+    {
+      "fixture": "rules",
+      "command": "check --static",
+      "observed": 31,
+      "original": 31,
+      "allowance": 6,
+      "stages_loaded": 15,
+      "stages_saved": 0,
+      "project": {
+        ".flowguard/requests/R1.json": 3,
+        ".flowguard/requests/R1.md": 4,
+        ".flowguard/rules.toml": 1,
+        "app/__init__.py": 2,
+        "app/fees.py": 2,
+        "app/orders.py": 2,
+        "policy.txt": 1,
+        "pyproject.toml": 12,
+        "tests/test_fees.py": 2,
+        "tests/test_orders.py": 2
+      },
+      "passes": true
+    },
+    {
+      "fixture": "rules",
+      "command": "new-task",
+      "observed": 64,
+      "original": 64,
+      "allowance": 6,
+      "stages_loaded": 15,
+      "stages_saved": 0,
+      "project": {
+        ".flowguard/requests/R1.json": 3,
+        ".flowguard/requests/R1.md": 6,
+        ".flowguard/rules.toml": 6,
+        "app/__init__.py": 4,
+        "app/fees.py": 4,
+        "app/orders.py": 4,
+        "policy.txt": 3,
+        "pyproject.toml": 26,
+        "tests/test_fees.py": 4,
+        "tests/test_orders.py": 4
+      },
+      "passes": true
+    }
+  ]
+}

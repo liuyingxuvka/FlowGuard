@@ -1,0 +1,36 @@
+{
+  "authored-before": {
+    "failed": 1,
+    "passed": 1,
+    "failed_cases": [
+      "tests/intent_engine/test_owner_copies.py::test_same_value_norule_reported_by_all"
+    ]
+  },
+  "overlap-before": {
+    "failed": 2,
+    "passed": 1,
+    "failed_cases": [
+      "tests/intent_engine/test_owner_copies.py::test_check_all_does_not_repeat_a_pair_inside_a_broader_same_finding",
+      "tests/intent_engine/test_owner_copies.py::test_check_all_leaves_ask_open_when_same_disagreement_cannot_be_classified"
+    ]
+  },
+  "complete-focused": {
+    "failed": 1,
+    "passed": 8,
+    "failed_cases": [
+      "tests/intent_engine/test_owner_copies.py::test_check_all_leaves_ask_open_when_same_disagreement_cannot_be_classified"
+    ]
+  },
+  "final-author": {
+    "failed": 0,
+    "passed": 138,
+    "failed_cases": []
+  },
+  "mixed-kind-before": {
+    "failed": 1,
+    "passed": 1,
+    "failed_cases": [
+      "tests/intent_engine/test_owner_copies.py::test_check_all_keeps_old_and_new_disagreements_of_the_same_pair"
+    ]
+  }
+}

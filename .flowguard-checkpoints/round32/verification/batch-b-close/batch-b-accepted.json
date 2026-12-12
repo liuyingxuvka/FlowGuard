@@ -1,0 +1,28 @@
+{
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check",
+    "--all",
+    "--deep"
+  ],
+  "commit": "69b8dec41080247f04e248317122eb778565728f",
+  "exit": 0,
+  "flowguard": {
+    "before": 2,
+    "impact": 1,
+    "not_compared": 35,
+    "red": 0
+  },
+  "reaped_descendants": 1486,
+  "tests": {
+    "deselected": 1,
+    "passed": 3863,
+    "skipped": 2,
+    "subtests_passed": 28,
+    "unverified": 32,
+    "warnings": 3
+  },
+  "tree": "c512a26f3e28ed2ea9fb110dd56aab72b2476713"
+}

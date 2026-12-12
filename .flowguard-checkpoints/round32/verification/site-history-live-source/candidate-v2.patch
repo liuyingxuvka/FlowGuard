@@ -1,0 +1,967 @@
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index 54051966..71a08c5f 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -248,6 +248,10 @@ Whether resembling same-named functions must stay separate (a build script that
+ `python -m flowguard show rules` lists both files with each source's state, and `python -m flowguard check --static` checks those sources without running the suite. `show NAME`, `show PATH` and `show RULE_ID` (with its anchors) begin with the entries whose sites or finding name it (a site's symbol, the model or object holding it or a Prisma field's `table.column`, in any letter case; a site's last dotted part, and then the line names that site; for a path, a site in that file or folder or a
+ `source` quoting a document there; also an entry whose why or ask holds, as the code spells it, an exact `Model.field`, a constant a non-test file declares or the path), in the brief's words with `(python -m flowguard show known.<id>)`, then the Markdown texts whose about marker names it, its file or a folder holding it (`described by docs/x.md:3 (about backend/src/services/)`), then the intent rules anchored there, the `rules.toml` rules they cite, the flowguard comment agreements that name the
+ function or field (`Model.*` its table's columns too), sit right above the function or are written in that file (one found through a last dotted part names that function), and the last run's lines at that function or file (`before (last run): ...`, five without `--full`). A site copied from `show known.<id>` (`path:symbol`) prints that symbol's facts; a bare id (`show percent-scale`) prints the entry; words (`show "percent scale"`) also list the entries whose why or ask shares one.
++For an open `ask` entry, `show known.<id>` compares the current site with Git's proven recording of the
++question. `check --static --all` lists aged questions and unavailable comparisons. A question and its code
++committed together compare from that commit. A shallow history may lack the recording.
++
+ A Markdown file's view is headed `document` and lists its about markers and generated regions with their lines, each region with whether it is up to date; a file the map does not read, or a folder without one, says so in one line.
+ 
+ When Git establishes a file rename, FlowGuard compares the old code at its new location. A function renamed in the same file can keep its identity when its fingerprint is unique. Replacing a marked copy with a direct import of its reference gives an impact line. Deleting a copy without that import, or removing its comment while the function stays, remains a loosened agreement. A known site that no longer resolves stays an input problem.
+diff --git a/.flowguard/ledger.toml b/.flowguard/ledger.toml
+index b4a14301..d02716c1 100644
+--- a/.flowguard/ledger.toml
++++ b/.flowguard/ledger.toml
+@@ -523,6 +523,11 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；
+ rule = "legacy"
+ reviewed = "A lower result outside its declared input domain is a red mismatch instead of a missing observation. The report keeps the actual case and the field or parameter mismatch reason."
+ 
++["flowguard/intent/history.py:known_pins:(MapError, OSError, UnreadableConfig)"]
++count = 1
++reason = "Show the original Git, file-read or historical configuration error on the affected question. A failed read cannot give the question a fingerprint or establish that its code still matches."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
+ ["flowguard/intent/history.py:_probe:(MapError, OSError, ValueError, SyntaxError, TypeError, ImportError, AttributeError, NotMutable)"]
+ count = 1
+ reason = "A Git, source, import or callable validation failure makes the previous observation unknown with its original type and text. It cannot prove the current literal regression. Unexpected proof failures reach the caller."
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index af9a6357..5c55e444 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -33,7 +33,7 @@ CACHE_LAYOUT = {
+     'map.sqlite': dict(keys={'brief_counts', 'task_backlog_preview', 'build', 'built_at', 'reader_digest', 'reader_parts',
+                             'static_map_findings',
+                             'ledger_handler_facts', 'ledger_evaluation', 'label_groups', 'copy_groups', 'writer_groups'},
+-                        prefixes=('baseline_facts:',),
++                        prefixes=('baseline_facts:', 'known_pin_record:', 'known_pin_sites:'),
+                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part',
+                                'import_declaration'}),
+     'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 1fb0ddb8..db337b20 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -756,18 +756,22 @@ def show_catalog(cfg, query, full=False):
+     from .differences import display
+     from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive, wording
+     found = catalog(cfg)
+-    if query.startswith('known.') and (entry := found.known.get(query.partition('.')[2])) and entry.act == 'reviewed':
++    table, _, wanted = query.partition('.')
++    entry = found.known.get(wanted) if table == 'known' else None
++    if entry is not None and entry.act == 'reviewed':
+         return _show_review(cfg, entry.finding, (entry,))
+-    resolved, unresolved = [], []
++    resolved, unresolved, pins = [], [], {}
+     if found.known:                     # only a known entry's sites need the map
+         with closing(build(cfg.root, roots=cfg.roots)) as graph:
+             from .owners import Change, baseline
+             resolved, unresolved = catalog_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
++            if entry is not None and entry.act == 'ask':
++                from .history import known_pins
++                pins = known_pins(cfg, graph, (entry,))
+     sites = {entry.id: entry for entry in resolved}
+     problems = [*found.issues, *unresolved]
+     archive, data, runs = shared_archive(cfg.root), cache.read(cfg), cache.read_runs(cfg)
+     cited = citing(data['summary']['rules'])
+-    table, _, wanted = query.partition('.')
+     rules = [rule for rule in found.rules.values() if query == 'rules' or table == 'rule' and rule.id == wanted]
+     entries = [entry for entry in found.known.values() if query == 'rules' or table == 'known' and entry.id == wanted]
+     if query != 'rules':     # the entry's own problem, and its file's (an entry of an invalid file is not read)
+@@ -801,6 +805,9 @@ def show_catalog(cfg, query, full=False):
+         for site in entry.sites:
+             lines.append(f'    site {site}' + ('' if entry.id in sites or entry.act == 'reviewed'
+                                               else ' (see the input problem below)'))
++        if pin := pins.get(entry.id):
++            lines.append('    ' + pin.text)
++            lines.extend('    ' + detail for detail in pin.detail)
+         if entry.finding:
+             state = (f'python -m flowguard show {entry.finding} checks the review now' if entry.act == 'reviewed'
+                      else _finding_state(runs, entry))
+@@ -2838,7 +2845,12 @@ def static_check(cfg, *, everything=False, base=None):
+         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
+         saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
+         if everything and not target:
++            from .history import known_pins
+             catalog = sources.catalog(cfg)
++            for identifier, pin in known_pins(cfg, graph, catalog.known.values()).items():
++                if pin.state != 'fresh':
++                    lines.append(signals.Line('known', f'known-pin:{identifier}', '', f'known.{identifier}: {pin.text}',
++                                              places=catalog.known[identifier].sites, detail=pin.detail))
+             inventory = health.inventory_items(graph, found, catalog.known.values(), reviewable=bool(baseline) and base is None)
+             reviewable_copies = {item.name for item in inventory if item.category == 'copies' and item.can_review}
+             if reviewable_copies:
+diff --git a/flowguard/intent/history.py b/flowguard/intent/history.py
+index e2ba5f29..ffdbbe4f 100644
+--- a/flowguard/intent/history.py
++++ b/flowguard/intent/history.py
+@@ -4,9 +4,13 @@ from __future__ import annotations
+ import ast
+ import inspect
+ import json
++import os
+ from pathlib import Path
++import re
++from dataclasses import dataclass
+ 
+-from flowguard.map.common import MapError, content_digest, git_blob, git_blob_batches, git_run, normalize_newlines
++from flowguard.map.common import (MapError, content_digest, git_blob, git_blob_batches, git_common_directory, git_head,
++                                  git_path_object, git_read_scope, git_run, normalize_newlines, sha256_bytes)
+ from .cache import scan
+ 
+ 
+@@ -43,6 +47,292 @@ def check(cfg, base=None):
+     return red
+ 
+ 
++_BLAME_ROW = re.compile(rb'([0-9a-f]{40}(?:[0-9a-f]{24})?) [0-9]+ ([0-9]+)(?: [0-9]+)?')
++_PIN_RECORD = 'known_pin_record:v1:'
++_PIN_SITES = 'known_pin_sites:v1:'
++
++
++@dataclass(frozen=True)
++class KnownPin:
++    state: str
++    text: str
++    detail: tuple[str, ...] = ()
++
++
++def _known_pin_context(root, *, verify=False):
++    """The exact HEAD and real shallow roots. Replacement graphs do not attest a committed recording."""
++    from flowguard.map.records import _shallow_boundaries
++
++    common = git_common_directory(root)
++    if common is None or (head := git_head(root)) is None:
++        return None, 'not pinned: no committed Git history'
++    if verify:
++        head = git_run(root, 'rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
++    refs = os.environ.get('GIT_REPLACE_REF_BASE', 'refs/replace/')
++    if git_run(root, 'for-each-ref', '--format=%(refname)', refs).stdout or (common / 'info/grafts').exists() \
++            or os.environ.get('GIT_GRAFT_FILE'):
++        return None, 'not pinned: Git replacement or graft history cannot attest this question'
++    return (head, sorted(_shallow_boundaries(root, fresh=True))), ''
++
++
++def _known_content(raw):
++    from .sources import _load
++
++    if raw is None:
++        return {}
++    data, _ = _load(raw)
++    if data is None or not isinstance(entries := data.get('known', {}), dict):
++        return None
++    return entries
++
++
++def _question(fields):
++    """An asked date or a permutation of the same sites does not record a new question."""
++    from .sources import KNOWN_KEYS
++
++    return (tuple(sorted(set(fields['sites']))), *(fields[key] for key in KNOWN_KEYS if key not in ('asked', 'sites')))
++
++
++def _question_at(cfg, revision, records, identifier):
++    from .sources import _known_entry
++
++    if records is None:
++        return None
++    if not isinstance(value := records.get(identifier), dict):
++        return ()
++    fields, problems = _known_entry(cfg, value, revision)
++    return () if problems else _question(fields)
++
++
++def _known_blame(root, head, path):
++    """(origin, boundary) for each physical line, from complete porcelain rows."""
++    held, line, boundary = {}, None, False
++    data = git_run(root, 'blame', '--line-porcelain', '--ignore-revs-file', '', head, '--', path).stdout
++    for raw in data.split(b'\n'):
++        if match := _BLAME_ROW.fullmatch(raw):
++            line = int(match[2])
++            commit, boundary = match[1].decode('ascii'), False
++        elif line is not None and raw == b'boundary':
++            boundary = True
++        elif line is not None and raw.startswith(b'\t'):
++            held[line] = commit, boundary
++            line = None
++    return held
++
++
++def _known_ancestors(cfg, head, path):
++    """Path history with unchanged commits elided and all merge parents retained by Git's parent rewriting."""
++    output = git_run(cfg.root, 'log', '--full-history', '--parents', '--topo-order', '--no-follow', '--no-renames',
++                     '--no-show-signature', '--no-notes', '--no-color', '--format=%H %P', head, '--', path).stdout
++    ancestry = {row[0]: tuple(row[1:]) for raw in output.decode('ascii').splitlines() if (row := raw.split())}
++    blobs = git_blob_batches(cfg.root, {revision: [path] for revision in ancestry}, verify_allowed=(0,))
++    by_data, records = {}, {}
++    for revision in ancestry:
++        selected = blobs.get(revision, {})
++        raw = selected[path] if path in selected else git_blob(cfg.root, revision, path)
++        if raw not in by_data:
++            by_data[raw] = _known_content(raw)
++        records[revision] = by_data[raw]
++    return ancestry, records
++
++
++def _known_origin(cfg, head, boundaries, blame, identifier, material, ancestry, records):
++    """Find one complete recording, following every same-record parent without ordering branches by dates."""
++    parents = {parent for held in ancestry.values() for parent in held}
++    starts = [head] if head in ancestry else list(ancestry.keys() - parents)
++    states = {revision: _question_at(cfg, revision, record, identifier) for revision, record in records.items()}
++    unknown = 'not pinned: Git history does not prove one complete recording of this question'
++    if not starts or any(states.get(origin) != material for origin in starts):
++        return '', unknown
++    seen, origins, cutoffs = set(), set(), set()
++    while starts:
++        revision = starts.pop()
++        if revision in seen:
++            continue
++        seen.add(revision)
++        if revision in boundaries:
++            cutoffs.add(revision)
++            continue
++        previous = ancestry[revision]
++        if any(states.get(parent) is None for parent in previous):
++            return '', unknown
++        same = [parent for parent in previous if states[parent] == material]
++        if same:
++            starts.extend(same)
++        else:
++            origins.add(revision)
++    if cutoffs:
++        named = cutoffs & {commit for commit, boundary in blame if boundary}
++        return '', f'not pinned (history ends at {min(named or cutoffs)[:7]})'
++    if len(origins) == 1:
++        return next(iter(origins)), ''
++    return '', unknown
++
++
++def _known_pin_key(prefix, value):
++    return prefix + sha256_bytes(json.dumps(value, separators=(',', ':')).encode('utf-8'))
++
++
++def _known_pin_cached(con, key):
++    row = con.execute('SELECT v FROM meta WHERE k=?', (key,)).fetchone()
++    return json.loads(row[0]) if row else None
++
++
++class _HistoricalPins:
++    """Shared historical reader and disposable commit/path results for one pulled report."""
++
++    def __init__(self, graph, pending):
++        self.graph, self.pending = graph, pending
++        self.paths, self.models = {}, {}
++        reader = graph.con.execute("SELECT v FROM meta WHERE k='reader_digest'").fetchone()
++        self.reader = reader[0] if reader else ''
++
++    def _paths(self, revision):
++        from ..structure.readers.registry import language_for
++        from ..structure.store import ignored, mapped, project_config
++
++        if revision not in self.paths:
++            graph = self.graph
++            raw = graph._baseline_bytes(revision, 'pyproject.toml')
++            settings = project_config(graph.root, data=raw or b'', keys=('exclude',))
++            sources = [path for path in graph._baseline_files(revision) if language_for(path)]
++            self.paths[revision] = set(mapped(graph.root, sources, ignored(graph.root, settings)))
++        return self.paths[revision]
++
++    def _models(self, revision):
++        from ..structure.readers.prisma import Models
++        from ..structure.readers.registry import language_for, module_name
++
++        if revision not in self.models:
++            rows = []
++            for path in sorted(self._paths(revision)):
++                if language_for(path) == 'prisma':
++                    schema = self.graph._baseline_part(revision, path, module_name(path), 'schema')
++                    if schema and not schema['errors']:
++                        rows.append((path, schema))
++            self.models[revision] = Models(rows)
++        return self.models[revision]
++
++    def at(self, revision, site):
++        from .sources import historical_site_pin
++        from ..structure.readers.registry import language_for, module_name
++
++        path, colon, symbol = site.rpartition(':')
++        path = path if colon else site
++        key = _known_pin_key(_PIN_SITES, (revision, path, self.reader))
++        held = self.pending.get(key)
++        if held is None:
++            held = _known_pin_cached(self.graph.con, key) or {}
++        if symbol in held:
++            return held[symbol]
++        if path not in self._paths(revision):
++            return None
++        language = language_for(path)
++        module = path.removesuffix('.py').replace('/', '.') if language == 'python' else module_name(path)
++        pinned = historical_site_pin(self.graph, revision, site, module, lambda: self._models(revision))
++        if pinned is not None:
++            self.pending[key] = dict(held, **{symbol: pinned})
++        return pinned
++
++
++def _compare_question(graph, history, revision, sites, read_current):
++    from .sources import site_pin
++
++    changed, absent, same = [], [], []
++    for site in dict.fromkeys(sites):
++        before = history.at(revision, site)
++        now = site_pin(graph, site, read_current=read_current)
++        if before is None or now is None:
++            absent.append(f'not pinned: {site} has no comparable {"recorded" if before is None else "current"} source')
++        elif before != now:
++            changed.append(f'{site} changed since this question was recorded at {revision[:7]}')
++        else:
++            same.append(f'{site} matches the recorded source at {revision[:7]}')
++    detail = (*changed, *absent, *same)
++    if changed:
++        return KnownPin('stale', 'recorded question may be stale: ' + changed[0], detail[1:])
++    if absent:
++        return KnownPin('unavailable', detail[0], detail[1:])
++    return KnownPin('fresh', f'code still matches this question at {revision[:7]}', detail)
++
++
++def _compare_known(cfg, graph, entries, context, pending):
++    from functools import cache
++    from .sources import KNOWN, KNOWN_KEYS, _bytes_at, known_spans
++
++    head, boundaries = context
++    raw = _bytes_at(cfg, None, KNOWN)
++    current = _known_content(raw)
++    blob = git_path_object(cfg.root, head, KNOWN)
++    held = git_run(cfg.root, 'cat-file', 'blob', blob).stdout if blob else None
++    recorded = _known_content(held)
++    spans = known_spans(held, recorded) if held and recorded is not None else {}
++    compared, counts = {}, []
++    for entry in entries:
++        identifier = entry.id
++        material = _question({key: getattr(entry, key) for key in KNOWN_KEYS})
++        if _question_at(cfg, None, current, identifier) != material or _question_at(cfg, head, recorded, identifier) != material:
++            compared[identifier] = KnownPin('unavailable', 'not pinned: this question has no matching committed record')
++        elif identifier not in spans:
++            compared[identifier] = KnownPin('unavailable', 'not pinned: the recorded question has no proved TOML span')
++        else:
++            counts.append((entry, material, spans[identifier]))
++    origins = history_rows = None
++    history = _HistoricalPins(graph, pending)
++    read_current = cache(Path.read_bytes)
++    for entry, material, span in counts:
++        key = _known_pin_key(_PIN_RECORD, (blob, span))
++        saved = _known_pin_cached(graph.con, key)
++        if isinstance(saved, dict) and saved.get('context') == [head, boundaries]:
++            revision = saved['revision']
++        else:
++            if origins is None:
++                origins = _known_blame(cfg.root, head, KNOWN)
++            first, last = span
++            evidence = [origins.get(line) for line in range(first, last + 1)]
++            if not all(evidence):
++                compared[entry.id] = KnownPin('unavailable', 'not pinned: Git blame did not cover the complete record')
++                continue
++            if history_rows is None:
++                history_rows = _known_ancestors(cfg, head, KNOWN)
++            revision, problem = _known_origin(cfg, head, set(boundaries), evidence, entry.id, material, *history_rows)
++            if problem:
++                compared[entry.id] = KnownPin('unavailable', problem)
++                continue
++            pending[key] = dict(context=[head, boundaries], revision=revision)
++        compared[entry.id] = _compare_question(graph, history, revision, entry.sites, read_current)
++    if _bytes_at(cfg, None, KNOWN) != raw:
++        return None
++    return compared
++
++
++def known_pins(cfg, graph, entries):
++    """Pulled evidence for active owner questions. A Git failure is named and cannot reset a question's age."""
++    from .cache import put_meta
++    from ..structure.store import UnreadableConfig
++
++    ask = [entry for entry in entries if entry.act == 'ask']
++    if not ask:
++        return {}
++    try:
++        with git_read_scope(cfg.root):
++            context, problem = _known_pin_context(cfg.root)
++            if problem:
++                return {entry.id: KnownPin('unavailable', problem) for entry in ask}
++            pending = {}
++            result = _compare_known(cfg, graph, ask, context, pending)
++            if result is None or _known_pin_context(cfg.root, verify=True)[0] != context:
++                return {entry.id: KnownPin('unavailable', 'not pinned: Git or the question changed during comparison')
++                        for entry in ask}
++            if pending:
++                with graph.con:
++                    for key, value in pending.items():
++                        put_meta(graph.con, key, json.dumps(value))
++            return result
++    except (MapError, OSError, UnreadableConfig) as error:
++        return {entry.id: KnownPin('unavailable', f'not pinned: {error}') for entry in ask}
++
++
+ def self_confirmed(cfg, rule, engine):
+     """Derive green* from the row's semantic introduction, without a second ledger.
+ 
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index 06060adf..eb7b628e 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -439,6 +439,43 @@ def _load(raw):
+         return None, str(error)
+ 
+ 
++def known_spans(raw, entries):
++    """Committed known-table spans proved against decoded entries, excluding separators and fake headers in strings."""
++    lines = normalize_newlines(raw).removeprefix(b'\xef\xbb\xbf').split(b'\n')
++    starts = []
++    for index, line in enumerate(lines):
++        if not line.lstrip().startswith(b'['):
++            continue
++        header, _ = _load(line)
++        if header is not None:
++            prefix, _ = _load(b'\n'.join(lines[:index]))
++            if prefix is not None:
++                starts.append((index, header, prefix))
++    spans = {}
++    for (first, header, prefix), end in zip(starts, [*(row[0] for row in starts[1:]), len(lines)]):
++        named = header.get('known', {})
++        if len(header) != 1 or not isinstance(named, dict) or len(named) != 1:
++            continue
++        identifier, body = next(iter(named.items()))
++        if body != {} or identifier not in entries or identifier in prefix.get('known', {}):
++            continue
++        expected = {'known': {identifier: entries[identifier]}}
++        last = end
++        while last > first + 1 and (not lines[last - 1].strip() or lines[last - 1].lstrip().startswith(b'#')):
++            last -= 1
++        # A multiline value can end on a line beginning with '#'. Once the complete record parses, the
++        # remaining blank and comment lines are separators. Find that first complete end.
++        while last < end:
++            middle = (last + end) // 2
++            if _load(b'\n'.join(lines[first:middle]))[0] == expected:
++                end = middle
++            else:
++                last = middle + 1
++        if _load(b'\n'.join(lines[first:last]))[0] == expected:
++            spans[identifier] = first + 1, last
++    return spans
++
++
+ def _input(name, subject, place, problems, step, files, *, fresh=True, touched=False):
+     """The input finding of an invalid catalog file or entry: red in every run (D4), it closes and checks nothing.
+     Its line names the file or entry once, as its subject (`red: known.x: act is one of ...`): `place` (the file, or
+@@ -1421,9 +1458,16 @@ def _schema_pin(schema, symbol, models, source):
+     return _pin_digest(_pin_facts(facts)) if facts is not None else None
+ 
+ 
++_PIN_NODE_KINDS = ('function', 'method', 'class', 'const', 'interface', 'enum')
++
++
++def _pin_node_data(raw):
++    from ..structure import store
++    return raw if isinstance(raw, dict) else store.unpack(raw)
++
++
+ def _file_pin(rows, language):
+     from functools import cache
+-    from ..structure import store
+     from ..structure.api import _ANONYMOUS_POSITION
+     from ..structure.readers.registry import ECMA
+ 
+@@ -1433,7 +1477,7 @@ def _file_pin(rows, language):
+         return _pin_digest(sorted((qual, fp) for qual, _, fp, _ in rows))
+     # A duplicate declaration can acquire a line suffix on itself or an enclosing scope. Rebuild its name from
+     # the exact scope recorded by the reader. Anonymous callbacks use the same spelling as the map's move check.
+-    positional = {qual: store.unpack(raw) for qual, kind, _, raw in rows
++    positional = {qual: _pin_node_data(raw) for qual, kind, _, raw in rows
+                   if kind != 'const' and '@' in qual}
+ 
+     @cache
+@@ -1448,16 +1492,38 @@ def _file_pin(rows, language):
+     return _pin_digest(sorted((stable(qual), fp) for qual, _, fp, _ in rows))
+ 
+ 
+-def site_pin(graph, site):
++def _code_pin(path, symbol, rows, source):
++    from ..structure.readers.registry import ECMA, language_for
++    from .anchor_syntax import _declared_name
++
++    language = language_for(path)
++    if not symbol:
++        return _file_pin(rows, language)
++    candidates = [fp for qual, kind, fp, raw in rows if kind in ('function', 'method', 'class')
++                  and (_declared_name(path, qual, _pin_node_data(raw)) if language in ECMA else qual) == symbol]
++    constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
++
++    def declarations():
++        data = source()
++        return _declarations(path, data, symbol) if data is not None else None
++
++    candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations)
++    if declared is None or len(candidates) + len(declared) != 1:
++        return None
++    if candidates:
++        return candidates[0]
++    return constants[0] if constants else _pin_digest(declared[0])
++
++
++def site_pin(graph, site, *, read_current=None):
+     """The mapped source fingerprint of a site, or None when no unique declaration can be pinned.
+ 
+     A named code declaration keeps its map fingerprint, or the semantic stamp of an unindexed constant.
+     Whole files use only real declarations. A schema site uses its own fact rows, regardless of their positions
+-    or which functions write it. This does not declare new valid catalog sites or change what the map can read.
++    or which functions write it. A pulled comparison supplies a shared read_current for proof that the live file
++    still matches the map's source. Other callers keep the map snapshot and verify any additional bytes they need.
+     """
+-    from ..structure import store
+-    from ..structure.readers.registry import ECMA, SCHEMA_LANGUAGES, language_for
+-    from .anchor_syntax import _declared_name
++    from ..structure.readers.registry import SCHEMA_LANGUAGES, language_for
+ 
+     path, colon, symbol = site.rpartition(':')
+     path, symbol = (path, symbol) if colon else (site, '')
+@@ -1465,35 +1531,53 @@ def site_pin(graph, site):
+     if held is None or held[0] or colon and not symbol:
+         return None
+ 
++    file = graph.root / path
++    snapshot = None
++
+     def source():
+-        file = graph.root / path
+-        data = file.read_bytes()
++        if snapshot is not None:
++            return snapshot
++        data = file.read_bytes() if read_current is None else read_current(file)
+         return data if content_digest(file, data=data) == held[1] else None
+ 
++    if read_current is not None:
++        snapshot = source()
++        if snapshot is None:
++            return None
+     language = language_for(path)
+     if language in SCHEMA_LANGUAGES:
+         rows = [schema for file, schema in graph._schema_rows() if file == path]
+         if len(rows) != 1 or not rows[0]:
+             return None
+         return _schema_pin(rows[0], symbol, graph._models, source)
+-    rows = graph.con.execute("SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN "
+-                             "('function', 'method', 'class', 'const', 'interface', 'enum')", (path,)).fetchall()
+-    if not colon:
+-        return _file_pin(rows, language)
+-    candidates = [fp for qual, kind, fp, raw in rows if kind in ('function', 'method', 'class')
+-                  and (_declared_name(path, qual, store.unpack(raw)) if language in ECMA else qual) == symbol]
+-    constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
++    slots = ','.join('?' * len(_PIN_NODE_KINDS))
++    rows = graph.con.execute(f'SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN ({slots})',
++                             (path, *_PIN_NODE_KINDS)).fetchall()
++    return _code_pin(path, symbol, rows, source)
+ 
+-    def declarations():
+-        data = source()
+-        return _declarations(path, data, symbol) if data is not None else None
+ 
+-    candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations)
+-    if declared is None or len(candidates) + len(declared) != 1:
++def historical_site_pin(graph, revision, site, module, models):
++    """Apply the same site projection to the map's facts and bytes from one immutable revision."""
++    from flowguard.map.common import is_test_file
++    from ..structure.readers.registry import SCHEMA_LANGUAGES, language_for
++
++    path, colon, symbol = site.rpartition(':')
++    path, symbol = (path, symbol) if colon else (site, '')
++    language = language_for(path)
++    if language is None or colon and not symbol:
+         return None
+-    if candidates:
+-        return candidates[0]
+-    return constants[0] if constants else _pin_digest(declared[0])
++    facts = graph._baseline_facts(revision, path, module, is_test_file(path))
++    if not facts or facts['parse_error']:
++        return None
++
++    def source():
++        return graph._baseline_bytes(revision, path)
++
++    if language in SCHEMA_LANGUAGES:
++        return _schema_pin(facts['schema'], symbol, models, source)
++    rows = [(node['qual'], node['kind'], node['fp'], node.get('raw', {}))
++            for node in facts['nodes'] if node['kind'] in _PIN_NODE_KINDS]
++    return _code_pin(path, symbol, rows, source)
+ 
+ 
+ def site_navigation(graph, catalog):
+diff --git a/flowguard/map/records.py b/flowguard/map/records.py
+index 7ad58236..e712079b 100644
+--- a/flowguard/map/records.py
++++ b/flowguard/map/records.py
+@@ -313,13 +313,17 @@ def _addition_rows(root, path, *, all_refs=False):
+     return _cached_history((root, path, all_refs), read)
+ 
+ 
+-def _shallow_boundaries(root):
++def _shallow_boundaries(root, *, fresh=False):
+     def read():
+-        if git_run(root, "rev-parse", "--is-shallow-repository").stdout.strip() != b"true":
++        if fresh:
++            shallow, listing = git_run(root, "rev-parse", "--is-shallow-repository", "--git-path", "shallow").stdout.splitlines()
++        else:
++            shallow = git_run(root, "rev-parse", "--is-shallow-repository").stdout.strip()
++            listing = git_run(root, "rev-parse", "--git-path", "shallow").stdout if shallow == b"true" else b""
++        if shallow != b"true":
+             return set()
+-        listing = git_run(root, "rev-parse", "--git-path", "shallow").stdout
+         return set((root / os.fsdecode(listing).strip()).read_text(encoding="ascii").splitlines())
+-    return _cached_history((root, "shallow boundaries"), read)
++    return read() if fresh else _cached_history((root, "shallow boundaries"), read)
+ 
+ 
+ def _ancestor(root, earlier, later):
+diff --git a/tests/intent_engine/test_known_history.py b/tests/intent_engine/test_known_history.py
+new file mode 100644
+index 00000000..eef1db94
+--- /dev/null
++++ b/tests/intent_engine/test_known_history.py
+@@ -0,0 +1,336 @@
++"""Follow complete ask records through real Git history and its existing pulled views."""
++from contextlib import closing
++import sqlite3
++import tomllib
++
++from _pure_helpers import call, git, write
++from flowguard.intent import history, sources
++
++
++RECORDS = '.flowguard/known.toml'
++SITE = 'fees.py:charge'
++
++
++def _question(why='Choose the charge.', site=SITE, name='charge'):
++    return (f'[known.{name}]\nact = "ask"\nwhy = "{why}"\n'
++            f'ask = "Which behavior should stay?"\nsites = ["{site}"]\n')
++
++
++def _code(value):
++    return f'def charge(cents):\n    return cents + {value}\n'
++
++
++def _commit(root, label):
++    git(root, 'add', '-A')
++    git(root, 'commit', '-qm', label)
++    return git(root, 'rev-parse', 'HEAD').decode().strip()
++
++
++def _project(root, record):
++    root.mkdir()
++    git(root, 'init', '-q')
++    write(root, '.gitignore', '.flowguard/cache/\n')
++    write(root, 'fees.py', _code(2))
++    write(root, RECORDS, record)
++    return _commit(root, 'Record a question against the first source')
++
++
++def _view(root, capsys, *args, status=0):
++    code, out, err = call(root, capsys, *args)
++    assert code == status, (out, err)
++    return out
++
++
++def _pin_keys(root, prefix):
++    path = root / '.flowguard/cache/map.sqlite'
++    with closing(sqlite3.connect(path)) as conn:
++        return conn.execute('SELECT k, v FROM meta WHERE k LIKE ? ORDER BY k', (prefix + '%',)).fetchall()
++
++
++def test_known_history_distinguishes_code_changes_and_record_edits(tmp_path, capsys):
++    root = tmp_path / 'project'
++    first_question = _question() + '\n' + _question('Independent question.', name='independent')
++    initial = _project(root, first_question)
++    assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
++
++    write(root, 'fees.py', '# A source comment only\n' + _code(2))
++    _commit(root, 'Explain the charge')
++    assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
++
++    write(root, 'fees.py', _code(5))
++    _commit(root, 'Change the charge calculation')
++    expected = f'recorded question may be stale: {SITE} changed since this question was recorded at {initial[:7]}'
++    assert expected in _view(root, capsys, 'show', 'known.charge')
++    assert expected in _view(root, capsys, 'check', '--static', '--all')
++    assert expected in _view(root, capsys, 'show', '--last')
++    for args in (('check', '--static'), ('check',), ('new-task',), ('show', 'rules')):
++        assert 'recorded question may be stale' not in _view(root, capsys, *args)
++
++    administrative = _question().replace('why =', 'asked = "2026-01-02"\nwhy =')
++    write(root, RECORDS, _question('Updated unrelated question.', name='independent') + '\n' + administrative)
++    _commit(root, 'Move the original table and note the date it was asked')
++    assert expected in _view(root, capsys, 'show', 'known.charge')
++
++    replacement = _question('The question now concerns the new calculation.')
++    write(root, 'fees.py', _code(7))
++    write(root, RECORDS, replacement)
++    assert 'not pinned: this question has no matching committed record' in _view(root, capsys, 'show', 'known.charge')
++    moved = _commit(root, 'Record new words alongside the code they concern')
++    assert f'code still matches this question at {moved[:7]}' in _view(root, capsys, 'show', 'known.charge')
++
++
++def test_identical_blob_reintroduction_cannot_keep_the_old_record_pin(tmp_path, capsys):
++    root = tmp_path / 'project'
++    record = _question()
++    initial = _project(root, record)
++    original_blob = git(root, 'rev-parse', f'{initial}:{RECORDS}')
++    assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    original_record_keys = _pin_keys(root, 'known_pin_record:')
++    assert len(original_record_keys) == 1
++
++    write(root, 'fees.py', _code(19))
++    write(root, RECORDS, _question('A distinct intervening proposal.'))
++    _commit(root, 'Replace the question and calculation')
++    write(root, RECORDS, record)
++    revived = _commit(root, 'Reintroduce the original words at the new calculation')
++    assert original_blob == git(root, 'rev-parse', f'{revived}:{RECORDS}')
++    assert f'code still matches this question at {revived[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    current_record_keys = _pin_keys(root, 'known_pin_record:')
++    assert len(current_record_keys) == 1
++    assert current_record_keys[0][0] == original_record_keys[0][0]
++    assert current_record_keys[0][1] != original_record_keys[0][1]
++
++
++def test_real_shallow_boundary_does_not_become_a_root_pin(tmp_path, capsys):
++    root = tmp_path / 'origin'
++    initial = _project(root, _question())
++    write(root, 'fees.py', _code(8))
++    cutoff = _commit(root, 'Change the source after recording')
++    full = _view(root, capsys, 'show', 'known.charge')
++    assert f'changed since this question was recorded at {initial[:7]}' in full
++
++    target = tmp_path / 'shallow'
++    git(tmp_path, 'clone', '-q', '--depth', '1', root.as_uri(), str(target))
++    before = git(target, 'rev-parse', 'HEAD', f'HEAD:{RECORDS}')
++    expected = f'not pinned (history ends at {cutoff[:7]})'
++    assert expected in _view(target, capsys, 'show', 'known.charge')
++    assert expected in _view(target, capsys, 'check', '--static', '--all')
++    assert 'still matches' not in _view(target, capsys, 'show', 'known.charge')
++
++    git(target, 'fetch', '-q', '--unshallow')
++    assert git(target, 'rev-parse', 'HEAD', f'HEAD:{RECORDS}') == before
++    assert f'changed since this question was recorded at {initial[:7]}' in _view(target, capsys, 'show', 'known.charge')
++
++
++def test_known_history_uses_the_historical_sql_field_alias(tmp_path, capsys):
++    root = tmp_path / 'project'
++    _project(root, _question(site='schema.sql:Invoice.charge'))
++    write(root, 'schema.prisma', '''\
++model Invoice {
++  id Int @id
++  charge Int @map("charge_before")
++  @@map("invoices")
++}
++''')
++    write(root, 'schema.sql', 'CREATE TABLE invoices (charge_before INT, charge_now BIGINT);\n')
++    old = _commit(root, 'Establish the original alias')
++    # The original record was written before the source existed and cannot attest that source.
++    assert 'has no comparable recorded source' in _view(root, capsys, 'show', 'known.charge')
++    write(root, RECORDS, _question('The database charge is open.', site='schema.sql:Invoice.charge'))
++    recording = _commit(root, 'Record the mapped field against its original SQL type')
++    assert recording != old
++    assert f'code still matches this question at {recording[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    write(root, 'schema.prisma', (root / 'schema.prisma').read_text().replace('charge_before', 'charge_now'))
++    _commit(root, 'Move the field binding without editing SQL')
++    assert f'changed since this question was recorded at {recording[:7]}' in _view(root, capsys, 'show', 'known.charge')
++
++
++def test_known_history_reuses_blame_and_sites_only_in_the_pulled_view(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    initial = _project(root, _question())
++    real, context = history.git_run, history._known_pin_context
++    commands, provenance_reads = [], []
++
++    def observed(root, *args, **kwargs):
++        commands.append(args[0])
++        return real(root, *args, **kwargs)
++
++    def context_read(root, **kwargs):
++        provenance_reads.append(root)
++        return context(root, **kwargs)
++
++    monkeypatch.setattr(history, 'git_run', observed)
++    monkeypatch.setattr(history, '_known_pin_context', context_read)
++    _view(root, capsys, 'check')
++    _view(root, capsys, 'check', '--static')
++    _view(root, capsys, 'new-task')
++    assert provenance_reads == []
++    assert 'blame' not in commands and 'log' not in commands
++
++    assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    assert commands.count('blame') == 1
++    old_record_keys = _pin_keys(root, 'known_pin_record:')
++    old_site_keys = _pin_keys(root, 'known_pin_sites:')
++    assert len(old_record_keys) == len(old_site_keys) == 1
++    commands.clear()
++    assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    assert 'blame' not in commands and 'log' not in commands
++    assert _pin_keys(root, 'known_pin_record:') == old_record_keys
++    assert _pin_keys(root, 'known_pin_sites:') == old_site_keys
++
++
++def test_real_git_blame_error_survives_both_pulled_views(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    _project(root, _question())
++    real = history.git_run
++
++    def failed_path(root, *args, **kwargs):
++        if args[0] == 'blame':
++            return real(root, 'blame', 'HEAD', '--', 'not-recorded.toml')
++        return real(root, *args, **kwargs)
++
++    monkeypatch.setattr(history, 'git_run', failed_path)
++    for args in (('show', 'known.charge'), ('check', '--static', '--all')):
++        report = _view(root, capsys, *args)
++        assert 'not pinned: git blame failed' in report
++        assert 'no such path not-recorded.toml' in report
++        assert 'code still matches' not in report
++    assert _pin_keys(root, 'known_pin_record:') == []
++    assert _pin_keys(root, 'known_pin_sites:') == []
++
++
++def test_non_ask_and_reviewed_entries_never_read_pin_provenance(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    _project(root, '''\
++[known.charge]
++act = "leave"
++why = "An established owner decision."
++sites = ["fees.py:charge"]
++
++[known.review]
++act = "reviewed"
++why = "An established structural review."
++sites = ["fees.py:charge"]
++finding = "copies:charge"
++evidence = "Maintain separate charge calculations."
++reviewed_at = "2026-10-02T15:00:00Z"
++fingerprint = "structure-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
++''')
++
++    def forbidden(*args, **kwargs):
++        raise AssertionError('An ineligible known entry opened its provenance reader')
++
++    monkeypatch.setattr(history, '_known_pin_context', forbidden)
++    assert 'known.charge' in _view(root, capsys, 'show', 'known.charge')
++    assert 'not pinned' not in _view(root, capsys, 'check', '--static', '--all')
++
++
++def test_known_spans_prove_escaped_header_and_reject_fake_multiline_header():
++    text = '''\
++[known."ch\\u0061rge"]
++act = "ask"
++why = """A literal reason
++[known.fake]
++who said this?"""
++ask = "What applies?"
++sites = ["fees.py:charge"]
++
++# Separator
++[known.leave]
++act = "leave"
++why = "Retained as recorded"
++sites = ["fees.py:charge"]
++'''
++    raw = b'\xef\xbb\xbf' + text.replace('\n', '\r\n').encode()
++    decoded = tomllib.loads(text)['known']
++    assert set(decoded) == {'charge', 'leave'}
++    assert sources.known_spans(raw, decoded) == {'charge': (1, 7), 'leave': (10, 13)}
++
++
++
++def test_known_history_compares_to_the_complete_parent_record_after_merge(tmp_path, capsys):
++    root = tmp_path / 'project'
++    _project(root, _question())
++    main = git(root, 'branch', '--show-current').decode().strip()
++    git(root, 'switch', '-qc', 'question')
++    write(root, RECORDS, _question('A complete question from one parent.'))
++    recorded = _commit(root, 'Record the branch question')
++    write(root, 'fees.py', _code(19))
++    _commit(root, 'Change the branch source after recording')
++
++    git(root, 'switch', '-q', main)
++    write(root, 'notes.txt', 'Independent notes.\n')
++    _commit(root, 'Parallel unrelated notes')
++    git(root, 'merge', '-q', '--no-ff', '-m', 'Merge the branch question and code', 'question')
++    assert f'changed since this question was recorded at {recorded[:7]}' in _view(root, capsys, 'show', 'known.charge')
++
++
++def test_known_history_cannot_borrow_a_same_name_after_a_path_move(tmp_path, capsys):
++    root = tmp_path / 'project'
++    _project(root, _question())
++    write(root, 'unrelated.py', _code(2))
++    _commit(root, 'Add independent function with the same name')
++    git(root, 'mv', 'fees.py', 'billing.py')
++    _commit(root, 'Move the recorded code without rewriting the record')
++    out = _view(root, capsys, 'show', 'known.charge', status=1)
++    assert 'input known-entry:known.charge' in out
++    assert f'{SITE} has no comparable current source' in out
++    assert 'code still matches' not in out
++
++
++def test_known_history_cannot_save_evidence_across_an_edited_record(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    _project(root, _question())
++    real = history.git_run
++
++    def changed_record(root, *args, **kwargs):
++        result = real(root, *args, **kwargs)
++        if args[0] == 'blame':
++            write(root, RECORDS, _question('The question changed during attribution.'))
++        return result
++
++    monkeypatch.setattr(history, 'git_run', changed_record)
++    out = _view(root, capsys, 'show', 'known.charge')
++    assert 'not pinned: Git or the question changed during comparison' in out
++    assert _pin_keys(root, 'known_pin_record:') == []
++    assert _pin_keys(root, 'known_pin_sites:') == []
++
++
++def test_known_history_keeps_a_multiline_value_ending_on_a_comment_like_line(tmp_path, capsys):
++    root = tmp_path / 'project'
++    record = '''\
++[known.charge]
++act = "ask"
++ask = "Which behavior should stay?"
++sites = ["fees.py:charge"]
++why = """A genuine multiline reason.
++# This line belongs to the value."""
++
++# This separator does not belong to the record.
++'''
++    recorded = _project(root, record)
++    entries = tomllib.loads(record)['known']
++    assert sources.known_spans(record.encode(), entries) == {'charge': (1, 6)}
++    assert f'code still matches this question at {recorded[:7]}' in _view(root, capsys, 'show', 'known.charge')
++
++
++def test_known_history_rechecks_live_source_identity_after_the_map_was_built(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    site = 'fees.py:Invoice.charge'
++    _project(root, _question(site=site))
++    source = 'class Invoice:\n    def charge(self, cents):\n        return cents + 2\n'
++    write(root, 'fees.py', source)
++    write(root, RECORDS, _question('A question about the invoice.', site=site))
++    _commit(root, 'Record the class method')
++    real = history.git_run
++
++    def changed_source(root, *args, **kwargs):
++        result = real(root, *args, **kwargs)
++        if args[0] == 'blame':
++            write(root, 'fees.py', source.replace('+ 2', '+ 9'))
++        return result
++
++    monkeypatch.setattr(history, 'git_run', changed_source)
++    out = _view(root, capsys, 'show', 'known.charge')
++    assert f'not pinned: {site} has no comparable current source' in out
++    assert 'code still matches' not in out

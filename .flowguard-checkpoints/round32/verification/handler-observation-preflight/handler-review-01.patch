@@ -1,0 +1,1055 @@
+diff --git a/.flowguard/ledger.toml b/.flowguard/ledger.toml
+index ac88849f..321f1aff 100644
+--- a/.flowguard/ledger.toml
++++ b/.flowguard/ledger.toml
+@@ -705,6 +705,21 @@ count = 1
+ reason = "When the map cannot supply locations absent from a saved finding, show prints the original cache error alongside the stored report and leaves both caches as they are."
+ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+ 
++["flowguard/intent/plugin.py:Observations._handler_plan:(MapError, OSError)"]
++count = 1
++reason = "If the observation inputs cannot be read, keep the error in the report and do not record coverage. The project's tests still run."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
++["flowguard/intent/runtime.py:HandlerReach.__exit__:(RuntimeError, ValueError, OSError)"]
++count = 1
++reason = "Report a failed monitoring cleanup, discard its incomplete evidence and preserve any exception already raised by the project."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
++["flowguard/intent/runtime.py:HandlerReach.bind:(RuntimeError, ValueError, OSError)"]
++count = 1
++reason = "When local instruction monitoring fails, report its error and withhold handler evidence. An unknown position cannot mean an untested handler."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
+ ["flowguard/intent/plugin.py:Observations.__init__:MapError"]
+ count = 2
+ reason = "A baseline cache failure is reported once with its original error and refuses dependent comparisons and cache writes while ordinary pytest tests run. The existing Git diff handler leaves the changed-file sets empty when Git cannot supply the source paths."
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 7e7ed8b3..88346c64 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -38,7 +38,7 @@ CACHE_LAYOUT = {
+                                'import_declaration'}),
+     'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
+                              'ordinary_collection', 'ordinary_input_snapshot', 'ordinary_syntax_facts',
+-                             'runtime_observations', LEASES, 'task_start_notice',
++                             'runtime_observations', 'python_handler_reach', LEASES, 'task_start_notice',
+                              'previous_task_format', 'map_rebuild_notice', 'site_history_build', SEALED_COPIES},
+                         prefixes=('last_lines:',),
+                         tables={'reading', 'result', 'test_dependency', 'site_history'}),
+@@ -768,6 +768,25 @@ def observations(cfg):
+         raise MapError('historical observations could not be read; run tests to rebuild them') from error
+ 
+ 
++def handler_reach(cfg):
++    """The most recent complete observation survives partial runs and ordinary report replacement."""
++    from ..structure.store import MapCacheError
++    path = cfg.cache / 'task.sqlite'
++    with task_reader(path) as con:
++        if con is None:
++            return None
++        row = con.execute("SELECT v FROM meta WHERE k='python_handler_reach'").fetchone()
++        if not row:
++            return None
++        try:
++            evidence = json.loads(row[0])
++            if not isinstance(evidence, dict) or not isinstance(evidence.get('sites'), list):
++                raise ValueError('invalid handler observation')
++            return evidence
++        except (TypeError, ValueError) as error:
++            raise MapCacheError(path, 'handler observation could not be read', error) from error
++
++
+ def read(cfg: Config, *, test_inputs=False):
+     """One SQLite source; a latest failed attempt stays separate from the last full collection."""
+     from ..structure.store import unpack
+diff --git a/flowguard/intent/ledger.py b/flowguard/intent/ledger.py
+index 47f2cddf..a7a182b9 100644
+--- a/flowguard/intent/ledger.py
++++ b/flowguard/intent/ledger.py
+@@ -244,6 +244,24 @@ def _handler_key(row):
+     return f"{row['file']}:{function}:{caught}", function, caught, language
+ 
+ 
++def reach_digest(cfg):
++    """A ledger change, including its configured scope, requests a fresh complete observation."""
++    from .deps import digest
++    ledger = path(cfg)
++    return digest((normalize_newlines(ledger.read_bytes()), cfg.ledger_paths, cfg.ledger_exclude)) if ledger.is_file() else None
++
++
++def python_handler_sites(cfg, graph):
++    """Use the same inventory as the fallback check. Keep separate locations for a repeated key."""
++    covered, files = _scope(cfg), {}
++    for row in graph.handlers(language='python'):
++        if row['kind'] == 'except' and row['non_raising'] and covered(row['file']):
++            key, qual, _, _ = _handler_key(row)
++            sites = files.setdefault(row['file'], {}).setdefault(qual, [])
++            sites.append((key, row['line'], row.get('body_at')))
++    return files
++
++
+ def _fallback_rows(rows):
+     found = {}
+     for row in sorted(rows, key=lambda row: (row['file'], row['line'])):
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index ebb49f21..372cfbba 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -890,6 +890,7 @@ class Observations:
+         self.old_parameters = None  # the same names whose copies took their different parameters at the task start
+                                     # (`_parameters_then`)
+         self.event_record = self.capture = None
++        self.reach = self.reach_result = None
+         self.text = ''
+         self.final = None           # FlowGuard's own seconds in the session, taken once after all its work (`_final`)
+         self.note = ''              # what the first line says the session did not cover (`ended_early`, set by `_verify`)
+@@ -1081,6 +1082,60 @@ class Observations:
+             self.map_missed.append(missed)
+         return None
+ 
++    def _handler_plan(self):
++        from ..map.common import MapError, git_head
++        from . import cache, ledger
++        try:
++            digest = ledger.reach_digest(self.cfg)
++            if not digest or (cache.handler_reach(self.cfg) or {}).get('ledger') == digest:
++                return None
++            graph = self._map()
++            if graph is None:
++                return None
++            sites = ledger.python_handler_sites(self.cfg, graph)
++            if not sites:
++                return None
++            hashes = {path: sha for path, sha in graph.con.execute("SELECT path,sha FROM file") if path in sites}
++            return sites, dict(ledger=digest, commit=git_head(self.cfg.root), sources=hashes)
++        except (MapError, OSError) as error:
++            self._unchecked('handler observation', [str(error)])
++            return None
++
++    @contextmanager
++    def handler_observation(self):
++        """One binding per loaded module, independent of test order and of the copy recorder."""
++        from .imports import observe_imports, changed_since_import
++        from .runtime import HandlerReach, module_codes
++        plan = self._handler_plan()
++        if plan is None:
++            yield
++            return
++        sites, evidence = plan
++
++        def bind(module):
++            filename = vars(module).get('__file__')
++            if not filename or (file := self.cfg.rel(filename)) not in sites:
++                return
++            if changed_since_import(module.__name__, filename):
++                reach.issues.append(f'{file} changed since import')
++                return
++            targets = sites[file]
++            for code in module_codes(module, {(filename, qual) for qual in targets}, exact_types=True):
++                reach.bind(code, targets[code.co_qualname.replace('.<locals>.', '.')])
++
++        with HandlerReach(self.runtime) as reach, observe_imports(self.cfg.root, bind):
++            self.reach = reach
++            try:
++                yield
++            finally:
++                self.reach = None
++        if reach.issues:
++            self._unchecked('handler observation', reach.issues)
++        elif reach.hits:
++            evidence['sites'] = [[key, line, sorted(reach.hits[key, line]) if (key, line) in reach.hits else None]
++                                 for groups in sites.values() for items in groups.values() for key, line, _ in items]
++            self.reach_result = evidence
++
+     def _module(self, module):
+         import types
+         from .runtime import _PRIVATE, unguarded
+@@ -2426,7 +2481,7 @@ def _is_reported_test(item, state):
+                         co_linetable=generated.co_linetable) != generated
+ 
+ 
+-@pytest.hookimpl(tryfirst=True)
++@pytest.hookimpl(tryfirst=True, wrapper=True)
+ def pytest_runtestloop(session):
+     state = session.config._flowguard_intent
+     if state.complete_collection is not None and {item.nodeid for item in session.items} != state.complete_collection:
+@@ -2439,6 +2494,12 @@ def pytest_runtestloop(session):
+     if len(reported) != len(state.selected_tests):
+         state.repeated_selection = {node: count for node, count in Counter(reported).items() if count > 1}
+ 
++    if (hasattr(sys, 'monitoring') and reported and state.previous_session is None and state.observations is not None
++            and not state.deselected_tests and not state.start_error and not _selection(state, (), (), False, '')):
++        with state.observations.handler_observation():
++            return (yield)
++    return (yield)
++
+ 
+ def pytest_deselected(items):
+     from .calibration import probe_context
+@@ -2646,6 +2707,8 @@ def pytest_runtest_protocol(item, nextitem):
+     capture = None
+     with ExitStack() as scopes:
+         with state.timed('hooks'):  # entering the test's observation scopes is FlowGuard's own work
++            if nodeid and state.observations is not None and state.observations.reach is not None:
++                scopes.enter_context(state.observations.reach.test(nodeid))
+             if ordinary and state.observations is not None:
+                 scopes.enter_context(state.observations.scope(item))
+             from .calibration import probe_context
+@@ -3411,6 +3474,11 @@ def _verify(session, exitstatus):
+             with state.timed('verification'):
+                 con = transaction.enter_context(cache.task_writer(state.cfg))
+                 _meta(con, 'intent_attempt', attempt)
++                if (observed is not None and observed.reach_result and not state.selection and not early
++                        and not state.session_errors and not state.no_test and not state.deselected_tests):
++                    from .ledger import reach_digest
++                    if observed.reach_result['ledger'] == reach_digest(state.cfg):
++                        _meta(con, 'python_handler_reach', observed.reach_result)
+                 if not state.no_test and observed is not None and observed.payload is not None:
+                     _meta(con, 'runtime_observations', observed.payload)
+                 if complete:
+diff --git a/flowguard/intent/runtime.py b/flowguard/intent/runtime.py
+index 25fbb991..0157adbd 100644
+--- a/flowguard/intent/runtime.py
++++ b/flowguard/intent/runtime.py
+@@ -1342,6 +1342,7 @@ class _ObserverHub:
+     """One monitoring/trace owner, with local boundaries and optional discovery."""
+     def __init__(self):
+         self.records, self.tool = [], None
++        self.reaches = []
+         self.codes = __import__('weakref').WeakValueDictionary()
+         self.trace = self._trace
+         self.previous = None
+@@ -1377,6 +1378,10 @@ class _ObserverHub:
+                                             (mon.events.PY_YIELD, self._return), (mon.events.PY_UNWIND, self._unwind)):
+                         mon.register_callback(self.tool, event, callback)
+                 self.refresh()
++                if isinstance(record, HandlerReach):
++                    if not self.reaches:
++                        mon.register_callback(self.tool, mon.events.INSTRUCTION, self._instruction)
++                    self.reaches.append(record)
+             elif len(self.records) == 1:
+                 self.previous = sys.gettrace()
+                 sys.settrace(self.trace)
+@@ -1390,16 +1395,51 @@ class _ObserverHub:
+ 
+     def refresh(self):
+         mon = sys.monitoring
+-        dynamic = any(record.predicate is not None for record in self.records)
+-        mon.set_events(self.tool, mon.events.PY_UNWIND | ((mon.events.PY_START | mon.events.PY_RESUME | mon.events.PY_THROW) if dynamic else 0))
++        events = mon.events.PY_UNWIND if any(not isinstance(r, HandlerReach) for r in self.records) else 0
++        if self.dynamic:
++            events |= mon.events.PY_START | mon.events.PY_RESUME | mon.events.PY_THROW
++        if mon.get_events(self.tool) != events:
++            mon.set_events(self.tool, events)
+         for record in self.records:
+             for code, _ in record.codes.values():
+                 self.local(code)
+ 
+-    def local(self, code):
++    def local(self, code, *, instructions=False):
++        mon = sys.monitoring
++        extra = mon.events.INSTRUCTION if instructions else mon.events.PY_START | mon.events.PY_RETURN | mon.events.PY_YIELD
++        current = mon.get_local_events(self.tool, code)
++        if current | extra != current:
++            mon.set_local_events(self.tool, code, current | extra)
+         self.codes[id(code)] = code
++
++    def _instruction(self, code, offset):
++        armed = False
++        for reach in self.reaches:
++            binding = reach.bindings.get(id(code))
++            if binding and offset in binding[1]:
++                armed = True
++                reach.hit(binding[1][offset])
++        if not armed:
++            return sys.monitoring.DISABLE
++
++    def unbind(self, reach):
+         mon = sys.monitoring
+-        mon.set_local_events(self.tool, code, mon.events.PY_START | mon.events.PY_RETURN | mon.events.PY_YIELD)
++        self.reaches.remove(reach)
++        try:
++            for code, targets in reach.bindings.values():
++                if not targets or any(other.bindings.get(id(code), (None, None))[1] for other in self.reaches):
++                    continue
++                current = mon.get_local_events(self.tool, code)
++                if not current & mon.events.INSTRUCTION:
++                    reach.issues.append(f'handler observation removed from {code.co_qualname}')
++                else:
++                    mon.set_local_events(self.tool, code, current & ~mon.events.INSTRUCTION)
++        finally:
++            reach.bindings.clear()
++            if not self.reaches and mon.register_callback(self.tool, mon.events.INSTRUCTION, None) is None:
++                reach.issues.append('handler observation callback was removed')
++            if reach.issues:
++                reach.hits.clear()
+ 
+     def remove(self, record):
+         if not record.active:
+@@ -1415,23 +1455,32 @@ class _ObserverHub:
+                     saved = self.lines.pop(key, None)
+                     if saved:
+                         saved[0].f_trace_lines = saved[1]
+-        if self.records and hasattr(sys, 'monitoring'):
+-            self.refresh()
+-        elif not self.records:
+-            self.stop()
++        try:
++            if isinstance(record, HandlerReach):
++                self.unbind(record)
++        finally:
++            if self.records and hasattr(sys, 'monitoring'):
++                self.refresh()
++            elif not self.records:
++                self.stop()
+ 
+     def stop(self):
+         if self.tool is not None:
+             mon = sys.monitoring
+-            mon.set_events(self.tool, 0)
+-            for code in tuple(self.codes.values()):
+-                mon.set_local_events(self.tool, code, 0)
+-            for event in (mon.events.PY_START, mon.events.PY_RESUME, mon.events.PY_THROW,
+-                          mon.events.PY_RETURN, mon.events.PY_YIELD, mon.events.PY_UNWIND):
+-                mon.register_callback(self.tool, event, None)
+-            mon.free_tool_id(self.tool)
+-            self.tool = None
+-            self.codes.clear()
++            try:
++                mon.set_events(self.tool, 0)
++                for code in tuple(self.codes.values()):
++                    if mon.get_local_events(self.tool, code):
++                        mon.set_local_events(self.tool, code, 0)
++            finally:
++                try:
++                    for event in (mon.events.PY_START, mon.events.PY_RESUME, mon.events.PY_THROW,
++                                  mon.events.PY_RETURN, mon.events.PY_YIELD, mon.events.PY_UNWIND):
++                        mon.register_callback(self.tool, event, None)
++                finally:
++                    mon.free_tool_id(self.tool)
++                    self.tool = None
++                    self.codes.clear()
+         elif not hasattr(sys, 'monitoring'):
+             if sys.gettrace() is self.trace:
+                 sys.settrace(self.previous)
+@@ -1526,7 +1575,7 @@ _INERT = frozenset({str, bytes, int, float, complex, bool, type(None), tuple, li
+                     types.GetSetDescriptorType, types.MemberDescriptorType, types.ClassMethodDescriptorType,
+                     types.MethodWrapperType})
+ 
+-def module_codes(module, wanted):
++def module_codes(module, wanted, *, exact_types=False):
+     """Code objects of `module` whose (co_filename, qualname without '<locals>') is in `wanted`.
+ 
+     Observation points are known functions; their code objects get local events,
+@@ -1547,19 +1596,23 @@ def module_codes(module, wanted):
+         for constant in code.co_consts:
+             if isinstance(constant, types.CodeType):
+                 code_walk(constant)
++    # A module inspected just for handler suggestions can contain arbitrary lazy proxies.
++    # Asking isinstance(proxy, ...) can run their __class__ getter. Existing anchor walks
++    # deliberately include function doubles, so keep their treatment unchanged.
++    matches = (lambda value, kind: type(value) is kind) if exact_types else isinstance
+     def value_walk(value, depth):
+-        if isinstance(value, (staticmethod, classmethod)):
++        if matches(value, staticmethod) or matches(value, classmethod):
+             value = value.__func__
+-        if isinstance(value, property):
++        if matches(value, property):
+             for part in (value.fget, value.fset, value.fdel):
+                 value_walk(part, depth)
+             return
+         chain = 0
+-        while isinstance(value, types.FunctionType) and chain < 20:
++        while matches(value, types.FunctionType) and chain < 20:
+             plain = type(value) is types.FunctionType
+             # A real function without a closure has no cells to look into.
+             for function in (value,) if plain and value.__closure__ is None else \
+-                    (value, *(cell for cell in _cells(value) if isinstance(cell, types.FunctionType))):
++                    (value, *(cell for cell in _cells(value) if matches(cell, types.FunctionType))):
+                 # Both the running code (an installed mutant) and the original under a shim.
+                 code_walk(function.__code__)
+                 if (origin := sites.installed_origin(function)) is not None:
+@@ -1567,7 +1620,7 @@ def module_codes(module, wanted):
+             # getattr_static of a real function reads its own __dict__ (the function type has no such attribute).
+             value, chain = (dict.get(value.__dict__, '__wrapped__') if plain
+                             else inspect.getattr_static(value, '__wrapped__', None)), chain + 1
+-        if isinstance(value, type) and depth < 6 and id(value) not in seen:
++        if matches(value, type) and depth < 6 and id(value) not in seen:
+             seen.add(id(value))
+             for part in list(vars(value).values()):
+                 if type(type(part)) is not type or type(part) not in _INERT:
+@@ -1640,6 +1693,75 @@ class _Record:
+ _HUB = _ObserverHub()
+ 
+ 
++class HandlerReach(_Record):
++    """Observe handler body entry across ordinary tests, without replaying project calls."""
++
++    def __init__(self, runtime):
++        super().__init__(runtime, (), None, None, False, (), True, events=[])
++        self.bindings, self.hits = {}, {}
++        self._scope = ContextVar('flowguard_handler_test', default=None)
++        self._current = None
++        self._process = os.getpid()
++
++    def __enter__(self):
++        if hasattr(sys, 'monitoring'):
++            _HUB.add(self)
++        return self
++
++    def __exit__(self, *error):
++        try:
++            _HUB.remove(self)
++        except (RuntimeError, ValueError, OSError) as failure:
++            self.hits.clear()
++            self.issues.append(f'cannot stop handler observation: {failure}')
++
++    def bind(self, code, sites):
++        """Bind all sites of one verified code object once. A match expression may be
++        evaluated even when the handler is skipped. Only a position inside its body counts."""
++        if not self.active or id(code) in self.bindings:
++            return
++        positions = [(op.offset, (op.positions.lineno, op.positions.col_offset))
++                     for op in dis.get_instructions(code) if op.positions.col_offset is not None]
++        targets = {}
++        for key, line, body_at in sites:
++            if body_at:
++                start, end = tuple(body_at[:2]), tuple(body_at[2:])
++                for offset, position in positions:
++                    if start <= position < end:
++                        targets.setdefault(offset, set()).add((key, line))
++                        break
++        self.bindings[id(code)] = code, targets
++        if not targets:
++            return
++        try:
++            _HUB.local(code, instructions=True)
++        except (RuntimeError, ValueError, OSError) as error:
++            targets.clear()
++            self.issues.append(f'cannot observe handlers in {code.co_qualname}: {error}')
++            return
++        for group in targets.values():
++            for site in group:
++                self.hits.setdefault(site, set())
++
++    @contextmanager
++    def test(self, nodeid):
++        previous = self._current
++        self._current = (nodeid, threading.get_ident())
++        token = self._scope.set(self._current)
++        try:
++            yield
++        finally:
++            self._scope.reset(token)
++            self._current = previous
++
++    def hit(self, sites):
++        # A context copied by an earlier test may survive that test's teardown.
++        active = self._current
++        if (active is not None and active[0] and self._scope.get() is active and not _PRIVATE.get()
++                and active[1] == threading.get_ident() and self._process == os.getpid()):
++            for site in sites:
++                self.hits[site].add(active[0])
++
+ 
+ @dataclass
+ class Patch:
+@@ -2015,7 +2137,7 @@ class Runtime:
+             return self.observe(original, bound, owner=function, name=name, axes=axes,
+                                 private=private, fields=fields, line=line, recorded=recorded, named=named,
+                                 retain_actual=retain_actual)
+-        callback.__flowguard_transport__ = (type(self).observe.__code__,)
++        callback.__flowguard_transport__ = (type(self).observe.__code__, type(self)._refused_again.__code__)
+         with sites.intercepted(function, callback, keep=lambda: private or named or not self.full(function),
+                                prepared=self._interceptions) as original:
+             yield original
+diff --git a/flowguard/structure/extract.py b/flowguard/structure/extract.py
+index 3c8596e5..17477855 100644
+--- a/flowguard/structure/extract.py
++++ b/flowguard/structure/extract.py
+@@ -1125,7 +1125,10 @@ def syntax_records(tree, module, rel):
+ 
+             proof = raises_call if helpers and not self.in_class_body() else None
+             non_raising = handler_outcome(node.body, raises_call=proof) != (False, False)
++            # Instruction positions use zero-based UTF-8 byte offsets and an exclusive end.
++            first, last = node.body[0], node.body[-1]
+             self.add("handlers", node, kind='except', type=ast.unparse(node.type) if node.type else "", name=node.name,
++                     body_at=(first.lineno, first.col_offset, last.end_lineno, last.end_col_offset),
+                      end_line=node.end_lineno, raises=raises,
+                      reraise=any(isinstance(n, ast.Raise) and n.exc is None for n in body),
+                      non_raising=non_raising, ends=_ending(node.body, body, raises or bool(through)),
+diff --git a/tests/intent_engine/test_observation_cost.py b/tests/intent_engine/test_observation_cost.py
+index bea5d55c..d94c22ed 100644
+--- a/tests/intent_engine/test_observation_cost.py
++++ b/tests/intent_engine/test_observation_cost.py
+@@ -1,12 +1,22 @@
+ """The observation and replay costs follow changed source, with fresh test contexts."""
+ 
++from collections import Counter
++import dis
+ import json
++import os
++import sys
++import tomllib
+ 
+ import pytest
+ 
++from flowguard.intent.cache import handler_reach
++from flowguard.intent.config import load_config
+ from flowguard.intent.runtime import Runtime
++from tests._pure_helpers import write
+ from tests.intent_engine.test_hook_source import _git
++from tests.intent_engine.test_ledger import init as init_ledger
+ from tests.intent_engine.test_plugin import run
++from tests.intent_engine.test_static_check import _commit, _git as git_output
+ 
+ 
+ def project(root, source, tests):
+@@ -100,3 +110,215 @@ def count():
+         for historical in (True, False):
+             assert runtime.evaluate_sealed(file, module, text, 'count', [], {}, historical=historical) == \
+                 {'status': 'ok', 'value': value}
++
++
++SOURCE = '''class DéjàVu(Exception):
++    pass
++
++def read(key):
++    try:
++        if key == "fallback":
++            raise DéjàVu
++        return {"ok": 1}[key]
++    except DéjàVu: return 2
++    except KeyError: return 3
++
++def twice(first, second):
++    try:
++        first = int(first)
++    except ValueError: first = 4
++    try:
++        second = int(second)
++    except ValueError: second = 5
++    return first + second
++
++def unseen(x):
++    try:
++        return int(x)
++    except TypeError:
++        return 0
++
++def ordinary(x):
++    return x + 1
++'''
++
++TESTS = '''import pytest
++from shop import read, twice, ordinary
++
++def test_normal():
++    assert read("ok") == 1 and twice("1", "2") == 3
++    assert ordinary(1) == 2
++
++def test_next_handler():
++    assert read("other") == 3
++    assert twice("1", "x") == 6
++
++@pytest.mark.parametrize("number", [1, 2])
++def test_repeat(number):
++    assert read("fallback") == 2
++    assert read("fallback") == 2
++    assert twice("x", "2") == 6
++'''
++
++# No tool ID is allocated here and no extra events are enabled. Record exactly which
++# instructions the real callback disables and which it keeps active across test IDs.
++SPY = '''import json, os, sys
++from pathlib import Path
++
++calls = []
++mon = getattr(sys, "monitoring", None)
++if mon is not None:
++    register = mon.register_callback
++
++    def watch(tool, event, callback):
++        if event != mon.events.INSTRUCTION or callback is None:
++            return register(tool, event, callback)
++
++        def counted(code, offset):
++            result = callback(code, offset)
++            if Path(code.co_filename).name == "shop.py":
++                node = os.environ.get("PYTEST_CURRENT_TEST", "").partition(" (")[0]
++                calls.append((node, code.co_name, offset, result is mon.DISABLE))
++            return result
++        return register(tool, event, counted)
++
++    mon.register_callback = watch
++
++def pytest_unconfigure(config):
++    Path("observed.json").write_text(json.dumps(calls))
++'''
++
++
++@pytest.fixture
++def reach_project(tmp_path):
++    unloaded = 'def missing(x):\n    try: return int(x)\n    except TypeError: return 0\n'
++    write(tmp_path, 'offline.py', unloaded)
++    write(tmp_path, 'shop.py', SOURCE)
++    write(tmp_path, 'test_shop.py', TESTS)
++    write(tmp_path, 'conftest.py', SPY)
++    write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
++    init_ledger(tmp_path)
++    data = tomllib.loads((tmp_path / '.flowguard/ledger.toml').read_text(encoding='utf-8'))
++    assert data['shop.py:twice:ValueError']['count'] == 2
++    assert data['offline.py:missing:TypeError']['count'] == 1
++    return _commit(tmp_path, {'.gitignore': 'observed.json\n.flowguard/cache/\n__pycache__/\n.pytest_cache/\n'})
++
++
++def _calls(root, *args, no_columns=False):
++    path = root / 'observed.json'
++    path.unlink(missing_ok=True)
++    env = dict(os.environ, PYTHONNODEBUGRANGES='1') if no_columns else None
++    result = run(root, *args, env=env)
++    assert result.returncode == 0 and 'passed' in result.stdout, result.stdout + result.stderr
++    return json.loads(path.read_text())
++
++
++def _first_instruction(function, statement):
++    line, text = next((i, s) for i, s in enumerate(SOURCE.splitlines(), 1) if s.endswith(': ' + statement))
++    start = len(text.removesuffix(statement).encode('utf-8'))
++    code = next(c for c in compile(SOURCE, 'shop.py', 'exec').co_consts if getattr(c, 'co_name', '') == function)
++    return next(i.offset for i in dis.get_instructions(code)
++                if i.positions.lineno == line and i.positions.col_offset is not None and i.positions.col_offset >= start)
++
++
++def test_two_parameterized_tests_both_see_handler_reach(reach_project):
++    calls = _calls(reach_project)
++    receipt = handler_reach(load_config(reach_project))
++    if not hasattr(sys, 'monitoring'):
++        assert calls == [] and receipt is None
++        return
++    reached = Counter((test, name, offset) for test, name, offset, disabled in calls if not disabled)
++    expected = Counter()
++    other = 'test_shop.py::test_next_handler'
++    # The first handler's match expression ran too. Its body did not.
++    expected[other, 'read', _first_instruction('read', 'return 3')] = 1
++    expected[other, 'twice', _first_instruction('twice', 'second = 5')] = 1
++    for number in (1, 2):
++        test = f'test_shop.py::test_repeat[{number}]'
++        expected[test, 'read', _first_instruction('read', 'return 2')] = 2
++        expected[test, 'twice', _first_instruction('twice', 'first = 4')] = 1
++    assert reached == expected
++    repeat = [f'test_shop.py::test_repeat[{n}]' for n in (1, 2)]
++    def line(text):
++        return next(i for i, row in enumerate(SOURCE.splitlines(), 1) if text in row)
++    assert receipt['commit'] == git_output(reach_project, 'rev-parse', 'HEAD').strip()
++    assert {(key, at): tests for key, at, tests in receipt['sites']} == {
++        ('shop.py:read:DéjàVu', line('except DéjàVu')): repeat,
++        ('shop.py:read:KeyError', line('except KeyError')): [other],
++        ('shop.py:twice:ValueError', line('first = 4')): repeat,
++        ('shop.py:twice:ValueError', line('second = 5')): [other],
++        ('shop.py:unseen:TypeError', line('except TypeError')): [],
++        ('offline.py:missing:TypeError', 3): None,
++    }
++    disabled = Counter((name, offset) for _, name, offset, off in calls if off)
++    assert disabled and max(disabled.values()) == 1
++    assert all(name != 'ordinary' for _, name, _, _ in calls)
++
++
++def test_unchanged_ledger_does_not_arm_instructions_again(reach_project):
++    first = _calls(reach_project)
++    assert any(not off for _, _, _, off in first) == hasattr(sys, 'monitoring')
++    assert _calls(reach_project) == []
++    path = reach_project / '.flowguard/ledger.toml'
++    text = path.read_text(encoding='utf-8')
++    path.write_text(text + '\nreviewed = "This existing fallback keeps the shop response stable."\n', encoding='utf-8')
++    assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
++    assert _calls(reach_project) == []
++
++
++def test_filtered_or_unobservable_run_does_not_consume_the_first_complete_observation(reach_project):
++    assert _calls(reach_project, '-k', 'test_normal') == []
++    assert not any(not disabled for _, _, _, disabled in _calls(reach_project, no_columns=True))
++    assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
++
++
++def test_partial_run_and_changed_ledger_cannot_replace_complete_handler_evidence(reach_project):
++    cfg = load_config(reach_project)
++    _calls(reach_project)
++    complete = handler_reach(cfg)
++    assert (complete is not None) == hasattr(sys, 'monitoring')
++    ledger = reach_project / '.flowguard' / 'ledger.toml'
++    ledger.write_bytes(ledger.read_bytes() + b'\n')
++    assert _calls(reach_project, '-k', 'test_normal') == []
++    assert handler_reach(cfg) == complete
++    suite = reach_project / 'test_shop.py'
++    suite.write_text(TESTS + '''
++def test_last():
++    from pathlib import Path
++    ledger = Path('.flowguard/ledger.toml')
++    ledger.write_bytes(ledger.read_bytes() + b'\\n')
++''')
++    _calls(reach_project)
++    assert handler_reach(cfg) == complete
++
++
++def test_observing_a_handler_never_inspects_unrelated_project_proxies(reach_project):
++    source = SOURCE + '''
++class Proxy:
++    @property
++    def __class__(self):
++        from pathlib import Path
++        Path('proxy-access').touch()
++        raise RuntimeError('this project did not access its lazy object')
++
++untouched = Proxy()
++'''
++    write(reach_project, 'shop.py', source)
++    _calls(reach_project)
++    assert not (reach_project / 'proxy-access').exists()
++
++
++def test_user_test_named_like_the_sentinel_owns_its_own_observation(reach_project):
++    suite = TESTS + '''
++def test_flowguard_intent():
++    from shop import unseen
++    assert unseen(None) == 0
++'''
++    write(reach_project, 'test_shop.py', suite)
++    _calls(reach_project)
++    receipt = handler_reach(load_config(reach_project))
++    if not hasattr(sys, 'monitoring'):
++        assert receipt is None
++        return
++    calls, = [tests for key, _, tests in receipt['sites'] if key == 'shop.py:unseen:TypeError']
++    assert calls == ['test_shop.py::test_flowguard_intent']
+diff --git a/tests/intent_engine/test_probe_observer_boundary.py b/tests/intent_engine/test_probe_observer_boundary.py
+index 1b261f88..f8280a24 100644
+--- a/tests/intent_engine/test_probe_observer_boundary.py
++++ b/tests/intent_engine/test_probe_observer_boundary.py
+@@ -3,6 +3,7 @@ from contextlib import ExitStack
+ from pathlib import Path
+ from types import SimpleNamespace
+ import importlib
++import subprocess
+ import sys
+ import uuid
+ 
+@@ -114,6 +115,21 @@ def test_external_debugger_is_not_removed_by_the_probe_boundary(tmp_path):
+ 
+ 
+ def test_new_foreign_trace_is_retained_and_marks_the_ordinary_scope_unknown(tmp_path):
++    # Changing the process tracer must invalidate this capture without also invalidating
++    # the surrounding project's unrelated observations.
++    root = Path(__file__).resolve().parents[2]
++    script = """import sys
++from pathlib import Path
++sys.path.insert(0, sys.argv[1])
++from tests.intent_engine.test_probe_observer_boundary import _change_trace
++_change_trace(Path(sys.argv[2]))
++"""
++    result = subprocess.run([sys.executable, '-I', '-c', script, str(root), str(tmp_path)],
++                            capture_output=True, text=True, timeout=20)
++    assert result.returncode == 0, result.stdout + result.stderr
++
++
++def _change_trace(tmp_path):
+     _, index, _, _, model = project(tmp_path)
+     ambient = sys.gettrace()
+ 
+diff --git a/tests/intent_engine/test_sealed_runtime.py b/tests/intent_engine/test_sealed_runtime.py
+index b96b000c..4ff5148a 100644
+--- a/tests/intent_engine/test_sealed_runtime.py
++++ b/tests/intent_engine/test_sealed_runtime.py
+@@ -212,6 +212,37 @@ def test_twenty_unique_samples_remove_the_hook_and_later_scopes_do_not_reinstall
+     assert len(runtime.readings) == 20
+ 
+ 
++@pytest.mark.parametrize('route, caller, verdict', [('pick', 'exercise', 'ok'), ('helper', 'helper', 'grey')])
++def test_repeated_opaque_inputs_keep_the_real_caller(tmp_path, monkeypatch, route, caller, verdict):
++    from flowguard.intent.anchors import collect_sources
++    from flowguard.intent.flow import Capture, Flow, Node, runtime_check
++
++    app = module(tmp_path, monkeypatch, f"""
++# flowguard: event PICK(value: object)
++def pick(value):
++    return 7
++def helper(value):
++    return pick(value)
++# flowguard: event CASE()
++def exercise():
++    return {route}(object())
++""")
++    index = collect_sources(tmp_path, [(Path(app.__file__).name, app.__name__, True)])
++    flow = Flow('READ', 'assumed: caller must be direct',
++                (Node('case', 'CASE'), Node('reading', 'PICK', phase='return', caller='case'),
++                 Node('done', 'CASE', phase='return')), (('case', 'reading'), ('reading', 'done')))
++    runtime = Runtime(tmp_path, previous={})
++    with runtime.hook(app.pick):
++        for i in range(22):
++            with Capture(tmp_path, index, str(i), models=[flow], _ordinary=True) as capture:
++                assert app.exercise() == 7
++            assert not capture.issues
++            called, = [e for e in capture.events if e.anchor == 'PICK' and e.phase == 'call']
++            assert called.caller[1] == caller, i + 1
++            assert runtime_check(flow, capture.events, index)['verdict'] == verdict, i + 1
++    assert [reading.calls for reading in runtime.readings] == [1] * 19 + [3]
++
++
+ def test_refused_calls_never_take_the_hook_off_and_twenty_readings_count_them_all(tmp_path, monkeypatch):
+     """A call whose arguments are no JSON data is no distinct input: forty of them leave the hook on, and a JSON call
+     after them is recorded. Twenty keep a reading each and the later ones join the last, which counts every call and
+diff --git a/tests/intent_engine/test_shared_observer.py b/tests/intent_engine/test_shared_observer.py
+index 9019bf9a..26f99f85 100644
+--- a/tests/intent_engine/test_shared_observer.py
++++ b/tests/intent_engine/test_shared_observer.py
+@@ -4,10 +4,14 @@ from pathlib import Path
+ import subprocess
+ import sys
+ import uuid
++from collections import Counter
++from contextvars import copy_context
++from threading import Thread
+ 
++import pytest
+ 
+ from flowguard.intent.flow import Capture
+-from flowguard.intent.runtime import Runtime, _HUB, _PRIVATE
++from flowguard.intent.runtime import HandlerReach, Runtime, _HUB, _PRIVATE
+ from flowguard.intent.tracer import Footprint
+ from tests.test_pure_verification_isolation import make_case
+ 
+@@ -114,3 +118,202 @@ def test_dynamic_monitor_does_not_keep_finished_code_objects(tmp_path):
+     assert calls == [(name, phase) for _ in range(8)
+                      for name in ('<module>', 'entry') for phase in ('call', 'return')]
+     assert not runtime.issues
++
++
++def _handler_program():
++    import ast
++
++    source = '''class DéjàVu(Exception):
++    pass
++
++def select(key):
++    try:
++        if key == "first":
++            raise DéjàVu
++        return {"ok": 7}[key]
++    except DéjàVu: return 11
++    except KeyError: return 13
++
++def twin(first, second):
++    try:
++        first = int(first)
++    except ValueError: first = 3
++    try:
++        second = int(second)
++    except ValueError: second = 4
++    return first + second
++'''
++    scope = {}
++    exec(compile(source, 'shop.py', 'exec'), scope)
++    sites = {}
++    for function in ast.parse(source).body[1:]:
++        sites[function.name] = [
++            (handler.type.id, handler.lineno, (handler.body[0].lineno, handler.body[0].col_offset,
++                                               handler.body[-1].end_lineno, handler.body[-1].end_col_offset))
++            for handler in ast.walk(function) if isinstance(handler, ast.ExceptHandler)]
++    return scope['select'], scope['twin'], sites
++
++
++def test_only_entering_the_handler_body_counts_even_on_one_line(tmp_path):
++    select, twin, sites = _handler_program()
++    ambient = tuple(_HUB.records), _HUB.tool, sys.gettrace()
++    with HandlerReach(Runtime(tmp_path, previous={})) as reach:
++        reach.bind(select.__code__, sites['select'] + [('absent', 99, (99, 0, 99, 5))])
++        reach.bind(twin.__code__, sites['twin'])
++        with reach.test('test_normal'):
++            assert select('ok') == 7 and twin('1', '2') == 3
++        with reach.test('test_next'):
++            # Both match expressions are evaluated. Only the second handler is entered.
++            assert select('other') == 13 and twin('1', 'x') == 5
++    assert not reach.issues
++    assert reach.hits == ({('DéjàVu', 9): set(), ('KeyError', 10): {'test_next'},
++                           ('ValueError', 15): set(), ('ValueError', 18): {'test_next'}}
++                          if hasattr(sys, 'monitoring') else {})
++    assert (tuple(_HUB.records), _HUB.tool, sys.gettrace()) == ambient
++
++
++def test_two_named_tests_both_see_reach_and_non_reach_offsets_disable_once(tmp_path):
++    select, _, sites = _handler_program()
++    runtime = Runtime(tmp_path, previous={})
++    disabled, kept = Counter(), Counter()
++    mon = getattr(sys, 'monitoring', None)
++    with HandlerReach(runtime) as reach:
++        reach.bind(select.__code__, sites['select'])
++        tool = _HUB.tool
++        if mon:
++            def count(code, offset):
++                result = previous(code, offset)
++                if code is select.__code__:
++                    (disabled if result is mon.DISABLE else kept)[offset] += 1
++                return result
++
++            previous = mon.register_callback(tool, mon.events.INSTRUCTION, count)
++        try:
++            for name in ('test_select[1]', 'test_select[2]'):
++                reach.bind(select.__code__, sites['select'])
++                with reach.test(name), runtime.record({select.__code__: 'READ'}):
++                    assert _HUB.tool == tool
++                    assert select('first') == select('first') == 11
++        finally:
++            if mon:
++                mon.register_callback(tool, mon.events.INSTRUCTION, previous)
++    assert not reach.issues and not runtime.issues
++    assert [event['phase'] for event in runtime.events] == ['call', 'return'] * 4
++    if mon:
++        assert reach.hits[('DéjàVu', 9)] == {'test_select[1]', 'test_select[2]'}
++        assert list(kept.values()) == [4]
++        assert disabled and max(disabled.values()) == 1
++    else:
++        assert reach.hits == {}
++
++
++def test_handler_reach_ignores_private_stale_thread_and_outside_calls(tmp_path):
++    select, _, sites = _handler_program()
++    with HandlerReach(Runtime(tmp_path, previous={})) as reach:
++        reach.bind(select.__code__, sites['select'])
++        assert select('first') == 11
++        with reach.test('previous'):
++            stale = copy_context()
++        with reach.test('current'):
++            assert stale.run(select, 'first') == 11
++            token = _PRIVATE.set(True)
++            try:
++                assert select('first') == 11
++            finally:
++                _PRIVATE.reset(token)
++            values = []
++            thread = Thread(target=copy_context().run, args=(lambda: values.append(select('first')),))
++            thread.start()
++            thread.join()
++            assert values == [11]
++            assert all(not hits for hits in reach.hits.values())
++            assert select('first') == 11
++    assert not reach.issues
++    assert reach.hits == ({('DéjàVu', 9): {'current'}, ('KeyError', 10): set()} if hasattr(sys, 'monitoring') else {})
++
++
++def test_handler_exceptional_exit_preserves_the_surrounding_observer(tmp_path):
++    select, _, sites = _handler_program()
++    runtime = Runtime(tmp_path, previous={})
++    mon = getattr(sys, 'monitoring', None)
++    with runtime.record({select.__code__: 'SELECT'}):
++        tool, records = _HUB.tool, tuple(_HUB.records)
++        if mon:
++            before = mon.get_local_events(tool, select.__code__)
++        with pytest.raises(LookupError, match='project failure'):
++            with HandlerReach(runtime) as reach, reach.test('test_example'):
++                reach.bind(select.__code__, sites['select'])
++                if mon:
++                    assert mon.get_local_events(tool, select.__code__) == before | mon.events.INSTRUCTION
++                assert select('other') == 13
++                raise LookupError('project failure')
++        assert (tuple(_HUB.records), _HUB.tool) == (records, tool)
++        if mon:
++            assert mon.get_local_events(tool, select.__code__) == before
++        assert select('ok') == 7
++    assert [event['value'] for event in runtime.events if event['phase'] == 'return'] == [13, 7]
++    assert not reach.issues and not runtime.issues
++
++
++def test_missing_or_rejected_binding_never_counts_as_an_unreached_handler(tmp_path, monkeypatch):
++    select, _, sites = _handler_program()
++    runtime = Runtime(tmp_path, previous={})
++    mon = getattr(sys, 'monitoring', None)
++    if mon is None:
++        with HandlerReach(runtime) as reach:
++            reach.bind(select.__code__, sites['select'])
++            assert not reach.active and not reach.hits
++        return
++    install = mon.set_local_events
++
++    def reject(tool, code, events):
++        if code is select.__code__ and events & mon.events.INSTRUCTION:
++            raise RuntimeError('binding refused')
++        install(tool, code, events)
++
++    with monkeypatch.context() as patch:
++        patch.setattr(mon, 'set_local_events', reject)
++        with HandlerReach(runtime) as reach:
++            reach.bind(select.__code__, sites['select'])
++            assert select('other') == 13
++        assert not reach.hits and any('binding refused' in issue for issue in reach.issues)
++    with HandlerReach(runtime) as reach:
++        reach.bind(select.__code__, sites['select'])
++        assert reach.hits
++        installed = mon.get_local_events(_HUB.tool, select.__code__)
++        install(_HUB.tool, select.__code__, installed & ~mon.events.INSTRUCTION)
++    assert not reach.hits and any('removed' in issue for issue in reach.issues)
++
++
++def test_failed_handler_cleanup_reports_the_failure_without_masking_project_errors(tmp_path, monkeypatch):
++    select, _, sites = _handler_program()
++    runtime = Runtime(tmp_path, previous={})
++    mon = getattr(sys, 'monitoring', None)
++    ambient = tuple(_HUB.records), tuple(_HUB.reaches), _HUB.tool
++    if mon:
++        install = mon.set_local_events
++
++        def reject_release(tool, code, events):
++            install(tool, code, events)
++            if code is select.__code__ and not events & mon.events.INSTRUCTION:
++                raise RuntimeError('release refused')
++
++        monkeypatch.setattr(mon, 'set_local_events', reject_release)
++    with pytest.raises(LookupError, match='original failure'):
++        with HandlerReach(runtime) as reach, reach.test('test_example'):
++            reach.bind(select.__code__, sites['select'])
++            tool = _HUB.tool
++            assert select('other') == 13
++            if mon:
++                assert reach.hits[('KeyError', 10)] == {'test_example'}
++            raise LookupError('original failure')
++    assert not reach.bindings and not reach.active and not reach.hits
++    assert (tuple(_HUB.records), tuple(_HUB.reaches), _HUB.tool) == ambient
++    if mon:
++        assert any('release refused' in issue for issue in reach.issues)
++        if _HUB.tool is None:
++            assert mon.get_tool(tool) is None
++        else:
++            assert not mon.get_local_events(tool, select.__code__) & mon.events.INSTRUCTION
++    else:
++        assert not reach.issues
+diff --git a/tests/structure/test_candidates_and_inventory.py b/tests/structure/test_candidates_and_inventory.py
+index 54305674..35267871 100644
+--- a/tests/structure/test_candidates_and_inventory.py
++++ b/tests/structure/test_candidates_and_inventory.py
+@@ -120,6 +120,27 @@ def test_fixed_handlers_preserve_the_six_existing_lw_context_controls(repo):
+                      'Swallow.__exit__:may return true':1,'Lambda:__exit__ may return true':1}
+ 
+ 
++def test_except_body_spans_exclude_headers_and_use_utf8_byte_offsets(repo):
++    repo.write({'rates.py': """
++        async def quote():
++            try: await first()
++            except ValueError as \u00e9: return '\u00e9'
++            try: await second()
++            except ValueError:
++                # The body starts at the nested try, not this comment.
++                try: await retry()
++                except ValueError: await log()
++                return False  # outside the span
++    """})
++    mapped = repo.build()
++    spans = {row['line']: tuple(row['body_at']) for row in mapped.handlers(language='python')}
++    assert spans == {
++        3: (3, 29, 3, 40),  # Both the exception alias and the value use two bytes.
++        5: (7, 8, 9, 20),
++        8: (8, 27, 8, 38),
++    }
++
++
+ def test_call_aliases_and_finally_exit_share_the_same_source_reader(repo):
+     repo.write({'probe.py': '''
+         from pytest import skip as hidden

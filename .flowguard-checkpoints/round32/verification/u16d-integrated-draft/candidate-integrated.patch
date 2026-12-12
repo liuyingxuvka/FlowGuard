@@ -1,0 +1,2089 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 7d8bd6f1..d142314e 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -1631,7 +1631,7 @@ def _show_current_structure(cfg, query, entries):
+ 
+     with closing(build(cfg.root, roots=cfg.roots)) as graph:
+         start = owners.baseline(cfg)
+-        found = owners.static_findings(cfg, graph, anchors.collect(graph), everything=not start)
++        found = owners.static_findings(cfg, graph, anchors.collect(graph), everything=not start, reviewing=query)
+         issues = [issue for issue in found.issues if issue.name == query]
+         if not issues:
+             return False
+diff --git a/flowguard/intent/health.py b/flowguard/intent/health.py
+index bf3ad18c..69acd68b 100644
+--- a/flowguard/intent/health.py
++++ b/flowguard/intent/health.py
+@@ -62,7 +62,7 @@ class Issue:
+                                  # (`signals.BROKEN`): 'was a diverged copy of the reference at task start'
+     held_files: tuple = ()       # files that established `held` at task start, including any removed since then
+     review_sites: tuple = ()    # complete member sites supplied by the structural finding's owner
+-    review_facts: tuple = ()    # position-independent writer bindings or v2 label fingerprints
++    review_facts: tuple = ()    # the finding owner's position-independent review evidence
+     record_touched: bool = False  # this change touches the saved record a before finding is about, or what it names,
+                                   # where `files` cannot show it (a rule whose entry it edits: `.flowguard/` is no file
+                                   # of a change; a site file its exclude takes out of the map): the before line shows in
+@@ -185,6 +185,170 @@ def _issue_names(sets):
+     return out
+ 
+ 
++def _review_literals(values):
++    """Keep the value gate's typed equality, including booleans distinct from numbers."""
++    return tuple(sorted(((type(value).__name__, value) for value in values), key=repr))
++
++
++def _review_prisma_fields(graph, target):
++    """The mapped field and its table/namespace bindings, projected without other fields."""
++    model, _, name = target.rpartition('.')
++    rows = []
++    for table in graph._models().by_name.get(model, ()):
++        fields = [field for field in table['fields'] if field['name'] == name]
++        database = table.get('review_database')
++        if len(fields) != 1 or database is None:
++            return ()
++        field = fields[0]
++        relation = field['relation']
++        relation = (relation['name'], tuple(relation['fields']), tuple(relation['references'])) if relation else ()
++        shape = (field['type'], field['column'], field['optional'], field['list'], field['on_delete'], relation)
++        rows.append((f'{table["file"]}:{target}', table['kind'], table['table'], tuple(sorted(database.items())), shape))
++    return tuple(sorted(rows, key=lambda row: row[0]))
++
++
++def _review_prisma_source(row, evidence):
++    """The unique direct reader row for the field this mapped Prisma write names."""
++    field = row['field'].rpartition('.')[2]
++    if row.get('nested') or not row.get('schema') or not row.get('db_column'):
++        return None
++    rows = [write for write in evidence.get('writes', ()) if write.get('via') == 'prisma'
++            and write['node'] == row['node'] and write['line'] == row['line'] and write['column'] == row['column']
++            and write['accessor'] == row['accessor'] and write['method'] == row['method']
++            and write['path'] == [field]]
++    return rows[0] if len(rows) == 1 else None
++
++
++def _review_value_write(graph, row):
++    """The stable written value evidence, tied to the gate's actual type/client and source occurrence."""
++    from .owners import position_spelling, row_function
++
++    identity = row_function(row)
++    site = position_spelling(graph, identity)
++    if site == identity:
++        return None
++    evidence = graph.file_facts(row['file']) or {}
++    if row.get('how') == 'prisma':
++        raw = _review_prisma_source(row, evidence)
++        parameters, hidden = graph._review_writer_scope(row, evidence)
++        if raw is None or row['receiver'] not in parameters:
++            return None
++        binding = (row['kind'], row['schema'], row['table'], row['db_column'], row['accessor'], row['receiver'])
++    elif 'container' in row:
++        rows = [item for item in evidence.get('typed_writes', ())
++                if all(item[key] == row[key] for key in ('container', 'node', 'line', 'column'))
++                and item['field'] == row['field'].rpartition('.')[2]]
++        if len(rows) != 1 or rows[0].get('refs'):
++            return None
++        raw, hidden = rows[0], set()
++        binding = (row['container'], row['prisma'], row['schema'], row['type_from'])
++    else:
++        return None
++    literals, bindings = graph._review_writer_values(dict(raw, partial=False), hidden)
++    actual = _review_literals(value for value in literals if value is not None)
++    if actual != _review_literals(row['values']):
++        return None
++    return (site, binding, row['field'], row['scope'], row['package'], bool(raw.get('partial')),
++            actual, bindings)
++
++
++def _review_enum_domain(graph, declared):
++    """Which live schemas contribute this enum and its database spellings, including split schemas."""
++    from ..structure.readers.prisma import schema_folders
++
++    model, _, name = declared['name'].rpartition('.')
++    sites, enums = [], []
++    for schema in schema_folders(graph._live_prisma()):
++        if not declared['guessed'] and schema['file'] not in declared['scope']:
++            continue
++        for table in schema['models']:
++            if table['name'] != model:
++                continue
++            types = {field['type'] for field in table['fields'] if field['name'] == name}
++            for enum in schema['enums']:
++                if enum['name'] not in types or enum['file'] not in declared['files']:
++                    continue
++                if _review_literals(field['name'] for field in enum['fields']) != _review_literals(declared['values']):
++                    continue
++                members, database = enum.get('review_members'), enum.get('review_database')
++                if members is None or database is None:
++                    return (), ()
++                site = f'{enum["file"]}:{enum["name"]}'
++                sites.append(site)
++                enums.append((site, schema['file'], schema['provider'], table['file'], tuple(sorted(database.items())),
++                              tuple(sorted(map(tuple, members)))))
++    if not enums or {site.rpartition(':')[0] for site in sites} != set(declared['files']):
++        return (), ()
++    return tuple(sites), tuple(sorted(enums))
++
++
++def _review_type_domain(graph, declared):
++    """Name the typed member's declaration and the unique source of a closed set it uses."""
++    container, _, name = declared['name'].rpartition('.')
++    sites, positions, origins = [], [], set()
++    allowed = _review_literals(declared['values'])
++    for file in declared['scope']:
++        evidence = graph.file_facts(file) or {}
++        members = []
++        for member in evidence.get('typed_fields', ()):
++            if (member['container'], member['field']) != (container, name):
++                continue
++            if member['kind'] == 'union':
++                values, origin_file, origin_name = member['values'], file, ''
++            else:
++                values, origin = graph._ts_values(member['of'], file)
++                if not values:
++                    continue
++                origin_file, origin_name = origin['file'], origin['name']
++                definitions = [item for item in graph._ts_sets().get(origin_name, ()) if item['file'] == origin_file]
++                if len(definitions) != 1 or definitions[0]['kind'] == 'alias':
++                    return (), ()
++            if _review_literals(values) == allowed:
++                members.append((origin_file, origin_name, member.get('of', ''), member['optional']))
++        if len(members) != 1:
++            return (), ()
++        origin_file, origin_name, reference, optional = members[0]
++        site = f'{file}:{container}'
++        sites.append(site)
++        if origin_name:
++            sites.append(f'{origin_file}:{origin_name}')
++        origins.add(origin_file)
++        positions.append((site, name, origin_file, origin_name, reference, optional))
++    return (tuple(sites), tuple(sorted(positions))) if origins == set(declared['files']) else ((), ())
++
++
++def _review_value_basis(graph, gate, declared, items):
++    """Complete witness to this interpreted value domain and every outside-set write occurrence."""
++    kind, name = declared['kind'], declared['name']
++    fields = () if kind == 'ts-type' else _review_prisma_fields(graph, name)
++    if kind != 'ts-type' and not fields:
++        return (), ()
++    if kind == 'sql-check':
++        checks = graph.review_check_sources(name)
++        domain_sites = tuple(f'{file}:{table}.{column}' for _, file, table, column, _, _ in checks)
++        domain = tuple((description, file, table, column, _review_literals(values), mode)
++                       for description, file, table, column, values, mode in checks)
++    elif kind == 'prisma-enum':
++        domain_sites, domain = _review_enum_domain(graph, declared)
++    else:
++        domain_sites, domain = _review_type_domain(graph, declared)
++    if not domain or any(row['function'] == '<module>' for row, _ in items):
++        return (), ()
++    writes = []
++    sites = {*domain_sites, *(site for site, *_ in fields)}
++    for row, value in items:
++        write = _review_value_write(graph, row)
++        if write is None:
++            return (), ()
++        sites.add(write[0])
++        sites.update(f'{file}:{name}' for _, _, file, name in write[-1])
++        writes.append((write, _review_literals((value,))[0]))
++    policy = (kind, gate, declared['guessed'], declared['fold'], declared.get('collation', ''),
++              tuple(sorted(declared['scope'])), tuple(sorted(declared['excluded_packages'])),
++              _review_literals(declared['values']))
++    return tuple(sorted(sites)), (policy, fields, tuple(sorted(domain, key=repr)), tuple(sorted(writes, key=repr)))
++
++
+ def values(change):
+     """A value written outside its declared set is a `values` finding, one member per function writing it; a member
+     is new where its function writes that value outside the set more often than the baseline code did. One gate
+@@ -225,15 +389,74 @@ def values(change):
+                       for function, (row, written) in sorted(members.items()))
+         new = frozenset(function for function, (_, written) in members.items() if then is not None
+                         and any(now[key(*item)] > then[key(*item)] for item in written.values()))
++        sites, facts = (_review_value_basis(change.graph, gate, declared, items)
++                        if 'values' in change.review_families and not new else ((), ()))
+         found.issues.append(Issue(issue_name, 1, f'value {name}', text, step,
+                                   frozenset(row_function(row) for row, _ in items), frozenset(row['file'] for row, _ in items),
+                                   family='values', subject=f'values {items[0][0]["field"]}',
+-                                  parts=parts, fresh=new, detail=(f'declared at {where}',)))
++                                  parts=parts, fresh=new, detail=(f'declared at {where}',),
++                                  review_sites=sites, review_facts=facts))
+     return found
+ 
+ 
+ # ---- deletes that leave restricting children (Prisma) --------------------------------------------
+ 
++def _db_review_live(graph, file, tests, *, ignore_archives):
++    return file not in tests and not is_test_file(file) and not (ignore_archives and graph.archived(file))
++
++
++def _db_review_covered(graph, tests, *, ignore_archives):
++    """An absence is reviewable only within the production sources the readers could cover."""
++    def live(file):
++        return _db_review_live(graph, file, tests, ignore_archives=ignore_archives)
++
++    coverage = graph.capabilities()
++    unread = graph.con.execute("SELECT path FROM file WHERE coalesce(sha, '') = '' OR coalesce(parse_error, '') <> ''")
++    return not (coverage.get('root_diagnostics') or any(live(file) for (file,) in unread)
++                or any(live(file) for file in (*coverage.get('unsupported_files', ()), *graph._retired_paths))
++                or any(live(file) and schema.get('unread') for file, schema in graph._schema_rows()))
++
++
++def _db_review_model(graph, model):
++    """The unambiguous Prisma table binding, without the datasource URL or unrelated columns."""
++    from ..structure.readers.prisma import lower_first, schema_folders
++
++    models = graph._models()
++    descriptions = models.by_name.get(model, ())
++    if len(descriptions) != 1 or models.by_accessor.get(lower_first(model)) != model:
++        return None
++    description = descriptions[0]
++    database = description.get('review_database')
++    if description['kind'] != 'model' or database is None:
++        return None
++    if 'review_db_schemas' not in graph._derived:
++        schemas = [dict(schema, file=file) for file, schema in graph._schema_rows()]
++        graph._derived['review_db_schemas'] = {
++            file: (schema['provider'], tuple(sorted(schema['outputs'])))
++            for schema in schema_folders(schemas) for file in schema['files']
++        }
++    file = description['file']
++    return (f'{file}:{model}', lower_first(model), description['table'], tuple(sorted(database.items())),
++            graph._derived['review_db_schemas'][file])
++
++
++def _db_row_facts(rows):
++    """The mapped operations, without positions, expression text or unrelated argument values."""
++    from .deps import digest
++
++    def operation(row):
++        selector = row.get('selector', ())
++        return (row['file'], row['function'], row.get('how', 'prisma'), row['method'], row.get('kind'), row['model'],
++                row.get('accessor'), row.get('table'), row.get('schema'), row.get('field'), row.get('db_column'),
++                digest(row['receiver']) if row.get('receiver') else '', bool(row.get('nested')), bool(row.get('loop')),
++                None if selector is None else tuple((key, digest(value)) for key, value in selector),
++                tuple(row.get('keys', ())), tuple(row.get('counts', ())), tuple(row.get('loads', ())),
++                bool(row.get('projection_only')), bool(row.get('partial')), None in (row.get('values') or ()),
++                tuple(mark[-1] for mark in row.get('conditional', ())))
++
++    return tuple(sorted(map(operation, rows), key=repr))
++
++
+ def _restricts(child):
+     """NoAction/Restrict, or no onDelete on a relation whose key can never be null (Prisma's default
+     Restrict, also under an optional relation field; a relation whose key fields are all optional defaults
+@@ -315,6 +538,63 @@ def _registry_children(change, models, parent, function, name, member, calls, ch
+     return open_children, not_compared(subject, detail, finding=name, function=member, places=places, needs_review=True)
+ 
+ 
++def _delete_review(graph, parent, calls, children, open_children, creators, links, scope, tree):
++    """The actual restricting links, row origins and local operation where no cleanup was found."""
++    from .anchor_syntax import _declared_name
++    from .owners import named
++    from ..structure.store import unpack
++
++    parent_binding = _db_review_model(graph, parent)
++    if parent_binding is None or 'name' in tree.values():
++        return (), ()
++    sites, relations = set(), []
++    models = graph._models()
++    for child in children:
++        model, relation = child['child'], child['relation']
++        binding = _db_review_model(graph, model)
++        definition, description = models.field(model, relation)
++        if binding is None or definition is None or description['file'] != child['file']:
++            return (), ()
++        link = definition['relation']
++        keys = [(models.field(model, key)[0], models.field(parent, ref)[0])
++                for key, ref in zip(child['keys'], link['references'])]
++        if len(keys) != len(child['keys']) or len(keys) != len(link['references']) or any(
++                field is None for pair in keys for field in pair):
++            return (), ()
++        site = f'{child["file"]}:{model}.{relation}'
++        sites.add(site)
++        back = tuple(sorted(field['name'] for field in models.by_name[parent][0]['fields'] if field['type'] == model))
++        columns = tuple(tuple((field['name'], field['column'], field['type'], field['optional']) for field in pair)
++                        for pair in keys)
++        relations.append((site, binding, link['name'], columns, child['on_delete'], child['required'],
++                          child['nullable'], back, child in open_children.get(model, ())))
++    child_models = {child['child'] for child in children}
++    related = {parent, *child_models}
++    relevant = [row for row in scope if row.get('model') in related or row.get('model') is None]
++    if any(row.get('kind') == 'sql:?' or row.get('how') == 'prisma' and not row.get('model')
++           or row.get('model') in related and not row.get('projection_only') and
++           (row.get('unclear') or row.get('unresolved') or row.get('unresolved_fields') or row.get('selector', ()) is None)
++           for row in relevant):
++        return (), ()
++    covered = {(row['file'], row.get('call_line', row['line']), '.'.join((row['receiver'], row['accessor'], row['method'])))
++               for row in scope if row.get('model') and row.get('accessor') and row.get('receiver')}
++    for ident in tree:
++        node = graph.con.execute("SELECT file,qual,raw FROM node WHERE id=? AND kind IN ('function','method')", (ident,)).fetchone()
++        if node is None:
++            return (), ()
++        file, qual, raw = node
++        symbol = _declared_name(file, qual, unpack(raw))
++        sites.add(f'{file}:{symbol}')
++        if any(not call.get('resolved') and (file, call['line'], call['text']) not in covered
++               for call in (graph.file_facts(file) or {}).get('syntax_calls', ()) if named(call['node']) == ident):
++            return (), ()
++    origins = _db_row_facts(row for model in child_models for row in creators.get(model, ()))
++    self_keys = {key for child in children if child['child'] == parent and child['nullable'] for key in child['keys']}
++    tree_links = _db_row_facts(row for key in self_keys for row in links.get((parent, key), ()))
++    return tuple(sorted(sites)), (parent_binding, tuple(sorted(relations)), _db_row_facts(calls),
++                                  _db_row_facts(row for row in relevant if row.get('model')), origins, tree_links)
++
++
+ def deletes(change):
+     """A Prisma delete of a parent whose restricting children (NoAction/Restrict) are not deleted, nulled
+     or counted anywhere in the same operation: the function's callers three levels up and what they call
+@@ -328,17 +608,22 @@ def deletes(change):
+     models = graph._models()
+     if not models.by_name:
+         return found
+-    rows = [row for row in change.writes() if row.get('how') in ('prisma', 'sql') and row.get('model')]
++    writes = [row for row in change.writes() if row.get('how') in ('prisma', 'sql')]
++    rows = [row for row in writes if row.get('model')]
+     tests = {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
+     # A table no production code creates or updates rows in (only deletes or counts them) holds no rows the
+     # code makes; its restricting relations are left out.
+-    created = {row['model'] for row in rows if row['file'] not in tests and not is_test_file(row['file'])
+-               and (row['kind'] in CREATING or row['kind'].startswith(('nested:create', 'nested:upsert', 'nested:update',
+-                                                                       'nested:connectOrCreate')))}
+-    queries = [row for row in graph.queries() if row.get('model')]
++    created = {}
++    for row in rows:
++        if (row['file'] not in tests and not is_test_file(row['file']) and
++                (row['kind'] in CREATING or row['kind'].startswith(
++                    ('nested:create', 'nested:upsert', 'nested:update', 'nested:connectOrCreate')))):
++            created.setdefault(row['model'], []).append(row)
++    all_queries = graph.queries()
++    queries = [row for row in all_queries if row.get('model')]
+     registry = None
+     by_function = {}
+-    for row in [*rows, *queries]:
++    for row in [*writes, *all_queries]:
+         by_function.setdefault(row_function(row), []).append(row)
+     groups = {}
+     for row in rows:
+@@ -346,10 +631,14 @@ def deletes(change):
+             continue
+         groups.setdefault((row['file'], row['function'], row['model'], row_function(row)), []).append(row)
+     # Rows production code creates or keeps with a self reference set (`parentDemandId: id`): a tree of that table.
+-    trees = {(row['model'], row['field']) for row in rows if row['file'] not in tests and not is_test_file(row['file'])
+-             and (row['kind'] in CREATING or row['kind'] == 'connect' or row['kind'].startswith(('nested:create', 'nested:upsert',
+-                                                                                                  'nested:connect')))
+-             and not (row.get('values') and not row.get('partial') and all(value is None for value in row['values']))}
++    trees = {}
++    for row in rows:
++        if (row['file'] not in tests and not is_test_file(row['file'])
++                and (row['kind'] in CREATING or row['kind'] == 'connect'
++                     or row['kind'].startswith(('nested:create', 'nested:upsert', 'nested:connect')))
++                and not (row.get('values') and not row.get('partial') and all(value is None for value in row['values']))):
++            trees.setdefault((row['model'], row['field']), []).append(row)
++    complete = 'delete' in change.review_families and groups and _db_review_covered(graph, tests, ignore_archives=False)
+     for (file, function, parent, ident), calls in sorted(groups.items()):
+         # A self relation whose parent key can be null (a tree's parent: the root has none) is read only for a
+         # delete of one row, outside a loop, of a table whose rows code links into a tree: a deleteMany or a
+@@ -361,9 +650,9 @@ def deletes(change):
+         if not children:
+             continue
+         tree = operation(graph, ident)
++        scope = [item for node in tree for item in by_function.get(node, ())]
+         own = {(row['file'], row['call_line']) for row in calls}      # a delete never handles its own children
+-        near = [item for node in tree for item in by_function.get(node, ())
+-                if (item['file'], item.get('call_line')) not in own]
++        near = [item for item in scope if item.get('model') and (item['file'], item.get('call_line')) not in own]
+         back = {field['name'] for description in models.by_name.get(parent, []) for field in description['fields']}
+         open_children = {}
+         for child in children:
+@@ -375,6 +664,7 @@ def deletes(change):
+         if not open_children:
+             continue
+         name, member = f'delete:{file}:{function}:{parent}', named(ident)
++        unchecked = None
+         if registry is None:
+             registry = graph._delete_registry(queries)
+         if registry:
+@@ -407,10 +697,14 @@ def deletes(change):
+                 + (' (calls resolved by name)' if by_name else ''))
+         detail.extend(f'{child} ({", ".join(relation["keys"])}, {relation["on_delete"] or "Restrict"})'
+                       for child, relations in open_children.items() for relation in relations)
++        sites, facts = ((), ())
++        if complete and not fresh and unchecked is None:
++            sites, facts = _delete_review(graph, parent, calls, children, open_children, created, trees, scope, tree)
+         found.issues.append(Issue(name, 4, f'delete {parent} ({function})', text, step,
+                                   frozenset({member}), frozenset({file}),
+                                   family='delete', subject=f'delete {parent}', parts=((member, place(calls[0]), what, step),),
+-                                  fresh=frozenset({member}) if fresh else frozenset(), detail=tuple(detail)))
++                                  fresh=frozenset({member}) if fresh else frozenset(), detail=tuple(detail),
++                                  review_sites=sites, review_facts=facts))
+     return found
+ 
+ 
+@@ -479,13 +773,28 @@ def _gap_key(item):
+     return item['table'].casefold(), item['description'], item['schema']
+ 
+ 
++def _schema_review(graph, rows):
++    proofs = [row.get('review') for row in rows]
++    if not proofs or any(proof is None for proof in proofs):
++        return {}
++    checked = graph._derived.setdefault('review_schema_inputs', {})
++    for path in sorted({path for proof in proofs for path in proof['files']}):
++        if path not in checked:
++            mapped = graph.con.execute('SELECT sha, parse_error FROM file WHERE path = ?', (path,)).fetchone()
++            checked[path] = bool(mapped and mapped[0] and not mapped[1])
++        if not checked[path]:
++            return {}
++    return dict(review_sites=tuple(sorted({site for proof in proofs for site in proof['sites']})),
++                review_facts=tuple(proof['facts'] for proof in proofs))
++
++
+ def columns(change):
+     """Columns (and tables) one description has and another lacks (`MapHandle.schema_gaps()`): one issue per pair of
+     descriptions with every table and column, new when this change adds a gap; a SQL description touches it only
+     where this change edits the statements of one of those tables (`sql_touched`)."""
+     found = _findings()
+     found.ran.add('columns')
+-    gaps = change.graph.schema_gaps()
++    gaps = change.graph.schema_gaps(include_review='columns' in change.review_families)
+     if not gaps:
+         return found
+     before = None
+@@ -522,7 +831,8 @@ def columns(change):
+                                                                        {item['table'].casefold() for item in items}),
+                                   family='columns', subject=f'columns {description} against {schema}',
+                                   parts=(('', description, 'lacks ' + '; '.join(_ascii_part(part) for part in parts), step),),
+-                                  fresh=frozenset({''}) if fresh else frozenset()))
++                                  fresh=frozenset({''}) if fresh else frozenset(),
++                                  **_schema_review(change.graph, items)))
+     return found
+ 
+ 
+@@ -540,7 +850,7 @@ def delete_rules(change):
+     from .owners import _counted
+     found = _findings()
+     found.ran.add('ondelete')
+-    rules = change.graph.schema_delete_rules(include_details=True)
++    rules = change.graph.schema_delete_rules(include_details=True, include_review='ondelete' in change.review_families)
+     if not rules:
+         return found
+ 
+@@ -599,7 +909,7 @@ def delete_rules(change):
+                                   _schema_files(change.graph, schema, description),
+                                   family='ondelete', subject=f'onDelete {description} against {schema}',
+                                   parts=(('', description, what, step),), fresh=frozenset({''}) if fresh else frozenset(),
+-                                  detail=tuple(detail)))
++                                  detail=tuple(detail), **_schema_review(change.graph, (item,))))
+     return found
+ 
+ 
+@@ -1167,6 +1477,55 @@ def _baseline_queries(change, models):
+ UNCREATED_KEPT = 3          # task-start places an uncreated line names; more are counted
+ 
+ 
++def _unknown_creator_targets(graph, writes, tests):
++    """Models whose absence of creation cannot be established by the mapped write facts."""
++    models = graph._models()
++    unknown = {model for file, schema in graph._schema_rows() if schema.get('kind') == 'sql'
++               and _db_review_live(graph, file, tests, ignore_archives=True)
++               for change in schema['changes'] if change['verb'] == 'copy'
++               for model in models.by_table.get(change['table'].casefold(), ())}
++    nested = set()
++    for row in writes:
++        how = row.get('how')
++        if how not in ('sql', 'prisma') or not _db_review_live(graph, row['file'], tests, ignore_archives=True):
++            continue
++        if how == 'sql':
++            if row['kind'] == 'sql:?':
++                return models.by_name.keys()
++            if row['kind'] == 'sql:insert' and not row.get('model'):
++                unknown.update(models.by_table.get((row.get('table') or '').casefold(), ()))
++        elif row['kind'].removeprefix('nested:') in (*CREATING, 'upsert', 'connectOrCreate') and row.get('unclear'):
++            # An opaque create/upsert/update payload can hide nested creation through its model's relations.
++            if not row.get('model'):
++                return models.by_name.keys()
++            pending = [row['model']]
++            while pending:
++                target = pending.pop()
++                if target not in nested:
++                    nested.add(target)
++                    pending.extend(field['type'] for description in models.by_name.get(target, ()) for field in description['fields']
++                                   if field['type'] in models.by_name)
++    return unknown | nested
++
++
++def _uncreated_review(graph, model, verbs):
++    """The scoped absence of a creator and every production operation using the table."""
++    from .owners import row_function
++
++    binding = _db_review_model(graph, model)
++    if binding is None:
++        return (), ()
++    sites = {binding[0]}
++    for rows in verbs.values():
++        for row in rows:
++            symbol = row_function(row).partition(':')[2]
++            if not symbol:
++                return (), ()
++            sites.add(f'{row["file"]}:{symbol}')
++    return tuple(sorted(sites)), (binding, tuple((verb, _db_row_facts(rows)) for verb, rows in sorted(verbs.items())),
++                                  'no production create, upsert or INSERT in the mapped sources')
++
++
+ def uncreated(change):
+     """A Prisma model production code reads or deletes (also updates) while no production code or live SQL in the
+     files FlowGuard reads makes its rows (create, createMany, upsert, a nested create, INSERT): the rows come from
+@@ -1190,7 +1549,8 @@ def uncreated(change):
+                 members.setdefault(row_function(row), (row, []))[1].append(verb)
+         return members
+ 
+-    uses = _uses(graph, graph._models(), change.writes(), graph.queries())
++    writes = change.writes()
++    uses = _uses(graph, graph._models(), writes, graph.queries())
+     then = None
+     if uses and change.baseline and not change.baseline_paths():
+         then = {model: members_of(verbs) for model, verbs in uses.items()}
+@@ -1198,6 +1558,9 @@ def uncreated(change):
+         models = change.baseline_definitions().models
+         then = {model: members_of(verbs)
+                 for model, verbs in _uses(graph, models, change.baseline_writes(), _baseline_queries(change, models)).items()}
++    tests = _test_files(graph) if uses else set()
++    complete = 'uncreated' in change.review_families and uses and _db_review_covered(graph, tests, ignore_archives=True)
++    unknown = _unknown_creator_targets(graph, writes, tests) if complete else ()
+     for model, verbs in sorted(uses.items()):
+         text = (f'Rows of {model}: ' + ', '.join(f'{verb} {_places(verbs[verb])}' for verb in ('read', 'delete', 'update') if verb in verbs)
+                 + f'; no create/upsert/INSERT of {model} found in the files FlowGuard reads')
+@@ -1216,12 +1579,14 @@ def uncreated(change):
+         parts = tuple((function, place(row), ' and '.join(verb + 's' for verb in dict.fromkeys(done)) + f' {model}; no creator found'
+                        + (earlier if function not in old else ''), step)
+                       for function, (row, done) in sorted(members.items()))
++        fresh = frozenset(set(members) - set(old)) if then is not None else frozenset()
++        sites, facts = _uncreated_review(graph, model, verbs) if complete and model not in unknown and not fresh else ((), ())
+         found.issues.append(Issue(f'uncreated:{model}', 7, f'row creation {model}', text, step,
+                                   frozenset(row_function(row) for items in verbs.values() for row in items),
+                                   frozenset(row['file'] for items in verbs.values() for row in items),
+                                   family='uncreated',
+                                   subject=f'uncreated {model}', parts=parts,
+-                                  fresh=frozenset(set(members) - set(old)) if then is not None else frozenset()))
++                                  fresh=fresh, review_sites=sites, review_facts=facts))
+     return found
+ 
+ 
+@@ -1364,7 +1729,10 @@ def finding_places(issue):
+ 
+ LEGACY_REVIEW_VERSION = 'structure-v1:'
+ REVIEW_VERSION = 'structure-v2:'
+-REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
++LEGACY_REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
++REVIEW_FAMILIES = LEGACY_REVIEW_FAMILIES | {
++    'columns', 'declarations', 'delete', 'ondelete', 'pair', 'uncreated', 'values',
++}
+ 
+ 
+ def review_version(fingerprint):
+@@ -1384,7 +1752,8 @@ def review_proof(graph, matches, *, version=REVIEW_VERSION):
+         return '', 'the structural finding is absent' if not matches else 'the finding name identifies several groups'
+     issue = matches[0]
+     sites = issue.review_sites
+-    if issue.family not in REVIEW_FAMILIES or not sites or len(sites) != len(set(sites)):
++    families = LEGACY_REVIEW_FAMILIES if version == LEGACY_REVIEW_VERSION else REVIEW_FAMILIES
++    if issue.family not in families or not sites or len(sites) != len(set(sites)):
+         return '', 'the current structural check cannot prove every member'
+     if issue.fresh:
+         return '', 'the finding has a member this task introduced'
+@@ -1413,6 +1782,10 @@ def _review_member_facts(graph, issue, source_hashes):
+     pins = tuple((site, site_pin(graph, site)) for site in issue.review_sites)
+     if any(pin is None for _, pin in pins):
+         return (), 'the current structural check cannot prove every member declaration'
++    if issue.family not in LEGACY_REVIEW_FAMILIES:
++        if not issue.review_facts:
++            return (), 'the current structural check cannot prove the defining facts'
++        return issue.review_facts, ''
+     shapes = _review_function_syntax(graph, issue.nodes, source_hashes)
+     if shapes is None:
+         return (), 'the current structural check cannot prove every member syntax'
+diff --git a/flowguard/intent/owners.py b/flowguard/intent/owners.py
+index d35ec327..0ac7787b 100644
+--- a/flowguard/intent/owners.py
++++ b/flowguard/intent/owners.py
+@@ -154,6 +154,7 @@ class Change:
+     def __init__(self, cfg, graph, baseline):
+         self.cfg, self.graph = cfg, graph
+         self.baseline = graph._baseline_revision(baseline) if baseline else None
++        self.review_families = frozenset()
+         self.files = set(graph._git_changed(self.baseline)) if self.baseline else set()
+         self._modules = {path: module for path, module in graph.con.execute('SELECT path, module FROM file')}
+         self._texts, self._facts, self._delta, self._impact = {}, {}, {}, None
+@@ -1292,6 +1293,106 @@ class _Pairs:
+         return found
+ 
+ 
++def _pair_review_field(graph, owner, target):
++    """The binding this registration gives a field, using extant schema or class declarations."""
++    from .health import _review_prisma_fields
++
++    if cls := _agreed_class(graph, owner, target):
++        node = graph.node(cls)
++        if node is not None:
++            return ((f'{node["file"]}:{node["qual"]}', cls),)
++        return ()
++    return _review_prisma_fields(graph, target)
++
++
++def _pair_review_write(graph, row, evidence):
++    """Read the binding and values the pair's own operation check judges."""
++    from .health import _review_literals, _review_prisma_source
++
++    if row.get('unclear') or row.get('conditional'):
++        return None
++    if row['how'] == 'prisma':
++        source = _review_prisma_source(row, evidence)
++        if source is None:
++            return None
++        parameters, hidden = graph._review_writer_scope(row, evidence)
++        selector = graph._review_writer_selector(row, parameters, hidden)
++        literals, imports = graph._review_writer_values(source, hidden)
++        if row['receiver'] not in parameters or selector is None or not literals:
++            return None
++        if _review_literals(literals) != _review_literals(row.get('values', ())):
++            return None
++        sites = tuple(f'{file}:{name}' for _, _, file, name in imports)
++        sites += tuple(f'{fact[1]}:{fact[2]}' for _, fact in selector if fact[0] == 'imported literal')
++        binding = row['schema'], row['table'], row['db_column'], row['accessor'], row['receiver']
++    elif row['how'] == 'attribute' and row.get('owner') and 'value' in row:
++        resolved = graph.defining_class(f'{row["owner"]}:{row["model"]}')
++        if resolved is None:
++            return None
++        selector, sites, imports = (), (), ()
++        literals, binding = (row['value'],), (resolved, row.get('receiver'), row.get('form'))
++    else:
++        return None
++    return sites, (row['model'], row['field'], row['kind'], binding, 'selector' in row, selector,
++                   _review_literals(literals), imports)
++
++
++def _pair_review_basis(pairs, owner, target, missing, members, unconfirmed):
++    """Evidence for absence of a matching write inside each of the check's bounded operations."""
++    graph = pairs.change.graph
++    if not pairs.change.baseline or not owner.source_digest or owner.issues or unconfirmed:
++        return (), ()
++    registration = graph.con.execute('SELECT sha, parse_error FROM file WHERE path=?', (owner.file,)).fetchone()
++    if not registration or registration[0] != owner.source_digest or registration[1]:
++        return (), ()
++    fields = _pair_review_field(graph, owner, owner.name), _pair_review_field(graph, owner, target)
++    if not all(fields):
++        return (), ()
++    trees = {member: pairs.tree_of(member) for member in members}
++    operation_nodes = set().union(*trees.values())
++    held = _held_writes(graph, owner, pairs.writes(owner.name))
++    partner_rows = _held_writes(graph, owner, pairs.writes(target), target)
++    scoped = {id(row): row for row in [*held, *partner_rows] if _pair_function(row) in operation_nodes}
++    missing_ids = {id(row) for row in missing}
++    if not missing_ids <= scoped.keys():
++        return (), ()
++    coverage = pairs.change.held('pair review coverage', lambda: not any(
++        gap['query'] == 'writes' and any(file not in pairs.tests and not is_test_file(file) for file in gap['files'])
++        for gap in graph.query_coverage()['issues']))
++    if not coverage:
++        return (), ()
++    sites = {field[0] for binding in fields for field in binding}
++    nodes = {}
++    for ident in operation_nodes:
++        node = graph.node(ident)
++        if node is None or position_spelling(graph, ident) == ident:
++            return (), ()
++        nodes[ident] = position_spelling(graph, ident)
++    if len(nodes) != len(set(nodes.values())):
++        return (), ()
++    sites.update(nodes[ident] for ident in members)
++
++    facts, evidence, calls = [], {}, {}
++    for key, row in scoped.items():
++        file = row['file']
++        if file not in evidence:
++            evidence[file] = graph.file_facts(file) or {}
++        proof = _pair_review_write(graph, row, evidence[file])
++        if proof is None:
++            return (), ()
++        other_sites, write = proof
++        writer = nodes[_pair_function(row)]
++        sites.update((writer, *other_sites))
++        call = row['node'], row.get('call_line')
++        if call not in calls:
++            calls[call] = len(calls)
++        facts.append((writer, calls[call], key in missing_ids, write))
++    operations = tuple(sorted((nodes[member], tuple(sorted((nodes[ident], how) for ident, how in tree.items())))
++                              for member, tree in trees.items()))
++    rule = (owner.file, owner.module, owner.name, tuple(sorted(owner.pairs)), owner.on, tuple(sorted(owner.alone)))
++    return tuple(sorted(sites)), (rule, fields, operations, tuple(facts))
++
++
+ def owner_pairs(change, index):
+     """`together A B`: each write of a registered field also writes its partner in the same operation
+     (`operation`: callers three levels up, then three levels down from them; a JS/TS module-level callback is an
+@@ -1312,6 +1413,7 @@ def owner_pairs(change, index):
+     from .health import Issue
+     found = Findings()
+     pairs, guard = _Pairs(change), _Calls(change)
++    agreements = index.by_name
+     for owner in (a for a in index.entries if a.kind == 'owner' and a.pairs):
+         for pair, missing, members, unconfirmed, calls in pairs.misses(owner):
+             target, _, value = pair.partition('=')
+@@ -1347,6 +1449,10 @@ def owner_pairs(change, index):
+                 detail.append('JS/TS calls resolved by name')
+             if any(row['kind'] == 'inplace' and function not in fresh for function, row in members.items()):
+                 detail.append(INPLACE_AGREEMENTS)
++            sites = facts = ()
++            if 'pair' in change.review_families and not fresh:
++                if sum(anchor.kind == 'owner' for anchor in agreements[owner.name]) == 1:
++                    sites, facts = _pair_review_basis(pairs, owner, target, missing, members, unconfirmed)
+             found.issues.append(Issue(
+                 f'pair:{owner.name}>{pair}', 2, f'pair {owner.name}',
+                 f'missing paired write: {where(missing)} writes {owner.name}; {OPERATION} does not write {pair}',
+@@ -1355,36 +1461,43 @@ def owner_pairs(change, index):
+                 parts=tuple((function, _pair_place(row), f'{_write_action(row, owner.name)} without {pair}{scope}{_name_only(row)}',
+                              _pair_step(row, partner))
+                             for function, row in members.items()),
+-                fresh=frozenset(fresh), detail=tuple(detail)))
++                fresh=frozenset(fresh), detail=tuple(detail), review_sites=sites, review_facts=facts))
+     return found
+ 
+ 
+ # ---- declarations of one name that differ -------------------------------------------------------------
+ 
+-def _declarations(graph):
++def _declarations(graph, *, review=False):
+     """Named value sets the map reads: union type aliases (`type X = 'a' | 'b'`, `X = Literal[...]`) and
+-    Python enums; {name: [(file, line, values)]}."""
++    Python enums; {name: [(file, line, values, review facts)]}."""
+     from flowguard.structure import decide
+-    from . import anchors
++    from .sources import _python_enum
+     from flowguard.structure.readers.registry import ECMA, language_for
+     found, sets = {}, {}
+-    for row in graph.declarations():          # JS/TS: unions, `as const` arrays and objects, `new Set`, aliases
+-        found.setdefault(row['name'], []).append((row['file'], row['line'], frozenset(row['values'])))
++    for row in graph.declarations(review=review):        # JS/TS: unions, `as const` arrays and objects, `new Set`, aliases
++        found.setdefault(row['name'], []).append((row['file'], row['line'], frozenset(row['values']), row.get('review', ())))
+     for row in graph.literals(contexts={'union'}):
+         if row.get('declaration') and language_for(row['file']) not in ECMA:
+             item = sets.setdefault((row['declaration'], row['file']), [row['line'], set()])
+             item[0] = min(item[0], row['line'])
+             item[1].add(row['value'])
+     for (name, file), (line, values) in sets.items():
+-        found.setdefault(name, []).append((file, line, frozenset(values)))
++        proof = ((f'{file}:{name}', 'python-literal', tuple(sorted(values))),) if review else ()
++        found.setdefault(name, []).append((file, line, frozenset(values), proof))
+     from flowguard.structure import store
+     for ident, file, line, sig, raw in graph.con.execute("SELECT id,file,line,sig,raw FROM node WHERE kind='class' AND file LIKE '%.py'"):
+-        if store.unpack(raw).get('enum') or {base.rpartition('.')[2] for base in decide.class_bases(sig or '')} & anchors._ENUM_BASES:
++        if _python_enum(file, sig, store.unpack(raw)):
+             module, _, cls = ident.partition(':')
+-            values = frozenset(folded[1] for key, folded in graph._value_env(module).items() if key.startswith(cls + '.')
+-                               and '.' not in key[len(cls) + 1:] and folded and folded[0] in ('str', 'num'))
++            members = {key[len(cls) + 1:]: folded for key, folded in graph._value_env(module).items()
++                       if key.startswith(cls + '.') and '.' not in key[len(cls) + 1:]}
++            supported = {key: folded[1] for key, folded in members.items() if folded and folded[0] in ('str', 'num')}
++            values = frozenset(supported.values())
+             if values:
+-                found.setdefault(cls.rpartition('.')[2], []).append((file, line, values))
++                proof = ()
++                if review and len(members) == len(supported):
++                    proof = ((f'{file}:{cls}', 'python-enum', tuple(decide.class_bases(sig or '')),
++                              tuple(sorted((key, type(value).__name__, repr(value)) for key, value in supported.items()))),)
++                found.setdefault(cls.rpartition('.')[2], []).append((file, line, values, proof))
+     return found
+ 
+ 
+@@ -1396,9 +1509,13 @@ def declarations_differ(change):
+     finding only where this change edits the statements of the field's table (`health.sql_touched`, gate-7)."""
+     found = Findings()
+     found.ran.add('declarations')
+-    named, fields = _declarations(change.graph), change.graph.field_declarations()
++    review = 'declarations' in change.review_families
++    named = _declarations(change.graph, review=review)
++    fields = change.graph.field_declarations(review=review)
++    if not review:
++        fields = {name: [(*item, ()) for item in rows] for name, rows in fields.items()}
+     for name, items in sorted([*named.items(), *fields.items()]):
+-        if len(items) < 2 or len({values for _, _, values in items}) < 2:
++        if len(items) < 2 or len({values for _, _, values, _ in items}) < 2:
+             continue
+         found.issues.append(_declarations_issue(change, name, items, field=name in fields))
+     return found
+@@ -1406,12 +1523,12 @@ def declarations_differ(change):
+ 
+ def _declarations_issue(change, name, items, *, field=False):
+     from .health import Issue, LINES_ONLY, _leave
+-    ordered = sorted(items)
++    ordered = sorted((file, line, values) for file, line, values, _ in items)
+     def declared(values):
+         return ' | '.join(map(repr, sorted(values, key=repr)))
+     (first, line, values), rest = ordered[0], ordered[1:]
+     what = f'declares {declared(values)}; ' + '; '.join(f'{file}:{at} declares {declared(other)}' for file, at, other in rest)
+-    files = frozenset(file for file, _, _ in items)
++    files = frozenset(file for file, _, _ in ordered)
+     fresh = bool(change.baseline) and bool(change.baseline_paths()) and any(
+         _declared(change, name, file, field=field, then=True) != _declared(change, name, file, field=field, then=False)
+         for file in sorted(files))
+@@ -1422,9 +1539,44 @@ def _declarations_issue(change, name, items, *, field=False):
+         files = sql_touched(change, files, tables | {model.casefold()})
+     finding = f'declarations:{name}'
+     own_step = f'these declarations differ in their values; whether they must differ is the owner\'s decision; {_leave(finding)}'
++    sites, proof = _declaration_review(change, items, field=field) if 'declarations' in change.review_families else ((), ())
+     return Issue(finding, LINES_ONLY, f'declarations {name}', f'declarations differ: {name}: {first}:{line} {what}',
+                  own_step, frozenset(), files, family='declarations', subject=f'declarations {name}',
+-                 parts=(('', f'{first}:{line}', what, own_step),), fresh=frozenset({''}) if fresh else frozenset())
++                 parts=(('', f'{first}:{line}', what, own_step),), fresh=frozenset({''}) if fresh else frozenset(),
++                 review_sites=sites, review_facts=proof)
++
++
++def _declaration_review(change, items, *, field):
++    """The named declarations, plus the real sites that supply their values or bind them to a database field."""
++    from flowguard.structure.readers.registry import ECMA, language_for
++    from . import sources
++    from .anchors import _agreement_positions
++
++    graph = change.graph
++    declarations = [proof for _, _, _, proof in items]
++    if not all(declarations) or len({proof[0][0] for proof in declarations}) != len(declarations):
++        return (), ()
++    languages = set(ECMA) | ({'prisma', 'sql'} if field else {'python'})
++    unread = change.held('declaration review unread', lambda: [
++        (file, language_for(file)) for file, in graph.con.execute("SELECT path FROM file WHERE parse_error != ''")
++    ])
++    if any(language in languages and not (field and (
++            is_test_file(file) if language in ECMA else graph.archived(file))) for file, language in unread):
++        return (), ()
++    if field and any(schema.get('unread') and not graph.archived(schema['file']) for schema in graph.schemas()):
++        return (), ()
++    aliases = {site for proof in declarations for site, kind, *_ in proof if kind in ('alias', 'union')}
++    if aliases:
++        modules = change.held('declaration review modules', lambda: dict(graph.con.execute('SELECT path, module FROM file')))
++        positions = change.held('declaration review positions', lambda: _agreement_positions(graph, modules))
++        for site in aliases:
++            path, _, symbol = site.rpartition(':')
++            declared = change.held(('declaration review source', site),
++                                   lambda: sources._declarations(path, (graph.root / path).read_bytes(), symbol))
++            if len(declared) != 1 or not declared[0].startswith('type ') or positions[modules[path]].get(symbol):
++                return (), ()
++    sites = tuple(sorted({fact[0] for proof in declarations for fact in proof}))
++    return sites, tuple(sorted(declarations, key=repr))
+ 
+ 
+ def _declared(change, name, file, *, field, then):
+@@ -2462,7 +2614,7 @@ def _static_map_proof(change, index):
+                 sorted(change.baseline_paths()), sorted(change.renamed().items()),
+                 sorted((file, sha256_bytes(raw)) for file, raw in disk['blobs'].items()), disk['files'],
+                 sha256_bytes(config_bytes) if config_bytes is not None else None, graph.capabilities(),
+-                tuple(map(repr, index.entries)), tuple(map(repr, index.issues)))
++                tuple(map(repr, index.entries)), tuple(map(repr, index.issues)), tuple(sorted(change.review_families)))
+     if version != graph.con.execute('PRAGMA data_version').fetchone()[0]:
+         return None
+     return dict(generation=generation, version=version, key=deps.digest(identity))
+@@ -2532,7 +2684,8 @@ def _loaded_map_stage(saved):
+ 
+ 
+ @timed_step('map checks setup and summary')
+-def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False, memo=True, coverage=False, coverage_model=None):
++def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False, memo=True, coverage=False,
++                    coverage_model=None, reviewing=''):
+     """The one assembly of owner and structure findings. Without replay (pytest, `check --static`): owner
+     writes and pairs, values outside declared sets, declarations of one name that differ, deletes that leave
+     children, missing columns and the open structure problems (`health`). `replay` (`check`) also runs copy
+@@ -2543,7 +2696,15 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+     finding of such copies reads (`signals.parameters_finding`). The standing inventory is drawn from the static
+     findings so an ordinary run and a full review cover the same historical scope without replay."""
+     from . import cache, health, sources
++    from .signals import family_of
+     change = Change(cfg, graph, baseline(cfg, base))
++    added_families = health.REVIEW_FAMILIES - health.LEGACY_REVIEW_FAMILIES
++    if everything:
++        change.review_families = added_families
++    else:
++        entries = sources.working_catalog(change).known.values() if (cfg.root / sources.KNOWN).is_file() else ()
++        requested = {family_of(entry.finding) for entry in entries if entry.act == 'reviewed'}
++        change.review_families = added_families & (requested | {family_of(reviewing)})
+     context = cache.structure_context(cfg, baseline=change.baseline, build=graph.stats['build'])
+     with timed_step('static proof'):
+         proof = _static_map_proof(change, index) if memo and not everything else None
+@@ -2599,6 +2760,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+     if found.review_entries:
+         found.reviews = health.review_matches(graph, [*found.issues, *inventory_only], found.review_entries)
+         closed = {name for name, (reason, _) in found.reviews.items() if not reason}
++        found.lines.extend(sources.recorded_reviews(cfg, change.baseline, found.review_entries, closed))
+         found.issues = [issue for issue in found.issues if issue.name not in closed]
+         inventory_only = [issue for issue in inventory_only if issue.name not in closed]
+     backlog = health.standing_inventory([*found.issues, *inventory_only], found.known)
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index f85c5d04..eca810f5 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -630,8 +630,10 @@ def _known_entry(cfg, value, revision):
+                         'ondelete:, labels:, uncreated:, copies:, declarations:, writers:); for an agreement of a '
+                         'flowguard: comment write except= there')
+     if act == 'reviewed':
+-        from .health import REVIEW_FAMILIES, review_version
+-        if family_of(finding) not in REVIEW_FAMILIES:
++        from .health import LEGACY_REVIEW_FAMILIES, LEGACY_REVIEW_VERSION, REVIEW_FAMILIES, review_version
++        version = review_version(text.get('fingerprint', ''))
++        families = LEGACY_REVIEW_FAMILIES if version == LEGACY_REVIEW_VERSION else REVIEW_FAMILIES
++        if family_of(finding) not in families:
+             problems.append('act = "reviewed" needs an exact structural finding with complete review evidence')
+         if not text.get('evidence', '').strip():
+             problems.append('act = "reviewed" needs evidence from the review')
+@@ -639,7 +641,7 @@ def _known_entry(cfg, value, revision):
+         if (not re.fullmatch(r'\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ', date)
+                 or date[:4] == '0000' or _date_problem(date[:10])):
+             problems.append('reviewed_at needs a UTC timestamp written YYYY-MM-DDTHH:MM:SSZ')
+-        if not review_version(text.get('fingerprint', '')):
++        if not version:
+             problems.append('fingerprint needs a supported structural proof: rerun known add for the finding')
+     elif any(key in value for key in REVIEW_KEYS):
+         problems.append('evidence, reviewed_at and fingerprint belong only to act = "reviewed"')
+@@ -1139,11 +1141,12 @@ def unknown_at_baseline(reason, error):
+ FUNCTION_VALUES = ('arrow_function', 'function_expression', 'function', 'generator_function')
+ 
+ 
+-def _declarations(path, data, symbol):
++def _declarations(path, data, symbol, *, type_aliases=True):
+     """The module-level declarations of `symbol` in one TS/JS or Python source (`data`, its bytes) that a site may
+     name as a constant, whatever its value (design 4.4), each as a fingerprint an edit of it changes and formatting or
+     a comment does not: in TS/JS each `const`, `let` or `var` declarator of that name whose value is no function (a
+-    function is found on the map as a function site); in Python each assignment to it at the top level, also in an
++    function is found on the map as a function site), or a type alias when no value declaration uses the name.
++    In Python each assignment to it at the top level, also in an
+     `if`, `try` or `with` block there, as the map reads a module's constants. A Python source that does not parse
+     raises SyntaxError (the caller asks the map first)."""
+     import ast
+@@ -1155,16 +1158,23 @@ def _declarations(path, data, symbol):
+     found = []
+     if language_for(path) != 'python':
+         source, tree = parse(data, language_for(path))
++        aliases = []
+         for statement in tree.root_node.named_children:
+             inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
+-            if inner is None or inner.type not in ('lexical_declaration', 'variable_declaration'):
++            if inner is None:
++                continue
++            if type_aliases and inner.type == 'type_alias_declaration':
++                name = inner.child_by_field_name('name')
++                if name is not None and text(name, source) == symbol:
++                    aliases.append('type ' + fingerprint(inner, source))
++            if inner.type not in ('lexical_declaration', 'variable_declaration'):
+                 continue
+             for item in inner.named_children:
+                 name, value = item.child_by_field_name('name'), unwrap(item.child_by_field_name('value'))
+                 if item.type == 'variable_declarator' and name is not None and name.type == 'identifier' \
+                         and text(name, source) == symbol and (value is None or value.type not in FUNCTION_VALUES):
+                     found.append(inner.children[0].type + ' ' + fingerprint(item, source))
+-        return found
++        return found or aliases
+     todo = list(reversed(syntax_tree(read_source(Path(path), data=data)).body))
+     while todo:
+         node = todo.pop()
+@@ -1201,11 +1211,23 @@ def _plain(path, symbol):
+ 
+ def _code_site_names(path, symbol, functions, constants, declarations):
+     if _plain(path, symbol):
+-        return functions, declarations()
++        return functions, declarations(type_aliases=not functions)
+     return functions + constants, []
+ 
+ 
+-def _site_names(path, symbol, functions, constants, declarations, schemas, models, class_field):
++def _python_enum(path, signature, raw):
++    from ..structure import decide
++    from .anchors import _ENUM_BASES
++
++    return path.endswith('.py') and (raw.get('enum') or
++                                      bool({base.rpartition('.')[2] for base in decide.class_bases(signature or '')} & _ENUM_BASES))
++
++
++def _prisma_named_blocks(schema, symbol):
++    return [block for block in (*schema['models'], *schema['enums']) if block['name'] == symbol]
++
++
++def _site_names(path, symbol, functions, constants, declarations, schemas, models, class_field, enums):
+     """(functions, declarations, fields, tables): what one `path:symbol` site names in one version of its file, the one
+     reading of a site's symbol for the map now (`site_resolver`) and for the baseline (`_named_at_baseline`); the site
+     names one declaration when the first three hold one item in all. `functions` maps the declared name of each
+@@ -1225,10 +1247,15 @@ def _site_names(path, symbol, functions, constants, declarations, schemas, model
+     tables = {}
+     for schema in sql:
+         tables.update(named_sql(schema))
++    if not dot:
++        fields += [symbol for schema in schemas if schema['kind'] == 'prisma'
++                   for _ in _prisma_named_blocks(schema, symbol)]
+     if sql:
+         fields += sorted(_sql_site(tables, symbol, models()))
+     if dot and not fields and '.' not in model and class_field(model, name):
+         fields.append(symbol)
++    if not (found or declared or fields):
++        found = enums()
+     return found, declared, fields, tables
+ 
+ 
+@@ -1261,8 +1288,12 @@ def _named_at_baseline(change, site):
+             functions.setdefault(_declared_name(path, node['qual'], node['raw']), []).append(f'{module}:{node["qual"]}')
+     constants = [f'{module}:{symbol}' for node in nodes if node['kind'] == 'const' and node['qual'] == symbol]
+ 
+-    def declarations():
+-        return _declarations(path, graph._baseline_bytes(change.baseline, path), symbol)
++    def declarations(*, type_aliases):
++        return _declarations(path, graph._baseline_bytes(change.baseline, path), symbol, type_aliases=type_aliases)
++
++    def enums():
++        return [f'{module}:{symbol}' for node in nodes if node['kind'] == 'class' and node['qual'] == symbol
++                and _python_enum(path, node.get('sig'), node.get('raw', {}))]
+ 
+     def class_field(model, name):
+         if not any(node['kind'] == 'class' and node['qual'] == model for node in nodes):
+@@ -1273,7 +1304,7 @@ def _named_at_baseline(change, site):
+         return any(row['model'] == model and row['field'] == name for row in rows)
+     found, declared, fields, _ = _site_names(path, symbol, functions, constants, declarations,
+                                              [schema for _, schema in _schema_rows_of([(path, facts)])],
+-                                             lambda: change.baseline_definitions().models, class_field)
++                                             lambda: change.baseline_definitions().models, class_field, enums)
+     return len(found) + len(declared) + len(fields) == 1
+ 
+ 
+@@ -1287,6 +1318,7 @@ def site_resolver(graph, change=None):
+     With `include_writers=False`, navigation gets only nodes named by the site, without a field's writers."""
+     from .anchors import _agreement_positions
+     from .owners import row_function
++    from ..structure import store
+     modules, errors = {}, {}
+     for path, module, error in graph.con.execute('SELECT path, module, parse_error FROM file'):
+         modules[path], errors[path] = module, error
+@@ -1330,9 +1362,19 @@ def site_resolver(graph, change=None):
+             return bool(graph.con.execute("SELECT 1 FROM node WHERE module=? AND kind='class' AND qual=?",
+                                           (module, model)).fetchone()) \
+                 and any(row['model'] == model and row['field'] == name for row in writes(symbol))
++
++        def declarations(*, type_aliases):
++            return _declarations(path, (graph.root / path).read_bytes(), symbol, type_aliases=type_aliases)
++
++        def enums():
++            if not path.endswith('.py'):
++                return []
++            return [ident for ident, signature, raw in graph.con.execute(
++                "SELECT id, sig, raw FROM node WHERE file=? AND kind='class' AND qual=?", (path, symbol))
++                    if _python_enum(path, signature, store.unpack(raw))]
++
+         found, declared, fields, tables = _site_names(
+-            path, symbol, positions[module], mapped, lambda: _declarations(path, (graph.root / path).read_bytes(), symbol),
+-            schemas.get(path, ()), graph._models, class_field)
++            path, symbol, positions[module], mapped, declarations, schemas.get(path, ()), graph._models, class_field, enums)
+         sql = any(schema['kind'] == 'sql' for schema in schemas.get(path, ()))
+         dot = '.' in symbol
+         count = len(found) + len(declared) + len(fields)
+@@ -1461,11 +1503,14 @@ def _sql_pin_facts(schema, symbol, models, source):
+ def _schema_pin(schema, symbol, models, source):
+     if schema['kind'] == 'sql':
+         facts = _sql_pin_facts(schema, symbol, models, source)
+-    elif symbol:
++    elif '.' in symbol:
+         model_name, _, field_name = symbol.rpartition('.')
+         fields = [[model['kind'], model['name'], model['table'], field] for model in schema['models']
+                   if model['name'] == model_name for field in model['fields'] if field['name'] == field_name]
+         facts = fields[0] if len(fields) == 1 else None
++    elif symbol:
++        blocks = _prisma_named_blocks(schema, symbol)
++        facts = blocks[0] if len(blocks) == 1 else None
+     else:
+         facts = schema['models'] + schema['enums'] or None
+     return _pin_digest(_pin_facts(facts)) if facts is not None else None
+@@ -1516,9 +1561,9 @@ def _code_pin(path, symbol, rows, source):
+                   and (_declared_name(path, qual, _pin_node_data(raw)) if language in ECMA else qual) == symbol]
+     constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
+ 
+-    def declarations():
++    def declarations(*, type_aliases):
+         data = source()
+-        return _declarations(path, data, symbol) if data is not None else None
++        return _declarations(path, data, symbol, type_aliases=type_aliases) if data is not None else None
+ 
+     candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations)
+     if declared is None or len(candidates) + len(declared) != 1:
+@@ -2093,6 +2138,20 @@ def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None):
+     return [*loosened(before, current, cfg=cfg, baseline=baseline, archive=archive), *stored]
+ 
+ 
++def recorded_reviews(cfg, baseline, entries, matched):
++    """Announce a matching review added or given a new proof since the task start."""
++    from .signals import Line
++
++    if not (baseline and matched):
++        return []
++    before = {(entry.finding, entry.sites, entry.fingerprint) for entry in catalog(cfg, baseline).known.values()
++              if entry.act == 'reviewed'}
++    return [Line('recorded', f'recorded:review:{entry.finding}', '', f'reviewed {entry.finding}',
++                 places=(f'{KNOWN}:known.{entry.id}',), detail=(f'reviewed at {entry.reviewed_at}',))
++            for entry in entries if entry.act == 'reviewed' and entry.finding in matched
++            and (entry.finding, entry.sites, entry.fingerprint) not in before]
++
++
+ def catalog_loosened(cfg, change):
+     """Catalog changes for callers that already hold the source comparison."""
+     return catalog_changes(cfg, change.baseline)
+@@ -2268,7 +2327,7 @@ def _new_review(cfg, graph, catalog, finding, sites, evidence):
+     start = owners.baseline(cfg)
+     if not start:
+         raise ValueError('known add: a review needs a task baseline; run python -m flowguard new-task')
+-    current = owners.static_findings(cfg, graph, anchors.collect(graph), start)
++    current = owners.static_findings(cfg, graph, anchors.collect(graph), start, reviewing=finding)
+     if previous and not current.reviews[finding][0]:
+         raise ValueError(f'known add: {finding} already has an active review in known.{previous.id}')
+     matches = [issue for issue in current.issues if issue.name == finding]
+diff --git a/flowguard/structure/api.py b/flowguard/structure/api.py
+index 781041b1..e7871cd2 100644
+--- a/flowguard/structure/api.py
++++ b/flowguard/structure/api.py
+@@ -32,6 +32,11 @@ PRISMA_CLIENT = re.compile(r'(^|/)(@prisma/client|\.prisma/client|generated/pris
+ _ANONYMOUS_POSITION = re.compile(r'<anonymous@\d+,\d+>')
+ 
+ 
++def _ts_declaration_fact(row):
++    return (f"{row['file']}:{row['name']}", row['kind'], row.get('of', ''), bool(row.get('optional')),
++            tuple(sorted(set(row.get('values', ())))), tuple(sorted(row.get('members', {}).items())))
++
++
+ def _label_spellings(tables):
+     """Disagreements in the complete component, keeping each label's ordered member positions."""
+     differ = {}
+@@ -981,18 +986,21 @@ class MapHandle:
+             self._derived['ts_sets'] = _sets_of(facts for _, _, facts in self._kinds('value_sets'))
+         return self._derived['ts_sets']
+ 
+-    def _ts_values(self, name, file=None, seen=frozenset()):
++    def _ts_values(self, name, file=None, seen=frozenset(), *, review=False):
+         """(values, row) a JS/TS set name stands for, following aliases (`(typeof X)[number]`); a name
+         defined more than once with different values resolves only in the file that defines it, or through the
+         file's own import of it (`import type { Granularity } from './types'`); otherwise test files' definitions
+-        do not stand in the way of the production ones."""
++        do not stand in the way of the production ones. A review also needs a unique, fully resolved chain of
++        named declarations. The ordinary value result still accepts multiple equivalent definitions."""
+         rows = self._ts_sets().get(name, [])
+         local = [row for row in rows if row['file'] == file]
+         if not local and file is not None and len(rows) > 1 and len(seen) < 4:
+             imported = self._ts_import(file, name)
+             if imported is not None and imported[0] != file:
+-                values, origin = self._ts_values(imported[1], imported[0], seen | {name})
++                values, origin = self._ts_values(imported[1], imported[0], seen | {name}, review=review)
+                 if values is not None:
++                    if review and origin['file'] != imported[0]:
++                        origin = dict(origin, review=())
+                     return values, origin
+             production = [row for row in rows if not is_test_file(row['file'])]
+             rows = production or rows
+@@ -1002,14 +1010,21 @@ class MapHandle:
+             if row['kind'] == 'alias':
+                 if row['of'] in seen | {name}:
+                     continue
+-                values, origin = self._ts_values(row['of'], row['file'], seen | {name})
++                values, origin = self._ts_values(row['of'], row['file'], seen | {name}, review=review)
+                 if values is not None:
+-                    resolved.append((tuple(values), dict(origin, line=row['line'], file=row['file'], name=name)))
++                    resolved_row = dict(origin, line=row['line'], file=row['file'], name=name)
++                    if review:
++                        chain = origin['review']
++                        resolved_row['review'] = (_ts_declaration_fact(row), *chain) if chain else ()
++                    resolved.append((tuple(values), resolved_row))
+             else:
+-                resolved.append((tuple(row['values']), row))
++                resolved.append((tuple(row['values']), dict(row, review=(_ts_declaration_fact(row),)) if review else row))
+         if len({values for values, _ in resolved}) != 1:
+             return None, None
+-        return list(resolved[0][0]), resolved[0][1]
++        values, origin = resolved[0]
++        if review and len(rows) != 1:
++            origin = dict(origin, review=())
++        return list(values), origin
+ 
+     def _ts_import(self, file, name):
+         """(file, imported name) that `file` imports `name` from, when it imports it from a mapped file."""
+@@ -1041,21 +1056,26 @@ class MapHandle:
+             values.append(members[0]['members'][key])
+         return dict(row, values=values)
+ 
+-    def declarations(self, *, exported=True):
++    def declarations(self, *, exported=True, review=False):
+         """Named JS/TS value sets with their resolved values: [{name, file, line, values, kind}] (an alias
+         appears with the values of the set it names). Only exported declarations by default: a module's
+         own local type of one name is not a second declaration of another module's. A `{K: 'v'} as const`
+-        object counts only when its values are codes (no white space), not texts or class lists."""
++        object counts only when its values are codes (no white space), not texts or class lists.
++        A review also retains the declaration and its uniquely resolved value source, positions aside."""
+         out = []
+         for name, rows in sorted(self._ts_sets().items()):
+             for row in rows:
+                 if exported and not row.get('exported'):
+                     continue
+-                values, origin = self._ts_values(name, row['file']) if row['kind'] == 'alias' else (row['values'], row)
++                alias = row['kind'] == 'alias'
++                values, origin = self._ts_values(name, row['file'], review=review) if alias else (row['values'], row)
+                 if values and (origin or row)['kind'] == 'const-object' and any(len(value.split()) != 1 for value in values):
+                     continue
+                 if values:
+-                    out.append(dict(name=name, file=row['file'], line=row['line'], values=tuple(values), kind=row['kind']))
++                    entry = dict(name=name, file=row['file'], line=row['line'], values=tuple(values), kind=row['kind'])
++                    if review:
++                        entry['review'] = origin['review'] if alias else (_ts_declaration_fact(row),)
++                    out.append(entry)
+         return out
+ 
+     def prisma_schemas_in_use(self):
+@@ -1297,13 +1317,14 @@ class MapHandle:
+             self._derived['archives'] = archive_patterns(store.project_config(self.root).get('archives'))
+         return is_archived(path, self._derived['archives'])
+ 
+-    def _check_sets(self):
+-        """{Model.field: (per description {description: (values, file, line)}, the gate's set)} of SQL
++    def _check_sets(self, *, review=False):
++        """{Model.field: (per description {description: (values, file, line, proof)}, the gate's set)} of SQL
+         `CHECK (column IN (...))` on mapped tables outside `archived` files: a migrations folder's latest CHECK
+         of a column, or one file's. The gate's set adds the descriptions up when they agree on comparison
+         semantics, citing a migrations folder first (its `description`: the folder or the .sql file)."""
+-        if 'check_sets' in self._derived:
+-            return self._derived['check_sets']
++        cache_key = 'review_check_sets' if review else 'check_sets'
++        if cache_key in self._derived:
++            return self._derived[cache_key]
+         from .readers.sql import MIGRATION, SQL_SERVER_BIN2, bin2_text
+         models, groups = self._models(), {}
+         for schema in sorted((item for item in self.schemas() if item.get('kind') == 'sql' and not self.archived(item['file'])),
+@@ -1313,39 +1334,63 @@ class MapHandle:
+             for item in [*schema.get('tables', ()), *schema.get('changes', ())]:
+                 for check in item.get('checks', ()):
+                     group[(item.get('name') or item['table']).casefold(), check['column'].casefold()] = \
+-                        (item.get('name') or item['table'], dict(check, file=schema['file']))
++                        (item.get('name') or item['table'], item['schema'], dict(check, file=schema['file']))
+         declarations = {}
+         for description, group in sorted(groups.items(), key=lambda item: (not item[0].endswith('/'), item[0])):
+-            for (table, column), (spelled, check) in group.items():
++            for spelled, namespace, check in group.values():
+                 model = models.table_model(spelled)
+-                field = models.column_field(model, check['column']) if model else None
++                field, owner = models.column_field(model, check['column'], with_model=True)
+                 if field is not None:
+-                    declarations.setdefault(f"{model}.{field['name']}", []).append((description, check))
+-        out = {}
++                    proof = ()
++                    database = owner.get('review_database') if review else None
++                    if database is not None:
++                        site = f"{check['file']}:{spelled}.{check['column']}"
++                        binding = f"{owner['file']}:{model}.{field['name']}"
++                        proof = (
++                            (site, 'sql-check', description, namespace, check.get('collation', ''),
++                             tuple(sorted(set(check['values'])))),
++                            (binding, 'prisma-field', owner['table'], field['column'], field['type'],
++                             tuple(sorted(database.items()))),
++                        )
++                    declarations.setdefault(f"{model}.{field['name']}", []).append(
++                        (description, dict(check, table=spelled), proof))
++        out, sources = {}, {}
+         for key, rows in declarations.items():
+-            each = {description: (tuple(check['values']), check['file'], check['line'])
+-                    for description, check in rows if check.get('collation') in (None, SQL_SERVER_BIN2)}
+-            description, first = rows[0]
++            each = {description: (tuple(check['values']), check['file'], check['line'], proof)
++                    for description, check, proof in rows if check.get('collation') in (None, SQL_SERVER_BIN2)}
++            description, first, _ = rows[0]
+             # Preserve a single description's values verbatim, as before.
+             values = tuple(first['values']) if len(rows) == 1 else tuple(dict.fromkeys(
+-                value for _, check in rows for value in check['values']))
++                value for _, check, _ in rows for value in check['values']))
+             mode = first.get('collation')
+             comparable = mode is None or mode == SQL_SERVER_BIN2 and all(map(bin2_text, values))
+             gate = None
+-            if comparable and all(check.get('collation') == mode for _, check in rows):
++            if comparable and all(check.get('collation') == mode for _, check, _ in rows):
+                 gate = dict(values=values, where=f"CHECK {first['file']}:{first['line']}", file=first['file'], description=description)
++                if review:
++                    sources[key] = tuple(
++                        (description, row['file'], row['table'], row['column'], tuple(row['values']), row.get('collation', ''))
++                        for description, row, _ in rows)
+                 if mode:
+                     gate['collation'] = mode
+             if each or gate is not None:
+                 out[key] = (each, gate)
+-        self._derived['check_sets'] = out
++        self._derived[cache_key] = out
++        if review:
++            self._derived['review_check_sources'] = sources
+         return out
+ 
+-    def field_declarations(self):
++    def review_check_sources(self, name):
++        """The effective SQL CHECK declarations that build the named field's gate, without line numbers."""
++        self._check_sets(review=True)
++        return self._derived['review_check_sources'].get(name, ())
++
++    def field_declarations(self, *, review=False):
+         """{Model.field: [(file, line, values)]}: every declaration of one database field's values, also those
+         of schemas not in use: each Prisma schema's enum typing it (a schema folder is one schema, its enums
+         cited from their own files; `archived` files left out), each SQL description's CHECK on its column
+-        and each exported JS/TS declaration (outside tests) named like one of those enums."""
++        and each exported JS/TS declaration (outside tests) named like one of those enums. When reviewing,
++        each row also holds the facts of its effective declaration and the source sites that bind it."""
+         from .readers.prisma import schema_folders
+         enum_names, found = {}, {}
+         for schema in schema_folders(self._live_prisma()):
+@@ -1355,16 +1400,29 @@ class MapHandle:
+                     enum = enums.get(field['type'])
+                     if enum and enum['fields']:
+                         key = f"{model['name']}.{field['name']}"
+-                        found.setdefault(key, []).append((enum['file'], enum['line'],
+-                                                          frozenset(member['name'] for member in enum['fields'])))
++                        entry = (enum['file'], enum['line'], frozenset(member['name'] for member in enum['fields']))
++                        if review:
++                            database, members = enum.get('review_database'), enum.get('review_members')
++                            binding = model.get('review_database')
++                            facts = () if database is None or members is None or binding is None else (
++                                (f"{enum['file']}:{enum['name']}", 'prisma-enum', tuple(sorted(database.items())),
++                                 tuple(sorted(map(tuple, members)))),
++                                (f"{model['file']}:{key}", 'prisma-field', model['table'], field['column'], field['type'],
++                                 tuple(sorted(binding.items())), schema['provider']),
++                            )
++                            entry += (facts,)
++                        found.setdefault(key, []).append(entry)
+                         enum_names.setdefault(key, set()).add(field['type'])
+-        for key, (each, _) in self._check_sets().items():
+-            found.setdefault(key, []).extend((file, line, frozenset(values)) for values, file, line in each.values())
++        for key, (each, _) in self._check_sets(review=review).items():
++            for values, file, line, facts in each.values():
++                entry = (file, line, frozenset(values))
++                found.setdefault(key, []).append((*entry, facts) if review else entry)
+         from flowguard.map.common import is_test_file
+         by_name = {}
+-        for row in self.declarations():
++        for row in self.declarations(review=review):
+             if not is_test_file(row['file']):
+-                by_name.setdefault(row['name'], []).append((row['file'], row['line'], frozenset(row['values'])))
++                entry = (row['file'], row['line'], frozenset(row['values']))
++                by_name.setdefault(row['name'], []).append((*entry, row['review']) if review else entry)
+         for key, names in enum_names.items():
+             found[key].extend(item for name in sorted(names) for item in by_name.get(name, ()))
+         return found
+@@ -2108,7 +2166,7 @@ class MapHandle:
+                                      depth + 1) if imported != '*' or member else (False, None)
+         return False, None
+ 
+-    def schema_gaps(self, schemas=None):
++    def schema_gaps(self, schemas=None, *, include_review=False):
+         """Columns one description of a table has and another lacks. Each SQL description of tables (one
+         .sql file, or one Prisma `migrations/` folder applied in order) and each Prisma schema (models, @map,
+         @@map) is compared once, with the schema it describes: one in use (`prisma_schemas_in_use`) when one
+@@ -2119,9 +2177,10 @@ class MapHandle:
+         it lacks. `schemas` replaces the map's descriptions (for example with a baseline's)."""
+         from .readers.prisma import gaps
+         rows = self.schemas() if schemas is None else schemas
+-        return gaps([row for row in rows if not self.archived(row['file'])], self.prisma_schemas_in_use(), self.package)
++        return gaps([row for row in rows if not self.archived(row['file'])], self.prisma_schemas_in_use(), self.package,
++                    include_review=include_review)
+ 
+-    def schema_delete_rules(self, schemas=None, *, include_details=False):
++    def schema_delete_rules(self, schemas=None, *, include_details=False, include_review=False):
+         """Relations whose delete rule differs between two Prisma schemas of one database, the pairs
+         `schema_gaps` compares (`readers.prisma.delete_rules`): a provider template that cascades or nulls
+         where the schema in use refuses the delete, or either schema without a foreign key the other has.
+@@ -2131,7 +2190,8 @@ class MapHandle:
+         rows = self.schemas() if schemas is None else schemas
+         rows = [dict(row, url=self._config_url(row['file'])) if row.get('kind') == 'prisma' and row['provider'] and not row['url']
+                 else row for row in rows if not self.archived(row['file'])]
+-        return delete_rules(rows, self.prisma_schemas_in_use(), self.package, include_details=include_details)
++        return delete_rules(rows, self.prisma_schemas_in_use(), self.package, include_details=include_details,
++                            include_review=include_review)
+ 
+     def calls(self, *, include_reads=False, language=None):
+         """Syntactic calls; optionally include symbol reads, never execution evidence."""
+diff --git a/flowguard/structure/readers/prisma.py b/flowguard/structure/readers/prisma.py
+index ef4dae2a..558435d9 100644
+--- a/flowguard/structure/readers/prisma.py
++++ b/flowguard/structure/readers/prisma.py
+@@ -208,12 +208,13 @@ class Models:
+         found = self.by_table.get((table or '').casefold(), set())
+         return next(iter(found)) if len(found) == 1 else None
+ 
+-    def column_field(self, model, column):
++    def column_field(self, model, column, *, with_model=False):
++        """The field matched by its Prisma or SQL name, optionally with its declaring model."""
+         for description in self.by_name.get(model, []):
+             for field in description['fields']:
+                 if is_column(field, self.by_name) and column.casefold() in (field['column'].casefold(), field['name'].casefold()):
+-                    return field
+-        return None
++                    return (field, description) if with_model else field
++        return (None, None) if with_model else None
+ 
+     def field(self, model: str, name: str):
+         for description in self.by_name.get(model, []):
+@@ -410,7 +411,87 @@ def prisma_tables(schema, model_names) -> dict:
+     return out
+ 
+ 
+-def gaps(schemas, in_use=frozenset(), package=None) -> list[dict]:
++def _review_model(schema, table):
++    models = [model for model in schema['models'] if model['kind'] == 'model' and model['table'].casefold() == table]
++    if len(models) == 1 and models[0].get('review_database') is not None:
++        return models[0]
++    return None
++
++
++def _review_table_facts(model):
++    return model['file'], model['name'], model['table'], tuple(sorted(model['review_database'].items()))
++
++
++def _review_field_facts(field):
++    return field['name'], field['column'], field['type'], field['optional'], field['list']
++
++
++def _review_model_fields(model, names, *, columns=False):
++    matches = []
++    for name in names:
++        fields = [field for field in model['fields'] if not field['relation']
++                  and (field['column'].casefold() if columns else field['name']) == name]
++        if len(fields) != 1:
++            return None
++        matches.append(fields[0])
++    return matches
++
++
++def _review_sql_columns(table, columns, inputs):
++    from .sql import named
++
++    key = table['name'].casefold()
++    namespaces = {row['schema'] for schema in inputs.values() for row in [*schema['tables'], *schema['changes']]
++                  if key in (row.get('name', row.get('table', '')).casefold(), row.get('rename', '').casefold())}
++    if len(namespaces) != 1:
++        return None
++    sites, fields, declarations = [], [], {}
++    for column in columns:
++        if column not in table['columns']:
++            continue
++        origin = table['declared'].get(column)
++        if origin is None:
++            return None
++        file = origin['file']
++        if file not in declarations:
++            declarations[file] = named(inputs[file])
++        spelling, known = declarations[file].get(key, ('', {}))
++        if column not in known:
++            return None
++        sites.append(f'{file}:{spelling}.{known[column]}')
++        fields.append((file, table['columns'][column], origin['type']))
++    return sites, (table['name'], next(iter(namespaces)), tuple(fields))
++
++
++def _review_gap_side(schema, table, columns, sql_inputs):
++    if table is None:
++        return (), None
++    if sql_inputs is not None:
++        return _review_sql_columns(table, columns, sql_inputs)
++    model = _review_model(schema, table['name'].casefold())
++    if model is None:
++        return None
++    fields = _review_model_fields(model, [name for name in columns if name in table['columns']], columns=True)
++    if fields is None:
++        return None
++    sites = [f"{model['file']}:{model['name']}.{field['name']}" for field in fields]
++    return sites, (_review_table_facts(model), tuple(map(_review_field_facts, fields)))
++
++
++def _review_gap(row, left, right, left_schema, right_schema, sql_inputs):
++    if right_schema.get('partial'):
++        return None
++    columns = sorted(left['columns']) if right is None else sorted({name.casefold() for name in row['missing'] + row['extra']})
++    reference = _review_gap_side(left_schema, left, columns, None)
++    description = _review_gap_side(right_schema, right, columns, sql_inputs)
++    if reference is None or description is None:
++        return None
++    return dict(sites=(*reference[0], *description[0]), files=(*left_schema['files'], *right_schema['files']),
++                facts=(row['kind'], row['schema'], row['description'], row['table'], tuple(columns),
++                       tuple(row['missing']), tuple(row['extra']), reference[1], description[1]))
++
++
++def gaps(schemas, in_use=frozenset(), package=None, *, include_review=False) -> list[dict]:
+     """Missing columns (and, for a near-complete description, missing tables) between descriptions. Each
+     description is compared once, with the Prisma schema it describes (`reference`): a SQL description and a
+     schema not `in_use` (a provider template) with one in use when one shares at least half as many of their
+@@ -421,10 +502,20 @@ def gaps(schemas, in_use=frozenset(), package=None) -> list[dict]:
+     shows; a table it copies (`AS SELECT`, columns None) lacks no column. The Prisma schemas are those of
+     `schema_folders` (a schema folder is one, named by the folder, in use when one of its files is)."""
+     from .sql import describe
+-    described, in_use, package, _ = _prisma_schemas(schemas, in_use, package)
+-    sql = [(item['description'], item['tables'], item['partial']) for item in describe(schemas)]
++    described, in_use, package, by_name = _prisma_schemas(schemas, in_use, package)
++    sql = {item['description']: item for item in describe(schemas)}
++    sql_by_file = {item['file']: item for item in schemas if item['kind'] == 'sql'} if include_review else {}
+     out = []
+ 
++    def record(row, left, right):
++        if include_review:
++            description = row['description']
++            opposite = sql.get(description)
++            inputs = {file: sql_by_file[file] for file in opposite['files']} if opposite is not None else None
++            row['review'] = _review_gap(row, left, right, by_name[row['schema']],
++                                        opposite if opposite is not None else by_name[description], inputs)
++        out.append(row)
++
+     def compare(left_id, left, right_id, right, kind, partial=False):
+         common = set(left) & set(right)
+         for key in sorted(common):
+@@ -434,17 +525,18 @@ def gaps(schemas, in_use=frozenset(), package=None) -> list[dict]:
+             missing = sorted(name for cf, name in a["columns"].items() if cf not in b["columns"])
+             extra = sorted(name for cf, name in b['columns'].items() if cf not in a['columns'])
+             if missing or extra:
+-                out.append(dict(kind=kind, table=a['name'], model=a.get('model'), schema=left_id, description=right_id,
+-                                file=b['file'], line=b['line'], missing=missing, extra=extra))
++                record(dict(kind=kind, table=a['name'], model=a.get('model'), schema=left_id, description=right_id,
++                            file=b['file'], line=b['line'], missing=missing, extra=extra), a, b)
+         if 2 * len(common) >= len(left) and common and not partial:
+             for key in sorted(set(left) - set(right)):
+-                out.append(dict(kind=kind + '-table', table=left[key]['name'], model=left[key].get('model'), schema=left_id,
+-                                description=right_id, file=None, line=None, missing=['<table>'], extra=[]))
++                record(dict(kind=kind + '-table', table=left[key]['name'], model=left[key].get('model'), schema=left_id,
++                            description=right_id, file=None, line=None, missing=['<table>'], extra=[]), left[key], None)
+ 
+-    for ident, tables, partial in sql:
++    for ident, row in sql.items():
++        tables = row['tables']
+         chosen = _reference(ident, tables, described, in_use)
+         if chosen:
+-            compare(chosen[0], chosen[1], ident, tables, 'sql', partial)
++            compare(chosen[0], chosen[1], ident, tables, 'sql', row['partial'])
+     for left, right in _schema_pairs(described, in_use, package):
+         compare(*left, *right, 'prisma')
+     return out
+@@ -562,7 +654,36 @@ def _matched(mine, theirs):
+     return pairs + [(None, other) for other in rest]
+ 
+ 
+-def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=False) -> list[dict]:
++def _review_relation(schema, key, counterpart):
++    table, columns, parent_table, *_ = key or counterpart
++    model, parent = _review_model(schema, table), _review_model(schema, parent_table)
++    if model is None or parent is None:
++        return None
++    place = f"{model['file']}:{model['name']}."
++    binding = (schema['file'], schema['provider'], _review_table_facts(model), _review_table_facts(parent))
++    if key is None:
++        fields = _review_model_fields(model, columns, columns=True)
++        if fields is None:
++            return None
++        return tuple(place + field['name'] for field in fields), (*binding, None, tuple(map(_review_field_facts, fields)))
++
++    field = key[3].rpartition('.')[2]
++    declarations = [row for row in model['fields'] if row['name'] == field and row['type'] == parent['name'] and row['relation']]
++    if len(declarations) != 1:
++        return None
++    relation = declarations[0]
++    fields, references = relation['relation']['fields'], relation['relation']['references']
++    if not fields or not len(fields) == len(set(fields)) == len(references) == len(set(references)):
++        return None
++    local, remote = _review_model_fields(model, fields), _review_model_fields(parent, references)
++    if local is None or remote is None:
++        return None
++    edges = tuple((_review_field_facts(left), _review_field_facts(right)) for left, right in zip(local, remote))
++    facts = (field, relation['relation']['name'], relation['optional'], relation['on_delete'], key[4], key[5], edges)
++    return (place + field,), (*binding, facts)
++
++
++def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=False, include_review=False) -> list[dict]:
+     """Relations whose delete rule differs between two Prisma schemas of one database (the pairs `gaps`
+     compares): {schema, description, relations: [(Model.field, rule in schema, rule in description, key)]}
+     by name. Relations are matched by their foreign key (`_matched`; `key` is `table(columns)->parent`, the
+@@ -597,7 +718,7 @@ def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=F
+ 
+     out = []
+     for (left, _), (right, _) in _schema_pairs(described, in_use, package):
+-        differ, same = [], one_database(left, right)
++        differ, proofs, same = [], [], one_database(left, right)
+         for mine, theirs in _matched(_foreign_keys(by_name[left]), _foreign_keys(by_name[right])):
+             if mine is None and (same or not holds(tables[left], theirs)) or theirs is None and (same or not holds(tables[right], mine)):
+                 continue
+@@ -605,10 +726,16 @@ def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=F
+             if rule != other:
+                 key = mine or theirs
+                 differ.append(((key[3], rule, other, key_text(key)), (side(left, mine), side(right, theirs))))
++                if include_review:
++                    proofs.append((_review_relation(by_name[left], mine, theirs), _review_relation(by_name[right], theirs, mine)))
+         if differ:
+             differ.sort(key=lambda item: (item[0][0], item[0][3]))
+             finding = dict(schema=left, description=right, relations=[row for row, _ in differ])
+             if include_details:
+                 finding['relation_details'] = [facts for _, facts in differ]
++            if include_review and all(a is not None and b is not None for a, b in proofs):
++                sites = tuple(site for pair in proofs for side_sites, _ in pair for site in side_sites)
++                facts = tuple(sorted((tuple(sorted((a[1], b[1]))) for a, b in proofs), key=repr))
++                finding['review'] = dict(sites=sites, files=(*by_name[left]['files'], *by_name[right]['files']), facts=(same, facts))
+             out.append(finding)
+     return out
+diff --git a/tests/intent_engine/test_backlog_reviews.py b/tests/intent_engine/test_backlog_reviews.py
+new file mode 100644
+index 00000000..372474e4
+--- /dev/null
++++ b/tests/intent_engine/test_backlog_reviews.py
+@@ -0,0 +1,222 @@
++"""A historical structural review closes its finding until its evidence changes."""
++
++import json
++import tomllib
++
++import pytest
++
++from flowguard.intent import cache
++from flowguard.intent.config import load_config
++from tests.intent_engine.test_static_check import _commit, _flowguard, _rooms, _static, _write
++from tests.intent_engine.test_writer_reviews import _project as _writer_project
++
++
++LEGACY = '''\
++def import_number(raw):
++    try:
++        return int(raw)
++    except ValueError:
++        return 0
++'''
++UNRELATED = {
++    'left.py': 'from typing import Literal\nBacklogControl = Literal["short"]\n',
++    'right.py': 'from typing import Literal\nBacklogControl = Literal["short", "long"]\n',
++}
++UNRELATED_NAME = 'declarations:BacklogControl'
++
++VALUE_NAME = 'values:Project.sourceType'
++VALUE_CHECK = 'prisma/migrations/001/migration.sql'
++CHECK_SQL = "CREATE TABLE projects (id TEXT, sourceType TEXT CHECK (sourceType IN ('MANUAL', 'IMPORT')));\n"
++VALUES = {
++    'prisma/schema.prisma': '''\
++        model Project {
++          id         String @id
++          sourceType String
++          @@map("projects")
++        }
++    ''',
++    VALUE_CHECK: CHECK_SQL,
++    'src/projects.ts': '''\
++        export function importProject(prisma: any, id: string) {
++          return prisma.project.create({data: {id, sourceType: 'CSV_IMPORT'}});
++        }
++    ''',
++}
++
++PAIR_NAME = 'pair:Employee.sapRef>Opportunity.responsibleNo'
++PAIR_WRITER = '''\
++    export function fixNumber(prisma: any, id: string) {
++      return prisma.employee.update({where: {id}, data: {sapRef: 17}});
++    }
++'''
++PAIRS = {
++    'src/owners.ts': '// flowguard: together Employee.sapRef Opportunity.responsibleNo on=update\n'
++                     'export const ownerScope = "employee number";\n',
++    'prisma/schema.prisma': '''\
++        model Employee {
++          id     String @id
++          sapRef Int
++        }
++        model Opportunity {
++          id            String @id
++          responsibleNo Int
++        }
++    ''',
++    'src/employees.ts': PAIR_WRITER,
++}
++
++DELETE_NAME = 'delete:src/remove.ts:removeUnit:Unit'
++DELETES = {
++    'prisma/schema.prisma': _rooms('sqlite', [('Room', 'NoAction')]),
++    'src/create.ts': '''\
++        export function addUnit(prisma: any) {
++          return prisma.unit.create({data: {id: 'unit'}});
++        }
++        export function addRoom(prisma: any) {
++          return prisma.room.create({data: {id: 'room', unitId: 'unit'}});
++        }
++    ''',
++    'src/remove.ts': '''\
++        export function removeUnit(prisma: any, id: string) {
++          return prisma.unit.delete({where: {id}});
++        }
++    ''',
++}
++
++UNCREATED_NAME = 'uncreated:Deputy'
++UNCREATED = {
++    'prisma/schema.prisma': '''\
++        model Deputy {
++          id String @id
++        }
++    ''',
++    'src/deputies.ts': '''\
++        export function deputiesOf(prisma: any, id: string) {
++          return prisma.deputy.findMany({where: {id}});
++        }
++    ''',
++}
++
++
++def _start(root):
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++
++
++def _review(root, finding, evidence):
++    status, output = _flowguard(root, 'known', 'add', finding, '--act', 'reviewed', '--why',
++                                'Keep this audited historical condition while the old workflow is still in use.',
++                                '--evidence', evidence)
++    assert status == 0 and 'review recorded for these exact members' in output, output
++
++
++def _show_review(root, finding, expected):
++    status, output = _flowguard(root, 'show', finding)
++    assert status == 0 and f'{finding}: {expected}' in output, output
++
++
++def _snapshot(root):
++    status, output = _static(root)
++    assert status == 0, output
++    result = cache.read_last(load_config(root), cache.STATIC)
++    [line] = [line for line in result['lines'] if line['name'] == 'standing backlog']
++    structure, fallback = json.loads(line['detail'][0])
++    return {name for name, _ in structure}, fallback
++
++
++@pytest.mark.parametrize(('finding', 'files', 'update', 'member', 'evidence'), [
++    pytest.param(VALUE_NAME, VALUES, {VALUE_CHECK: CHECK_SQL.replace("'IMPORT'", "'MIGRATION'")},
++                 'src/projects.ts:importProject', 'Checked the importer value and the database CHECK.', id='values'),
++    pytest.param(PAIR_NAME, PAIRS, {'src/employees.ts': PAIR_WRITER.replace('where: {id}', "where: {id: 'old'}")},
++                 'src/employees.ts:fixNumber', 'Checked the update-only agreement and the unpaired update.', id='pair'),
++    pytest.param(DELETE_NAME, DELETES,
++                 {'prisma/schema.prisma': DELETES['prisma/schema.prisma'].replace('NoAction', 'Restrict')},
++                 'src/remove.ts:removeUnit', 'Checked the deletion and the restricting child relation.', id='delete'),
++    pytest.param(UNCREATED_NAME, UNCREATED, {'src/audit.ts': '''\
++        export function auditDeputy(prisma: any, id: string) {
++          return prisma.deputy.findUnique({where: {id}});
++        }
++    '''}, 'src/deputies.ts:deputiesOf', 'The containing application reads rows supplied by a separate import.',
++                 id='uncreated'),
++])
++def test_review_removes_only_its_historical_finding(tmp_path, finding, files, update, member, evidence):
++    root = _commit(tmp_path, {**files, **UNRELATED, 'legacy.py': LEGACY})
++    status, output = _flowguard(root, 'ledger', 'init')
++    assert status == 0, output
++    _commit(root, message='Record the fallback independently of the structural review')
++    _start(root)
++
++    before, fallback = _snapshot(root)
++    assert before == {finding, UNRELATED_NAME} and fallback['total'] == 1, (before, fallback)
++
++    _review(root, finding, evidence)
++    _show_review(root, finding, 'reviewed, kept with the same evidence')
++    catalog = tomllib.loads((root / '.flowguard/known.toml').read_text(encoding='utf-8'))
++    [review] = catalog['known'].values()
++    assert review['fingerprint'].startswith('structure-v2:') and member in review['sites'], review
++    assert _snapshot(root) == (before - {finding}, fallback)
++
++    _write(root, update)
++    _commit(root, message='Change a defining fact while retaining the historical issue')
++    _start(root)
++    _show_review(root, finding, 'review expired:')
++    assert _snapshot(root) == (before, fallback)
++
++
++def test_old_value_review_does_not_waive_a_new_invalid_write(tmp_path):
++    root = _commit(tmp_path, VALUES)
++    _start(root)
++    _review(root, VALUE_NAME, 'Checked the importer value and the database CHECK.')
++    _show_review(root, VALUE_NAME, 'reviewed, kept with the same evidence')
++    _write(root, {'src/repair.ts': '''\
++        export function repairProject(prisma: any, id: string) {
++          return prisma.project.update({where: {id}, data: {sourceType: 'UNDECLARED'}});
++        }
++    '''})
++    status, output = _static(root)
++    assert status == 1, output
++    [red] = [line for line in output.splitlines() if line.startswith('red: values Project.sourceType')]
++    assert 'repairProject' in red and 'UNDECLARED' in red, output
++
++
++def test_new_review_family_does_not_accept_the_legacy_proof_version(tmp_path):
++    root = _commit(tmp_path, VALUES)
++    _start(root)
++    _write(root, {'.flowguard/known.toml': f'''\
++        [known.source-type]
++        sites = ["src/projects.ts:importProject"]
++        why = "The old workflow is still used."
++        act = "reviewed"
++        finding = "{VALUE_NAME}"
++        evidence = "Checked the stored input."
++        reviewed_at = "2026-12-12T00:00:00Z"
++        fingerprint = "structure-v1:{'a' * 64}"
++    '''})
++    status, output = _static(root)
++    assert status == 1 and 'needs an exact structural finding with complete review evidence' in output, output
++
++
++def test_no_backlog_line_when_only_reviewed(tmp_path):
++    root = _writer_project(tmp_path)
++    finding = 'writers:Job.status'
++    status, output = _static(root)
++    assert status == 0 and '1 open structure issue' in output, output
++    _review(root, finding, 'Checked the shared field and each historical writer.')
++    _show_review(root, finding, 'reviewed, kept with the same evidence')
++    notice = f'recorded: reviewed {finding}'
++
++    for arguments in (('check', '--static'), ('check',)):
++        status, output = _flowguard(root, *arguments)
++        assert status == 0 and output.splitlines().count(notice) == 1, output
++        assert 'standing backlog:' not in output and '[reviewed]' not in output and 'loosened:' not in output, output
++    status, output = _static(root, '--all')
++    assert status == 0 and f'{finding} 3 [reviewed]' in output, output
++
++    _commit(root, message='Keep the reviewed writer decision in the next baseline')
++    _start(root)
++    known = root / '.flowguard/known.toml'
++    raw = known.read_text(encoding='utf-8')
++    known.write_text(raw.replace('while the old workflow is still in use', 'while the separate workers are in use'),
++                     encoding='utf-8')
++    status, output = _static(root)
++    assert status == 0 and notice not in output and 'standing backlog:' not in output, output
+diff --git a/tests/intent_engine/test_schema_reviews.py b/tests/intent_engine/test_schema_reviews.py
+new file mode 100644
+index 00000000..d834718e
+--- /dev/null
++++ b/tests/intent_engine/test_schema_reviews.py
+@@ -0,0 +1,127 @@
++"""Historical schema reviews bind the defining evidence of both descriptions."""
++
++import tomllib
++
++from flowguard.intent import cache
++from flowguard.intent.config import load_config
++from tests.intent_engine.test_static_check import UNITS, _commit, _flowguard, _rooms, _static, _write
++
++
++PRISMA = 'prisma/schema.prisma'
++SQLITE = 'prisma/schema.sqlite.prisma'
++COLUMNS = f'columns:{SQLITE}~{PRISMA}'
++ON_DELETE = f'ondelete:{PRISMA}~{SQLITE}'
++
++
++def _start(root):
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++
++
++def _standing(root, expected):
++    status, output = _static(root, '--all')
++    assert status == 0, output
++    backlog = cache.structure_summary(load_config(root))['backlog']
++    assert {name for name, _ in backlog} == expected, output
++    return output
++
++
++def _record(root, finding):
++    _start(root)
++    _standing(root, {finding})
++    status, output = _flowguard(root, 'known', 'add', finding, '--act', 'reviewed', '--why',
++                              'The descriptions serve separately verified environments.',
++                              '--evidence', 'Compared the specific schema members in both environments.')
++    assert status == 0 and 'review recorded for these exact members' in output, output
++    known = tomllib.loads((root / '.flowguard/known.toml').read_text(encoding='utf-8'))
++    [entry] = known['known'].values()
++    assert entry['fingerprint'].startswith('structure-v2:')
++    assert 'Reviewed historical findings (1)' in _standing(root, set())
++    _commit(root, message='Keep the verified schema review')
++    _start(root)
++    return entry
++
++
++def _status(root, finding, state):
++    status, output = _flowguard(root, 'show', finding)
++    assert status == 0 and f'{finding}: {state}' in output, output
++
++
++def test_prisma_columns_review_tracks_affected_columns_without_pinning_the_file(tmp_path):
++    current = UNITS % ('sqlserver', '\n      code String')
++    _commit(tmp_path, {PRISMA: current, SQLITE: UNITS % ('sqlite', '')})
++    entry = _record(tmp_path, COLUMNS)
++    assert entry['sites'] == [f'{PRISMA}:Unit.code']
++
++    _write(tmp_path, {PRISMA: '// Column positions may change.\n' + current})
++    _status(tmp_path, COLUMNS, 'reviewed, kept with the same evidence')
++    _standing(tmp_path, set())
++
++    _write(tmp_path, {PRISMA: current.replace('code String', 'code Int')})
++    _status(tmp_path, COLUMNS, 'review expired: the members or their source evidence changed')
++    _standing(tmp_path, {COLUMNS})
++
++
++def test_migration_columns_review_records_only_real_sites_for_an_absent_table(tmp_path):
++    finding = f'columns:prisma/migrations/~{PRISMA}'
++    start = 'prisma/migrations/01_create/migration.sql'
++    extend = 'prisma/migrations/02_names/migration.sql'
++    schema = '''
++        model Unit {
++          id String @id
++          code String
++          @@map("units")
++        }
++
++        model Scope {
++          id String @id
++          @@map("scopes")
++        }
++    '''
++    _commit(tmp_path, {PRISMA: schema,
++                       start: 'CREATE TABLE units (id TEXT PRIMARY KEY);\n',
++                       extend: 'ALTER TABLE units ADD COLUMN nickname TEXT;\n'})
++    entry = _record(tmp_path, finding)
++    assert set(entry['sites']) == {f'{PRISMA}:Unit.code', f'{PRISMA}:Scope.id', f'{extend}:units.nickname'}
++
++    _write(tmp_path, {extend: '-- A comment outside the table.\nALTER TABLE units ADD COLUMN nickname TEXT;\n'})
++    _status(tmp_path, finding, 'reviewed, kept with the same evidence')
++    _standing(tmp_path, set())
++
++    _write(tmp_path, {extend: 'ALTER TABLE units ADD COLUMN nickname INTEGER;\n'})
++    _status(tmp_path, finding, 'review expired: the members or their source evidence changed')
++    _standing(tmp_path, {finding})
++
++    _write(tmp_path, {extend: "ALTER TABLE units ADD COLUMN nickname TEXT;\nEXEC(N'CREATE TABLE future_table (id INT)');\n"})
++    _status(tmp_path, finding, 'review expired: the current structural check cannot prove every member')
++    _standing(tmp_path, {finding})
++
++
++def test_ondelete_review_expires_when_the_reference_changes_without_renaming_the_finding(tmp_path):
++    main = _rooms('sqlserver', [('Room', 'NoAction')]).replace('id    String @id', 'id    String @id\n  code  String @unique')
++    other = _rooms('sqlite', [('Room', 'Cascade')]).replace('id    String @id', 'id    String @id\n  code  String @unique')
++    _commit(tmp_path, {PRISMA: main, SQLITE: other})
++    entry = _record(tmp_path, ON_DELETE)
++    assert set(entry['sites']) == {f'{PRISMA}:Room.unit', f'{SQLITE}:Room.unit'}
++
++    _write(tmp_path, {SQLITE: '// Leave the relationship itself unchanged.\n' + other})
++    _status(tmp_path, ON_DELETE, 'reviewed, kept with the same evidence')
++    _standing(tmp_path, set())
++
++    _write(tmp_path, {SQLITE: other.replace('references: [id]', 'references: [code]')})
++    _status(tmp_path, ON_DELETE, 'review expired: the members or their source evidence changed')
++    _standing(tmp_path, {ON_DELETE})
++
++
++def test_ondelete_review_uses_a_real_key_site_when_the_other_schema_has_no_foreign_key(tmp_path):
++    main = _rooms('sqlserver', [('Room', 'NoAction')])
++    other = _rooms('sqlite', [('Room', 'Cascade')])
++    without_key = '\n'.join(line for line in other.splitlines() if 'rooms Room[]' not in line and '@relation' not in line) + '\n'
++    _commit(tmp_path, {PRISMA: main, SQLITE: without_key})
++    entry = _record(tmp_path, ON_DELETE)
++    assert set(entry['sites']) == {f'{PRISMA}:Room.unit', f'{SQLITE}:Room.unitId'}
++
++    _commit(tmp_path, {SQLITE: other}, message='Add a different relationship to the second schema')
++    _start(tmp_path)
++    _status(tmp_path, ON_DELETE, 'review expired: the members or their source evidence changed')
++    _standing(tmp_path, {ON_DELETE})
+diff --git a/tests/intent_engine/test_standing_backlog.py b/tests/intent_engine/test_standing_backlog.py
+index 50815d19..63265355 100644
+--- a/tests/intent_engine/test_standing_backlog.py
++++ b/tests/intent_engine/test_standing_backlog.py
+@@ -361,6 +361,7 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
+     for route in ('pytest', 'static', 'check'):
+         code, output = _run(root, route)
+         assert code == 0 and 'loosened:' not in output, output
++        assert output.count(f'recorded: reviewed {finding}') == 1, output
+         _, summary = _standing(output, structure=1, fallbacks=3)
+         assert 'missing columns' in summary and 'TYPE_LABELS' not in summary, output
+ 
+diff --git a/tests/intent_engine/test_structure_inventory.py b/tests/intent_engine/test_structure_inventory.py
+index ad2c8014..dbcf2e53 100644
+--- a/tests/intent_engine/test_structure_inventory.py
++++ b/tests/intent_engine/test_structure_inventory.py
+@@ -1,10 +1,12 @@
+ """The standing structure inventory has its own freshness and historical scope."""
+ from contextlib import closing
++import tomllib
+ 
+-from flowguard.intent import anchors, cache, health, owners
++from flowguard.intent import anchors, cache, health, owners, sources
+ from flowguard.intent.config import load_config
+ from flowguard.structure import build, store
+ from tests._pure_helpers import git, write
++from tests.intent_engine.test_static_check import _commit, _flowguard
+ 
+ 
+ DECLARATION = "from typing import Literal\nKind = Literal['open'{other}]\n"
+@@ -83,6 +85,75 @@ def test_new_declarations_do_not_count_as_standing(tmp_path):
+     assert cache.structure_inventory(cfg, baseline=base, build=generation) == []
+ 
+ 
++def _open_inventory(root):
++    cfg = load_config(root)
++    base = git(root, 'rev-parse', 'HEAD').decode().strip()
++    found, _ = _record(cfg, base)
++    return {name for name, _ in found.summary['backlog']}
++
++
++def _record_declarations_review(root, finding):
++    before = _open_inventory(root)
++    assert finding in before and 'declarations:Mode' in before, before
++    status, notice = _flowguard(root, 'new-task')
++    assert status == 0, notice
++    status, notice = _flowguard(root, 'known', 'add', finding, '--act', 'reviewed', '--why',
++                               'The two consumers use different domain values.', '--evidence',
++                               'Checked the independently declared values against their consumers.')
++    assert status == 0, notice
++    assert _open_inventory(root) == before - {finding}
++    entries = tomllib.loads((root / '.flowguard/known.toml').read_text(encoding='utf-8'))['known']
++    record, = entries.values()
++    assert record['fingerprint'].startswith('structure-v2:')
++    return record['sites'], before
++
++
++def _mode_declarations():
++    return {'a.py': _declaration().replace('Kind', 'Mode'), 'b.py': _declaration(", 'closed'").replace('Kind', 'Mode')}
++
++
++def test_review_of_type_alias_declarations_tracks_the_actual_value_source(tmp_path):
++    left = "import { BASE } from './base';\nexport type Kind = (typeof BASE)[number];\n"
++    seed = "export const BASE = ['open', 'closed'] as const;\n"
++    right = "export type Kind = 'open' | 'paused';\n"
++    finding = 'declarations:Kind'
++    _commit(tmp_path, {**_mode_declarations(), 'app/base.ts': seed,
++                       'app/left.ts': left, 'app/right.ts': right})
++    sites, opened = _record_declarations_review(tmp_path, finding)
++    assert sites == ['app/base.ts:BASE', 'app/left.ts:Kind', 'app/right.ts:Kind']
++
++    _commit(tmp_path, {'app/base.ts': '// Named separately for reuse.\n' + seed,
++                       'app/right.ts': '\n' + right + "export type Other = 'p' | 'q';\n"})
++    assert _open_inventory(tmp_path) == opened - {finding}
++    _commit(tmp_path, {'app/base.ts': seed.replace("'closed'", "'held'")})
++    assert (tmp_path / 'app/left.ts').read_text(encoding='utf-8') == left
++    assert _open_inventory(tmp_path) == opened
++
++
++def test_review_of_field_declarations_names_the_split_enum_and_effective_sql_check(tmp_path):
++    prisma = 'enum State {\n  open\n  shut\n}\n'
++    migration = 'prisma/migrations/001_initial/migration.sql'
++    finding = 'declarations:Item.state'
++    _commit(tmp_path, {**_mode_declarations(), 'prisma/state.prisma': prisma,
++                       'prisma/item.prisma': 'model Item {\n  id Int @id\n  state State\n}\n',
++                       'app/state.ts': "export type State = 'open' | 'gone';\n",
++                       migration: "CREATE TABLE Item (id INT, state TEXT CHECK (state IN ('open', 'held')));\n"})
++    sites, opened = _record_declarations_review(tmp_path, finding)
++    assert sites == ['app/state.ts:State', 'prisma/item.prisma:Item.state', f'{migration}:Item.state',
++                     'prisma/state.prisma:State']
++    with closing(build(tmp_path)) as graph:
++        resolve = sources.site_resolver(graph)
++        for site in [*sites, 'prisma/item.prisma:Item']:
++            assert not resolve(site, include_writers=False)[2], site
++            assert sources.site_pin(graph, site), site
++            path, _, _ = site.rpartition(':')
++            module, = graph.con.execute('SELECT module FROM file WHERE path=?', (path,)).fetchone()
++            assert sources.historical_site_pin(graph, 'HEAD', site, module, graph._models) == sources.site_pin(graph, site)
++
++    _commit(tmp_path, {'prisma/state.prisma': prisma.replace('  shut', '  shut @map("closed")')})
++    assert _open_inventory(tmp_path) == opened
++
++
+ def test_unmarked_copies_are_counted_without_replay_and_known_edits_invalidate(tmp_path, monkeypatch):
+     write(tmp_path, 'a.py', COPY)
+     write(tmp_path, 'b.py', COPY.replace('result + 1', 'result + 2'))

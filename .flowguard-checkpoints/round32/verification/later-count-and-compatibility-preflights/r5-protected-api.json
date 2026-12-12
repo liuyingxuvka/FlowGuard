@@ -1,0 +1,108 @@
+{
+  "source": "9024b7bdf27eb04ee84496d70427e5a187e0b57a",
+  "python": "3.11.18",
+  "build_explicit_store_created": true,
+  "build_signature": "(root, store_path=None, **options)",
+  "plugin_signature": "(config: 'pytest.Config')",
+  "console_script": "flowguard.__main__:main",
+  "pytest_entry": "flowguard.intent.pytest_bootstrap",
+  "explicit_pytest_plugin": "-p flowguard.intent.plugin",
+  "testing_module_spec_present": false,
+  "sentinel_forms_checked": 2,
+  "calls": {
+    "nodes(file=)": {
+      "rows": 3,
+      "signature": "(kind: 'str | None' = None, module: 'str | None' = None, file: 'str | None' = None, *, language=None) -> 'list[dict]'",
+      "keys": [
+        "file",
+        "kind",
+        "line",
+        "module",
+        "qual"
+      ]
+    },
+    "functions()": {
+      "rows": 1,
+      "signature": "(*, language=None) -> 'dict[str, dict]'",
+      "keys": [
+        "file",
+        "kind",
+        "line",
+        "module",
+        "qual"
+      ]
+    },
+    "tests()": {
+      "rows": 1,
+      "signature": "(*, language=None)",
+      "keys": [
+        "file",
+        "kind",
+        "line",
+        "module",
+        "qual"
+      ]
+    },
+    "calls(include_reads=)": {
+      "rows": 9,
+      "signature": "(*, include_reads=False, language=None)",
+      "keys": [
+        "boolop_or_nonfinal",
+        "file",
+        "keyword_count",
+        "line",
+        "node",
+        "positional_arg_count",
+        "resolved",
+        "text"
+      ]
+    },
+    "imports(declarations=)": {
+      "rows": 2,
+      "signature": "(*, declarations=False, language=None)",
+      "keys": [
+        "file",
+        "kind",
+        "line",
+        "module",
+        "name",
+        "node"
+      ]
+    },
+    "assignments(include_unknown=)": {
+      "rows": 3,
+      "signature": "(*, include_unknown=False, language=None)",
+      "keys": [
+        "field",
+        "file",
+        "line",
+        "node"
+      ]
+    },
+    "handlers()": {
+      "rows": 1,
+      "signature": "(*, language=None)",
+      "keys": [
+        "file",
+        "kind",
+        "line",
+        "name",
+        "node",
+        "non_raising",
+        "type"
+      ]
+    }
+  },
+  "protected_keys_seen": 15,
+  "fixture_did_not_emit_keys": [],
+  "handler_outcome": {
+    "falls_through": [
+      false,
+      true
+    ],
+    "always_raises": [
+      false,
+      false
+    ]
+  }
+}

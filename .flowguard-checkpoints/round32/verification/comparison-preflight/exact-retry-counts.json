@@ -1,0 +1,49 @@
+{
+  "ordinary_wrapper_pid": 3160772,
+  "reference_7_0_0": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "seven_commands_match_reference": {
+    "check --static": {
+      "git_processes": 7,
+      "map_builds": 1,
+      "map_loads": 3,
+      "project_reads": 34
+    },
+    "check --static after add": {
+      "git_processes": 7,
+      "map_builds": 1,
+      "map_loads": 3,
+      "project_reads": 53
+    },
+    "check cold": {
+      "git_processes": 96,
+      "map_builds": 5,
+      "map_loads": 12,
+      "project_reads": 224
+    },
+    "check warm": {
+      "git_processes": 56,
+      "map_builds": 3,
+      "map_loads": 7,
+      "project_reads": 138
+    },
+    "new-task": {
+      "git_processes": 15,
+      "map_builds": 1,
+      "map_loads": 8,
+      "project_reads": 70
+    },
+    "pytest cold": {
+      "git_processes": 59,
+      "map_builds": 2,
+      "map_loads": 6,
+      "project_reads": 139
+    },
+    "pytest warm": {
+      "git_processes": 49,
+      "map_builds": 2,
+      "map_loads": 5,
+      "project_reads": 123
+    }
+  },
+  "source_tree": "c512a26f3e28ed2ea9fb110dd56aab72b2476713"
+}

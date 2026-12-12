@@ -1,0 +1,30 @@
+{
+  "parent": "4ce046a2590baa45cdf3dbab33176d87e3a72189",
+  "tree": "134157facef0462dcc758aafb4021f46baab633a",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 1,
+  "root_passed": 4011,
+  "root_failed": 2,
+  "skipped": 2,
+  "deselected": 1,
+  "warnings": 3,
+  "subtests_passed": 28,
+  "unverified": 24,
+  "reaped_descendants": 1667,
+  "failed_nodes": [
+    "FAILED tests/intent_engine/test_docs.py::test_an_earlier_rewrite_keeps_the_conflict_at_the_original_lines[<!-- flowguard:start -->\\nOld shared rules.\\n<!-- flowguard:end -->\\n\\n-# FlowGuard rules for the project agent]",
+    "FAILED tests/intent_engine/test_docs.py::test_an_earlier_rewrite_keeps_the_conflict_at_the_original_lines[## FlowGuard workflow\\nRun `python -m flowguard read` before editing.\\n\\n-<!-- flowguard:start -->]"
+  ],
+  "assertion": "Whole-tree equality after the refused command",
+  "first_snapshot_only": {
+    ".git/objects/maintenance.lock": "empty file"
+  },
+  "other_items_identical_in_each_test": 60,
+  "runtime_files_of_the_placeholder_project_changed": false,
+  "scope": "Generated Git fixtures only; leave whole-tree equality assertions in place"
+}

@@ -1,0 +1,10 @@
+{
+  "tested_tree": "05059dbb18993bee8a13ee5670c33112f4a61301",
+  "passed": 4155,
+  "failed": 2,
+  "failed_cases": [
+    "tests/intent_engine/test_written_literals.py::test_a_typescript_true_holds_a_together_value_spelled_true_or_True[true]",
+    "tests/intent_engine/test_written_literals.py::test_a_typescript_true_holds_a_together_value_spelled_true_or_True[True]"
+  ],
+  "cause": "TypeScript module-level caller entered pair review proof as a function."
+}

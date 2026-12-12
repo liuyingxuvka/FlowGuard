@@ -1,0 +1,15 @@
+{
+  "mapped_ts_methods": 2,
+  "same_ts_semantic_fingerprints": true,
+  "line_decorated_ts_identity_moves": true,
+  "sorting_separated_sql_lists": {
+    "one_line": [
+      "create",
+      "drop"
+    ],
+    "commented": [
+      "drop",
+      "create"
+    ]
+  }
+}

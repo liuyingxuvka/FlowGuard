@@ -1,0 +1,39 @@
+{
+  "four-space-code": {
+    "preview_exit": 0,
+    "docs_exit": 0,
+    "preview_byte_clean": true,
+    "pandoc_code_block": true
+  },
+  "tab-code": {
+    "preview_exit": 0,
+    "docs_exit": 0,
+    "preview_byte_clean": true,
+    "pandoc_code_block": true
+  },
+  "active-malformation": {
+    "show AGENTS.md": {
+      "exit": 2,
+      "diagnostic": "flowguard: AGENTS.md:10: duplicate <!-- flowguard:owner-start --> marker",
+      "byte_clean": true
+    },
+    "init": {
+      "exit": 2,
+      "diagnostic": "flowguard: AGENTS.md:10: duplicate <!-- flowguard:owner-start --> marker",
+      "byte_clean": true
+    },
+    "docs": {
+      "exit": 2,
+      "diagnostic": "flowguard: AGENTS.md:10: duplicate <!-- flowguard:owner-start --> marker",
+      "byte_clean": true
+    }
+  },
+  "attribution": {
+    "rule_count": 5,
+    "source_labels_preserved": true
+  },
+  "shallow": {
+    "rule_count": 5,
+    "source_labels_preserved": true
+  }
+}

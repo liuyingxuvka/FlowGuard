@@ -1,0 +1,1146 @@
+{
+  "tip": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "snapshots": 1773,
+  "counts": {
+    "unreadable_config_snapshots": 1,
+    "snapshots_with_sdk_files": 742,
+    "snapshots_with_sdk_scan_issues": 11,
+    "snapshots_with_python_calibration": 731,
+    "snapshots_with_catalog": 439
+  },
+  "statuses": {
+    "sdk": {
+      "source-holds": 9558
+    },
+    "calibration": {
+      "definition-holds": 5848
+    },
+    "catalog": {
+      "source-holds": 4615
+    }
+  },
+  "distinct_findings": {
+    "sdk": 13,
+    "calibration": 13,
+    "catalog": 28
+  },
+  "suspect_inventory": {},
+  "transitions": [],
+  "inputs_to_review": {
+    "config": [
+      [
+        "2f236a0769edb9267e589fb559ec0e960469d222",
+        "baseline pyproject.toml does not parse: Invalid statement (at line 7, column 1)"
+      ]
+    ],
+    "sdk": [
+      [
+        "25f541e1db0bc07c9465a0bbd1adbe67d2181aca",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "6a04db87bb95dd5a2a121127eeffb6b3671b9159",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "1051f9a3ea4e885f97347ead2627b804e2194071",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "d4428edaf8dc36555b323ae8d09f6577391ab6cd",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "c778413068fc12f9b834e4d25f8e07a915c718e2",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "0cd2f9b1fb2783355790c86145b606e6291aff0d",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "f11b78e382e5c0b5e89ba6cf52f90de782192aee",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "8d3f880a10a6d9f557a4b63d61a1858630bb98ef",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "3e5601819f03e03166ad07cc67b7e059f1031c04",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "815663ed2b9e84c90944e156d76143149b287bc7",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ],
+      [
+        "5fc4ebddf816f2cc99101f6dd3f43551c9c3b3e8",
+        [
+          [
+            "tests/intent/archive_and_sources.py",
+            28,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            53,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            58,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            81,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            88,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/archive_and_sources.py",
+            110,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            30,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ],
+          [
+            "tests/intent/literal_rows.py",
+            35,
+            "Rule.home() call adapters were removed; rebuild the original test using source anchors and Flow relations"
+          ]
+        ]
+      ]
+    ]
+  },
+  "round31": {
+    "snapshots": 40,
+    "statuses": {
+      "sdk": {
+        "source-holds": 520
+      },
+      "calibration": {
+        "definition-holds": 320
+      },
+      "catalog": {
+        "source-holds": 937
+      }
+    }
+  },
+  "head": [
+    {
+      "identity": [
+        "catalog",
+        "regression-role",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R68",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "current-rules",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R80",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "efficient-use",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R75",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "english-skill",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R74",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "chinese-conversation",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R58",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "no-harm",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R85",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "report-open-matters",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R95",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "upgrade-consent",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R95",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "offered-choice",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R105",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "session-finish-error",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R106",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "reviewed-legacy-handler",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R106",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "named-suppress",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R106",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "standing-backlog",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R126",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "onboarding-risk-preview",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R126",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "ai-skill-first",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R129",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "practice-pool",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261207-6d65",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "close-fixed-issues",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261207-6d65",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "evidence-before-deference",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261207-e7ec",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "release-6-4-without-asking",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261207-e7ec",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "unique-value",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261207-8ef7",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "no-final-confirmation",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261207-6e0e",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "major-when-needed",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261207-6e0e",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "round-reaches-for-the-best",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261208-0c0a",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "useful-tool-for-ai",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261208-447e",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "hard-to-check-focus",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261208-b679",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "plain-words",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261208-bc24",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "release-7-1-without-asking",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261208-7736",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "catalog",
+        "narrow-but-irreplaceable",
+        ".flowguard/rules.toml"
+      ],
+      "status": [
+        "source-holds",
+        "R20261208-50cc",
+        null
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "PROJECT_OBSERVATION",
+        "tests/intent/anchor_connections.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        5
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "QUOTE_OBSERVATION",
+        "tests/intent/anchor_connections.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        11
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "AUTHORITY_OBSERVATION",
+        "tests/intent/anchor_connections.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        17
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "EXPRESSION_OBSERVATION",
+        "tests/intent/anchor_connections.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        23
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "PROGRAM_OBSERVATION",
+        "tests/intent/anchor_connections.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        30
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "PROJECT_CODE",
+        "tests/intent/archive_and_sources.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        9
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "QUOTE_WORDS",
+        "tests/intent/archive_and_sources.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        32
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "REQUEST_BYTES",
+        "tests/intent/archive_and_sources.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        54
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "INTENT_SENTINEL",
+        "tests/intent/archive_and_sources.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        71
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "ROW_LITERALS",
+        "tests/intent/literal_rows.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        8
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "RECORD_BYTES_OBSERVATION",
+        "tests/intent/request_byte_connections.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        5
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "REQUEST_BYTES_OBSERVATION",
+        "tests/intent/request_byte_connections.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        23
+      ]
+    },
+    {
+      "identity": [
+        "sdk",
+        "SENTINEL_OBSERVATION",
+        "tests/intent/sentinel_observation.py"
+      ],
+      "status": [
+        "source-holds",
+        "docs/intent-contracts.md",
+        4
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "flowguard/intent/loader.py",
+        "same ROW_LITERAL",
+        "tests/test_anchor_self_rules.py::test_expression_anchor_case[direct-1]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_anchor_self_rules.py",
+        61
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "flowguard/intent/loader.py",
+        "same ROW_PROBLEMS",
+        "tests/test_anchor_self_rules.py::test_program_anchor_case[direct-1]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_anchor_self_rules.py",
+        76
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "flowguard/intent/sources.py",
+        "same SOURCE_AUTHORITY",
+        "tests/test_anchor_self_rules.py::test_authority_anchor_case[EXACT]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_anchor_self_rules.py",
+        256
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "flowguard/map/requests.py",
+        "same QUOTE_MATCH",
+        "tests/test_anchor_self_rules.py::test_quote_anchor_case[EXACT]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_anchor_self_rules.py",
+        727
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "flowguard/structure/paths.py",
+        "same PROJECT_SOURCE",
+        "tests/test_anchor_self_rules.py::test_project_anchor_case[source]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_anchor_self_rules.py",
+        7
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "tests/test_request_byte_anchors.py",
+        "event RECORD_CASE",
+        "tests/test_request_byte_anchors.py::test_record_anchor_case[unicode]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_request_byte_anchors.py",
+        19
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "tests/test_request_byte_anchors.py",
+        "event REQUEST_CASE",
+        "tests/test_request_byte_anchors.py::test_request_anchor_case[unicode]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_request_byte_anchors.py",
+        36
+      ]
+    },
+    {
+      "identity": [
+        "calibration",
+        "tests/test_sentinel_anchor_case.py",
+        "event SENTINEL_CASE",
+        "tests/test_sentinel_anchor_case.py::test_sentinel_anchor_case[True-True]"
+      ],
+      "status": [
+        "definition-holds",
+        "tests/test_sentinel_anchor_case.py",
+        8
+      ]
+    }
+  ]
+}

@@ -1,0 +1,185 @@
+{
+  "agents": {
+    "after_bytes": 2054,
+    "before_bytes": 11,
+    "block_bytes": 2042,
+    "block_lines": 10,
+    "block_sha256": "6c7f0830380ed5870c0292d675b1ad86b85fb0576f76bfc0cccc5f0511b6e534",
+    "growth_bytes": 2043,
+    "matches_reference_checkout_block": true
+  },
+  "fixture_files": {
+    "AGENTS.md": {
+      "bytes": 11,
+      "kind": "file",
+      "sha256": "c3810d5bd267a612b26c2439668864443566952a741649ff8deb34a5ad68ecf0"
+    },
+    "load.py": {
+      "bytes": 136,
+      "kind": "file",
+      "sha256": "d4d723b058bdba1409177397d834d918d7b5a3b16741c6201844020851776834"
+    },
+    "pyproject.toml": {
+      "bytes": 48,
+      "kind": "file",
+      "sha256": "0f792d73d83e29f0fb703a46db10647879b1415b0de84941d5c746117996609f"
+    },
+    "tests": {
+      "kind": "directory"
+    },
+    "tests/test_load.py": {
+      "bytes": 41,
+      "kind": "file",
+      "sha256": "536ba8646dabe4a1db79c04eb990386405c7708ba0972fe49fa22b864a4b1602"
+    }
+  },
+  "fixture_sha": "139a86c451daa2f6c83215e73efce21b52f6bc70",
+  "fresh_brief": {
+    "argv": [
+      "$FLOWGUARD_PYTHON",
+      "-m",
+      "flowguard",
+      "--root",
+      "$CHECKOUT",
+      "new-task"
+    ],
+    "brief_bytes": 197,
+    "brief_bytes_without_final_lf": 196,
+    "brief_lines": 2,
+    "brief_sha256": "2477b4785204908a9f02a302b22923b39f3d596d9bf449bd1abaa4e59de8ce58",
+    "checkout_delta": {
+      "added": [
+        ".flowguard",
+        ".flowguard/cache",
+        ".flowguard/cache/.gitignore",
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite"
+      ],
+      "changed": [],
+      "removed": []
+    },
+    "exit": 0,
+    "git_delta": {
+      "added": [],
+      "changed": [],
+      "removed": []
+    },
+    "outside_delta": {
+      "added": [],
+      "changed": [],
+      "removed": []
+    },
+    "stderr_bytes_raw": 0,
+    "stdout_bytes_raw": 197,
+    "stdout_lines_raw": 2
+  },
+  "init": {
+    "added_cache_files": [
+      ".flowguard/cache/.gitignore",
+      ".flowguard/cache/map.sqlite",
+      ".flowguard/cache/task.sqlite"
+    ],
+    "added_directories": [
+      ".flowguard",
+      ".flowguard/cache",
+      "tests/intent"
+    ],
+    "argv": [
+      "$FLOWGUARD_PYTHON",
+      "-m",
+      "flowguard",
+      "--root",
+      "$CHECKOUT",
+      "init"
+    ],
+    "checkout_delta": {
+      "added": [
+        ".flowguard",
+        ".flowguard/cache",
+        ".flowguard/cache/.gitignore",
+        ".flowguard/cache/map.sqlite",
+        ".flowguard/cache/task.sqlite",
+        ".flowguard/ci.yml",
+        ".flowguard/pytest-enabled",
+        "conftest.py",
+        "tests/intent",
+        "tests/test_flowguard_intent.py"
+      ],
+      "changed": [
+        "AGENTS.md",
+        "pyproject.toml"
+      ],
+      "removed": []
+    },
+    "exit": 0,
+    "git_delta": {
+      "added": [],
+      "changed": [],
+      "removed": []
+    },
+    "historical_risk_expected": true,
+    "other_changed_paths": [],
+    "outside_delta": {
+      "added": [],
+      "changed": [],
+      "removed": []
+    },
+    "setup_files": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ],
+    "stderr_bytes_raw": 0,
+    "stdout_bytes_raw": 337,
+    "stdout_lines_raw": 4
+  },
+  "measurement_scope": "one baseline interpreter, public synthetic bytes, no release-gate verdict",
+  "preview": {
+    "argv": [
+      "$FLOWGUARD_PYTHON",
+      "-m",
+      "flowguard",
+      "--root",
+      "$CHECKOUT",
+      "show",
+      "AGENTS.md"
+    ],
+    "checkout_delta": {
+      "added": [],
+      "changed": [],
+      "removed": []
+    },
+    "exit": 0,
+    "git_delta": {
+      "added": [],
+      "changed": [],
+      "removed": []
+    },
+    "outside_delta": {
+      "added": [],
+      "changed": [],
+      "removed": []
+    },
+    "paths": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ],
+    "stderr_bytes_raw": 0,
+    "stdout_bytes_raw": 2493,
+    "stdout_lines_raw": 30
+  },
+  "provenance": {
+    "flowguard_source_sha": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "installed": "7.0.0",
+    "origin": "flowguard/__init__.py",
+    "python": "3.11.18",
+    "version": "7.0.0"
+  }
+}

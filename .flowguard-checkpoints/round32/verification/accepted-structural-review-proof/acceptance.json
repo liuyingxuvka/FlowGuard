@@ -1,0 +1,40 @@
+{
+  "commit": "3e2c712068376212f89ca17ae8a6374d84479431",
+  "parent": "65759d93fc7b46b0675b8151df99a5e50d68e6de",
+  "tree": "b86f4522fb775c0364f98d3ca4dfdfa76899f116",
+  "patch_sha256": "adfde969f5410246f62c3fc3ca8573d958c8eaac0575572cb5eb361547148e35",
+  "author_focused_passed": 219,
+  "independent": "accept",
+  "previous_failure": {
+    "failures": [
+      "tests/intent_engine/test_catalog_sites.py::test_known_site_findings_unchanged_from_7_0"
+    ],
+    "native_exit": 1,
+    "fully_drained": true,
+    "preserved_count_artifacts": 7,
+    "previous_tree": "c1adbf26f27e52b017c84f43a4a32ed7d55e3d0d"
+  },
+  "focused": {
+    "passed": 44
+  },
+  "native": {
+    "passed": 4136,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 24
+  },
+  "reaped_descendants": 977,
+  "primary_result": "0 red, 1 impact, 8 not compared",
+  "source_lines": {
+    "added": 367,
+    "removed": 32,
+    "net": 335
+  },
+  "test_lines": {
+    "added": 260,
+    "removed": 15,
+    "net": 245
+  }
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "python": "3.13",
+    "observations": 63,
+    "disabled": 55,
+    "actual_hits": 8,
+    "locations": 6,
+    "seen": 4,
+    "observed_no_hits": 1,
+    "not_loaded": 1,
+    "distinct_pairs": 6,
+    "repeated_unchanged": 0
+  },
+  {
+    "python": "3.12",
+    "observations": 65,
+    "disabled": 57,
+    "actual_hits": 8,
+    "locations": 6,
+    "seen": 4,
+    "observed_no_hits": 1,
+    "not_loaded": 1,
+    "distinct_pairs": 6,
+    "repeated_unchanged": 0
+  }
+]

@@ -1,0 +1,15 @@
+{
+  "parent": "db91bf17e0986bba96d78be515a99405431ce64d",
+  "tree": "e36f7136426e863729f0200118f5b4062fe8410a",
+  "sha256": "75fa8d45b437855d1cc325bbeca5de85e0b422b1549d5a24673a6db70a5becec",
+  "author_passed": 132,
+  "count_caps_passed": 3,
+  "author_reaped_descendants": {
+    "core": 117,
+    "counts": 0,
+    "ledger": 0
+  },
+  "independent": "accept",
+  "independent_native_cases": 3,
+  "previous_retry_citation_rejected": true
+}

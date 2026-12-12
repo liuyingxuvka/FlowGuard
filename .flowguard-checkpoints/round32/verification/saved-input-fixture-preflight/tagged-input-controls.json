@@ -1,0 +1,173 @@
+{
+  "v2.1.1": {
+    "commit": "3e5601819f03e03166ad07cc67b7e059f1031c04",
+    "parser_controls": {
+      "authority_docs_and_check_lines_read": true,
+      "catalog": null,
+      "document_markers_and_generated_regions": null,
+      "ledger_legacy": null,
+      "legacy_sdk_owner_and_doc_sources_read": true,
+      "retired_literal_row_keeps_inputs_and_reason": true
+    },
+    "rule_and_row_sdk_arguments": {
+      "allow": [
+        "node",
+        "why"
+      ],
+      "row": [
+        "expect",
+        "why",
+        "retired"
+      ],
+      "rule": [
+        "id",
+        "decides",
+        "source",
+        "fields",
+        "overrides",
+        "supersedes",
+        "total",
+        "uses",
+        "confirmed",
+        "equivalent",
+        "quote"
+      ],
+      "states": [
+        "target",
+        "values",
+        "source"
+      ],
+      "structure_rule": [
+        "identifier",
+        "source"
+      ]
+    },
+    "tagged_config_keys_used": [
+      "authority_docs"
+    ],
+    "tracked_ledger": null,
+    "tracked_rules": null
+  },
+  "v6.2.0": {
+    "commit": "0bad546e614679745a5590e7666fa9e445ee2330",
+    "parser_controls": {
+      "authority_docs_and_check_lines_read": true,
+      "catalog": {
+        "known_action": "ask",
+        "resolved_site_spelling": "app.py:answer",
+        "rule": "reply"
+      },
+      "document_markers_and_generated_regions": [
+        "app.py:answer",
+        "functions",
+        "app.py"
+      ],
+      "ledger_legacy": {
+        "legacy": false,
+        "旧账": true
+      },
+      "legacy_sdk_owner_and_doc_sources_read": true,
+      "retired_literal_row_keeps_inputs_and_reason": true
+    },
+    "rule_and_row_sdk_arguments": {
+      "flow": [
+        "identifier",
+        "source",
+        "nodes",
+        "edges",
+        "relations",
+        "transitions"
+      ],
+      "row": [
+        "expect",
+        "why",
+        "retired"
+      ],
+      "rule": [
+        "id",
+        "decides",
+        "source",
+        "fields",
+        "overrides",
+        "supersedes",
+        "total",
+        "uses",
+        "confirmed",
+        "equivalent",
+        "quote",
+        "anchor"
+      ],
+      "states": [
+        "target",
+        "values",
+        "source"
+      ]
+    },
+    "tagged_config_keys_used": [
+      "authority_docs"
+    ],
+    "tracked_ledger": 202,
+    "tracked_rules": 14
+  },
+  "v7.0.0": {
+    "commit": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "parser_controls": {
+      "authority_docs_and_check_lines_read": true,
+      "catalog": {
+        "known_action": "ask",
+        "resolved_site_spelling": "app.py:answer",
+        "rule": "reply"
+      },
+      "document_markers_and_generated_regions": [
+        "app.py:answer",
+        "functions",
+        "app.py"
+      ],
+      "ledger_legacy": {
+        "legacy": true,
+        "旧账": true
+      },
+      "legacy_sdk_owner_and_doc_sources_read": true,
+      "retired_literal_row_keeps_inputs_and_reason": true
+    },
+    "rule_and_row_sdk_arguments": {
+      "flow": [
+        "identifier",
+        "source",
+        "nodes",
+        "edges",
+        "relations",
+        "transitions"
+      ],
+      "row": [
+        "expect",
+        "why",
+        "retired"
+      ],
+      "rule": [
+        "id",
+        "decides",
+        "source",
+        "fields",
+        "overrides",
+        "supersedes",
+        "total",
+        "uses",
+        "confirmed",
+        "equivalent",
+        "quote",
+        "anchor"
+      ],
+      "states": [
+        "target",
+        "values",
+        "source"
+      ]
+    },
+    "tagged_config_keys_used": [
+      "authority_docs"
+    ],
+    "tracked_ledger": 226,
+    "tracked_rules": 28
+  }
+}

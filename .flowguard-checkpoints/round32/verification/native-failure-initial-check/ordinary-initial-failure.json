@@ -1,0 +1,29 @@
+{
+  "base_commit": "ef79433b8792e531b068879ebd98ff496b1297d3",
+  "candidate_tree": "9bd1fafd5097330c7813c961b6aa25c29e2f418a",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 1,
+  "native_counts": {
+    "failed": 1,
+    "passed": 3914,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 24
+  },
+  "failing_existing_test": "tests/test_no_swallowed_skips.py::test_no_skip_comes_from_a_swallowed_error",
+  "failure": "skipif on a runtime condition",
+  "locations": [
+    "tests/intent_engine/test_honest_report.py:186",
+    "tests/intent_engine/test_honest_report.py:226"
+  ],
+  "descendants_reaped": 1532,
+  "native_tests_ran_before_failure": true,
+  "work_branch_advanced": false
+}

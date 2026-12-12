@@ -1,0 +1,144 @@
+{
+  "candidate_tree": "e36f7136426e863729f0200118f5b4062fe8410a",
+  "reference_commit": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "metrics": [
+    "project_reads",
+    "git_processes",
+    "map_loads",
+    "map_builds"
+  ],
+  "counts": {
+    "intent": {
+      "check warm": {
+        "project_reads": {
+          "reference": 138,
+          "measured": 138
+        },
+        "git_processes": {
+          "reference": 56,
+          "measured": 56
+        },
+        "map_loads": {
+          "reference": 7,
+          "measured": 7
+        },
+        "map_builds": {
+          "reference": 3,
+          "measured": 3
+        }
+      },
+      "check --static": {
+        "project_reads": {
+          "reference": 34,
+          "measured": 34
+        },
+        "git_processes": {
+          "reference": 7,
+          "measured": 7
+        },
+        "map_loads": {
+          "reference": 3,
+          "measured": 3
+        },
+        "map_builds": {
+          "reference": 1,
+          "measured": 1
+        }
+      },
+      "new-task": {
+        "project_reads": {
+          "reference": 70,
+          "measured": 68
+        },
+        "git_processes": {
+          "reference": 15,
+          "measured": 15
+        },
+        "map_loads": {
+          "reference": 8,
+          "measured": 8
+        },
+        "map_builds": {
+          "reference": 1,
+          "measured": 1
+        }
+      }
+    },
+    "rules": {
+      "check --static": {
+        "project_reads": {
+          "reference": 31,
+          "measured": 32
+        },
+        "git_processes": {
+          "reference": 10,
+          "measured": 12
+        },
+        "map_loads": {
+          "reference": 3,
+          "measured": 3
+        },
+        "map_builds": {
+          "reference": 1,
+          "measured": 1
+        }
+      },
+      "new-task": {
+        "project_reads": {
+          "reference": 64,
+          "measured": 70
+        },
+        "git_processes": {
+          "reference": 18,
+          "measured": 24
+        },
+        "map_loads": {
+          "reference": 8,
+          "measured": 8
+        },
+        "map_builds": {
+          "reference": 1,
+          "measured": 1
+        }
+      }
+    },
+    "known": {
+      "check --static": {
+        "project_reads": {
+          "reference": 26,
+          "measured": 26
+        },
+        "git_processes": {
+          "reference": 7,
+          "measured": 7
+        },
+        "map_loads": {
+          "reference": 3,
+          "measured": 3
+        },
+        "map_builds": {
+          "reference": 1,
+          "measured": 1
+        }
+      },
+      "new-task": {
+        "project_reads": {
+          "reference": 59,
+          "measured": 59
+        },
+        "git_processes": {
+          "reference": 15,
+          "measured": 22
+        },
+        "map_loads": {
+          "reference": 8,
+          "measured": 8
+        },
+        "map_builds": {
+          "reference": 1,
+          "measured": 1
+        }
+      }
+    }
+  }
+}

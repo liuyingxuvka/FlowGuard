@@ -1,0 +1,108 @@
+{
+  "base": "db1528e6bf4fb13c9811818abde3f5de096ca13c",
+  "draft": "47721764155b237451a389ad1ef580b3483d9f467d6828ecae1852ab8e768108",
+  "isolated_review": "accepted for author testing",
+  "measurements": {
+    "before-trace-isolated": {
+      "passed": 118,
+      "unverified": 20,
+      "unverified_flows": [
+        "EXPRESSION_OBSERVATION[flow]",
+        "PROGRAM_OBSERVATION[flow]",
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "before-trace-positive-first": {
+      "passed": 115,
+      "unverified": 24,
+      "unverified_flows": [
+        "AUTHORITY_OBSERVATION[flow]",
+        "EXPRESSION_OBSERVATION[flow]",
+        "PROGRAM_OBSERVATION[flow]",
+        "PROJECT_OBSERVATION[flow]",
+        "QUOTE_OBSERVATION[flow]",
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]",
+        "SENTINEL_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "before-trace-positive-last": {
+      "passed": 115,
+      "unverified": 24,
+      "unverified_flows": [
+        "AUTHORITY_OBSERVATION[flow]",
+        "EXPRESSION_OBSERVATION[flow]",
+        "PROGRAM_OBSERVATION[flow]",
+        "PROJECT_OBSERVATION[flow]",
+        "QUOTE_OBSERVATION[flow]",
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]",
+        "SENTINEL_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "trial-trace-isolated": {
+      "passed": 118,
+      "unverified": 20,
+      "unverified_flows": [
+        "EXPRESSION_OBSERVATION[flow]",
+        "PROGRAM_OBSERVATION[flow]",
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "trial-trace-positive-first": {
+      "passed": 119,
+      "unverified": 20,
+      "unverified_flows": [
+        "EXPRESSION_OBSERVATION[flow]",
+        "PROGRAM_OBSERVATION[flow]",
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "trial-trace-positive-last": {
+      "passed": 119,
+      "unverified": 20,
+      "unverified_flows": [
+        "EXPRESSION_OBSERVATION[flow]",
+        "PROGRAM_OBSERVATION[flow]",
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "trial-combined": {
+      "passed": 121,
+      "unverified": 18,
+      "unverified_flows": [
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "trial-observer-cases": {
+      "passed": 265,
+      "unverified": 18,
+      "unverified_flows": [
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    },
+    "trial-observer-312": {
+      "passed": 265,
+      "unverified": 18,
+      "unverified_flows": [
+        "RECORD_BYTES_OBSERVATION[flow]",
+        "REQUEST_BYTES_OBSERVATION[flow]"
+      ],
+      "unverified_comparisons": 16
+    }
+  }
+}

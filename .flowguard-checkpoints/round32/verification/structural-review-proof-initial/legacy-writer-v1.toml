@@ -1,0 +1,8 @@
+[known.writers-job-status]
+sites = ["prisma/schema.prisma:Job.status", "src/close.ts:close", "src/hold.ts:hold", "src/reopen.ts:reopen"]
+why = "Separate entry points implement different job transitions."
+act = "reviewed"
+finding = "writers:Job.status"
+evidence = "Checked the status column binding and the scope of each writer."
+reviewed_at = "2026-12-12T05:41:45Z"
+fingerprint = "structure-v1:f860a10c1dae94b31597f6ec9362630fd8a2b1477898353fd7ddf0351eae5d10"

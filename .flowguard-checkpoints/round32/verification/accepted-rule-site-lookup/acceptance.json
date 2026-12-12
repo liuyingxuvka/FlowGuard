@@ -1,0 +1,54 @@
+{
+  "accepted_commit": "09323ff3795020b12e4023b15986a233e5fe38cd",
+  "parent": "efdc3c0e4c40dbf023a11f984457076ecab2dfdd",
+  "tree": "ba6e7942ed92ab339618fba90b8cd88dadde0404",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 0,
+  "flowguard_result": "0 red, 7 not compared",
+  "selected": 4062,
+  "native_counts": {
+    "passed": 4066,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 24
+  },
+  "root_focused_passed": 152,
+  "focused_processes_drained": 67,
+  "whole_processes_drained": 974,
+  "ledger_processes_drained": 0,
+  "scoped": {
+    "parent": "efdc3c0e4c40dbf023a11f984457076ecab2dfdd",
+    "tree": "ba6e7942ed92ab339618fba90b8cd88dadde0404",
+    "sha256": "c9095091f4df5f12e6d7938aa4e1ce820e6b3f9c550a88ef894329c62f3fac5c",
+    "author_passed": 171,
+    "author_reaped_descendants": 111,
+    "independent": "accept",
+    "independent_focused_passed": 1,
+    "independent_reaped_descendants": 1,
+    "earlier_independent_native_streams": 4,
+    "earlier_independent_focused": 8,
+    "threshold_mode": "both directions",
+    "threshold_files_mapped": 2692
+  },
+  "production_lines": {
+    "added": 113,
+    "removed": 10,
+    "net": 103
+  },
+  "test_lines": {
+    "added": 213,
+    "removed": 0,
+    "net": 213
+  },
+  "remote_verified": {
+    "refs/heads/main": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "refs/heads/round32-codex": "09323ff3795020b12e4023b15986a233e5fe38cd"
+  }
+}

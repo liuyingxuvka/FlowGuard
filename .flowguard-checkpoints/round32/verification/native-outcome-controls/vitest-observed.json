@@ -1,0 +1,407 @@
+{
+  "bail": {
+    "events": [
+      {
+        "files": [
+          "fees.test.mjs"
+        ],
+        "type": "start"
+      },
+      {
+        "type": "global-setup"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "state": "passed",
+        "type": "result"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "state": "failed",
+        "type": "result"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "state": "pending",
+        "type": "result"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "errors": 0,
+        "modules": [
+          {
+            "cases": [
+              {
+                "name": "01 fixture passes",
+                "path": "fees.test.mjs",
+                "state": "passed"
+              },
+              {
+                "name": "02 fixture fails",
+                "path": "fees.test.mjs",
+                "state": "failed"
+              },
+              {
+                "name": "03 fixture runs last",
+                "path": "fees.test.mjs",
+                "state": "pending"
+              },
+              {
+                "name": "04 declared skip",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              }
+            ],
+            "errors": 0,
+            "path": "fees.test.mjs"
+          }
+        ],
+        "reason": "interrupted",
+        "type": "end"
+      }
+    ],
+    "exit": 1
+  },
+  "broken-import": {
+    "events": [
+      {
+        "files": [
+          "broken.test.mjs"
+        ],
+        "type": "start"
+      },
+      {
+        "type": "global-setup"
+      },
+      {
+        "errors": 0,
+        "modules": [
+          {
+            "cases": [],
+            "errors": 1,
+            "path": "broken.test.mjs"
+          }
+        ],
+        "reason": "failed",
+        "type": "end"
+      }
+    ],
+    "exit": 1
+  },
+  "full": {
+    "events": [
+      {
+        "files": [
+          "fees.test.mjs"
+        ],
+        "type": "start"
+      },
+      {
+        "type": "global-setup"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "state": "passed",
+        "type": "result"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "state": "failed",
+        "type": "result"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "state": "passed",
+        "type": "result"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "errors": 0,
+        "modules": [
+          {
+            "cases": [
+              {
+                "name": "01 fixture passes",
+                "path": "fees.test.mjs",
+                "state": "passed"
+              },
+              {
+                "name": "02 fixture fails",
+                "path": "fees.test.mjs",
+                "state": "failed"
+              },
+              {
+                "name": "03 fixture runs last",
+                "path": "fees.test.mjs",
+                "state": "passed"
+              },
+              {
+                "name": "04 declared skip",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              }
+            ],
+            "errors": 0,
+            "path": "fees.test.mjs"
+          }
+        ],
+        "reason": "failed",
+        "type": "end"
+      }
+    ],
+    "exit": 1
+  },
+  "named": {
+    "events": [
+      {
+        "files": [
+          "fees.test.mjs"
+        ],
+        "type": "start"
+      },
+      {
+        "type": "global-setup"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "state": "passed",
+        "type": "result"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "errors": 0,
+        "modules": [
+          {
+            "cases": [
+              {
+                "name": "01 fixture passes",
+                "path": "fees.test.mjs",
+                "state": "passed"
+              },
+              {
+                "name": "02 fixture fails",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              },
+              {
+                "name": "03 fixture runs last",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              },
+              {
+                "name": "04 declared skip",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              }
+            ],
+            "errors": 0,
+            "path": "fees.test.mjs"
+          }
+        ],
+        "reason": "passed",
+        "type": "end"
+      }
+    ],
+    "exit": 0
+  },
+  "no-file": {
+    "events": [
+      {
+        "files": [],
+        "type": "start"
+      },
+      {
+        "errors": 0,
+        "modules": [],
+        "reason": "failed",
+        "type": "end"
+      }
+    ],
+    "exit": 1
+  },
+  "no-name": {
+    "events": [
+      {
+        "files": [
+          "fees.test.mjs"
+        ],
+        "type": "start"
+      },
+      {
+        "type": "global-setup"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "01 fixture passes",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "02 fixture fails",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "03 fixture runs last",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "type": "ready"
+      },
+      {
+        "name": "04 declared skip",
+        "path": "fees.test.mjs",
+        "state": "skipped",
+        "type": "result"
+      },
+      {
+        "errors": 0,
+        "modules": [
+          {
+            "cases": [
+              {
+                "name": "01 fixture passes",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              },
+              {
+                "name": "02 fixture fails",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              },
+              {
+                "name": "03 fixture runs last",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              },
+              {
+                "name": "04 declared skip",
+                "path": "fees.test.mjs",
+                "state": "skipped"
+              }
+            ],
+            "errors": 0,
+            "path": "fees.test.mjs"
+          }
+        ],
+        "reason": "passed",
+        "type": "end"
+      }
+    ],
+    "exit": 0
+  }
+}

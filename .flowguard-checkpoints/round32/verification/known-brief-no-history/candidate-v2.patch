@@ -1,0 +1,631 @@
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 5c55e444..75386dca 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -3,7 +3,7 @@ from __future__ import annotations
+ 
+ import ast
+ from collections import Counter
+-from contextlib import closing, contextmanager, nullcontext
++from contextlib import ExitStack, closing, contextmanager, nullcontext
+ from contextvars import ContextVar
+ import json
+ import os
+@@ -854,13 +854,15 @@ def _read_task_preview(raw):
+         return None
+ 
+ 
+-def reuse_task_preview(cfg, baseline, prove):
+-    """Return a preview proved against this map, retagging its brief context for a new commit of the same tree."""
++def reuse_task_preview(cfg, baseline, prove, scope):
++    """Keep the proved map snapshot in scope, retagging the preview for a new commit of the same tree."""
+     from ..structure import store
+     path = cfg.cache / 'map.sqlite'
+     if not path.is_file():
+         return None
+-    with _read_only(path) as con, con:
++    with ExitStack() as opened:
++        con = opened.enter_context(_read_only(path))
++        opened.enter_context(con)
+         con.execute('BEGIN')
+         if not store._ready(con):
+             return None
+@@ -875,16 +877,25 @@ def reuse_task_preview(cfg, baseline, prove):
+         if rows.get('build') != context[3] or prove(con) != evidence:
+             return None
+         latest = json.loads(rows[STRUCTURE]) if STRUCTURE in rows else {}
+-    context[2] = baseline
+-    if latest.get('backlog_context') != context:
+-        with closing(store.connect(path)) as con, con:
+-            begin_write(con)
+-            current = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
+-            if current != rows:
++        context[2] = baseline
++        if latest.get('backlog_context') != context:
++            opened.close()
++            con = opened.enter_context(closing(store.connect(path)))
++            with con:
++                begin_write(con)
++                current = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
++                if current != rows:
++                    return None
++                version = con.execute('PRAGMA data_version').fetchone()
++                save_structure(con, summary)
++                save_task_preview(con, summary, evidence)
++            opened.enter_context(con)
++            con.execute('BEGIN')
++            generation = con.execute("SELECT v FROM meta WHERE k='build'").fetchone()
++            if generation != (context[3],) or con.execute('PRAGMA data_version').fetchone() != version:
+                 return None
+-            save_structure(con, summary)
+-            save_task_preview(con, summary, evidence)
+-    return summary
++        scope.enter_context(opened.pop_all())
++        return summary, con
+ 
+ 
+ def map_generation(graph):
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index db337b20..cb0bf800 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -186,7 +186,7 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
+ 
+ 
+ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
+-           past_ledger=None, current_ledger=None, budget=BRIEF_LINES):
++           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None):
+     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
+     from . import docs
+     from .sources import catalog, rule_wordings
+@@ -272,9 +272,13 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
+     if rule_slots and not shown:
+         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
+     known_slots = slots['known']
++    visible = waiting[:known_slots]
++    ask = [entry for entry in visible if entry.act == 'ask']
++    aged = compare_questions(ask, found.known_bytes) if ask and compare_questions is not None else ()
+     known = [_brief_line(' '.join(_known_brief(entry, runs).splitlines()),
+-                         len(waiting) - known_slots if index == known_slots - 1 else 0)
+-             for index, entry in enumerate(waiting[:known_slots])]
++                         len(waiting) - known_slots if index == known_slots - 1 else 0,
++                         before_suffix=' (code changed)' if entry.id in aged else '')
++             for index, entry in enumerate(visible)]
+     heading = head[:slots['head']]
+     if slots['head'] < len(head):
+         # The reason for recording the baseline and its context may be visible only during this brief.
+@@ -317,12 +321,16 @@ def _covered(metrics, seconds):
+ 
+ 
+ @timed_step('baseline preview')
+-def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
++def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None, keep_graph=None, inventory=True):
+     """Record source evidence for the brief and name a few sites without running application code."""
+     from ..structure.extract import OptionalReaderUnavailable
+     from . import anchors, ledger, owners
+     try:
+-        with closing(build(cfg.root, roots=cfg.roots)) as graph:
++        with ExitStack() as opened:
++            graph = opened.enter_context(closing(build(cfg.root, roots=cfg.roots)))
++            if not inventory:
++                keep_graph(graph, opened)
++                return []
+             evidence = _task_preview_proof(cfg, baseline, graph.con) if task_summary is not None else None
+             found = owners.static_findings(cfg, graph, anchors.collect(graph), baseline)
+             examples = ledger.fallback_preview(cfg, graph, limit=3, unregistered=True, include_empty=False)
+@@ -338,6 +346,8 @@ def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
+                     cache.save_task_preview(graph.con, found.summary, evidence)
+             if task_summary is not None:
+                 task_summary.update(found.summary)
++            if keep_graph is not None:
++                keep_graph(graph, opened)
+     except OptionalReaderUnavailable as error:
+         return [f'Baseline preview unavailable: {error}']
+     issues = {issue.name: issue for issue in found.issues}
+@@ -434,9 +444,11 @@ def _task_preview_inputs(cfg, baseline, con):
+     files = {file for file in disk['files'] if file.endswith('.md') or Path(file).name in store.rootmod.CONFIGS}
+     files.update(direct_inputs | changed_paths)
+     inputs = []
++    catalog_bytes = {}
+     for file in sorted(files):
+         path = root / file
+         value = None
++        raw = None
+         if path.is_file():
+             if not path.resolve().is_relative_to(root):
+                 return None
+@@ -450,7 +462,9 @@ def _task_preview_inputs(cfg, baseline, con):
+         elif file in changed_paths and path.is_dir():
+             return None
+         inputs.append((file, value))
+-    catalog = sources.catalog(cfg)
++        if file in (sources.RULES, sources.KNOWN):
++            catalog_bytes[file] = raw
++    catalog = sources._read_catalog(cfg, None, contents=catalog_bytes)
+     citations = [sources.parse(entry.source, strict=True) for entry in (*catalog.rules.values(), *catalog.known.values())
+                  if entry.source]
+     request_citations = [source.rids[0] for source in citations if source.kind in ('request', 'picked')]
+@@ -500,23 +514,25 @@ def _baseline_risk_line(inventory, legacy, example):
+     return [_brief_line(start + ', '.join(filter(None, (structure, fallback))), tail=end)]
+ 
+ 
+-def _task_backlog(cfg, baseline, *, refresh, ledger_recheck=None):
++def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=None):
+     from . import ledger
++    from ..structure.api import MapHandle
+     summary = cache.structure_summary(cfg) or {}
+     ledger_enabled = ledger.path(cfg).is_file()
+     has_inventory = 'backlog' in summary
+     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
+         return (), False
+     if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
+-        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con))
++        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
+         if held is None:
+             summary = {}
+-            preview = _baseline_preview(cfg, baseline, task_summary=summary,
++            preview = _baseline_preview(cfg, baseline, task_summary=summary, keep_graph=keep_graph,
+                                         ledger_recheck=ledger_recheck if ledger_enabled else None)
+             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
+                 return preview, False
+         else:
+-            summary = held
++            summary, con = held
++            keep_graph(MapHandle(cfg.root, cfg.cache / 'map.sqlite', {}, _read_connection=con))
+     inventory = summary.get('backlog', ())
+     legacy = ledger.unreviewed_production(cfg)
+     example = summary.get('unregistered_example') if not ledger_enabled else ''
+@@ -527,6 +543,7 @@ def screen(cfg, *, new_task=False):
+     """The brief. It keeps the task baseline while HEAD descends from it, and on a detached HEAD moves or records
+     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
+     from .health import brief_content
++    from .history import known_pins
+     from ..structure.store import MapCacheError
+     map_upgrade, task_notice = [], []
+     with timed_step('task baseline'):
+@@ -539,16 +556,42 @@ def screen(cfg, *, new_task=False):
+             raise
+     vacuum = cache._vacuum_map(cfg) if new_task and baseline is not None else ''
+     with timed_step('task brief'):
+-        data, runs = cache.read(cfg), cache.read_runs(cfg)
+-        past_ledger = _past_static_ledger(runs, baseline)
+-        ledger_recheck = [] if past_ledger is not None else None
++        with ExitStack() as scope:
++            graph = None
++
++            def keep_graph(value, opened=None):
++                nonlocal graph
++                graph = value
++                if opened is not None:
++                    scope.enter_context(opened.pop_all())
++
++            def changed_questions(entries, raw):
++                if baseline is None:
++                    return ()
++                if graph is None:
++                    for warning in _baseline_preview(cfg, baseline, keep_graph=keep_graph, inventory=False):
++                        print(warning, file=sys.stderr)
++                if graph is None:
++                    return ()
++                generation = cache.map_generation(graph) if not graph._read_only else None
++                pins = known_pins(cfg, graph, entries, raw=raw)
++                if not graph._read_only and (generation is None or cache.map_generation(graph) != generation):
++                    return ()
++                return {identifier for identifier, pin in pins.items() if pin.state == 'stale'}
++
++            data, runs = cache.read(cfg), cache.read_runs(cfg)
++            past_ledger = _past_static_ledger(runs, baseline)
++            ledger_recheck = [] if past_ledger is not None else None
++            risks, merged = _task_backlog(cfg, baseline, refresh=new_task, scope=scope, keep_graph=keep_graph,
++                                          ledger_recheck=ledger_recheck)
++            structure, records = brief_content(cfg, include_structure=not merged)
++            notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
++            lines = _brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
++                           notices=notices, past_ledger=past_ledger,
++                           current_ledger=ledger_recheck[0] if ledger_recheck else None,
++                           compare_questions=changed_questions if new_task else None)
+         from .differences import display
+-        risks, merged = _task_backlog(cfg, baseline, refresh=new_task, ledger_recheck=ledger_recheck)
+-        structure, records = brief_content(cfg, include_structure=not merged)
+-        notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
+-        display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
+-                                 notices=notices, past_ledger=past_ledger,
+-                                 current_ledger=ledger_recheck[0] if ledger_recheck else None)))
++        display('\n'.join(lines))
+     if vacuum:
+         print(vacuum, file=sys.stderr)
+     return int(bool(data['summary']['errors']))
+diff --git a/flowguard/intent/history.py b/flowguard/intent/history.py
+index 8d82cc7f..5e490e07 100644
+--- a/flowguard/intent/history.py
++++ b/flowguard/intent/history.py
+@@ -254,11 +254,12 @@ def _compare_question(history, revision, sites, current_pin):
+     return KnownPin('fresh', f'code still matches this question at {revision[:7]}', detail)
+ 
+ 
+-def _compare_known(cfg, graph, entries, context, pending):
++def _compare_known(cfg, graph, entries, context, pending, raw):
+     from .sources import KNOWN, KNOWN_KEYS, _bytes_at, known_spans, live_site_pins
+ 
+     head, boundaries = context
+-    raw = _bytes_at(cfg, None, KNOWN)
++    if raw is None:
++        raw = _bytes_at(cfg, None, KNOWN)
+     current = _known_content(raw)
+     blob = git_path_object(cfg.root, head, KNOWN)
+     held = git_run(cfg.root, 'cat-file', 'blob', blob).stdout if blob else None
+@@ -303,7 +304,7 @@ def _compare_known(cfg, graph, entries, context, pending):
+     return compared
+ 
+ 
+-def known_pins(cfg, graph, entries):
++def known_pins(cfg, graph, entries, *, raw=None):
+     """Pulled evidence for active owner questions. A Git failure is named and cannot reset a question's age."""
+     from .cache import put_meta
+     from ..structure.store import UnreadableConfig
+@@ -317,11 +318,11 @@ def known_pins(cfg, graph, entries):
+             if problem:
+                 return {entry.id: KnownPin('unavailable', problem) for entry in ask}
+             pending = {}
+-            result = _compare_known(cfg, graph, ask, context, pending)
++            result = _compare_known(cfg, graph, ask, context, pending, raw)
+             if result is None or _known_pin_context(cfg.root, verify=True)[0] != context:
+                 return {entry.id: KnownPin('unavailable', 'not pinned: Git or the question changed during comparison')
+                         for entry in ask}
+-            if pending:
++            if pending and not graph._read_only:
+                 with graph.con:
+                     for key, value in pending.items():
+                         put_meta(graph.con, key, json.dumps(value))
+diff --git a/flowguard/intent/run_report.py b/flowguard/intent/run_report.py
+index 2b993b49..2adc445f 100644
+--- a/flowguard/intent/run_report.py
++++ b/flowguard/intent/run_report.py
+@@ -31,13 +31,13 @@ def _brief_suffix(more, tail):
+     return f'; +{more} more: python -m flowguard show rules{tail}' if more else tail
+ 
+ 
+-def _brief_line(text, more=0, tail=''):
++def _brief_line(text, more=0, tail='', *, before_suffix=''):
+     """A rule or known line of the brief or of `show`: at most BRIEF_WIDTH characters with `tail` (show's place to
+     read the whole entry) kept whole; in the brief the last of its kind ends with the count of the entries `show
+     rules` lists besides."""
+     if more:
+         text = text.removesuffix('.')
+-    tail = _brief_suffix(more, tail)
++    tail = before_suffix + _brief_suffix(more, tail)
+     width = BRIEF_WIDTH - len(tail)
+     return (text if len(text) <= width else text[:width - 3] + '...') + tail
+ 
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index a5af254d..f70b2d62 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -369,6 +369,7 @@ class Catalog:
+     known: dict = field(default_factory=dict)
+     issues: list = field(default_factory=list)
+     rule_bytes: bytes | None = field(default=None, repr=False, compare=False)
++    known_bytes: bytes | None = field(default=None, repr=False, compare=False)
+ 
+ 
+ def catalog_files(cfg):
+@@ -664,14 +665,16 @@ def working_catalog(change):
+     return change.held('working catalog', lambda: catalog(change.cfg))
+ 
+ 
+-def _read_catalog(cfg, revision):
++def _read_catalog(cfg, revision, *, contents=None):
+     result = Catalog()
+     for name, table in ((RULES, 'rule'), (KNOWN, 'known')):
+-        raw = _bytes_at(cfg, revision, name)
++        raw = _bytes_at(cfg, revision, name) if contents is None else contents[name]
+         if raw is None:
+             continue
+         if name == RULES:
+             result.rule_bytes = normalize_newlines(raw)
++        else:
++            result.known_bytes = raw
+         data, error = _load(raw)
+         if data is None:
+             result.issues.append(_input(f'{PREFIX[table]}-file:{name}', name, name, [f'not TOML: {error}'],
+diff --git a/flowguard/structure/api.py b/flowguard/structure/api.py
+index e9e51ef6..1dbc64ae 100644
+--- a/flowguard/structure/api.py
++++ b/flowguard/structure/api.py
+@@ -62,10 +62,11 @@ def build(root, store_path=None, *, roots=None, force=False, workers=None, _sour
+ 
+ 
+ class MapHandle:
+-    def __init__(self, root: Path, path: Path, stats: dict, options=None, *, _retired_paths=()):
++    def __init__(self, root: Path, path: Path, stats: dict, options=None, *, _retired_paths=(), _read_connection=None):
+         self.root, self.path, self.stats = root, path, stats
+         self.options = dict(options or {}, force=False)
+-        self.con = sqlite3.connect(path, timeout=CACHE_TIMEOUT)
++        self._read_only = _read_connection is not None
++        self.con = _read_connection if self._read_only else sqlite3.connect(path, timeout=CACHE_TIMEOUT)
+         self._syntax_cache = None
+         self._file_cache = {}
+         self._derived = {}
+@@ -731,13 +732,14 @@ class MapHandle:
+             if row is None:
+                 data = self._baseline_bytes(revision, path)
+                 packed = store.pack(extract(self.root, path, data, module, is_test))
+-                active = self.con.in_transaction
+-                from flowguard.intent.cache import put_meta
+-                put_meta(self.con, key, packed)
+                 decoded = store.unpack(packed)
+-                self._put_parts(key, decoded)          # in the same commit
+-                if not active:
+-                    self.con.commit()
++                if not self._read_only:
++                    active = self.con.in_transaction
++                    from flowguard.intent.cache import put_meta
++                    put_meta(self.con, key, packed)
++                    self._put_parts(key, decoded)      # in the same commit
++                    if not active:
++                        self.con.commit()
+             else:
+                 decoded = store.unpack(row[0])
+             decoded['nodes']  # Required fact record; a broken cache is not an absent source file.
+@@ -787,10 +789,11 @@ class MapHandle:
+             else:
+                 # A record kept before its parts were: they are written once, in one commit.
+                 facts = self._baseline_facts(revision, path, module, is_test)
+-                active = self.con.in_transaction
+-                self._put_parts(key, facts)
+-                if not active:
+-                    self.con.commit()
++                if not self._read_only:
++                    active = self.con.in_transaction
++                    self._put_parts(key, facts)
++                    if not active:
++                        self.con.commit()
+                 value = facts.get(kind)
+             parts[(key, kind)] = value
+         return parts[(key, kind)]
+diff --git a/tests/intent_engine/test_known_history.py b/tests/intent_engine/test_known_history.py
+index 8b42a3ed..60d50a7a 100644
+--- a/tests/intent_engine/test_known_history.py
++++ b/tests/intent_engine/test_known_history.py
+@@ -4,7 +4,8 @@ import sqlite3
+ import tomllib
+ 
+ from _pure_helpers import call, git, write
+-from flowguard.intent import history, sources
++from flowguard.intent import cache, cli, history, sources
++from flowguard.intent.config import load_config
+ 
+ 
+ RECORDS = '.flowguard/known.toml'
+@@ -52,10 +53,12 @@ def test_known_history_distinguishes_code_changes_and_record_edits(tmp_path, cap
+     first_question = _question() + '\n' + _question('Independent question.', name='independent')
+     initial = _project(root, first_question)
+     assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    assert 'code changed' not in _view(root, capsys, 'new-task')
+ 
+     write(root, 'fees.py', '# A source comment only\n' + _code(2))
+     _commit(root, 'Explain the charge')
+     assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    assert 'code changed' not in _view(root, capsys, 'new-task')
+ 
+     write(root, 'fees.py', _code(5))
+     _commit(root, 'Change the charge calculation')
+@@ -63,8 +66,15 @@ def test_known_history_distinguishes_code_changes_and_record_edits(tmp_path, cap
+     assert expected in _view(root, capsys, 'show', 'known.charge')
+     assert expected in _view(root, capsys, 'check', '--static', '--all')
+     assert expected in _view(root, capsys, 'show', '--last')
+-    for args in (('check', '--static'), ('check',), ('new-task',), ('show', 'rules')):
+-        assert 'recorded question may be stale' not in _view(root, capsys, *args)
++    for args in (('check', '--static'), ('check',), ('show', 'rules'), ()):
++        report = _view(root, capsys, *args)
++        assert 'recorded question may be stale' not in report and 'code changed' not in report
++    brief = _view(root, capsys, 'new-task')
++    assert 'recorded question may be stale' not in brief
++    assert [line for line in brief.splitlines() if 'code changed' in line] == [
++        'known.charge: open question for the owner: Which behavior should stay? (code changed)',
++        'known.independent: open question for the owner: Which behavior should stay? (code changed)',
++    ]
+ 
+     administrative = _question().replace('why =', 'asked = "2026-01-02"\nwhy =')
+     write(root, RECORDS, _question('Updated unrelated question.', name='independent') + '\n' + administrative)
+@@ -75,8 +85,10 @@ def test_known_history_distinguishes_code_changes_and_record_edits(tmp_path, cap
+     write(root, 'fees.py', _code(7))
+     write(root, RECORDS, replacement)
+     assert 'not pinned: this question has no matching committed record' in _view(root, capsys, 'show', 'known.charge')
++    assert 'code changed' not in _view(root, capsys, 'new-task')
+     moved = _commit(root, 'Record new words alongside the code they concern')
+     assert f'code still matches this question at {moved[:7]}' in _view(root, capsys, 'show', 'known.charge')
++    assert 'code changed' not in _view(root, capsys, 'new-task')
+ 
+ 
+ def test_identical_blob_reintroduction_cannot_keep_the_old_record_pin(tmp_path, capsys):
+@@ -145,7 +157,7 @@ model Invoice {
+     assert f'changed since this question was recorded at {recording[:7]}' in _view(root, capsys, 'show', 'known.charge')
+ 
+ 
+-def test_known_history_reuses_blame_and_sites_only_in_the_pulled_view(tmp_path, capsys, monkeypatch):
++def test_known_history_reuses_blame_and_sites_when_explicitly_requested(tmp_path, capsys, monkeypatch):
+     root = tmp_path / 'project'
+     initial = _project(root, _question())
+     real, context = history.git_run, history._known_pin_context
+@@ -163,7 +175,7 @@ def test_known_history_reuses_blame_and_sites_only_in_the_pulled_view(tmp_path,
+     monkeypatch.setattr(history, '_known_pin_context', context_read)
+     _view(root, capsys, 'check')
+     _view(root, capsys, 'check', '--static')
+-    _view(root, capsys, 'new-task')
++    _view(root, capsys)
+     assert provenance_reads == []
+     assert 'blame' not in commands and 'log' not in commands
+ 
+@@ -177,6 +189,10 @@ def test_known_history_reuses_blame_and_sites_only_in_the_pulled_view(tmp_path,
+     assert 'blame' not in commands and 'log' not in commands
+     assert _pin_keys(root, 'known_pin_record:') == old_record_keys
+     assert _pin_keys(root, 'known_pin_sites:') == old_site_keys
++    provenance_reads.clear()
++    assert 'code changed' not in _view(root, capsys, 'new-task')
++    assert provenance_reads == [root, root]
++    assert 'blame' not in commands and 'log' not in commands
+ 
+ 
+ def test_real_git_blame_error_survives_both_pulled_views(tmp_path, capsys, monkeypatch):
+@@ -223,6 +239,139 @@ fingerprint = "structure-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+     monkeypatch.setattr(history, '_known_pin_context', forbidden)
+     assert 'known.charge' in _view(root, capsys, 'show', 'known.charge')
+     assert 'not pinned' not in _view(root, capsys, 'check', '--static', '--all')
++    assert 'known.charge: left as it is: An established owner decision.' in _view(root, capsys, 'new-task')
++
++
++def test_new_task_compares_only_visible_asks_and_keeps_the_existing_fold(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    long_question = '账单规则是否应该保持一致？' * 25
++
++    def question(name):
++        return _question(name=name).replace('Which behavior should stay?', long_question)
++
++    asked = question('asked').replace('why =', 'asked = "2026-01-02"\nwhy =')
++    hidden = question('hidden').replace('why =', 'asked = "2026-01-03"\nwhy =')
++    _project(root, '\n'.join((asked, question('unasked'), hidden)))
++    write(root, 'fees.py', _code(3))
++    _commit(root, 'Change the agreed charge')
++    compared = []
++    compare = history.known_pins
++
++    def observe(cfg, graph, entries, **kwargs):
++        compared.append([entry.id for entry in entries])
++        return compare(cfg, graph, entries, **kwargs)
++
++    monkeypatch.setattr(history, 'known_pins', observe)
++    original = _view(root, capsys)
++    lines = _view(root, capsys, 'new-task').splitlines()
++    known = [line for line in lines if line.startswith('known.')]
++    assert compared == [['unasked', 'asked']]
++    assert len(lines) <= 8
++    assert [line.split(':', 1)[0] for line in known] == ['known.unasked', 'known.asked']
++    assert known[0].endswith('... (code changed)')
++    assert known[1].endswith('... (code changed); +1 more: python -m flowguard show rules')
++    assert all(len(line) == 200 for line in known)
++    original_known = [line for line in original.splitlines() if line.startswith('known.')]
++    added = sum(len(line.encode('utf-8')) for line in known) - sum(len(line.encode('utf-8')) for line in original_known)
++    assert added <= 40
++
++    def forbidden(*args):
++        raise AssertionError('A hidden question cannot open its provenance reader')
++
++    cfg = load_config(root)
++    head = git(root, 'rev-parse', 'HEAD').decode().strip()
++    brief = cli._brief(cfg, cache.read(cfg), head, '', runs=(), budget=1, compare_questions=forbidden)
++    assert len(brief) == 1 and '3 known (python -m flowguard show rules)' in brief[0]
++
++
++def test_new_task_leaves_an_ask_without_git_history_unmarked_and_unmapped(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    root.mkdir()
++    git(root, 'init', '-q')
++    write(root, 'fees.py', _code(2))
++    write(root, RECORDS, _question())
++
++    def forbidden(*args, **kwargs):
++        raise AssertionError('An uncommitted project cannot prove that a recorded question is stale')
++
++    monkeypatch.setattr(cli, 'build', forbidden)
++    monkeypatch.setattr(history, '_known_pin_context', forbidden)
++    brief = _view(root, capsys, 'new-task')
++    assert 'baseline none (no Git commit)' in brief
++    assert 'known.charge: open question for the owner: Which behavior should stay?\n' in brief
++    assert 'code changed' not in brief
++    assert not (root / '.flowguard/cache/map.sqlite').exists()
++
++
++def test_new_task_shares_one_proved_map_without_rebuilding_a_held_preview(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    _project(root, _question())
++    write(root, 'fees.py', _code(9))
++    _commit(root, 'Change the charge after the question')
++    _view(root, capsys, 'check', '--static')
++    calls = []
++    build, proof = cli.build, cli._task_preview_proof
++
++    def count_build(*args, **kwargs):
++        calls.append('build')
++        return build(*args, **kwargs)
++
++    def observe_proof(*args, **kwargs):
++        calls.append('proof')
++        return proof(*args, **kwargs)
++
++    monkeypatch.setattr(cli, 'build', count_build)
++    monkeypatch.setattr(cli, '_task_preview_proof', observe_proof)
++    line = 'known.charge: open question for the owner: Which behavior should stay? (code changed)'
++    assert line in _view(root, capsys, 'new-task')
++    assert calls == ['build', 'proof', 'proof']
++    path = root / '.flowguard/cache/map.sqlite'
++    with closing(sqlite3.connect(path)) as conn, conn:
++        conn.execute("DELETE FROM meta WHERE k LIKE 'known_pin_%' OR k LIKE 'baseline_facts:%'")
++    assert _pin_keys(root, 'known_pin_record:') == _pin_keys(root, 'baseline_facts:') == []
++    calls.clear()
++    assert line in _view(root, capsys, 'new-task')
++    assert calls == ['proof']
++    assert _pin_keys(root, 'known_pin_record:') == _pin_keys(root, 'baseline_facts:') == []
++
++    git(root, 'commit', '--allow-empty', '-qm', 'Keep the same tree at a new baseline')
++    calls.clear()
++    assert line in _view(root, capsys, 'new-task')
++    assert calls == ['proof']
++
++
++def test_new_task_cannot_mark_stale_from_a_prisma_alias_changed_mid_read(tmp_path, capsys, monkeypatch):
++    root = tmp_path / 'project'
++    _project(root, _question(site='pricing.sql:Quote.fee'))
++    schema = '''\
++model Quote {
++  fee Int @map("recorded_amount")
++  @@map("quotes")
++}
++'''
++    write(root, 'models.prisma', schema)
++    write(root, 'pricing.sql', 'CREATE TABLE quotes (recorded_amount INT, current_amount BIGINT);\n')
++    write(root, RECORDS, _question('Decide the mapped quote format.', site='pricing.sql:Quote.fee'))
++    _commit(root, 'Record the question and its mapped field')
++    write(root, 'models.prisma', schema.replace('recorded_amount', 'current_amount'))
++    _commit(root, 'Move the Prisma alias to the other SQL column')
++    _view(root, capsys, 'check', '--static')
++    assert 'code changed' in _view(root, capsys, 'new-task')
++
++    # The saved map really still describes the stale binding when this proved preview is opened.
++    pins = history._compare_known
++    mutations = []
++
++    def change_after_proof(cfg, graph, *args):
++        assert graph._read_only
++        write(root, 'models.prisma', schema)
++        mutations.append(1)
++        return pins(cfg, graph, *args)
++
++    monkeypatch.setattr(history, '_compare_known', change_after_proof)
++    report = _view(root, capsys, 'new-task')
++    assert mutations == [1]
++    assert 'known.charge:' in report and 'code changed' not in report
+ 
+ 
+ def test_known_spans_prove_escaped_header_and_reject_fake_multiline_header():
+diff --git a/tests/intent_engine/test_not_heavier.py b/tests/intent_engine/test_not_heavier.py
+index 36c60109..63a6769d 100644
+--- a/tests/intent_engine/test_not_heavier.py
++++ b/tests/intent_engine/test_not_heavier.py
+@@ -108,6 +108,16 @@ def test_static_check_and_new_task_read_within_reference(intent_counts, tmp_path
+         within_reference('rules', step, found[step], project_reads=6)
+ 
+ 
++def test_new_task_reads_a_visible_question_within_reference(tmp_path):
++    root = reference_project(tmp_path, 'known')
++    count_runs.settle()
++    for step, tool, arguments, _, _ in count_runs.STEPS[:4]:
++        found, output = count(root, tmp_path / f'{step}.json', tool, *arguments)
++        if step in ('check --static', 'new-task'):
++            within_reference('known', step, found, project_reads=0, map_builds=0, map_loads=0)
++    assert 'known.weekend: open question for the owner:' in output and 'code changed' not in output
++
++
+ def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts, intent_workspace):
+     cases = ('tests/test_fees.py::test_late_fee', 'tests/test_orders.py::test_accept',
+              'tests/test_orders.py::test_preview_accept')

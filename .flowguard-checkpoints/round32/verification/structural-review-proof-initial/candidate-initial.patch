@@ -1,0 +1,552 @@
+diff --git a/flowguard/intent/health.py b/flowguard/intent/health.py
+index 0b3f7028..e02341e9 100644
+--- a/flowguard/intent/health.py
++++ b/flowguard/intent/health.py
+@@ -67,6 +67,7 @@ class Issue:
+                                   # where `files` cannot show it (a rule whose entry it edits: `.flowguard/` is no file
+                                   # of a change; a site file its exclude takes out of the map): the before line shows in
+                                   # the daily block (8.0 severity policy; `sources.catalog_sites`)
++    review_tables: tuple = ()  # named fingerprints of label and lookup values, without their positions
+ 
+ 
+ def _findings():
+@@ -1234,6 +1235,8 @@ def labels(change, named=None, *, reuse=False):
+     whose declaration this change edits (`_table_edited`), so an old disagreement is a `before` line only then, not for
+     an edit elsewhere in a file that holds one of them; with `named` only the families with a table of that name
+     (`show NAME`)."""
++    from .deps import digest
++
+     found = _findings()
+     found.ran.add('labels')
+     for family in change.graph.label_tables(reuse=reuse):
+@@ -1263,7 +1266,10 @@ def labels(change, named=None, *, reuse=False):
+                                           + ', '.join(f'{table["file"]}:{table["name"]}' for table in tables[1:]) + ': '
+                                           + _ascii_part('; '.join(parts)), 'derive these tables from one source'),),
+                                   fresh=frozenset({''}) if fresh else frozenset(),
+-                                  review_sites=tuple(sorted(f'{table["file"]}:{table["name"]}' for table in tables))))
++                                  review_sites=tuple(sorted(f'{table["file"]}:{table["name"]}' for table in tables)),
++                                  review_tables=tuple(sorted((f'{table["file"]}:{table["name"]}',
++                                                              digest((table['kind'], sorted(table['values'].items()))))
++                                                             for table in tables))))
+     return found
+ 
+ 
+@@ -1354,14 +1360,24 @@ def finding_places(issue):
+                                for place in (site if isinstance(site, tuple) else (site,)) if place))
+ 
+ 
+-REVIEW_VERSION = 'structure-v1:'
++LEGACY_REVIEW_VERSION = 'structure-v1:'
++REVIEW_VERSION = 'structure-v2:'
+ REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
+ 
+ 
+-def review_proof(graph, matches, *, live=False):
++def review_version(fingerprint):
++    version, separator, value = fingerprint.partition(':')
++    prefix = version + separator
++    if prefix in (LEGACY_REVIEW_VERSION, REVIEW_VERSION) and re.fullmatch(r'[0-9a-f]{64}', value):
++        return prefix
++    return ''
++
++
++def review_proof(graph, matches, *, version=REVIEW_VERSION):
+     """The versioned proof of one fully located historical structural group, or why it cannot be reviewed."""
+-    from ..map.common import content_digest
+     from .deps import digest
++    if version not in (LEGACY_REVIEW_VERSION, REVIEW_VERSION):
++        return '', 'the stored review uses an unsupported structural proof'
+     if len(matches) != 1:
+         return '', 'the structural finding is absent' if not matches else 'the finding name identifies several groups'
+     issue = matches[0]
+@@ -1377,12 +1393,66 @@ def review_proof(graph, matches, *, live=False):
+         row = graph.con.execute('SELECT sha, module, parse_error FROM file WHERE path = ?', (file,)).fetchone()
+         if not row or not row[0] or row[2]:
+             return '', f'{file} has no complete map evidence'
+-        path = graph.root / file
+-        if live and (not path.is_file() or content_digest(path) != row[0]):
+-            return '', f'{file} changed since the structural check read it'
+         sources.append((file, row[0], row[1]))
+-    return REVIEW_VERSION + digest((issue.name, issue.family, sites, sorted(issue.nodes), sources,
+-                                    issue.review_facts)), ''
++    if version == LEGACY_REVIEW_VERSION:
++        return version + digest((issue.name, issue.family, sites, sorted(issue.nodes), sources, issue.review_facts)), ''
++    facts, problem = _review_member_facts(graph, issue)
++    return ('', problem) if problem else (version + digest((issue.name, issue.family, sites, facts)), '')
++
++
++def _review_member_facts(graph, issue):
++    from .sources import site_pin
++
++    if issue.family == 'labels':
++        if tuple(table[0] for table in issue.review_tables) != issue.review_sites:
++            return (), 'the current label check cannot prove every table'
++        return issue.review_tables, ''
++    pins = tuple((site, site_pin(graph, site)) for site in issue.review_sites)
++    if any(pin is None for _, pin in pins):
++        return (), 'the current structural check cannot prove every member declaration'
++    if issue.family == 'copies':
++        return pins, ''
++
++    model, _, field = issue.name.partition(':')[2].rpartition('.')
++    operations, problem = graph.review_writer_operations(model, field, issue.files)
++    if problem:
++        return (), problem
++    definition, model_row = graph._models().field(model, field)
++    schema_site = f'{model_row["file"]}:{model}.{field}'
++    if {operation[0] for operation in operations} != set(issue.review_sites) - {schema_site}:
++        return (), 'the current writer check cannot prove every member operation'
++    enum, problem = _review_field_enum(graph, model_row['file'], definition['type'])
++    return ((), problem) if problem else ((pins, operations, enum), '')
++
++
++def _review_field_enum(graph, model_file, field_type):
++    from ..structure.readers.prisma import schema_folders
++
++    schemas = (dict(schema, file=file) for file, schema in graph._schema_rows() if schema.get('kind') == 'prisma')
++    matches = [entry for schema in schema_folders(schemas) if model_file in schema['files']
++               for entry in schema['enums'] if entry['name'] == field_type]
++    if len(matches) > 1:
++        return (), 'the data field has no unique mapped enum definition'
++    if not matches:
++        return (), ''
++    entry = matches[0]
++    return (entry['file'], entry['name'], entry['fp']), ''
++
++
++def review_snapshot_problem(graph, roots, generation):
++    """Check that the evidence about to be saved still describes the live source inventory."""
++    from ..structure import store
++    from .cache import map_generation
++
++    disk = store._files(graph.root, fresh=True)
++    mapped = dict(graph.con.execute('SELECT path, sha FROM file'))
++    reader, _ = store.stored_readers(graph.con)
++    if mapped != disk['shas'] or reader != disk['tool']:
++        return 'the source inventory changed since the structural check read it; retry'
++    plan = store._plan(graph.con, graph.root, disk, roots, False, {'syspath': {}, 'installed': {}})
++    if not generation or map_generation(graph) != generation:
++        return 'the map changed since the structural check read it; retry'
++    return 'the map inputs changed since the structural check read them; retry' if plan['changes'] else ''
+ 
+ 
+ def review_matches(graph, issues, entries):
+@@ -1404,8 +1474,8 @@ def review_matches(graph, issues, entries):
+         if len(same_name) != 1:
+             result[name] = ('the finding has conflicting catalog entries', matches)
+             continue
+-        fingerprint, reason = review_proof(graph, matches)
+         review = same_name[0]
++        fingerprint, reason = review_proof(graph, matches, version=review_version(review.fingerprint))
+         if fingerprint and (fingerprint != review.fingerprint or review.sites != matches[0].review_sites):
+             reason = 'the members or their source evidence changed'
+         result[name] = (reason, matches)
+diff --git a/flowguard/intent/owners.py b/flowguard/intent/owners.py
+index d35ec327..f093a723 100644
+--- a/flowguard/intent/owners.py
++++ b/flowguard/intent/owners.py
+@@ -2525,7 +2525,8 @@ def _loaded_map_stage(saved):
+     issues = [Issue(**dict(issue, nodes=frozenset(issue['nodes']), files=frozenset(issue['files']),
+                            fresh=frozenset(issue['fresh']), parts=tuples(issue['parts']), detail=tuples(issue['detail']),
+                            held_files=tuples(issue['held_files']), review_sites=tuple(issue.get('review_sites', ())),
+-                           review_facts=tuples(issue.get('review_facts', ()))))
++                           review_facts=tuples(issue.get('review_facts', ())),
++                           review_tables=tuples(issue.get('review_tables', ()))))
+               for issue in saved['issues']]
+     lines = [Line(**dict(line, places=tuples(line['places']), detail=tuples(line['detail']))) for line in saved['lines']]
+     return Findings(issues=issues, lines=lines, stats=saved['stats'].copy(), ran=set(saved['ran']))
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index e564271c..76b159e1 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -630,7 +630,7 @@ def _known_entry(cfg, value, revision):
+                         'ondelete:, labels:, uncreated:, copies:, declarations:, writers:); for an agreement of a '
+                         'flowguard: comment write except= there')
+     if act == 'reviewed':
+-        from .health import REVIEW_FAMILIES, REVIEW_VERSION
++        from .health import REVIEW_FAMILIES, review_version
+         if family_of(finding) not in REVIEW_FAMILIES:
+             problems.append('act = "reviewed" needs an exact structural finding with complete review evidence')
+         if not text.get('evidence', '').strip():
+@@ -639,7 +639,7 @@ def _known_entry(cfg, value, revision):
+         if (not re.fullmatch(r'\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ', date)
+                 or date[:4] == '0000' or _date_problem(date[:10])):
+             problems.append('reviewed_at needs a UTC timestamp written YYYY-MM-DDTHH:MM:SSZ')
+-        if not re.fullmatch(re.escape(REVIEW_VERSION) + r'[0-9a-f]{64}', text.get('fingerprint', '')):
++        if not review_version(text.get('fingerprint', '')):
+             problems.append('fingerprint needs a supported structural proof: rerun known add for the finding')
+     elif any(key in value for key in REVIEW_KEYS):
+         problems.append('evidence, reviewed_at and fingerprint belong only to act = "reviewed"')
+@@ -2136,6 +2136,7 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
+     if finding and not family_of(finding):
+         raise ValueError(f'known add: {finding} is not a finding name (pair:..., values:..., same:..., writers:..., ...); '
+                          'python -m flowguard show --last names the finding of each line')
++    generation = cache.map_generation(graph) if act == 'reviewed' else None
+     review, previous = _new_review(cfg, graph, found, finding, sites, evidence) if act == 'reviewed' else ({}, None)
+     if previous and identifier and identifier != previous.id:
+         raise ValueError(f'known add: {finding} already has the reviewed entry known.{previous.id}')
+@@ -2204,18 +2205,22 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
+              *(f'{key} = {string(value[key])}' for key in REVIEW_KEYS if key in value)]
+     head = text.rstrip('\r\n') + newline * 2 if text.strip() else ''
+     bom = b'\xef\xbb\xbf' if old is not None and old.startswith(b'\xef\xbb\xbf') else b''
+-    path.parent.mkdir(exist_ok=True)
+     if act == 'reviewed':
+         from ..map.common import atomic_write_text
++        from .health import review_snapshot_problem
+         content = (_replace_review(text, previous, newline.join(lines[1:]) + newline, value) if previous
+                    else head + newline.join(lines) + newline)
+         if tomllib.loads(content)['known'].get(identifier) != value:
+             raise ValueError(f'known add: [{identifier}] did not round-trip as a review')
++        if problem := review_snapshot_problem(graph, cfg.roots, generation):
++            raise ValueError(f'known add: cannot review {finding}: {problem}')
+         before_write = path.read_bytes() if path.is_file() else None
+         if before_write != old:
+             raise ValueError(f'known add: {KNOWN} changed while preparing the review; retry')
++        path.parent.mkdir(exist_ok=True)
+         atomic_write_text(path, bom.decode('utf-8') + content, newline='')
+         return _read_catalog(cfg, None).known[identifier]
++    path.parent.mkdir(exist_ok=True)
+     path.write_bytes(bom + (head + newline.join(lines) + newline).encode('utf-8'))
+     after = _read_catalog(cfg, None)
+     if identifier not in after.known or len(after.issues) > len(found.issues):
+@@ -2267,7 +2272,7 @@ def _new_review(cfg, graph, catalog, finding, sites, evidence):
+     if previous and not current.reviews[finding][0]:
+         raise ValueError(f'known add: {finding} already has an active review in known.{previous.id}')
+     matches = [issue for issue in current.issues if issue.name == finding]
+-    fingerprint, reason = health.review_proof(graph, matches, live=True)
++    fingerprint, reason = health.review_proof(graph, matches)
+     if not fingerprint:
+         raise ValueError(f'known add: cannot review {finding}: {reason}')
+     stamp = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+diff --git a/flowguard/structure/api.py b/flowguard/structure/api.py
+index 1dbc64ae..4a2f1d9e 100644
+--- a/flowguard/structure/api.py
++++ b/flowguard/structure/api.py
+@@ -622,6 +622,67 @@ class MapHandle:
+             rows = [row for row in rows if _writes_target(row, target, models)]
+         return Rows(sorted(rows, key=lambda row: (row['file'], row['line'], row.get('column') or 0, str(row['field']))))
+ 
++    def review_writer_operations(self, model, field, files):
++        """Each named writer site and its mapped direct operations, preserving occurrence order and types."""
++        from .readers.prisma import bind
++
++        models = self._models()
++        operations = []
++        for record in self._mapped_write_records():
++            if record.get('file') not in files:
++                continue
++            for write in record.get('writes', ()):
++                if write.get('via') != 'prisma' or write['function'] == '<module>':
++                    continue
++                # Binding each occurrence keeps separate calls to one field on the same physical line.
++                for row in bind((write,), models):
++                    if (row['model'], row['field']) != (model, field):
++                        continue
++                    site = f"{row['file']}:{row['function']}"
++                    if row['nested'] or row['unclear'] or not row['schema'] or not row['db_column']:
++                        return (), f'{site} has no complete direct-write binding'
++                    values, bindings = self._review_writer_values(row)
++                    if not values:
++                        return (), f'{site} has a written value the map cannot prove'
++                    # The declaration pin covers selector expressions. Keep the mapped keys, distinguishing
++                    # an unavailable selector from no selector, without hashing expression text or positions.
++                    selector = row.get('selector', ())
++                    keys = None if selector is None else tuple(key for key, _ in selector)
++                    binding = (row['schema'], row['model'], row['table'], row['field'], row['db_column'], row['accessor'])
++                    branches = tuple(mark[-1] for mark in row.get('conditional', ()))
++                    operations.append((site, (row['kind'], binding, 'selector' in row, keys, branches, values, bindings)))
++        return tuple(operations), ''
++
++    def _review_writer_values(self, row):
++        """Use typed literals or a mapped, unshadowed named import with a known constant member."""
++        literals, refs = row.get('values', ()), row.get('refs', ())
++        if row.get('partial'):
++            return (), ()
++        if not refs:
++            return tuple(literals), ()
++        record = self.file_facts(row['file']) or {}
++        calls = [call for call in record.get('syntax_calls', ()) if call['node'] == row['node']
++                 and call['line'] == row['call_line']]
++        if not calls:
++            return (), ()
++        hidden = {name for call in calls for kind in ('parameters', 'shadows') for name in call.get(kind, ())}
++        sets, bindings, spellings = {}, [], []
++        for ref in refs:
++            name, key = map(str.strip, ref.split('.', 1))
++            origin = self._ts_import(row['file'], name) if name not in hidden else None
++            if origin is None:
++                return (), ()
++            file, declared = origin
++            members = [item for item in self._ts_sets().get(declared, ()) if item['file'] == file and item['exported']
++                       and item['kind'] == 'const-object' and key in item['members']]
++            if len(members) != 1:
++                return (), ()
++            sets[name] = members
++            bindings.append((name, key, file, declared))
++            spellings.append(f'{name}.{key}')
++        resolved = self._resolved(dict(row, refs=spellings), sets).get('values', ())
++        return tuple(resolved), tuple(bindings)
++
+     def _mapped_write_records(self):
+         """The stable inputs reused by targeted writes on this map snapshot."""
+         from .readers.registry import ECMA
+diff --git a/flowguard/structure/store.py b/flowguard/structure/store.py
+index 46806ac4..3d3b559c 100644
+--- a/flowguard/structure/store.py
++++ b/flowguard/structure/store.py
+@@ -971,11 +971,12 @@ def _file_bytes(root, sources, *, sampled, previous):
+     return blobs, shas
+ 
+ 
+-def _files(root, *, sampled=None, previous=None) -> dict:
++def _files(root, *, sampled=None, previous=None, fresh=False) -> dict:
+     """The files a build of `root` maps, as they are now: their paths (`mapped`), the source files among them and the
+     Python ones, each source file's bytes and digest, and the digest of the readers with the project's reader context
+     (`tool`). It reads no cache, so a build reads the files before it opens a transaction."""
+-    files = mapped(root, list_files(root))
++    listed = list_files(root, fresh=True) if fresh else list_files(root)
++    files = mapped(root, listed)
+     py = [f for f in files if language_for(f)]
+     blobs, shas = _file_bytes(root, py, sampled=sampled, previous=previous)
+     readers, typescript = _reader_manifest(root, py)
+diff --git a/tests/intent_engine/test_standing_backlog.py b/tests/intent_engine/test_standing_backlog.py
+index 569e5e1f..c1a2dd8b 100644
+--- a/tests/intent_engine/test_standing_backlog.py
++++ b/tests/intent_engine/test_standing_backlog.py
+@@ -276,7 +276,7 @@ def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(t
+     records = tomllib.loads(catalog.read_text(encoding='utf-8'))['known']
+     row = records['copies-total2']
+     assert row['sites'] == ['src/copy2_a.ts:total2', 'src/copy2_b.ts:total2']
+-    assert row['fingerprint'].startswith('structure-v1:')
++    assert row['fingerprint'].startswith('structure-v2:')
+     assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', row['reviewed_at'])
+     code, output = _flowguard(root, 'show', 'copies:total2')
+     assert code == 0 and 'reviewed, kept with the same evidence' in output, output
+@@ -284,6 +284,9 @@ def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(t
+     assert 'python -m flowguard known add ' not in output, output
+ 
+     peer = 'src/copy2_b.ts'
++    _write(root, {peer: '// Shift the declaration.\n' + copies[peer]
++                        + '\nexport function reportTitle() { return "Price report"; }\n'})
++    assert standing() == set()
+     _write(root, {peer: copies[peer].replace('sum += item * rate;', 'sum += (item * rate);')})
+     assert standing() == {'copies:total2'}
+     for query in ('known.copies-total2', 'copies:total2'):
+@@ -338,6 +341,11 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
+     code, output = _flowguard(root, *review)
+     assert code == 2 and 'already has an active review' in output, output
+ 
++    _write(root, {'src/b.ts': '// An unrelated comment.\n' + LABELS % ('KIND_LABELS', 'Areas')
++                              + '\nexport const screenTitle = "Settings";\n'})
++    code, output = _flowguard(root, 'show', finding)
++    assert code == 0 and 'reviewed, kept with the same evidence' in output, output
++
+     for route in ('pytest', 'static', 'check'):
+         code, output = _run(root, route)
+         assert code == 0 and 'loosened:' not in output, output
+@@ -360,6 +368,12 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
+     lines, _ = _standing(output, structure=1, fallbacks=3)
+     assert any(line.startswith('red: ') and 'new_silent_default' in line for line in lines), output
+ 
++    _write(root, {'legacy.py': LEGACY, 'src/b.ts': LABELS % ('KIND_LABELS', 'Areas by group')})
++    _commit(root, message='Change one reviewed label and retain the historical fallback')
++    assert _flowguard(root, 'new-task')[0] == 0
++    code, output = _flowguard(root, 'show', finding)
++    assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
++
+ 
+ def test_review_append_preserves_the_catalog_when_encoding_fails(backlog_project, monkeypatch, capsys):
+     import tomllib
+diff --git a/tests/intent_engine/test_writer_reviews.py b/tests/intent_engine/test_writer_reviews.py
+index 76bab3fa..68aa3c3f 100644
+--- a/tests/intent_engine/test_writer_reviews.py
++++ b/tests/intent_engine/test_writer_reviews.py
+@@ -1,5 +1,6 @@
+ """Historical writer reviews require complete binding evidence and expire when that evidence changes."""
+ 
++from contextlib import closing
+ import json
+ import shutil
+ import tomllib
+@@ -13,6 +14,18 @@ FIELD = 'writers:Job.status'
+ SCHEMA = 'model Job {\n  id Int @id\n  status String\n}\n'
+ REVIEW_REASON = 'the members or their source evidence changed'
+ 
++# Minted with the original `known add --act reviewed` for the fixture below.
++LEGACY_REVIEW = '''\
++[known.writers-job-status]
++sites = ["prisma/schema.prisma:Job.status", "src/close.ts:close", "src/hold.ts:hold", "src/reopen.ts:reopen"]
++why = "Separate entry points implement different job transitions."
++act = "reviewed"
++finding = "writers:Job.status"
++evidence = "Checked the status column binding and the scope of each writer."
++reviewed_at = "2026-12-12T05:41:45Z"
++fingerprint = "structure-v1:f860a10c1dae94b31597f6ec9362630fd8a2b1477898353fd7ddf0351eae5d10"
++'''
++
+ 
+ def _writer(name, value):
+     return (f'export function {name}(prisma: any, id: number) {{\n'
+@@ -49,6 +62,7 @@ def test_review_tracks_each_writer_and_the_schema_binding(tmp_path):
+     assert status == 0, output
+     recorded = tomllib.loads((root / '.flowguard/known.toml').read_text(encoding='utf-8'))
+     review, = recorded['known'].values()
++    assert review['fingerprint'].startswith('structure-v2:')
+     assert review['sites'] == ['prisma/schema.prisma:Job.status', 'src/close.ts:close', 'src/hold.ts:hold',
+                                 'src/reopen.ts:reopen']
+     status, output = _static(root)
+@@ -68,11 +82,88 @@ def test_review_tracks_each_writer_and_the_schema_binding(tmp_path):
+ 
+     _write(root, {'src/reopen.ts': _writer('reopen', 'restart')})
+     status, output = _static(root, '--all')
+-    assert status == 0 and FIELD in output, output
++    assert status == 0 and _expiry_details(output), output
+     _write(root, {'src/reopen.ts': _writer('reopen', 'reopen'),
+                   'prisma/schema.prisma': SCHEMA.replace('status String', 'status String @map("stored_status")')})
+     status, output = _static(root, '--all')
+-    assert status == 0 and FIELD in output, output
++    assert status == 0 and _expiry_details(output), output
++
++
++def test_v1_review_still_matches(legacy_writer_review):
++    root, _, _ = legacy_writer_review
++    catalog = root / '.flowguard/known.toml'
++    original = catalog.read_bytes()
++    assert original.startswith(LEGACY_REVIEW.encode('utf-8'))
++    status, output = _flowguard(root, 'show', FIELD)
++    assert status == 0 and f'{FIELD}: reviewed, kept with the same evidence' in output, output
++    assert catalog.read_bytes() == original
++
++
++def test_v2_review_expires_on_new_writer_not_unrelated_edit(recorded_writer_review):
++    root, _, _ = recorded_writer_review
++    close = (root / 'src/close.ts').read_text(encoding='utf-8')
++    _write(root, {
++        'src/close.ts': ('// Display and writer declarations start on new lines.\n'
++                         + close.replace('return "Job";', 'return "Order";')),
++        'prisma/schema.prisma': SCHEMA.replace('  status String', '  title String?\n  status String'),
++    })
++    for _ in range(2):
++        status, output = _static(root, '--all')
++        assert status == 0 and f'{FIELD} [reviewed]' in output and not _expiry_details(output), output
++
++    _write(root, {'src/pause.ts': _writer('pause', 'pause')})
++    status, output = _static(root, '--all')
++    assert status == 0 and len(_expiry_details(output)) == 1, output
++
++
++def test_v2_review_tracks_resolved_value_of_second_write_on_the_same_line(tmp_path):
++    root = _project(tmp_path)
++    states = "export const JobState = { HELD: 'held' } as const;\n"
++    _write(root, {'src/states.ts': states, 'src/hold.ts': '''\
++        import { JobState } from './states';
++        export async function hold(prisma: any, id: number) {
++          await prisma.job.update({where: {id}, data: {status: 'pending'}}); await prisma.job.update({where: {id}, data: {status: JobState.HELD}});
++        }
++    '''})
++    _commit(root, message='Keep both status writes and their shared value at the baseline')
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++    status, output = _review(root)
++    assert status == 0, output
++    status, output = _flowguard(root, 'show', FIELD)
++    assert status == 0 and f'{FIELD}: reviewed, kept with the same evidence' in output, output
++
++    _write(root, {'src/states.ts': states.replace("'held'", "'paused'")})
++    status, output = _flowguard(root, 'show', FIELD)
++    assert status == 0 and f'{FIELD}: review expired: {REVIEW_REASON}' in output, output
++
++
++def test_cannot_issue_review_from_stale_writer_inventory(tmp_path):
++    from flowguard.intent import sources
++    from flowguard.intent.config import load_config
++    from flowguard.structure import build
++
++    root = _project(tmp_path)
++    catalog = root / '.flowguard/known.toml'
++    original = b'[known.display]\nsites = ["src/close.ts:close"]\nwhy = "Keep the display as it is."\nact = "leave"\n'
++    catalog.write_bytes(original)
++    cfg = load_config(root)
++    with closing(build(root, roots=cfg.roots)) as graph:
++        _write(root, {'src/pause.ts': _writer('pause', 'pause')})
++        assert graph.con.execute('SELECT path FROM file WHERE path = ?', ('src/pause.ts',)).fetchone() is None
++        with pytest.raises(ValueError, match=r'cannot review writers:Job\.status'):
++            sources.add_known(cfg, graph, FIELD, act='reviewed', why='Separate job transitions.',
++                              evidence='Checked the field and the writers already in the source map.')
++    assert catalog.read_bytes() == original
++
++    _commit(root, message='Record the additional writer before reviewing the current group')
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++    status, output = _review(root)
++    assert status == 0, output
++    recorded = tomllib.loads(catalog.read_text(encoding='utf-8'))['known']
++    assert recorded['display'] == tomllib.loads(original.decode('utf-8'))['known']['display']
++    assert 'src/pause.ts:pause' in recorded['writers-job-status']['sites']
+ 
+ 
+ @pytest.mark.parametrize(('path', 'contents', 'reason'), [
+@@ -103,8 +194,7 @@ def test_crossing_the_writers_threshold_is_a_new_advisory_finding(tmp_path):
+     assert status == 0 and 'standing backlog:' not in ordinary, ordinary
+ 
+ 
+-@pytest.fixture
+-def recorded_writer_review(tmp_path):
++def _recorded_writer_review(tmp_path, *, legacy=False):
+     root = _project(tmp_path)
+     sibling = '\nexport function helpText(): string {\n  return "Job";\n}\n'
+     _write(root, {
+@@ -126,22 +216,35 @@ def recorded_writer_review(tmp_path):
+     assert status == 0 and '1 open structure issue (write Job.status)' in output, output
+     assert '1 unreviewed legacy fallback' in output, output
+ 
+-    status, output = _review(root)
+-    assert status == 0, output
+     catalog = root / '.flowguard/known.toml'
++    if legacy:
++        catalog.write_bytes(LEGACY_REVIEW.encode('utf-8'))
++    else:
++        status, output = _review(root)
++        assert status == 0, output
+     raw = catalog.read_text(encoding='utf-8')
+     (identifier, review), = tomllib.loads(raw)['known'].items()
+-    assert review['fingerprint'].startswith('structure-v1:')
+-    catalog.write_text(raw + '\n[known.import-hint]\n'
+-                       'sites = ["legacy.py:read_amount"]\n'
+-                       'why = "The input may omit amounts."\n'
+-                       'act = "leave"\n', encoding='utf-8')
++    assert review['fingerprint'].startswith('structure-v1:' if legacy else 'structure-v2:')
++    catalog.write_bytes((raw + '\n[known.import-hint]\n'
++                         'sites = ["legacy.py:read_amount"]\n'
++                         'why = "The input may omit amounts."\n'
++                         'act = "leave"\n').encode('utf-8'))
+     _commit(root, message='Record the active writer review and an independent matter')
+     status, output = _flowguard(root, 'new-task')
+     assert status == 0 and 'review expired' not in output, output
+     return root, identifier, review
+ 
+ 
++@pytest.fixture
++def recorded_writer_review(tmp_path):
++    return _recorded_writer_review(tmp_path)
++
++
++@pytest.fixture
++def legacy_writer_review(tmp_path):
++    return _recorded_writer_review(tmp_path, legacy=True)
++
++
+ def _expiry_details(output):
+     return [line for line in output.splitlines() if FIELD in line and 'review expired' in line]
+ 
+@@ -215,8 +318,8 @@ def test_expired_review_counted_once(recorded_writer_review):
+     assert status == 0 and 'the structural finding is absent' in exact, exact
+ 
+ 
+-def test_review_expired_line_only_when_touched_or_all(recorded_writer_review):
+-    root, _, review = recorded_writer_review
++def test_review_expired_line_only_when_touched_or_all(legacy_writer_review):
++    root, _, review = legacy_writer_review
+     path = root / 'src/close.ts'
+     path.write_text(path.read_text(encoding='utf-8').replace('return "Job";', 'return "Order";'), encoding='utf-8')
+     status, daily = _static(root)

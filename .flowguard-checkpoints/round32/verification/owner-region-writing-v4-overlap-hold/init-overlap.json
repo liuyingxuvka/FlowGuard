@@ -1,0 +1,9 @@
+{
+  "exit": 0,
+  "lines": [
+    "Initialized intent sentinel, pytest plugin, CI fragment. AGENTS.md contains seven instructions for the coding AI."
+  ],
+  "moved_owner_was_inside_old_rules": true,
+  "moved_owner_still_inside_old_rules": false,
+  "footer_unchanged": true
+}

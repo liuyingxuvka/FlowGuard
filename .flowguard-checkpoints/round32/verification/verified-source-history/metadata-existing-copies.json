@@ -1,0 +1,76 @@
+{
+  "classes": {
+    "catalog": {
+      "existing": 1,
+      "existing_bytes": 6090,
+      "missing": 20,
+      "missing_snapshot_path_occurrences": 439,
+      "unique_oids": 21
+    },
+    "python-config": {
+      "existing": 1,
+      "existing_bytes": 350,
+      "missing": 3,
+      "missing_snapshot_path_occurrences": 55,
+      "unique_oids": 4
+    },
+    "python-source": {
+      "existing": 201,
+      "existing_bytes": 3823560,
+      "missing": 371,
+      "missing_snapshot_path_occurrences": 44846,
+      "unique_oids": 572
+    },
+    "request-body": {
+      "existing": 23,
+      "existing_bytes": 8774,
+      "missing": 0,
+      "missing_snapshot_path_occurrences": 0,
+      "unique_oids": 23
+    },
+    "request-offer": {
+      "existing": 1,
+      "existing_bytes": 294,
+      "missing": 0,
+      "missing_snapshot_path_occurrences": 0,
+      "unique_oids": 1
+    },
+    "request-sidecar": {
+      "existing": 23,
+      "existing_bytes": 4155,
+      "missing": 0,
+      "missing_snapshot_path_occurrences": 0,
+      "unique_oids": 23
+    }
+  },
+  "head_path_count": {
+    "catalog": 1,
+    "python-config": 1,
+    "python-source": 2,
+    "request-body": 23,
+    "request-offer": 1,
+    "request-sidecar": 23
+  },
+  "history_commits": 769,
+  "history_path_occurrences": {
+    "catalog": 451,
+    "python-config": 467,
+    "python-source": 47566,
+    "request-body": 5610,
+    "request-offer": 12,
+    "request-sidecar": 5610
+  },
+  "merge_parent_edges": 769,
+  "omitted_entry_observations": {
+    "environment": 2775
+  },
+  "present_stores": 3,
+  "snapshots_with_class": {
+    "catalog": 451,
+    "python-config": 467,
+    "python-source": 769,
+    "request-body": 451,
+    "request-offer": 12,
+    "request-sidecar": 451
+  }
+}

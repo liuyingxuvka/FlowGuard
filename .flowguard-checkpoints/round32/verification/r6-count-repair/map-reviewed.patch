@@ -1,0 +1,195 @@
+--- a/flowguard/structure/api.py
++++ b/flowguard/structure/api.py
+@@ -48,19 +48,20 @@
+     return differ
+ 
+ 
+-def build(root, store_path=None, *, roots=None, force=False, workers=None) -> "MapHandle":
++def build(root, store_path=None, *, roots=None, force=False, workers=None, _source_bytes=None) -> "MapHandle":
+     """Bring the map of `root` up to date and return a handle on it."""
+     root = Path(root).resolve()
+     path = Path(store_path) if store_path else cache_dir(root) / "map.sqlite"    # 1.x: writes its .gitignore
+     if path.is_dir() or (store_path and not str(store_path).endswith(".sqlite")):
+         path = path / "map.sqlite"
+     options = dict(roots=roots, force=force, workers=workers)
+-    stats = store.build(root, path, **options)
+-    return MapHandle(root, path, stats, options)
++    retired_paths = []
++    stats = store.build(root, path, _retired_paths=retired_paths, _source_bytes=_source_bytes, **options)
++    return MapHandle(root, path, stats, options, _retired_paths=retired_paths)
+ 
+ 
+ class MapHandle:
+-    def __init__(self, root: Path, path: Path, stats: dict, options=None):
++    def __init__(self, root: Path, path: Path, stats: dict, options=None, *, _retired_paths=()):
+         self.root, self.path, self.stats = root, path, stats
+         self.options = dict(options or {}, force=False)
+         self.con = sqlite3.connect(path, timeout=CACHE_TIMEOUT)
+@@ -68,10 +69,13 @@
+         self._file_cache = {}
+         self._derived = {}
+         self._queried = set()
++        self._retired_paths = tuple(_retired_paths)
+ 
+     def refresh(self) -> dict:
+         self.con.close()
+-        self.stats = store.build(self.root, self.path, **self.options)
++        retired_paths = []
++        self.stats = store.build(self.root, self.path, _retired_paths=retired_paths, **self.options)
++        self._retired_paths = tuple(retired_paths)
+         self.con = sqlite3.connect(self.path, timeout=CACHE_TIMEOUT)
+         self._syntax_cache = None
+         self._file_cache = {}
+--- a/flowguard/structure/store.py
++++ b/flowguard/structure/store.py
+@@ -809,7 +809,7 @@
+ 
+ 
+ @timed_step('map build')
+-def build(root, db_path=None, *, roots=None, force=False, workers=None) -> dict:
++def build(root, db_path=None, *, roots=None, force=False, workers=None, _retired_paths=None, _source_bytes=None) -> dict:
+     """Commit one complete map build, or leave the last complete build unchanged.
+ 
+     The write lock is held only while a build writes. The files are read and planned against the map as it is, in
+@@ -818,14 +818,17 @@
+     against the map as it is then (`_build`): a file another process wrote with these bytes in the meantime is left
+     as it is, a file whose bytes changed since the parse is parsed again there, and the rest is written from memory.
+     So a parallel FlowGuard run waits for this build's write, not for its parse (R85), and the map is what one build
+-    at the moment of the write gives."""
++    at the moment of the write gives. Optional private outputs take retired paths and requested source bytes
++    from the accepted read of the working tree, without adding either to the map or the stats."""
+     t0 = time.perf_counter()
+     root = Path(root).resolve()
+     db_path = Path(db_path) if db_path else root / '.flowguard/cache/map.sqlite'
+     con = connect(db_path)
+     try:
+         from ..intent import cache
+-        memo, ready, clock = dict(syspath={}, installed={}), {}, dict(start=t0, phase='plan build')
++        memo = dict(syspath={}, installed={}, retired_paths=() if _retired_paths is not None else None,
++                    source_bytes=dict.fromkeys(_source_bytes) if _source_bytes is not None else None)
++        ready, clock = {}, dict(start=t0, phase='plan build')
+         stats, previous_format = None, None
+         if _ready(con):
+             clock['phase'] = 'index existing module names and import declarations'
+@@ -864,6 +867,10 @@
+         stats['previous_format'] = previous_format
+     if 'phases' in stats:
+         stats['phases']['commit'] = round(committed - prepared, 3)
++    if _retired_paths is not None:
++        _retired_paths[:] = memo['retired_paths']
++    if _source_bytes is not None:
++        _source_bytes.update(memo['source_bytes'])
+     return stats
+ 
+ 
+@@ -976,6 +983,15 @@
+                 shas=shas, tool=_reader_identity(readers), readers=readers, typescript_configs=typescript)
+ 
+ 
++def _capture_build_inputs(disk, memo):
++    """Keep only the requested paths and bytes until the build commits."""
++    if memo['retired_paths'] is not None:
++        memo['retired_paths'] = tuple(path for path in disk['files'] if retired_source(path))
++    if (source_bytes := memo['source_bytes']) is not None:
++        for path in source_bytes:
++            source_bytes[path] = disk['blobs'].get(path)
++
++
+ def _prepare(con, root, roots, force, workers, memo, ready, clock):
+     """The part of a build that takes no lock: read the files, plan against the map in one read transaction, and parse
+     the files that changed into `ready`, with no transaction open; the stats of a build that finds the map holding
+@@ -986,6 +1002,7 @@
+         con.execute('BEGIN')                          # one view of the map to plan against, released before the parse
+         plan = _plan(con, root, disk, roots, force, memo)
+         if not plan['changes']:
++            _capture_build_inputs(disk, memo)
+             return _unchanged(con, disk, plan)
+     clock['planned'] = time.perf_counter()
+     clock['workers'] = _parse(root, disk, plan, workers, ready)
+@@ -1181,6 +1198,7 @@
+     no facts for (its bytes changed since the parse, or the map now names it differently) is parsed here."""
+     clock['phase'] = 'plan build under the write lock'
+     disk = _files(root, previous=memo.pop('source_reads', None))
++    _capture_build_inputs(disk, memo)
+     plan = _plan(con, root, disk, roots, force, memo)
+     if not plan['changes']:
+         return _unchanged(con, disk, plan)
+diff --git a/tests/structure/test_multilanguage_map.py b/tests/structure/test_multilanguage_map.py
+index 455ccfd..808235b 100644
+--- a/tests/structure/test_multilanguage_map.py
++++ b/tests/structure/test_multilanguage_map.py
+@@ -2,6 +2,7 @@
+ from contextlib import closing
+ 
+ from flowguard.structure import build
++from flowguard.structure import store
+ 
+ 
+ def test_one_map_keeps_supported_languages_and_same_names_separate(tmp_path):
+@@ -63,3 +64,66 @@ def test_saved_move_and_delta_rows_of_a_retired_file_do_not_pollute_current_resu
+         assert graph.impact(['legacy.C'])['removed'] == []
+         assert graph.impact(['main.py'])['dirty'] == ['main', 'main:ready']
+         assert graph.con.execute('SELECT id FROM gone').fetchall() == [(legacy,)]
++
++
++def test_refresh_uses_the_new_inventory_even_when_no_map_rows_change(tmp_path, monkeypatch):
++    (tmp_path / 'app.py').write_text('def allowed(): return True\n', encoding='utf-8')
++    disk_listing = store.list_files
++    listed = []
++
++    def list_once(root):
++        listed.append(root)
++        return disk_listing(root)
++
++    monkeypatch.setattr(store, 'list_files', list_once)
++    with closing(build(tmp_path, workers=1)) as graph:
++        assert graph._retired_paths == ()
++        listed.clear()
++        retired = tmp_path / 'legacy.C'
++        retired.write_text('// flowguard: same LEGACY\n', encoding='utf-8')
++        assert graph.refresh()['changed'] is False
++        assert graph._retired_paths == ('legacy.C',)
++        assert listed == [tmp_path]
++        assert graph.con.execute('SELECT path FROM file ORDER BY path').fetchall() == [('app.py',)]
++        retired.unlink()
++        assert graph.refresh()['changed'] is False
++        assert graph._retired_paths == ()
++        assert listed == [tmp_path, tmp_path]
++
++
++def test_build_supplies_only_requested_bytes_from_the_accepted_snapshot(tmp_path, monkeypatch):
++    source = tmp_path / 'app.py'
++    original = b'def before(): return False\n'
++    source.write_bytes(original)
++    (tmp_path / 'empty.py').write_bytes(b'')
++    retired = tmp_path / 'early.C'
++    retired.write_text('int old_value() { return 1; }\n', encoding='utf-8')
++    requested = {'app.py': None, 'empty.py': None, 'early.C': None, 'missing.py': None}
++    with closing(build(tmp_path, workers=1, _source_bytes=requested)) as graph:
++        assert requested == {'app.py': original, 'empty.py': b'', 'early.C': None, 'missing.py': None}
++        assert graph._retired_paths == ('early.C',)
++        assert 'source_bytes' not in graph.stats and 'retired_paths' not in graph.stats
++
++    source.write_bytes(b'def provisional(): return False\n')
++    accepted = b'def accepted(): return True\n'
++    parse = store._parse
++
++    def change_after_read(*args):
++        parsed = parse(*args)
++        if source.read_bytes() != accepted:
++            source.write_bytes(accepted)
++            retired.unlink()
++            (tmp_path / 'final.cpp').write_text('int new_value() { return 2; }\n', encoding='utf-8')
++        return parsed
++
++    monkeypatch.setattr(store, '_parse', change_after_read)
++    with closing(build(tmp_path, workers=1, _source_bytes=requested)) as graph:
++        assert requested == {'app.py': accepted, 'empty.py': b'', 'early.C': None, 'missing.py': None}
++        assert graph._retired_paths == ('final.cpp',)
++        assert graph.node('app:accepted') is not None
++        assert graph.node('app:provisional') is None
++
++    requested = dict.fromkeys(requested)
++    with closing(build(tmp_path, workers=1, _source_bytes=requested)) as graph:
++        assert graph.stats['changed'] is False
++        assert requested == {'app.py': accepted, 'empty.py': b'', 'early.C': None, 'missing.py': None}

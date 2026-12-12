@@ -1,0 +1,3464 @@
+{
+  "bail": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; run ended early: 2 of 3 selected tests reported results, the rest not checked",
+      "tests: 0 passed, 1 failed; 1 skipped; 1 test did not finish; 1 of 2 test files selected -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure"
+    ],
+    "capture": [
+      {
+        "bytes": 484,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "interrupted",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "file"
+            ],
+            "modules": {
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "failed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "pending"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "failed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 1,
+    "glob_calls": [
+      {
+        "filters": [
+          "tests/ordinary.test.mjs"
+        ],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "failed",
+            "title": "named project case"
+          },
+          {
+            "status": "pending",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "interrupted",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "failed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "pending"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: 0 passed, 1 failed; 1 skipped; 1 test did not finish; 1 of 2 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; run ended early: 2 of 3 selected tests reported results, the rest not checked"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; run ended early: 2 of 3 selected tests reported results, the rest not checked",
+      "tests: 0 passed, 1 failed; 1 skipped; 1 test did not finish; 1 of 2 test files selected -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "interrupted",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "failed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "pending"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: 0 passed, 1 failed; 1 skipped; 1 test did not finish; 1 of 2 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; run ended early: 2 of 3 selected tests reported results, the rest not checked"
+      },
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "file-filter": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 2 test files selected)",
+      "not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure"
+    ],
+    "capture": [
+      {
+        "bytes": 478,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "passed",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "file"
+            ],
+            "modules": {
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "passed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 0,
+    "glob_calls": [
+      {
+        "filters": [
+          "tests/ordinary.test.mjs"
+        ],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "named project case"
+          },
+          {
+            "status": "passed",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 2 test files selected)"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 2 test files selected)",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 2 test files selected)"
+      },
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "healthy-full": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red"
+    ],
+    "capture": [
+      {
+        "bytes": 617,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": null,
+            "filters": [],
+            "modules": {
+              "-166905221": {
+                "cases": {
+                  "-166905221_0": {
+                    "name": "case in another file",
+                    "name_match": null,
+                    "state": "passed"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/other.test.mjs",
+                "project": "app",
+                "state": "passed"
+              },
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "passed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "worker"
+      }
+    ],
+    "exit": 0,
+    "glob_calls": [
+      {
+        "filters": [],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard execution side"
+          }
+        ],
+        "file": "node_modules/.cache/flowguard/session.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard check --static"
+          }
+        ],
+        "file": "flowguard.static.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "named project case"
+          },
+          {
+            "status": "passed",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "case in another file"
+          }
+        ],
+        "file": "tests/other.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "healthy-full-again": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red"
+    ],
+    "capture": [
+      {
+        "bytes": 617,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": null,
+            "filters": [],
+            "modules": {
+              "-166905221": {
+                "cases": {
+                  "-166905221_0": {
+                    "name": "case in another file",
+                    "name_match": null,
+                    "state": "passed"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/other.test.mjs",
+                "project": "app",
+                "state": "passed"
+              },
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "passed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "worker"
+      }
+    ],
+    "exit": 0,
+    "glob_calls": [
+      {
+        "filters": [],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard execution side"
+          }
+        ],
+        "file": "node_modules/.cache/flowguard/session.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard check --static"
+          }
+        ],
+        "file": "flowguard.static.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "named project case"
+          },
+          {
+            "status": "passed",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "case in another file"
+          }
+        ],
+        "file": "tests/other.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "interrupted",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "failed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "pending"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: 0 passed, 1 failed; 1 skipped; 1 test did not finish; 1 of 2 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; run ended early: 2 of 3 selected tests reported results, the rest not checked"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "import-failure": {
+    "block": [
+      "FlowGuard 7.0 (since 90300cf): 0 red, 1 not compared; 1 test file error",
+      "tests: no project test ran; 1 test file error; 1 of 3 test files selected -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure"
+    ],
+    "capture": [
+      {
+        "bytes": 242,
+        "package": "broken",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "failed",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "file"
+            ],
+            "modules": {
+              "-1281765668": {
+                "cases": {},
+                "errors": 1,
+                "file": "tests/broken.test.mjs",
+                "project": "app",
+                "state": "failed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 3
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 1,
+    "glob_calls": [
+      {
+        "filters": [
+          "tests/broken.test.mjs"
+        ],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [],
+        "file": "tests/broken.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "failed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-1281765668": {
+              "cases": {},
+              "errors": 1,
+              "file": "tests/broken.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 3
+        },
+        "tests_line": "tests: no project test ran; 1 test file error; 1 of 3 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since 90300cf): 0 red, 1 not compared; 1 test file error"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since 90300cf): 0 red, 1 not compared; 1 test file error",
+      "tests: no project test ran; 1 test file error; 1 of 3 test files selected -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "task started at <recorded> UTC, HEAD 90300cf"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "failed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-1281765668": {
+              "cases": {},
+              "errors": 1,
+              "file": "tests/broken.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 3
+        },
+        "tests_line": "tests: no project test ran; 1 test file error; 1 of 3 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since 90300cf): 0 red, 1 not compared; 1 test file error"
+      }
+    ]
+  },
+  "missing-total": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 test file selected, total unknown)",
+      "not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure"
+    ],
+    "capture": [
+      {
+        "bytes": 481,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "passed",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "file"
+            ],
+            "modules": {
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "passed"
+              }
+            },
+            "selection_known": true,
+            "total_files": null
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 0,
+    "glob_calls": [
+      {
+        "filters": [
+          "tests/ordinary.test.mjs"
+        ],
+        "native": true,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "named project case"
+          },
+          {
+            "status": "passed",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": null
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 test file selected, total unknown)"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 test file selected, total unknown)",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": null
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 test file selected, total unknown)"
+      },
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "name-filter": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 4 tests selected)",
+      "not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure"
+    ],
+    "capture": [
+      {
+        "bytes": 665,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "passed",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "name"
+            ],
+            "modules": {
+              "-166905221": {
+                "cases": {
+                  "-166905221_0": {
+                    "name": "case in another file",
+                    "name_match": false,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/other.test.mjs",
+                "project": "app",
+                "state": "skipped"
+              },
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": true,
+                    "state": "passed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": false,
+                    "state": "skipped"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": false,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "passed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 0,
+    "glob_calls": [
+      {
+        "filters": [],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "skipped",
+            "title": "FlowGuard execution side"
+          }
+        ],
+        "file": "node_modules/.cache/flowguard/session.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "skipped",
+            "title": "FlowGuard check --static"
+          }
+        ],
+        "file": "flowguard.static.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "named project case"
+          },
+          {
+            "status": "skipped",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "skipped",
+            "title": "case in another file"
+          }
+        ],
+        "file": "tests/other.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "name"
+          ],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "skipped"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": true,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": false,
+                  "state": "skipped"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 4 tests selected)"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 4 tests selected)",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "name"
+          ],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "skipped"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": true,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": false,
+                  "state": "skipped"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; partial run (1 of 4 tests selected)"
+      },
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "no-file": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no project test ran",
+      "tests: no project test ran; 0 of 2 test files selected -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure"
+    ],
+    "capture": [
+      {
+        "bytes": 141,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "failed",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "file"
+            ],
+            "modules": {},
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 1,
+    "glob_calls": [
+      {
+        "filters": [
+          "unmatched.test.mjs"
+        ],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "failed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {},
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: no project test ran; 0 of 2 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no project test ran"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no project test ran",
+      "tests: no project test ran; 0 of 2 test files selected -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "failed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {},
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: no project test ran; 0 of 2 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no project test ran"
+      },
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "no-name": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no test matched the name filter",
+      "tests: no test matched the name filter; 4 deselected by the name filter -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs (map checks did not report to this vitest run) -> not a failure"
+    ],
+    "capture": [
+      {
+        "bytes": 668,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "passed",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "name"
+            ],
+            "modules": {
+              "-166905221": {
+                "cases": {
+                  "-166905221_0": {
+                    "name": "case in another file",
+                    "name_match": false,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/other.test.mjs",
+                "project": "app",
+                "state": "skipped"
+              },
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": false,
+                    "state": "skipped"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": false,
+                    "state": "skipped"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": false,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "skipped"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 0,
+    "glob_calls": [
+      {
+        "filters": [],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "skipped",
+            "title": "FlowGuard execution side"
+          }
+        ],
+        "file": "node_modules/.cache/flowguard/session.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "skipped",
+            "title": "FlowGuard check --static"
+          }
+        ],
+        "file": "flowguard.static.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "skipped",
+            "title": "named project case"
+          },
+          {
+            "status": "skipped",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "skipped",
+            "title": "case in another file"
+          }
+        ],
+        "file": "tests/other.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "name"
+          ],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "skipped"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": false,
+                  "state": "skipped"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": false,
+                  "state": "skipped"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "skipped"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: no test matched the name filter; 4 deselected by the name filter -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no test matched the name filter"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no test matched the name filter",
+      "tests: no test matched the name filter; 4 deselected by the name filter -> run the full suite before reporting the tests as passed",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "name"
+          ],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "skipped"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": false,
+                  "state": "skipped"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": false,
+                  "state": "skipped"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": false,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "skipped"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: no test matched the name filter; 4 deselected by the name filter -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; no test matched the name filter"
+      },
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "ordinary-failure-full": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red; 1 test failed",
+      "tests: 2 passed, 1 failed; 1 skipped"
+    ],
+    "capture": [
+      {
+        "bytes": 617,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": null,
+            "filters": [],
+            "modules": {
+              "-166905221": {
+                "cases": {
+                  "-166905221_0": {
+                    "name": "case in another file",
+                    "name_match": null,
+                    "state": "passed"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/other.test.mjs",
+                "project": "app",
+                "state": "passed"
+              },
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "failed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "failed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "worker"
+      }
+    ],
+    "exit": 1,
+    "glob_calls": [
+      {
+        "filters": [],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard execution side"
+          }
+        ],
+        "file": "node_modules/.cache/flowguard/session.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard check --static"
+          }
+        ],
+        "file": "flowguard.static.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "failed",
+            "title": "named project case"
+          },
+          {
+            "status": "passed",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "case in another file"
+          }
+        ],
+        "file": "tests/other.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "interrupted",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "failed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "pending"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: 0 passed, 1 failed; 1 skipped; 1 test did not finish; 1 of 2 test files selected -> run the full suite before reporting the tests as passed",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red, 1 not compared; run ended early: 2 of 3 selected tests reported results, the rest not checked"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "failed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: 2 passed, 1 failed; 1 skipped",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red; 1 test failed"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red; 1 test failed",
+      "tests: 2 passed, 1 failed; 1 skipped",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "failed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "failed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "tests_line": "tests: 2 passed, 1 failed; 1 skipped",
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red; 1 test failed"
+      }
+    ]
+  },
+  "overlap": {
+    "initial_complete": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since 4bc79f9): 0 red"
+      }
+    ],
+    "leases_before": 2,
+    "matching_lease_after": true,
+    "pending_preserved": true,
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since 4bc79f9): 0 red, 1 not compared; partial run (1 of 2 test files selected)",
+      "not compared: flowguard.static.test.mjs -> not a failure",
+      "    map checks did not report to this vitest run",
+      "    at flowguard.static.test.mjs",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "a vitest run started at <recorded> did not report; the lines below are from the run at <recorded>",
+      "FlowGuard 7.0 (since 4bc79f9): 0 red",
+      "task started at <recorded> UTC, HEAD 4bc79f9"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "file"
+          ],
+          "modules": {
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since 4bc79f9): 0 red, 1 not compared; partial run (1 of 2 test files selected)"
+      },
+      {
+        "finished": true,
+        "pending": true,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since 4bc79f9): 0 red"
+      }
+    ]
+  },
+  "project-filter": {
+    "block": [
+      "FlowGuard 7.0 (since bbf950a): 0 red; partial run (2 of 2 test files selected in active projects)"
+    ],
+    "capture": [
+      {
+        "bytes": 662,
+        "package": "primary",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "end": {
+              "reason": "passed",
+              "unhandled_errors": 0
+            },
+            "filters": [
+              "project"
+            ],
+            "modules": {
+              "-166905221": {
+                "cases": {
+                  "-166905221_0": {
+                    "name": "case in another file",
+                    "name_match": null,
+                    "state": "passed"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/other.test.mjs",
+                "project": "app",
+                "state": "passed"
+              },
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "passed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "controller"
+      }
+    ],
+    "exit": 0,
+    "glob_calls": [
+      {
+        "filters": [],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard check --static"
+          }
+        ],
+        "file": "flowguard.static.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "named project case"
+          },
+          {
+            "status": "passed",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "case in another file"
+          }
+        ],
+        "file": "tests/other.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest-partial:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "project"
+          ],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red; partial run (2 of 2 test files selected in active projects)"
+      },
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: partial vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red; partial run (2 of 2 test files selected in active projects)",
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since bbf950a): 0 red",
+      "task started at <recorded> UTC, HEAD bbf950a"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest-partial:.",
+        "tests": {
+          "end": {
+            "reason": "passed",
+            "unhandled_errors": 0
+          },
+          "filters": [
+            "project"
+          ],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red; partial run (2 of 2 test files selected in active projects)"
+      },
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since bbf950a): 0 red"
+      }
+    ]
+  },
+  "static-only-red": {
+    "block": [
+      "FlowGuard 7.0 (since ffa6f94): 1 red",
+      "red: ledger: New unregistered fallback: fallback.js:4 catch any can end without raising -> python -m flowguard ledger check prints what to change"
+    ],
+    "capture": [
+      {
+        "bytes": 642,
+        "package": "static-red",
+        "payload": {
+          "faults": [],
+          "tests": {
+            "agreement_failure": true,
+            "end": null,
+            "filters": [],
+            "modules": {
+              "-166905221": {
+                "cases": {
+                  "-166905221_0": {
+                    "name": "case in another file",
+                    "name_match": null,
+                    "state": "passed"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/other.test.mjs",
+                "project": "app",
+                "state": "passed"
+              },
+              "-456536855": {
+                "cases": {
+                  "-456536855_0": {
+                    "name": "named project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_1": {
+                    "name": "later project case",
+                    "name_match": null,
+                    "state": "passed"
+                  },
+                  "-456536855_2": {
+                    "name": "declared skip",
+                    "name_match": null,
+                    "state": "skipped"
+                  }
+                },
+                "errors": 0,
+                "file": "tests/ordinary.test.mjs",
+                "project": "app",
+                "state": "passed"
+              }
+            },
+            "selection_known": true,
+            "total_files": 2
+          }
+        },
+        "route": "worker"
+      }
+    ],
+    "exit": 1,
+    "glob_calls": [
+      {
+        "filters": [],
+        "native": true,
+        "project": "app"
+      },
+      {
+        "filters": [],
+        "native": false,
+        "project": "app"
+      }
+    ],
+    "native_json": true,
+    "native_modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "FlowGuard execution side"
+          }
+        ],
+        "file": "node_modules/.cache/flowguard/session.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "failed",
+            "title": "FlowGuard check --static"
+          }
+        ],
+        "file": "flowguard.static.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "named project case"
+          },
+          {
+            "status": "passed",
+            "title": "later project case"
+          },
+          {
+            "status": "skipped",
+            "title": "declared skip"
+          }
+        ],
+        "file": "tests/ordinary.test.mjs"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "title": "case in another file"
+          }
+        ],
+        "file": "tests/other.test.mjs"
+      }
+    ],
+    "raw_receipts": {
+      "last_lines:vitest:.": {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "agreement_failure": true,
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since ffa6f94): 1 red"
+      }
+    },
+    "remaining_lease_count": 0,
+    "remaining_observations": [],
+    "saved_view": [
+      "FlowGuard 7.0.0 last run: vitest at <recorded>",
+      "FlowGuard 7.0 (since ffa6f94): 1 red",
+      "red: ledger: New unregistered fallback: src/fallback.js:4 catch any can end without raising -> python -m flowguard ledger check prints what to change",
+      "    to retain this handler, in .flowguard/ledger.toml add:",
+      "    [\"src/fallback.js:fallback:any\"]",
+      "    count = 1",
+      "    reason = \"Replace with the real reason: what this handler does and why it may remain (at least 8 words)\"",
+      "    rule = { file = \"file containing the written rule\", text = \"an exact sentence that must occur in that file\" }",
+      "    otherwise change the code to let the error propagate",
+      "    at .flowguard/ledger.toml",
+      "    at src/fallback.js:4",
+      "    finding ledger:New unregistered fallback: src/fallback.js:4 catch any can end without raising",
+      "task started at <recorded> UTC, HEAD ffa6f94"
+    ],
+    "visible_receipts": [
+      {
+        "finished": true,
+        "pending": false,
+        "run": "vitest",
+        "scope": "vitest:.",
+        "tests": {
+          "agreement_failure": true,
+          "end": null,
+          "filters": [],
+          "modules": {
+            "-166905221": {
+              "cases": {
+                "-166905221_0": {
+                  "name": "case in another file",
+                  "name_match": null,
+                  "state": "passed"
+                }
+              },
+              "errors": 0,
+              "file": "tests/other.test.mjs",
+              "project": "app",
+              "state": "passed"
+            },
+            "-456536855": {
+              "cases": {
+                "-456536855_0": {
+                  "name": "named project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_1": {
+                  "name": "later project case",
+                  "name_match": null,
+                  "state": "passed"
+                },
+                "-456536855_2": {
+                  "name": "declared skip",
+                  "name_match": null,
+                  "state": "skipped"
+                }
+              },
+              "errors": 0,
+              "file": "tests/ordinary.test.mjs",
+              "project": "app",
+              "state": "passed"
+            }
+          },
+          "selection_known": true,
+          "total_files": 2
+        },
+        "title": "FlowGuard 7.0 (since ffa6f94): 1 red"
+      }
+    ]
+  }
+}

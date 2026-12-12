@@ -1,0 +1,355 @@
+{
+  "base": "083de21881e2b205829e2b67cad4ecadffee79b1",
+  "candidate_tree": "abcdf0f45b3463819546f66406bfcbebd8ea447c",
+  "candidate_snapshot": "40a45653341848f4addcf15b6b344323311dcb1f",
+  "reference-and-controls": {
+    "active-check": 1,
+    "active-detail": 0,
+    "active-init-task": 0,
+    "active-native": 0,
+    "active-rule": 0,
+    "complete-check": 0,
+    "complete-detail": 0,
+    "complete-init-task": 0,
+    "complete-rule": 0,
+    "partial-check": 0,
+    "partial-detail": 0,
+    "partial-init-task": 0,
+    "partial-rule": 0,
+    "release-check": 1,
+    "release-detail": 0,
+    "release-init-task": 0,
+    "release-native": 0,
+    "release-rule": 0
+  },
+  "candidate-final": {
+    "candidate-missing-check": 0,
+    "candidate-missing-deep-detail": 0,
+    "candidate-missing-deep": 0,
+    "candidate-missing-detail": 0,
+    "candidate-missing-init-task": 0,
+    "candidate-missing-native": 0,
+    "candidate-missing-static": 0,
+    "migrated-init-task": 0,
+    "migrated-mutated-check": 1,
+    "migrated-mutated-native": 1,
+    "migrated-valid-check": 0,
+    "migrated-valid-native": 0,
+    "removed-check": 1,
+    "removed-detail": 0,
+    "removed-init-task": 0
+  },
+  "coverage_migration": {
+    "missed_input": {
+      "approved": false,
+      "rush": true
+    },
+    "native_without_added_case": 3,
+    "native_with_added_case": 4,
+    "introduced_error_found_after_migration": 1
+  },
+  "census": [
+    {
+      "repository": "FlowGuard",
+      "files": 312,
+      "confirmed": 0,
+      "overrides": 0,
+      "supersedes": 0,
+      "total": 0,
+      "uses": 0,
+      "unscanned_source_aliases": 0,
+      "unresolved_sdk_files": 0,
+      "dynamic_rule_calls": 0
+    },
+    {
+      "repository": "PhysicsGuard",
+      "files": 205,
+      "confirmed": 0,
+      "overrides": 0,
+      "supersedes": 0,
+      "total": 0,
+      "uses": 0,
+      "unscanned_source_aliases": 0,
+      "unresolved_sdk_files": 0,
+      "dynamic_rule_calls": 0
+    },
+    {
+      "repository": "WorldGuard",
+      "files": 79,
+      "confirmed": 0,
+      "overrides": 0,
+      "supersedes": 0,
+      "total": 0,
+      "uses": 0,
+      "unscanned_source_aliases": 0,
+      "unresolved_sdk_files": 0,
+      "dynamic_rule_calls": 0
+    },
+    {
+      "repository": "LogicWriting",
+      "files": 147,
+      "confirmed": 0,
+      "overrides": 0,
+      "supersedes": 0,
+      "total": 0,
+      "uses": 0,
+      "unscanned_source_aliases": 0,
+      "unresolved_sdk_files": 0,
+      "dynamic_rule_calls": 0
+    },
+    {
+      "repository": "ResearchGuard",
+      "files": 205,
+      "confirmed": 0,
+      "overrides": 0,
+      "supersedes": 0,
+      "total": 0,
+      "uses": 0,
+      "unscanned_source_aliases": 0,
+      "unresolved_sdk_files": 0,
+      "dynamic_rule_calls": 0
+    },
+    {
+      "repository": "Planning Tool",
+      "files": 13,
+      "confirmed": 0,
+      "overrides": 0,
+      "supersedes": 0,
+      "total": 0,
+      "uses": 0,
+      "unscanned_source_aliases": 0,
+      "unresolved_sdk_files": 0,
+      "dynamic_rule_calls": 0
+    },
+    {
+      "repository": "Electrolyzer practice",
+      "files": 1240,
+      "confirmed": 0,
+      "overrides": 0,
+      "supersedes": 0,
+      "total": 0,
+      "uses": 0,
+      "unscanned_source_aliases": 0,
+      "unresolved_sdk_files": 0,
+      "dynamic_rule_calls": 0
+    }
+  ],
+  "explicit_flow_proof": [
+    {
+      "source": "flow-witness",
+      "fixture": "complete",
+      "cases": [
+        {
+          "item": "UPPER[fixture_app.checkout:cells]",
+          "verdict": "grey",
+          "n": 4,
+          "grey": [
+            "LOWER has only 0 different verified inputs for F; two are required -> strengthen or split the lower contract",
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.checkout:rows]",
+          "verdict": "grey",
+          "n": 1,
+          "grey": [
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:cells]",
+          "verdict": "ok",
+          "n": 4,
+          "grey": []
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:rows]",
+          "verdict": "ok",
+          "n": 1,
+          "grey": []
+        }
+      ]
+    },
+    {
+      "source": "flow-witness",
+      "fixture": "partial",
+      "cases": [
+        {
+          "item": "UPPER[fixture_app.checkout:cells]",
+          "verdict": "grey",
+          "n": 4,
+          "grey": [
+            "LOWER has only 0 different verified inputs for F; two are required -> strengthen or split the lower contract",
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.checkout:rows]",
+          "verdict": "grey",
+          "n": 1,
+          "grey": [
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:cells]",
+          "verdict": "ok",
+          "n": 4,
+          "grey": []
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:rows]",
+          "verdict": "ok",
+          "n": 1,
+          "grey": []
+        }
+      ]
+    },
+    {
+      "source": "flow-witness",
+      "fixture": "literal",
+      "cases": [
+        {
+          "item": "UPPER[fixture_app.checkout:cells]",
+          "verdict": "grey",
+          "n": 4,
+          "grey": [
+            "LOWER has only 0 different verified inputs for F; two are required -> strengthen or split the lower contract",
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.checkout:rows]",
+          "verdict": "grey",
+          "n": 1,
+          "grey": [
+            "LOWER has only 0 different verified inputs for F; two are required -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:cells]",
+          "verdict": "ok",
+          "n": 4,
+          "grey": []
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:rows]",
+          "verdict": "ok",
+          "n": 1,
+          "grey": []
+        }
+      ]
+    },
+    {
+      "source": "flow-witness-final",
+      "fixture": "complete",
+      "cases": [
+        {
+          "item": "UPPER[fixture_app.checkout:cells]",
+          "verdict": "grey",
+          "n": 2,
+          "grey": [
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.checkout:rows]",
+          "verdict": "grey",
+          "n": 1,
+          "grey": [
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:cells]",
+          "verdict": "ok",
+          "n": 4,
+          "grey": []
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:rows]",
+          "verdict": "ok",
+          "n": 1,
+          "grey": []
+        }
+      ]
+    },
+    {
+      "source": "flow-witness-final",
+      "fixture": "partial",
+      "cases": [
+        {
+          "item": "UPPER[fixture_app.checkout:cells]",
+          "verdict": "grey",
+          "n": 4,
+          "grey": [
+            "LOWER has only 0 different verified inputs for F; two are required -> strengthen or split the lower contract",
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.checkout:rows]",
+          "verdict": "grey",
+          "n": 1,
+          "grey": [
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:cells]",
+          "verdict": "ok",
+          "n": 4,
+          "grey": []
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:rows]",
+          "verdict": "ok",
+          "n": 1,
+          "grey": []
+        }
+      ]
+    },
+    {
+      "source": "flow-witness-final",
+      "fixture": "literal",
+      "cases": [
+        {
+          "item": "UPPER[fixture_app.checkout:cells]",
+          "verdict": "grey",
+          "n": 2,
+          "grey": [
+            "not compared: the scenario test's call of UPPER_HOME has no recorded JSON reading -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.checkout:rows]",
+          "verdict": "grey",
+          "n": 1,
+          "grey": [
+            "LOWER has only 0 different verified inputs for F; two are required -> strengthen or split the lower contract"
+          ]
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:cells]",
+          "verdict": "ok",
+          "n": 4,
+          "grey": []
+        },
+        {
+          "item": "UPPER[fixture_app.direct_checkout:rows]",
+          "verdict": "ok",
+          "n": 1,
+          "grey": []
+        }
+      ]
+    }
+  ],
+  "out_of_domain_proof_recollection": {
+    "predecessor": {
+      "failed": 2
+    },
+    "candidate": {
+      "passed": 5
+    }
+  }
+}

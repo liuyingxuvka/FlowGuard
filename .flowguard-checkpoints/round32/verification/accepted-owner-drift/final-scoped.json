@@ -1,0 +1,28 @@
+{
+  "tree": "34e198af57cf9aabb6c9cdc2c05f1de1822f987f",
+  "equivalent_production_tree": "134157facef0462dcc758aafb4021f46baab633a",
+  "author_passed": 6,
+  "author_repeats": 2,
+  "author_reaped_descendants": 0,
+  "independent": "accept",
+  "independent_focused_passed": 6,
+  "independent_synthetic_harnesses_passed": 8,
+  "ordinary_project_reads": [
+    34,
+    70
+  ],
+  "ordinary_reference_project_reads": [
+    34,
+    70
+  ],
+  "every_task_project_reads": [
+    32,
+    66
+  ],
+  "every_task_reference_project_reads": [
+    31,
+    64
+  ],
+  "warm_loads": 15,
+  "warm_saves": 0
+}

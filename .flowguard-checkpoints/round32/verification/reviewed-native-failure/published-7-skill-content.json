@@ -1,0 +1,14 @@
+{
+  "flowguard/SKILL.md": {
+    "bytes": 4058,
+    "sha256": "6ebcb5f44f24da8ee870cad8bbe767fd7448b37b4fbd291428034de473b4207a"
+  },
+  "flowguard/agents/openai.yaml": {
+    "bytes": 1350,
+    "sha256": "215be0e274b4df34f982812d85a637792b297cba068ad710bc491772f7fb93e1"
+  },
+  "flowguard/reference.md": {
+    "bytes": 50795,
+    "sha256": "e51defba62e8da08e17743de6549a15ce802389e1466c087aec41b5f4a442b92"
+  }
+}

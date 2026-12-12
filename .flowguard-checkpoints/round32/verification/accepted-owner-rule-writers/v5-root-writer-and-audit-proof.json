@@ -1,0 +1,125 @@
+{
+  "audit_proof": {
+    "flag-only-off": {
+      "current_rule": "rule.window",
+      "reported": [
+        "loosened: rule.window no longer applies to every task -> name it in your report; loosening an agreement is the owner's decision"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "f399be0bed0dca312c2ff76fc55c9006703f56d0"
+    },
+    "flag-only-on": {
+      "current_rule": "rule.window",
+      "reported": [
+        "recorded: rule.window now applies to every task"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "51695bdfaad43fec2882009301aace412f6448bc"
+    },
+    "new-flagged-rule": {
+      "current_rule": "rule.deadline-scan",
+      "reported": [
+        "recorded: rule.deadline-scan added (AI summary of R1; quote verified)"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "51695bdfaad43fec2882009301aace412f6448bc"
+    },
+    "text-and-flag": {
+      "current_rule": "rule.window",
+      "reported": [
+        "impact: rules: rule.window text changed since task start (source R1 unchanged, now applies to every task)"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "51695bdfaad43fec2882009301aace412f6448bc"
+    },
+    "text-and-flag-off": {
+      "current_rule": "rule.window",
+      "reported": [
+        "loosened: rule.window no longer applies to every task (text also changed) -> name it in your report; loosening an agreement is the owner's decision"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "f399be0bed0dca312c2ff76fc55c9006703f56d0"
+    }
+  },
+  "edge_proof": {
+    "active_held_claude": {
+      "init_exit": 0,
+      "outside_bytes_preserved": true,
+      "preview_byte_clean": true,
+      "preview_exit": 0,
+      "preview_lists_claude": true,
+      "updated": true
+    },
+    "commit": "e760b39c53522f075b5b550797908a313f5d25fa",
+    "native_chain": {
+      "correct_target_rewritten": true,
+      "exit": 0,
+      "link_retained": true,
+      "unrelated_root_file_unchanged": true
+    },
+    "tree": "3e602eccb94a019c71620d4a61a00ed4b292aa83"
+  },
+  "quoted_markers": {
+    "about-in-quote": {
+      "check_exit": 0,
+      "literal_stored_in_owner_region": true,
+      "relevant_lines": []
+    },
+    "generate-in-quote": {
+      "check_exit": 0,
+      "literal_stored_in_owner_region": true,
+      "relevant_lines": []
+    }
+  },
+  "quoted_markers_with_alias": {
+    "about-in-quote": {
+      "check_exit": 0,
+      "literal_stored_in_owner_region": true,
+      "relevant_lines": []
+    },
+    "generate-in-quote": {
+      "check_exit": 0,
+      "literal_stored_in_owner_region": true,
+      "relevant_lines": []
+    }
+  },
+  "source_tree": "3e602eccb94a019c71620d4a61a00ed4b292aa83",
+  "writer_proof": {
+    "fenced-claude-example": {
+      "alias_retained": false,
+      "command": [
+        "flowguard",
+        "init"
+      ],
+      "custom_link_retained": false,
+      "diagnostics": [],
+      "exit": 0,
+      "fixture_changed": false,
+      "generated_function_row": false
+    },
+    "held-custom-ci-link": {
+      "alias_retained": false,
+      "command": [
+        "flowguard",
+        "init"
+      ],
+      "custom_link_retained": true,
+      "diagnostics": [],
+      "exit": 0,
+      "fixture_changed": false,
+      "generated_function_row": false
+    },
+    "ordinary-internal-alias": {
+      "alias_retained": true,
+      "command": [
+        "flowguard",
+        "docs"
+      ],
+      "custom_link_retained": false,
+      "diagnostics": [],
+      "exit": 0,
+      "fixture_changed": true,
+      "generated_function_row": true
+    }
+  }
+}

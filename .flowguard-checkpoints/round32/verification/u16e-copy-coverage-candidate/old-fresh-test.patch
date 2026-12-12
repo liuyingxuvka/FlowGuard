@@ -1,0 +1,45 @@
+--- a/tests/intent_engine/test_owner_copies.py
++++ b/tests/intent_engine/test_owner_copies.py
+@@ -831,6 +831,42 @@
+     assert 'checkout.py:live_quote' in enabled and 'exporter.py:export_quote returns 1.0' in enabled, text
+     shown = _cli_fixture.last(tmp_path)
+     assert [line for line in shown.splitlines() if line.startswith('red: same QUOTE:')] == witnesses, shown
++
++
++def test_check_all_keeps_old_and_new_disagreements_of_the_same_pair(tmp_path):
++    from flowguard.intent import cache
++    from flowguard.intent.config import load_config
++
++    reference = '# flowguard: same QUOTE ref\ndef live_quote(status: str) -> int:\n    return 0\n'
++    peer = (
++        '# flowguard: same QUOTE\ndef export_quote(status: str) -> int:\n'
++        '    if status.startswith("vip") and status.endswith("legacy"):\n        return 1\n'
++        '    return 0\n'
++    )
++    test = ('from checkout import live_quote\n\ndef test_legacy_quote():\n'
++            '    assert live_quote("vip-legacy") == 0\n')
++    _project(tmp_path, {'checkout.py': reference, 'exporter.py': peer, 'tests/test_quote.py': test})
++    new_branch = '    if status == "fresh":\n        return 2\n'
++    (tmp_path / 'exporter.py').write_text(peer.replace('    if status.startswith', new_branch + '    if status.startswith'),
++                                          encoding='utf-8')
++
++    code, text = _check(tmp_path, '--all')
++    assert code == 1 and 'test_legacy_quote PASSED' in text, text
++    expected = [
++        ('red', "same QUOTE: on status='fresh': the reference checkout.py:live_quote returns 0, "
++                'exporter.py:export_quote returns 2'),
++        ('before', "same QUOTE disagreed at task start on status='vip-legacy': the reference "
++                   'checkout.py:live_quote returns 0, exporter.py:export_quote returns 1'),
++    ]
++    step = 'make exporter.py:export_quote agree with the reference'
++    assert [line for line in _block(text) if line.startswith(('red: same QUOTE:', 'before: same QUOTE '))] == [
++        f'{kind}: {line} -> {step}' for kind, line in expected], text
++
++    receipt = cache.read_last(load_config(tmp_path), cache.REPO)
++    lines = [line for line in receipt['lines'] if line['name'] == 'same:QUOTE']
++    assert [(line['kind'], line['text']) for line in lines] == expected, receipt
++    assert all(line['function'] == 'checkout.py:live_quote|exporter.py:export_quote'
++               and line['step'] == step for line in lines), receipt
+ 
+ 
+ KNOWN_LIMIT = (

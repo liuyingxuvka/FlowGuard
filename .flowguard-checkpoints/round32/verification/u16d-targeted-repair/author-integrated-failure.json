@@ -1,0 +1,7 @@
+{
+  "source": "candidate-integrated.identity",
+  "failed": 1,
+  "passed": 215,
+  "failure": "test_catalog.py::test_a_site_that_names_no_single_declaration_is_an_input_finding",
+  "cause": "New review-only Prisma model locations were accidentally accepted as ordinary known-entry sites."
+}

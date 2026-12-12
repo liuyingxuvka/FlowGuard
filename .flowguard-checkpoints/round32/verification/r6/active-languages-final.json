@@ -1,0 +1,1 @@
+{"source_tree": "7fcd3e9efc05709e708aeccb51a4c355ffe73383", "distribution_requirements": ["tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript"], "reader_statuses": {"python": true, "javascript": true, "typescript": true, "tsx": true}}

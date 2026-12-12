@@ -1,0 +1,20 @@
+{
+  "fixture": "1e15a66db6d9b4607971312d4c5b3f293e1826b5",
+  "known_brief_reads": 59,
+  "known_brief_builds": 1,
+  "known_baseline_git": 15,
+  "known_brief_git": 22,
+  "known_static_reads": 26,
+  "two_marker_bytes": 30,
+  "fresh_synthetic": {
+    "raw_bytes": 197,
+    "without_final_lf": 196,
+    "lines": 2
+  },
+  "prior_v1_repeat_read_counts": {
+    "parent": 20,
+    "candidate": 21,
+    "warm_blame": 0
+  },
+  "exact_historical_GW5_completed": false
+}

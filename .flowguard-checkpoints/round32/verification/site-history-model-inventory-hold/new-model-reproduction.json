@@ -1,0 +1,11 @@
+{
+  "parent": "95c4f8b1ecb9661e5ede786347f5db20743fad23",
+  "tree": "57f9b81a677560bbce6856d6ef203bfa5fc99e44",
+  "sha256": "9ae46b4e73811b956e5a32bafe98ed31ad0925cd1f31a5436336b478a8223c39",
+  "reason": "A relevant new Prisma file appeared during history reading before comparison.",
+  "new_file_during": "code still matches this question at 28a5e53",
+  "new_file_after_rebuild": "input known-entry:known.charge: .flowguard/known.toml:known.charge site pricing.sql:quote_totals.charge_amount names 2 declarations in pricing.sql: name one table or table.column of that file -> correct the sites of [known.charge] in .flowguard/known.toml",
+  "existing_file_during": "not pinned: pricing.sql:quote_totals.charge_amount has no comparable current source",
+  "independent_drained": true,
+  "ordinary_gate_started": false
+}

@@ -1,0 +1,18 @@
+{
+  "parent": "95c4f8b1ecb9661e5ede786347f5db20743fad23",
+  "tree": "90ae20e5a743e30974a90b6e1ffbdc8bd9bcc97c",
+  "sha256": "c8b26ff4b6138a9daae3a116ae86c9d2ddeb55518918e5f075019b52f6e0b75c",
+  "reason": "A live Prisma alias changed while the SQL bytes and recorded question remained unchanged.",
+  "during": "code still matches this question at 8e8bf1c",
+  "after_rebuild_same_live_bytes": "recorded question may be stale: pricing.sql:Quote.fee changed since this question was recorded at 8e8bf1c",
+  "independent_native": {
+    "exit": 0,
+    "drained": true,
+    "reaped_descendants": 0
+  },
+  "interrupted_repo_check": {
+    "exit": 1,
+    "drained": true,
+    "reaped_descendants": 100
+  }
+}

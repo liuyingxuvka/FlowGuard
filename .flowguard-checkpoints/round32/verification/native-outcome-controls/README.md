@@ -1,0 +1,9 @@
+# Native outcome controls for the report work
+
+These use synthetic tests in temporary directories. The captured events carry ordinary test identities and native statuses. FlowGuard and the projects used for later upgrade practice played no part in these controls.
+
+Run the Python controls with the outside virtual environment's Python, using `python -I pytest-capture.py pytest-observed.json`. For Vitest, put the four JavaScript fixtures in `fixture/` next to `vitest-capture.py`, using Vitest 4.1.11 in that disposable fixture's `node_modules`. Run `python -I vitest-capture.py`. The observation includes subprocess exit codes.
+
+The eight pytest controls distinguish unselected cases, selected cases with no execution phases, and cases with a failing setup. Under `--continue-on-collection-errors`, the selected ordinary test passed while collection still failed for another file and native pytest exited 1. An xfail's call emitted skipped with the xfail marker. A non-strict xpass emitted passed with the marker, while a strict xpass emitted failed. The double failure kept both call and teardown errors under one test identity.
+
+The six Vitest controls establish that `onTestRunStart` precedes global setup. Run with a file-name filter that selects no files and native Vitest emits start and end, skips global setup and exits 1. Select a loaded file with a name filter that matches no case and native Vitest exits 0 with four cases reported skipped. A declared skip is also reported skipped, so result state alone cannot tell if a case was deselected. After bailing, the third case is pending. The runtime passed that pending case to `onTestCaseResult` even though the installed reporter declaration says that the callback's result cannot be pending. The failed-import module had one collection error and no cases.

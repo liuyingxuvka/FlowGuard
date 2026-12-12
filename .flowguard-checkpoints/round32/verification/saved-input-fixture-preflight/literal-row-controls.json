@@ -1,0 +1,44 @@
+{
+  "parser": {
+    "scanner_static_rows": 2,
+    "equivalent_constructor_and_numeric_pairs": 4,
+    "production_initializer_not_run": true,
+    "enum_syntax_needs_resolution": true,
+    "refused_syntax_needs_resolution": true,
+    "dangerous_call_rejected": true
+  },
+  "behavior": {
+    "history": {
+      "formatted": [],
+      "equal_signed_value": [
+        "row removed or narrowed without retired=: LIMIT tests/intent/policy.py:8 -> retain the case or retire it with a reason"
+      ],
+      "changed_expect": [],
+      "changed_why": [],
+      "removed_row": [
+        "row removed or narrowed without retired=: LIMIT tests/intent/policy.py:8 -> retain the case or retire it with a reason"
+      ],
+      "retired_row": [],
+      "added_row": [],
+      "removed_rule": [
+        "rule removed without supersedes= or retired=: LIMIT (tests/intent/policy.py)"
+      ]
+    },
+    "cli": {
+      "added_row": {
+        "exit": 0,
+        "red": [],
+        "loosened": [],
+        "recorded": []
+      },
+      "removed_row": {
+        "exit": 1,
+        "red": [
+          "red: row removed or narrowed without retired=: LIMIT tests/intent/policy.py:8 -> retain the case or retire it with a reason"
+        ],
+        "loosened": [],
+        "recorded": []
+      }
+    }
+  }
+}
