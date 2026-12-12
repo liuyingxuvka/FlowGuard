@@ -505,6 +505,16 @@ c8b26ff4b6138a9daae3a116ae86c9d2ddeb55518918e5f075019b52f6e0b75c  ./site-history
 bff5a4f2ca5781dc7192b665f6aa3da7c71d7d073e059f643f789927c4f3b616  ./standing-review-preflight/public-head-source-anchors.md
 4c082d46e5eedbcf3ef21ada08a1118d12fc142aad22b1531ad4302df43e0df2  ./standing-review-preflight/standing-review-baseline.json
 6b1f859dc4186fad0f4d5f1d37c2546d2d5e744577a6a050eea3d0cb580af1cd  ./standing-review-preflight/standing-review-preflight.md
+6a8a31334eabe5d5615b8da8088a41fcf17cb72f845cf5e03c9761754d58f877  ./structural-review-canonical-gate/accept-when-scopes-green.sh
+e533569eea652fb9f3cfc08441f4d47bb6ec23440af83fbfd651bbc265be88b4  ./structural-review-canonical-gate/author-focused.receipt
+4955e81f86a59b5fd977c3e4ce206d79055c346c7f5c8949e77ae7cd060244f4  ./structural-review-canonical-gate/candidate-approved.identity
+27e742036793fa73b54309945923d066c94a5c3dcfd6874ce0b3c391c8d49dc1  ./structural-review-canonical-gate/final-scoped.json
+0fe9636f8ee135e7bf989867bc62daa90f446ca6c3db2f6d5c75de0ae5213741  ./structural-review-canonical-gate/finish-and-handoff.sh
+826739fb3f2d6bf5bbe3127e65d58e6683811b59528bbfcd1df1837b15574ae4  ./structural-review-canonical-gate/handoff-summary.py
+97b2994a3ec561f5fb0f03fb595fcda322676856825741bcad108c800121d5b4  ./structural-review-canonical-gate/independent-review.json
+6cd90464c2b3defefd91a8bbabf616eadad97b65d77b744cfe1bd67363bdde9f  ./structural-review-canonical-gate/run-author-approved.sh
+0be70f86fde65a86e94d09e881ab0c2f1d07480d9f05b9a1d9709162c241bff2  ./structural-review-canonical-gate/start-next.sh
+42dbd2ff90f004c7400cb53a54e397185bc616f25744cab172fecda7a3a1f334  ./structural-review-canonical-gate/u16d-proof-preflight.md
 d8f5a66469816d88acd77a828760f06a10b0efd85624a63090a19419078ecce2  ./structural-review-proof-initial/candidate-initial.identity
 d3c6a61442949e1e2b3aadfbc5ee27fc6f44411f8e968573e421120bb86ab297  ./structural-review-proof-initial/candidate-initial.patch
 b04401c8d5b107459ba0bedb70e4b7ee12b061bfcdcec35ec2cd30523a2e2e42  ./structural-review-proof-initial/legacy-writer-v1.toml
