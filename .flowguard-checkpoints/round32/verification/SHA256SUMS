@@ -131,6 +131,8 @@ ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-pre
 9e23b34021f34372f30a3cb1fe2cf74ddeb078126bdb2a3dc62345604776f5e1  ./c-report-prep/u11-preflight.md
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
 79e368d0b2f0948ae9b2139000aa2d4f8865a19c9d37ec56fedb7e04a96d1927  ./c-report/outcome-parity.md
+37260eab3a35f10b1b9016039e6d01c2585d100750fbf417d655199cf7230f79  ./candidate-source-citation-and-calibration/candidate-v1-identity.txt
+88b880215c90c176564b5c7db768a97eba695fd748042da2d987a945c843ce6b  ./candidate-source-citation-and-calibration/candidate-v1.patch
 bcd1705a938c200f54dcc7ea6a885a2912e747a403297661699af377e97ec9cc  ./comparison-preflight/app-server-protocol-draft.json
 4d27c4ff7da753a11d03fabeb16f62644bef38977e1702437a6116d605f9941e  ./comparison-preflight/exact-retry-counts.json
 98c63b161b92b9d7a92f1faa94796f8d592c306e269ea3b09a7a79347d6db90a  ./comparison-preflight/report-value-counts.py
