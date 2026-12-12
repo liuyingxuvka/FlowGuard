@@ -523,6 +523,11 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "legacy"
 reviewed = "A lower result outside its declared input domain is a red mismatch instead of a missing observation. The report keeps the actual case and the field or parameter mismatch reason."
 
+["flowguard/intent/history.py:_cases:(ValueError, TypeError, ArithmeticError)"]
+count = 1
+reason = "A literal or an inert constructor could not be resolved. Name that error as not compared instead of asserting an example was removed."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/history.py:known_pins:(MapError, OSError, UnreadableConfig)"]
 count = 1
 reason = "Show the original Git, file-read or historical configuration error on the affected question. A failed read cannot give the question a fingerprint or establish that its code still matches."

@@ -1612,6 +1612,9 @@ class Observations:
                                 places=(issue.file,), scope=True)
         found, inventory, expired = None, (), ()
         collector = _SIGNALS.get()
+        if collector is None:
+            from .history import row_changes
+            self.changes.extend(row_changes(self.cfg, self.runtime.baseline, self.touched))
         catalog = sources.catalog_files(self.cfg)
         from ..map.common import MapError
         if self.map_error is None:      # else the map could not be built when the session began (`_map`)

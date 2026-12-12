@@ -15,36 +15,244 @@ from .cache import scan
 
 
 def _texts(cfg, revision, folder):
-    """{path: text} of the Python files under `folder` at `revision`, both relative to the project's root: ls-tree
+    """{path: source bytes} of the Python files under `folder` at `revision`, both relative to the project's root: ls-tree
     names them from there, and `./` makes `git show` read them from there too, also below the repository's top
     folder (a bare `revision:path` is read from that top folder)."""
     paths = git_run(cfg.root, 'ls-tree', '-r', '--name-only', '-z', revision, '--', folder).stdout.split(b'\0')
-    return {path.decode(): git_run(cfg.root, 'show', revision + ':./' + path.decode()).stdout.decode('utf-8-sig')
-            for path in paths if path and path.endswith(b'.py')}
+    return {path.decode(): normalize_newlines(git_run(cfg.root, 'show', revision + ':./' + path.decode()).stdout)
+            for path in paths if path.endswith(b'.py') and not Path(path.decode()).name.startswith('_')}
+
+
+def _registered(tree, declarations, module, rows):
+    """Read direct declarations in source order. Later bindings cannot change an already registered example."""
+    from ..structure.query import bindings
+    from .cache import row_arguments, row_binding
+    from .loader import sdk_statement_aliases
+
+    held, rules, methods, imports = {}, {}, {}, {}
+
+    def method(expr):
+        if isinstance(expr, ast.Attribute) and expr.attr == 'rows' and isinstance(expr.value, ast.Name):
+            return rules.get(expr.value.id)
+        if isinstance(expr, ast.Name):
+            return methods.get(expr.id)
+        return None
+
+    for stmt, aliases in sdk_statement_aliases(tree):
+        definition = isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        value = stmt.value if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
+        if isinstance(stmt, ast.AnnAssign) and value is None:
+            continue
+        # Rule.rows returns the same Rule. Read the innermost registration first.
+        target, chain = value, []
+        while isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute) and target.func.attr == 'rows':
+            chain.append(target)
+            target = target.func.value
+        if isinstance(target, ast.Call) and method(target.func):
+            chain.append(target)
+            owner = method(target.func)
+        else:
+            owner = rules.get(target.id) if isinstance(target, ast.Name) else None
+        if owner:
+            for call in reversed(chain):
+                destination = rows.setdefault(owner, [])
+                for arg in call.args:
+                    destination.extend(row_arguments(arg, aliases, held, imports))
+        for part in ast.walk(stmt):
+            if isinstance(part, ast.Call) and part not in chain and (indirect := method(part.func)):
+                rows.setdefault(indirect, []).append((None, {}, {}))
+            # If a group was changed indirectly, its original contents no longer prove a removal.
+            mutation = None
+            if isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute) and part.func.attr in {
+                    'append', 'extend', 'insert', 'pop', 'remove', 'clear', '__setitem__', '__delitem__'}:
+                mutation = part.func.value
+            elif isinstance(part, ast.Subscript) and isinstance(part.ctx, (ast.Store, ast.Del)):
+                mutation = part.value
+            elif isinstance(part, ast.AugAssign):
+                mutation = part.target
+            if isinstance(mutation, ast.Name) and isinstance(group := held.get(mutation.id), list):
+                group[:] = [(None, {}, {})]
+
+        # Take the right hand side before discarding names rebound by this statement.
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
+        saved = row_binding(value, aliases, held, imports) if targets else None
+        original = value.id if isinstance(value, ast.Name) else ''
+        registered, binding = method(value), imports.get(original)
+        shadowed = {stmt.name} if definition else bindings(stmt)
+        imports = dict(imports)
+        for name in shadowed:
+            for table in (held, rules, methods, imports):
+                table.pop(name, None)
+        for target in targets:
+            if isinstance(target, ast.Name):
+                held[target.id] = saved
+                if owner:
+                    rules[target.id] = owner
+                if registered:
+                    methods[target.id] = registered
+                if binding:
+                    imports[target.id] = binding
+        if isinstance(stmt, ast.ImportFrom):
+            package = module.split('.')[:-stmt.level] if stmt.level else []
+            source = '.'.join([*package, stmt.module or '']).strip('.')
+            for entry in stmt.names:
+                imports[entry.asname or entry.name] = source + '.' + entry.name
+        if stmt in declarations:
+            rules[stmt.name] = declarations[stmt]
+        if isinstance(stmt, ast.ClassDef):
+            imported = module + '.' + stmt.name
+            imports[stmt.name] = imported
+            if any(isinstance(base, ast.Name) and imports.get(base.id) in {'enum.Enum', 'enum.IntEnum', 'enum.StrEnum'}
+                   for base in stmt.bases):
+                for item in stmt.body:
+                    if not isinstance(item, ast.Assign):
+                        continue
+                    member = item.value
+                    if isinstance(member, ast.Constant):
+                        literal = member.value
+                    elif isinstance(member, ast.Name) and (key := imported + '.' + member.id) in imports:
+                        literal = imports[key]
+                    else:
+                        continue
+                    for target in item.targets:
+                        if isinstance(target, ast.Name) and not target.id.startswith('_'):
+                            imports[imported + '.' + target.id] = literal
+
+
+def _row_value(node, imports, aliases):
+    """A typed identity for a closed literal. Neither current nor historical project code runs here."""
+    from datetime import date, datetime, timedelta
+    from decimal import Decimal
+    from .api import Refused
+    from .loader import api_call_name, is_literal
+    from .runtime import _literal
+
+    if not is_literal(node):
+        raise ValueError(f'not a literal: {ast.unparse(node)}')
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return type(node), tuple(_row_value(child, imports, aliases) for child in node.elts)
+    if isinstance(node, ast.Attribute):
+        # Members are qualified by the defining import, not by a local alias or just the member name.
+        owner = imports.get(node.value.id)
+        if owner is None:
+            raise ValueError(f'unknown member: {ast.unparse(node)}')
+        key = owner + '.' + node.attr
+        return ('enum', owner, imports[key]) if key in imports else ('member', owner, node.attr)
+    if isinstance(node, ast.Call) and api_call_name(node, aliases) == 'Refused':
+        kwargs = {key.arg: key.value for key in node.keywords}
+        args = list(node.args)
+        exc = args.pop(0) if args else kwargs.pop('type', None)
+        if exc is None:
+            raise ValueError('missing exception type in Refused')
+        name = (imports.get(exc.id, exc.id).rsplit('.', 1)[-1] if isinstance(exc, ast.Name) else _literal(exc, {}))
+        if not isinstance(name, str):
+            raise ValueError('unresolved exception type in Refused')
+        return Refused, Refused(name, *(_literal(arg, {}) for arg in args),
+                                **{key: _literal(value, {}) for key, value in kwargs.items()})
+    constructors = {'decimal.Decimal': Decimal, 'datetime.date': date, 'datetime.datetime': datetime,
+                    'datetime.timedelta': timedelta}
+    available = {name: constructors[path] for name, path in imports.items() if path in constructors}
+    sdk = {'D': Decimal, 'date': date, 'datetime': datetime, 'timedelta': timedelta}
+    available.update((name, sdk[kind]) for name, kind in aliases.items() if kind in sdk)
+    value = _literal(node, available)
+    if isinstance(value, Decimal) and not value.is_finite():
+        raise ValueError('non-finite decimal')
+    return type(value), value
+
+
+def _case(node, imports, aliases):
+    """Separate the identity of a row from the result and justification someone can edit."""
+    values = {key.arg: key.value for key in node.keywords}
+    if node.args or None in values or not {'expect', 'why'} <= values.keys():
+        raise ValueError('incomplete literal row')
+    expected = values.pop('expect')
+    reason = values.pop('why')
+    retired = values.pop('retired', None)
+    fields = tuple((name, _row_value(value, imports, aliases)) for name, value in sorted(values.items()))
+    answer = _row_value(expected, imports, aliases), _row_value(reason, imports, aliases)
+    inputs = ' '.join(f'{key}={ast.unparse(values[key])}' for key in sorted(values))
+    record = dict(inputs=inputs, retired=retired is not None and isinstance(retired, ast.Constant) and retired.value)
+    return fields, answer, record, f'expect {ast.unparse(expected)} (why: {ast.unparse(reason)})'
+
+
+def _cases(calls):
+    """Keep one bucket per input. An unresolved registration cannot establish a removal."""
+    buckets, unknown = {}, []
+    for node, imports, aliases in calls:
+        try:
+            if node is None:
+                raise ValueError('conditional or indirect row registration')
+            key, answer, record, text = _case(node, imports, aliases)
+            buckets.setdefault(key, []).append((answer, text, record))
+        except (ValueError, TypeError, ArithmeticError) as error:
+            unknown.append(str(error) or type(error).__name__)
+    return buckets, unknown
+
+
+def _changes(rid, old, new):
+    """Cancel exact matches first so reordering repeated inputs never changes the judgement."""
+    from .signals import Line, not_compared
+    before, old_unknown = _cases(old)
+    now, new_unknown = _cases(new)
+    if old_unknown or new_unknown:
+        yield not_compared(f'rule {rid} rows', old_unknown + new_unknown, needs_review=True)
+    ordinal = 0
+    for key in dict.fromkeys([*before, *now]):
+        remaining = list(now.get(key, ()))
+        missing = []
+        for case in before.get(key, ()):
+            match = next((i for i, other in enumerate(remaining) if other[0] == case[0]), None)
+            if match is not None:
+                remaining.pop(match)
+            elif not case[2]['retired']:
+                missing.append(case)
+        for _, text, record in missing:
+            if not remaining and new_unknown:
+                continue
+            after = remaining.pop(0)[1] if remaining else 'removed'
+            ordinal += 1
+            yield Line('loosened', f'loosened:row:{rid}', str(ordinal),
+                       f'rule {rid} row {record["inputs"]}: {text} -> {after}',
+                       "name it in your report; ask before changing the owner's decision unless newer owner words replace it")
+        for _, text, record in remaining:
+            if not old_unknown and not record['retired']:
+                ordinal += 1
+                yield Line('recorded', f'recorded:row:{rid}', str(ordinal),
+                           f'rule {rid} row {record["inputs"]} added: {text}')
 
 
 def check(cfg, base=None):
-    """Compare Git's baseline, never a cache that might already have forgotten a deleted rule."""
+    """Return whole-rule errors and separate nonblocking edits to registered examples."""
+    from .config import intent_files
     from .owners import baseline
     revision = baseline(cfg, base)
     if revision is None:
-        return []      # the report names the unavailable comparison; it cannot establish a history regression
-    previous = scan(cfg, _texts(cfg, revision, cfg.rel(cfg.intent)))
-    current = scan(cfg)
-    red = []
-    superseded = {old for rule in current['rules'].values() for old in rule.get('supersedes', [])}
-    for rid, old in previous['rules'].items():
-        new = current['rules'].get(rid)
-        if new is None:
-            if rid not in superseded:
-                red.append(f'rule removed without supersedes= or retired=: {rid} ({old["file"]})')
-            continue
-        cases = [row['fields'] for row in new['row_records']]
-        for row in old['row_records']:
-            if row['retired'] or row['fields'] in cases:
-                continue
-            red.append(f'row removed or narrowed without retired=: {rid} {old["file"]}:{row["line"]} -> retain the case or retire it with a reason')
-    return red
+        return [], []
+    previous = _texts(cfg, revision, cfg.rel(cfg.intent))
+    current = {cfg.rel(path): normalize_newlines(path.read_bytes()) for path in intent_files(cfg)}
+    if previous == current:
+        return [], []
+    then, now = {}, {}
+    old = scan(cfg, previous, registrations=lambda *args: _registered(*args, then))
+    new = scan(cfg, current, registrations=lambda *args: _registered(*args, now))
+    red, notices = [], []
+    for rid, rule in old['rules'].items():
+        if rid not in new['rules']:
+            red.append(f'rule removed without supersedes= or retired=: {rid} ({rule["file"]})')
+        else:
+            notices.extend(_changes(rid, then.get(rid, ()), now.get(rid, ())))
+    for rid in sorted(new['rules'].keys() - old['rules'].keys()):
+        notices.extend(_changes(rid, (), now.get(rid, ())))
+    return red, notices
+
+
+def row_changes(cfg, revision, touched=None):
+    """Native and static runs need only row notices. The check wrapper already owns its comparison."""
+    if not revision or not cfg.intent.is_dir():
+        return []
+    if touched is not None and not any((cfg.root / rel).is_relative_to(cfg.intent) for rel in touched):
+        return []
+    return check(cfg, revision)[1]
 
 
 _BLAME_ROW = re.compile(rb'([0-9a-f]{40}(?:[0-9a-f]{24})?) [0-9]+ ([0-9]+)(?: [0-9]+)?')

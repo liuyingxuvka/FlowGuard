@@ -28,7 +28,9 @@ def api_aliases(tree):
         if isinstance(node, ast.ImportFrom) and node.module in modules:
             for name in node.names:
                 if name.name == '*':
-                    aliases.update({key: key for key in ('rule', 'row', 'flow', 'Node', 'Read', 'Relation')})
+                    exports = api.__all__ if node.module == 'flowguard.intent.api' else (
+                        'rule', 'row', 'flow', 'Node', 'Read', 'Relation', 'D', 'Refused')
+                    aliases.update({key: key for key in exports})
                 else:
                     aliases[name.asname or name.name] = name.name
         elif isinstance(node, ast.ImportFrom) and node.module == 'flowguard':
@@ -128,7 +130,7 @@ def sdk_statement_aliases(tree):
 
     aliases = {}
     definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    supported = {'@module', 'rule', 'flow', 'Node', 'Read', 'Relation'}
+    supported = {'@module', *api.__all__}
     for statement in tree.body:
         yield statement, aliases
         value = statement.value if isinstance(statement, (ast.Expr, ast.Assign, ast.AnnAssign)) else None

@@ -482,7 +482,30 @@ def remember_baseline(cfg, *, new_task=False, map_upgrade=None, notice=None):
     return head, ''
 
 
-def scan(cfg, texts=None, *, literal_sites=False):
+def row_binding(node, aliases, bindings, imports=None, seen=()):
+    """Bind a single example or a flat literal sequence. Nested groups are not rows."""
+    unknown = (None, imports, aliases)
+    if isinstance(node, ast.Name) and node.id in bindings and node.id not in seen:
+        held = bindings[node.id]
+        if isinstance(held, ast.AST):
+            return row_binding(held, aliases, bindings, imports, (*seen, node.id))
+        return held
+    if isinstance(node, ast.Call) and api_call_name(node, aliases) == 'row':
+        return node, imports, aliases
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return [entry for arg in node.elts for entry in row_arguments(arg, aliases, bindings, imports, seen)]
+    return unknown
+
+
+def row_arguments(node, aliases, bindings, imports=None, seen=()):
+    spread = isinstance(node, ast.Starred)
+    value = row_binding(node.value if spread else node, aliases, bindings, imports, seen)
+    if isinstance(value, list) == spread:
+        return value if spread else [value]
+    return [(None, imports, aliases)]
+
+
+def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
     """Static screen/history facts from text or bytes, or just direct SDK sites with literal bindings."""
     texts = texts if texts is not None else {cfg.rel(p): p.read_bytes() for p in intent_files(cfg)}
     rules, errors, lines = {}, [], 0
@@ -515,7 +538,7 @@ def scan(cfg, texts=None, *, literal_sites=False):
         scopes = dict(sdk_statement_aliases(tree)) if literal_sites else {}
         bindings = {} if literal_sites else {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
                                              for target in node.targets if isinstance(target, ast.Name)}
-        names = {}
+        names, declarations = {}, {}
         imported = {}
         module = '.'.join(Path(relative).with_suffix('').parts)
         for node in tree.body:
@@ -534,7 +557,7 @@ def scan(cfg, texts=None, *, literal_sites=False):
                 values = {k.arg: _literal(k.value) for k in decorator.keywords}
                 if identifier in rules:
                     errors.append(dict(file=relative, line=function.lineno, msg=f'duplicate declaration {identifier}'))
-                names[function.name] = identifier
+                names[function.name] = declarations[function] = identifier
                 identifiers[module + '.' + function.name] = identifier
                 rules[identifier] = dict(id=identifier, decides=values.get('decides', ''), source=values.get('source', ''),
                     kind='rule', file=relative, line=function.lineno, quote=values.get('quote'),
@@ -543,6 +566,8 @@ def scan(cfg, texts=None, *, literal_sites=False):
                 field_node = next((k.value for k in decorator.keywords if k.arg == 'fields'), None)
                 rules[identifier]['fields'] = {_literal(key): ast.unparse(value) for key, value in zip(field_node.keys, field_node.values)} if isinstance(field_node, ast.Dict) else {}
                 rules[identifier]['direct_anchors'] = list(rules[identifier]['anchors'])
+        if registrations is not None and declarations:
+            registrations(tree, declarations, module)
         calls = ((node, aliases) for node in ast.walk(tree) if isinstance(node, ast.Call))
         if literal_sites:
             calls = ((node.value, names) for node, names in scopes.items()
@@ -569,28 +594,22 @@ def scan(cfg, texts=None, *, literal_sites=False):
                 continue
             if call.func.attr != 'rows':
                 continue
-            def rows(node, seen=()):
-                if isinstance(node, ast.Call) and api_call_name(node, aliases) == 'row':
-                    return [node]
-                if isinstance(node, ast.Starred):
-                    return rows(node.value, seen)
-                if isinstance(node, (ast.List, ast.Tuple)):
-                    return [row for child in node.elts for row in rows(child, seen)]
-                if isinstance(node, ast.Name) and node.id in bindings and node.id not in seen:
-                    return rows(bindings[node.id], (*seen, node.id))
-                errors.append(dict(file=relative, line=call.lineno, msg='row registration unresolved by AST: ' + ast.unparse(node)))
-                return []
-            for row in [row for argument in call.args for row in rows(argument)]:
-                inputs = {k.arg: k.value for k in row.keywords if k.arg is not None and k.arg not in {'expect', 'why', 'retired'}}
-                fields = {name: ast.dump(value, include_attributes=False) for name, value in inputs.items()}
-                values = {k.arg: _literal(k.value) for k in row.keywords}
-                retired = values.get('retired')
-                expect = next((ast.dump(k.value, include_attributes=False) for k in row.keywords if k.arg == 'expect'), '')
-                literal_inputs = all(k.arg is not None for k in row.keywords) and all(map(is_literal, inputs.values()))
-                shown = ' '.join(f'{name}={ast.unparse(value)}' for name, value in sorted(inputs.items())) if literal_inputs else ''
-                item['row_records'].append(dict(fields=fields, expect=expect, line=row.lineno, retired=retired,
-                                                why=values.get('why', ''), inputs=shown))
-                item['retired' if retired else 'rows'] += 1
+            for argument in call.args:
+                for row, _, _ in row_arguments(argument, aliases, bindings):
+                    if row is None:
+                        errors.append(dict(file=relative, line=call.lineno,
+                                           msg='row registration unresolved by AST: ' + ast.unparse(argument)))
+                        continue
+                    inputs = {k.arg: k.value for k in row.keywords if k.arg is not None and k.arg not in {'expect', 'why', 'retired'}}
+                    fields = {name: ast.dump(value, include_attributes=False) for name, value in inputs.items()}
+                    values = {k.arg: _literal(k.value) for k in row.keywords}
+                    retired = values.get('retired')
+                    expect = next((ast.dump(k.value, include_attributes=False) for k in row.keywords if k.arg == 'expect'), '')
+                    literal_inputs = all(k.arg is not None for k in row.keywords) and all(map(is_literal, inputs.values()))
+                    shown = ' '.join(f'{name}={ast.unparse(value)}' for name, value in sorted(inputs.items())) if literal_inputs else ''
+                    item['row_records'].append(dict(fields=fields, expect=expect, line=row.lineno, retired=retired,
+                                                    why=values.get('why', ''), inputs=shown))
+                    item['retired' if retired else 'rows'] += 1
     def refs(node, names, imported):
         if isinstance(node, ast.Constant):
             return [node.value] if isinstance(node.value, str) else []
