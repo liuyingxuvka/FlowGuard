@@ -623,6 +623,9 @@ cbe61516cb8b76349b3ddef844570d0faee47d69eade180dac6751b1a7fb8757  ./u16e-full-co
 0115898264e708d5d92861723f4ac9e27b64922942b165d55003139628f0f6d4  ./u16e-full-copy-comparison/candidate-first.patch
 32bf6bf25732fed5ae2429e2aa3a666ec334e0944d9bc88a47dfb827437b9274  ./u16e-full-copy-comparison/witness-after.jsonl
 54cb44fb1229d46ea5dde4974690113c60026892986a6366424919ec8561c6f5  ./u16e-full-copy-comparison/witness-before.jsonl
+b76b61d8caa5e14e572f5823e9acc682601d98402c777e165c44d16fc2bdf3e8  ./u16e-interrupted-report-draft/identity.txt
+85688b6f3e8ad40bf53f77bce5f3f3cb6b937b5191b62b3f5c7aa3c95c8318da  ./u16e-interrupted-report-draft/recovery.md
+6c18425122c1d388a42e467c3abec275f609964fffa7115ce62922da874e6ef0  ./u16e-interrupted-report-draft/source.patch
 605a54414a1388b16472f00d04bc729e5b57489b532b721d85bc293ffc2ff744  ./u16e-native-witness-repair/candidate-native-witness.identity
 33724a57993d595189e71cfc2a7b61d0c4bcd049f3cbec43da8dacf996a83fbf  ./u16e-native-witness-repair/candidate-native-witness.patch
 3a1ca4e819575a3a587209d90eb88e010e30c49feb8b9a5b20bf427bd6d2662f  ./u16e-native-witness-repair/independent-native-witness.json
