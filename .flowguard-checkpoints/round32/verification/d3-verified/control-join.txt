@@ -1,0 +1,7 @@
+unchanged [0, 0]
+indirect [0, 1]
+direct [1, 1]
+no-current-receipt missing receipts
+old-complete-receipt no completed current collection
+without-probe live checks absent or in wrong mode
+wrapper-exit-mismatch command exit does not match the final report

@@ -1,0 +1,367 @@
+{
+  "pin": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "deep": false,
+  "command_exit": 0,
+  "intent_exit": 0,
+  "ordinary_statuses": {
+    "PASSED": 3721,
+    "SKIPPED": 2
+  },
+  "ordinary_digest": "3605a0f57a81bb6c54910615601bd48adad657ece72f46753e4bdb4d729be423",
+  "lines": {
+    "before": 3,
+    "not compared": 25
+  },
+  "ignored": 0,
+  "intent": [
+    {
+      "id": "tests/intent/anchor_connections.py::AUTHORITY_OBSERVATION[flow]",
+      "rule": "AUTHORITY_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 13
+      },
+      "mutants": null,
+      "payload_digest": "cde50ce311798903fc5db8ac62df3b9448b80af2674ca5a0f2988d9af221e749"
+    },
+    {
+      "id": "tests/intent/anchor_connections.py::EXPRESSION_OBSERVATION[flow]",
+      "rule": "EXPRESSION_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 55
+      },
+      "mutants": null,
+      "payload_digest": "9e2d0b7b7acc5fd66c12ee6b8944bcdd3933e04cc904451b834e6cef962c8493"
+    },
+    {
+      "id": "tests/intent/anchor_connections.py::PROGRAM_OBSERVATION[flow]",
+      "rule": "PROGRAM_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 55
+      },
+      "mutants": null,
+      "payload_digest": "682aff67f43263acc264b0d399451cdac44dce756b3f8b200be94734d4b413da"
+    },
+    {
+      "id": "tests/intent/anchor_connections.py::PROJECT_OBSERVATION[flow]",
+      "rule": "PROJECT_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "fde13da7f6149ce99a17317f9164826c844b6f2b8839d075128bb59facbc6bd7"
+    },
+    {
+      "id": "tests/intent/anchor_connections.py::QUOTE_OBSERVATION[flow]",
+      "rule": "QUOTE_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "f84c6ccd2290c895e766091e46ce03b3a52e869224e8252076790bcd2ddff845"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::INTENT_SENTINEL[flowguard.intent.plugin.sentinel:cells]",
+      "rule": "INTENT_SENTINEL",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "4b91701a21acb7b5387c3e04f77507f00f4107047377f7f50c6aa2ba4f829f29"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::INTENT_SENTINEL[flowguard.intent.plugin.sentinel:rows]",
+      "rule": "INTENT_SENTINEL",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "e0a4da3bd88587b899ee2094aa7d012b7d4ccb7ffb34bcb0826ea095622c1110"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::INTENT_SENTINEL[rules]",
+      "rule": "INTENT_SENTINEL",
+      "verdict": "ok",
+      "kind": "rules",
+      "counts": {
+        "red": 0,
+        "grey": 0
+      },
+      "mutants": null,
+      "payload_digest": "eaa7cda39b7fb733030321ee380193d082c23b4c3aa69879e0daffcb9ee8a958"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::PROJECT_CODE[flowguard.structure.paths.project_code:cells]",
+      "rule": "PROJECT_CODE",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "921222d7df1f219487edc6f52238229ba23db0c782cc149933f15c13c5124a32"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::PROJECT_CODE[flowguard.structure.paths.project_code:rows]",
+      "rule": "PROJECT_CODE",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "a38142941c72b54fbc6ec320c3cdad29d18a6941d47b3f1eb0f267e2779baebf"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::PROJECT_CODE[rules]",
+      "rule": "PROJECT_CODE",
+      "verdict": "ok",
+      "kind": "rules",
+      "counts": {
+        "red": 0,
+        "grey": 0
+      },
+      "mutants": null,
+      "payload_digest": "a7fc3c5eb6cd2ffa86a03e144d85658d2af350df0cae9868515a53f85a17f2f5"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::QUOTE_WORDS[flowguard.intent.sources.authority:cells]",
+      "rule": "QUOTE_WORDS",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "cbb777c2fa41bf223f050acc40031d94e2dd018e4355d7bc8372df8dbaf31738"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::QUOTE_WORDS[flowguard.intent.sources.authority:rows]",
+      "rule": "QUOTE_WORDS",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "72101d1e222ee8cf6ed60b29eed1bf11a81fe56d9b35b4cbc5ea15fa27892af1"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::QUOTE_WORDS[flowguard.map.requests.quote_matches:cells]",
+      "rule": "QUOTE_WORDS",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "b924f4a85037c4e7612f82367010c827f59356ecfe3c522e5d39a604ae5e3318"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::QUOTE_WORDS[flowguard.map.requests.quote_matches:rows]",
+      "rule": "QUOTE_WORDS",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "1e83b4e7618ef2948535b7a6fe732a3a9128c97bd17103b70454124384026179"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::QUOTE_WORDS[rules]",
+      "rule": "QUOTE_WORDS",
+      "verdict": "ok",
+      "kind": "rules",
+      "counts": {
+        "red": 0,
+        "grey": 0
+      },
+      "mutants": null,
+      "payload_digest": "1e7eb27b6d50d361c5b0419330ea40152e84ff7eea95befde2569c2da80fe365"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::REQUEST_BYTES[flowguard.map.records.write_once:cells]",
+      "rule": "REQUEST_BYTES",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "59e497162fcbcda2896835f8a1b7e397805d1bdfd5d04a0bed7b496e97cf6462"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::REQUEST_BYTES[flowguard.map.records.write_once:rows]",
+      "rule": "REQUEST_BYTES",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "8977ebbd5e14efa29355fe27ec5792ababff510021f4ff27dc63aded51e96139"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::REQUEST_BYTES[flowguard.map.requests.store_request:cells]",
+      "rule": "REQUEST_BYTES",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "cc9234c12f340e9feef065f392ead15c4998aecbfab0300d48a96c42d3629833"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::REQUEST_BYTES[flowguard.map.requests.store_request:rows]",
+      "rule": "REQUEST_BYTES",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "133ac90b55157359022a51e77d3f44f7033efe59b5463cdbeb14657909f88369"
+    },
+    {
+      "id": "tests/intent/archive_and_sources.py::REQUEST_BYTES[rules]",
+      "rule": "REQUEST_BYTES",
+      "verdict": "ok",
+      "kind": "rules",
+      "counts": {
+        "red": 0,
+        "grey": 0
+      },
+      "mutants": null,
+      "payload_digest": "c94044db24914d6889588b70c221b7b27c2153348159176c696e71d175fec4c8"
+    },
+    {
+      "id": "tests/intent/literal_rows.py::ROW_LITERALS[flowguard.intent.loader.is_literal:cells]",
+      "rule": "ROW_LITERALS",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "cd03a52dc30e6f7b26b38c6137b212fd51f4de131eae49bd2587ce46af3f13ad"
+    },
+    {
+      "id": "tests/intent/literal_rows.py::ROW_LITERALS[flowguard.intent.loader.is_literal:rows]",
+      "rule": "ROW_LITERALS",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "d186fcdd649488eeac67e74f5a05f39475ce78b93ac46da7c48dceaeb4122f34"
+    },
+    {
+      "id": "tests/intent/literal_rows.py::ROW_LITERALS[flowguard.intent.loader.literal_problems:cells]",
+      "rule": "ROW_LITERALS",
+      "verdict": "grey",
+      "kind": "cells",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "6914e7264738d2c4d8b33dbe6ff84f7b5ae5e072e9293d261c0eda6fa6a4c73c"
+    },
+    {
+      "id": "tests/intent/literal_rows.py::ROW_LITERALS[flowguard.intent.loader.literal_problems:rows]",
+      "rule": "ROW_LITERALS",
+      "verdict": "grey",
+      "kind": "rows",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "767da8385a324a03a676f130a3d4f927914ebe80eab5c29429f827f7dc746bab"
+    },
+    {
+      "id": "tests/intent/literal_rows.py::ROW_LITERALS[rules]",
+      "rule": "ROW_LITERALS",
+      "verdict": "ok",
+      "kind": "rules",
+      "counts": {
+        "red": 0,
+        "grey": 0
+      },
+      "mutants": null,
+      "payload_digest": "baf7a9fbda60b3f7df6f7f6625195c42f10ac7522763d245876cc78cb42d56e0"
+    },
+    {
+      "id": "tests/intent/request_byte_connections.py::RECORD_BYTES_OBSERVATION[flow]",
+      "rule": "RECORD_BYTES_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 3
+      },
+      "mutants": null,
+      "payload_digest": "5daf223b4c7f1e091bd82929096834bc99ea67ebcc7379531324b5b76023ece3"
+    },
+    {
+      "id": "tests/intent/request_byte_connections.py::REQUEST_BYTES_OBSERVATION[flow]",
+      "rule": "REQUEST_BYTES_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 6
+      },
+      "mutants": null,
+      "payload_digest": "5ad60aeee2ce416b1caab372b5c5bc1812370b4b3de070c3b7e78848677993d3"
+    },
+    {
+      "id": "tests/intent/sentinel_observation.py::SENTINEL_OBSERVATION[flow]",
+      "rule": "SENTINEL_OBSERVATION",
+      "verdict": "grey",
+      "kind": "flow",
+      "counts": {
+        "red": 0,
+        "grey": 1
+      },
+      "mutants": null,
+      "payload_digest": "dda116e9679c5ac8acee65ea093e366f9f1baf8e585054147ec004fc5e48b710"
+    }
+  ],
+  "fully_drained": true
+}
