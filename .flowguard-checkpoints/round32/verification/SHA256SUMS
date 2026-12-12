@@ -392,6 +392,9 @@ d716a39e8be47fa2ca65e24e3529183c206ff4eb15eede9815ba03f9122bdb5e  ./later-count-
 0fb482c109632da48d41e41515dd731446bc700874a991ac16dd19b3f63b8f1e  ./later-unit-synthetic-controls/u10d-baseline-counts.json
 9b837619ffff36b9c8faea831a1680a04b074443525a4c9edfb42fe2caaf5d40  ./later-unit-synthetic-controls/u10d-native-verify.py
 7a2b9537f5dd73d1330d7b1f31451e5b2f0c295ff4ea9c3be32a8de98eea3d7b  ./later-unit-synthetic-controls/u28b-synthetic-census.tar.gz
+10b0b19837d34213712f4b76c346adfc0efd1ecf27f7152c13d374c9460729cd  ./lookup-routing/controls.json
+f8f403a007f57abbc2e0f54470ef24e3f85e959a0f2dae44234a76e37130e230  ./lookup-routing/routing-only.patch
+aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./lookup-routing/synthetic-hardset.json
 f8615cbf4e27bd2bfbe51440373fe14724d0000022ec30230d34f8e2e63453c4  ./merged-report-baseline-example/controlled-alternation.log
 10f924054aba6e8a115eb74bb0a55f0df1f4a9786122c1761b7d9c67661a74c3  ./merged-report-baseline-example/diagnosed.json
 29a2bad41a9773b68137d8260ae059c73bea33386a5421840dfd5fbbd74adc32  ./merged-report-baseline-example/node.json
