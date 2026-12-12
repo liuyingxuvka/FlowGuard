@@ -81,6 +81,9 @@ class Findings:
     lines: list = field(default_factory=list)       # signals.Line of their final kind (impact, loosened, not compared)
     ran: set = field(default_factory=set)           # the families whose checks judged the whole project in this run
                                                     # (a known entry's `known fixed?`; `families_ran`)
+    copy_replay: dict = field(default_factory=dict) # (complete, candidate IDs) by registered reference name
+    copy_entry_coverage: dict = field(default_factory=dict)  # current coverage of each ordinary known entry
+    copy_source: str | None = None                  # sources of the structural census reused by check
     touched_functions: frozenset = frozenset()      # what this change edits or adds: a finding's member there is
     touched_files: frozenset = frozenset()          # touched (`deliver`); files for a file-level member
     old_parameters: frozenset = frozenset()         # the same names whose copies took the different parameters they
@@ -105,6 +108,7 @@ class Findings:
         for phase, seconds in other.phase_seconds.items():
             self.phase_seconds[phase] = self.phase_seconds.get(phase, 0.0) + seconds
         self.ran |= other.ran
+        self.copy_replay.update(other.copy_replay)
         self.touched_functions |= other.touched_functions
         self.touched_files |= other.touched_files
         self.old_parameters |= other.old_parameters
@@ -2602,12 +2606,16 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
         found.extend(discover(cfg, graph, index, change, everything=everything))
         found.extend(changed_alone(cfg, graph, index, change))
     found.issues = sources.remaining_finding_sites(cfg, graph, found.issues)
-    found = families_ran(health.assess(found), index)
+    found = families_ran(health.assess(found), index, change=change)
     found.summary.update(backlog=backlog, backlog_context=context, backlog_clean=not change.files)
+    if any(entry.finding.startswith('copies:') for entry in found.known):
+        found.copy_source = _copy_census_source(graph, context)
     if found.reviews:
         found.summary['backlog_reviews'] = True
     found.ran.add('pair')
     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
+    if found.reviews:
+        health.add_expired_reviews(change, found, everything=everything)
     copy_peer_started = time.perf_counter()
     if change.files and copies.issues:
         found.lines.extend(health.copy_peer_impacts(found.issues, change.touched(), found.known, change.renames_only))
@@ -2807,7 +2815,7 @@ def _kind_of(value):
 
 # ---- copy discovery against a registered reference ----------------------------------------------------
 
-def _functions(graph, cfg):
+def _functions(graph, cfg, *, missing=None):
     """Callable module-level production functions and unreadable mapped files with their failures."""
     from pathlib import Path
     from flowguard.structure.store import shape_list
@@ -2829,6 +2837,8 @@ def _functions(graph, cfg):
                 unreadable[file] = f'{type(error).__name__}: {error}'
         node = trees[file].get(qual)
         if node is None:
+            if missing is not None and not qual.startswith('<'):
+                missing.add(ident)
             continue
         if (file, '') not in trees:
             trees[(file, '')] = _module_literals(ast.parse(sources[file]))
@@ -3000,13 +3010,17 @@ def discover(cfg, graph, index, change, *, everything=False):
             found.lines.extend(_matching_body_leads(graph, added))
         return found
     started = time.perf_counter()
-    functions, unreadable = _functions(graph, cfg)
+    missing = set()
+    functions, unreadable = _functions(graph, cfg, missing=missing)
     found.lines.extend(_unreadable_copy_sources(unreadable))
     rare = _rare_numbers(graph)
     by_id = {row['id']: row for row in functions}
     registered = {a.target for a in index.entries if a.kind == 'sensor'}
+    census_complete = missing <= registered
     candidates_seen, complete = 0, not unreadable  # complete: every candidate of every reference compared
     for owner in owners:
+        replayed, targets = found.copy_replay.get(owner.name, (True, frozenset()))
+        found.copy_replay[owner.name] = False, targets
         home = by_id.get(owner.target)
         if home is None:
             complete = False
@@ -3019,7 +3033,10 @@ def discover(cfg, graph, index, change, *, everything=False):
                  or row['file'] in change.files]
         candidates_seen += len(candidates)
         complete = complete and len(shown) == len(candidates)       # all of them only with --all or a new reference
+        all_compared = census_complete and home['simple'] is not None and len(shown) == len(candidates)
+        targets = targets | {owner.target} | {row['id'] for row in candidates}
         if not shown:
+            found.copy_replay[owner.name] = replayed and all_compared, targets
             continue
         # One row set for all: the owner's classes, fixed representatives and every compared function's literals.
         rows, reason = _classes(cfg, owner, list(dict.fromkeys(
@@ -3037,7 +3054,9 @@ def discover(cfg, graph, index, change, *, everything=False):
         for row in shown:
             result, _ = _replay(row, rows, names)
             outcomes = result['now'] if result is not None else ()
-            compared = [_same(a, b) for a, b in zip(outcomes, reference['now']) if _same(a, b) is not None]
+            pairs = [_same(a, b) for a, b in zip(outcomes, reference['now'])]
+            compared = [match for match in pairs if match is not None]
+            all_compared = all_compared and len(compared) == len(rows)
             if not compared:
                 unclear = True          # it cannot run, or has no comparable input
                 continue
@@ -3049,6 +3068,7 @@ def discover(cfg, graph, index, change, *, everything=False):
                           for a, b in [(outcomes[index], reference['now'][index])] if _same(a, b) is False), None)
             groups.setdefault((category, first), []).append((row, outcomes))
         complete = complete and not unclear
+        found.copy_replay[owner.name] = replayed and all_compared, targets
         order = {'copy': 0, 'diverged copy': 1}
         for (category, _), group in sorted(groups.items(), key=lambda item: (order[item[0][0]], item[1][0][0]['id'])):
             members = [row for row, _ in group]
@@ -3131,7 +3151,7 @@ def _references(index):
 STRUCTURAL_COPIES, COPY_DISCOVERY = 'structural copies', 'copy discovery'     # the two checks naming `copies:` findings
 
 
-def families_ran(found, index):
+def families_ran(found, index, *, change=None):
     """Put into `found.ran` the families every check of which judged the whole project in this run, as a known
     entry's `known fixed?` needs (`signals.deliver`): the checks add their family themselves, except `copies`, whose
     findings come from two checks: the structural one (`health.copies`, every run) and copy discovery (`discover`,
@@ -3142,7 +3162,204 @@ def families_ran(found, index):
         found.ran.add('copies')
     else:
         found.ran.discard('copies')
+    if change is not None and STRUCTURAL_COPIES in found.ran:
+        found.copy_entry_coverage = _copy_entry_coverage(found, index, change)
     return found
+
+
+def _copy_entry_coverage(found, index, change):
+    """Evidence by saved entry, independent of whole-family coverage used by known removals."""
+    from ..structure.readers.registry import ECMA, language_for
+
+    entries = [entry for entry in found.known if entry.finding.startswith('copies:')]
+    if not entries:
+        return {}
+    graph = change.graph
+    if any(language_for(path) in ('python', *ECMA) for (path,) in graph.con.execute(
+            "SELECT path FROM file WHERE is_test=0 AND parse_error != ''")):
+        # A production file with no facts could hide a same-name function or a reference.
+        return dict.fromkeys((entry.id for entry in entries), False)
+    references = [anchor for anchor in index.entries
+                  if anchor.kind == 'sensor' and anchor.owner and anchor.source_role == 'production']
+    registered = {anchor.target for anchor in index.entries if anchor.kind == 'sensor'}
+    lost, exclusions, unknown = _lost_copy_scope(change, references)
+    if unknown:
+        return dict.fromkeys((entry.id for entry in entries), False)
+    hidden_python = any(language_for(path) == 'python' and (names is None or names)
+                        for path, names in exclusions.items())
+    bad_names = {issue.name for issue in index.issues if issue.level == 'red'}
+    coverage = {}
+    for entry in entries:
+        _, _, name = entry.finding.partition(':')
+        members = _known_copy_members(graph, entry)
+        targets = set(members)
+        relevant = [anchor for anchor in references if anchor.name == name or anchor.target in targets]
+        structural = _structural_copy_sites(name, members.values())
+        if (name in bad_names or any(old_name == name or site in entry.sites for old_name, site in lost)
+                or hidden_python and relevant or _hidden_copy_name(name, exclusions)
+                or any(anchor.issues or anchor.name in bad_names
+                       or not found.copy_replay.get(anchor.name, (False, ()))[0] for anchor in relevant)):
+            coverage[entry.id] = False
+            continue
+        replay_members = found.copy_replay.get(name, (False, frozenset()))[1]
+        executable = {node for node, (path, _) in members.items() if language_for(path) == 'python'}
+        same_name = [anchor for anchor in relevant if anchor.name == name]
+        omitted = executable - replay_members if same_name else set()
+        if structural and not (targets & registered):
+            coverage[entry.id] = not omitted or _old_structural_copy(change, index, entry.finding, members,
+                                                                    omitted, same_name)
+        elif (targets & registered) - replay_members or omitted:
+            coverage[entry.id] = False
+        elif executable and executable <= replay_members:
+            coverage[entry.id] = True
+    return coverage
+
+
+def _lost_copy_scope(change, references):
+    """Earlier production references and source paths this change removed from the comparison."""
+    from ..structure.readers.registry import ECMA, language_for
+    from .anchors import comment_agreements
+
+    if not change.baseline:
+        return set(), {}, False
+    excluded, unknown = change.newly_excluded()
+    if unknown:
+        return set(), {}, True
+    moved = change.renamed()
+    current = {(anchor.name, f'{anchor.file}:{anchor.qual}') for anchor in references}
+    lost, hidden = set(), {}
+    readers = change.graph.capabilities().get('languages', {})
+    for file in change.baseline_paths() | excluded.keys():
+        if is_test_file(file):
+            continue
+        language = language_for(file)
+        if file not in excluded:
+            rows = change.old_part(file, 'anchors')
+        elif language == 'python' or language in ECMA and readers.get(language, {}).get('parsed'):
+            facts = change.graph._baseline_record(change.baseline, file, excluded[file], ('parse_error', 'nodes', 'anchors'))
+            rows = facts.get('anchors')
+            hidden[file] = None if not facts or facts['parse_error'] else {
+                node['qual'] for node in facts['nodes'] if node['kind'] == 'function'
+                and '.' not in node['qual'] and not node['qual'].startswith('<')}
+        elif language in ECMA:
+            # Read no grammar solely for an excluded file. Its potential copy names are unknown.
+            hidden[file] = None
+            raw = change.graph._baseline_bytes(change.baseline, file)
+            rows = comment_agreements(read_source(change.graph.root / file, data=raw), excluded[file], file)
+        else:
+            continue
+        for row in rows or ():
+            if row['kind'] == 'sensor' and row.get('owner'):
+                site = f'{moved.get(file, file)}:{row["qual"]}'
+                lost.add((row['name'], site))
+    return lost - current, hidden, False
+
+
+def _hidden_copy_name(name, hidden):
+    """An excluded function matching the record's structural name can still be in its old group."""
+    from .health import _extra_copy_name
+
+    if '@' in name:
+        label = 'copies:' + name.partition('@')[0]
+        return any(names is None or any(_extra_copy_name(qual, file).partition('@')[0] == label for qual in names)
+                   for file, names in hidden.items())
+    qualifiers = set(name.split('+'))
+    return any(names is None or names & qualifiers for names in hidden.values())
+
+
+def _known_copy_members(graph, entry):
+    """The entry's resolved production functions at the exact paths and symbols it saved."""
+    members = {}
+    for site, (nodes, _) in zip(entry.sites, entry.resolved):
+        path, _, symbol = site.rpartition(':')
+        if len(nodes) != 1:
+            continue
+        [node] = nodes
+        current = graph.con.execute(
+            "SELECT n.file,n.qual FROM node n JOIN file f ON f.path=n.file "
+            "WHERE n.id=? AND n.kind='function' AND f.is_test=0 AND f.parse_error=''", (node,)).fetchone()
+        if current == (path, symbol) and '.' not in symbol and not symbol.startswith('<'):
+            members[node] = current
+    return members
+
+
+def _structural_copy_sites(name, members):
+    """Recognize the ordinary, combined and anchored identities emitted by the structural copy check."""
+    from .health import _extra_copy_name
+
+    paths = {}
+    for path, qual in members:
+        paths.setdefault(qual, set()).add(path)
+    if '@' in name:
+        return any(len(files) > 1 and any(_extra_copy_name(qual, file) == f'copies:{name}' for file in files)
+                   for qual, files in paths.items())
+    qualifiers = name.split('+')
+    if qualifiers != sorted(set(qualifiers)):
+        return False
+    groups = [paths.get(qual, set()) for qual in qualifiers]
+    return len(groups[0]) > 1 and all(files == groups[0] for files in groups[1:])
+
+
+def _old_structural_copy(change, index, name, members, omitted, references):
+    """Disambiguate same-named discovery from the historical structural cohort at these sites."""
+    from .health import copies
+
+    if not change.baseline:
+        return False
+    sites = {f'{file}:{qual}' for file, qual in members.values()}
+    before = change.held('copies before', lambda: copies(change, index, before=True))
+    if not any(issue.name == name and set(issue.review_sites) == sites for issue in before.issues):
+        return False
+    candidates = [_old_copy_row(change, *members[node])[0] for node in sorted(omitted)]
+    if any(row is None for row in candidates):
+        return False
+    for reference in references:
+        home, anchors = _old_copy_row(change, reference.file, reference.qual)
+        if anchors is None:
+            return False
+        was_registered = any(row['kind'] == 'sensor' and row['name'] == reference.name
+                             and row['qual'] == reference.qual and row.get('owner') for row in anchors)
+        # Any shared nontrivial number might have been rare. Test for possible old membership without replay.
+        if was_registered and (home is None or _look_alikes(candidates, home, set(), home['constants'])):
+            return False
+    return True
+
+
+def _old_copy_row(change, file, qual):
+    """The old callable's eligibility data and comments; unknown facts are distinct from a new file."""
+    from ..structure.readers.registry import language_for
+    from ..structure.store import shape_list
+    from .runtime import _functions as definitions
+
+    before = next((path for path, now in change.renamed().items() if now == file), file)
+    if language_for(before) != 'python':
+        return None, ()     # native copy discovery never replays a foreign reference
+    raw = change.graph._baseline_bytes(change.baseline, before)
+    if raw is None:
+        return None, ()
+    facts = change.old_record(before, ('nodes', 'anchors', 'parse_error'))
+    if not facts or facts['parse_error']:
+        return None, None
+    anchors = facts.get('anchors', ())
+    shape = next((node['shape'] for node in facts['nodes'] if node['kind'] == 'function' and node['qual'] == qual), None)
+    source = read_source(change.graph.root / before, data=raw)
+    parsed = change.held(('old copy functions', before), lambda: dict(definitions(ast.parse(source))))
+    node = parsed.get(qual)
+    if shape is None or node is None:
+        return None, anchors
+    return dict(id=f'{before}:{qual}', simple=_simple_parameters(node), constants=_numbers(node),
+                shape=set(shape_list(shape) if isinstance(shape, bytes) else shape)), anchors
+
+
+def _copy_census_source(graph, context):
+    """Bind the static census to the same mapped sources, readers and catalog as later replay."""
+    from . import cache, deps
+
+    generation = cache.map_generation(graph)
+    if generation is None:
+        return None
+    files = list(graph.con.execute('SELECT path,sha,module,parse_error,is_test FROM file ORDER BY path'))
+    return deps.digest((context, generation, files))
 
 
 def _owner_at_baseline(change, owner):
@@ -3306,14 +3523,20 @@ def check_findings(cfg, graph, index, base=None, *, everything=False, static=Non
         return static_findings(cfg, graph, index, base, everything=everything, replay=True, coverage=coverage)
     # Pytest already assembled the static facts. Replay remains outside its session and can add
     # copy issues; the combined summary counts those without running the static checks twice.
-    from . import health
+    from . import cache, health
     change = Change(cfg, graph, baseline(cfg, base))
     found = discover(cfg, graph, index, change, everything=everything).extend(changed_alone(cfg, graph, index, change))
-    checked = health.assess(families_ran(Findings().extend(static).extend(found), index))
+    checked = health.assess(families_ran(Findings().extend(static).extend(found), index, change=change))
+    copy_entries = [entry.id for entry in checked.known if entry.finding.startswith('copies:')]
+    if copy_entries:
+        context = cache.structure_context(cfg, baseline=change.baseline, build=graph.stats['build'])
+        if not static.copy_source or static.copy_source != _copy_census_source(graph, context):
+            checked.copy_entry_coverage = dict.fromkeys(copy_entries, False)
     for key in ('backlog', 'backlog_context', 'backlog_clean'):
         checked.summary[key] = static.summary[key]
     if static.summary.get('backlog_reviews'):
         checked.summary['backlog_reviews'] = True
+        checked.summary['backlog_expired'] = static.summary['backlog_expired']
     return checked
 
 

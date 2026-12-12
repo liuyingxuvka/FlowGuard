@@ -517,14 +517,15 @@ def _baseline_risk_line(inventory, legacy, example):
 
 
 def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=None):
-    from . import ledger
+    from . import ledger, sources
     from ..structure.api import MapHandle
     summary = cache.structure_summary(cfg) or {}
     ledger_enabled = ledger.path(cfg).is_file()
     has_inventory = 'backlog' in summary
     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
         return (), False, False
-    if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
+    if refresh and (has_inventory or ledger_enabled or (cfg.root / sources.KNOWN).is_file()
+                    or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
         held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
         if held is None:
             summary = {}
@@ -1665,7 +1666,7 @@ def _show_legacy_item(cfg, query):
 
 
 def _show_review(cfg, query, entries):
-    from . import anchors, owners
+    from . import anchors, health, owners
     from .differences import display
 
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
@@ -1679,6 +1680,8 @@ def _show_review(cfg, query, entries):
                       *(f'    site {site}' for site in entry.sites)))
     for issue in issues:
         lines.extend((issue.text, *issue.detail))
+    if reason and issues:
+        lines.append(f'Next: review it again with {health.review_command(query)}, or fix it')
     display('\n'.join(lines))
     return 0
 
@@ -2893,7 +2896,8 @@ def static_check(cfg, *, everything=False, base=None):
         lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds, *retired_declarations],
                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
-        standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy)
+        standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy,
+                                           expired=found.summary.get('backlog_expired', ()))
         if standing is not None:
             lines.append(standing)
         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
@@ -2982,7 +2986,8 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
             found.lines.extend(_legacy_lines(ledger.open_legacy(cfg, graph, structured=True)))
         if production_legacy is None:
             production_legacy = ledger.unreviewed_production(cfg, graph)
-        standing = signals.standing_backlog(found.summary['backlog'], production_legacy)
+        standing = signals.standing_backlog(found.summary['backlog'], production_legacy,
+                                           expired=found.summary.get('backlog_expired', ()))
         if standing is not None:
             found.lines.append(standing)
         with graph.con:

@@ -251,11 +251,14 @@ def _known_detail(entry, *, present=False):
     return detail + ((f'finding: {entry.finding}',) if present else ())
 
 
-def _not_found(finding, names, ran):
-    return bool(finding and finding not in names and (finding in ran or family_of(finding) in ran))
+def _not_found(finding, names, ran, *, covered=None):
+    if covered is None:
+        covered = finding in ran or family_of(finding) in ran
+    return bool(finding and finding not in names and covered)
 
 
-def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran=frozenset(), everything=False, extra=()):
+def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran=frozenset(), everything=False,
+            extra=(), copy_entry_coverage=None):
     """(lines, ignored): the findings as `Line`s in KINDS order, and the number of members an `act = "ignore"`
     entry of known.toml covers (counted, never a line).
 
@@ -301,6 +304,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran
         if entry.act not in ACTS:
             raise ValueError(f'known.{entry.id}: act is one of {", ".join(ACTS)}, not {entry.act!r}')
     extra = tuple(extra)
+    copy_entry_coverage = copy_entry_coverage or {}
+    expired = {line.name for line in extra if review_expiry(line)}
     # A coverage line can keep an exact finding unjudged even when the rest of that family ran.
     names = {line.name for line in extra if line.kind == 'not compared' and family_of(line.name)}
     lines, ignored, ignored_entries, said = [], set(), set(), set()
@@ -321,6 +326,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran
         names.add(issue.name)
         verb = issue.broken or BROKEN.get(issue.family, 'was broken at task start')
         copies = issue.family == COPIES
+        replaced = issue.name in expired and (not copies or issue.review_sites)
         members = tuple(dict.fromkeys(part[1] for part in issue.parts if part[1] and isinstance(part[1], str))) if copies else ()
         # one impact line for a finding this change added every member of, when it gives the text naming them all
         joint = bool(issue.joint) and issue.fresh == {part[0] for part in issue.parts}
@@ -360,9 +366,9 @@ def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran
                                           + (f' at {", ".join(named)}{counted}' if named else '') + _asked(entry),
                                           _known_step(entry), named, _known_detail(entry, present=True)))
                         said.add(entry.id)
-                if not speaking and (issue.held or copies):
+                if not speaking and not replaced and (issue.held or copies):
                     before.append((function, places, what, step))
-                elif not speaking:
+                elif not speaking and not replaced:
                     # `same N disagreed at task start on x=3: ...`; a copies line of no input reads on after a colon
                     colon = ': ' if issue.family in BROKEN and not what.startswith('on ') else ' '
                     detail = issue.detail + ((what,) if what and not many else ())
@@ -399,7 +405,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran
     for entry in entries:
         if entry.id in said:
             continue
-        if _not_found(entry.finding, names, ran):
+        if _not_found(entry.finding, names, ran, covered=copy_entry_coverage.get(entry.id)):
             touched = bool(entry.nodes & touched_functions or entry.files & touched_files)
             gone = f'{entry.finding} no longer found'
             step = FIXED_STEPS[entry.act].format(id=entry.id)
@@ -453,6 +459,7 @@ _RECORD_NOTICES = ('loosened', 'recorded')
 PLACES = 3                  # places one line names; more are counted
 STANDING_BACKLOG = 'standing backlog'
 BACKLOG_STEP = 'not blocking; flowguard check --static --all'
+REVIEW_EXPIRED = 'review expired'
 NOT_COMPARED_STEP = 'not a failure'
 # The reason of the one not compared item a vitest run gives when its package's static test did not report to it (a
 # filtered run): the map checks (every agreement, known entry and ledger entry) did not run, so the block explicitly
@@ -551,7 +558,15 @@ def _coverage_visibility(line, functions, files, everything):
     return line
 
 
-def standing_backlog(structure, legacy=None):
+def review_expiry(line):
+    return line.kind == 'before' and line.text.startswith(REVIEW_EXPIRED + ': ')
+
+
+def review_expiry_count(count):
+    return f'{count} review{"s" if count != 1 else ""} expired' if count else ''
+
+
+def standing_backlog(structure, legacy=None, *, expired=()):
     """One snapshot of open structure issues (ID and short name, priority order) and unreviewed legacy fallbacks.
 
     This is transport, not a finding. Reuse the receipt's existing Line shape so static checks, Vitest and
@@ -560,32 +575,40 @@ def standing_backlog(structure, legacy=None):
     structure = list(dict(structure).items())
     legacy = {key: legacy.get(key, 0) for key in ('total', 'broad', 'substitute', 'empty')} if legacy else {}
     if structure or legacy.get('total'):
+        detail = (json.dumps([structure, legacy], separators=(',', ':')),)
+        if expired := sorted(set(expired) & dict(structure).keys()):
+            detail += (json.dumps(expired, separators=(',', ':')),)
         return Line('before', STANDING_BACKLOG, text=STANDING_BACKLOG, step=BACKLOG_STEP,
-                    detail=(json.dumps([structure, legacy], separators=(',', ':')),))
+                    detail=detail)
     return None
 
 
 def _remaining_backlog(snapshot, shown):
     if snapshot is None:
-        return [], {}
+        return [], {}, set()
     named = {line.name for line in shown if line.kind == 'before'}
     named.update(item.removeprefix('finding: ') for line in shown if line.kind == 'known'
                  for item in line.detail if item.startswith('finding: '))
     structure, legacy = json.loads(snapshot.detail[0])
-    return [(name, short) for name, short in structure if name not in named], legacy
+    remaining = [(name, short) for name, short in structure if name not in named]
+    expired = set(json.loads(snapshot.detail[1])) & dict(remaining).keys() if len(snapshot.detail) > 1 else set()
+    return remaining, legacy, expired
 
 
-def _backlog_words(structure, legacy, width=None):
+def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
     """Keep the two totals first; fit priority names and risk counts in the space left by the action."""
     count, total = len(structure), legacy.get('total', 0)
     problem = f'{count} open structure issue{"s" if count != 1 else ""}' if count else ''
+    if note := review_expiry_count(len(expired)):
+        problem += f' ({note})'
     fallback = f'{total} unreviewed legacy fallback{"s" if total != 1 else ""}' if total else ''
     if not (problem or fallback):
         return ''
-    names = [_unarrowed(' '.join(short.splitlines())) for _, short in structure[:PLACES]]
+    names = [_unarrowed(' '.join(short.splitlines())) for _, short in structure[:PLACES]] if examples else []
     categories = [('broad', 'broad except', 'broad except'), ('substitute', 'substitute return', 'substitute'),
                   ('empty', 'empty body', 'empty')]
-    available_risks = [(legacy[key], full, compact) for key, full, compact in categories if total and legacy.get(key)]
+    available_risks = [(legacy[key], full, compact) for key, full, compact in categories if total and legacy.get(key)] \
+        if examples else []
     risks = [f'{number} {full}' for number, full, _ in available_risks]
 
     def words():
@@ -606,17 +629,17 @@ def _backlog_words(structure, legacy, width=None):
     return words()
 
 
-def _standing_line(snapshot, shown, width=WIDTH):
+def _standing_line(snapshot, shown, width=WIDTH, *, examples=True):
     lead = f'before: {STANDING_BACKLOG}: '
     end = f' -> {BACKLOG_STEP}'
-    words = _backlog_words(*_remaining_backlog(snapshot, shown), width - len(lead) - len(end))
+    words = _backlog_words(*_remaining_backlog(snapshot, shown), width - len(lead) - len(end), examples=examples)
     return lead + words + end if words else ''
 
 
 def saved_backlog(snapshot, shown):
     """The saved run's remaining backlog and its complete list of structure IDs, after its detailed findings."""
-    structure, legacy = _remaining_backlog(snapshot, shown)
-    words = _backlog_words(structure, legacy)
+    structure, legacy, expired = _remaining_backlog(snapshot, shown)
+    words = _backlog_words(structure, legacy, expired)
     if not words:
         return []
     return [f'before: {STANDING_BACKLOG}: {words} -> {BACKLOG_STEP}',
@@ -847,6 +870,9 @@ def render_block(lines, *, title, everything=False, files=(), tests_line=''):
         else:
             sections = [('', (line,)) if line.rule_site else (_said(line, names, cap=False), (line,))
                         for line in groups[kind]]
+        if kind == 'before' and snapshot and any(review_expiry(line) for line in groups[kind]):
+            out.append(_daily_review_expiry(sections, names, snapshot))
+            continue
         standing = _standing_line(snapshot, ()) if kind == 'before' else ''
         if standing:
             sections.insert(0, (standing, ()))
@@ -854,6 +880,28 @@ def render_block(lines, *, title, everything=False, files=(), tests_line=''):
             out.append(_compact_kind(kind, sections, names, snapshot if standing else None,
                                      step_reported=test_step if kind == NOT_CHECKED else ''))
     return '\n'.join(out)
+
+
+def _daily_review_expiry(sections, names, snapshot):
+    """Give a touched review first claim on detail space after the two backlog totals."""
+    sections = sorted(sections, key=lambda section: not review_expiry(section[1][0]))
+    standing = _standing_line(snapshot, (), examples=False)
+    prefix = [(standing, ())]
+    rendered = _compact_kind('before', [*prefix, *sections], names, snapshot)
+    if REVIEW_EXPIRED + ': ' in rendered:
+        return rendered
+    compact = []
+    for text, (line,) in sections:
+        if review_expiry(line):
+            heading = line.text.partition('): ')[0] + ')'
+            text = 'before: ' + heading
+        compact.append((text, (line,)))
+    rendered = _compact_kind('before', [*prefix, *compact], names, snapshot)
+    if REVIEW_EXPIRED + ': ' in rendered:
+        return rendered
+    compact = [(f'before: {REVIEW_EXPIRED}: {line.name}' if review_expiry(line) else text, (line,))
+               for text, (line,) in compact]
+    return _compact_kind('before', [*prefix, *compact], names, snapshot)
 
 
 def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reported=''):
@@ -1138,8 +1186,9 @@ def render_health_block(lines, *, title, files=(), inventory=()):
     if unchecked:
         required.append(_compact_kind(NOT_CHECKED, unchecked, names, None))
     reviewed = {item.name for item in items.values() if item.state == 'reviewed'}
+    expired = {line.name for line in lines if review_expiry(line)} & items.keys()
     other = [line for line in lines if line.kind not in ('red', *_RECORD_NOTICES, 'not compared', NOT_CHECKED) and
-             line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items) and
+             line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items or review_expiry(line)) and
              (line.kind != 'known' or line.name not in reviewed)]
 
     guidance = []
@@ -1149,7 +1198,8 @@ def render_health_block(lines, *, title, files=(), inventory=()):
         historical = [item for item in items.values() if item.state != 'reviewed']
         legacy = sum(item.category.startswith('legacy-') for item in historical)
         count = len(historical) - legacy
-        guidance.append(f'Historical findings (non-blocking): {count} open structure, {legacy} unreviewed legacy.')
+        qualifier = f' ({review_expiry_count(len(expired))})' if expired else ''
+        guidance.append(f'Historical findings (non-blocking): {count} open structure{qualifier}, {legacy} unreviewed legacy.')
         guidance.append('Details: python -m flowguard show "<ID>".')
         if any(item.can_review and item.state == 'open' for item in items.values()):
             guidance.append(review_step)
@@ -1159,7 +1209,7 @@ def render_health_block(lines, *, title, files=(), inventory=()):
         if remaining := _standing_line(snapshot, other):
             guidance.append(remaining)
 
-    groups, shared = _health_groups(items.values(), locations)
+    groups, shared = _health_groups((item for item in items.values() if item.name not in expired), locations)
     header = required + guidance
     optional = [_said(_health_advisory(line), names, cap=False) for line in other]
     body, _, _ = _health_body(groups, shared, optional)
@@ -1171,7 +1221,7 @@ def render_health_block(lines, *, title, files=(), inventory=()):
     if _health_size(header) + _health_size(body) <= HEALTH_WIDTH:
         return '\n'.join(header + body)
 
-    remaining = len(items) + len(other)
+    remaining = len(items) - len(expired) + len(other)
     overflow = f'+{remaining} more: {MORE} --full'
     available = HEALTH_WIDTH - _health_size(header) - _health_size((overflow,))
     if available < 0:
@@ -1203,7 +1253,8 @@ def _health_position(places, names, identifier):
 
 def _health_advisory_id(line, names):
     place = _health_position(line.places, names, line.name)
-    return f'{line.kind}: {line.name}' + (f' @{place}' if place else '')
+    label = REVIEW_EXPIRED + ': ' if review_expiry(line) else ''
+    return f'{line.kind}: {label}{line.name}' + (f' @{place}' if place else '')
 
 
 def _health_size(rows):
@@ -2016,7 +2067,8 @@ def collect(deliveries, found=None, *, everything=False):
         rules = found.rules
         ran |= found.ran
     lines, ignored = deliver(issues, touched_functions=functions, touched_files=files, known=known, rules=rules, ran=ran,
-                             everything=everything, extra=extra)
+                             everything=everything, extra=extra,
+                             copy_entry_coverage=found.copy_entry_coverage if found is not None else None)
     return lines, ignored
 
 
