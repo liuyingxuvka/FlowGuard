@@ -154,6 +154,11 @@ d56984614acd6a71df532dcb49f4a0c312511de4c77ef7db8862cff604ea8d59  ./accepted-vit
 28a5c4a98d32cd1801acc936b27e81afb62977730d5ab0cfdd8b89050beb7a15  ./accepted-vitest-partial-runs/focused.receipt
 8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-vitest-partial-runs/ledger.receipt
 3108a73c0ad6129ff006528b59cd1e33755349e573385c3a2107524765446355  ./accepted-vitest-partial-runs/ordinary.receipt
+6e1212fdee95cf680c97f79deafeb7176b89324ebce3da8d99779e1e664c37cb  ./backlog-review-dispatch-initial/candidate-dispatch.identity
+d91e5e299e1982fb6bc242fea854960f6a1fb1205baa488027e4ac94982f6e68  ./backlog-review-dispatch-initial/candidate-dispatch.patch
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./backlog-review-dispatch-initial/dispatch-scope.receipt
+42dbd2ff90f004c7400cb53a54e397185bc616f25744cab172fecda7a3a1f334  ./backlog-review-dispatch-initial/u16d-proof-preflight.md
+f5cb470d13487ee3aab41adf61c4137511f5e13b65e30c6fea3c276d1cbcfc42  ./backlog-review-dispatch-initial/u16e-proof-preflight.md
 6415a4254026d8ffdd1c597b6e885a8698144c7dad6270b4e8b8cd58def95193  ./batch-b-close/batch-b-accepted.json
 60f80b9150933ce05f6dbeece7ed2b67a234e9838f32ceda78ffea36806c660d  ./batch-b-close/u10a-integration-start.json
 515d5122ce5bba05d927c841298b593807e8062a45366db63bb17e007df6967b  ./batch-b-close/u10b-keyed-evidence.md
