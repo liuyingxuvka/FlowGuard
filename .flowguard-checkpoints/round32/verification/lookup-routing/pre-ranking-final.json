@@ -1,0 +1,233 @@
+[
+  {
+    "set": "lantern-caption",
+    "group": "given_task",
+    "index": 1,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "given_task",
+    "index": 2,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "given_task",
+    "index": 3,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "given_task",
+    "index": 4,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "given_task",
+    "index": 5,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "given_task",
+    "index": 6,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "agent_rewrites",
+    "index": 1,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "agent_rewrites",
+    "index": 2,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "agent_rewrites",
+    "index": 3,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "agent_rewrites",
+    "index": 4,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "agent_rewrites",
+    "index": 5,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "agent_rewrites",
+    "index": 6,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "lantern-caption",
+    "group": "controls",
+    "index": 1,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": true
+  },
+  {
+    "set": "lantern-caption",
+    "group": "controls",
+    "index": 2,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": true
+  },
+  {
+    "set": "observed-board",
+    "group": "given_task",
+    "index": 1,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "observed-board",
+    "group": "given_task",
+    "index": 2,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "observed-board",
+    "group": "given_task",
+    "index": 3,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "observed-board",
+    "group": "given_task",
+    "index": 4,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "observed-board",
+    "group": "given_task",
+    "index": 5,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "observed-board",
+    "group": "given_task",
+    "index": 6,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  },
+  {
+    "set": "observed-board",
+    "group": "agent_rewrites",
+    "index": 1,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "observed-board",
+    "group": "agent_rewrites",
+    "index": 2,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "observed-board",
+    "group": "agent_rewrites",
+    "index": 3,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "observed-board",
+    "group": "agent_rewrites",
+    "index": 4,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "observed-board",
+    "group": "agent_rewrites",
+    "index": 5,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "observed-board",
+    "group": "agent_rewrites",
+    "index": 6,
+    "matches": [],
+    "rank": null,
+    "map_miss": false
+  },
+  {
+    "set": "observed-board",
+    "group": "controls",
+    "index": 1,
+    "matches": [],
+    "rank": null,
+    "map_miss": false,
+    "ok": false
+  }
+]

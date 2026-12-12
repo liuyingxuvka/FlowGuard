@@ -1,0 +1,7 @@
+Partial work on top of b1435b68b3d73c5d628768043b357596a838736f. Not accepted as an entire unit.
+de8c7ee18d32e256e2ea542d3eea37b2e023ffe0f3c63d8b98d114e7e7cf803a  routing-fixed.patch
+Independent review of this partial patch only: an existing invalid catalog ID still shows the stored diagnostic.
+Python 3.11, 3.12 and 3.13: 16 passed each. python -m pytest -q tests/intent_engine/test_show_exact_facts.py tests/intent_engine/test_catalog.py::test_a_known_entry_s_bare_id_is_that_entry_and_words_find_the_entries_sharing_them tests/intent_engine/test_static_check.py::test_the_overflow_of_show_spells_a_phrase_query_so_cmd_exe_reads_it_too tests/intent_engine/test_impact.py::test_show_of_an_exact_function_or_object_method_name_prints_its_node_view_before_the_word_matches tests/intent_engine/test_catalog.py::test_show_of_a_name_or_path_begins_with_the_known_entries_and_rules_that_concern_it
+python -m flowguard ledger check: 0 red, 0 unverified.
+The catalog ranker has not been implemented. No repository-wide acceptance of this partial patch.
+Restore via git apply on the parent. For isolated controls extract the checkout in source/ next to catalog-replay.py and synthetic-hardset.json. Create an empty tmp/ sibling, use an isolated environment, and run python -I -B catalog-replay.py fresh-counts.json.
