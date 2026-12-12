@@ -1,0 +1,26 @@
+{
+  "parent": "ec55a3ce6769051d7b38812a855d5053d79d247f",
+  "tree": "e67825c959e476155456eaebdc2270b9a7e445a5",
+  "sha256": "fcc12ac93d48d47c6dc2bf9261e71a0538c85980f0cdffa3d8c15266aabeb76d",
+  "accepted": true,
+  "independent_review": "exact source review",
+  "covered": [
+    "expiry counted only as part of an open review finding",
+    "deleted or unreadable reviewed members with historical evidence",
+    "separate replay output sharing a static expiry identifier retained",
+    "removed, excluded and unknown comparison scopes kept unproved",
+    "same-name replay-only, historical overlap and independent structural proof",
+    "historical TypeScript source kept out of Python replay after a detected rename",
+    "default inventory and old saved standing rows remain readable"
+  ],
+  "cold_start_review": {
+    "accepted": true,
+    "production_delta_tree": "c59bfa8edb90e18b207e5705ef1ace03ab88ee66",
+    "exact_verified_cold_tests": 6,
+    "previous_scope_passed": 99,
+    "rejected_whole_failures": [
+      "tests/intent_engine/test_excluded_files.py::test_optional_reader_failure_keeps_a_question_plain_and_an_inventory_preview_explicit",
+      "tests/intent_engine/test_known_history.py::test_new_task_leaves_an_ask_without_git_history_unmarked_and_unmapped"
+    ]
+  }
+}

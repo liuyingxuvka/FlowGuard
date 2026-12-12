@@ -1,0 +1,48 @@
+{
+  "parent": "4ce046a2590baa45cdf3dbab33176d87e3a72189",
+  "tree": "134157facef0462dcc758aafb4021f46baab633a",
+  "patch_sha256": "f0f8a300ff237a26f896bb2f620ce21f0d792efed8761a42e80628f69042264b",
+  "pytest_passed": 41,
+  "counters": {
+    "intent": {
+      "check --static": {
+        "project_reads": 34,
+        "git_processes": 7,
+        "map_loads": 3,
+        "map_stages_loaded": 15,
+        "map_stages_saved": 0,
+        "reference_project_reads": 34,
+        "added_project_reads": 0
+      },
+      "new-task": {
+        "project_reads": 70,
+        "git_processes": 15,
+        "map_loads": 8,
+        "map_stages_loaded": 15,
+        "map_stages_saved": 0,
+        "reference_project_reads": 70,
+        "added_project_reads": 0
+      }
+    },
+    "rules": {
+      "check --static": {
+        "project_reads": 32,
+        "git_processes": 12,
+        "map_loads": 3,
+        "map_stages_loaded": 15,
+        "map_stages_saved": 0,
+        "reference_project_reads": 31,
+        "added_project_reads": 1
+      },
+      "new-task": {
+        "project_reads": 66,
+        "git_processes": 21,
+        "map_loads": 8,
+        "map_stages_loaded": 15,
+        "map_stages_saved": 0,
+        "reference_project_reads": 64,
+        "added_project_reads": 2
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+[known.labels-src-a-ts-type_labels]
+sites = ["src/a.ts:TYPE_LABELS", "src/b.ts:KIND_LABELS"]
+why = "The compact view uses shorter labels"
+act = "reviewed"
+finding = "labels:src/a.ts:TYPE_LABELS"
+evidence = "Compared both label tables"
+reviewed_at = "2026-12-12T06:18:06Z"
+fingerprint = "structure-v1:78b558dda60cdc23394b4befbcda31e5c3b3378f3201ddcd3179aa27b50fd691"
