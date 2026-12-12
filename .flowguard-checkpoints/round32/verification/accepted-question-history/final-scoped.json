@@ -1,0 +1,24 @@
+{
+  "parent": "95c4f8b1ecb9661e5ede786347f5db20743fad23",
+  "tree": "ddfdb18420065c6c1eea4337d476cc28ac128504",
+  "sha256": "4976f512688fc6b0558e3e12b65237f771b7239fb609c252a1612f72f025ebb0",
+  "author_passed": 199,
+  "author_reaped_descendants": 69,
+  "independent": "accept",
+  "independent_focused_passed": 3,
+  "independent_reaped_descendants": 0,
+  "prior_full_native_cases": 30,
+  "exact_v4_native_binding_cases": true,
+  "cold_warm_ordinary_git": [
+    53,
+    45
+  ],
+  "cold_warm_pull_git": [
+    17,
+    14
+  ],
+  "cold_warm_pull_blame": [
+    1,
+    0
+  ]
+}

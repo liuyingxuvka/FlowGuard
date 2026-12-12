@@ -1,0 +1,28 @@
+{
+  "clean": {
+    "code": 0,
+    "lines": [
+      "FlowGuard 7.0 brief, baseline 86165d17316b (the change is this whole working tree's difference from it); new task from HEAD 86165d17316b",
+      "task start recorded now at HEAD 86165d1 (none was recorded)",
+      "2 owner rules: python -m flowguard show rules"
+    ],
+    "changed": [],
+    "created": [],
+    "removed": [],
+    "watched_changed": []
+  },
+  "stale": {
+    "code": 0,
+    "lines": [
+      "FlowGuard 7.0 brief, baseline 3e213a5cc58f (the change is this whole working tree's difference from it); new task from HEAD 3e213a5cc58f (was 86165d17316b, 1 commit before HEAD: those changes are no longer compared; compare them once with python -m pytest --flowguard-base 86165d17316b)",
+      "rule.beta (every task, not in AGENTS.md yet) (AI summary): New second instruction; +1 more: python -m flowguard show rules",
+      "instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml -> python -m flowguard docs rewrites them"
+    ],
+    "changed": [],
+    "created": [],
+    "removed": [],
+    "watched_changed": []
+  },
+  "rule_a_confirmed_in_agents": true,
+  "new_rule_b_confirmed_absent": true
+}
