@@ -53,6 +53,19 @@ def _rule_line(said, more=0, tail='', *, pointer=False, every_task=False):
     catalog = 'python -m flowguard show rules'
     available = BRIEF_WIDTH - len(_brief_suffix(more, tail))
     show = f' ({command})' if pointer else ''
+    if not pointer and said.holds is False and said.source.rids:
+        from .sources import ORIGINAL_UNVERIFIED
+        status = f'; {ORIGINAL_UNVERIFIED}' if said.unverified else ' does not hold'
+        notice = f' (source {said.source.rids[0]}{status})'
+        show = f' ({command})'
+        if len(name + delivery + notice + show) > available:
+            show = f' ({catalog})'
+        if len('rule....' + delivery + notice + show) > available:
+            notice = f' (source{status})'
+        room = available - len(delivery + notice + show)
+        if len(name) > room:
+            name = name[:room - 3] + '...'
+        return _brief_line(name + delivery + notice, more, tail + show)
     if said.request_quote:
         text = f'{said.heading(name + delivery)} "{said.rule.text}"'
         if len(text) + len(show) <= available and len(text.splitlines()) == 1:

@@ -5,6 +5,7 @@ the agent offered and the owner picked. `sources.wording` and `sources.quote_lab
 prints a rule: the brief and `show NAME` (`rule.late-fee: "words"` only for the owner's own words, else
 `rule.late-fee (AI summary): words`), `show rules` (`summary (AI wording; ...)`) and the `recorded:` item of a rule
 this task added (`(AI summary of R5; quote verified)`). Fixture rules only, never fg31's."""
+import os
 import subprocess
 import textwrap
 
@@ -118,8 +119,8 @@ def test_doc_source_label(tmp_path, capsys):
 def test_failing_source_label(tmp_path, capsys):
     forged = 'A late day costs nothing.'            # words the archive does not hold
     cfg, baseline = _project(tmp_path, ('forged', forged, f'R5 "{forged}"'), commit_rules=False)
-    # Words its source quotes that do not hold are never shown as the owner's, though the text equals them.
-    assert _brief(cfg, capsys) == [f'rule.forged (AI summary): {forged}']
+    # The smaller brief names the broken citation without repeating its alleged quote.
+    assert _brief(cfg, capsys) == ['rule.forged (source R5 does not hold) (python -m flowguard show rule.forged)']
     assert cli.main(['--root', str(tmp_path), 'show', 'rule.forged']) == 0     # a source finding is no input problem (7.0)
     assert capsys.readouterr().out.splitlines()[1:3] == [
         f'    summary (AI wording; its source does not hold): {forged}',
@@ -129,7 +130,7 @@ def test_failing_source_label(tmp_path, capsys):
 
 def test_a_selected_reply_is_not_spoken_by_the_owner(tmp_path, capsys):
     cfg, baseline = _project(tmp_path, ('psp', OPTION, f'R23 "{OPTION}"'), commit_rules=False)
-    assert _brief(cfg, capsys) == [f'rule.psp (AI summary): {OPTION}']
+    assert _brief(cfg, capsys) == ['rule.psp (source R23 does not hold) (python -m flowguard show rule.psp)']
     assert cli.show_catalog(cfg, 'rule.psp') == 0
     assert capsys.readouterr().out.splitlines()[1:3] == [
         f'    summary (AI wording; its source does not hold): {OPTION}',
@@ -145,13 +146,14 @@ def test_recording_a_bad_pick_does_not_claim_the_owner_picked_it(tmp_path):
 
 def test_a_shallow_clone_reports_what_it_cannot_verify(tmp_path, capsys):
     root = tmp_path / 'fixture'
-    _project(root, ('fee', OWNER, f'R5 "{OWNER}"'))
+    _project(root, ('fee', OWNER, f'R5 "{OWNER}"'), ('pick', OPTION, f'R23 picked "{OPTION}"'))
     _git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'next task')
     clone = tmp_path / 'shallow'
     _git(tmp_path, 'clone', '--quiet', '--depth', '1', root.as_uri(), str(clone))
     cfg = load_config(clone)
     baseline = _git(clone, 'rev-parse', 'HEAD').strip()
-    assert _brief(cfg, capsys) == [f'rule.fee (stored quote; original unverifiable here): "{OWNER}"']
+    assert _brief(cfg, capsys) == [f'rule.fee (stored quote; original unverifiable here): "{OWNER}"',
+                                   f'rule.pick (AI summary; original unverifiable here): {OPTION}']
     assert _shown(clone, capsys, 'fee') == f'    text (stored words, R5; original unverifiable here): "{OWNER}"'
     _write(clone, {'.flowguard/rules.toml': _rules(('fee', OWNER, f'R5 "{OWNER}"'),
                                                   ('other', OWNER, f'R5 "{OWNER}"'))})
@@ -242,10 +244,9 @@ def test_added_sources_share_one_archive_listing(tmp_path, monkeypatch):
     assert read == [('R5', 'R6')]
 
 
-def test_the_brief_judges_only_a_text_equal_to_its_request_words(tmp_path, capsys, monkeypatch):
-    """The brief reads no stored request for a text that differs from its source's words (every rule of the four
-    projects measured for 8.0): whose words such a text is does not depend on the archive. A text equal to its
-    request's words is judged once."""
+def test_the_brief_checks_distinct_owner_sources_once_for_quotes_and_summaries(tmp_path, capsys, monkeypatch):
+    """The brief identifies a broken owner citation even when a rule paraphrases it, without rechecking shared
+    citations or expanding the check to document sources."""
     cfg, _ = _project(tmp_path, ('late-fee', OWNER, f'R5 "{OWNER}"'), ('window', 'Late fees start later.', f'R5 "{OWNER}"'),
                       ('psp', OPTION, f'R23 picked "{OPTION}"'), ('late-days', DOC, f'doc docs/x.md "{DOC}"'))
     judged = []
@@ -257,4 +258,69 @@ def test_the_brief_judges_only_a_text_equal_to_its_request_words(tmp_path, capsy
     monkeypatch.setattr(sources, 'catalog_authority', counted)
     assert _brief(cfg, capsys) == [f'rule.late-fee: "{OWNER}"', 'rule.window (AI summary): Late fees start later.',
                                    f'rule.psp (AI summary): {OPTION}', f'rule.late-days (AI summary): {DOC}']
-    assert judged == [f'R5 "{OWNER}"']
+    assert judged == [f'R5 "{OWNER}"', f'R23 picked "{OPTION}"']
+
+
+
+def test_broken_source_precedes_normal_rules_in_the_bounded_brief(tmp_path, capsys):
+    source = f'R5 "{OWNER}"'
+    normal = [(identifier, 'Retain ordinary instructions.', source) for identifier in ('a', 'b', 'c', 'd')]
+    rule_text = 'Keep the old label.'
+    cfg, _ = _project(tmp_path, *normal, ('label', rule_text, f'R6 "{rule_text}"'),
+                     ('every', 'Applies to every task.', source), requests=[('R6', rule_text)])
+    catalog = tmp_path / '.flowguard/rules.toml'
+    catalog.write_text(catalog.read_text(encoding='utf-8').replace('[rule.every]', '[rule.every]\nevery_task = true'),
+                       encoding='utf-8')
+    owner = tmp_path / '.flowguard/requests/R6.md'
+    original = owner.read_bytes()
+    owner.write_bytes(b'Inputs changed without a new request.\n')
+
+    assert cli.screen(cfg) == 0
+    text = capsys.readouterr().out
+    lines = [line for line in text.splitlines() if line.startswith('rule.')]
+    assert len(text.splitlines()) <= cli.BRIEF_LINES and len(lines) == cli.BRIEF_RULES
+    assert lines[0].startswith('rule.every (every task, not in AGENTS.md yet)')
+    assert lines[1] == 'rule.label (source R6 does not hold) (python -m flowguard show rule.label)'
+    assert [line.split(' ', 1)[0] for line in lines[2:]] == ['rule.a', 'rule.b']
+    assert '+2 more: python -m flowguard show rules' in lines[-1]
+    assert rule_text not in text and 'Inputs changed without a new request.' not in text
+
+    owner.write_bytes(original)
+    restored = _brief(cfg, capsys)
+    assert [line.split(' ', 1)[0] for line in restored] == ['rule.every', 'rule.a', 'rule.b', 'rule.c']
+    assert all('does not hold' not in line for line in restored)
+
+
+def test_task_brief_checks_the_live_original_after_a_successful_preview(tmp_path, capsys, monkeypatch):
+    citation = f'R6 "{OWNER}"'
+    cfg, _ = _project(tmp_path, ('fee', OWNER, citation), requests=[('R6', OWNER + '\nExtra note A.')])
+    _write(tmp_path, {'tests/test_flowguard_intent.py': '# Static preview can run without importing this file.\n'})
+    _git(tmp_path, 'add', '-A')
+    _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'preview fixture')
+
+    assert cli.screen(cfg, new_task=True) == 0
+    assert f'rule.fee: "{OWNER}"' in capsys.readouterr().out
+    brief, proof = cli._brief, cli._task_preview_proof
+    proved = []
+    owner = tmp_path / '.flowguard/requests/R6.md'
+
+    def check_preview(*args, **kwargs):
+        value = proof(*args, **kwargs)
+        proved.append(value)
+        return value
+
+    def edit_archive_after_proof(*args, **kwargs):
+        assert len(proved) == 1 and proved[0] is not None
+        saved = owner.stat()
+        current = owner.read_bytes()
+        updated = current.replace(b'Extra note A.', b'Extra note B.')
+        assert updated != current and len(current) == len(updated) and OWNER.encode() in updated
+        owner.write_bytes(updated)
+        os.utime(owner, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+        return brief(*args, **kwargs)
+
+    monkeypatch.setattr(cli, '_task_preview_proof', check_preview)
+    monkeypatch.setattr(cli, '_brief', edit_archive_after_proof)
+    assert cli.screen(cfg, new_task=True) == 0
+    changed = capsys.readouterr().out
+    assert 'rule.fee (source R6 does not hold)' in changed and OWNER not in changed
