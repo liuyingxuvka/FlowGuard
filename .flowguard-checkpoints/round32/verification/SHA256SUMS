@@ -146,6 +146,8 @@ ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-pre
 3d5e9dcb767c4d5c027887eae1ba67b814ace35e9122f8be989543e39395f0a2  ./candidate-citation-input-revision/candidate-v2.patch
 ba13fa712e0a94b49c2181b30eb4eb0f66bbf8d12806d7cf901fa9f0c00f375f  ./candidate-expired-reviews-and-copy-evidence/candidate-early-identity.txt
 971f3b334b883716dea8631549182d753ebaf27338aaaeec504b0f096bd07c8b  ./candidate-expired-reviews-and-copy-evidence/candidate-early.patch
+50da9159b4a0e0a0e1d0455ef45c13b521476ff63dc0f784847d9c1e35982f83  ./candidate-historical-copy-proof/candidate-verified-identity.txt
+489491627e8b311d58edc23a6409020da7b3d7234c4c9f254514d0c8011447d0  ./candidate-historical-copy-proof/candidate-verified.patch
 f4232bd9d050fe17aea2e00bf0981419b483c2beb0b83d3088c782632c78c126  ./candidate-live-citation-revision/candidate-v4-identity.txt
 75fa8d45b437855d1cc325bbeca5de85e0b422b1549d5a24673a6db70a5becec  ./candidate-live-citation-revision/candidate-v4.patch
 174f4e674ad1d93bef240510b4a82b41a339242fd2e3aaad20d19ae75903be07  ./candidate-reconciled-expiry-and-copy-proof/candidate-combined-identity.txt
