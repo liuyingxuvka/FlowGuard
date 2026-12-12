@@ -1,0 +1,7 @@
+Python handler reach: 4 reached, 1 not reached, 1 unobserved (last complete observation at 654610ccd64f; active test thread only, no subprocesses)
+unobserved: offline.py:3 missing:TypeError
+reached: shop.py:9 read:DéjàVu by test_shop.py::test_repeat[1], test_shop.py::test_repeat[2]
+reached: shop.py:10 read:KeyError by test_shop.py::test_next_handler
+reached: shop.py:15 twice:ValueError by test_shop.py::test_repeat[1], test_shop.py::test_repeat[2]
+reached: shop.py:18 twice:ValueError by test_shop.py::test_next_handler
+not reached: shop.py:24 unseen:TypeError

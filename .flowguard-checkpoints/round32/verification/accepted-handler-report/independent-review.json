@@ -1,0 +1,8 @@
+{
+  "decision": "accept",
+  "sha256": "cbf87021e86d516bc4281f2c1d02d18dd27ce9ed71d59506f742cefbdf9a9b4e",
+  "reviewer": "Independent cumulative review of the on-demand exception report, revision three",
+  "review": "Reproduced lost ledger results with corrupt optional reports, invalid text paths and empty identifiers on the original patch. Confirmed preservation of successful and failing exit codes and the older receipt guidance after correction. Checked zero through three changed files in a three-source sample on the final revision. Summary remained one line, excluded stale sources were only named in the details and none were called unreached.",
+  "parent": "34e47e295b74fbe1fa75a5ae929a81ca247f3cf5",
+  "tree": "ccc026daf8cc71861b6ebe258cc3b839c1f2445a"
+}

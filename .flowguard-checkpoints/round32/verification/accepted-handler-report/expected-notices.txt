@@ -1,0 +1,1 @@
+loosened: ledger: ledger.py:handler_report:(MapError, OSError, RuntimeError) entry added -> name it in your report; loosening an agreement is the owner's decision
