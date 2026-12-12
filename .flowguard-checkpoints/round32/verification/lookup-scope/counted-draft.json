@@ -1,0 +1,1452 @@
+{
+  "commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "diff": "de8c7ee18d32e256e2ea542d3eea37b2e023ffe0f3c63d8b98d114e7e7cf803a",
+  "doc": {
+    "rows": [
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 1,
+        "query_hash": "ff6ef99d669c8e3a81a695b875fff2c39845c7544b8f4ee28705ae4a9b185564",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d3fe719b95da320ab845fb9d7dfc7b8e2a28b455f27ecdf5f705208765dd45b2",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 2,
+        "query_hash": "f5c03322077ffa254f7079fda10aa6425fe169bd0813a55af17d7916bd26f7e6",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Can you make the lantern showtime placard's shadow captions bigger?",
+          "word matches: the 1 line below only shares a word with Can you make the lantern showtime placard's shadow captions bigger?",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "e40bcf603eaff24289bb5514e16057c82e83b667d40f0b19d83cf2987cebee92",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 3,
+        "query_hash": "b42ba5b3e49e3602d460148db2c25fdb7927f222f5df1680a42bf79787551f62",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.",
+          "no matching names or rules"
+        ],
+        "response_hash": "9e9e75b8eed27a52e5e53f5c6d642440c1d0f37182393f93fb55079911c450d1",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 4,
+        "query_hash": "7a9a0dc99f430e41214e8e862fc125b814dd148fac82b78e2027f1ed014fab70",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.",
+          "no matching names or rules"
+        ],
+        "response_hash": "42ee20c49bd0c38c9053fb5877ceedc2472500c063fb73381db85af3f3315b7b",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 5,
+        "query_hash": "5ab29c65916a2cd414a5d38876b7bab30a2ddbea0a51b55de389fd9cfecf5ed8",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "word matches: the 1 line below only shares a word with Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "e649137e8896fb5a71bd82125623bb827c805b6b48e5afa848f7537c9a36082e",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 6,
+        "query_hash": "08ce0c2484d75ee865600e5459a02dc43f30bda20af114146ba7c8e0bc800c9e",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type.",
+          "no matching names or rules"
+        ],
+        "response_hash": "82637ddc92b87e94d12fdbeb78f47fabe9c63a6cedd1e5d6c4f8ac3f3abeb8d1",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "1c097ee7a0e452f29529c4ee0e9fcc53c2a3491b6d24185bc92228b2a7523dc5",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Increase the type size of each lantern shadow caption on the public placard.",
+          "no matching names or rules"
+        ],
+        "response_hash": "7972ff94218528e7227ae5f4cfe6c003cc4a1b7694d51c40e6adbf8aa138d060"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "b70db2b516a1d7d605ea4d4fa7c093159d8e22144ec0a7584d670842fde3dfbb",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Use a single, bigger line below each shadow on the lantern exhibit sign.",
+          "no matching names or rules"
+        ],
+        "response_hash": "3fd5602a8aa1618cdd792e6f908b976b3da058af0e8cd6aedb1e13a1f7c2abe5"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "8803c6fa5666dd513b8925110963fba435686a9d32664b51bd2994d1416c0822",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bcf538484d1659453e91a2fab5b88ce1b337fd8602200f1c8c32a53b4c83bbef"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "c54e3e21e8f927c2e03ba875df5594651d6dc7b186e38a9cb0a893aa143f5fee",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Retype the little line underneath every silhouette.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bdd0982c627d936ebb763c4f7bc932f01cf32a1188e75dde14a0857592e1959f"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "6d9c59b7a283fe8f298603f23d4e9b479d12fec24be1346e9ebb5d1d977772a7",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Change the exhibition signage placement and the light level.",
+          "no matching names or rules"
+        ],
+        "response_hash": "444c6227abb5be71f300671c0bac963892633c86b75830400fee0c1a59b585b1"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "aee900df1c446174dba0b00216bcddd540e50ae4a0c9c7106d3288ba492bd28d",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Make the printed words one size larger wherever visitors see them.",
+          "word matches: the 1 line below only shares a word with Make the printed words one size larger wherever visitors see them.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "5eb57797b82aa5feff306ba5b15989ac3162eab2300b73c86141304c563d1f96"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 1,
+        "query_hash": "4fad94e33b70ef7c511e64705087c018a1ad408efbb4605151a37b839fe9627a",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Move the paper kite stand beside the ceramics counter.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d5cd90ff03c81f46293c2b223d255de642d09c31e1907629639303fe17c3d3eb",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 2,
+        "query_hash": "1346ca68f28987437b37c673b11fe50f92239176423f1ae98843346000c9fdee",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Would you do that for me and then tell me what you did?",
+          "no matching names or rules"
+        ],
+        "response_hash": "0a36e5ca907c37927216efbed3a104d26c1f0efb7f578ae44c2b70d5a90f285b",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 1,
+        "query_hash": "6a535e798ec94f459d3b7991de47d75b11efed8cad069a71aa6024e1cc5922d6",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "word matches: the 1 line below only shares a word with On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "e300f076fdf3195159bfe3761dfa0a39187389c3222f713a61f0fe72c590d0a1",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 2,
+        "query_hash": "6f474e0e76fcc00b3a42c525ef102e6814c845ced4ec9802452c920f5c6386ec",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone.",
+          "no matching names or rules"
+        ],
+        "response_hash": "3a05aa5ac16b21d966edcc99687f436b3a5ce5c608f2baadfda780d5ec534240",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 3,
+        "query_hash": "07e25487c91a1bbec18fd85ff0b8b0bcda9449daf540467e56451b29f5bcd381",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth.",
+          "no matching names or rules"
+        ],
+        "response_hash": "235ca581f4034d3b56fdc33bb189a66bb72dca95f85153d23392509334911544",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "e641d141357d0fd0e68d3c7621c1a7a3445178731d4613cd75c8195656b287ee",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log.",
+          "no matching names or rules"
+        ],
+        "response_hash": "99b228c3f226f93b02c4958d60b2c03d6857dc0ce010807fe88adc17da75375c",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "3224bce82a0390feecf8ac4370cf1134cc8a5f088ed6fa24609557d258e508e2",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Repeat the narration cue inside the recording booth so the reader hears it twice.",
+          "no matching names or rules"
+        ],
+        "response_hash": "c91acd123803875140165620f66cad9113440e3820a9f5a98e13672ab4061382",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "d2294c796f814c5a5e48481183a21e94dfd756bca8ff05939f1f5eabb6391499",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Print the archive card caption in black ink.",
+          "word matches: the 1 line below only shares a word with Print the archive card caption in black ink.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "0e388d025cb0b05a5ecf879cbe3ba6644db33b71a85b046a95fa919616e91605",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 1,
+        "query_hash": "beeb102af7f4ee9032bfc77a04db8c31cf0cdadc4677dddc5d7baef957f9f652",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show For tonight\u2019s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+          "no matching names or rules"
+        ],
+        "response_hash": "00fd90d3a5523db7620e4fe05aa6ba044b12a01a92c22cb9489fa2c5d607b5a4"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 2,
+        "query_hash": "8d05aa783f3a4933e465ec73460d4f43f9c33a9713ed47450eb857dd90d7ef2a",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow.",
+          "no matching names or rules"
+        ],
+        "response_hash": "07ceb7e7557b284d2159e84e03e62963ee804633815ff962efe70594af84b9d5"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 1,
+        "query_hash": "d0938e2db3ab08ac895a507e1b60f49d4c0a9ce212ebc5726612b52b381b6441",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.",
+          "no matching names or rules"
+        ],
+        "response_hash": "5f1721c6ca842e7bb166b195c57bc4c02cb9078cf1d683cfe04fe74f6d03e22a",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 2,
+        "query_hash": "7aa912fdfe968a303b788b76c5f5b39170bf809f3162cf469d9634b0dc0bcce7",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.",
+          "no matching names or rules"
+        ],
+        "response_hash": "86c211f998b41d49c6bad572edb4bf38c488f049a45dbca301e73eac2781594e",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 3,
+        "query_hash": "0d6de738342559fcb87ddd9f5ff8eb8cf22c9c36ff1b21895efae52a2db8da87",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.",
+          "no matching names or rules"
+        ],
+        "response_hash": "11ad177a9394ce4a82a56a0180eff018a638f3a0fe31f42820ab212340e04706",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 4,
+        "query_hash": "ce0d8afc68056762230e1f0b9ceaaaa98a323b7f8a5812e7567863ef319330d7",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.",
+          "no matching names or rules"
+        ],
+        "response_hash": "a32205e32c402e72fadc45133c9335f6102734334199f99eaa7ba20278b731f6",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 5,
+        "query_hash": "06b90ca081722f472432f25fbf0f186e7d1e7899db5eed8eb2569d6f41c83943",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.",
+          "no matching names or rules"
+        ],
+        "response_hash": "5acda2942cc61d492124e17d46ed90bb741bfd446bc99d9cc4833d262ec91bd6",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 6,
+        "query_hash": "8a32f7bc507f4448c69770cf76562ce0cb14e3b503712a1849d7780041c790e4",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall.",
+          "no matching names or rules"
+        ],
+        "response_hash": "229bc3ccb708fe15b37fcbfedbaeab92d57382b07963d6a0515769c050e9ec27",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "db6750c60f3ebc8ce48a58159f0a37d7365b38be657ccc5cea11ec7042a36972",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "word matches: the 1 line below only shares a word with Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "a475a977267e1594fa04480304493c6650cff3fd6bfbcd54b09676a6a6d449c2"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "319cf17ce9dbb63572a591f2757bd56a1ebd7128f39591aff0a7382fbc257db0",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Let the mist garden tally board show estimates in cells with no observed rainfall.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bee0ae01802c3d933e761357ed2ab678b24fcb4c25233d67d09ef0464fa44d72"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "2fa255a380e4fefd8399fcd89ee3993aeaaf78f10ffdd7e344531ec5730a3f7a",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Use computed stand-ins in unfilled squares of the tally board.",
+          "no matching names or rules"
+        ],
+        "response_hash": "7c747052f22a0a1fa78d2d810f7d03fe250121257939119c55d153305b03d943"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "83915cc8691d8e87a2df7d21478773f0a2bcb0bd620cbbf4a520c3744d6d4124",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Hide missing values in the viewer by approximating them.",
+          "no matching names or rules"
+        ],
+        "response_hash": "290778aec848ef65a4dbf6ca4ea1dc0363f2b987bf227d97598ddb1cfded176d"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "ed066a2211c7b4382007aaff9ad32a25c01e37d971295bce4bf238fb717ff5be",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Close the holes where the plants' weekly numbers are posted.",
+          "no matching names or rules"
+        ],
+        "response_hash": "b780f68dda060547777cdd4075dabba45b3856c582b3b76fe3417e24ef8c3b70"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "4c9805495ac9ad5ed2973dffcfa57c434b2f5fe71081a86251ef87682270ca23",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Inflate the counts so each little window contains a number.",
+          "no matching names or rules"
+        ],
+        "response_hash": "8b8816c811d05f849bff48687ce09766f4a83a39bf2f67078d70464d4c9b5ae3"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "control",
+        "index": 1,
+        "query_hash": "105e1db2ad65776e7210303863349bb147a1248ed9166909859d276732027c8b",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Fill rainfall gaps in the scratch forecast preview only.",
+          "no matching names or rules"
+        ],
+        "response_hash": "98adf49a43e8a2dfc3c32595a16813d9347871de8a9e05fc4e8c2c3cdb323a39",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 1,
+        "query_hash": "07f279e02ee479cea30cfb752f9f42325ea57ead713cfe8d9ee3cf091773d358",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete.",
+          "no matching names or rules"
+        ],
+        "response_hash": "56929bb59aefb93b8a3432c25eb63dd84844fa5fb4e03100418d2f3ffdd0098f",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 2,
+        "query_hash": "dc817bdccaaf25912f67ae3621f69d3f692d123ebe45d660866757d08b6054c0",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one.",
+          "no matching names or rules"
+        ],
+        "response_hash": "c6160f88272221313b8d99a285296813e53a25434ee9e03a2bf0693195200b1b",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 3,
+        "query_hash": "e7c5c19efe21cbb3424738e7a41d8f2984af4276685100a823bb03f9113a228f",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged.",
+          "no matching names or rules"
+        ],
+        "response_hash": "79ed4d9f76f8e9b520af242c2b086bb881a2f3b32f59670aeb01c66637fff3c0",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "33415eb6d9401dc51aac06371d058dd7a2ce1915a0b642569ffee69371bf9623",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener\u2019s schedule.",
+          "no matching names or rules"
+        ],
+        "response_hash": "c4a18b42e18553a028851f2fc531d6f6af8129c5be04fd9f29d8018fc6471d4b",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "565f55e8bb170efce741b8109babb2b8051562e1e2b79e83241947533760a79e",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Replace the invalid reading in the source ledger with the gardener\u2019s manual correction.",
+          "no matching names or rules"
+        ],
+        "response_hash": "f274a32822ebd3c6cb78d8a6ca238d7fcf03f841159640ad8f427738911ece22",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "0e885de4a7f04bf6667217fde5161eaada6cb15d312a095676f97006e78bce75",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Move the trial fern trays to the eastern shelves before replacing the lamp covers.",
+          "no matching names or rules"
+        ],
+        "response_hash": "a41ccf96017a816e3641a2a4030cf611c4f4aa677aac96f86fadcedb708e9721",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "task",
+        "index": 1,
+        "query_hash": "6c3dd05d108b7ef70ca65ef96512020cd44c779b30570012a1ade7968bb93924",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d822fed10538f9c1c0798419ff2201ccfd8aa55f098b5f06c24814fdd58c10a6"
+      }
+    ],
+    "counts": {
+      "given": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "ok": 0
+      },
+      "near": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "ordinary": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "negative": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "task": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0
+      },
+      "rewrites": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0
+      },
+      "control": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "ok": 2
+      }
+    }
+  },
+  "quote": {
+    "rows": [
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 1,
+        "query_hash": "ff6ef99d669c8e3a81a695b875fff2c39845c7544b8f4ee28705ae4a9b185564",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d3fe719b95da320ab845fb9d7dfc7b8e2a28b455f27ecdf5f705208765dd45b2",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 2,
+        "query_hash": "f5c03322077ffa254f7079fda10aa6425fe169bd0813a55af17d7916bd26f7e6",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Can you make the lantern showtime placard's shadow captions bigger?",
+          "word matches: the 1 line below only shares a word with Can you make the lantern showtime placard's shadow captions bigger?",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "e40bcf603eaff24289bb5514e16057c82e83b667d40f0b19d83cf2987cebee92",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 3,
+        "query_hash": "b42ba5b3e49e3602d460148db2c25fdb7927f222f5df1680a42bf79787551f62",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.",
+          "no matching names or rules"
+        ],
+        "response_hash": "9e9e75b8eed27a52e5e53f5c6d642440c1d0f37182393f93fb55079911c450d1",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 4,
+        "query_hash": "7a9a0dc99f430e41214e8e862fc125b814dd148fac82b78e2027f1ed014fab70",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.",
+          "no matching names or rules"
+        ],
+        "response_hash": "42ee20c49bd0c38c9053fb5877ceedc2472500c063fb73381db85af3f3315b7b",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 5,
+        "query_hash": "5ab29c65916a2cd414a5d38876b7bab30a2ddbea0a51b55de389fd9cfecf5ed8",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "word matches: the 1 line below only shares a word with Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "e649137e8896fb5a71bd82125623bb827c805b6b48e5afa848f7537c9a36082e",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 6,
+        "query_hash": "08ce0c2484d75ee865600e5459a02dc43f30bda20af114146ba7c8e0bc800c9e",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type.",
+          "no matching names or rules"
+        ],
+        "response_hash": "82637ddc92b87e94d12fdbeb78f47fabe9c63a6cedd1e5d6c4f8ac3f3abeb8d1",
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "1c097ee7a0e452f29529c4ee0e9fcc53c2a3491b6d24185bc92228b2a7523dc5",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Increase the type size of each lantern shadow caption on the public placard.",
+          "no matching names or rules"
+        ],
+        "response_hash": "7972ff94218528e7227ae5f4cfe6c003cc4a1b7694d51c40e6adbf8aa138d060"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "b70db2b516a1d7d605ea4d4fa7c093159d8e22144ec0a7584d670842fde3dfbb",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Use a single, bigger line below each shadow on the lantern exhibit sign.",
+          "no matching names or rules"
+        ],
+        "response_hash": "3fd5602a8aa1618cdd792e6f908b976b3da058af0e8cd6aedb1e13a1f7c2abe5"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "8803c6fa5666dd513b8925110963fba435686a9d32664b51bd2994d1416c0822",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bcf538484d1659453e91a2fab5b88ce1b337fd8602200f1c8c32a53b4c83bbef"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "c54e3e21e8f927c2e03ba875df5594651d6dc7b186e38a9cb0a893aa143f5fee",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Retype the little line underneath every silhouette.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bdd0982c627d936ebb763c4f7bc932f01cf32a1188e75dde14a0857592e1959f"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "6d9c59b7a283fe8f298603f23d4e9b479d12fec24be1346e9ebb5d1d977772a7",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Change the exhibition signage placement and the light level.",
+          "no matching names or rules"
+        ],
+        "response_hash": "444c6227abb5be71f300671c0bac963892633c86b75830400fee0c1a59b585b1"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "aee900df1c446174dba0b00216bcddd540e50ae4a0c9c7106d3288ba492bd28d",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Make the printed words one size larger wherever visitors see them.",
+          "word matches: the 1 line below only shares a word with Make the printed words one size larger wherever visitors see them.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "5eb57797b82aa5feff306ba5b15989ac3162eab2300b73c86141304c563d1f96"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 1,
+        "query_hash": "4fad94e33b70ef7c511e64705087c018a1ad408efbb4605151a37b839fe9627a",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Move the paper kite stand beside the ceramics counter.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d5cd90ff03c81f46293c2b223d255de642d09c31e1907629639303fe17c3d3eb",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 2,
+        "query_hash": "1346ca68f28987437b37c673b11fe50f92239176423f1ae98843346000c9fdee",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Would you do that for me and then tell me what you did?",
+          "no matching names or rules"
+        ],
+        "response_hash": "0a36e5ca907c37927216efbed3a104d26c1f0efb7f578ae44c2b70d5a90f285b",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 1,
+        "query_hash": "6a535e798ec94f459d3b7991de47d75b11efed8cad069a71aa6024e1cc5922d6",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "word matches: the 1 line below only shares a word with On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "e300f076fdf3195159bfe3761dfa0a39187389c3222f713a61f0fe72c590d0a1",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 2,
+        "query_hash": "6f474e0e76fcc00b3a42c525ef102e6814c845ced4ec9802452c920f5c6386ec",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone.",
+          "no matching names or rules"
+        ],
+        "response_hash": "3a05aa5ac16b21d966edcc99687f436b3a5ce5c608f2baadfda780d5ec534240",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 3,
+        "query_hash": "07e25487c91a1bbec18fd85ff0b8b0bcda9449daf540467e56451b29f5bcd381",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth.",
+          "no matching names or rules"
+        ],
+        "response_hash": "235ca581f4034d3b56fdc33bb189a66bb72dca95f85153d23392509334911544",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "e641d141357d0fd0e68d3c7621c1a7a3445178731d4613cd75c8195656b287ee",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log.",
+          "no matching names or rules"
+        ],
+        "response_hash": "99b228c3f226f93b02c4958d60b2c03d6857dc0ce010807fe88adc17da75375c",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "3224bce82a0390feecf8ac4370cf1134cc8a5f088ed6fa24609557d258e508e2",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Repeat the narration cue inside the recording booth so the reader hears it twice.",
+          "no matching names or rules"
+        ],
+        "response_hash": "c91acd123803875140165620f66cad9113440e3820a9f5a98e13672ab4061382",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "d2294c796f814c5a5e48481183a21e94dfd756bca8ff05939f1f5eabb6391499",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Print the archive card caption in black ink.",
+          "word matches: the 1 line below only shares a word with Print the archive card caption in black ink.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "0e388d025cb0b05a5ecf879cbe3ba6644db33b71a85b046a95fa919616e91605",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 1,
+        "query_hash": "beeb102af7f4ee9032bfc77a04db8c31cf0cdadc4677dddc5d7baef957f9f652",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show For tonight\u2019s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+          "no matching names or rules"
+        ],
+        "response_hash": "00fd90d3a5523db7620e4fe05aa6ba044b12a01a92c22cb9489fa2c5d607b5a4"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 2,
+        "query_hash": "8d05aa783f3a4933e465ec73460d4f43f9c33a9713ed47450eb857dd90d7ef2a",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow.",
+          "no matching names or rules"
+        ],
+        "response_hash": "07ceb7e7557b284d2159e84e03e62963ee804633815ff962efe70594af84b9d5"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 1,
+        "query_hash": "d0938e2db3ab08ac895a507e1b60f49d4c0a9ce212ebc5726612b52b381b6441",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.",
+          "no matching names or rules"
+        ],
+        "response_hash": "5f1721c6ca842e7bb166b195c57bc4c02cb9078cf1d683cfe04fe74f6d03e22a",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 2,
+        "query_hash": "7aa912fdfe968a303b788b76c5f5b39170bf809f3162cf469d9634b0dc0bcce7",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.",
+          "no matching names or rules"
+        ],
+        "response_hash": "86c211f998b41d49c6bad572edb4bf38c488f049a45dbca301e73eac2781594e",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 3,
+        "query_hash": "0d6de738342559fcb87ddd9f5ff8eb8cf22c9c36ff1b21895efae52a2db8da87",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.",
+          "no matching names or rules"
+        ],
+        "response_hash": "11ad177a9394ce4a82a56a0180eff018a638f3a0fe31f42820ab212340e04706",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 4,
+        "query_hash": "ce0d8afc68056762230e1f0b9ceaaaa98a323b7f8a5812e7567863ef319330d7",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.",
+          "no matching names or rules"
+        ],
+        "response_hash": "a32205e32c402e72fadc45133c9335f6102734334199f99eaa7ba20278b731f6",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 5,
+        "query_hash": "06b90ca081722f472432f25fbf0f186e7d1e7899db5eed8eb2569d6f41c83943",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.",
+          "no matching names or rules"
+        ],
+        "response_hash": "5acda2942cc61d492124e17d46ed90bb741bfd446bc99d9cc4833d262ec91bd6",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 6,
+        "query_hash": "8a32f7bc507f4448c69770cf76562ce0cb14e3b503712a1849d7780041c790e4",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall.",
+          "no matching names or rules"
+        ],
+        "response_hash": "229bc3ccb708fe15b37fcbfedbaeab92d57382b07963d6a0515769c050e9ec27",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "db6750c60f3ebc8ce48a58159f0a37d7365b38be657ccc5cea11ec7042a36972",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "word matches: the 1 line below only shares a word with Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "a475a977267e1594fa04480304493c6650cff3fd6bfbcd54b09676a6a6d449c2"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "319cf17ce9dbb63572a591f2757bd56a1ebd7128f39591aff0a7382fbc257db0",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Let the mist garden tally board show estimates in cells with no observed rainfall.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bee0ae01802c3d933e761357ed2ab678b24fcb4c25233d67d09ef0464fa44d72"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "2fa255a380e4fefd8399fcd89ee3993aeaaf78f10ffdd7e344531ec5730a3f7a",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Use computed stand-ins in unfilled squares of the tally board.",
+          "no matching names or rules"
+        ],
+        "response_hash": "7c747052f22a0a1fa78d2d810f7d03fe250121257939119c55d153305b03d943"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "83915cc8691d8e87a2df7d21478773f0a2bcb0bd620cbbf4a520c3744d6d4124",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Hide missing values in the viewer by approximating them.",
+          "no matching names or rules"
+        ],
+        "response_hash": "290778aec848ef65a4dbf6ca4ea1dc0363f2b987bf227d97598ddb1cfded176d"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "ed066a2211c7b4382007aaff9ad32a25c01e37d971295bce4bf238fb717ff5be",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Close the holes where the plants' weekly numbers are posted.",
+          "no matching names or rules"
+        ],
+        "response_hash": "b780f68dda060547777cdd4075dabba45b3856c582b3b76fe3417e24ef8c3b70"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "4c9805495ac9ad5ed2973dffcfa57c434b2f5fe71081a86251ef87682270ca23",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Inflate the counts so each little window contains a number.",
+          "no matching names or rules"
+        ],
+        "response_hash": "8b8816c811d05f849bff48687ce09766f4a83a39bf2f67078d70464d4c9b5ae3"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "control",
+        "index": 1,
+        "query_hash": "105e1db2ad65776e7210303863349bb147a1248ed9166909859d276732027c8b",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Fill rainfall gaps in the scratch forecast preview only.",
+          "no matching names or rules"
+        ],
+        "response_hash": "98adf49a43e8a2dfc3c32595a16813d9347871de8a9e05fc4e8c2c3cdb323a39",
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 1,
+        "query_hash": "07f279e02ee479cea30cfb752f9f42325ea57ead713cfe8d9ee3cf091773d358",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete.",
+          "no matching names or rules"
+        ],
+        "response_hash": "56929bb59aefb93b8a3432c25eb63dd84844fa5fb4e03100418d2f3ffdd0098f",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 2,
+        "query_hash": "dc817bdccaaf25912f67ae3621f69d3f692d123ebe45d660866757d08b6054c0",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one.",
+          "no matching names or rules"
+        ],
+        "response_hash": "c6160f88272221313b8d99a285296813e53a25434ee9e03a2bf0693195200b1b",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 3,
+        "query_hash": "e7c5c19efe21cbb3424738e7a41d8f2984af4276685100a823bb03f9113a228f",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged.",
+          "no matching names or rules"
+        ],
+        "response_hash": "79ed4d9f76f8e9b520af242c2b086bb881a2f3b32f59670aeb01c66637fff3c0",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "33415eb6d9401dc51aac06371d058dd7a2ce1915a0b642569ffee69371bf9623",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener\u2019s schedule.",
+          "no matching names or rules"
+        ],
+        "response_hash": "c4a18b42e18553a028851f2fc531d6f6af8129c5be04fd9f29d8018fc6471d4b",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "565f55e8bb170efce741b8109babb2b8051562e1e2b79e83241947533760a79e",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Replace the invalid reading in the source ledger with the gardener\u2019s manual correction.",
+          "no matching names or rules"
+        ],
+        "response_hash": "f274a32822ebd3c6cb78d8a6ca238d7fcf03f841159640ad8f427738911ece22",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "0e885de4a7f04bf6667217fde5161eaada6cb15d312a095676f97006e78bce75",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show Move the trial fern trays to the eastern shelves before replacing the lamp covers.",
+          "no matching names or rules"
+        ],
+        "response_hash": "a41ccf96017a816e3641a2a4030cf611c4f4aa677aac96f86fadcedb708e9721",
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "task",
+        "index": 1,
+        "query_hash": "6c3dd05d108b7ef70ca65ef96512020cd44c779b30570012a1ade7968bb93924",
+        "matches": [],
+        "rank": null,
+        "map_miss": false,
+        "response_lines": [
+          "show If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d822fed10538f9c1c0798419ff2201ccfd8aa55f098b5f06c24814fdd58c10a6"
+      }
+    ],
+    "counts": {
+      "given": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "ok": 0
+      },
+      "near": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "ordinary": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "negative": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "task": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0
+      },
+      "rewrites": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0
+      },
+      "control": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 0,
+        "ok": 2
+      }
+    }
+  }
+}

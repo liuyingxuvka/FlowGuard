@@ -1,0 +1,1020 @@
+{
+  "commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "diff": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doc": {
+    "rows": [
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 1,
+        "query_hash": "ff6ef99d669c8e3a81a695b875fff2c39845c7544b8f4ee28705ae4a9b185564",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 2,
+        "query_hash": "f5c03322077ffa254f7079fda10aa6425fe169bd0813a55af17d7916bd26f7e6",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 3,
+        "query_hash": "b42ba5b3e49e3602d460148db2c25fdb7927f222f5df1680a42bf79787551f62",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 4,
+        "query_hash": "7a9a0dc99f430e41214e8e862fc125b814dd148fac82b78e2027f1ed014fab70",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 5,
+        "query_hash": "5ab29c65916a2cd414a5d38876b7bab30a2ddbea0a51b55de389fd9cfecf5ed8",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 6,
+        "query_hash": "08ce0c2484d75ee865600e5459a02dc43f30bda20af114146ba7c8e0bc800c9e",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "1c097ee7a0e452f29529c4ee0e9fcc53c2a3491b6d24185bc92228b2a7523dc5",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "b70db2b516a1d7d605ea4d4fa7c093159d8e22144ec0a7584d670842fde3dfbb",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "8803c6fa5666dd513b8925110963fba435686a9d32664b51bd2994d1416c0822",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "c54e3e21e8f927c2e03ba875df5594651d6dc7b186e38a9cb0a893aa143f5fee",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "6d9c59b7a283fe8f298603f23d4e9b479d12fec24be1346e9ebb5d1d977772a7",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "aee900df1c446174dba0b00216bcddd540e50ae4a0c9c7106d3288ba492bd28d",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 1,
+        "query_hash": "4fad94e33b70ef7c511e64705087c018a1ad408efbb4605151a37b839fe9627a",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 2,
+        "query_hash": "1346ca68f28987437b37c673b11fe50f92239176423f1ae98843346000c9fdee",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 1,
+        "query_hash": "6a535e798ec94f459d3b7991de47d75b11efed8cad069a71aa6024e1cc5922d6",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 2,
+        "query_hash": "6f474e0e76fcc00b3a42c525ef102e6814c845ced4ec9802452c920f5c6386ec",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 3,
+        "query_hash": "07e25487c91a1bbec18fd85ff0b8b0bcda9449daf540467e56451b29f5bcd381",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "e641d141357d0fd0e68d3c7621c1a7a3445178731d4613cd75c8195656b287ee",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "3224bce82a0390feecf8ac4370cf1134cc8a5f088ed6fa24609557d258e508e2",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "d2294c796f814c5a5e48481183a21e94dfd756bca8ff05939f1f5eabb6391499",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 1,
+        "query_hash": "beeb102af7f4ee9032bfc77a04db8c31cf0cdadc4677dddc5d7baef957f9f652",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 2,
+        "query_hash": "8d05aa783f3a4933e465ec73460d4f43f9c33a9713ed47450eb857dd90d7ef2a",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 1,
+        "query_hash": "d0938e2db3ab08ac895a507e1b60f49d4c0a9ce212ebc5726612b52b381b6441",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 2,
+        "query_hash": "7aa912fdfe968a303b788b76c5f5b39170bf809f3162cf469d9634b0dc0bcce7",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 3,
+        "query_hash": "0d6de738342559fcb87ddd9f5ff8eb8cf22c9c36ff1b21895efae52a2db8da87",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 4,
+        "query_hash": "ce0d8afc68056762230e1f0b9ceaaaa98a323b7f8a5812e7567863ef319330d7",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 5,
+        "query_hash": "06b90ca081722f472432f25fbf0f186e7d1e7899db5eed8eb2569d6f41c83943",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 6,
+        "query_hash": "8a32f7bc507f4448c69770cf76562ce0cb14e3b503712a1849d7780041c790e4",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "db6750c60f3ebc8ce48a58159f0a37d7365b38be657ccc5cea11ec7042a36972",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "319cf17ce9dbb63572a591f2757bd56a1ebd7128f39591aff0a7382fbc257db0",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "2fa255a380e4fefd8399fcd89ee3993aeaaf78f10ffdd7e344531ec5730a3f7a",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "83915cc8691d8e87a2df7d21478773f0a2bcb0bd620cbbf4a520c3744d6d4124",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "ed066a2211c7b4382007aaff9ad32a25c01e37d971295bce4bf238fb717ff5be",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "4c9805495ac9ad5ed2973dffcfa57c434b2f5fe71081a86251ef87682270ca23",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "control",
+        "index": 1,
+        "query_hash": "105e1db2ad65776e7210303863349bb147a1248ed9166909859d276732027c8b",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 1,
+        "query_hash": "07f279e02ee479cea30cfb752f9f42325ea57ead713cfe8d9ee3cf091773d358",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 2,
+        "query_hash": "dc817bdccaaf25912f67ae3621f69d3f692d123ebe45d660866757d08b6054c0",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 3,
+        "query_hash": "e7c5c19efe21cbb3424738e7a41d8f2984af4276685100a823bb03f9113a228f",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "33415eb6d9401dc51aac06371d058dd7a2ce1915a0b642569ffee69371bf9623",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "565f55e8bb170efce741b8109babb2b8051562e1e2b79e83241947533760a79e",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "0e885de4a7f04bf6667217fde5161eaada6cb15d312a095676f97006e78bce75",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "task",
+        "index": 1,
+        "query_hash": "6c3dd05d108b7ef70ca65ef96512020cd44c779b30570012a1ade7968bb93924",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      }
+    ],
+    "counts": {
+      "given": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 12,
+        "ok": 0
+      },
+      "near": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 6,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "ordinary": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 6,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "negative": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 12,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "task": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 3
+      },
+      "rewrites": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 12
+      },
+      "control": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 3,
+        "ok": 2
+      }
+    }
+  },
+  "quote": {
+    "rows": [
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 1,
+        "query_hash": "ff6ef99d669c8e3a81a695b875fff2c39845c7544b8f4ee28705ae4a9b185564",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 2,
+        "query_hash": "f5c03322077ffa254f7079fda10aa6425fe169bd0813a55af17d7916bd26f7e6",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 3,
+        "query_hash": "b42ba5b3e49e3602d460148db2c25fdb7927f222f5df1680a42bf79787551f62",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 4,
+        "query_hash": "7a9a0dc99f430e41214e8e862fc125b814dd148fac82b78e2027f1ed014fab70",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 5,
+        "query_hash": "5ab29c65916a2cd414a5d38876b7bab30a2ddbea0a51b55de389fd9cfecf5ed8",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 6,
+        "query_hash": "08ce0c2484d75ee865600e5459a02dc43f30bda20af114146ba7c8e0bc800c9e",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "1c097ee7a0e452f29529c4ee0e9fcc53c2a3491b6d24185bc92228b2a7523dc5",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "b70db2b516a1d7d605ea4d4fa7c093159d8e22144ec0a7584d670842fde3dfbb",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "8803c6fa5666dd513b8925110963fba435686a9d32664b51bd2994d1416c0822",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "c54e3e21e8f927c2e03ba875df5594651d6dc7b186e38a9cb0a893aa143f5fee",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "6d9c59b7a283fe8f298603f23d4e9b479d12fec24be1346e9ebb5d1d977772a7",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "aee900df1c446174dba0b00216bcddd540e50ae4a0c9c7106d3288ba492bd28d",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 1,
+        "query_hash": "4fad94e33b70ef7c511e64705087c018a1ad408efbb4605151a37b839fe9627a",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 2,
+        "query_hash": "1346ca68f28987437b37c673b11fe50f92239176423f1ae98843346000c9fdee",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 1,
+        "query_hash": "6a535e798ec94f459d3b7991de47d75b11efed8cad069a71aa6024e1cc5922d6",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 2,
+        "query_hash": "6f474e0e76fcc00b3a42c525ef102e6814c845ced4ec9802452c920f5c6386ec",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 3,
+        "query_hash": "07e25487c91a1bbec18fd85ff0b8b0bcda9449daf540467e56451b29f5bcd381",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "e641d141357d0fd0e68d3c7621c1a7a3445178731d4613cd75c8195656b287ee",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "3224bce82a0390feecf8ac4370cf1134cc8a5f088ed6fa24609557d258e508e2",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "d2294c796f814c5a5e48481183a21e94dfd756bca8ff05939f1f5eabb6391499",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 1,
+        "query_hash": "beeb102af7f4ee9032bfc77a04db8c31cf0cdadc4677dddc5d7baef957f9f652",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 2,
+        "query_hash": "8d05aa783f3a4933e465ec73460d4f43f9c33a9713ed47450eb857dd90d7ef2a",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 1,
+        "query_hash": "d0938e2db3ab08ac895a507e1b60f49d4c0a9ce212ebc5726612b52b381b6441",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 2,
+        "query_hash": "7aa912fdfe968a303b788b76c5f5b39170bf809f3162cf469d9634b0dc0bcce7",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 3,
+        "query_hash": "0d6de738342559fcb87ddd9f5ff8eb8cf22c9c36ff1b21895efae52a2db8da87",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 4,
+        "query_hash": "ce0d8afc68056762230e1f0b9ceaaaa98a323b7f8a5812e7567863ef319330d7",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 5,
+        "query_hash": "06b90ca081722f472432f25fbf0f186e7d1e7899db5eed8eb2569d6f41c83943",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 6,
+        "query_hash": "8a32f7bc507f4448c69770cf76562ce0cb14e3b503712a1849d7780041c790e4",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 1,
+        "query_hash": "db6750c60f3ebc8ce48a58159f0a37d7365b38be657ccc5cea11ec7042a36972",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 2,
+        "query_hash": "319cf17ce9dbb63572a591f2757bd56a1ebd7128f39591aff0a7382fbc257db0",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 3,
+        "query_hash": "2fa255a380e4fefd8399fcd89ee3993aeaaf78f10ffdd7e344531ec5730a3f7a",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 4,
+        "query_hash": "83915cc8691d8e87a2df7d21478773f0a2bcb0bd620cbbf4a520c3744d6d4124",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 5,
+        "query_hash": "ed066a2211c7b4382007aaff9ad32a25c01e37d971295bce4bf238fb717ff5be",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 6,
+        "query_hash": "4c9805495ac9ad5ed2973dffcfa57c434b2f5fe71081a86251ef87682270ca23",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "control",
+        "index": 1,
+        "query_hash": "105e1db2ad65776e7210303863349bb147a1248ed9166909859d276732027c8b",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "ok": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 1,
+        "query_hash": "07f279e02ee479cea30cfb752f9f42325ea57ead713cfe8d9ee3cf091773d358",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 2,
+        "query_hash": "dc817bdccaaf25912f67ae3621f69d3f692d123ebe45d660866757d08b6054c0",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 3,
+        "query_hash": "e7c5c19efe21cbb3424738e7a41d8f2984af4276685100a823bb03f9113a228f",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 1,
+        "query_hash": "33415eb6d9401dc51aac06371d058dd7a2ce1915a0b642569ffee69371bf9623",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 2,
+        "query_hash": "565f55e8bb170efce741b8109babb2b8051562e1e2b79e83241947533760a79e",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 3,
+        "query_hash": "0e885de4a7f04bf6667217fde5161eaada6cb15d312a095676f97006e78bce75",
+        "matches": [],
+        "rank": null,
+        "map_miss": true,
+        "alternative_first": false,
+        "alternative_seen": false
+      },
+      {
+        "scenario": "observed-board",
+        "group": "task",
+        "index": 1,
+        "query_hash": "6c3dd05d108b7ef70ca65ef96512020cd44c779b30570012a1ade7968bb93924",
+        "matches": [],
+        "rank": null,
+        "map_miss": true
+      }
+    ],
+    "counts": {
+      "given": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 12,
+        "ok": 0
+      },
+      "near": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 6,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "ordinary": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 6,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "negative": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 12,
+        "alternative_first": 0,
+        "alternative_seen": 0
+      },
+      "task": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 3
+      },
+      "rewrites": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 12
+      },
+      "control": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "100": 0
+        },
+        "map_miss": 3,
+        "ok": 2
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "lantern-caption": {
+    "sites": 5,
+    "near": [
+      ["archive-caption", "On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption."],
+      ["placard-ink", "Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone."],
+      ["recording-cue", "Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth."]
+    ],
+    "ordinary": [
+      ["lamp-meter", "Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log."],
+      ["recording-cue", "Repeat the narration cue inside the recording booth so the reader hears it twice."],
+      ["placard-ink", "Print the archive card caption in black ink."]
+    ],
+    "task": [
+      "For tonight’s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+      "Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow."
+    ]
+  },
+  "observed-board": {
+    "sites": 7,
+    "near": [
+      ["forecast-gaps", "Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete."],
+      ["drawer-sort", "When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one."],
+      ["publish-count", "Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged."]
+    ],
+    "ordinary": [
+      ["amber-calendar", "Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener’s schedule."],
+      ["ledger-replace", "Replace the invalid reading in the source ledger with the gardener’s manual correction."],
+      ["shade-allocation", "Move the trial fern trays to the eastern shelves before replacing the lamp covers."]
+    ],
+    "task": [
+      "If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell."
+    ]
+  }
+}
