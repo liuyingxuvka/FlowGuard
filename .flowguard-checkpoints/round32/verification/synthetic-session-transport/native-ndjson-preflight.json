@@ -1,0 +1,25 @@
+{
+  "kind": "unscored synthetic transport preparation",
+  "synthetic_controls_passed": 15,
+  "model_sessions_started": 0,
+  "scored_trials_completed": 0,
+  "checks": [
+    "registered control equality",
+    "fresh thread identifiers",
+    "tool attempt counts",
+    "observed cumulative token counts",
+    "terminal acknowledgement"
+  ],
+  "pending": [
+    "authorized live authentication",
+    "live isolation and instruction discovery",
+    "effective model evidence and final usage semantics",
+    "broker and worker lifecycle verification",
+    "preregistration and scoring on frozen candidate"
+  ],
+  "sha256": {
+    "native-ndjson-adapter.py": "a1530087ccff4ea2eb54d53a435ea365e5fb223b17f2c91b0c6ea87166dc0943",
+    "native-ndjson-smoke.py": "2971d1cb69c1c2a5256c2070fc9758f32dbd872081899e0f305e4d001d9a0eff",
+    "native-ndjson-smoke.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66"
+  }
+}

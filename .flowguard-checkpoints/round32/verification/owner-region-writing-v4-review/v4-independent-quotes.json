@@ -1,0 +1,68 @@
+{
+  "about-inside": {
+    "rendered_quote_intact": true,
+    "inactive_check_exit": 0,
+    "inactive_check_lines": [
+      "FlowGuard 7.0 (since 78a0925): 0 red"
+    ],
+    "real_markers_exit": 1,
+    "real_markers_lines": [
+      "FlowGuard 7.0 (since 78a0925): 1 red",
+      "red: about nonexistent.py:lost: site nonexistent.py:lost: nonexistent.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:10"
+    ],
+    "real_markers_detail": [
+      "FlowGuard 7.0.0 last run: check --static at 2026-12-11 14:15:10",
+      "FlowGuard 7.0 (since 78a0925): 1 red",
+      "red: about nonexistent.py:lost: site nonexistent.py:lost: nonexistent.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:10",
+      "    site nonexistent.py:lost: nonexistent.py is not a file of this repository",
+      "    at AGENTS.md:10",
+      "task started at 2026-12-11 14:15:08 UTC, HEAD 78a0925"
+    ],
+    "real_marker_line": 10
+  },
+  "generate-inside": {
+    "rendered_quote_intact": true,
+    "inactive_check_exit": 0,
+    "inactive_check_lines": [
+      "FlowGuard 7.0 (since 177a905): 0 red"
+    ],
+    "real_markers_exit": 1,
+    "real_markers_lines": [
+      "FlowGuard 7.0 (since 177a905): 1 red",
+      "red: generate functions nonexistent.py: no <!-- flowguard: end --> marker ends it -> correct the marker at AGENTS.md:10"
+    ],
+    "real_markers_detail": [
+      "FlowGuard 7.0.0 last run: check --static at 2026-12-11 14:15:13",
+      "FlowGuard 7.0 (since 177a905): 1 red",
+      "red: generate functions nonexistent.py: no <!-- flowguard: end --> marker ends it -> correct the marker at AGENTS.md:10",
+      "    no <!-- flowguard: end --> marker ends it",
+      "    at AGENTS.md:10",
+      "task started at 2026-12-11 14:15:11 UTC, HEAD 177a905"
+    ],
+    "real_marker_line": 10
+  },
+  "orphan": {
+    "daily_exit": 0,
+    "daily_lines": [
+      "FlowGuard 7.0 (since 7695025): 0 red"
+    ],
+    "docs_exit": 2,
+    "docs_writes": []
+  },
+  "unclosed": {
+    "daily_exit": 0,
+    "daily_lines": [
+      "FlowGuard 7.0 (since 491a94a): 0 red"
+    ],
+    "docs_exit": 2,
+    "docs_writes": []
+  },
+  "duplicate": {
+    "daily_exit": 0,
+    "daily_lines": [
+      "FlowGuard 7.0 (since 6fc58b8): 0 red"
+    ],
+    "docs_exit": 2,
+    "docs_writes": []
+  }
+}

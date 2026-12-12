@@ -1,0 +1,157 @@
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index 06060adf..0293e4aa 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -439,6 +439,34 @@ def _load(raw):
+         return None, str(error)
+ 
+ 
++def known_spans(raw, entries):
++    """Committed known-table spans proved against decoded entries, excluding separators and fake headers in strings."""
++    lines = normalize_newlines(raw).removeprefix(b'\xef\xbb\xbf').split(b'\n')
++    starts = []
++    for index, line in enumerate(lines):
++        if not line.lstrip().startswith(b'['):
++            continue
++        header, _ = _load(line)
++        if header is not None:
++            prefix, _ = _load(b'\n'.join(lines[:index]))
++            if prefix is not None:
++                starts.append((index, header, prefix))
++    spans = {}
++    for (first, header, prefix), end in zip(starts, [*(row[0] for row in starts[1:]), len(lines)]):
++        named = header.get('known', {})
++        if len(header) != 1 or not isinstance(named, dict) or len(named) != 1:
++            continue
++        identifier, body = next(iter(named.items()))
++        if body != {} or identifier not in entries or identifier in prefix.get('known', {}):
++            continue
++        while end > first + 1 and (not lines[end - 1].strip() or lines[end - 1].lstrip().startswith(b'#')):
++            end -= 1
++        fragment, _ = _load(b'\n'.join(lines[first:end]))
++        if fragment == {'known': {identifier: entries[identifier]}}:
++            spans[identifier] = first + 1, end
++    return spans
++
++
+ def _input(name, subject, place, problems, step, files, *, fresh=True, touched=False):
+     """The input finding of an invalid catalog file or entry: red in every run (D4), it closes and checks nothing.
+     Its line names the file or entry once, as its subject (`red: known.x: act is one of ...`): `place` (the file, or
+@@ -1421,9 +1449,16 @@ def _schema_pin(schema, symbol, models, source):
+     return _pin_digest(_pin_facts(facts)) if facts is not None else None
+ 
+ 
++_PIN_NODE_KINDS = ('function', 'method', 'class', 'const', 'interface', 'enum')
++
++
++def _pin_node_data(raw):
++    from ..structure import store
++    return raw if isinstance(raw, dict) else store.unpack(raw)
++
++
+ def _file_pin(rows, language):
+     from functools import cache
+-    from ..structure import store
+     from ..structure.api import _ANONYMOUS_POSITION
+     from ..structure.readers.registry import ECMA
+ 
+@@ -1433,7 +1468,7 @@ def _file_pin(rows, language):
+         return _pin_digest(sorted((qual, fp) for qual, _, fp, _ in rows))
+     # A duplicate declaration can acquire a line suffix on itself or an enclosing scope. Rebuild its name from
+     # the exact scope recorded by the reader. Anonymous callbacks use the same spelling as the map's move check.
+-    positional = {qual: store.unpack(raw) for qual, kind, _, raw in rows
++    positional = {qual: _pin_node_data(raw) for qual, kind, _, raw in rows
+                   if kind != 'const' and '@' in qual}
+ 
+     @cache
+@@ -1448,6 +1483,29 @@ def _file_pin(rows, language):
+     return _pin_digest(sorted((stable(qual), fp) for qual, _, fp, _ in rows))
+ 
+ 
++def _code_pin(path, symbol, rows, source):
++    from ..structure.readers.registry import ECMA, language_for
++    from .anchor_syntax import _declared_name
++
++    language = language_for(path)
++    if not symbol:
++        return _file_pin(rows, language)
++    candidates = [fp for qual, kind, fp, raw in rows if kind in ('function', 'method', 'class')
++                  and (_declared_name(path, qual, _pin_node_data(raw)) if language in ECMA else qual) == symbol]
++    constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
++
++    def declarations():
++        data = source()
++        return _declarations(path, data, symbol) if data is not None else None
++
++    candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations)
++    if declared is None or len(candidates) + len(declared) != 1:
++        return None
++    if candidates:
++        return candidates[0]
++    return constants[0] if constants else _pin_digest(declared[0])
++
++
+ def site_pin(graph, site):
+     """The mapped source fingerprint of a site, or None when no unique declaration can be pinned.
+ 
+@@ -1455,9 +1513,7 @@ def site_pin(graph, site):
+     Whole files use only real declarations. A schema site uses its own fact rows, regardless of their positions
+     or which functions write it. This does not declare new valid catalog sites or change what the map can read.
+     """
+-    from ..structure import store
+-    from ..structure.readers.registry import ECMA, SCHEMA_LANGUAGES, language_for
+-    from .anchor_syntax import _declared_name
++    from ..structure.readers.registry import SCHEMA_LANGUAGES, language_for
+ 
+     path, colon, symbol = site.rpartition(':')
+     path, symbol = (path, symbol) if colon else (site, '')
+@@ -1476,24 +1532,34 @@ def site_pin(graph, site):
+         if len(rows) != 1 or not rows[0]:
+             return None
+         return _schema_pin(rows[0], symbol, graph._models, source)
+-    rows = graph.con.execute("SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN "
+-                             "('function', 'method', 'class', 'const', 'interface', 'enum')", (path,)).fetchall()
+-    if not colon:
+-        return _file_pin(rows, language)
+-    candidates = [fp for qual, kind, fp, raw in rows if kind in ('function', 'method', 'class')
+-                  and (_declared_name(path, qual, store.unpack(raw)) if language in ECMA else qual) == symbol]
+-    constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
++    slots = ','.join('?' * len(_PIN_NODE_KINDS))
++    rows = graph.con.execute(f'SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN ({slots})',
++                             (path, *_PIN_NODE_KINDS)).fetchall()
++    return _code_pin(path, symbol, rows, source)
+ 
+-    def declarations():
+-        data = source()
+-        return _declarations(path, data, symbol) if data is not None else None
+ 
+-    candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations)
+-    if declared is None or len(candidates) + len(declared) != 1:
++def historical_site_pin(graph, revision, site, module, models):
++    """Apply the same site projection to the map's facts and bytes from one immutable revision."""
++    from flowguard.map.common import is_test_file
++    from ..structure.readers.registry import SCHEMA_LANGUAGES, language_for
++
++    path, colon, symbol = site.rpartition(':')
++    path, symbol = (path, symbol) if colon else (site, '')
++    language = language_for(path)
++    if language is None or colon and not symbol:
+         return None
+-    if candidates:
+-        return candidates[0]
+-    return constants[0] if constants else _pin_digest(declared[0])
++    facts = graph._baseline_facts(revision, path, module, is_test_file(path))
++    if not facts or facts['parse_error']:
++        return None
++
++    def source():
++        return graph._baseline_bytes(revision, path)
++
++    if language in SCHEMA_LANGUAGES:
++        return _schema_pin(facts['schema'], symbol, models, source)
++    rows = [(node['qual'], node['kind'], node['fp'], node.get('raw', {}))
++            for node in facts['nodes'] if node['kind'] in _PIN_NODE_KINDS]
++    return _code_pin(path, symbol, rows, source)
+ 
+ 
+ def site_navigation(graph, catalog):

@@ -1,0 +1,123 @@
+{
+  "unit": "R6",
+  "base": "7b519164a250a05fc1a6bdd1138006f7d5ed5a53",
+  "sources": [
+    {
+      "project": "FlowGuard",
+      "source": "7b519164a250a05fc1a6bdd1138006f7d5ed5a53",
+      "exit": 0,
+      "counts": {
+        "counted_files": 313,
+        "known_site_entries": 0,
+        "marked_c_files": 0,
+        "other_catalog_reference_entries": 0,
+        "rule_site_entries": 0,
+        "sdk_rule_reference_calls": 0,
+        "unit": "R6",
+        "unreadable_catalog": 0,
+        "unresolved_sdk_files": 0,
+        "unscanned_source_aliases": 0
+      }
+    },
+    {
+      "project": "PhysicsGuard",
+      "source": "987c61ba2d523b4aa94047e31c401f032e49c03a",
+      "exit": 0,
+      "counts": {
+        "counted_files": 205,
+        "known_site_entries": 0,
+        "marked_c_files": 0,
+        "other_catalog_reference_entries": 0,
+        "rule_site_entries": 0,
+        "sdk_rule_reference_calls": 0,
+        "unit": "R6",
+        "unreadable_catalog": 0,
+        "unresolved_sdk_files": 0,
+        "unscanned_source_aliases": 0
+      }
+    },
+    {
+      "project": "WorldGuard",
+      "source": "17881a17a92e26418b5ad3b6226cafe900856f4a",
+      "exit": 0,
+      "counts": {
+        "counted_files": 79,
+        "known_site_entries": 0,
+        "marked_c_files": 0,
+        "other_catalog_reference_entries": 0,
+        "rule_site_entries": 0,
+        "sdk_rule_reference_calls": 0,
+        "unit": "R6",
+        "unreadable_catalog": 0,
+        "unresolved_sdk_files": 0,
+        "unscanned_source_aliases": 0
+      }
+    },
+    {
+      "project": "LogicWriting",
+      "source": "4852364cee0a0ca0dd9ed85ec9f28028ad9a98a7",
+      "exit": 0,
+      "counts": {
+        "counted_files": 147,
+        "known_site_entries": 0,
+        "marked_c_files": 0,
+        "other_catalog_reference_entries": 0,
+        "rule_site_entries": 0,
+        "sdk_rule_reference_calls": 0,
+        "unit": "R6",
+        "unreadable_catalog": 0,
+        "unresolved_sdk_files": 0,
+        "unscanned_source_aliases": 0
+      }
+    },
+    {
+      "project": "ResearchGuard",
+      "source": "1a55d9482aa721cfe583589d5de37ddfd1852b53",
+      "exit": 0,
+      "counts": {
+        "counted_files": 205,
+        "known_site_entries": 0,
+        "marked_c_files": 0,
+        "other_catalog_reference_entries": 0,
+        "rule_site_entries": 0,
+        "sdk_rule_reference_calls": 0,
+        "unit": "R6",
+        "unreadable_catalog": 0,
+        "unresolved_sdk_files": 0,
+        "unscanned_source_aliases": 0
+      }
+    },
+    {
+      "project": "Planning Tool",
+      "exit": 0,
+      "counts": {
+        "counted_files": 15,
+        "known_site_entries": 0,
+        "marked_c_files": 0,
+        "other_catalog_reference_entries": 0,
+        "rule_site_entries": 0,
+        "sdk_rule_reference_calls": 0,
+        "unit": "R6",
+        "unreadable_catalog": 0,
+        "unresolved_sdk_files": 0,
+        "unscanned_source_aliases": 0
+      }
+    },
+    {
+      "project": "Electrolyzer practice",
+      "exit": 0,
+      "counts": {
+        "counted_files": 1242,
+        "known_site_entries": 0,
+        "marked_c_files": 0,
+        "other_catalog_reference_entries": 0,
+        "rule_site_entries": 0,
+        "sdk_rule_reference_calls": 0,
+        "unit": "R6",
+        "unreadable_catalog": 0,
+        "unresolved_sdk_files": 0,
+        "unscanned_source_aliases": 0
+      }
+    }
+  ]
+}

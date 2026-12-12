@@ -1,0 +1,22 @@
+{
+  "tree": "34e198af57cf9aabb6c9cdc2c05f1de1822f987f",
+  "previous_tree": "134157facef0462dcc758aafb4021f46baab633a",
+  "variant_difference": [
+    "tests/intent_engine/test_static_check.py"
+  ],
+  "forced_case_detached_automatic_maintenance_children_v6": 1,
+  "forced_case_detached_automatic_maintenance_children_v7": 0,
+  "forced_case_local_configuration_preserved": true,
+  "test_repeats": [
+    {
+      "fixture_commits": 6,
+      "automatic_maintenance_children": 0,
+      "tests_passed": 6
+    },
+    {
+      "fixture_commits": 6,
+      "automatic_maintenance_children": 0,
+      "tests_passed": 6
+    }
+  ]
+}

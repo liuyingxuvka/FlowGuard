@@ -1,0 +1,22 @@
+{
+  "before": {
+    "partial": {
+      "exit": 0,
+      "findings": 0
+    },
+    "unreached": {
+      "exit": 0,
+      "findings": 1
+    }
+  },
+  "after": {
+    "partial": {
+      "exit": 0,
+      "findings": 1
+    },
+    "unreached": {
+      "exit": 0,
+      "findings": 1
+    }
+  }
+}

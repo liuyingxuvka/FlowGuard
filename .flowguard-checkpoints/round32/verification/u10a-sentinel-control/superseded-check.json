@@ -1,0 +1,9 @@
+{
+  "accepted": false,
+  "base": "69b8dec41080247f04e248317122eb778565728f",
+  "children_fully_drained": true,
+  "decision": "interrupt before acceptance after reproducing a missing ordinary test",
+  "exit": 1,
+  "reaped_descendants": 134,
+  "superseded_tree": "4297012a84eb4b358718f7601bb60adff9da43ba"
+}

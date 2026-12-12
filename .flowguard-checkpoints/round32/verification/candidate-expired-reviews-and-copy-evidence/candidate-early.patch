@@ -1,0 +1,999 @@
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 75386dcab802fd83a4fb11e0a09a7093aa9d59f8..a196043fc081f31b5b33ece0e9d56a5c4e38a062 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -994,7 +994,7 @@ def structure_context(cfg, *, baseline, build):
+     inputs = [_bytes_at(cfg, None, name) for name in (KNOWN, 'pyproject.toml')]
+     # An empty path list reads the parser versions without walking the project or reading source files.
+     readers = context_digest(cfg.root, ())
+-    return [__version__, python_version, baseline, str(build), readers, 'standing-v2',
++    return [__version__, python_version, baseline, str(build), readers, 'standing-v3',
+             *(sha256_bytes(raw) if raw is not None else None for raw in inputs)]
+ 
+ 
+@@ -1012,7 +1012,7 @@ def structure_inventory(cfg, *, baseline, build=None):
+         return None
+     if data['backlog_context'] != structure_context(cfg, baseline=baseline, build=generation):
+         return None
+-    return data['backlog']
++    return data['backlog'], data.get('backlog_expired', ())
+ 
+ 
+ LAST = 'last_lines'        # the `repo` slot's key, as 5.0 kept its one last run; other slots add a suffix
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 995a32a8eea86b90caae51056066bc948bec32d2..7f22f5a23466a97a491c0f569b4e068807ad30b3 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -517,14 +517,15 @@ def _baseline_risk_line(inventory, legacy, example):
+ 
+ 
+ def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=None):
+-    from . import ledger
++    from . import ledger, sources
+     from ..structure.api import MapHandle
+     summary = cache.structure_summary(cfg) or {}
+     ledger_enabled = ledger.path(cfg).is_file()
+     has_inventory = 'backlog' in summary
+     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
+         return (), False, False
+-    if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
++    if refresh and (has_inventory or ledger_enabled or (cfg.root / sources.KNOWN).is_file()
++                    or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
+         held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
+         if held is None:
+             summary = {}
+@@ -1665,7 +1666,7 @@ def _show_legacy_item(cfg, query):
+ 
+ 
+ def _show_review(cfg, query, entries):
+-    from . import anchors, owners
++    from . import anchors, health, owners
+     from .differences import display
+ 
+     with closing(build(cfg.root, roots=cfg.roots)) as graph:
+@@ -1679,6 +1680,8 @@ def _show_review(cfg, query, entries):
+                       *(f'    site {site}' for site in entry.sites)))
+     for issue in issues:
+         lines.extend((issue.text, *issue.detail))
++    if reason and issues:
++        lines.append(f'Next: review it again with {health.review_command(query)}, or fix it')
+     display('\n'.join(lines))
+     return 0
+ 
+@@ -2893,7 +2896,8 @@ def static_check(cfg, *, everything=False, base=None):
+         lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds, *retired_declarations],
+                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
+                                          found, everything=everything)
+-        standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy)
++        standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy,
++                                           expired=found.summary.get('backlog_expired', ()))
+         if standing is not None:
+             lines.append(standing)
+         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
+@@ -2982,7 +2986,8 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
+             found.lines.extend(_legacy_lines(ledger.open_legacy(cfg, graph, structured=True)))
+         if production_legacy is None:
+             production_legacy = ledger.unreviewed_production(cfg, graph)
+-        standing = signals.standing_backlog(found.summary['backlog'], production_legacy)
++        standing = signals.standing_backlog(found.summary['backlog'], production_legacy,
++                                           expired=found.summary.get('backlog_expired', ()))
+         if standing is not None:
+             found.lines.append(standing)
+         with graph.con:
+diff --git a/flowguard/intent/health.py b/flowguard/intent/health.py
+index be989cdf0f7bced541b9e8f95075fde9f079af36..dbc9fa00025736ed04a916b44a3558f47a775463 100644
+--- a/flowguard/intent/health.py
++++ b/flowguard/intent/health.py
+@@ -1407,6 +1407,70 @@ def review_matches(graph, issues, entries):
+     return result
+ 
+ 
++def _review_site_touched(change, resolve, site, functions):
++    from . import sources
++
++    path, _, symbol = site.rpartition(':')
++    nodes, files, problem = resolve(site, include_writers=False)
++    if nodes & functions:
++        return True
++    if problem:
++        if path not in change.baseline_paths():
++            return False
++        row = change.graph.con.execute('SELECT parse_error FROM file WHERE path = ?', (path,)).fetchone()
++        return (row is None or not row[0]) and sources._named_at_baseline(change, site)
++    if not files & change.files:
++        return False
++    if path.endswith('.prisma'):
++        old_path = next((old for old, new in change.renamed().items() if new == path), path)
++        before = sources.historical_site_pin(change.graph, change.baseline, f'{old_path}:{symbol}',
++                                             change.module(old_path), lambda: change.baseline_definitions().models)
++        now = sources.site_pin(change.graph, site)
++        return before is not None and now is not None and before != now
++    return True
++
++
++def add_expired_reviews(change, found, *, everything):
++    """Record expiry only on a review's still-open structural identity and locate its daily notice."""
++    from . import signals, sources
++
++    expired = {name: (reason, issues) for name, _ in found.summary['backlog']
++               if (review := found.reviews.get(name)) and (reason := review[0]) and (issues := review[1])}
++    found.summary['backlog_expired'] = list(expired)
++    if not expired or not (everything or change.baseline):
++        return
++    earlier, touched = {}, {}
++    if not everything:
++        earlier = sources.catalog(change.cfg, change.baseline).known
++        resolve = sources.site_resolver(change.graph, change)
++
++    def site_touched(site):
++        if site not in touched:
++            touched[site] = _review_site_touched(change, resolve, site, found.touched_functions)
++        return touched[site]
++
++    reported = set()
++    for entry in found.review_entries:
++        name = entry.finding
++        if entry.act != 'reviewed' or name not in expired or name in reported:
++            continue
++        reason, issues = expired[name]
++        sites = tuple(dict.fromkeys((*entry.sites, *(site for issue in issues for site in issue.review_sites))))
++        previous = earlier.get(entry.id)
++        record_touched = previous is None or any(getattr(previous, key) != getattr(entry, key)
++                                                for key in sources.KNOWN_KEYS)
++        changed = () if everything else tuple(site for site in sites if site_touched(site))
++        if everything or record_touched or changed:
++            places = changed or sites
++            location = f' ({places[0]})' if changed else ''
++            title = f'{signals.REVIEW_EXPIRED}: {name} (known.{entry.id}, {entry.reviewed_at[:10]})'
++            detail = (f'reviewed at {entry.reviewed_at}', entry.why, entry.evidence,
++                      *(text for issue in issues for text in (issue.text, *issue.detail)))
++            found.lines.append(signals.Line('before', name, '', f'{title}: {reason}{location}',
++                                            f'review it again with {review_command(name)}, or fix it', places, detail))
++            reported.add(name)
++
++
+ def brief_content(cfg, *, include_structure=True):
+     """Read the cached structure facts and generated-region record once for the task brief."""
+     from . import cache
+@@ -1429,16 +1493,22 @@ def brief_content(cfg, *, include_structure=True):
+                          + (': ' + ', '.join(fields) if fields else '') + ' (last check; check --static --all lists each)')
+     regions, unwritable = data['regions'], data['unwritable']
+     counted, when = f'{regions} generated region{"s" * (regions != 1)}', '(last check or docs run)'
+-    if not regions:
+-        return lines, ''
+-    if not unwritable:
++    record = ''
++    if regions and not unwritable:
+         record = (f'{counted} {"are" if regions != 1 else "is"} out of date {when}: '
+                   f'python -m flowguard docs rewrites {"them" if regions != 1 else "it"}')
+-    elif regions == unwritable:
++    elif regions and regions == unwritable:
+         record = f'{counted} cannot be written {when}: python -m flowguard docs says why'
+-    else:
++    elif regions:
+         record = (f'{counted} are out of date, {unwritable} of them cannot be written {when}: '
+                   'python -m flowguard docs rewrites the others and says why')
++    if expired := data.get('backlog_expired'):
++        from .signals import review_expiry_count
++
++        count = review_expiry_count(len(set(expired) & dict(data.get('backlog', ())).keys()))
++        if count:
++            note = f'{count} -> python -m flowguard check --static --all lists the reviews'
++            record = f'{record}; {note}' if record else note
+     return lines, record
+ 
+ 
+diff --git a/flowguard/intent/owners.py b/flowguard/intent/owners.py
+index 406cbb9dbc13f2c6772dfb4acb59fbfb1bc1a9f3..6461fd308ee2914d4181696572b83a8c3d8558b0 100644
+--- a/flowguard/intent/owners.py
++++ b/flowguard/intent/owners.py
+@@ -81,6 +81,8 @@ class Findings:
+     lines: list = field(default_factory=list)       # signals.Line of their final kind (impact, loosened, not compared)
+     ran: set = field(default_factory=set)           # the families whose checks judged the whole project in this run
+                                                     # (a known entry's `known fixed?`; `families_ran`)
++    copy_replay: dict = field(default_factory=dict) # complete discovery by registered reference name
++    copy_entry_coverage: dict = field(default_factory=dict)  # current coverage of each ordinary known entry
+     touched_functions: frozenset = frozenset()      # what this change edits or adds: a finding's member there is
+     touched_files: frozenset = frozenset()          # touched (`deliver`); files for a file-level member
+     old_parameters: frozenset = frozenset()         # the same names whose copies took the different parameters they
+@@ -105,6 +107,7 @@ class Findings:
+         for phase, seconds in other.phase_seconds.items():
+             self.phase_seconds[phase] = self.phase_seconds.get(phase, 0.0) + seconds
+         self.ran |= other.ran
++        self.copy_replay.update(other.copy_replay)
+         self.touched_functions |= other.touched_functions
+         self.touched_files |= other.touched_files
+         self.old_parameters |= other.old_parameters
+@@ -2602,12 +2605,14 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+         found.extend(discover(cfg, graph, index, change, everything=everything))
+         found.extend(changed_alone(cfg, graph, index, change))
+     found.issues = sources.remaining_finding_sites(cfg, graph, found.issues)
+-    found = families_ran(health.assess(found), index)
++    found = families_ran(health.assess(found), index, change=change)
+     found.summary.update(backlog=backlog, backlog_context=context, backlog_clean=not change.files)
+     if found.reviews:
+         found.summary['backlog_reviews'] = True
+     found.ran.add('pair')
+     found.touched_functions, found.touched_files = touched_functions(change), frozenset(change.files)
++    if found.reviews:
++        health.add_expired_reviews(change, found, everything=everything)
+     copy_peer_started = time.perf_counter()
+     if change.files and copies.issues:
+         found.lines.extend(health.copy_peer_impacts(found.issues, change.touched(), found.known, change.renames_only))
+@@ -2807,7 +2812,7 @@ def _kind_of(value):
+ 
+ # ---- copy discovery against a registered reference ----------------------------------------------------
+ 
+-def _functions(graph, cfg):
++def _functions(graph, cfg, *, missing=None):
+     """Callable module-level production functions and unreadable mapped files with their failures."""
+     from pathlib import Path
+     from flowguard.structure.store import shape_list
+@@ -2829,6 +2834,8 @@ def _functions(graph, cfg):
+                 unreadable[file] = f'{type(error).__name__}: {error}'
+         node = trees[file].get(qual)
+         if node is None:
++            if missing is not None and not qual.startswith('<'):
++                missing.add(ident)
+             continue
+         if (file, '') not in trees:
+             trees[(file, '')] = _module_literals(ast.parse(sources[file]))
+@@ -3000,13 +3007,17 @@ def discover(cfg, graph, index, change, *, everything=False):
+             found.lines.extend(_matching_body_leads(graph, added))
+         return found
+     started = time.perf_counter()
+-    functions, unreadable = _functions(graph, cfg)
++    missing = set()
++    functions, unreadable = _functions(graph, cfg, missing=missing)
+     found.lines.extend(_unreadable_copy_sources(unreadable))
+     rare = _rare_numbers(graph)
+     by_id = {row['id']: row for row in functions}
+     registered = {a.target for a in index.entries if a.kind == 'sensor'}
++    census_complete = missing <= registered
+     candidates_seen, complete = 0, not unreadable  # complete: every candidate of every reference compared
+     for owner in owners:
++        replayed, targets = found.copy_replay.get(owner.name, (True, frozenset()))
++        found.copy_replay[owner.name] = False, targets
+         home = by_id.get(owner.target)
+         if home is None:
+             complete = False
+@@ -3019,7 +3030,10 @@ def discover(cfg, graph, index, change, *, everything=False):
+                  or row['file'] in change.files]
+         candidates_seen += len(candidates)
+         complete = complete and len(shown) == len(candidates)       # all of them only with --all or a new reference
++        all_compared = census_complete and home['simple'] is not None and len(shown) == len(candidates)
++        targets = targets | {owner.target} | {row['id'] for row in candidates}
+         if not shown:
++            found.copy_replay[owner.name] = replayed and all_compared, targets
+             continue
+         # One row set for all: the owner's classes, fixed representatives and every compared function's literals.
+         rows, reason = _classes(cfg, owner, list(dict.fromkeys(
+@@ -3037,7 +3051,9 @@ def discover(cfg, graph, index, change, *, everything=False):
+         for row in shown:
+             result, _ = _replay(row, rows, names)
+             outcomes = result['now'] if result is not None else ()
+-            compared = [_same(a, b) for a, b in zip(outcomes, reference['now']) if _same(a, b) is not None]
++            pairs = [_same(a, b) for a, b in zip(outcomes, reference['now'])]
++            compared = [match for match in pairs if match is not None]
++            all_compared = all_compared and len(compared) == len(rows)
+             if not compared:
+                 unclear = True          # it cannot run, or has no comparable input
+                 continue
+@@ -3049,6 +3065,7 @@ def discover(cfg, graph, index, change, *, everything=False):
+                           for a, b in [(outcomes[index], reference['now'][index])] if _same(a, b) is False), None)
+             groups.setdefault((category, first), []).append((row, outcomes))
+         complete = complete and not unclear
++        found.copy_replay[owner.name] = replayed and all_compared, targets
+         order = {'copy': 0, 'diverged copy': 1}
+         for (category, _), group in sorted(groups.items(), key=lambda item: (order[item[0][0]], item[1][0][0]['id'])):
+             members = [row for row, _ in group]
+@@ -3131,7 +3148,7 @@ def _references(index):
+ STRUCTURAL_COPIES, COPY_DISCOVERY = 'structural copies', 'copy discovery'     # the two checks naming `copies:` findings
+ 
+ 
+-def families_ran(found, index):
++def families_ran(found, index, *, change=None):
+     """Put into `found.ran` the families every check of which judged the whole project in this run, as a known
+     entry's `known fixed?` needs (`signals.deliver`): the checks add their family themselves, except `copies`, whose
+     findings come from two checks: the structural one (`health.copies`, every run) and copy discovery (`discover`,
+@@ -3142,9 +3159,74 @@ def families_ran(found, index):
+         found.ran.add('copies')
+     else:
+         found.ran.discard('copies')
++    if change is not None and STRUCTURAL_COPIES in found.ran:
++        found.copy_entry_coverage = _copy_entry_coverage(found, index, change.graph)
+     return found
+ 
+ 
++def _copy_entry_coverage(found, index, graph):
++    """Evidence by saved entry, independent of whole-family coverage used by known removals."""
++    from ..structure.readers.registry import ECMA, language_for
++
++    entries = [entry for entry in found.known if entry.finding.startswith('copies:')]
++    if not entries:
++        return {}
++    if any(language_for(path) in ('python', *ECMA) for (path,) in graph.con.execute(
++            "SELECT path FROM file WHERE is_test=0 AND parse_error != ''")):
++        # A production file with no facts could hide a same-name function or a reference.
++        return dict.fromkeys((entry.id for entry in entries), False)
++    references = [anchor for anchor in index.entries
++                  if anchor.kind == 'sensor' and anchor.owner and anchor.source_role == 'production']
++    bad_names = {issue.name for issue in index.issues if issue.level == 'red'}
++    coverage = {}
++    for entry in entries:
++        _, _, name = entry.finding.partition(':')
++        members = _known_copy_members(graph, entry)
++        targets = set(members)
++        relevant = [anchor for anchor in references if anchor.name == name or anchor.target in targets]
++        if name in bad_names or any(anchor.issues or anchor.name in bad_names
++                                    or not found.copy_replay.get(anchor.name, (False, ()))[0]
++                                    for anchor in relevant):
++            coverage[entry.id] = False
++            continue
++        replay_members = found.copy_replay.get(name, (False, ()))[1]
++        if targets.intersection(replay_members) or _structural_copy_sites(name, members.values()):
++            coverage[entry.id] = True
++    return coverage
++
++
++def _known_copy_members(graph, entry):
++    """The entry's resolved production functions at the exact paths and symbols it saved."""
++    members = {}
++    for site, (nodes, _) in zip(entry.sites, entry.resolved):
++        path, _, symbol = site.rpartition(':')
++        if len(nodes) != 1:
++            continue
++        [node] = nodes
++        current = graph.con.execute(
++            "SELECT n.file,n.qual FROM node n JOIN file f ON f.path=n.file "
++            "WHERE n.id=? AND n.kind='function' AND f.is_test=0 AND f.parse_error=''", (node,)).fetchone()
++        if current == (path, symbol) and '.' not in symbol and not symbol.startswith('<'):
++            members[node] = current
++    return members
++
++
++def _structural_copy_sites(name, members):
++    """Recognize the ordinary, combined and anchored identities emitted by the structural copy check."""
++    from ..map.common import sha256_bytes
++
++    paths = {}
++    for path, qual in members:
++        paths.setdefault(qual, set()).add(path)
++    label, anchor, proof = name.partition('@')
++    if anchor:
++        return any(len(files) > 1 and re.sub(r'[^A-Za-z0-9_]', '_', qual) == label
++                   and any(sha256_bytes(f'{qual}\0{path}'.encode('utf-8'))[:32] == proof for path in files)
++                   for qual, files in paths.items())
++    groups = [paths.get(qual, set()) for qual in label.split('+')]
++    return len(groups[0]) > 1 and all(files == groups[0] for files in groups[1:])
++
++
+ def _owner_at_baseline(change, owner):
+     """Did the baseline commit already declare this owner (same name and function)?"""
+     if not change.baseline:
+@@ -3309,11 +3391,12 @@ def check_findings(cfg, graph, index, base=None, *, everything=False, static=Non
+     from . import health
+     change = Change(cfg, graph, baseline(cfg, base))
+     found = discover(cfg, graph, index, change, everything=everything).extend(changed_alone(cfg, graph, index, change))
+-    checked = health.assess(families_ran(Findings().extend(static).extend(found), index))
++    checked = health.assess(families_ran(Findings().extend(static).extend(found), index, change=change))
+     for key in ('backlog', 'backlog_context', 'backlog_clean'):
+         checked.summary[key] = static.summary[key]
+     if static.summary.get('backlog_reviews'):
+         checked.summary['backlog_reviews'] = True
++        checked.summary['backlog_expired'] = static.summary['backlog_expired']
+     return checked
+ 
+ 
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index ba5b6562283fbad460e17089031874c3ad48fea6..6fb5f4b1971d195d43d07da319eac34ef57286ba 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -1610,7 +1610,7 @@ class Observations:
+                               + ': cannot be parsed, only this file is unverified: ' + issue.message)
+                 self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
+                                 places=(issue.file,), scope=True)
+-        found, inventory = None, ()
++        found, inventory, expired = None, (), ()
+         collector = _SIGNALS.get()
+         catalog = sources.catalog_files(self.cfg)
+         from ..map.common import MapError
+@@ -1647,6 +1647,8 @@ class Observations:
+                                 self.state.map_subphases.update(snapshot.phase_seconds)
+                                 self.changes.extend(line for line in snapshot.lines
+                                                     if line.name.startswith(sources.RECORDED_REQUEST))
++                            else:
++                                inventory, expired = inventory
+                             else:
+                                 self.changes.extend(sources.request_changes(self.cfg, self.runtime.baseline))
+                         if catalog:
+@@ -1746,7 +1748,9 @@ class Observations:
+                 self._report_agreement_coverage(found, collector)
+         if collector is None:
+             structure = self.structure['backlog'] if self.structure is not None else inventory or ()
+-            standing = signals.standing_backlog(structure, fallbacks.production_legacy)
++            if self.structure is not None:
++                expired = self.structure.get('backlog_expired', ())
++            standing = signals.standing_backlog(structure, fallbacks.production_legacy, expired=expired)
+             if standing is not None:
+                 self.lines.append(standing)
+         from dataclasses import fields
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index e63a190f2ef3b9f6ae87d0562c26db8d0c9114ad..59445c9e5157c640c514378a0b36a8dbfb0aac50 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -251,11 +251,14 @@ def _known_detail(entry, *, present=False):
+     return detail + ((f'finding: {entry.finding}',) if present else ())
+ 
+ 
+-def _not_found(finding, names, ran):
+-    return bool(finding and finding not in names and (finding in ran or family_of(finding) in ran))
++def _not_found(finding, names, ran, *, covered=None):
++    if covered is None:
++        covered = finding in ran or family_of(finding) in ran
++    return bool(finding and finding not in names and covered)
+ 
+ 
+-def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran=frozenset(), everything=False, extra=()):
++def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran=frozenset(), everything=False,
++            extra=(), copy_entry_coverage=None):
+     """(lines, ignored): the findings as `Line`s in KINDS order, and the number of members an `act = "ignore"`
+     entry of known.toml covers (counted, never a line).
+ 
+@@ -301,6 +304,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran
+         if entry.act not in ACTS:
+             raise ValueError(f'known.{entry.id}: act is one of {", ".join(ACTS)}, not {entry.act!r}')
+     extra = tuple(extra)
++    copy_entry_coverage = copy_entry_coverage or {}
++    expired = {line.name for line in extra if review_expiry(line)}
+     # A coverage line can keep an exact finding unjudged even when the rest of that family ran.
+     names = {line.name for line in extra if line.kind == 'not compared' and family_of(line.name)}
+     lines, ignored, ignored_entries, said = [], set(), set(), set()
+@@ -399,7 +404,7 @@ def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran
+     for entry in entries:
+         if entry.id in said:
+             continue
+-        if _not_found(entry.finding, names, ran):
++        if _not_found(entry.finding, names, ran, covered=copy_entry_coverage.get(entry.id)):
+             touched = bool(entry.nodes & touched_functions or entry.files & touched_files)
+             gone = f'{entry.finding} no longer found'
+             step = FIXED_STEPS[entry.act].format(id=entry.id)
+@@ -417,6 +422,8 @@ def deliver(issues, *, touched_functions, touched_files, known=(), rules=(), ran
+     for said_rule in rules:
+         if places := _touched_sites(said_rule.rule, touched_functions, touched_files):
+             lines.append(_rule_site_line(said_rule, places))
++    if expired:
++        lines = [line for line in lines if line.kind != 'before' or line.name not in expired]
+     for line in extra:
+         if isinstance(line, KnownRemoval):
+             if _not_found(line.finding, names, ran):
+@@ -453,6 +460,7 @@ _RECORD_NOTICES = ('loosened', 'recorded')
+ PLACES = 3                  # places one line names; more are counted
+ STANDING_BACKLOG = 'standing backlog'
+ BACKLOG_STEP = 'not blocking; flowguard check --static --all'
++REVIEW_EXPIRED = 'review expired'
+ NOT_COMPARED_STEP = 'not a failure'
+ # The reason of the one not compared item a vitest run gives when its package's static test did not report to it (a
+ # filtered run): the map checks (every agreement, known entry and ledger entry) did not run, so the block explicitly
+@@ -551,7 +559,15 @@ def _coverage_visibility(line, functions, files, everything):
+     return line
+ 
+ 
+-def standing_backlog(structure, legacy=None):
++def review_expiry(line):
++    return line.kind == 'before' and line.text.startswith(REVIEW_EXPIRED + ': ')
++
++
++def review_expiry_count(count):
++    return f'{count} review{"s" if count != 1 else ""} expired' if count else ''
++
++
++def standing_backlog(structure, legacy=None, *, expired=()):
+     """One snapshot of open structure issues (ID and short name, priority order) and unreviewed legacy fallbacks.
+ 
+     This is transport, not a finding. Reuse the receipt's existing Line shape so static checks, Vitest and
+@@ -560,32 +576,40 @@ def standing_backlog(structure, legacy=None):
+     structure = list(dict(structure).items())
+     legacy = {key: legacy.get(key, 0) for key in ('total', 'broad', 'substitute', 'empty')} if legacy else {}
+     if structure or legacy.get('total'):
++        detail = (json.dumps([structure, legacy], separators=(',', ':')),)
++        if expired := sorted(set(expired) & dict(structure).keys()):
++            detail += (json.dumps(expired, separators=(',', ':')),)
+         return Line('before', STANDING_BACKLOG, text=STANDING_BACKLOG, step=BACKLOG_STEP,
+-                    detail=(json.dumps([structure, legacy], separators=(',', ':')),))
++                    detail=detail)
+     return None
+ 
+ 
+ def _remaining_backlog(snapshot, shown):
+     if snapshot is None:
+-        return [], {}
++        return [], {}, set()
+     named = {line.name for line in shown if line.kind == 'before'}
+     named.update(item.removeprefix('finding: ') for line in shown if line.kind == 'known'
+                  for item in line.detail if item.startswith('finding: '))
+     structure, legacy = json.loads(snapshot.detail[0])
+-    return [(name, short) for name, short in structure if name not in named], legacy
++    remaining = [(name, short) for name, short in structure if name not in named]
++    expired = set(json.loads(snapshot.detail[1])) & dict(remaining).keys() if len(snapshot.detail) > 1 else set()
++    return remaining, legacy, expired
+ 
+ 
+-def _backlog_words(structure, legacy, width=None):
++def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
+     """Keep the two totals first; fit priority names and risk counts in the space left by the action."""
+     count, total = len(structure), legacy.get('total', 0)
+     problem = f'{count} open structure issue{"s" if count != 1 else ""}' if count else ''
++    if note := review_expiry_count(len(expired)):
++        problem += f' ({note})'
+     fallback = f'{total} unreviewed legacy fallback{"s" if total != 1 else ""}' if total else ''
+     if not (problem or fallback):
+         return ''
+-    names = [_unarrowed(' '.join(short.splitlines())) for _, short in structure[:PLACES]]
++    names = [_unarrowed(' '.join(short.splitlines())) for _, short in structure[:PLACES]] if examples else []
+     categories = [('broad', 'broad except', 'broad except'), ('substitute', 'substitute return', 'substitute'),
+                   ('empty', 'empty body', 'empty')]
+-    available_risks = [(legacy[key], full, compact) for key, full, compact in categories if total and legacy.get(key)]
++    available_risks = [(legacy[key], full, compact) for key, full, compact in categories if total and legacy.get(key)] \
++        if examples else []
+     risks = [f'{number} {full}' for number, full, _ in available_risks]
+ 
+     def words():
+@@ -606,17 +630,17 @@ def _backlog_words(structure, legacy, width=None):
+     return words()
+ 
+ 
+-def _standing_line(snapshot, shown, width=WIDTH):
++def _standing_line(snapshot, shown, width=WIDTH, *, examples=True):
+     lead = f'before: {STANDING_BACKLOG}: '
+     end = f' -> {BACKLOG_STEP}'
+-    words = _backlog_words(*_remaining_backlog(snapshot, shown), width - len(lead) - len(end))
++    words = _backlog_words(*_remaining_backlog(snapshot, shown), width - len(lead) - len(end), examples=examples)
+     return lead + words + end if words else ''
+ 
+ 
+ def saved_backlog(snapshot, shown):
+     """The saved run's remaining backlog and its complete list of structure IDs, after its detailed findings."""
+-    structure, legacy = _remaining_backlog(snapshot, shown)
+-    words = _backlog_words(structure, legacy)
++    structure, legacy, expired = _remaining_backlog(snapshot, shown)
++    words = _backlog_words(structure, legacy, expired)
+     if not words:
+         return []
+     return [f'before: {STANDING_BACKLOG}: {words} -> {BACKLOG_STEP}',
+@@ -847,6 +871,9 @@ def render_block(lines, *, title, everything=False, files=(), tests_line=''):
+         else:
+             sections = [('', (line,)) if line.rule_site else (_said(line, names, cap=False), (line,))
+                         for line in groups[kind]]
++        if kind == 'before' and snapshot and any(review_expiry(line) for line in groups[kind]):
++            out.append(_daily_review_expiry(sections, names, snapshot))
++            continue
+         standing = _standing_line(snapshot, ()) if kind == 'before' else ''
+         if standing:
+             sections.insert(0, (standing, ()))
+@@ -856,6 +883,28 @@ def render_block(lines, *, title, everything=False, files=(), tests_line=''):
+     return '\n'.join(out)
+ 
+ 
++def _daily_review_expiry(sections, names, snapshot):
++    """Give a touched review first claim on detail space after the two backlog totals."""
++    sections = sorted(sections, key=lambda section: not review_expiry(section[1][0]))
++    standing = _standing_line(snapshot, (), examples=False)
++    prefix = [(standing, ())]
++    rendered = _compact_kind('before', [*prefix, *sections], names, snapshot)
++    if REVIEW_EXPIRED + ': ' in rendered:
++        return rendered
++    compact = []
++    for text, (line,) in sections:
++        if review_expiry(line):
++            heading = line.text.partition('): ')[0] + ')'
++            text = 'before: ' + heading
++        compact.append((text, (line,)))
++    rendered = _compact_kind('before', [*prefix, *compact], names, snapshot)
++    if REVIEW_EXPIRED + ': ' in rendered:
++        return rendered
++    compact = [(f'before: {REVIEW_EXPIRED}: {line.name}' if review_expiry(line) else text, (line,))
++               for text, (line,) in compact]
++    return _compact_kind('before', [*prefix, *compact], names, snapshot)
++
++
+ def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reported=''):
+     """Fit whole findings in order and leave any overflow in the existing receipt. `+N more: CMD` counts the findings
+     the line does not show at all (`_more`); a first finding too long for the line on its own is cut to fit. Where it
+@@ -1138,8 +1187,9 @@ def render_health_block(lines, *, title, files=(), inventory=()):
+     if unchecked:
+         required.append(_compact_kind(NOT_CHECKED, unchecked, names, None))
+     reviewed = {item.name for item in items.values() if item.state == 'reviewed'}
++    expired = {line.name for line in lines if review_expiry(line)} & items.keys()
+     other = [line for line in lines if line.kind not in ('red', *_RECORD_NOTICES, 'not compared', NOT_CHECKED) and
+-             line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items) and
++             line.name != STANDING_BACKLOG and (line.kind != 'before' or line.name not in items or review_expiry(line)) and
+              (line.kind != 'known' or line.name not in reviewed)]
+ 
+     guidance = []
+@@ -1149,7 +1199,8 @@ def render_health_block(lines, *, title, files=(), inventory=()):
+         historical = [item for item in items.values() if item.state != 'reviewed']
+         legacy = sum(item.category.startswith('legacy-') for item in historical)
+         count = len(historical) - legacy
+-        guidance.append(f'Historical findings (non-blocking): {count} open structure, {legacy} unreviewed legacy.')
++        qualifier = f' ({review_expiry_count(len(expired))})' if expired else ''
++        guidance.append(f'Historical findings (non-blocking): {count} open structure{qualifier}, {legacy} unreviewed legacy.')
+         guidance.append('Details: python -m flowguard show "<ID>".')
+         if any(item.can_review and item.state == 'open' for item in items.values()):
+             guidance.append(review_step)
+@@ -1159,7 +1210,7 @@ def render_health_block(lines, *, title, files=(), inventory=()):
+         if remaining := _standing_line(snapshot, other):
+             guidance.append(remaining)
+ 
+-    groups, shared = _health_groups(items.values(), locations)
++    groups, shared = _health_groups((item for item in items.values() if item.name not in expired), locations)
+     header = required + guidance
+     optional = [_said(_health_advisory(line), names, cap=False) for line in other]
+     body, _, _ = _health_body(groups, shared, optional)
+@@ -1171,7 +1222,7 @@ def render_health_block(lines, *, title, files=(), inventory=()):
+     if _health_size(header) + _health_size(body) <= HEALTH_WIDTH:
+         return '\n'.join(header + body)
+ 
+-    remaining = len(items) + len(other)
++    remaining = len(items) - len(expired) + len(other)
+     overflow = f'+{remaining} more: {MORE} --full'
+     available = HEALTH_WIDTH - _health_size(header) - _health_size((overflow,))
+     if available < 0:
+@@ -1203,7 +1254,8 @@ def _health_position(places, names, identifier):
+ 
+ def _health_advisory_id(line, names):
+     place = _health_position(line.places, names, line.name)
+-    return f'{line.kind}: {line.name}' + (f' @{place}' if place else '')
++    label = REVIEW_EXPIRED + ': ' if review_expiry(line) else ''
++    return f'{line.kind}: {label}{line.name}' + (f' @{place}' if place else '')
+ 
+ 
+ def _health_size(rows):
+@@ -2016,7 +2068,8 @@ def collect(deliveries, found=None, *, everything=False):
+         rules = found.rules
+         ran |= found.ran
+     lines, ignored = deliver(issues, touched_functions=functions, touched_files=files, known=known, rules=rules, ran=ran,
+-                             everything=everything, extra=extra)
++                             everything=everything, extra=extra,
++                             copy_entry_coverage=found.copy_entry_coverage if found is not None else None)
+     return lines, ignored
+ 
+ 
+diff --git a/flowguard/intent/vitest.py b/flowguard/intent/vitest.py
+index dbc0e28327e7e367d52de14b0ec0bca1077ca2f1..ff5cd7289000f97b35f840cf4efa8b3c6975e1c6 100644
+--- a/flowguard/intent/vitest.py
++++ b/flowguard/intent/vitest.py
+@@ -2344,7 +2344,8 @@ def _unreported_backlog(cfg, package, commit):
+     if not changed:
+         inventory = cache.structure_inventory(cfg, baseline=commit)
+         if inventory is not None:
+-            backlog = signals.standing_backlog(inventory, ledger.unreviewed_production(cfg))
++            structure, expired = inventory
++            backlog = signals.standing_backlog(structure, ledger.unreviewed_production(cfg), expired=expired)
+             return backlog, (), 0.0, sources.request_changes(cfg, commit)
+     relevant = any(_inside(cfg, rel, package) for rel in changed)
+     with closing(build(cfg.root, roots=cfg.roots)) as graph:
+@@ -2352,7 +2353,7 @@ def _unreported_backlog(cfg, package, commit):
+         unchecked, seconds, recorded = (), 0.0, None
+         if inventory is None:
+             snapshot = owners.static_findings(cfg, graph, anchors.collect(graph), commit, coverage=relevant)
+-            inventory = snapshot.summary['backlog']
++            inventory = snapshot.summary['backlog'], snapshot.summary.get('backlog_expired', ())
+             unchecked, seconds = snapshot.unchecked, snapshot.coverage_seconds
+             recorded = [line for line in snapshot.lines if line.name.startswith(sources.RECORDED_REQUEST)]
+             with graph.con:
+@@ -2362,7 +2363,8 @@ def _unreported_backlog(cfg, package, commit):
+             change = owners.Change(cfg, graph, commit)
+             unchecked = anchors.unchecked_agreements(change, anchors.collect(graph), change.touched())
+             seconds = time.perf_counter() - started
+-        backlog = signals.standing_backlog(inventory, ledger.unreviewed_production(cfg, graph))
++        structure, expired = inventory
++        backlog = signals.standing_backlog(structure, ledger.unreviewed_production(cfg, graph), expired=expired)
+         if recorded is None:
+             recorded = sources.request_changes(cfg, commit)
+         return backlog, unchecked, seconds, recorded
+diff --git a/tests/intent_engine/test_static_classification.py b/tests/intent_engine/test_static_classification.py
+index cd1d2c40ec56fe555f6d3fea73e3f39a09ca5ce3..bc1f35fdafd7bb31c32536fa8727311175595953 100644
+--- a/tests/intent_engine/test_static_classification.py
++++ b/tests/intent_engine/test_static_classification.py
+@@ -391,7 +391,7 @@ def test_a_python_enum_declaration_is_new_only_when_its_own_members_change(tmp_p
+     assert _issue(_found(tmp_path), 'declarations:Status').fresh == frozenset({''})
+ 
+ 
+-def test_known_fixed_is_said_only_for_a_family_every_check_of_which_judged_the_whole_project(tmp_path):
++def test_whole_family_coverage_still_supports_known_fixed_without_entry_proof(tmp_path):
+     from flowguard.intent.sources import Known
+     _commit(tmp_path, {'limits.py': LIMITS % 3, 'pyproject.toml': '[tool.pytest.ini_options]\npythonpath=["."]\n',
+                        'caps.py': 'def cap(days: int) -> bool:\n    return days <= 5\n'})      # a look-alike of chart
+@@ -418,6 +418,145 @@ def test_known_fixed_is_said_only_for_a_family_every_check_of_which_judged_the_w
+     assert [(line.kind, line.name) for line in _deliver(found, known=(gone,))] == [('known fixed?', 'known.fmt-copies')]
+ 
+ 
++_COPY_FINDING = 'copies:bandTotal'
++_COPY_SITES = '["src/a.ts:bandTotal", "src/b.ts:bandTotal"]'
++_COPY_BODY = '''
++    export function bandTotal(items: number[], rate: number): number {
++      let sum = 0;
++      for (const item of items) {
++        if (item > LIMIT) { sum += item * rate; } else { sum += item; }
++      }
++      return Math.round(sum * 100) / 100;
++    }
++'''
++
++
++def _known_copy(identifier, sites=_COPY_SITES):
++    return (f'[known.{identifier}]\nsites = {sites}\nwhy = "The two reports must be checked."\n'
++            f'act = "leave"\nfinding = "{_COPY_FINDING}"\n')
++
++
++def _copy_pair():
++    return {'src/a.ts': _COPY_BODY.replace('LIMIT', '10'), 'src/b.ts': _COPY_BODY.replace('LIMIT', '20')}
++
++
++def _fixed_entries(lines):
++    return [line.name for line in lines if line.kind == 'known fixed?']
++
++
++def test_copies_entry_whose_finding_vanished_is_known_fixed(tmp_path):
++    pair = _copy_pair()
++    reference = 'def fits(days: int) -> bool:\n    return days <= 3\n'
++    current = _known_copy('band-total') + _known_copy('background', '["notes.md"]')
++    catalog = '.flowguard/known.toml'
++    _commit(tmp_path, {**pair, 'rules.py': '# flowguard: same OTHER ref\n' + reference,
++                       'notes.md': '# Background\n', catalog: current + _known_copy('old')})
++    found = _found(tmp_path)
++    assert _issue(found, _COPY_FINDING).family == 'copies'
++    assert not _fixed_entries(signals.collect((), found)[0])
++
++    # The ordinary old-format catalog still applies after the repair. Scoped coverage
++    # belongs to the record that names the copy sites, including on the memoized read.
++    _write(tmp_path, {'src/b.ts': pair['src/a.ts'], catalog: current})
++    for _ in range(2):
++        found = _found(tmp_path)
++        assert 'copies' not in found.ran
++        assert all(issue.name != _COPY_FINDING for issue in found.issues)
++        lines, _ = signals.collect((), found)
++        assert _fixed_entries(lines) == ['known.band-total']
++        assert next(line for line in lines if line.kind == 'known fixed?').text == (
++            'known.band-total: copies:bandTotal no longer found')
++        assert any(line.name == 'loosened:known.old' for line in lines)
++        assert not any(line.kind == 'resolved' for line in lines)
++
++    # An unreadable named declaration does not count as proof that it was repaired.
++    _write(tmp_path, {'src/b.ts': 'export function bandTotal( {\n'})
++    lines, _ = signals.collect((), _found(tmp_path))
++    assert not _fixed_entries(lines)
++    assert any(line.name == 'known-entry:known.band-total' and line.kind == 'red' for line in lines)
++
++    # When the entire family was checked, old entries and removal use the existing proof.
++    _write(tmp_path, {'rules.py': reference, 'src/b.ts': pair['src/a.ts']})
++    found = _found(tmp_path)
++    assert 'copies' in found.ran
++    lines, _ = signals.collect((), found)
++    assert set(_fixed_entries(lines)) == {'known.band-total', 'known.background'}
++    assert any(line.name == 'resolved:known.old' and line.kind == 'resolved' for line in lines)
++
++
++def test_copies_entry_requires_replay_for_reference_with_its_finding_name(tmp_path, monkeypatch):
++    from flowguard.intent import runtime
++
++    pair = _copy_pair()
++    other = 'def net(cost: int, tax: int) -> int:\n    return cost + tax\n'
++    other_reference = '# flowguard: same OTHER ref\n' + other
++    _commit(tmp_path, {**pair, '.flowguard/known.toml': _known_copy('band-total'),
++                       'reference.py': '# flowguard: same bandTotal ref\ndef fits(days: int) -> bool:\n    return days <= 3\n',
++                       'candidate.py': 'def permits(days: int) -> bool:\n    return days <= 3\n',
++                       'other_reference.py': other_reference,
++                       'other_candidate.py': 'def subtotal(cost: int, tax: int) -> int:\n    return cost + tax\n'})
++    _write(tmp_path, {'src/b.ts': pair['src/a.ts']})
++
++    def result(*, replay=False):
++        found = _found(tmp_path, replay=replay)
++        return found, signals.collect((), found)[0]
++
++    # The catalog names neither the reference nor its candidate. That does not make
++    # a reference that can emit the same finding ID unrelated.
++    for replay in (False, True):
++        found, lines = result(replay=replay)
++        assert 'copies' not in found.ran
++        assert all(issue.name != _COPY_FINDING for issue in found.issues)
++        assert not _fixed_entries(lines)
++
++    # Editing the existing candidate gives the ordinary run an input to replay.
++    # The independent reference still has an unchecked candidate.
++    _write(tmp_path, {'candidate.py': '# Recheck the existing copy.\ndef permits(days: int) -> bool:\n    return days <= 3\n'})
++    sealed, gaps, compared = runtime.sealed, [], []
++
++    def omit_one_comparison(source, qual, args, kwargs):
++        if qual != 'permits':
++            return sealed(source, qual, args, kwargs)
++        if not gaps:
++            gaps.append(args)
++            return {'status': 'unavailable', 'reason': 'the recorded input was unavailable'}
++        outcome = sealed(source, qual, args, kwargs)
++        if outcome['status'] == 'ok':
++            compared.append(args)
++        return outcome
++
++    with monkeypatch.context() as patch:
++        patch.setattr(runtime, 'sealed', omit_one_comparison)
++        found, lines = result(replay=True)
++        assert gaps and compared
++        assert all(issue.name != _COPY_FINDING for issue in found.issues)
++        assert not _fixed_entries(lines)
++
++        # The same gap still blocks the entry when no independent reference needs replay.
++        _write(tmp_path, {'other_reference.py': other})
++        gaps.clear()
++        compared.clear()
++        found, lines = result(replay=True)
++        assert gaps and compared
++        assert not _fixed_entries(lines)
++
++    _write(tmp_path, {'other_reference.py': other_reference})
++    cfg = load_config(tmp_path)
++    with closing(build(tmp_path, roots=cfg.roots)) as graph:
++        index = anchors.collect(graph)
++        static = owners.static_findings(cfg, graph, index, 'HEAD')
++        found = owners.check_findings(cfg, graph, index, 'HEAD', static=static)
++        assert 'copies' not in found.ran
++        assert all(issue.name != _COPY_FINDING for issue in found.issues)
++        assert not _fixed_entries(signals.collect((), static)[0])
++        assert _fixed_entries(signals.collect((), found)[0]) == ['known.band-total']
++
++    _write(tmp_path, {'candidate.py': 'def permits(days: int) -> bool:\n    return days <= 5\n'})
++    found, lines = result(replay=True)
++    assert 'diverged copy' in _issue(found, _COPY_FINDING).text
++    assert not _fixed_entries(lines)
++
++
+ def test_a_red_step_of_two_copies_changed_alone_is_ascii(tmp_path):
+     text = LIMITS + '''
+ 
+diff --git a/tests/intent_engine/test_writer_reviews.py b/tests/intent_engine/test_writer_reviews.py
+index c32d64e003535b896b6cf950129478b95274743b..92096ceb3a81c6448e2a13280853f0ce944324e8 100644
+--- a/tests/intent_engine/test_writer_reviews.py
++++ b/tests/intent_engine/test_writer_reviews.py
+@@ -1,5 +1,6 @@
+-"""A historical production writer can be reviewed only with complete binding evidence."""
++"""Historical writer reviews require complete binding evidence and expire when that evidence changes."""
+ 
++import json
+ import tomllib
+ 
+ import pytest
+@@ -9,6 +10,7 @@ from tests.intent_engine.test_static_check import _commit, _flowguard, _static,
+ 
+ FIELD = 'writers:Job.status'
+ SCHEMA = 'model Job {\n  id Int @id\n  status String\n}\n'
++REVIEW_REASON = 'the members or their source evidence changed'
+ 
+ 
+ def _writer(name, value):
+@@ -98,3 +100,125 @@ def test_crossing_the_writers_threshold_is_a_new_advisory_finding(tmp_path):
+     assert status == 0 and 'impact: no writers agreement for Job.status' in output, output
+     status, ordinary = _static(root)
+     assert status == 0 and 'standing backlog:' not in ordinary, ordinary
++
++
++@pytest.fixture
++def recorded_writer_review(tmp_path):
++    root = _project(tmp_path)
++    sibling = '\nexport function helpText(): string {\n  return "Job";\n}\n'
++    _write(root, {
++        'src/close.ts': _writer('close', 'close') + sibling,
++        'legacy.py': '''\
++            def read_amount(text):
++                try:
++                    return int(text)
++                except ValueError:
++                    return 0
++        ''',
++    })
++    status, output = _flowguard(root, 'ledger', 'init')
++    assert status == 0, output
++    _commit(root, message='Record the existing writer and fallback inputs')
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++    status, output = _static(root)
++    assert status == 0 and '1 open structure issue (write Job.status)' in output, output
++    assert '1 unreviewed legacy fallback' in output, output
++
++    status, output = _review(root)
++    assert status == 0, output
++    catalog = root / '.flowguard/known.toml'
++    raw = catalog.read_text(encoding='utf-8')
++    (identifier, review), = tomllib.loads(raw)['known'].items()
++    assert review['fingerprint'].startswith('structure-v1:')
++    catalog.write_text(raw + '\n[known.import-hint]\n'
++                       'sites = ["legacy.py:read_amount"]\n'
++                       'why = "The input may omit amounts."\n'
++                       'act = "leave"\n', encoding='utf-8')
++    _commit(root, message='Record the active writer review and an independent matter')
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0 and 'review expired' not in output, output
++    return root, identifier, review
++
++
++def _expiry_details(output):
++    return [line for line in output.splitlines() if FIELD in line and 'review expired' in line]
++
++
++def test_expired_review_counted_once(recorded_writer_review):
++    from flowguard.intent import cache
++    from flowguard.intent.config import load_config
++
++    root, identifier, review = recorded_writer_review
++    cfg = load_config(root)
++
++    def standing():
++        receipt = cache.read_last(cfg, cache.STATIC)
++        [snapshot] = [line for line in receipt['lines'] if line['name'] == 'standing backlog']
++        return json.loads(snapshot['detail'][0])
++
++    status, output = _static(root)
++    assert status == 0 and 'open structure issue' not in output, output
++    structure, legacy = standing()
++    assert structure == [] and legacy['total'] == 1, (structure, legacy)
++
++    _write(root, {'src/reopen.ts': _writer('reopen', 'restart')})
++    for _ in range(2):
++        status, output = _static(root)
++        assert status == 0 and output.count('1 open structure issue (1 review expired)') == 1, output
++        assert '1 unreviewed legacy fallback' in output, output
++        assert len(_expiry_details(output)) == 1, output
++        structure, current_legacy = standing()
++        assert [name for name, _ in structure] == [FIELD] and current_legacy == legacy, (structure, current_legacy)
++
++    status, saved = _flowguard(root, 'show', '--last', '--full')
++    assert status == 0 and len(_expiry_details(saved)) == 1, saved
++    assert REVIEW_REASON in saved and review['reviewed_at'][:10] in saved, saved
++    for query in (FIELD, f'known.{identifier}'):
++        status, exact = _flowguard(root, 'show', query)
++        assert status == 0 and f'review expired: {REVIEW_REASON}' in exact, exact
++        assert review['reviewed_at'] in exact and review['evidence'] in exact, exact
++
++    status, brief = _flowguard(root, 'new-task')
++    assert status == 0 and any(line.startswith('records: ') and '1 review expired' in line
++                               for line in brief.splitlines()), brief
++
++    _write(root, {'src/reopen.ts': _writer('reopen', 'reopen')})
++    status, output = _static(root)
++    assert status == 0 and 'review expired' not in output, output
++    assert standing() == [[], legacy]
++
++    (root / 'src/reopen.ts').unlink()
++    status, output = _static(root)
++    assert status == 0 and 'review expired' not in output, output
++    assert standing() == [[], legacy]
++    status, exact = _flowguard(root, 'show', FIELD)
++    assert status == 0 and 'the structural finding is absent' in exact, exact
++
++
++def test_review_expired_line_only_when_touched_or_all(recorded_writer_review):
++    root, _, review = recorded_writer_review
++    path = root / 'src/close.ts'
++    path.write_text(path.read_text(encoding='utf-8').replace('return "Job";', 'return "Order";'), encoding='utf-8')
++    status, daily = _static(root)
++    assert status == 0 and '1 open structure issue (1 review expired)' in daily, daily
++    assert not _expiry_details(daily), daily
++
++    status, full = _static(root, '--all')
++    assert status == 0 and len(_expiry_details(full)) == 1, full
++    assert REVIEW_REASON in full and review['reviewed_at'][:10] in full, full
++    assert not [line for line in full.splitlines() if line.strip().startswith(FIELD) and 'review expired' not in line], full
++
++    _commit(root, message='Keep the sibling edit at the task baseline')
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++    catalog = root / '.flowguard/known.toml'
++    raw = catalog.read_text(encoding='utf-8')
++    catalog.write_text(raw.replace('The input may omit amounts.', 'The import may omit amounts.'), encoding='utf-8')
++    status, daily = _static(root)
++    assert status == 0 and not _expiry_details(daily), daily
++
++    catalog.write_text(raw.replace(review['why'], 'The separate entry points still handle different transitions.'),
++                       encoding='utf-8')
++    status, daily = _static(root)
++    assert status == 0 and len(_expiry_details(daily)) == 1, daily

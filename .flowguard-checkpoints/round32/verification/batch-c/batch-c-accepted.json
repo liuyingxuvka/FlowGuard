@@ -1,0 +1,32 @@
+{
+  "command": "python -m flowguard check --all --deep",
+  "commit": "52a61e7731d3c5a06b4280426178a64cd472fb7d",
+  "tree": "894b341db6e0fef61ae9da1fdf22551b6e7d9a42",
+  "exit": 0,
+  "collected": 4220,
+  "tests": {
+    "passed": 4186,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 32
+  },
+  "unverified_kinds": {
+    "cells": 8,
+    "rows": 8,
+    "live": 8,
+    "flow": 8
+  },
+  "notices": [
+    "loosened: ledger: history.py:_cases:(ValueError, TypeError, ArithmeticError) entry added -> name it in your report; loosening an agreement is the owner's decision"
+  ],
+  "flowguard": "0 red, 3 before, 1 impact, 1 loosened, 34 not compared",
+  "reaped_descendants": 986,
+  "outputs": {
+    "deep.log": "0ebe7321f5b3a218c7fdfbb5b2567e656ed15deac0191212d21297c3b8eb1bb7",
+    "deep.check-output": "e745a8a0da9a0dae933fc404fe92382f76863f122018b006a1faf863ad1e749d",
+    "deep.receipt": "4b4b54192377be9fd7f5b38148d048d16327d5e6fd976086df326444c85a2367"
+  },
+  "count_files": 7
+}

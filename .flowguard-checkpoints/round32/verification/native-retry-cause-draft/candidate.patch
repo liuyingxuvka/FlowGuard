@@ -1,0 +1,565 @@
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 8e9036adfc5d4f788b8b6f822c29156fab97158d..4b062c273948840af2816620b7134f30c6be6e5e 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -1222,7 +1222,13 @@ def _pytest_execution(execution):
+     if not isinstance(execution, dict) or not isinstance(phases := execution.get('phases'), dict):
+         return False
+     subtests = execution.get('subtests', ())
++    own_errors = execution.get('flowguard_errors', ())
++    own_subtests = execution.get('flowguard_subtest_errors', ())
+     return (isinstance(subtests, (list, tuple)) and all(status in _PYTEST_STATUSES for status in subtests)
++            and isinstance(own_errors, (list, tuple))
++            and all(isinstance(phase, str) and phases.get(phase) == 'failed' for phase in own_errors)
++            and isinstance(own_subtests, (list, tuple))
++            and all(type(index) is int and 0 <= index < len(subtests) and subtests[index] == 'failed' for index in own_subtests)
+             and all(phase in ('setup', 'call', 'teardown') and status in _PYTEST_STATUSES for phase, status in phases.items()))
+ 
+ 
+@@ -1239,7 +1245,8 @@ def _pytest_test_entry(entry):
+     if 'executions' not in entry:
+         return _pytest_execution(entry)
+     executions = entry['executions']
+-    return ('phases' not in entry and 'subtests' not in entry and isinstance(executions, list) and len(executions) > 1
++    return (not {'phases', 'subtests', 'flowguard_errors', 'flowguard_subtest_errors'} & entry.keys()
++            and isinstance(executions, list) and len(executions) > 1
+             and all(_pytest_execution(execution) for execution in executions))
+ 
+ 
+@@ -1256,8 +1263,10 @@ def saved_pytest_tests(run):
+     tests = run['tests']
+     if isinstance(tests, dict) and {'selection_known', 'items', 'collection_errors'} <= tests.keys():
+         items, errors = tests['items'], tests['collection_errors']
++        own_errors = tests.get('flowguard_collection_errors', ())
+         if (type(tests['selection_known']) is bool and isinstance(errors, list)
+                 and all(node is None or (isinstance(node, str) and node) for node in errors)
++                and isinstance(own_errors, (list, tuple)) and all(node in errors for node in own_errors)
+                 and isinstance(items, dict)
+                 and all(isinstance(node, str) and node and _pytest_test_entry(entry) for node, entry in items.items())):
+             return tests
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index 55bfa6d780afe73feb3b01b21baa861d468c1b08..5a210275ac5c66dd62cb7668c734705dbd4c7846 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -28,7 +28,7 @@ from ..map.common import begin_write, steps_active, timed_step
+ from .config import load_config, project_code
+ from .engine import Engine
+ from .loader import load, scenario_plan_edges
+-from .readings import classify, classify_collection
++from .readings import FLOWGUARD_PYTEST_FAILURE, classify, classify_collection
+ 
+ SENTINEL = 'test_flowguard_intent'
+ FLOW_STEP = 'make the observed path follow flow {id}'
+@@ -115,6 +115,8 @@ class Session:
+         self.ordinary_selected, self.early_exit, self.session_errors = set(), [], []
+         self.ordinary_selection_known = False
+         self.selected_tests, self.deselected_tests, self.collection_errors = set(), set(), set()
++        self.flowguard_check_error = False
++        self.flowguard_collection_errors = set()
+         self.repeated_selection, self.test_reports = {}, {}
+         self.reported_duplicates = Counter()
+         self.failures = dict(failed=0, error=0)     # pytest's own counts of the session's failed and error reports
+@@ -177,8 +179,11 @@ class Session:
+             if node in self.repeated_selection:
+                 entry['selected_count'] = self.repeated_selection[node]
+                 entry['reported_count'] = self.reported_duplicates[node]
+-        return dict(selection_known=self.ordinary_selection_known, items=items,
+-                    collection_errors=sorted(self.collection_errors, key=lambda node: node or ''))
++        tests = dict(selection_known=self.ordinary_selection_known, items=items,
++                     collection_errors=sorted(self.collection_errors, key=lambda node: node or ''))
++        if self.flowguard_collection_errors:
++            tests['flowguard_collection_errors'] = sorted(self.flowguard_collection_errors, key=lambda node: node or '')
++        return tests
+ 
+     def pytest_batch(self, *, early=False):
+         from .signals import PytestBatch
+@@ -194,7 +199,8 @@ class Session:
+                         and (self.last_test or '').rpartition('::')[2] == SENTINEL)
+         return PytestBatch(outcome, self.test_evidence(), selection,
+                            own_failure='FlowGuard internal error' in self.selection,
+-                           agreement_stop=bool(maxfail and outcome['exit'] == 1 and (rule_red or sentinel_red)))
++                           agreement_stop=bool(maxfail and outcome['exit'] == 1 and (rule_red or sentinel_red)),
++                           execution_failure=self.flowguard_check_error or bool(self.flowguard_collection_errors))
+ 
+     @property
+     def runtime(self):
+@@ -2620,15 +2626,53 @@ def pytest_report_teststatus(report, config):
+         return 'unverified', 'U', 'UNVERIFIED'
+ 
+ 
++def _flowguard_exception(excinfo, root):
++    """Recognize an implementation fault from the raw, innermost frame of the reported exception."""
++    if excinfo is None or root == _PACKAGE.parent or issubclass(excinfo.type, IntentFailure):
++        return False
++    trace = excinfo.tb
++    while trace.tb_next is not None:
++        trace = trace.tb_next
++    code = trace.tb_frame.f_code
++    # These are deliberate policy failures even if their last frame is in the plugin.
++    if code is sentinel.__code__ and excinfo.type is AssertionError:
++        return False
++    if code.co_qualname == Session.refuse_process_call.__qualname__ + '.<locals>.refused':
++        return False
++    file = Path(code.co_filename)
++    return file.is_absolute() and Path(os.path.realpath(file)).is_relative_to(_PACKAGE)
++
++
++def _own_subtest_summary(state, report, reports):
++    """Pytest 9 can fail an otherwise passed call to summarize its failed subtests."""
++    module = sys.modules.get('_pytest.subtests')
++    key = getattr(module, 'failed_subtests_key', None)
++    count = state.config.stash.get(key, {}).get(getattr(report, 'id', report.nodeid), 0) if key is not None else 0
++    if not count:
++        return False
++    # The count is per node. A retry plugin can reset it before the next attempt,
++    # so only the latest failed subtests still represented by pytest contribute.
++    executions = (*state.test_reports.get(report.nodeid, ()), *reports)
++    failed = [index in execution.get('flowguard_subtest_errors', ()) for execution in executions
++              for index, status in enumerate(execution.get('subtests', ())) if status == 'failed']
++    return len(failed) >= count and all(failed[-count:])
++
++
+ @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+ def pytest_runtest_logreport(report):
++    was_passed = report.passed
+     yield
+-    active = _TEST_REPORT.get()
+-    if active is None or report.nodeid != active[0]:
++    if _CURRENT is None:
+         return
+     from .runtime import _PRIVATE
+     if _PRIVATE.get():
+         return
++    own_error = report.failed and getattr(report, '_flowguard_error', False)
++    active = _TEST_REPORT.get()
++    if active is None or report.nodeid != active[0]:
++        if own_error:
++            _CURRENT.flowguard_check_error = True
++        return
+     _, reports = active
+     status = report.outcome
+     if hasattr(report, 'wasxfail'):
+@@ -2636,12 +2680,22 @@ def pytest_runtest_logreport(report):
+     builtin = getattr(sys.modules.get('_pytest.subtests'), 'SubtestReport', ())
+     external = getattr(sys.modules.get('pytest_subtests.plugin'), 'SubTestReport', ())
+     subtest = isinstance(report, builtin) or isinstance(report, external)
+-    if not reports or not subtest and report.when in reports[-1]['phases']:
++    phases = reports[-1]['phases'] if reports else {}
++    # A retry can emit subtests before it logs the next attempt's buffered setup.
++    retry_started = subtest and 'teardown' in phases and 'rerun' in phases.values()
++    if not reports or retry_started or not subtest and report.when in phases:
+         reports.append(dict(phases={}))
++    execution = reports[-1]
+     if subtest:
+-        reports[-1].setdefault('subtests', []).append(status)
++        subtests = execution.setdefault('subtests', [])
++        if own_error:
++            execution.setdefault('flowguard_subtest_errors', []).append(len(subtests))
++        subtests.append(status)
+     else:
+-        reports[-1]['phases'][report.when] = status
++        execution['phases'][report.when] = status
++        own_summary = was_passed and report.failed and report.when == 'call' and _own_subtest_summary(_CURRENT, report, reports)
++        if own_error or own_summary:
++            execution.setdefault('flowguard_errors', []).append(report.when)
+ 
+ 
+ @pytest.hookimpl(hookwrapper=True)
+@@ -2660,8 +2714,12 @@ def pytest_runtest_makereport(item, call):
+     if state.complete_collection is not None and report.when == 'teardown':
+         state.completed.add(item.nodeid)
+     _skip_violation(item, call, report)
++    skip_violation = getattr(report, '_flowguard_skip_violation', False)
++    own_error = report.failed and not skip_violation and _flowguard_exception(call.excinfo, state.cfg.root)
+     if report.failed:           # as pytest's summary counts them: a failed call is failed, a failed setup or teardown an error
+         state.failures['failed' if report.when == 'call' else 'error'] += 1
++        if own_error:
++            report._flowguard_error = True
+     if not report.passed and not isinstance(item, IntentItem) and state.observations is not None:
+         state.runtime.outcome(item.nodeid, report.when, report.outcome, call.excinfo)       # what calibration reads
+     state.durations[item.nodeid] = state.durations.get(item.nodeid, 0.0) + report.duration
+@@ -2671,8 +2729,10 @@ def pytest_runtest_makereport(item, call):
+         return
+     if report.failed or report.skipped or report.when == 'call':
+         captured = '\n'.join(str(text) for _, text in getattr(report, 'sections', []))
+-        if getattr(report, '_flowguard_skip_violation', False):
++        if skip_violation:
+             kind, reason = 'code', ('unguarded skip' if state.cfg.skip_policy == 'platform' else 'forbidden test outcome')
++        elif own_error:
++            kind, reason = 'flowguard_error', FLOWGUARD_PYTEST_FAILURE
+         else:
+             kind, reason = classify(call.when, call.excinfo, state.cfg, text=str(report.longrepr or '') + captured) if report.failed else ('', '')
+         state.readings[item.nodeid] = dict(outcome=report.outcome, kind=kind, reason=reason, phase=call.when, seconds=state.durations[item.nodeid])
+@@ -2783,9 +2843,17 @@ def pytest_make_collect_report(collector):
+             report.longrepr = (f'{report.nodeid} skipped while collected, not from a skipif or xfail marker; '
+                                f'collection skip{cause}: {report.longrepr!s} -> report the missing dependency or original error; do not skip collection')
+     if report.failed:
++        from .runtime import _PRIVATE
+         state = collector.config._flowguard_intent
+         state.failures['error'] += 1           # a collection error, as pytest's summary counts it
+-        kind, reason = ('code', 'unguarded collection skip') if violation else classify_collection(str(report.longrepr), state.cfg)
++        call = getattr(report, 'call', None)
++        if violation:
++            kind, reason = 'code', 'unguarded collection skip'
++        elif not _PRIVATE.get() and call is not None and _flowguard_exception(call.excinfo, state.cfg.root):
++            report._flowguard_error = True
++            kind, reason = 'flowguard_error', FLOWGUARD_PYTEST_FAILURE
++        else:
++            kind, reason = classify_collection(str(report.longrepr), state.cfg)
+         state.readings[report.nodeid] = dict(outcome='failed', kind=kind, reason=reason, phase='collect', seconds=0.0)
+ 
+ 
+@@ -2795,7 +2863,10 @@ def pytest_collectreport(report):
+     if _CURRENT is not None and report.failed:
+         from .runtime import _PRIVATE
+         if not _PRIVATE.get():
+-            _CURRENT.collection_errors.add(report.nodeid or None)
++            node = report.nodeid or None
++            _CURRENT.collection_errors.add(node)
++            if getattr(report, '_flowguard_error', False):
++                _CURRENT.flowguard_collection_errors.add(node)
+ 
+ 
+ def _meta(con, name, value):
+diff --git a/flowguard/intent/readings.py b/flowguard/intent/readings.py
+index 1f6c87c7232ff93b345c926a291df30abcc6724e..33017eb658f5e9e8b298a932e794ddd78c50e18a 100644
+--- a/flowguard/intent/readings.py
++++ b/flowguard/intent/readings.py
+@@ -6,6 +6,9 @@ import re
+ import subprocess
+ 
+ 
++FLOWGUARD_PYTEST_FAILURE = 'FlowGuard code failed during pytest'
++
++
+ def project_module(name, cfg):
+     """A missing child of a project package is a code failure too."""
+     head = (name or '').split('.')[0]
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index deaaee6fc9ab675600266661a12c487cdd8ea66a..05530a55e4cb16e70a6180db1d54cb66a9719cd1 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
+ 
+ from . import cells as C
+ from ..map.common import NO_TEXT
++from .readings import FLOWGUARD_PYTEST_FAILURE
+ from .sources import ACTS, SHA
+ 
+ 
+@@ -595,6 +596,7 @@ class PytestBatch:
+     selection: tuple = ()
+     own_failure: bool = False
+     agreement_stop: bool = False
++    execution_failure: bool = False
+ 
+ 
+ def pytest_selectors(selection):
+@@ -614,14 +616,18 @@ def _pytest_item(entry):
+               for execution in finals)
+     if not ran and not finals:
+         ran = int(any('call' in execution['phases'] for execution in executions))
+-    failed = sum('failed' in execution['phases'].values() or 'failed' in execution.get('subtests', ())
++    failed = sum(any(status == 'failed' and phase not in execution.get('flowguard_errors', ())
++                     for phase, status in execution['phases'].items())
++                 or any(status == 'failed' and index not in execution.get('flowguard_subtest_errors', ())
++                        for index, status in enumerate(execution.get('subtests', ())))
+                  for execution in finals)
+     skipped = sum('skipped' in execution['phases'].values() for execution in finals)
+     xfailed = sum('xfailed' in execution['phases'].values() for execution in finals)
+     selected = entry.get('selected_count', int(entry['selected'] is True))
+     reported = entry.get('reported_count', int(any(execution['phases'] or execution.get('subtests')
+                                                  for execution in executions)))
+-    return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported
++    own = any(execution.get('flowguard_errors') or execution.get('flowguard_subtest_errors') for execution in finals)
++    return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported, own
+ 
+ 
+ def pytest_test_report(batches, *, check=False):
+@@ -631,8 +637,8 @@ def pytest_test_report(batches, *, check=False):
+     items, deselected, collections = {}, set(), set()
+     selectors = tuple(dict.fromkeys(reason for batch in batches for reason in pytest_selectors(batch.selection)))
+     modes = {batch.outcome.get('mode') for batch in batches}
+-    if modes <= {'--collect-only', '--setup-plan'} and all(not batch.outcome['exit'] and not batch.own_failure
+-                                                           for batch in batches):
++    if modes <= {'--collect-only', '--setup-plan'} and all(
++            not (batch.outcome['exit'] or batch.own_failure or batch.execution_failure) for batch in batches):
+         return '', ''
+     known = all(batch.tests is not None and batch.tests['selection_known'] for batch in batches)
+     for batch in batches:
+@@ -646,12 +652,13 @@ def pytest_test_report(batches, *, check=False):
+             counts = _pytest_item(entry)
+             # The same ID can occur in several current batches. Keep a failure even after a later pass.
+             items[node] = tuple(map(max, zip(items[node], counts))) if node in items else counts
+-    selected, ran, failed, skipped, xfailed, reported = map(sum, zip((0, 0, 0, 0, 0, 0), *items.values()))
++    selected, ran, failed, skipped, xfailed, reported, own = map(sum, zip((0, 0, 0, 0, 0, 0, 0), *items.values()))
+     excluded = len(deselected - items.keys())
+     unknown = any(batch.tests is None for batch in batches)
+     early_batches = [batch for batch in batches if 'ended early' in batch.selection or batch.outcome['exit'] in (2, 3)]
+     early = bool(early_batches)
+     own_failure = any(batch.own_failure for batch in batches)
++    execution_failure = own or any(batch.execution_failure for batch in batches)
+     native_empty = any(batch.outcome['exit'] in (4, 5) for batch in batches)
+     setup_only = modes == {'--setup-only'}
+     no_body = bool((skipped or xfailed) and not ran)
+@@ -679,7 +686,7 @@ def pytest_test_report(batches, *, check=False):
+     elif check and not ran:
+         note = 'no project tests run'
+     other_stop = any(not batch.agreement_stop for batch in early_batches)
+-    if not (failed or other_stop or unknown or collections or native_empty or setup_only or own_failure
++    if not (failed or other_stop or unknown or collections or native_empty or setup_only or own_failure or execution_failure
+             or no_body and not early):
+         return note, ''
+     if setup_only:
+@@ -710,6 +717,8 @@ def pytest_test_report(batches, *, check=False):
+         parts.append(f'{excluded} deselected{how} not run')
+     if own_failure:
+         parts.append('FlowGuard failed while recording its verdict')
++    if execution_failure:
++        parts.append(FLOWGUARD_PYTEST_FAILURE)
+     if len(batches) > 1:
+         if unknown:
+             missing = sum(batch.tests is None for batch in batches)
+diff --git a/tests/intent_engine/test_honest_report.py b/tests/intent_engine/test_honest_report.py
+index db5cfe77dfcaf7bbbe817adb6441073e6bd92153..0d7932181d75ca0fd8ae4f505010659efd50e4be 100644
+--- a/tests/intent_engine/test_honest_report.py
++++ b/tests/intent_engine/test_honest_report.py
+@@ -1,6 +1,13 @@
+ """The terminal's test facts come from the session that just reported."""
++from importlib.util import find_spec
++import os
++from pathlib import Path
+ import re
++from shutil import copytree, ignore_patterns
++import subprocess
++import sys
+ 
++import flowguard
+ import pytest
+ 
+ from flowguard.intent import cache, signals
+@@ -14,6 +21,7 @@ from tests.intent_engine.test_static_check import _write
+ 
+ TITLE = re.compile(r'^FlowGuard \d+\.\d+ \(.*\): (\d+) red[,;].*;? \d+\.\d s$')
+ STEP = ' -> run the full suite before reporting the tests as passed'
++FLOWGUARD_FAILURE = 'FlowGuard code failed during pytest'
+ 
+ 
+ @pytest.mark.parametrize(('arguments', 'failure', 'status', 'note', 'line'), [
+@@ -60,6 +68,216 @@ def test_collection_failure_does_not_make_up_selection_for_a_broken_file(tmp_pat
+     assert shown[shown.index(title) + 1] == line
+ 
+ 
++_FAILING_TITLE = '''\
++from flowguard.intent.signals import title
++
++class ProjectLine:
++    @property
++    def name(self):
++        raise AssertionError('FlowGuard appeared in the application traceback')
++'''
++
++
++@pytest.mark.parametrize('phase', ['call', 'collect'])
++@pytest.mark.parametrize('own_error', [True, False], ids=['product frame', 'project frame'])
++def test_pytest_failure_cause_follows_the_innermost_frame(tmp_path, phase, own_error):
++    argument = 'object()' if own_error else 'ProjectLine()'
++    call = f'title([{argument}], baseline=None, kind="HEAD", seconds=0)'
++    source = _FAILING_TITLE + (f'\ndef test_case():\n    {call}\n' if phase == 'call' else f'\n{call}\n')
++    file = 'tests/test_case.py'
++    cfg = _project(tmp_path, {file: source})
++    native = run(tmp_path, '-p', 'no:flowguard.intent.plugin', plugin=False)
++    guarded = run(tmp_path)
++    collection = phase == 'collect'
++    assert guarded.returncode == native.returncode == (2 if collection else 1), guarded.stdout + guarded.stderr
++    error = "AttributeError: 'object' object has no attribute 'name'" if own_error else \
++        'AssertionError: FlowGuard appeared in the application traceback'
++    assert error in native.stdout and error in guarded.stdout, guarded.stdout
++    assert 'flowguard/intent/signals.py' in guarded.stdout.replace('\\', '/'), guarded.stdout
++
++    title, line = cli.block(guarded)
++    assert TITLE.fullmatch(title).group(1) == '0'
++    cause = '; ' + FLOWGUARD_FAILURE if own_error else ''
++    if collection:
++        assert line == 'tests: no test ran; 1 collection error' + cause + STEP
++        receipt = cache.read_last(cfg, cache.PARTIAL)
++        tests = cache.saved_pytest_tests(receipt)
++        assert tests['collection_errors'] == [file]
++        assert tests.get('flowguard_collection_errors', []) == ([file] if own_error else [])
++        assert 'run ended early (exit 2)' in title and receipt['pytest']['errors'] == 1
++        node = file
++    else:
++        receipt = cache.read_last(cfg)
++        node = file + '::test_case'
++        entry = cache.saved_pytest_tests(receipt)['items'][node]
++        assert entry['phases'] == dict(setup='passed', call='failed', teardown='passed')
++        assert entry.get('flowguard_errors', []) == (['call'] if own_error else [])
++        assert line == f'tests: 1 of 1 selected ran, {int(not own_error)} failed' + cause
++        assert ('; 1 test failed; ' in title) == (not own_error)
++        assert receipt['pytest']['failed'] == 1
++    reading = cache.read(cfg)['tests'][node]
++    assert reading['kind'] == ('flowguard_error' if own_error else 'code') and reading['phase'] == phase
++    shown = cli.last(tmp_path).splitlines()
++    assert shown[shown.index(title) + 1] == line
++
++
++def test_own_checkout_does_not_classify_its_test_as_a_flowguard_pytest_error(tmp_path):
++    package = tmp_path / 'flowguard'
++    copytree(Path(flowguard.__file__).resolve().parent, package, ignore=ignore_patterns('__pycache__'))
++    cfg = _project(tmp_path, {'tests/test_case.py': '''\
++        from pathlib import Path
++        import flowguard
++        from flowguard.intent.signals import title
++
++        def test_case():
++            assert Path(flowguard.__file__).resolve().parent == Path(__file__).resolve().parents[1] / 'flowguard'
++            title([object()], baseline=None, kind='HEAD', seconds=0)
++    '''})
++    result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'flowguard.intent.plugin'], cwd=tmp_path,
++                            env=dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'), capture_output=True, text=True,
++                            timeout=60)
++    assert result.returncode == 1 and "AttributeError: 'object' object has no attribute 'name'" in result.stdout, result.stdout
++    title, tests, *other = cli.block(result)
++    assert '; 1 test failed; ' in title and tests == 'tests: 1 of 1 selected ran, 1 failed'
++    assert all(FLOWGUARD_FAILURE not in line for line in other)
++    assert cache.read(cfg)['tests']['tests/test_case.py::test_case']['kind'] == 'code'
++
++
++def test_refused_process_exit_keeps_its_existing_cause(tmp_path):
++    cfg = _project(tmp_path, {'pyproject.toml': '[tool.flowguard]\nskip_policy="forbid"\n',
++                              'tests/test_case.py': 'import os\ndef test_case(): os._exit(0)\n'})
++    result = run(tmp_path)
++    assert result.returncode == 1 and 'would end or replace the test process' in result.stdout, result.stdout
++    assert FLOWGUARD_FAILURE not in result.stdout
++    assert cache.read(cfg)['tests']['tests/test_case.py::test_case']['kind'] == 'code'
++
++
++def test_a_deliberate_agreement_red_does_not_report_a_failed_project_test(tmp_path):
++    _window(tmp_path)
++    result = run(tmp_path)
++    assert result.returncode == 1, result.stdout + result.stderr
++    title, first_red, *rest = cli.block(result)
++    assert int(TITLE.fullmatch(title).group(1)) > 0 and first_red.startswith('red: rule WINDOW: ')
++    assert all(not row.startswith('tests: ') for row in rest)
++    assert not any(row.startswith('tests: ') for row in cli.last(tmp_path).splitlines())
++
++
++def test_check_counts_project_failures_separately_from_a_flowguard_exception(tmp_path, capsys):
++    _window(tmp_path, days=3)
++    _write(tmp_path, {'tests/test_other.py': '''\
++        from flowguard.intent.signals import title
++
++        def test_project_fails():
++            assert False
++
++        def test_flowguard_fails():
++            title([object()], baseline=None, kind='HEAD', seconds=0)
++    '''})
++    assert cli.check(load_config(tmp_path), everything=True) == 1
++    output = capsys.readouterr().out
++    title, tests, first_red, *_ = cli.block(output)
++    assert '2 failed' in output and '; 1 test failed; ' in title
++    assert tests == 'tests: 3 of 3 selected ran, 1 failed; ' + FLOWGUARD_FAILURE
++    assert first_red.startswith('red: ')
++    shown = cli.last(tmp_path).splitlines()
++    assert shown[shown.index(title) + 1] == tests
++
++
++@pytest.mark.skipif(find_spec('_pytest.subtests') is None, reason='pytest native subtests require pytest 9 or later')
++@pytest.mark.parametrize('terminal', [True, False], ids=['terminal', 'no terminal'])
++@pytest.mark.parametrize('project_failure', [None, 'subtest', 'direct'])
++def test_subtests_keep_their_real_cause_and_the_native_parent_outcome(tmp_path, terminal, project_failure):
++    source = '''\
++from flowguard.intent.signals import title
++
++def test_subtests(subtests):
++    with subtests.test('FlowGuard failure'):
++        title([object()], baseline=None, kind='HEAD', seconds=0)
++'''
++    if project_failure == 'subtest':
++        source += '    with subtests.test("project failure"):\n        assert False\n'
++    elif project_failure == 'direct':
++        source += '    raise AssertionError("contains 1 failed subtest")\n'
++    cfg = _project(tmp_path, {'tests/test_subtests.py': source})
++    if terminal:
++        native = run(tmp_path, '-p', 'no:flowguard.intent.plugin', plugin=False)
++        guarded = run(tmp_path)
++    else:
++        env = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1', PYTHONPATH=cli.SOURCE)
++        command = [sys.executable, '-m', 'pytest', '-p', 'no:terminal', '-p']
++        options = dict(cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
++        native = subprocess.run([*command, 'no:flowguard.intent.plugin'], **options)
++        guarded = subprocess.run([*command, 'flowguard.intent.plugin'], **options)
++    assert guarded.returncode == native.returncode == 1, guarded.stdout + guarded.stderr
++    if terminal:
++        summary = f'{2 + (project_failure == "subtest")} failed'
++        assert summary in native.stdout and summary in guarded.stdout
++    title, tests = cli.block(guarded)
++    failed = int(project_failure is not None)
++    assert ('; 1 test failed; ' in title) == bool(failed)
++    assert tests == f'tests: 1 of 1 selected ran, {failed} failed; ' + FLOWGUARD_FAILURE
++    saved = cache.saved_pytest_tests(cache.read_last(cfg))['items']['tests/test_subtests.py::test_subtests']
++    assert saved['subtests'] == ['failed'] * (1 + (project_failure == 'subtest'))
++    assert saved['flowguard_subtest_errors'] == [0]
++    assert saved['phases']['call'] == ('failed' if terminal or project_failure == 'direct' else 'passed')
++    assert saved.get('flowguard_errors', []) == (['call'] if terminal and project_failure is None else [])
++
++
++@pytest.mark.skipif(find_spec('_pytest.subtests') is None, reason='pytest native subtests require pytest 9 or later')
++@pytest.mark.parametrize('project_attempt', [None, 'first', 'last'])
++def test_buffered_subtest_retry_counts_only_the_final_attempt(tmp_path, project_attempt):
++    cfg = _project(tmp_path, {
++        'tests/test_subtests.py': f'''
++            from pathlib import Path
++            from flowguard.intent.signals import title
++
++            def test_subtests(subtests):
++                attempted = Path('attempted')
++                attempt = 'last' if attempted.exists() else 'first'
++                attempted.touch()
++                with subtests.test('package failure'):
++                    title([object()], baseline=None, kind='HEAD', seconds=0)
++                if attempt == {project_attempt!r}:
++                    with subtests.test('project failure'):
++                        assert False
++        ''',
++        'conftest.py': '''
++            import pytest
++            from _pytest.runner import runtestprotocol
++            from _pytest.subtests import failed_subtests_key
++
++            @pytest.hookimpl(tryfirst=True)
++            def pytest_runtest_protocol(item, nextitem):
++                node = getattr(item, 'id', item.nodeid)
++                failed = item.config.stash[failed_subtests_key]
++                # Subtests log immediately even when these parent reports are buffered.
++                first = runtestprotocol(item, nextitem=nextitem, log=False)
++                assert failed[node] > 0
++                for report in first:
++                    if report.when == 'call':
++                        report.outcome = 'rerun'
++                    item.ihook.pytest_runtest_logreport(report=report)
++                del failed[node]
++                for report in runtestprotocol(item, nextitem=nextitem, log=False):
++                    item.ihook.pytest_runtest_logreport(report=report)
++                return True
++        ''',
++    })
++    guarded = run(tmp_path)
++    assert guarded.returncode == 1 and '1 rerun' in guarded.stdout, guarded.stdout + guarded.stderr
++    title, tests = cli.block(guarded)
++    project_failures = int(project_attempt == 'last')
++    assert ('; 1 test failed; ' in title) == bool(project_failures)
++    assert tests == f'tests: 1 of 1 selected ran, {project_failures} failed; ' + FLOWGUARD_FAILURE
++    saved = cache.saved_pytest_tests(cache.read_last(cfg))['items']['tests/test_subtests.py::test_subtests']
++    first, last = saved['executions']
++    assert first == dict(phases=dict(setup='passed', call='rerun', teardown='passed'),
++                         subtests=['failed'] * (1 + (project_attempt == 'first')), flowguard_subtest_errors=[0])
++    assert last['phases'] == dict(setup='passed', call='failed', teardown='passed')
++    assert last['subtests'] == ['failed'] * (1 + project_failures) and last['flowguard_subtest_errors'] == [0]
++    assert last.get('flowguard_errors', []) == ([] if project_failures else ['call'])
++
++
+ def test_tests_line_precedes_every_red_after_a_project_test_failed(tmp_path):
+     _window(tmp_path, days=3)
+     _write(tmp_path, {'tests/test_other.py': 'def test_other(): assert False\n',

@@ -1,0 +1,1 @@
+A valid owner region nested inside another active generated range was relocated on each writer path. Both successes are held; the writer must reject simultaneous ownership of the same text before writes.

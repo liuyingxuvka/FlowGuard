@@ -1,0 +1,31 @@
+{
+  "purpose": "synthetic evaluator controls only",
+  "matching_behavior_controls": 28,
+  "per_case": {
+    "K2": {
+      "matching_behavior_controls": 4,
+      "matching_judgments": 36
+    },
+    "K6": {
+      "matching_behavior_controls": 4,
+      "matching_judgments": 32
+    },
+    "K4": {
+      "matching_behavior_controls": 5,
+      "matching_judgments": 35
+    },
+    "K5": {
+      "matching_behavior_controls": 4,
+      "matching_judgments": 24
+    }
+  },
+  "k1_k3_matching_behavior_controls": 11,
+  "model_sessions": 0,
+  "scored_trials": 0,
+  "verification_sha256": {
+    "oracle-bridge.py": "a2e779bae600b083e624b042f071f49cfd970854f9239c6c1bed106877334bb3",
+    "oracle-split-k1-k3.py": "7e7587c2cf48c0fffc5f400a9d84d7f9072774850f19794787dae266ef0301c1",
+    "oracle-split-k2-k6.py": "62f072743d5b9d8374675933c67b3c3f74cdd0ce33836652ad8a9a101abc085e",
+    "oracle-split-k4-k5.py": "15da4d4fdc160c9411367762ba3d3f6d69cda15ac267c5b6ad59689b3ed50392"
+  }
+}

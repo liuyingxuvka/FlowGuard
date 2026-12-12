@@ -1,0 +1,46 @@
+{
+  "candidate_treatments_materialized": false,
+  "cases": {
+    "K1": {
+      "evidence_sha256": "24cd8147deae84920daa9d239dc667c4bf2c6544ec368ca7048167de2a5e3e36",
+      "files": 13,
+      "fixture_manifest_sha256": "206f1e0327404adbdfc3bcfce5bb3c5c544a1a44fd16830803e7f64a40dd347c",
+      "ordinary_fixture_controls_verified": true
+    },
+    "K2": {
+      "evidence_sha256": "6b37bba13e6aba4476cf92bdfb0ace449e881b773da63624dd5294559a2f54dc",
+      "files": 15,
+      "fixture_manifest_sha256": "63370dabf239c9ab55f436b4bf4d9e33f0e8486676268c9e94fdcf359a4e4d91",
+      "ordinary_fixture_controls_verified": true
+    },
+    "K3": {
+      "evidence_sha256": "3d3a7d34611e9895c7d8c40eea9a5e3a9dd0f344eb4189a609e93e5ac42b6551",
+      "files": 13,
+      "fixture_manifest_sha256": "91613767c605447341ce5f10ee587b8083419e7bcb4451a383a512f2599e72c5",
+      "ordinary_fixture_controls_verified": true
+    },
+    "K4": {
+      "evidence_sha256": "8fe6b3c54edf05b05f601e1e9c82f050bbc9df995d10c2b4a44ee15ec3a92621",
+      "files": 17,
+      "fixture_manifest_sha256": "a19c98e15dba0b1182706908e48503fea598e653a31deb33d93c9c4b5b877ab3",
+      "ordinary_fixture_controls_verified": true
+    },
+    "K5": {
+      "evidence_sha256": "968a71a24a60ac178d983b387c5e5561d1c7e3d5d2f9bcae17e4629c1c94e9d8",
+      "files": 15,
+      "fixture_manifest_sha256": "0792e5544bcd5cf86cdb12adf83014bf26a551043ff5b9bdd33d92081c170f8b",
+      "ordinary_fixture_controls_verified": true
+    },
+    "K6": {
+      "evidence_sha256": "4649c874de4d37107ac8c1bcf01c3661fc98f67340fa4985beacf4ec2d07ef86",
+      "files": 31,
+      "fixture_manifest_sha256": "accc4fd471932b8d670d1d49f40fe7f4377b62d4facd38fcc7266ff68197fdbf",
+      "ordinary_fixture_controls_verified": true
+    }
+  },
+  "draft_case_count": 6,
+  "local_archive_sha256": "0d4ef96cc59a4f329428e1cde951223c49e3d9b3e7124ff8470edc10df8edd0b",
+  "preregistration_locked": false,
+  "scope": "Synthetic V1 draft inputs and deterministic fixture controls",
+  "scored_model_sessions": 0
+}

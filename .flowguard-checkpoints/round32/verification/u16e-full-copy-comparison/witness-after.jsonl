@@ -1,0 +1,2 @@
+{"case": "partial", "exit": 0, "comparison": ["before: same FEATURE_GATE disagreed at task start on enabled=True: the reference online.py:decide returns 1, offline.py:decide returns 2 -> make offline.py:decide agree with the reference"]}
+{"case": "unreached", "exit": 0, "comparison": ["before: same FEATURE_GATE disagreed at task start on enabled=True: the reference online.py:decide returns 1, offline.py:decide returns 2 -> make offline.py:decide agree with the reference"]}

@@ -1,0 +1,30 @@
+{
+  "previous": {
+    "current": "not compared: test dependencies in __main__.py (+297 more; show --last) -> selected all configured test files and intent checks +2 more: python -m flowguard show --last",
+    "prototype": "not compared: selected full test scope | INTENT_SENTINEL[flowguard.intent.plugin.sentinel:cells] (archive_and_sources.py:69), INTENT_SENTINEL[flowguard.intent.plugin.sentinel:rows] (archive_and_sources.py:69) (unverified agreements or checks)"
+  },
+  "only_scope": {
+    "current": "not compared: test dependencies in __main__.py (+297 more; show --last) -> selected all configured test files and intent checks",
+    "prototype": "not compared: test dependencies in __main__.py (+297 more; show --last) -> selected all configured test files and intent checks"
+  },
+  "only_fee": {
+    "current": "not compared: same INVOICE_TOTAL (unverified agreements or checks) -> run their tests or check these items",
+    "prototype": "not compared: same INVOICE_TOTAL (unverified agreements or checks) -> run their tests or check these items"
+  },
+  "scope_fee": {
+    "current": "not compared: test dependencies in __main__.py (+297 more; show --last) | same INVOICE_TOTAL (unverified agreements or checks) -> selected all configured test files and intent checks",
+    "prototype": "not compared: selected full test scope | same INVOICE_TOTAL (unverified agreements or checks) -> run their tests or check these items"
+  },
+  "reverse": {
+    "current": "not compared: test dependencies in __main__.py (+297 more; show --last) | same INVOICE_TOTAL (unverified agreements or checks) -> selected all configured test files and intent checks",
+    "prototype": "not compared: selected full test scope | same INVOICE_TOTAL (unverified agreements or checks) -> run their tests or check these items"
+  },
+  "other_scope": {
+    "current": "not compared: filtered plan (plan unavailable) | same INVOICE_TOTAL (unverified agreements or checks) -> run their tests or check these items",
+    "prototype": "not compared: filtered plan (plan unavailable) | same INVOICE_TOTAL (unverified agreements or checks) -> run their tests or check these items"
+  },
+  "combined": {
+    "current": "not compared: test dependencies in __main__.py (+297 more; show --last) -> selected all configured test files and intent checks +3 more: python -m flowguard show --last",
+    "prototype": "not compared: selected full test scope | same TAX: comparison unfinished (no project input) | same INVOICE_TOTAL, same DISCOUNT (unverified agreements or checks) -> run the invoice tests"
+  }
+}

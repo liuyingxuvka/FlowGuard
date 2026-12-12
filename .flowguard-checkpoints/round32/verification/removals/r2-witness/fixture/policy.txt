@@ -1,0 +1,3 @@
+An approved request is accepted.
+An unapproved routine request is refused.
+An unapproved rush request is refused.

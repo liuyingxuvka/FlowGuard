@@ -1,0 +1,8 @@
+{
+  "pytest": [
+    "red: same GRACE: on days=7: app.py:accept returns False, app.py:other returns True -> decide which copy is right, then make the other agree"
+  ],
+  "check": [
+    "red: same GRACE: on days=4: app.py:accept returns False, app.py:other returns True -> decide which copy is right, then make the other agree"
+  ]
+}

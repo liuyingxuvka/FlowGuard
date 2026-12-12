@@ -1,0 +1,30 @@
+{
+  "accepted_parent": "7824d73f89dde6ee9e19541d7606dec3bf71726e",
+  "tree": "56d5057e53869a8162b9e8090343cc405bed93cc",
+  "patch_sha256": "d547b0aaac93dac09d29a250fbfc2422dd8018270e7d183b26cc4e4051c234ef",
+  "isolated_targeted": {
+    "pytest_9.2.0": 122,
+    "pytest_8.0.2": 14
+  },
+  "independent_targeted": {
+    "pytest_9.2.0": 17,
+    "pytest_8.0.2": 9
+  },
+  "independent_native_controls": {
+    "pytest_9.2.0": 13,
+    "pytest_8.0.2": 5,
+    "pytest_9.2.0_cold_headless": 3
+  },
+  "project_fault_in_check": {
+    "check_exit": 1,
+    "saved_report_exit": 0,
+    "native_exit": 3
+  },
+  "ledger": {
+    "red": 0,
+    "impact": 1,
+    "unverified": 0,
+    "existing_handler": "_internal_error:MapCacheError",
+    "entries_changed": 0
+  }
+}

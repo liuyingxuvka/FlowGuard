@@ -1,0 +1,19 @@
+{
+  "cases": {
+    "about-in-quote": {
+      "check_exit": 1,
+      "literal_stored_in_owner_region": true,
+      "relevant_lines": [
+        "red: about absent.py:missing: site absent.py:missing: absent.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:3"
+      ]
+    },
+    "generate-in-quote": {
+      "check_exit": 1,
+      "literal_stored_in_owner_region": true,
+      "relevant_lines": [
+        "red: generate functions absent.py: no <!-- flowguard: end --> marker ends it -> correct the marker at AGENTS.md:3"
+      ]
+    }
+  },
+  "tested_tree": "0becf8001af4527892dce3bf9d6d11654389b5fc"
+}

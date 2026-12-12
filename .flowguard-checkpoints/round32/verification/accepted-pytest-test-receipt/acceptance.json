@@ -1,0 +1,25 @@
+{
+  "base": "69b8dec41080247f04e248317122eb778565728f",
+  "tree": "75b6509085e59b0db63780b8893473287f621bbc",
+  "signed_commit": "85345c20003f3ce540ca91017ab946549bdbd7b0",
+  "exact_command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 0,
+  "passed": 3878,
+  "existing_platform_skips": 2,
+  "synthetic_deselected": 1,
+  "warnings": 3,
+  "subtests_passed": 28,
+  "unverified": 24,
+  "flowguard_red": 0,
+  "impact": 2,
+  "not_compared": 5,
+  "focused_passed": 31,
+  "isolated_passed": 124,
+  "ledger_red": 0,
+  "full_run_processes_drained": 1496
+}

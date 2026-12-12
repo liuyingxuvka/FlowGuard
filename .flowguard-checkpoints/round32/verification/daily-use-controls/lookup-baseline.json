@@ -1,0 +1,48 @@
+{
+  "commit": "f5ec7302f5a2700bb920c09b541b4aa4487eb476",
+  "fixture": "public project package and catalog exported without Git metadata",
+  "counts": [
+    {
+      "query_kind": "exact rule id",
+      "rule_id_count": 1,
+      "map_misses": 0,
+      "sha256": "7d246dae68847f416b01919ef900874137f8273682b2f4d544b903f80ede1588"
+    },
+    {
+      "query_kind": "owner excerpt",
+      "rule_id_count": 0,
+      "map_misses": 1,
+      "sha256": "155b26b72d2d9f693069296316f432b0da4406fca95f115c60c689e08532da05"
+    },
+    {
+      "query_kind": "owner tokens",
+      "rule_id_count": 0,
+      "map_misses": 1,
+      "sha256": "019666201ef7c9678acefda03dddce41ee389c3919079f5a142b6365cb9107d0"
+    },
+    {
+      "query_kind": "free rewrite",
+      "rule_id_count": 0,
+      "map_misses": 1,
+      "sha256": "b3e1695ec7b486896432d8c0708d35f283006449b63b53e121eaebc9555ae9b4"
+    },
+    {
+      "query_kind": "rule summary verbatim",
+      "rule_id_count": 0,
+      "map_misses": 1,
+      "sha256": "4fcdb93a278fe4026c72c00c1987d424cb818859dfd51e05ad8c273c97f135d8"
+    },
+    {
+      "query_kind": "summary tokens",
+      "rule_id_count": 0,
+      "map_misses": 1,
+      "sha256": "5f68bb55b00704b3c047aeafa01c6e9d76441da7f7d7daec222e06f6cd329576"
+    },
+    {
+      "query_kind": "control",
+      "rule_id_count": 0,
+      "map_misses": 1,
+      "sha256": "3536fbce5cc3b1c72694adb0a30360ce8dab022405c00ce3e45cc28c0d86f7ff"
+    }
+  ]
+}

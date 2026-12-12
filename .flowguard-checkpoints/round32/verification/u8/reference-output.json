@@ -1,0 +1,178 @@
+{
+  "fixtures": {
+    "same-files-two-groups": {
+      "base": "8b20170be5f344c6aecab0dcf83e79cc13a399f3",
+      "deliveries": [
+        {
+          "kind": "before",
+          "name": "copies:retainedTotal",
+          "places": [
+            "b_amounts.ts:retainedTotal",
+            "c_amounts.ts:retainedTotal"
+          ],
+          "text": "copies retainedTotal at b_amounts.ts:retainedTotal differed from c_amounts.ts:retainedTotal at task start"
+        }
+      ],
+      "ignored": 0,
+      "issues": [
+        {
+          "files": [
+            "b_amounts.ts",
+            "c_amounts.ts"
+          ],
+          "fresh": [],
+          "members": [
+            "b_amounts.ts:retainedTotal",
+            "c_amounts.ts:retainedTotal"
+          ],
+          "name": "copies:retainedTotal",
+          "review_fingerprint": "structure-v1:f77b3dbef1f24f01166bfb61ca7316366c5b4bbf1ad7216135103453ba1dbffc",
+          "reviewable": true
+        }
+      ],
+      "shapes": {
+        "discoveredTotal": {
+          "similarity_by_pair": [
+            {
+              "different_body": true,
+              "files": [
+                "a_unrelated.ts",
+                "b_amounts.ts"
+              ],
+              "similarity": 0.09433962264150944
+            },
+            {
+              "different_body": true,
+              "files": [
+                "a_unrelated.ts",
+                "c_amounts.ts"
+              ],
+              "similarity": 0.09433962264150944
+            },
+            {
+              "different_body": true,
+              "files": [
+                "b_amounts.ts",
+                "c_amounts.ts"
+              ],
+              "similarity": 1.0
+            }
+          ],
+          "size_by_file": {
+            "a_unrelated.ts": 19,
+            "b_amounts.ts": 39,
+            "c_amounts.ts": 39
+          }
+        },
+        "retainedTotal": {
+          "similarity_by_pair": [
+            {
+              "different_body": true,
+              "files": [
+                "b_amounts.ts",
+                "c_amounts.ts"
+              ],
+              "similarity": 1.0
+            }
+          ],
+          "size_by_file": {
+            "b_amounts.ts": 39,
+            "c_amounts.ts": 39
+          }
+        }
+      }
+    },
+    "same-name-two-languages": {
+      "base": "4f5eaad9f0677e79b23abd3723a0d95b0c400018",
+      "deliveries": [
+        {
+          "kind": "before",
+          "name": "copies:total",
+          "places": [
+            "a_python.py:total",
+            "b_python.py:total"
+          ],
+          "text": "copies total at a_python.py:total differed from b_python.py:total at task start"
+        }
+      ],
+      "ignored": 0,
+      "issues": [
+        {
+          "files": [
+            "a_python.py",
+            "b_python.py"
+          ],
+          "fresh": [],
+          "members": [
+            "a_python.py:total",
+            "b_python.py:total"
+          ],
+          "name": "copies:total",
+          "review_fingerprint": "structure-v1:154bb8107d8e9afb51e5c6ad1e781bf7a849126aeca2d2b9e07fbf191730e443",
+          "reviewable": true
+        }
+      ],
+      "shapes": {
+        "total": {
+          "similarity_by_pair": [
+            {
+              "different_body": true,
+              "files": [
+                "a_python.py",
+                "b_python.py"
+              ],
+              "similarity": 1.0
+            },
+            {
+              "different_body": true,
+              "files": [
+                "a_python.py",
+                "c_typescript.ts"
+              ],
+              "similarity": 0.0
+            },
+            {
+              "different_body": true,
+              "files": [
+                "a_python.py",
+                "d_typescript.ts"
+              ],
+              "similarity": 0.0
+            },
+            {
+              "different_body": true,
+              "files": [
+                "b_python.py",
+                "c_typescript.ts"
+              ],
+              "similarity": 0.0
+            },
+            {
+              "different_body": true,
+              "files": [
+                "b_python.py",
+                "d_typescript.ts"
+              ],
+              "similarity": 0.0
+            },
+            {
+              "different_body": true,
+              "files": [
+                "c_typescript.ts",
+                "d_typescript.ts"
+              ],
+              "similarity": 1.0
+            }
+          ],
+          "size_by_file": {
+            "a_python.py": 34,
+            "b_python.py": 34,
+            "c_typescript.ts": 39,
+            "d_typescript.ts": 39
+          }
+        }
+      }
+    }
+  },
+  "version": "7.0.0"
+}

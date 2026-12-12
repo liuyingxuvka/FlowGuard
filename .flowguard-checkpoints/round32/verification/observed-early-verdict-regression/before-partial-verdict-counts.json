@@ -1,0 +1,24 @@
+{
+  "accepted": {
+    "exit": 1,
+    "native_internalerror": true,
+    "reported_input_copy_disagreement": true,
+    "saved_report_copy_disagreement": true,
+    "header_has_source_baseline": true,
+    "header_has_2_of_3": true,
+    "saved_prior_raw_receipt_matches": true,
+    "full_receipts_before": 1,
+    "more_receipts_after": true
+  },
+  "candidate": {
+    "exit": 3,
+    "native_internalerror": true,
+    "reported_input_copy_disagreement": false,
+    "saved_report_copy_disagreement": false,
+    "header_has_source_baseline": false,
+    "header_has_2_of_3": true,
+    "saved_prior_raw_receipt_matches": true,
+    "full_receipts_before": 1,
+    "more_receipts_after": true
+  }
+}

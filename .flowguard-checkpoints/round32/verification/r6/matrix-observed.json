@@ -1,0 +1,69 @@
+{
+  "literal-only": {
+    "exit": 0,
+    "reds": [],
+    "active_map_files": [
+      "main.py",
+      "tests/test_main.py",
+      "web/control.ts"
+    ]
+  },
+  "marked": {
+    "exit": 1,
+    "reds": [
+      [
+        "retired/c-header/snippet.h",
+        6
+      ],
+      [
+        "retired/c-source/snippet.c",
+        7
+      ],
+      [
+        "retired/cpp-cc/snippet.cc",
+        13
+      ],
+      [
+        "retired/cpp-cxx/snippet.cxx",
+        12
+      ],
+      [
+        "retired/cpp-hh/snippet.hh",
+        14
+      ],
+      [
+        "retired/cpp-hpp/snippet.hpp",
+        12
+      ],
+      [
+        "retired/cpp-hxx/snippet.hxx",
+        13
+      ],
+      [
+        "retired/cpp-source/snippet.cpp",
+        14
+      ],
+      [
+        "retired/cpp-uppercase-c/snippet.C",
+        12
+      ],
+      [
+        "retired/csharp-source/snippet.cs",
+        19
+      ],
+      [
+        "retired/mixed-case-header/snippet.HXX",
+        12
+      ],
+      [
+        "retired/uppercase-csharp/snippet.CS",
+        21
+      ]
+    ],
+    "active_map_files": [
+      "main.py",
+      "tests/test_main.py",
+      "web/control.ts"
+    ]
+  }
+}

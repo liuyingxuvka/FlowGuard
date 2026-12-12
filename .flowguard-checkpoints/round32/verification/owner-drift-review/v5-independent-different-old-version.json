@@ -1,0 +1,74 @@
+{
+  "about": {
+    "brief": {
+      "code": 0,
+      "drift": [
+        "instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "quote_alone": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "real_outside_marker": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "real_outside_all": {
+      "code": 0,
+      "drift": [
+        "before: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "earlier_tracked_closed_span_has_no_literal": true,
+    "actual_authored_line": 23
+  },
+  "generate": {
+    "brief": {
+      "code": 0,
+      "drift": [
+        "instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "quote_alone": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "real_outside_marker": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "real_outside_all": {
+      "code": 0,
+      "drift": [
+        "before: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "earlier_tracked_closed_span_has_no_literal": true,
+    "actual_authored_line": 23
+  }
+}

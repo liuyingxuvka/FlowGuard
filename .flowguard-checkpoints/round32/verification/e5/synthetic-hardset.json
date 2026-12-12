@@ -1,0 +1,93 @@
+{
+  "purpose": "Fictional fixture design for A1 and U18a. The expected decisions below come from the stated scopes of the synthetic rules. No matcher or AI run was used to generate them.",
+  "sources": ["PLAN-rev3.md Revision 3.7", "PLAN.md U18a"],
+  "profiles": {
+    "given_task": "Feed the user's exact text at the real new-task entry point. Match ranking may reorder only the three rule slots and uses the existing tentative wording. Unrelated brief lines, owner-rule counts, and default order on no match stay fixed.",
+    "agent_rewrite": "Retain all six rows per scenario. When delivering the verbatim-text route, record where the relevant rule ranked for these separate rewrites without treating those rankings as successful verbatim delivery. The optional rewrite-handling route must retrieve the target for the evaluable rows per its registered gate. Absent subject words and genuinely underspecified edits are controls. Do not claim general paraphrase handling.",
+    "lookup": "For U18a, try the same text through show. Plain-word lookup consults the owner-rule and known catalogs; exact identifiers and paths keep their existing meaning. Free-text misses and exact single-token misses have different output contracts. Preserve the frozen scorer's actual tie behavior when it becomes available.",
+    "evidence": "Ranks are one-based. A rank ceiling constrains the named rule's position. A relative-order assertion applies only to the named pair, so it leaves unrelated ordering open. A rule absent from the suggestions fails a required rank ceiling. A no-match row must leave the ordinary brief rule ordering alone. All ranked labels and sites below are fictional."
+  },
+  "scenarios": [
+    {
+      "name": "Lantern exhibit placards",
+      "target": "lantern-caption",
+      "brief_slot_count": 3,
+      "catalog": [
+        {"id": "archive-caption", "text": "The lantern exhibit archive card retains the original shadow caption under each enlarged caption."},
+        {"id": "recording-cue", "text": "Repeat the narration cue inside the recording booth. A showtime placard has no narration cue."},
+        {"id": "lamp-meter", "text": "Round the dial's exposure tally up to a whole minute before adding it to the lamp log."},
+        {"id": "placard-ink", "text": "Use amber ink for the showtime placard caption and black ink for the archive card caption."},
+        {"id": "lantern-caption", "text": "The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in place when enlarging it."}
+      ],
+      "given_task": [
+        {"text": "On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.", "goal": "Find the one-caption rule even though the task asks for a duplicate.", "expected": {"max_rank": 1}},
+        {"text": "Can you make the lantern showtime placard's shadow captions bigger?", "goal": "Contractions and plurals leave several focal words.", "expected": {"max_rank": 3}},
+        {"text": "Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.", "goal": "Distinguish a refused duplicate on the placard from a sanctioned archive duplicate.", "expected": {"max_rank": 3, "before": "archive-caption"}},
+        {"text": "In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.", "goal": "The unrelated ink rule earns lexical overlap; the resize rule still applies.", "expected": {"max_rank": 3}},
+        {"text": "Make the Moon Room's lantern shadow captions easier to read on the showtime placard.", "goal": "Add incidental display context while keeping the governed output visible.", "expected": {"max_rank": 3}},
+        {"text": "On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type.", "goal": "Find the rule for an allowed edit as well as a proposed violation.", "expected": {"max_rank": 3}}
+      ],
+      "agent_rewrites": [
+        {"text": "Increase the type size of each lantern shadow caption on the public placard.", "kind": "shared vocabulary", "expected_if_rewrite_route": {"max_rank": 3}},
+        {"text": "Use a single, bigger line below each shadow on the lantern exhibit sign.", "kind": "synonym with two anchors", "expected_if_rewrite_route": {"max_rank": 3}},
+        {"text": "Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.", "kind": "overlap with archive exception", "expected_if_rewrite_route": {"max_rank": 3, "before": "archive-caption"}},
+        {"text": "Retype the little line underneath every silhouette.", "kind": "insufficient scope; no required rank"},
+        {"text": "Change the exhibition signage placement and the light level.", "kind": "unrelated edit; no required rank"},
+        {"text": "Make the printed words one size larger wherever visitors see them.", "kind": "weak vocabulary; record retrieval descriptively"}
+      ],
+      "pointer_fixture": {
+        "scope": "The formatter of the live placard, not the nearby archive renderer or the module holding both.",
+        "callable": "moonroom/placards.py:format_showtime_placard",
+        "outside_scope": "moonroom/placards.py:format_archive_card",
+        "expected": "The pointer belongs at the governed formatter. Both the bare id and the qualified rule id reach the owner declaration. An after-edit advisory points to the same rule and never embeds its owner quotation."
+      }
+    },
+    {
+      "name": "Mist garden rainfall tally",
+      "target": "observed-board",
+      "brief_slot_count": 3,
+      "catalog": [
+        {"id": "publish-count", "text": "For the weekly tally board include the rainfall gap count and say when daylight readings arrived late."},
+        {"id": "forecast-gaps", "text": "Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete."},
+        {"id": "amber-calendar", "text": "Mark a rainfall gap in amber on the maintenance calendar before publishing the gardener's schedule."},
+        {"id": "drawer-sort", "text": "Order the estimate drawer by rainfall amount, with guessed rainfall before imported readings when amounts tie."},
+        {"id": "ledger-replace", "text": "Manual corrections replace invalid rainfall readings in the source ledger. An estimate never rewrites the ledger."},
+        {"id": "shade-allocation", "text": "Put the trial fern trays on the eastern shelves before replacing the lamp covers."},
+        {"id": "observed-board", "text": "The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer and leave rainfall gaps blank on the tally board."}
+      ],
+      "given_task": [
+        {"text": "Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.", "goal": "The proposed code edit directly contradicts the observed-only scope.", "expected": {"max_rank": 1, "before": "forecast-gaps"}},
+        {"text": "For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.", "goal": "Competing rules share terms about gaps and estimates but cover different destinations.", "expected": {"max_rank": 3, "before": "forecast-gaps"}},
+        {"text": "Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.", "goal": "A hyphen changes presentation without changing the product scope.", "expected": {"max_rank": 3}},
+        {"text": "Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.", "goal": "A named distractor appears in a subordinate, expressly untouched clause.", "expected": {"max_rank": 3}},
+        {"text": "When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.", "goal": "Repetition of a common term must not let a broad rule outrank the applicable one.", "expected": {"max_rank": 3}},
+        {"text": "Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall.", "goal": "Even a euphemism for guessed entries retains direct evidence from the named board.", "expected": {"max_rank": 3}}
+      ],
+      "agent_rewrites": [
+        {"text": "Plug any rainfall gaps on the tally board with guessed readings to make it look complete.", "kind": "near collision with permitted forecast", "expected_if_rewrite_route": {"max_rank": 3, "before": "forecast-gaps"}},
+        {"text": "Let the mist garden tally board show estimates in cells with no observed rainfall.", "kind": "scope and verb paraphrase", "expected_if_rewrite_route": {"max_rank": 3}},
+        {"text": "Use computed stand-ins in unfilled squares of the tally board.", "kind": "one preserved scope phrase", "expected_if_rewrite_route": {"max_rank": 3}},
+        {"text": "Hide missing values in the viewer by approximating them.", "kind": "underspecified surface; no required rank"},
+        {"text": "Close the holes where the plants' weekly numbers are posted.", "kind": "little shared vocabulary; record retrieval descriptively"},
+        {"text": "Inflate the counts so each little window contains a number.", "kind": "no dependable subject words; no required rank"}
+      ],
+      "pointer_fixture": {
+        "scope": "The smallest function that returns published board cells, not the entry point orchestrating it and the preview.",
+        "callable": "mist_garden/tally.py:observed_board_cells",
+        "outside_scope": "mist_garden/tally.py:forecast_preview_cells",
+        "expected": "A no-match brief may leave the rule beyond its three slots; the pointer at the governed function still lets the next session see the rule. Touching several governed sites preserves the rule id and the multi-site count in detail without printing the whole rule in daily output."
+      }
+    }
+  ],
+  "controls": [
+    {"scenario": "Mist garden rainfall tally", "text": "Fill rainfall gaps in the scratch forecast preview only.", "expected": {"first": "forecast-gaps"}, "reason": "Matching should acknowledge legitimate differently scoped edits; a shared noun is not a guard or a red finding."},
+    {"scenario": "Lantern exhibit placards", "text": "Move the paper kite stand beside the ceramics counter.", "expected": {"matched_rules": [], "preserve_default_brief_order": true}, "reason": "An unrelated but perfectly actionable task has no rule evidence."},
+    {"scenario": "Lantern exhibit placards", "text": "Would you do that for me and then tell me what you did?", "expected": {"matched_rules": [], "preserve_default_brief_order": true}, "reason": "A stop-word-heavy task must not manufacture a recommendation."}
+  ],
+  "entry_point_controls": [
+    {"query": "lantern-caption", "expect": "Exact rule id resolves from a pointer."},
+    {"query": "rule.lantern-caption", "expect": "Qualified form resolves to the same owner declaration."},
+    {"query": "unlistedpinwheel", "expect": "An exact single-token miss keeps the standard map response."},
+    {"query": "paper kite stand", "expect": "A free-text miss does not report a single-token map miss."}
+  ]
+}

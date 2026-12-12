@@ -1,0 +1,1 @@
+Both false reds reproduced through real docs and check commands on the exact V3. The main check was interrupted for this confirmed issue, so its collection red is only the consequence of intentional interruption.

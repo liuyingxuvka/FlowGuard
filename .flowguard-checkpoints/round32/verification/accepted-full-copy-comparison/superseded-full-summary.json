@@ -1,0 +1,13 @@
+{
+  "failed": 1,
+  "passed": 3214,
+  "skipped": 2,
+  "deselected": 1,
+  "warnings": 3,
+  "interrupted": true,
+  "case": "tests/intent_engine/test_honest_report.py::test_check_keeps_the_native_project_traceback_with_its_saved_findings[project error only]",
+  "tree": "42c94e2e78945fd7f71ad019334c63db155e84e8",
+  "result": "failed while an existing interrupted-run report included a second sampling notice",
+  "reaped_descendants": 740,
+  "fully_drained": true
+}

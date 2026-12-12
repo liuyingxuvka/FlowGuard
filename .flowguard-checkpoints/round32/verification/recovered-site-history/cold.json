@@ -1,0 +1,25 @@
+{
+  "source": "95c4f8b1ecb9661e5ede786347f5db20743fad23",
+  "lanes": {
+    "known": {
+      "fixture_commit": "1e15a66db6d9b4607971312d4c5b3f293e1826b5",
+      "cold_reference_7_0_git_processes": 58,
+      "cold_parent_git_processes": 58,
+      "cold_parent_git_blame": 0,
+      "pytest_processes": 0,
+      "pytest_batches": 0,
+      "map_builds": 1,
+      "exit": 0
+    },
+    "plain": {
+      "fixture_commit": "72ebcbb97c865da2ac42ed739d142914f9b05c29",
+      "cold_reference_7_0_git_processes": 57,
+      "cold_parent_git_processes": 57,
+      "cold_parent_git_blame": 0,
+      "pytest_processes": 0,
+      "pytest_batches": 0,
+      "map_builds": 1,
+      "exit": 0
+    }
+  }
+}

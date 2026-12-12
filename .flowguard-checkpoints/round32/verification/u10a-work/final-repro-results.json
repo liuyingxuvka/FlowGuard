@@ -1,0 +1,94 @@
+{
+  "final-collection": {
+    "collection_errors": [
+      "tests/test_b.py"
+    ],
+    "items": {
+      "tests/test_a.py::test_ok": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      }
+    },
+    "selection_known": true
+  },
+  "final-phase": {
+    "phases": {
+      "call": "failed",
+      "setup": "passed",
+      "teardown": "passed"
+    },
+    "selected": true
+  },
+  "legacy": "legacy text shown and fixture DB bytes preserved",
+  "repeat": {
+    "collection_errors": [],
+    "items": {
+      "tests/test_case.py::test_repeat": {
+        "executions": [
+          {
+            "phases": {
+              "call": "failed",
+              "setup": "passed",
+              "teardown": "passed"
+            }
+          },
+          {
+            "phases": {
+              "call": "passed",
+              "setup": "passed",
+              "teardown": "passed"
+            }
+          }
+        ],
+        "reported_count": 2,
+        "selected": true,
+        "selected_count": 2
+      }
+    },
+    "selection_known": true
+  },
+  "repeat-unrun": {
+    "collection_errors": [],
+    "items": {
+      "tests/test_case.py::test_repeat": {
+        "phases": {
+          "call": "failed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "reported_count": 1,
+        "selected": true,
+        "selected_count": 2
+      }
+    },
+    "selection_known": true
+  },
+  "subtest-terminal-False": {
+    "phases": {
+      "call": "passed",
+      "setup": "passed",
+      "teardown": "passed"
+    },
+    "selected": true,
+    "subtests": [
+      "failed",
+      "passed"
+    ]
+  },
+  "subtest-terminal-True": {
+    "phases": {
+      "call": "failed",
+      "setup": "passed",
+      "teardown": "passed"
+    },
+    "selected": true,
+    "subtests": [
+      "failed",
+      "passed"
+    ]
+  }
+}

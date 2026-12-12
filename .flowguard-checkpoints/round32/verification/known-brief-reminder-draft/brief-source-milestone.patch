@@ -1,0 +1,399 @@
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 5c55e444..75386dca 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -3,7 +3,7 @@ from __future__ import annotations
+ 
+ import ast
+ from collections import Counter
+-from contextlib import closing, contextmanager, nullcontext
++from contextlib import ExitStack, closing, contextmanager, nullcontext
+ from contextvars import ContextVar
+ import json
+ import os
+@@ -854,13 +854,15 @@ def _read_task_preview(raw):
+         return None
+ 
+ 
+-def reuse_task_preview(cfg, baseline, prove):
+-    """Return a preview proved against this map, retagging its brief context for a new commit of the same tree."""
++def reuse_task_preview(cfg, baseline, prove, scope):
++    """Keep the proved map snapshot in scope, retagging the preview for a new commit of the same tree."""
+     from ..structure import store
+     path = cfg.cache / 'map.sqlite'
+     if not path.is_file():
+         return None
+-    with _read_only(path) as con, con:
++    with ExitStack() as opened:
++        con = opened.enter_context(_read_only(path))
++        opened.enter_context(con)
+         con.execute('BEGIN')
+         if not store._ready(con):
+             return None
+@@ -875,16 +877,25 @@ def reuse_task_preview(cfg, baseline, prove):
+         if rows.get('build') != context[3] or prove(con) != evidence:
+             return None
+         latest = json.loads(rows[STRUCTURE]) if STRUCTURE in rows else {}
+-    context[2] = baseline
+-    if latest.get('backlog_context') != context:
+-        with closing(store.connect(path)) as con, con:
+-            begin_write(con)
+-            current = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
+-            if current != rows:
++        context[2] = baseline
++        if latest.get('backlog_context') != context:
++            opened.close()
++            con = opened.enter_context(closing(store.connect(path)))
++            with con:
++                begin_write(con)
++                current = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
++                if current != rows:
++                    return None
++                version = con.execute('PRAGMA data_version').fetchone()
++                save_structure(con, summary)
++                save_task_preview(con, summary, evidence)
++            opened.enter_context(con)
++            con.execute('BEGIN')
++            generation = con.execute("SELECT v FROM meta WHERE k='build'").fetchone()
++            if generation != (context[3],) or con.execute('PRAGMA data_version').fetchone() != version:
+                 return None
+-            save_structure(con, summary)
+-            save_task_preview(con, summary, evidence)
+-    return summary
++        scope.enter_context(opened.pop_all())
++        return summary, con
+ 
+ 
+ def map_generation(graph):
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index db337b20..55eae676 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -186,7 +186,7 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
+ 
+ 
+ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
+-           past_ledger=None, current_ledger=None, budget=BRIEF_LINES):
++           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None):
+     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
+     from . import docs
+     from .sources import catalog, rule_wordings
+@@ -272,9 +272,13 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
+     if rule_slots and not shown:
+         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
+     known_slots = slots['known']
++    visible = waiting[:known_slots]
++    ask = [entry for entry in visible if entry.act == 'ask']
++    aged = compare_questions(ask, found.known_bytes) if ask and compare_questions is not None else ()
+     known = [_brief_line(' '.join(_known_brief(entry, runs).splitlines()),
+-                         len(waiting) - known_slots if index == known_slots - 1 else 0)
+-             for index, entry in enumerate(waiting[:known_slots])]
++                         len(waiting) - known_slots if index == known_slots - 1 else 0,
++                         before_suffix='; code changed' if entry.id in aged else '')
++             for index, entry in enumerate(visible)]
+     heading = head[:slots['head']]
+     if slots['head'] < len(head):
+         # The reason for recording the baseline and its context may be visible only during this brief.
+@@ -317,12 +321,16 @@ def _covered(metrics, seconds):
+ 
+ 
+ @timed_step('baseline preview')
+-def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
++def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None, scope=None, inventory=True):
+     """Record source evidence for the brief and name a few sites without running application code."""
+     from ..structure.extract import OptionalReaderUnavailable
+     from . import anchors, ledger, owners
+     try:
+-        with closing(build(cfg.root, roots=cfg.roots)) as graph:
++        with ExitStack() as opened:
++            graph = opened.enter_context(closing(build(cfg.root, roots=cfg.roots)))
++            if not inventory:
++                scope.enter_context(opened.pop_all())
++                return [], graph
+             evidence = _task_preview_proof(cfg, baseline, graph.con) if task_summary is not None else None
+             found = owners.static_findings(cfg, graph, anchors.collect(graph), baseline)
+             examples = ledger.fallback_preview(cfg, graph, limit=3, unregistered=True, include_empty=False)
+@@ -338,8 +346,10 @@ def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
+                     cache.save_task_preview(graph.con, found.summary, evidence)
+             if task_summary is not None:
+                 task_summary.update(found.summary)
++            if scope is not None:
++                scope.enter_context(opened.pop_all())
+     except OptionalReaderUnavailable as error:
+-        return [f'Baseline preview unavailable: {error}']
++        return [f'Baseline preview unavailable: {error}'], None
+     issues = {issue.name: issue for issue in found.issues}
+     structure = []
+     for name, short in found.summary['backlog'][:3]:
+@@ -348,10 +358,10 @@ def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
+                   for location in (place if isinstance(place, tuple) else (place,)) if location] if issue else []
+         structure.append(_brief_line(f'  {short}' + (f' ({", ".join(places[:2])})' if places else '')))
+     if not (structure or examples):
+-        return []
++        return [], graph
+     return ['Existing risks in the baseline preview. Recorded risks do not make current tests red.', *structure,
+             *(['Existing unregistered fallback examples. Run python -m flowguard ledger init to record them.',
+-               *map(_brief_line, examples)] if examples else [])]
++               *map(_brief_line, examples)] if examples else [])], graph
+ 
+ 
+ def _preview_revision(root, baseline, direct_inputs):
+@@ -434,9 +444,11 @@ def _task_preview_inputs(cfg, baseline, con):
+     files = {file for file in disk['files'] if file.endswith('.md') or Path(file).name in store.rootmod.CONFIGS}
+     files.update(direct_inputs | changed_paths)
+     inputs = []
++    catalog_bytes = {}
+     for file in sorted(files):
+         path = root / file
+         value = None
++        raw = None
+         if path.is_file():
+             if not path.resolve().is_relative_to(root):
+                 return None
+@@ -450,7 +462,9 @@ def _task_preview_inputs(cfg, baseline, con):
+         elif file in changed_paths and path.is_dir():
+             return None
+         inputs.append((file, value))
+-    catalog = sources.catalog(cfg)
++        if file in (sources.RULES, sources.KNOWN):
++            catalog_bytes[file] = raw
++    catalog = sources._read_catalog(cfg, None, contents=catalog_bytes)
+     citations = [sources.parse(entry.source, strict=True) for entry in (*catalog.rules.values(), *catalog.known.values())
+                  if entry.source]
+     request_citations = [source.rids[0] for source in citations if source.kind in ('request', 'picked')]
+@@ -500,33 +514,37 @@ def _baseline_risk_line(inventory, legacy, example):
+     return [_brief_line(start + ', '.join(filter(None, (structure, fallback))), tail=end)]
+ 
+ 
+-def _task_backlog(cfg, baseline, *, refresh, ledger_recheck=None):
++def _task_backlog(cfg, baseline, *, refresh, scope, ledger_recheck=None):
+     from . import ledger
++    from ..structure.api import MapHandle
++    graph = None
+     summary = cache.structure_summary(cfg) or {}
+     ledger_enabled = ledger.path(cfg).is_file()
+     has_inventory = 'backlog' in summary
+     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
+-        return (), False
++        return (), False, None
+     if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
+-        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con))
++        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
+         if held is None:
+             summary = {}
+-            preview = _baseline_preview(cfg, baseline, task_summary=summary,
+-                                        ledger_recheck=ledger_recheck if ledger_enabled else None)
++            preview, graph = _baseline_preview(cfg, baseline, task_summary=summary, scope=scope,
++                                               ledger_recheck=ledger_recheck if ledger_enabled else None)
+             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
+-                return preview, False
++                return preview, False, graph
+         else:
+-            summary = held
++            summary, con = held
++            graph = MapHandle(cfg.root, cfg.cache / 'map.sqlite', {}, _read_connection=con)
+     inventory = summary.get('backlog', ())
+     legacy = ledger.unreviewed_production(cfg)
+     example = summary.get('unregistered_example') if not ledger_enabled else ''
+-    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary
++    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary, graph
+ 
+ 
+ def screen(cfg, *, new_task=False):
+     """The brief. It keeps the task baseline while HEAD descends from it, and on a detached HEAD moves or records
+     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
+     from .health import brief_content
++    from .history import known_pins
+     from ..structure.store import MapCacheError
+     map_upgrade, task_notice = [], []
+     with timed_step('task baseline'):
+@@ -538,17 +556,28 @@ def screen(cfg, *, new_task=False):
+                                'the task start and last runs are in task.sqlite), then python -m flowguard new-task') from error
+             raise
+     vacuum = cache._vacuum_map(cfg) if new_task and baseline is not None else ''
+-    with timed_step('task brief'):
++    with timed_step('task brief'), ExitStack() as scope:
+         data, runs = cache.read(cfg), cache.read_runs(cfg)
+         past_ledger = _past_static_ledger(runs, baseline)
+         ledger_recheck = [] if past_ledger is not None else None
+         from .differences import display
+-        risks, merged = _task_backlog(cfg, baseline, refresh=new_task, ledger_recheck=ledger_recheck)
++        risks, merged, graph = _task_backlog(cfg, baseline, refresh=new_task, scope=scope, ledger_recheck=ledger_recheck)
+         structure, records = brief_content(cfg, include_structure=not merged)
+         notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
++
++        def changed_questions(entries, raw):
++            current = graph
++            if current is None:
++                _, current = _baseline_preview(cfg, baseline, scope=scope, inventory=False)
++            if current is None:
++                return ()
++            return {identifier for identifier, pin in known_pins(cfg, current, entries, raw=raw).items()
++                    if pin.state == 'stale'}
++
+         display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
+                                  notices=notices, past_ledger=past_ledger,
+-                                 current_ledger=ledger_recheck[0] if ledger_recheck else None)))
++                                 current_ledger=ledger_recheck[0] if ledger_recheck else None,
++                                 compare_questions=changed_questions if new_task else None)))
+     if vacuum:
+         print(vacuum, file=sys.stderr)
+     return int(bool(data['summary']['errors']))
+@@ -4725,7 +4754,8 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
+         if not preview:
+             print(note)
+     if not preview and held_sentinel is None:
+-        for line in _baseline_preview(cfg, cache.session_baseline(cfg)):
++        lines, _ = _baseline_preview(cfg, cache.session_baseline(cfg))
++        for line in lines:
+             print(line)
+     if preview:
+         print('init paths:')
+diff --git a/flowguard/intent/history.py b/flowguard/intent/history.py
+index 8d82cc7f..5e490e07 100644
+--- a/flowguard/intent/history.py
++++ b/flowguard/intent/history.py
+@@ -254,11 +254,12 @@ def _compare_question(history, revision, sites, current_pin):
+     return KnownPin('fresh', f'code still matches this question at {revision[:7]}', detail)
+ 
+ 
+-def _compare_known(cfg, graph, entries, context, pending):
++def _compare_known(cfg, graph, entries, context, pending, raw):
+     from .sources import KNOWN, KNOWN_KEYS, _bytes_at, known_spans, live_site_pins
+ 
+     head, boundaries = context
+-    raw = _bytes_at(cfg, None, KNOWN)
++    if raw is None:
++        raw = _bytes_at(cfg, None, KNOWN)
+     current = _known_content(raw)
+     blob = git_path_object(cfg.root, head, KNOWN)
+     held = git_run(cfg.root, 'cat-file', 'blob', blob).stdout if blob else None
+@@ -303,7 +304,7 @@ def _compare_known(cfg, graph, entries, context, pending):
+     return compared
+ 
+ 
+-def known_pins(cfg, graph, entries):
++def known_pins(cfg, graph, entries, *, raw=None):
+     """Pulled evidence for active owner questions. A Git failure is named and cannot reset a question's age."""
+     from .cache import put_meta
+     from ..structure.store import UnreadableConfig
+@@ -317,11 +318,11 @@ def known_pins(cfg, graph, entries):
+             if problem:
+                 return {entry.id: KnownPin('unavailable', problem) for entry in ask}
+             pending = {}
+-            result = _compare_known(cfg, graph, ask, context, pending)
++            result = _compare_known(cfg, graph, ask, context, pending, raw)
+             if result is None or _known_pin_context(cfg.root, verify=True)[0] != context:
+                 return {entry.id: KnownPin('unavailable', 'not pinned: Git or the question changed during comparison')
+                         for entry in ask}
+-            if pending:
++            if pending and not graph._read_only:
+                 with graph.con:
+                     for key, value in pending.items():
+                         put_meta(graph.con, key, json.dumps(value))
+diff --git a/flowguard/intent/run_report.py b/flowguard/intent/run_report.py
+index 2b993b49..2adc445f 100644
+--- a/flowguard/intent/run_report.py
++++ b/flowguard/intent/run_report.py
+@@ -31,13 +31,13 @@ def _brief_suffix(more, tail):
+     return f'; +{more} more: python -m flowguard show rules{tail}' if more else tail
+ 
+ 
+-def _brief_line(text, more=0, tail=''):
++def _brief_line(text, more=0, tail='', *, before_suffix=''):
+     """A rule or known line of the brief or of `show`: at most BRIEF_WIDTH characters with `tail` (show's place to
+     read the whole entry) kept whole; in the brief the last of its kind ends with the count of the entries `show
+     rules` lists besides."""
+     if more:
+         text = text.removesuffix('.')
+-    tail = _brief_suffix(more, tail)
++    tail = before_suffix + _brief_suffix(more, tail)
+     width = BRIEF_WIDTH - len(tail)
+     return (text if len(text) <= width else text[:width - 3] + '...') + tail
+ 
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index a5af254d..f70b2d62 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -369,6 +369,7 @@ class Catalog:
+     known: dict = field(default_factory=dict)
+     issues: list = field(default_factory=list)
+     rule_bytes: bytes | None = field(default=None, repr=False, compare=False)
++    known_bytes: bytes | None = field(default=None, repr=False, compare=False)
+ 
+ 
+ def catalog_files(cfg):
+@@ -664,14 +665,16 @@ def working_catalog(change):
+     return change.held('working catalog', lambda: catalog(change.cfg))
+ 
+ 
+-def _read_catalog(cfg, revision):
++def _read_catalog(cfg, revision, *, contents=None):
+     result = Catalog()
+     for name, table in ((RULES, 'rule'), (KNOWN, 'known')):
+-        raw = _bytes_at(cfg, revision, name)
++        raw = _bytes_at(cfg, revision, name) if contents is None else contents[name]
+         if raw is None:
+             continue
+         if name == RULES:
+             result.rule_bytes = normalize_newlines(raw)
++        else:
++            result.known_bytes = raw
+         data, error = _load(raw)
+         if data is None:
+             result.issues.append(_input(f'{PREFIX[table]}-file:{name}', name, name, [f'not TOML: {error}'],
+diff --git a/flowguard/structure/api.py b/flowguard/structure/api.py
+index e9e51ef6..1dbc64ae 100644
+--- a/flowguard/structure/api.py
++++ b/flowguard/structure/api.py
+@@ -62,10 +62,11 @@ def build(root, store_path=None, *, roots=None, force=False, workers=None, _sour
+ 
+ 
+ class MapHandle:
+-    def __init__(self, root: Path, path: Path, stats: dict, options=None, *, _retired_paths=()):
++    def __init__(self, root: Path, path: Path, stats: dict, options=None, *, _retired_paths=(), _read_connection=None):
+         self.root, self.path, self.stats = root, path, stats
+         self.options = dict(options or {}, force=False)
+-        self.con = sqlite3.connect(path, timeout=CACHE_TIMEOUT)
++        self._read_only = _read_connection is not None
++        self.con = _read_connection if self._read_only else sqlite3.connect(path, timeout=CACHE_TIMEOUT)
+         self._syntax_cache = None
+         self._file_cache = {}
+         self._derived = {}
+@@ -731,13 +732,14 @@ class MapHandle:
+             if row is None:
+                 data = self._baseline_bytes(revision, path)
+                 packed = store.pack(extract(self.root, path, data, module, is_test))
+-                active = self.con.in_transaction
+-                from flowguard.intent.cache import put_meta
+-                put_meta(self.con, key, packed)
+                 decoded = store.unpack(packed)
+-                self._put_parts(key, decoded)          # in the same commit
+-                if not active:
+-                    self.con.commit()
++                if not self._read_only:
++                    active = self.con.in_transaction
++                    from flowguard.intent.cache import put_meta
++                    put_meta(self.con, key, packed)
++                    self._put_parts(key, decoded)      # in the same commit
++                    if not active:
++                        self.con.commit()
+             else:
+                 decoded = store.unpack(row[0])
+             decoded['nodes']  # Required fact record; a broken cache is not an absent source file.
+@@ -787,10 +789,11 @@ class MapHandle:
+             else:
+                 # A record kept before its parts were: they are written once, in one commit.
+                 facts = self._baseline_facts(revision, path, module, is_test)
+-                active = self.con.in_transaction
+-                self._put_parts(key, facts)
+-                if not active:
+-                    self.con.commit()
++                if not self._read_only:
++                    active = self.con.in_transaction
++                    self._put_parts(key, facts)
++                    if not active:
++                        self.con.commit()
+                 value = facts.get(kind)
+             parts[(key, kind)] = value
+         return parts[(key, kind)]

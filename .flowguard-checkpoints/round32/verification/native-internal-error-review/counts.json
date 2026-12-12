@@ -1,0 +1,46 @@
+{
+  "8.0.2": {
+    "configure": {
+      "exit": 3,
+      "internalerror_hook": true,
+      "native_internalerror_rows": true
+    },
+    "sessionfinish": {
+      "exit": 1,
+      "internalerror_hook": false,
+      "native_internalerror_rows": false
+    },
+    "terminal_summary": {
+      "exit": 1,
+      "internalerror_hook": false,
+      "native_internalerror_rows": false
+    },
+    "unconfigure": {
+      "exit": 1,
+      "internalerror_hook": false,
+      "native_internalerror_rows": false
+    }
+  },
+  "9.2.0": {
+    "configure": {
+      "exit": 3,
+      "internalerror_hook": true,
+      "native_internalerror_rows": true
+    },
+    "sessionfinish": {
+      "exit": 1,
+      "internalerror_hook": false,
+      "native_internalerror_rows": false
+    },
+    "terminal_summary": {
+      "exit": 1,
+      "internalerror_hook": false,
+      "native_internalerror_rows": false
+    },
+    "unconfigure": {
+      "exit": 1,
+      "internalerror_hook": false,
+      "native_internalerror_rows": false
+    }
+  }
+}

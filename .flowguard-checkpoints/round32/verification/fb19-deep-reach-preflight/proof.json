@@ -1,0 +1,301 @@
+{
+  "commit": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "version": "7.0.0",
+  "scope": "read-only direct/ordinary tests, not D3",
+  "source_sha256": {
+    "flowguard/structure/paths.py": "4c4aab710e645df684ca2bfb53e280843731b9e464a1b1587cebff23121f6b5e",
+    "flowguard/intent/sources.py": "e9815b4c123aed2bb6a4d1235ef8d5dbbb580da11f2383fad50fcdebaa006bfd",
+    "flowguard/intent/calibration.py": "a6fdef4f8a433e7cb68425909f9f22f3dd19b41d31363cfaa275212610d0d22a",
+    "tests/intent/archive_and_sources.py": "a91cfdfdea97e2fd1b190d2448eed043f872a9e7a3b3da139e8bdf50e9a3bac3",
+    "tests/intent/anchor_connections.py": "f25a2e8849d3795a2ade74db029db3783d99479835f64037a8febfe284aa8034",
+    "tests/test_anchor_self_rules.py": "9507c6e8362453994ce9ffe86c21d39b5404b128aeb07cef1259f18975a1927d"
+  },
+  "scenario_homes": {
+    "PROJECT_CODE": [
+      {
+        "target": "flowguard.structure.paths:project_code",
+        "flow": "PROJECT_OBSERVATION",
+        "native_test": "tests/test_anchor_self_rules.py::test_project_anchor_case[source]",
+        "rule_fields": [
+          "filename"
+        ],
+        "measured_homes": [
+          "flowguard.structure.paths:project_code"
+        ]
+      }
+    ],
+    "QUOTE_WORDS": [
+      {
+        "target": "flowguard.map.requests:quote_matches",
+        "flow": "QUOTE_OBSERVATION",
+        "native_test": "tests/test_anchor_self_rules.py::test_quote_anchor_case[EXACT]",
+        "rule_fields": [
+          "quote"
+        ],
+        "measured_homes": [
+          "flowguard.map.requests:quote_matches"
+        ]
+      },
+      {
+        "target": "flowguard.intent.sources:authority",
+        "flow": "AUTHORITY_OBSERVATION",
+        "native_test": "tests/test_anchor_self_rules.py::test_authority_anchor_case[EXACT]",
+        "rule_fields": [
+          "quote"
+        ],
+        "measured_homes": [
+          "flowguard.intent.sources:authority"
+        ]
+      }
+    ]
+  },
+  "ordinary_expected_controls": {
+    "source": true,
+    "empty": false,
+    "sibling": false,
+    "environment": false,
+    "site_packages": false,
+    "interpreter": false,
+    "ordinary_dot_directory": true,
+    "relative": false,
+    "EXACT": true,
+    "WHITESPACE": true,
+    "ELISION": true,
+    "REVERSED": false,
+    "CHANGED": false,
+    "EMPTY": false,
+    "ONLY_ELISION": false
+  },
+  "standalone_ordinary_test_invocations": [
+    "tests/structure/test_fact_parts.py::test_one_listing_of_the_project_boundary_answers_as_each_file_alone",
+    "tests/intent_engine/test_sources_strict.py::test_the_intent_forms_keep_their_colours_and_an_old_gone_quote_is_before"
+  ],
+  "site_measurements": [
+    {
+      "target": "flowguard.structure.paths:project_code",
+      "line": 15,
+      "kind": "truth",
+      "source": "_lexical(filename, root)",
+      "site_key": [
+        8,
+        11,
+        8,
+        35,
+        "Call"
+      ],
+      "reached_by": {
+        "source": [
+          true
+        ],
+        "empty": [
+          false
+        ],
+        "sibling": [
+          false
+        ],
+        "environment": [
+          true
+        ],
+        "site_packages": [
+          true
+        ],
+        "interpreter": [
+          true
+        ],
+        "ordinary_dot_directory": [
+          true
+        ],
+        "relative": [
+          false
+        ]
+      },
+      "in_memory_mutant": "negate",
+      "ordinary_inputs_that_change_answer": [
+        "source",
+        "empty",
+        "ordinary_dot_directory",
+        "relative"
+      ]
+    },
+    {
+      "target": "flowguard.structure.paths:_lexical",
+      "line": 32,
+      "kind": "truth",
+      "source": "bool(filename)",
+      "site_key": [
+        3,
+        11,
+        3,
+        25,
+        "Call"
+      ],
+      "reached_by": {
+        "source": [
+          true
+        ],
+        "empty": [
+          false
+        ],
+        "sibling": [
+          true
+        ],
+        "environment": [
+          true
+        ],
+        "site_packages": [
+          true
+        ],
+        "interpreter": [
+          true
+        ],
+        "ordinary_dot_directory": [
+          true
+        ],
+        "relative": [
+          true
+        ]
+      },
+      "in_memory_mutant": "negate",
+      "ordinary_inputs_that_change_answer": [
+        "source",
+        "ordinary_dot_directory"
+      ]
+    },
+    {
+      "target": "flowguard.structure.paths:_lexical",
+      "line": 32,
+      "kind": "boolop",
+      "source": "bool(filename) and os.path.normcase(filename).startswith(os.path.normcase(str(root).rstrip(os.sep) + os.sep))",
+      "site_key": [
+        3,
+        11,
+        3,
+        120,
+        "BoolOp"
+      ],
+      "reached_by": {
+        "source": [
+          true
+        ],
+        "empty": [
+          false
+        ],
+        "sibling": [
+          false
+        ],
+        "environment": [
+          true
+        ],
+        "site_packages": [
+          true
+        ],
+        "interpreter": [
+          true
+        ],
+        "ordinary_dot_directory": [
+          true
+        ],
+        "relative": [
+          false
+        ]
+      },
+      "in_memory_mutant": "swap",
+      "ordinary_inputs_that_change_answer": [
+        "relative"
+      ]
+    },
+    {
+      "target": "flowguard.structure.paths:_lexical",
+      "line": 32,
+      "kind": "truth",
+      "source": "os.path.normcase(filename).startswith(os.path.normcase(str(root).rstrip(os.sep) + os.sep))",
+      "site_key": [
+        3,
+        30,
+        3,
+        120,
+        "Call"
+      ],
+      "reached_by": {
+        "source": [
+          true
+        ],
+        "sibling": [
+          false
+        ],
+        "environment": [
+          true
+        ],
+        "site_packages": [
+          true
+        ],
+        "interpreter": [
+          true
+        ],
+        "ordinary_dot_directory": [
+          true
+        ],
+        "relative": [
+          false
+        ]
+      },
+      "in_memory_mutant": "negate",
+      "ordinary_inputs_that_change_answer": [
+        "source",
+        "ordinary_dot_directory",
+        "relative"
+      ]
+    },
+    {
+      "target": "flowguard.intent.sources:authority",
+      "line": 271,
+      "kind": "truth",
+      "source": "quote_matches(decoded[0], src.quote)",
+      "site_key": [
+        15,
+        15,
+        15,
+        51,
+        "Call"
+      ],
+      "reached_by": {
+        "EXACT": [
+          true
+        ],
+        "WHITESPACE": [
+          true
+        ],
+        "ELISION": [
+          true
+        ],
+        "REVERSED": [
+          false
+        ],
+        "CHANGED": [
+          false
+        ],
+        "EMPTY": [
+          false
+        ],
+        "ONLY_ELISION": [
+          false
+        ]
+      },
+      "in_memory_mutant": "negate",
+      "ordinary_inputs_that_change_answer": [
+        "EXACT",
+        "WHITESPACE",
+        "ELISION",
+        "REVERSED",
+        "CHANGED",
+        "EMPTY",
+        "ONLY_ELISION"
+      ]
+    }
+  ],
+  "calibration_detects_in_memory_instrumentation": {
+    "flowguard.structure.paths:project_code": true,
+    "flowguard.structure.paths:_lexical": true,
+    "flowguard.intent.sources:authority": true
+  }
+}

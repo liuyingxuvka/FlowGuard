@@ -1,0 +1,71 @@
+diff --git a/tests/intent_engine/test_ledger.py b/tests/intent_engine/test_ledger.py
+index 3fed16cbeff48eed0c592782ca2fa69553cff3eb..a53ab26f508610dbbbc9f01ec70db620b6e01c79 100644
+--- a/tests/intent_engine/test_ledger.py
++++ b/tests/intent_engine/test_ledger.py
+@@ -998,8 +998,13 @@ def test_check_base_compares_the_ledger_with_the_named_commit_in_a_project_witho
+     for command in (('check', '--base', 'HEAD~1'), ('check', '--static', '--base', 'HEAD~1')):
+         run = cli(shop, *command)
+         assert run.returncode == 1 and 'is now missing' in run.stdout, (command, run.stdout + run.stderr)
+-        # the first line names the option that gave the baseline, with FlowGuard's own seconds
+-        assert re.fullmatch(r'FlowGuard \d+\.\d+ \(since --base HEAD~1\): 1 red; \d+\.\d s', run.stdout.splitlines()[0]), run.stdout
++        title, *findings = run.stdout.splitlines()
++        note = '' if '--static' in command else 'no project tests run; '
++        assert re.fullmatch(rf'FlowGuard \d+\.\d+ \(since --base HEAD~1\): 1 red; {note}\d+\.\d s', title), run.stdout
++        assert findings == [
++            'red: ledger: Fallback ledger ledger.toml existed at the baseline but is now missing: '
++            'deleting the ledger cannot clear a fallback failure -> python -m flowguard ledger check prints what to change',
++        ], run.stdout
+ 
+ 
+ def test_ledger_init_says_when_pytest_does_not_load_the_plugin(tmp_path):
+diff --git a/tests/intent_engine/test_owner_copies.py b/tests/intent_engine/test_owner_copies.py
+index 2b2e42c7aee063d5225c1c90353e5df5083555e0..cf6b4743382692b360ccb1c405202ceef93c093a 100644
+--- a/tests/intent_engine/test_owner_copies.py
++++ b/tests/intent_engine/test_owner_copies.py
+@@ -836,7 +836,7 @@ def test_fixed_11_three_changed_unregistered_copies_give_only_their_not_compared
+     title, *lines = _block(text)
+     head = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+     assert re.fullmatch(rf'FlowGuard \d+\.\d+ \(since {head[:7]}, recorded by this run\): '
+-                        r'0 red, 7 not compared; \d+\.\d s', title), text
++                        r'0 red, 7 not compared; no project tests run; \d+\.\d s', title), text
+     # None of the changed functions has a flowguard comment: the copy they left behind is no finding.
+     assert lines == ['not compared: 7 functions (3/20 inputs not compared: non-finite JSON number) -> not a failure'], text
+ 
+diff --git a/tests/test_current_distribution.py b/tests/test_current_distribution.py
+index e2b0a8aaa58675fdfbb63dc9a902604a0d1e891d..c0400ef7aec64e5e29c6eaa3c093ad5dbf6acb6f 100644
+--- a/tests/test_current_distribution.py
++++ b/tests/test_current_distribution.py
+@@ -63,7 +63,7 @@ assert main(['--root',sys.argv[2],'check']) == 0
+     probe = subprocess.run([sys.executable, '-I', '-c', code, str(tmp_path / 'site'), str(project)],
+                            capture_output=True, text=True)
+     assert probe.returncode == 0, probe.stdout + probe.stderr
+-    # Outside Git nothing is compared; the first line still counts each kind and FlowGuard's own seconds.
++    # The installed check names its baseline, counts findings and says that it ran no tests.
+     version = '.'.join(metadata['Version'].split('.')[:2])          # the first line's MAJOR.MINOR
+-    assert re.fullmatch(re.escape(f'FlowGuard {version} (no baseline: nothing compared): 0 red; ') + r'\d+\.\d s',
+-                        probe.stdout.strip()), probe.stdout
++    title = f'FlowGuard {version} (no baseline: nothing compared): 0 red; no project tests run; '
++    assert re.fullmatch(re.escape(title) + r'\d+\.\d s', probe.stdout.strip()), probe.stdout
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index dc966104560753605e8e866d282a8b6b412e33e5..917447115fcafbf1c898c1510de5bb34306c05e1 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -397,7 +397,7 @@ def test_skill_first_check_surfaces_existing_risks_without_touching_the_project(
+ def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
+     text = (ROOT / 'README.md').read_text(encoding='utf-8')
+     shown = re.search(r'```text\n(.*?)\n```', text, re.S)[1]
+-    # The README's first line exactly, but for this FlowGuard's version, the task's start commit and the seconds.
++    # The historical headline gives the count and layout. This check adds its no-tests note.
+     readme = re.fullmatch(r'FlowGuard \d+\.\d+ \(since [0-9a-f]{7}\)(: .*; )\d+\.\d s', shown)
+     assert readme, shown
+     bare = tmp_path / 'bare'
+@@ -410,7 +410,8 @@ def test_readme_no_rule_output_and_two_real_homes(tmp_path, capsys):
+     capsys.readouterr()
+     assert cli.check(load_config(bare)) == 0
+     printed = capsys.readouterr().out.strip()
+-    assert re.fullmatch(re.escape(f'FlowGuard {signals.version()} (since {head[:7]}){readme[1]}') + r'\d+\.\d s', printed), printed
++    title = f'FlowGuard {signals.version()} (since {head[:7]}){readme[1]}no project tests run; '
++    assert re.fullmatch(re.escape(title) + r'\d+\.\d s', printed), printed
+     # Start from exactly the reference the skill installer gives a fresh user.
+     target = tmp_path / 'installed-skills'
+     installed = subprocess.run([sys.executable, 'scripts/install_skill.py', '--target', str(target)],

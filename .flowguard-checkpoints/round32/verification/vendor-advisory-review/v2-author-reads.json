@@ -1,0 +1,31 @@
+{
+  "project_reads": {
+    "intent": {
+      "check --static": {
+        "7.0": 34,
+        "allowed_extra": 0,
+        "candidate": 34
+      },
+      "new-task": {
+        "7.0": 70,
+        "allowed_extra": 0,
+        "candidate": 70
+      }
+    },
+    "rules": {
+      "check --static": {
+        "7.0": 31,
+        "allowed_extra": 6,
+        "candidate": 32
+      },
+      "new-task": {
+        "7.0": 64,
+        "allowed_extra": 6,
+        "candidate": 66
+      }
+    }
+  },
+  "python": "3.11",
+  "reference": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "tree": "23b274caa5b1fcfc3c9ea5348a33fa8a9a297648"
+}

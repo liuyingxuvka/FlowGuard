@@ -1,0 +1,3 @@
+The unaccepted working patch applies to the accepted base recorded in base. SHA-256 is in sha256 and the exact staged tree reconstructs as tree. The main FlowGuard worktree did not change. This is a recovery point while independent review and repository acceptance are pending.
+
+The paired 7.0 fixture results are synthetic controls for the later D3 comparison. The unchanged pair was green; the indirect counterexample fired only with deep enabled; the direct version fired in both arms. Each pair's native ordinary result matched. Missing current evidence, inconsistent completion evidence, missing deep probes and a command exit inconsistent with its report were rejected. This does not count findings in the actual pinned 7.0 repository.

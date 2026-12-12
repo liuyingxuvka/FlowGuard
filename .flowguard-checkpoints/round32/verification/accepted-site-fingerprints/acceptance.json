@@ -1,0 +1,59 @@
+{
+  "accepted_commit": "95c4f8b1ecb9661e5ede786347f5db20743fad23",
+  "parent": "09323ff3795020b12e4023b15986a233e5fe38cd",
+  "tree": "528c50dd441143a5e32565ff684403ac6147baa9",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 0,
+  "flowguard_result": "0 red, 7 not compared",
+  "selected": 4073,
+  "native_counts": {
+    "passed": 4077,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 24
+  },
+  "root_focused_passed": 80,
+  "focused_processes_drained": 46,
+  "whole_processes_drained": 975,
+  "ledger_processes_drained": 0,
+  "scoped": {
+    "parent": "09323ff3795020b12e4023b15986a233e5fe38cd",
+    "tree": "528c50dd441143a5e32565ff684403ac6147baa9",
+    "sha256": "60280b0705577799f38f365cde45553f9181bdd9f8432c54900f5db9c072956f",
+    "author_passed": 156,
+    "author_reaped_descendants": 67,
+    "independent": "accept",
+    "independent_focused_passed": 11,
+    "independent_reaped_descendants": 0,
+    "independent_native_controls": [
+      "native",
+      "anonymous",
+      "nested_accessor",
+      "quoted_collision",
+      "stale_source"
+    ],
+    "reviewer_combined_shell_exit": 1,
+    "reviewer_separate_source_check_exit": 0
+  },
+  "production_lines": {
+    "added": 185,
+    "removed": 11,
+    "net": 174
+  },
+  "test_lines": {
+    "added": 263,
+    "removed": 0,
+    "net": 263
+  },
+  "remote_verified": {
+    "refs/heads/main": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "refs/heads/round32-codex": "95c4f8b1ecb9661e5ede786347f5db20743fad23"
+  }
+}

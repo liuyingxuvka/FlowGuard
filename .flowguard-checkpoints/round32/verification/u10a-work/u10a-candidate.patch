@@ -1,0 +1,746 @@
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 735bede2..d3be83b9 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -1215,6 +1215,55 @@ def read_last(cfg, scope=REPO):
+     return next((run for run in read_runs(cfg) if run['scope'] == scope), None)
+ 
+ 
++_PYTEST_STATUSES = ('passed', 'failed', 'skipped', 'xfailed', 'xpassed')
++
++
++def _pytest_execution(execution):
++    if not isinstance(execution, dict) or not isinstance(phases := execution.get('phases'), dict):
++        return False
++    subtests = execution.get('subtests', ())
++    return (isinstance(subtests, (list, tuple)) and all(status in _PYTEST_STATUSES for status in subtests)
++            and all(phase in ('setup', 'call', 'teardown') and status in _PYTEST_STATUSES for phase, status in phases.items()))
++
++
++def _pytest_test_entry(entry):
++    if not isinstance(entry, dict) or 'selected' not in entry:
++        return False
++    selected = entry['selected']
++    if selected is not None and type(selected) is not bool:
++        return False
++    if 'selected_count' in entry:
++        count = entry['selected_count']
++        if selected is not True or type(count) is not int or count < 2:
++            return False
++    if 'executions' not in entry:
++        return _pytest_execution(entry)
++    executions = entry['executions']
++    return ('phases' not in entry and 'subtests' not in entry and isinstance(executions, list) and len(executions) > 1
++            and all(_pytest_execution(execution) for execution in executions))
++
++
++def saved_pytest_tests(run):
++    """Read ordinary test evidence for a finished pytest verdict, if the writer recorded it."""
++    if run['run'] != 'pytest' or run['stamp'] is None:
++        return None
++    if 'tests' not in run:
++        version = run.get('version')
++        match = re.match(r'^(\d+)\.(\d+)(?:\.|$)', version) if isinstance(version, str) else None
++        if match and tuple(map(int, match.groups())) > (7, 0):
++            raise ValueError(f'saved pytest run by FlowGuard {version} is missing its test outcomes. Run pytest again.')
++        return None
++    tests = run['tests']
++    if isinstance(tests, dict) and {'selection_known', 'items', 'collection_errors'} <= tests.keys():
++        items, errors = tests['items'], tests['collection_errors']
++        if (type(tests['selection_known']) is bool and isinstance(errors, list)
++                and all(node is None or (isinstance(node, str) and node) for node in errors)
++                and isinstance(items, dict)
++                and all(isinstance(node, str) and node and _pytest_test_entry(entry) for node, entry in items.items())):
++            return tests
++    raise ValueError('saved pytest run has invalid test outcomes. Run pytest again.')
++
++
+ def _dependency_records(encoded):
+     """Read flat receipts or the compact array of shared values and per-rule records."""
+     stored = json.loads(encoded)
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index c2e41be7..2a146c72 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -34,6 +34,7 @@ FLOW_STEP = 'make the observed path follow flow {id}'
+ NO_SKIP = 'this suite allows no skip, expected failure or early exit: a check that did not run is never reported as fine'
+ _CURRENT = None
+ _SIGNALS = ContextVar('flowguard_signals', default=None)
++_TEST_REPORT = ContextVar('flowguard_test_report', default=None)
+ _COMMAND_PHASES = {'hooks': 'pytest hooks', 'baseline runs': 'pytest baseline runs',
+                    'current runs': 'pytest current runs', 'verification': 'pytest verification'}
+ # the finding family of a declaration's intent items by their kind (a rule's are `rule:`)
+@@ -110,6 +111,9 @@ class Session:
+         self.marked = []                 # `file:line` of each collected test marked pytest.mark.rule, which 5.0 removed
+         self.sentinel = None
+         self.ordinary_selected, self.early_exit, self.session_errors = set(), [], []
++        self.ordinary_selection_known = False
++        self.deselected_tests, self.collection_errors = set(), set()
++        self.repeated_selection, self.test_reports = {}, {}
+         self.failures = dict(failed=0, error=0)     # pytest's own counts of the session's failed and error reports
+         self.pytest_outcome = None                   # `session_outcome`, fixed with the session's verdict (`_verify`)
+         self.selection = ()                         # why the run is partial, fixed with its verdict
+@@ -153,6 +157,25 @@ class Session:
+         from .cache import PARTIAL, REPO
+         return PARTIAL if self.selection else REPO
+ 
++    def test_evidence(self):
++        """Record each ordinary ID once with its selection decision and reported phases."""
++        selected = dict.fromkeys(self.deselected_tests, False)
++        selected.update(dict.fromkeys(self.ordinary_selected, True))
++        items = {}
++        for node in selected.keys() | self.test_reports.keys():
++            entry = items[node] = dict(selected=selected.get(node))
++            executions = self.test_reports.get(node, ())
++            if len(executions) > 1:
++                entry['executions'] = executions
++            elif executions:
++                entry.update(executions[0])
++            else:
++                entry['phases'] = {}
++            if node in self.repeated_selection:
++                entry['selected_count'] = self.repeated_selection[node]
++        return dict(selection_known=self.ordinary_selection_known, items=items,
++                    collection_errors=sorted(self.collection_errors, key=lambda node: node or ''))
++
+     @property
+     def runtime(self):
+         """The session's one runtime; Observations gives it its baseline. Made only when something needs
+@@ -1818,7 +1841,8 @@ class Observations:
+                                 title=self.block(seconds).partition('\n')[0], seconds=seconds,
+                                 compared=[*self.compared, *self.copy_comparisons],
+                                 pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing,
+-                                function_tests={target: sorted(tests) for target, tests in self.function_tests.items()})
++                                function_tests={target: sorted(tests) for target, tests in self.function_tests.items()},
++                                tests=self.state.test_evidence())
+ 
+     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
+         """Add `what` to the finding (name, function) of this session; returns that key."""
+@@ -2057,6 +2081,8 @@ def _selection(state, missing, declared, early, no_test):
+         reasons.append(f'deselected {count} test{"s" if count != 1 else ""}')
+     if missing:
+         reasons.append(f'selected {len(state.selected)} of {len(declared)} intent items')
++    if state.collection_errors:
++        reasons.append('collection failed')
+     if early:
+         reasons.append('ended early')
+     if no_test:
+@@ -2347,7 +2373,11 @@ def pytest_runtestloop(session):
+     if state.complete_collection is not None and {item.nodeid for item in session.items} != state.complete_collection:
+         raise pytest.UsageError('another selection changed the full ordinary collection')
+     state.selected = {i.nodeid for i in session.items if isinstance(i, IntentItem)}
+-    state.ordinary_selected = {i.nodeid for i in session.items if not isinstance(i, IntentItem) and i.name != SENTINEL}
++    ordinary = [i.nodeid for i in session.items if not isinstance(i, IntentItem) and i.name != SENTINEL]
++    state.ordinary_selected = set(ordinary)
++    state.ordinary_selection_known = True
++    if len(ordinary) != len(state.ordinary_selected):
++        state.repeated_selection = {node: count for node, count in Counter(ordinary).items() if count > 1}
+ 
+ 
+ def pytest_deselected(items):
+@@ -2357,6 +2387,7 @@ def pytest_deselected(items):
+     ordinary = {item.nodeid for item in items if not isinstance(item, IntentItem)}
+     if _CURRENT is not None and ordinary:
+         _CURRENT.ordinary_deselected = True
++        _CURRENT.deselected_tests.update(item.nodeid for item in items if item.name != SENTINEL and item.nodeid in ordinary)
+         # Pytest's own filters already have a reason in the selection. Only a separate plugin's deselection adds a count.
+         caller = sys._getframe(1)
+         while caller is not None and caller.f_globals.get('__name__', '').startswith('pluggy.'):
+@@ -2461,13 +2492,33 @@ def _skip_reason(report):
+     return text.removeprefix('Skipped: ')
+ 
+ 
++@contextmanager
++def _record_test_reports(state, nodeid):
++    """Associate final native reports with one ordinary test execution."""
++    reports = []
++    token = _TEST_REPORT.set((nodeid, reports) if nodeid is not None else None)
++    try:
++        yield
++    finally:
++        _TEST_REPORT.reset(token)
++        if reports:
++            state.test_reports.setdefault(nodeid, []).extend(reports)
++
++
+ @pytest.hookimpl(hookwrapper=True)
+ def pytest_runtest_protocol(item, nextitem):
+     state = item.config._flowguard_intent
+     from .runtime import _PRIVATE
+-    if _PRIVATE.get() or state.mode:
++    if _PRIVATE.get():
+         yield
+         return
++    ordinary = not isinstance(item, IntentItem) and item.name != SENTINEL
++    # Setup-plan reports dummy fixtures. Setup-only reports actual fixture phases.
++    nodeid = item.nodeid if ordinary and state.mode != COLLECTION_SELECTORS['setupplan'] else None
++    if state.mode:
++        with _record_test_reports(state, nodeid):
++            yield
++        return
+     if isinstance(item, IntentItem):
+         # Evaluate before pytest sets up this intent item. A source test replay
+         # can then use its own real fixture lifecycle in the same Session.
+@@ -2480,7 +2531,6 @@ def pytest_runtest_protocol(item, nextitem):
+         except Exception as error:
+             item._evaluation_error = error, error.__traceback__
+     state.last_test = item.nodeid
+-    ordinary = not isinstance(item, IntentItem) and item.name != SENTINEL
+     capture = None
+     with ExitStack() as scopes:
+         with state.timed('hooks'):  # entering the test's observation scopes is FlowGuard's own work
+@@ -2503,7 +2553,8 @@ def pytest_runtest_protocol(item, nextitem):
+                     state.observations.capture = capture
+                     scopes.callback(setattr, state.observations, 'capture', None)
+         try:
+-            yield
++            with _record_test_reports(state, nodeid):
++                yield
+         finally:
+             if capture:
+                 with state.timed('hooks'):
+@@ -2521,6 +2572,30 @@ def pytest_report_teststatus(report, config):
+         return 'unverified', 'U', 'UNVERIFIED'
+ 
+ 
++@pytest.hookimpl(hookwrapper=True, tryfirst=True)
++def pytest_runtest_logreport(report):
++    yield
++    active = _TEST_REPORT.get()
++    if active is None or report.nodeid != active[0]:
++        return
++    from .runtime import _PRIVATE
++    if _PRIVATE.get():
++        return
++    _, reports = active
++    status = report.outcome
++    if hasattr(report, 'wasxfail'):
++        status = {'passed': 'xpassed', 'skipped': 'xfailed'}.get(status, status)
++    builtin = getattr(sys.modules.get('_pytest.subtests'), 'SubtestReport', ())
++    external = getattr(sys.modules.get('pytest_subtests.plugin'), 'SubTestReport', ())
++    subtest = isinstance(report, builtin) or isinstance(report, external)
++    if not reports or not subtest and report.when in reports[-1]['phases']:
++        reports.append(dict(phases={}))
++    if subtest:
++        reports[-1].setdefault('subtests', []).append(status)
++    else:
++        reports[-1]['phases'][report.when] = status
++
++
+ @pytest.hookimpl(hookwrapper=True)
+ def pytest_runtest_makereport(item, call):
+     outcome = yield
+@@ -2666,6 +2741,15 @@ def pytest_make_collect_report(collector):
+         state.readings[report.nodeid] = dict(outcome='failed', kind=kind, reason=reason, phase='collect', seconds=0.0)
+ 
+ 
++@pytest.hookimpl(hookwrapper=True, tryfirst=True)
++def pytest_collectreport(report):
++    yield
++    if _CURRENT is not None and report.failed:
++        from .runtime import _PRIVATE
++        if not _PRIVATE.get():
++            _CURRENT.collection_errors.add(report.nodeid or None)
++
++
+ def _meta(con, name, value):
+     from .cache import put_meta
+     put_meta(con, name, _json(value))
+@@ -2703,7 +2787,7 @@ def _save_ordinary_collection(con, session, state):
+     completed = {pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED}
+     if collecting:
+         completed.add(pytest.ExitCode.NO_TESTS_COLLECTED)
+-    if (session.exitstatus not in completed or state.session_errors
++    if (session.exitstatus not in completed or state.session_errors or state.collection_errors
+             or state.early_exit or state.ordinary_deselected or state.mode and not collecting
+             or any(getattr(options, name, None) for name in filters) or _collection_overrides(options)
+             or any(reading['phase'] == 'collect' for reading in state.readings.values())):
+@@ -2899,7 +2983,7 @@ def _internal_error(session, state, error):
+         state.internal_block = signals.render_block([line], title=heading)
+         payload = signals.last_run([line], 0, scope=state.run_scope, run='pytest', stamp=state.started, baseline=None,
+                                    kind='HEAD', title=heading, seconds=state.tool_seconds, pytest=state.pytest_outcome,
+-                                   selection=state.selection)
++                                   selection=state.selection, tests=state.test_evidence())
+     # the reds the verdict had found before it failed, then its own error
+     state.session_red.extend(['red: ' + found.text for found in (observed.session_red if observed is not None else ())]
+                              + ['red: ' + line.text])
+diff --git a/flowguard/intent/run_report.py b/flowguard/intent/run_report.py
+index 8644e3e3..9e40f1fc 100644
+--- a/flowguard/intent/run_report.py
++++ b/flowguard/intent/run_report.py
+@@ -420,7 +420,8 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
+     `act = "ignore"` entry of known.toml covered, when any did; and the unchanged points an explicit comparison
+     compared. A standing backlog snapshot names items that were left out even with no budget."""
+     from .signals import Line, STANDING_BACKLOG, saved_backlog
+-    who = f'FlowGuard {run["version"]}' if run.get('version') else 'FlowGuard'
++    version = run.get('version')
++    who = f'FlowGuard {version}' if version else 'FlowGuard'
+     package = _package(run)
+     name = f'{run["run"]} {package}' if package else _slot_label(run)
+     started = run.get('started') and (f'a {run["run"]} run' + (f' of {package}' if package else '')
+@@ -437,6 +438,9 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
+     if run.get('pytest'):
+         lines.append(_pytest_line(run['pytest']))
+     lines.append(run['title'])
++    if (cache.saved_pytest_tests(run) is None and run['run'] == 'pytest'
++            and isinstance(version, str) and (version + '.').startswith('7.0.')):
++        lines.append('tests not recorded by FlowGuard 7.0')
+     reasons = {}
+     for _, line, detail, count, test_ids in _saved_findings(run):
+         lines.extend(_finding_line(line, locations=locations if locations is not None else {}, detail=detail))
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index d13e83e4..21ebd058 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -1776,12 +1776,13 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_w
+ 
+ 
+ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
+-             selection=None, timing=None, function_tests=None, include_families=False):
++             selection=None, timing=None, function_tests=None, include_families=False, tests=None):
+     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
+     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
+     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
+     points it compared and, for a pytest session, pytest's own outcome (`plugin.session_outcome`: exit, failed, errors,
+     stopped) and its selection reasons (empty for full pytest runs). A run that measures its phases includes `timing`.
++    `tests` carries the selected ordinary test IDs and their reported per-phase outcomes when captured.
+     `include_families` retains otherwise implicit families in the temporary static result Vitest will render."""
+     from flowguard import __version__
+     payload = dict(scope=scope, version=__version__, stamp=stamp, run=run, baseline=baseline, baseline_kind=kind,
+@@ -1793,6 +1794,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
+         payload['timing'] = timing
+     if function_tests:
+         payload['function_tests'] = function_tests
++    if tests is not None:
++        payload['tests'] = tests
+     if entries := getattr(ignored, 'entries', ()):
+         payload['ignored_entries'] = sorted(entries)
+     return payload
+diff --git a/tests/intent_engine/test_calibration_recorded_calls.py b/tests/intent_engine/test_calibration_recorded_calls.py
+index 11a977f3..ed17566f 100644
+--- a/tests/intent_engine/test_calibration_recorded_calls.py
++++ b/tests/intent_engine/test_calibration_recorded_calls.py
+@@ -179,6 +179,11 @@ def test_the_named_test_is_recorded_after_twenty_inputs_from_earlier_tests(tmp_p
+     rows = _results(root)['FEE[shop.fees.late_fee:rows]']
+     assert rows['verdict'] == 'ok', rows
+     assert Counter((root / 'runs.log').read_text(encoding='utf-8').split())['tests/test_fees.py::test_fee'] == 1
++    from flowguard.intent import cache
++    from flowguard.intent.config import load_config
++    tests = cache.saved_pytest_tests(cache.read_last(load_config(root)))
++    assert tests['items']['tests/test_fees.py::test_fee'] == dict(
++        selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))
+ 
+ 
+ def test_a_named_test_that_fails_in_the_ordinary_run_makes_its_rows_red(tmp_path):
+diff --git a/tests/intent_engine/test_last_run.py b/tests/intent_engine/test_last_run.py
+index 9071b6af..76751501 100644
+--- a/tests/intent_engine/test_last_run.py
++++ b/tests/intent_engine/test_last_run.py
+@@ -3,9 +3,13 @@ the catalog, the new finding fields and the session's comparison commit on the e
+ from contextlib import closing
+ from dataclasses import asdict
+ import json
++from pathlib import Path
+ import re
++from shutil import copyfile
+ import time
+ 
++import pytest
++
+ from flowguard import __version__
+ from flowguard.intent import cache, cli, sources
+ from flowguard.intent.config import load_config
+@@ -38,6 +42,49 @@ def test_the_last_run_round_trips_through_the_cache_meta_and_is_none_before_any_
+     assert cache.read_last(cfg)['lines'] == []
+ 
+ 
++def test_7_0_receipt_and_task_db_are_read_without_inventing_tests(tmp_path, capsys):
++    fixtures = Path(__file__).parent / 'fixtures'
++    cfg = load_config(tmp_path)
++    cfg.cache.mkdir(parents=True)
++    copyfile(fixtures / 'task_7_0.sqlite', cfg.cache / 'task.sqlite')
++    exact = json.loads((fixtures / 'receipt_7_0.json').read_bytes())
++    saved = cache.read_last(cfg)
++    assert saved == exact and 'tests' not in saved
++    assert cache.saved_pytest_tests(saved) is None
++    assert cli.show_last(cfg) == 0
++    shown = capsys.readouterr().out.splitlines()
++    assert 'tests not recorded by FlowGuard 7.0' in shown
++    assert exact['title'] in shown and cache.read_last(cfg) == exact
++
++
++def test_saved_test_evidence_is_required_only_for_applicable_finished_receipts(tmp_path, capsys):
++    cfg = load_config(tmp_path)
++    newer = dict(_slot(cache.REPO, 10.0, run='pytest'), version='8.0.0')
++    cache.keep_last(cfg, newer)
++    assert cache.read_last(cfg) == newer
++    with pytest.raises(ValueError, match='saved pytest run by FlowGuard 8.0.0 is missing its test outcomes'):
++        cli.show_last(cfg)
++    assert not capsys.readouterr().out
++
++    unknown = dict(selection_known=False, collection_errors=[],
++                   items={'tests/test_probe.py::test_setup': dict(selected=None, phases=dict(setup='passed'))})
++    written = dict(newer, tests=unknown)
++    cache.keep_last(cfg, written)
++    assert cache.saved_pytest_tests(cache.read_last(cfg)) == unknown
++    assert cli.show_last(cfg) == 0
++    assert 'tests not recorded' not in capsys.readouterr().out
++    cache.keep_last(cfg, dict(newer, tests=dict(unknown, items='not a table')))
++    with pytest.raises(ValueError, match='saved pytest run has invalid test outcomes'):
++        cli.show_last(cfg)
++
++    cache.keep_last(cfg, dict(newer, run='check --static'))
++    cache.keep_last(cfg, started=(cache.PARTIAL, 30.0, 'pytest', 0))
++    assert cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL)) is None
++    assert cli.show_last(cfg) == 0
++    shown = capsys.readouterr().out
++    assert 'did not report' in shown and 'test outcomes' not in shown
++
++
+ def test_show_last_keeps_the_standing_backlog_as_saved_and_names_each_undisplayed_issue(tmp_path, capsys):
+     from flowguard.intent import signals
+ 
+diff --git a/tests/intent_engine/test_not_heavier.py b/tests/intent_engine/test_not_heavier.py
+index cd18092d..36c60109 100644
+--- a/tests/intent_engine/test_not_heavier.py
++++ b/tests/intent_engine/test_not_heavier.py
+@@ -44,10 +44,14 @@ def within_reference(name, step, found, **allowances):
+ 
+ 
+ @pytest.fixture(scope='module')
+-def intent_counts(tmp_path_factory):
+-    directory = tmp_path_factory.mktemp('count-intent')
+-    root = reference_project(directory, 'intent')
+-    return sequence(root, directory, 'intent')
++def intent_workspace(tmp_path_factory):
++    return tmp_path_factory.mktemp('count-intent')
++
++
++@pytest.fixture(scope='module')
++def intent_counts(intent_workspace):
++    root = reference_project(intent_workspace, 'intent')
++    return sequence(root, intent_workspace, 'intent')
+ 
+ 
+ def test_warm_check_opens_and_git_processes(intent_counts):
+@@ -104,17 +108,29 @@ def test_static_check_and_new_task_read_within_reference(intent_counts, tmp_path
+         within_reference('rules', step, found[step], project_reads=6)
+ 
+ 
+-def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts):
++def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts, intent_workspace):
++    cases = ('tests/test_fees.py::test_late_fee', 'tests/test_orders.py::test_accept',
++             'tests/test_orders.py::test_preview_accept')
++    tests = cache.saved_pytest_tests(cache.read_last(load_config(intent_workspace / 'project')))
++    phases = dict(setup='passed', call='passed', teardown='passed')
++    assert tests['selection_known'] and tests['items'] == {node: dict(selected=True, phases=phases) for node in cases}
++    # Each ordinary test contributes its ID, selection, three phases and its share of the JSON field names.
++    # SQLite grows in pages even when the added field fits in a few hundred bytes.
++    budget = 160 * len(cases)
++    assert len(json.dumps({'tests': tests}, ensure_ascii=False, sort_keys=True).encode('utf-8')) <= budget
++    page_size = 4096
++    allocated_budget = (budget + page_size - 1) // page_size * page_size
+     for step in ('pytest warm', 'pytest cold'):
+         found = intent_counts[step]
+         expected = BASELINE['intent'][step]
+         assert found['map_loads'] > 0 and found['receipts']['last_lines'] > 0, found
+-        within_reference('intent', step, found, project_reads=0)
+-        # The count fixture measures the change in allocated cache files. That footprint has no allowance
+-        # until U10a adds per-test records.
++        within_reference('intent', step, found, project_reads=0, git_processes=0)
++        receipt = found['receipts']['last_lines']
++        before = expected['receipts']['last_lines']
++        assert receipt <= before + budget, (REFERENCE['commit'], step, receipt, before, budget)
+         growth = max(0, found['cache_bytes_after'] - found['cache_bytes_before'])
+         reference_growth = max(0, expected['cache_bytes_after'] - expected['cache_bytes_before'])
+-        assert growth <= reference_growth, (REFERENCE['commit'], step, growth, reference_growth)
++        assert growth <= reference_growth + allocated_budget, (REFERENCE['commit'], step, growth, reference_growth, allocated_budget)
+ 
+ 
+ def test_rules_catalog_without_sites_does_not_load_map(tmp_path):
+diff --git a/tests/intent_engine/test_private_collection.py b/tests/intent_engine/test_private_collection.py
+index 54235cb4..4ee36f0f 100644
+--- a/tests/intent_engine/test_private_collection.py
++++ b/tests/intent_engine/test_private_collection.py
+@@ -53,6 +53,7 @@ def test_real_private_deselection_stays_unavailable_without_deselecting_host(tmp
+                 items.clear()
+     state = request.config._flowguard_intent
+     monkeypatch.setattr(state, 'ordinary_deselected', False)
++    monkeypatch.setattr(state, 'deselected_tests', set())
+     model = load(load_config(tmp_path))
+     assert not model.errors
+     plugin = PruneNative()
+@@ -62,6 +63,7 @@ def test_real_private_deselection_stays_unavailable_without_deselecting_host(tmp
+     finally:
+         request.config.pluginmanager.unregister(plugin)
+     assert state.ordinary_deselected is False
++    assert state.deselected_tests == set()
+     rule = model.rules['LIMIT']
+     assert rule.homes
+     result = engine.run_home(rule, rule.homes[0], 'cells')
+diff --git a/tests/intent_engine/test_pytest_run_receipts.py b/tests/intent_engine/test_pytest_run_receipts.py
+index a63727b2..0b136b68 100644
+--- a/tests/intent_engine/test_pytest_run_receipts.py
++++ b/tests/intent_engine/test_pytest_run_receipts.py
+@@ -1,4 +1,5 @@
+ """Pytest records what it collected, what it ran, and a start with no verdict."""
++from importlib.util import find_spec
+ import os
+ import subprocess
+ import sys
+@@ -21,28 +22,209 @@ def _project(root, files):
+     return load_config(root)
+ 
+ 
++def test_test_store_holds_the_reported_ordinary_phases(tmp_path):
++    cfg = _project(tmp_path, {'tests/test_phases.py': '''
++        import pytest
++
++        @pytest.mark.parametrize('value', [1], ids=['case:one'])
++        def test_pass(value):
++            assert value == 1
++
++        @pytest.fixture
++        def bad_setup():
++            raise RuntimeError('separate setup failure')
++
++        def test_setup(bad_setup):
++            pass
++
++        @pytest.fixture
++        def bad_teardown():
++            yield
++            raise RuntimeError('separate teardown failure')
++
++        def test_both(bad_teardown):
++            assert False
++
++        @pytest.mark.skipif(True, reason='fixture uses the supported platform skip')
++        def test_skipped():
++            assert False
++
++        @pytest.mark.xfail(reason='fixture expects failure')
++        def test_xfail():
++            assert False
++
++        @pytest.mark.xfail(reason='fixture expects failure', strict=False)
++        def test_xpass():
++            pass
++
++        @pytest.mark.xfail(reason='fixture expects failure', strict=True)
++        def test_strict_xpass():
++            pass
++    '''})
++    native = run(tmp_path, '-p', 'no:flowguard.intent.plugin', plugin=False)
++    guarded = run(tmp_path)
++    assert guarded.returncode == native.returncode == 1, guarded.stdout + guarded.stderr
++    for count in ('2 failed', '1 passed', '1 skipped', '1 xfailed', '1 xpassed', '2 errors'):
++        assert count in native.stdout and count in guarded.stdout, (count, native.stdout, guarded.stdout)
++    receipt = cache.read_last(cfg)
++    assert receipt['pytest'] == dict(errors=2, exit=1, failed=2, stopped='')
++    passed = dict(setup='passed', call='passed', teardown='passed')
++    outcomes = {'test_pass[case:one]': passed,
++                'test_setup': dict(setup='failed', teardown='passed'),
++                'test_both': dict(passed, call='failed', teardown='failed'),
++                'test_skipped': dict(setup='skipped', teardown='passed'),
++                'test_xfail': dict(passed, call='xfailed'), 'test_xpass': dict(passed, call='xpassed'),
++                'test_strict_xpass': dict(passed, call='failed')}
++    items = {'tests/test_phases.py::' + name: dict(selected=True, phases=phases) for name, phases in outcomes.items()}
++    assert cache.saved_pytest_tests(receipt) == dict(selection_known=True, collection_errors=[], items=items)
++    assert 'tests not recorded by FlowGuard 7.0' not in last(tmp_path)
++
++
++def test_test_store_distinguishes_deselection_and_ending_before_a_selected_test(tmp_path):
++    cfg = _project(tmp_path, {'tests/test_cases.py': '''
++        def test_first(): assert False
++        def test_never_started(): pass
++        def test_excluded(): pass
++    '''})
++    result = run(tmp_path, '-k', 'not excluded', '-x')
++    assert result.returncode == 1 and '1 failed, 1 deselected' in result.stdout, result.stdout + result.stderr
++    first, unrun, excluded = ('tests/test_cases.py::test_' + name for name in ('first', 'never_started', 'excluded'))
++    tests = cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))
++    assert tests == dict(selection_known=True, collection_errors=[], items={
++        first: dict(selected=True, phases=dict(setup='passed', call='failed', teardown='passed')),
++        unrun: dict(selected=True, phases={}), excluded: dict(selected=False, phases={}),
++    })
++    result = run(tmp_path, '-k', 'no_item_matches')
++    assert result.returncode == 5, result.stdout + result.stderr
++    assert cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL)) == dict(
++        selection_known=True, collection_errors=[],
++        items={node: dict(selected=False, phases={}) for node in (first, unrun, excluded)})
++
++
++def test_store_keeps_repeated_native_invocations_separate(tmp_path):
++    cfg = _project(tmp_path, {'tests/test_repeat.py': '''
++        from pathlib import Path
++
++        def test_repeat():
++            stamp = Path('first-execution')
++            first = not stamp.exists()
++            stamp.touch()
++            assert not first
++    '''})
++    arguments = ('--keep-duplicates', 'tests/test_repeat.py', 'tests/test_repeat.py')
++    result = run(tmp_path, *arguments)
++    assert result.returncode == 1 and '1 failed, 1 passed' in result.stdout, result.stdout + result.stderr
++    node = 'tests/test_repeat.py::test_repeat'
++    failed = dict(setup='passed', call='failed', teardown='passed')
++    passed = dict(failed, call='passed')
++    tests = cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))
++    assert tests['items'] == {node: dict(selected=True, selected_count=2,
++                                        executions=[dict(phases=failed), dict(phases=passed)])}
++
++    (tmp_path / 'first-execution').unlink()
++    early = run(tmp_path, '-x', *arguments)
++    assert early.returncode == 1 and '1 failed' in early.stdout and '1 passed' not in early.stdout, early.stdout
++    tests = cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))
++    assert tests['items'] == {node: dict(selected=True, selected_count=2, phases=failed)}
++
++
++def test_store_reads_the_final_report_after_outer_pytest_wrappers(tmp_path):
++    cfg = _project(tmp_path, {
++        'tests/test_result.py': 'def test_result(): pass\n',
++        'conftest.py': '''
++            import pytest
++
++            @pytest.hookimpl(wrapper=True, tryfirst=True)
++            def pytest_runtest_makereport(item, call):
++                report = yield
++                if report.when == 'call':
++                    report.outcome = 'failed'
++                    report.longrepr = 'Native final call failed'
++                return report
++        ''',
++    })
++    result = run(tmp_path)
++    assert result.returncode == 1 and 'Native final call failed' in result.stdout, result.stdout + result.stderr
++    tests = cache.saved_pytest_tests(cache.read_last(cfg))
++    assert tests['items'] == {'tests/test_result.py::test_result': dict(
++        selected=True, phases=dict(setup='passed', call='failed', teardown='passed'))}
++
++
++@pytest.mark.parametrize('terminal', [True, False])
++def test_subtest_reports_stay_separate_from_ordinary_test_invocations(tmp_path, terminal):
++    native_subtests = find_spec('_pytest.subtests') is not None
++    if native_subtests:
++        source = '''
++            def test_subtests(subtests):
++                with subtests.test('first check'):
++                    assert False
++                with subtests.test('second check'):
++                    assert True
++        '''
++        node = 'tests/test_subtests.py::test_subtests'
++    else:
++        source = '''
++            import unittest
++
++            class Cases(unittest.TestCase):
++                def test_subtests(self):
++                    with self.subTest('first check'):
++                        self.assertTrue(False)
++                    with self.subTest('second check'):
++                        self.assertTrue(True)
++        '''
++        node = 'tests/test_subtests.py::Cases::test_subtests'
++    cfg = _project(tmp_path, {'tests/test_subtests.py': source})
++    environment = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1',
++                       PYTHONPATH=SOURCE + os.pathsep + os.environ.get('PYTHONPATH', ''))
++    if terminal:
++        result = run(tmp_path, env=environment)
++    else:
++        result = subprocess.run([sys.executable, '-m', 'pytest', '-p', 'no:terminal', '-p', 'flowguard.intent.plugin'],
++                                cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
++    assert result.returncode == 1, result.stdout + result.stderr
++    tests = cache.saved_pytest_tests(cache.read_last(cfg))
++    call = 'passed' if native_subtests and not terminal else 'failed'
++    item = dict(selected=True, phases=dict(setup='passed', call=call, teardown='passed'))
++    if native_subtests:
++        item['subtests'] = ['failed', 'passed']
++    assert tests['items'] == {node: item}
++
++
+ @pytest.mark.parametrize('mode', ['--collect-only', '--setup-only', '--setup-plan'])
+ def test_non_running_pytest_modes_keep_the_previous_full_result(tmp_path, mode):
+     cfg = _project(tmp_path, {'tests/test_value.py': '''
++        import pytest
+         from pathlib import Path
+ 
+-        def test_value():
++        @pytest.fixture
++        def observed_setup():
++            Path('setup-ran').touch()
++
++        def test_value(observed_setup):
+             Path('call-ran').touch()
+             assert False
+     '''})
+     assert run(tmp_path).returncode == 1
+     (tmp_path / 'call-ran').unlink()
++    (tmp_path / 'setup-ran').unlink()
+     complete = cache.read_last(cfg)
+ 
+     collected = run(tmp_path, mode)
+     assert collected.returncode == 0 and not (tmp_path / 'call-ran').exists(), collected.stdout + collected.stderr
++    assert (tmp_path / 'setup-ran').exists() == (mode == '--setup-only')
+     shown = last(tmp_path).splitlines()
+     assert shown[0].startswith(f'FlowGuard {__version__} last run: partial pytest at '), shown
+     assert shown[0].endswith(f' ({mode})'), shown
+     assert shown[1] == f'pytest {mode}: exit 0, no test ran', shown
+     assert 'pytest: exit 1, 1 failed' in shown and 'did not report' not in '\n'.join(shown), shown
+     assert cache.read_last(cfg) == complete
+-    assert 'started' not in cache.read_last(cfg, cache.PARTIAL)
++    partial = cache.read_last(cfg, cache.PARTIAL)
++    assert 'started' not in partial
++    test = 'tests/test_value.py::test_value'
++    tests = cache.saved_pytest_tests(partial)
++    phases = dict(setup='passed', teardown='passed') if mode == '--setup-only' else {}
++    assert tests == dict(selection_known=True, collection_errors=[], items={test: dict(selected=True, phases=phases)})
+ 
+ 
+ def test_killed_pytest_leaves_one_start_note_above_the_full_result(tmp_path):
+@@ -198,6 +380,43 @@ def test_collection_error_does_not_replace_a_complete_file_receipt(tmp_path):
+     assert cache.read(cfg)['test_collection'] == previous
+ 
+ 
++@pytest.mark.parametrize('final_wrapper', [False, True])
++def test_collection_error_saves_partial_even_when_every_collected_test_runs(tmp_path, final_wrapper):
++    cfg = _project(tmp_path, {'tests/test_a.py': 'def test_first(): pass\n',
++                             'tests/test_b.py': 'def test_second(): pass\n',
++                             'tests/test_flowguard_intent.py': 'def test_flowguard_intent(): pass\n'})
++    assert run(tmp_path).returncode == 0
++    complete = cache.read_last(cfg)
++    earlier_files = cache.read(cfg)['test_collection']
++    if final_wrapper:
++        _write(tmp_path, {'conftest.py': '''
++            import pytest
++
++            @pytest.hookimpl(wrapper=True, tryfirst=True)
++            def pytest_make_collect_report(collector):
++                report = yield
++                if collector.nodeid == 'tests/test_b.py':
++                    report.outcome = 'failed'
++                    report.longrepr = 'fixture collection failed'
++                return report
++        '''})
++    else:
++        _write(tmp_path, {'tests/test_b.py': 'raise ImportError("fixture collection failed")\n'})
++    result = run(tmp_path, '--continue-on-collection-errors')
++    assert result.returncode == 1 and 'fixture collection failed' in result.stdout, result.stdout + result.stderr
++    assert '2 passed, 1 error' in result.stdout, result.stdout
++    partial = cache.read_last(cfg, cache.PARTIAL)
++    test = 'tests/test_a.py::test_first'
++    assert partial['selection'] == ['collection failed']
++    assert partial['pytest']['exit'] == 1
++    if not final_wrapper:
++        assert partial['pytest'] == dict(errors=1, exit=1, failed=0, stopped='')
++    assert cache.saved_pytest_tests(partial) == dict(selection_known=True, collection_errors=['tests/test_b.py'],
++        items={test: dict(selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))})
++    assert 'started' not in partial and partial['stamp'] > complete['stamp']
++    assert cache.read_last(cfg) == complete and cache.read(cfg)['test_collection'] == earlier_files
++
++
+ def test_unfiltered_empty_collection_can_retire_the_only_test(tmp_path):
+     cfg = _project(tmp_path, {'tests/test_value.py': 'def test_old(): assert False\n'})
+     assert run(tmp_path).returncode == 1

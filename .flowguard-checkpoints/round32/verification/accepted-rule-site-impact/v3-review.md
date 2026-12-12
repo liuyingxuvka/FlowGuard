@@ -1,0 +1,5 @@
+## U14a V3 independent follow-up
+
+Patch SHA-256 `76812b56e0701068e902f3eba28dc882a70a909a0a705e47841a61478c958276`; candidate tree `2b3edc69d24f1ce4f92f82dd85797535b8350e1c`. Independently inspected only V2 to V3. The product difference adds a rendering fallback for a crowded qualified command between the fully attributed form and `show --last`. The original source, exact step, and sites remain serialized.
+
+`TMPDIR=<isolated review> PYTHONPATH=<exact V3> <external venv>/bin/python crowd_boundary_v3.py` passed. Tested the normal report renderer with `signals.deliver`, real saved-line serialization, and the Vitest receipt reader and merge. The 199- and 200-character forms displayed a fully qualified rule command and `+1 more`. A 201-character command would exceed the limit, so the 179-character fallback pointed to `show --last`. The exact 99-character action, original quotation, complete qualified command and touched site were verified for all three. Raw files are `v3-boundary-evidence.hmlb29pe/{199,200,201}/{block.txt,static.json}` in this review workspace. V2 native evidence remains in `accepted-native.md`.

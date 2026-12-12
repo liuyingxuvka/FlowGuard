@@ -1,0 +1,46 @@
+[
+  {
+    "label": "unchanged",
+    "values": [
+      4,
+      4
+    ],
+    "approved": 4,
+    "types": 0,
+    "agreement": 0,
+    "independent": 0
+  },
+  {
+    "label": "only one changed",
+    "values": [
+      4,
+      6
+    ],
+    "approved": 4,
+    "types": 0,
+    "agreement": 1,
+    "independent": 1
+  },
+  {
+    "label": "both wrong",
+    "values": [
+      6,
+      6
+    ],
+    "approved": 4,
+    "types": 0,
+    "agreement": 0,
+    "independent": 1
+  },
+  {
+    "label": "both approved",
+    "values": [
+      6,
+      6
+    ],
+    "approved": 6,
+    "types": 0,
+    "agreement": 0,
+    "independent": 0
+  }
+]

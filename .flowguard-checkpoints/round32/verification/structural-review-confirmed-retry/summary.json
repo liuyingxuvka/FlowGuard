@@ -1,0 +1,9 @@
+{
+  "failures": [
+    "tests/intent_engine/test_catalog_sites.py::test_known_site_findings_unchanged_from_7_0"
+  ],
+  "native_exit": 1,
+  "fully_drained": true,
+  "preserved_count_artifacts": 7,
+  "previous_tree": "c1adbf26f27e52b017c84f43a4a32ed7d55e3d0d"
+}

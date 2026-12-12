@@ -1,0 +1,1068 @@
+diff --git a/.flowguard/ledger.toml b/.flowguard/ledger.toml
+index 8251e9ae..b3713912 100644
+--- a/.flowguard/ledger.toml
++++ b/.flowguard/ledger.toml
+@@ -706,7 +706,7 @@ reason = "When the map cannot supply locations absent from a saved finding, show
+ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+ 
+ ["flowguard/intent/ledger.py:handler_report:(MapError, OSError, RuntimeError)"]
+-count = 1
++count = 2
+ reason = "If saved observations or source identities cannot be read, show the error and mark reach unknown. No missing evidence may change the ledger verdict."
+ rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+ 
+@@ -892,6 +892,11 @@ count = 1
+ reason = "An intent source this change kept that does not hold now, whose state at the baseline is not known because the baseline's document holds its words but the baseline's pyproject.toml cannot be read for its authority_docs, is grey with the file's text and what is wrong now, never red nor before: whether this change broke it is not known, as without a baseline, and pytest's outcome stays its own (R85)."
+ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+ 
++["flowguard/intent/vitest.py:_catch_reach:(MapError, OSError, RuntimeError)"]
++count = 1
++reason = "If sources or ledger evidence cannot be checked, report the error and withhold the catch observations. Preserve the actual project test results and checks."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
+ ["flowguard/intent/vitest.py:_observations:(PermissionError, FileNotFoundError)"]
+ count = 1
+ reason = "An interrupted observation file that cannot be read is explicitly reported without dropping independent static or intact worker evidence."
+diff --git a/flowguard/adapters/vitest/index.mjs b/flowguard/adapters/vitest/index.mjs
+index 5d066e18..bd65ff6c 100644
+--- a/flowguard/adapters/vitest/index.mjs
++++ b/flowguard/adapters/vitest/index.mjs
+@@ -73,6 +73,25 @@ function sourceMap(code, file, starts, inserts) {
+   return { version: 3, sources: [file], sourcesContent: [code], names: [], mappings };
+ }
+ 
++function insertHandlers(code, reach, offset, add) {
++  // An earlier plugin may have changed this module since preparation. Register only the exact parsed source.
++  const source = code.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
++  if (createHash('sha256').update(source).digest('hex') !== reach.sha || !reach.entry) return;
++  const start = offset(reach.entry);
++  if (!(start >= 0 && start < code.length) || reach.sites.some(({ at }) => !at || code[offset(at) - 1] !== '{')) return;
++
++  // A catch parameter or a block binding can shadow globalThis. Use a fresh module binding, hoisted for cycles.
++  const identifiers = code.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g,
++    (_, wide, unit) => String.fromCharCode(parseInt(wide ?? unit, 16)));
++  let name = '__flowguardReach';
++  while (identifiers.includes(name)) name += '_';
++  const ids = reach.sites.map(({ id }) => JSON.stringify(id).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
++  // Capture the worker callback before tests can replace globals. A function copied as text has no module binding.
++  const install = `${RECORDER}?.registerHandlers?.([${ids.join(',')}])`;
++  add(start, `;function ${name}(id){${RECORDER}?.reach?.(id)};${name}=${install};`);
++  reach.sites.forEach(({ at }, index) => add(offset(at), `if(typeof ${name}==="function")${name}(${ids[index]});`));
++}
++
+ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, runStarted }) {
+   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+   const preparation = prepareSeconds ?? plan.prepare_seconds;
+@@ -86,6 +105,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds,
+   let viteRoot = root, injected = false;
+   const available = typeof process.getBuiltinModule === 'function';
+   const provide = { flowguardRunStarted: runStarted ?? null };
++  if (plan.reach) provide.flowguardHandlerReach = true;
+   const lookup = (id) => {
+     const key = normalize(id, windows);
+     if (files.has(key)) return files.get(key);
+@@ -173,14 +193,19 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds,
+       return null;
+     },
+     transform(code, id) {
+-      if (!available || id.includes('?') || id.includes('\0')) return null;
++      if (!available || id.includes('\0')) return null;
+       const entry = lookup(id);
+-      if (!entry || !entry.points.some((point) => point.recordable !== false)) return null;
++      if (!entry) return null;
++      const handlers = plan.reach && entry.reach?.safe;
++      // A query may import a second instance of the same source. Observe exact matches only, never wrap variants.
++      const points = id.includes('?') ? [] : entry.points;
++      if (!handlers && !points.some((point) => point.recordable !== false)) return null;
+       const starts = [0, ...Array.from(code.matchAll(LINE_END), (ending) => ending.index + ending[0].length)];
+       const offset = ([line, column]) => starts[line - 1] + column + (line === 1 && code.startsWith('\ufeff') ? 1 : 0);
+       const inserts = new Map(), bindings = new Set();
+-      const insert = (at, code) => inserts.set(at, (inserts.get(at) ?? '') + `;if (${WORKER}) ${code};`);
+-      for (const point of entry.points) {
++      const add = (at, text) => inserts.set(at, (inserts.get(at) ?? '') + text);
++      if (handlers) insertHandlers(code, entry.reach, offset, add);
++      for (const point of points) {
+         if (point.recordable === false) continue;
+         if (point.form === 'const') {
+           const at = offset(point.const_at);
+@@ -196,8 +221,9 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds,
+         const install = point.form === 'member'
+           ? `${RECORDER}.member(${meta}, ${point.holder}, ${JSON.stringify(point.key)})`
+           : `${point.fn} = ${RECORDER}.wrap(${meta}, ${point.fn})`;
+-        insert(offset(point.insert), install);
++        add(offset(point.insert), `;if (${WORKER}) ${install};`);
+       }
++      if (!inserts.size) return null;
+       let edited = code;
+       for (const at of [...bindings].sort((a, b) => b - a)) {
+         edited = edited.slice(0, at) + 'let  ' + edited.slice(at + 5);
+diff --git a/flowguard/adapters/vitest/runtime.mjs b/flowguard/adapters/vitest/runtime.mjs
+index 9f66af18..6577ac0b 100644
+--- a/flowguard/adapters/vitest/runtime.mjs
++++ b/flowguard/adapters/vitest/runtime.mjs
+@@ -13,6 +13,7 @@ const now = clock?.now.bind(clock);
+ const stringify = JSON.stringify.bind(JSON);
+ const finite = Number.isFinite;
+ const apply = Reflect.apply, read = Reflect.get, own = Object.hasOwn;
++const create = Object.create, keys = Object.keys;
+ const source = Function.prototype.toString;
+ const Wrapper = Proxy;
+ const testState = runner.expect.getState;
+@@ -32,8 +33,25 @@ if (enabled && typeof runner.aroundEach === 'function') {
+   const { AsyncLocalStorage } = builtin('async_hooks');
+   S.testContext ??= new AsyncLocalStorage();
+   S.pointTests ??= new Map();
++  const modules = runner.inject('flowguardHandlerReach') && runner.inject('flowguardTestEvidence')?.modules;
++  if (modules) {
++    S.handlerTests = create(null);
++    S.handlerSites = create(null);
++    const currentTest = S.testContext.getStore.bind(S.testContext);
++    S.registerHandlers = (ids) => {
++      for (const id of ids) S.handlerSites[id] ??= create(null);
++      return S.reach;
++    };
++    S.reach = (id) => {
++      const test = currentTest();
++      // A cycle can call a hoisted function before its module registers the remaining sites.
++      if (test?.open && own(S.handlerTests, test.id)) (S.handlerSites[id] ??= create(null))[test.id] = true;
++    };
++  }
+   runner.aroundEach(async (run, { task }) => {
+     S.testsRan = true;
++    // Include workers that loaded no observed modules, excluding FlowGuard's own static and session files.
++    if (modules && own(modules, task.file.id)) S.handlerTests[task.id] = true;
+     const location = create(null);
+     location.file = task.file.filepath;
+     location.name = task.fullTestName ?? task.name;
+@@ -47,7 +65,7 @@ const primitive = (value) => value === null || typeof value === 'boolean' || typ
+ const types = builtin?.('util').types;
+ const prototypeOf = Object.getPrototypeOf, descriptorsOf = Object.getOwnPropertyDescriptors;
+ const descriptorOf = Object.getOwnPropertyDescriptor, ownKeys = Reflect.ownKeys, isArray = Array.isArray;
+-const defineProperty = Object.defineProperty, create = Object.create, setPrototypeOf = Object.setPrototypeOf;
++const defineProperty = Object.defineProperty, setPrototypeOf = Object.setPrototypeOf;
+ const assign = Object.assign;
+ const ObjectPrototype = Object.prototype, ArrayPrototype = Array.prototype;
+ const DatePrototype = Date.prototype, dateTime = DatePrototype.getTime;
+@@ -148,6 +166,12 @@ if (enabled) runner.afterAll(function flush({}, suite) {
+       }
+       result.function_tests = coverage;
+     }
++    const handlers = S.handlerTests && keys(S.handlerTests);
++    if (handlers?.length) {
++      result.handler_tests = setPrototypeOf(handlers, null);
++      result.handler_sites = create(null);
++      for (const id of keys(S.handlerSites)) result.handler_sites[id] = setPrototypeOf(keys(S.handlerSites[id]), null);
++    }
+     write(result, 'write the observation summary');
+   } catch (error) {
+     incomplete('collect the observation summary', error);
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 400d3838..236456fc 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -1198,6 +1198,11 @@ def _save_vitest_report(con, payload, started, *, legacy):
+             else:
+                 del earlier['started'], earlier['waits']
+                 save_last(con, earlier)
++    if scope == full_scope and 'handler_reach' in earlier:
++        saved = earlier['handler_reach']
++        if 'handler_reach' not in payload or (isinstance(saved, dict) and
++                isinstance(saved.get('started'), (int, float)) and saved['started'] > (started or 0)):
++            payload = dict(payload, handler_reach=saved)
+     save_last(con, payload)
+ 
+ 
+@@ -1265,6 +1270,22 @@ def _package_present(cfg, scope):
+     return folder == '.' or any((cfg.root / folder / name).is_file() for name in CONFIGS)
+ 
+ 
++def vitest_observations(cfg):
++    """Only complete package slots can carry handler evidence. Ignore unrelated (including partial) reports."""
++    path = cfg.cache / 'task.sqlite'
++    with task_reader(path) as con:
++        if con is None:
++            return {}
++        prefix = _last_key(VITEST)
++        rows = con.execute("SELECT substr(k, ?), v FROM meta WHERE substr(k, 1, ?) = ? AND instr(v, 'handler_reach')",
++                           (len(LAST) + 2, len(prefix), prefix))
++        try:
++            return {scope: run['handler_reach'] for scope, raw in rows
++                    if _package_present(cfg, scope) and isinstance(run := json.loads(raw), dict) and 'handler_reach' in run}
++        except (TypeError, ValueError) as error:
++            raise MapError(f'cannot read Vitest handler observation: {error}') from error
++
++
+ def read_runs(cfg):
+     """Every slot's last run as `save_last` (or `stamp_start`) stored it, with its `scope`, newest first (by its stamp or
+     a later start), read without building the map: `repo` (full pytest, check), `static` (standalone check --static)
+diff --git a/flowguard/intent/ledger.py b/flowguard/intent/ledger.py
+index a0e89204..2dd7ba70 100644
+--- a/flowguard/intent/ledger.py
++++ b/flowguard/intent/ledger.py
+@@ -262,7 +262,7 @@ def python_handler_sites(cfg, graph):
+     return files
+ 
+ 
+-def _observed_handlers(cfg, evidence):
++def _observed_handlers(cfg, evidence, *, vitest=False):
+     """Validate the saved inventory before using any path or attributing a missed handler to a test."""
+     from ..map.common import content_digest
+ 
+@@ -278,24 +278,27 @@ def _observed_handlers(cfg, evidence):
+     sites = {}
+     files = set()
+     for row in evidence['sites']:
+-        if not isinstance(row, list) or len(row) != 3:
++        if not isinstance(row, list) or len(row) != (4 if vitest else 3):
+             raise MapError('invalid handler observation row')
+-        key, line, tests = row
++        key, line, *columns, tests = row
++        column = columns[0] if columns else None
++        if vitest and (type(column) is not int or column < 1):
++            raise MapError('invalid handler observation column')
+         if (not printable(key) or type(line) is not int or line < 1
+                 or tests is not None and (not isinstance(tests, list) or not all(map(printable, tests)))):
+             raise MapError('invalid handler observation site')
+         file, _, owner = key.partition(':')
+         function, _, caught = owner.partition(':')
+-        if file not in sources or not function or not caught or (file, line, owner) in sites:
++        if file not in sources or not function or not caught or (file, line, column, owner) in sites:
+             raise MapError('invalid handler observation location')
+         files.add(file)
+-        sites[file, line, owner] = tests
++        sites[file, line, column, owner] = tests
+     if files != sources.keys():
+         raise MapError('invalid handler observation inventory')
+     covered, changed = _scope(cfg), set()
+     for file, sha in sources.items():
+         source = cfg.root / file
+-        if (not covered(file) or Path(file).anchor or '..' in Path(file).parts or language_for(file) != 'python'
++        if (not covered(file) or Path(file).anchor or '..' in Path(file).parts or language_for(file) not in (ECMA if vitest else ('python',))
+                 or source.resolve() != source or not isinstance(sha, str) or not re.fullmatch('[a-f0-9]{64}', sha)):
+             raise MapError('invalid handler observation path or digest')
+         if not source.is_file() or content_digest(source) != sha:
+@@ -304,27 +307,39 @@ def _observed_handlers(cfg, evidence):
+ 
+ 
+ def handler_report(cfg, *, runs=None):
+-    """Keep complete observations separate from the last pytest selection. Only show --last lists locations."""
++    """Keep the last complete observation of each suite separate from its most recent selection."""
+     from . import cache as saved
+-
+-    label = 'Python handler reach: '
++    lines = []
+     try:
+-        evidence = saved.handler_reach(cfg)
+-        if evidence is None:
+-            if not path(cfg).is_file():
+-                return []
+-            previous = saved.previous_pytest(cfg) if runs is None else next((r for r in runs if r['scope'] == saved.REPO), None)
+-            if not previous or previous.get('run') != 'pytest' or previous.get('stamp') is None:
+-                return []
+-            version = previous.get('version')
+-            origin = f' (last full pytest: FlowGuard {version})' if version else ''
+-            return [label + f'unknown{origin}; no complete observation. Run the full suite on Python 3.12 or later.']
+-        if not evidence.get('ledger') or evidence['ledger'] != reach_digest(cfg):
+-            return [label + 'unknown; ledger changed since the last observation. Run the full suite on Python 3.12 or later.']
+-        sites, changed = _observed_handlers(cfg, evidence)
++        packages = saved.vitest_observations(cfg) if runs is None else {
++            r['scope']: r['handler_reach'] for r in runs if r['scope'].startswith(saved.VITEST) and 'handler_reach' in r}
+     except (MapError, OSError, RuntimeError) as error:
+-        return [label + 'unknown; ' + ' '.join(str(error).splitlines())]
+-
++        lines.append('Vitest handler reach: unknown; ' + ' '.join(str(error).splitlines()))
++        packages = {}
++    for scope in [None, *sorted(packages)]:
++        label = f'Vitest handler reach ({scope.removeprefix(saved.VITEST)}): ' if scope else 'Python handler reach: '
++        try:
++            evidence = packages[scope] if scope else saved.handler_reach(cfg)
++            if scope or evidence is not None:
++                lines.extend(_reach_lines(cfg, label, evidence, runs is not None, vitest=bool(scope)))
++            elif path(cfg).is_file():
++                previous = saved.previous_pytest(cfg) if runs is None else next((r for r in runs if r['scope'] == saved.REPO), None)
++                if previous and previous.get('run') == 'pytest' and previous.get('stamp') is not None:
++                    version = previous.get('version')
++                    origin = f' (last full pytest: FlowGuard {version})' if version else ''
++                    lines.append(label + f'unknown{origin}; no complete observation. Run the full suite on Python 3.12 or later.')
++        except (MapError, OSError, RuntimeError) as error:
++            lines.append(label + 'unknown; ' + ' '.join(str(error).splitlines()))
++    return [' | '.join(lines)] if lines and runs is None else lines
++
++
++def _reach_lines(cfg, label, evidence, details, *, vitest=False):
++    if not isinstance(evidence, dict) or not isinstance(evidence.get('sites'), list):
++        raise MapError('invalid handler observation')
++    if not evidence.get('ledger') or evidence['ledger'] != reach_digest(cfg):
++        step = 'Run all package tests.' if vitest else 'Run the full suite on Python 3.12 or later.'
++        return [label + 'unknown; ledger changed since the last observation. ' + step]
++    sites, changed = _observed_handlers(cfg, evidence, vitest=vitest)
+     head = (evidence['commit'] or 'uncommitted')[:12]
+     counts = 'unknown'
+     if sites:
+@@ -333,14 +348,24 @@ def handler_report(cfg, *, runs=None):
+         counts = f'{reached} reached, {unseen} not reached, {len(sites) - reached - unseen} unobserved'
+     if changed:
+         counts += f', {len(changed)} changed file{"s" if len(changed) != 1 else ""} excluded'
+-    summary = f'{label}{counts} (last complete observation at {head}; active test thread only, no subprocesses)'
+-    if runs is None:
++    scope = 'last complete observation'
++    if vitest:
++        skipped = evidence.get('skipped', 0)
++        if type(skipped) is not int or skipped < 0:
++            raise MapError('invalid skipped test count')
++        # Vitest can report tests excluded by .only as skipped. Never imply they were run.
++        scope = 'last observed tests, matching sources only'
++        if skipped:
++            scope += f', {skipped} skipped or excluded'
++    summary = f'{label}{counts} ({scope} at {head}; active test thread only, no subprocesses)'
++    if not details:
+         return [summary + ' -> python -m flowguard show --last']
+     lines = [summary, *(f'unknown: {file} (source changed since observation)' for file in changed)]
+-    for (file, line, owner), tests in sorted(sites.items()):
++    for (file, line, column, owner), tests in sorted(sites.items()):
++        position = f'{file}:{line}:{column}' if column else f'{file}:{line}'
+         status = 'unobserved' if tests is None else 'reached' if tests else 'not reached'
+         suffix = ' by ' + ', '.join(tests) if tests else ''
+-        lines.append(f'{status}: {file}:{line} {owner}{suffix}')
++        lines.append(f'{status}: {position} {owner}{suffix}')
+     return lines
+ 
+ 
+diff --git a/flowguard/intent/vitest.py b/flowguard/intent/vitest.py
+index 147b3d56..d5d1641f 100644
+--- a/flowguard/intent/vitest.py
++++ b/flowguard/intent/vitest.py
+@@ -50,16 +50,30 @@ def _digest(data):
+     return hashlib.sha256(data).hexdigest()
+ 
+ 
+-def _key(cfg, commit, changed, kind, *, paths=None, retired=()):
++def _reach_context(cfg):
++    """A complete observation names the code under test, even when the comparison uses an older task start."""
++    from ..map.common import git_common_directory, git_head
++    from . import ledger
++    digest = ledger.reach_digest(cfg)
++    if digest is None:
++        return {}
++    return dict(ledger=digest, commit=git_head(cfg.root) if git_common_directory(cfg.root) is not None else None)
++
++
++def _key(cfg, commit, changed, kind, *, paths=None, retired=(), reach=None):
+     """The plan's fingerprint; `kind` is part of it, as the plan's title says whether its commit is a recorded
+     task start or HEAD, and so are rules.toml and known.toml, whose entries the plan keeps with their sites
+     resolved. The modules of the records the plan keeps by their fields (`health.Issue`, `sources.Known`) are part of
+     it too: a plan cached before one of them changed would rebuild records of fields that are no longer theirs.
+-    Retired comment and declared-site findings are part of the key even without a changed TS/JS file."""
+-    from ..structure.store import reader_digest
+-    from . import anchors, config, health, owners, sources
++    Retired comment and declared-site findings are part of the key even without a changed TS/JS file.
++    The ledger's scope and mapped inventory can change independently of the diff. Without a diff, two concurrent
++    runs must still lease different plans if their handler sources differ."""
++    from ..map.common import content_digest
++    from ..map.inventory import list_files
++    from ..structure.store import mapped, reader_digest
++    from . import anchors, config, health, ledger, owners, sources
+     from .sources import CATALOG_FILES
+-    analysis = (anchors, config, health, owners, sources)
++    analysis = (anchors, config, health, ledger, owners, sources)
+     own = [Path(__file__), *(Path(module.__file__) for module in analysis), *sorted(ADAPTER.glob('*.mjs'))]
+     parts = [commit, kind, reader_digest(cfg.root, paths=paths), *(_digest(path.read_bytes()) for path in own)]
+     for rel in [*changed, *CATALOG_FILES]:
+@@ -67,6 +81,15 @@ def _key(cfg, commit, changed, kind, *, paths=None, retired=()):
+         parts.append(rel + ':' + (_digest(path.read_bytes()) if path.is_file() else 'deleted'))
+     if retired:
+         parts.append(json.dumps(retired, ensure_ascii=False, sort_keys=True))
++    if reach is None:
++        reach = _reach_context(cfg)
++    if reach:
++        covered = ledger._scope(cfg)
++        candidates = [rel for rel in (paths if paths is not None else list_files(cfg.root)) if _ecma(rel) and covered(rel)]
++        inventory = mapped(cfg.root, candidates)
++        parts.append(json.dumps([reach, inventory]))
++        if not commit or kind == 'missing':
++            parts.extend(content_digest(cfg.root / rel) for rel in inventory)
+     return _digest('\n'.join(parts).encode())[:20]
+ 
+ 
+@@ -161,17 +184,11 @@ def _members(holder, obj, source, insert, shared):
+ 
+ def _declarations(source, tree):
+     from ..structure.readers.common import text
++    from ..structure.readers.ecma import module_statements
+     found = {}
+     locate = _coordinates(source)
+-    directive = True
+     first = None
+-    for statement in tree.root_node.named_children:
+-        if statement.type in ('hash_bang_line', 'comment'):
+-            continue
+-        if directive and statement.type == 'expression_statement' and [
+-                child.type for child in statement.named_children if child.type != 'comment'] == ['string']:
+-            continue
+-        directive = False
++    for statement in module_statements(tree.root_node):
+         if first is None:
+             first = locate(statement.start_byte)
+         inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
+@@ -855,11 +872,49 @@ UNRUN_CONSTRUCTS = {'enum_declaration': 'holds an enum', 'internal_module': 'hol
+ NO_BASELINE = 'no baseline'     # a copy's version at the baseline when the run has none to compare with
+ 
+ 
+-def plan(cfg, commit, changed, key):
++def _catch_files(cfg, graph, sources):
++    """Plan every non-raising catch in ledger scope, independently of the functions selected for wrapping.
++    The ledger keeps the reader's display positions. Only insertion points use JavaScript UTF-16 columns."""
++    from ..map.common import content_digest, normalize_newlines
++    from . import ledger
++    covered, by_file = ledger._scope(cfg), {}
++    for row in graph.handlers():
++        if row['kind'] == 'catch' and row['non_raising'] and covered(row['file']):
++            by_file.setdefault(row['file'], []).append(row)
++    if not by_file:
++        return {}
++    mapped = {rel: (sha, error) for rel, sha, error in graph.con.execute('SELECT path, sha, parse_error FROM file')
++              if rel in by_file}
++    files = {}
++    for rel, rows in by_file.items():
++        path = cfg.root / rel
++        sha, error = mapped[rel]
++        raw = sources.get(rel)
++        if raw is None and path.is_file():
++            raw = path.read_bytes()
++        current = raw is not None and content_digest(path, data=raw) == sha
++        source = normalize_newlines(raw).removeprefix(b'\xef\xbb\xbf') if current else b''
++        locate = _coordinates(source)
++        first = rows[0].get('module_byte')
++        entry = locate(first) if current and first is not None else None
++        sites = []
++        for row in rows:
++            line, column = row['line'], row['column']
++            body = row.get('body_byte')
++            at = locate(body) if body and source[body - 1:body] == b'{' else None
++            sites.append(dict(id=f'{rel}:{line}:{column}', key=ledger._handler_key(row)[0], line=line, column=column, at=at))
++        safe = (not error and entry is not None and not rows[0].get('global_this_bound', True)
++                and all(site['at'] is not None for site in sites))
++        reach = dict(source=sha, sha=_digest(source), sites=sites, entry=entry, safe=safe)
++        files[path.as_posix()] = dict(points=[], reach=reach)
++    return files
++
++
++def plan(cfg, commit, changed, key, *, reach=None):
+     """The points to observe and everything the Node adapter needs, as one JSON-ready dict. Without a baseline commit
+     (`commit` None: outside Git, before the first commit, a recorded task start this repository lacks) nothing has
+-    changed and only the same-name copies are planned, each with no version at the baseline (`NO_BASELINE`): as in
+-    pytest, copies that disagree are then red (design 4.7, D13: the title says nothing was compared)."""
++    changed and the same-name copies have no version at the baseline (`NO_BASELINE`): as in pytest, copies that
++    disagree are then red (design 4.7, D13: the title says nothing was compared). Ledger catches need no baseline."""
+     from collections import Counter
+     from contextlib import closing
+     from ..map.common import git_blob, git_renames
+@@ -1025,11 +1080,14 @@ def plan(cfg, commit, changed, key):
+                                changed=changed_source, marked=newly_marked,
+                                consts=numbers.get((rel, qual), []) + extra_numbers, labels=sorted(set(strings.get((rel, qual), [])))))
+         known, inputs = _catalog(cfg, graph)
++        if reach is None:
++            reach = _reach_context(cfg)
++        files = _catch_files(cfg, graph, sources) if reach else {}
++        header = dict(reach=reach) if files else {}
+     groups = {}
+     for point in points:
+         if point['anchored']:
+             groups.setdefault(point['name'], []).append(point)
+-    files = {}
+     from .cells import OTHER
+     shared = {point['id']: (list(point['consts']), list(point['labels'])) for point in points}
+     for point in points:
+@@ -1043,7 +1101,7 @@ def plan(cfg, commit, changed, key):
+     for point in points:
+         files.setdefault(point['file'], dict(points=[]))['points'].append(point)
+     return dict(key=key, root=cfg.root.as_posix(), baseline=commit, limit=LIMIT, files=files, unplanned=unplanned,
+-                touched=sorted(touched), known=known, inputs=inputs, old_parameters=took)
++                touched=sorted(touched), known=known, inputs=inputs, old_parameters=took, **header)
+ 
+ 
+ def _binding_edited(cfg, graph, rel, skip, old_sources, modules):
+@@ -1114,8 +1172,8 @@ def _unloadable(cfg):
+ def prepare(root, package=None):
+     """{'status': 'on', 'plan', 'adapter', 'seconds', 'started'} with this vitest run's plan and lease stamp, or
+     {'status': 'off', 'reason',
+-    'seconds'} for a run that has nothing to observe (no `same NAME` mark outside test code, and no test-side one
+-    this change edits or whose constant it alters, which a rule may bind: `OFF`), a baseline commit, no static test
++    'seconds'} for a run that has nothing to observe (no in-package ledger catches, no `same NAME` mark outside
++    test code, and no test-side one this change edits or whose constant it alters), a baseline commit, no static test
+     wired in its package (`package`, the folder of its vitest config; the root when not given) and nothing else only
+     its report says for this change: an invalid known.toml or rules.toml, or a known entry whose sites the change
+     touches, which then gets a report without observations when the change edits TS/JS declarations, and an intent
+@@ -1150,12 +1208,13 @@ def prepare(root, package=None):
+         findings, _ = _index_findings(anchors.Index((), comments), old=frozenset())
+         retired.extend(_plan_input(issue) for issue in findings)
+     # Same-name functions are always planned, including runs without a source change.
+-    key = _key(cfg, commit or label or '', changed, kind or 'none', paths=paths, retired=retired)
++    reach = _reach_context(cfg)
++    key = _key(cfg, commit or label or '', changed, kind or 'none', paths=paths, retired=retired, reach=reach)
+     path = cfg.cache / 'vitest' / f'plan-{key}.json'
+     # Without a baseline commit no diff names the files a plan has read, so such a plan is made again on every run.
+     data = _held_plan(path) if commit is not None else None
+     if data is None:
+-        data = plan(cfg, commit, changed, key)
++        data = plan(cfg, commit, changed, key, reach=reach)
+         data['inputs'].extend(retired)
+         data.update(baseline=label, baseline_kind=kind)
+         path.parent.mkdir(parents=True, exist_ok=True)
+@@ -1165,7 +1224,8 @@ def prepare(root, package=None):
+     reported = bool(touched) and bool(data['inputs'] or any(touched.intersection(entry['nodes']) or files.intersection(entry['files'])
+                                                             for entry in data['known']))
+     refused = bool(retired) or any(issue['step'] == RETIRED_SOURCE_STEP for issue in data['inputs'])
+-    on = bool(data['files'] or data['unplanned'] or reported or refused or commit is None or _wired(cfg, package))
++    observe = any(entry['points'] or _inside(cfg, file, package) for file, entry in data['files'].items())
++    on = bool(observe or data['unplanned'] or reported or refused or commit is None or _wired(cfg, package))
+     if not on and (touched or any((cfg.root / rel).is_relative_to(cfg.intent) for rel in differs)):
+         # an intent file that does not load is a red line only the report says (`judge`), read again on each run as
+         # the plan holds no intent file
+@@ -1218,9 +1278,9 @@ MODULE = GENERATED + '''
+ // config): `vite build`, `vite` and `vite preview` get no plugin and start no Python, nor does a build or server
+ // that a test starts (in a vitest worker, VITEST_WORKER_ID is set, also for its child processes), and the plugin
+ // applies only to the servers vitest itself starts, so the software itself is never changed. In a vitest run it
+-// records functions marked `flowguard: same NAME`; without one it adds nothing, unless flowguard.static.test.mjs is
+-// next to this file, there is no baseline commit, known.toml or rules.toml has a line for the change or an intent
+-// file does not load: then it adds the block only.
++// records functions marked `flowguard: same NAME` and observes catches in ledger scope. Without either it adds
++// only the closing block if flowguard.static.test.mjs is next to this file, there is no baseline commit,
++// known.toml or rules.toml has a line for the change or an intent file does not load.
+ // Comparison runs after the tests, and FlowGuard's lines follow the test summary. Python is found as flowguard.static.test.mjs finds it: FLOWGUARD_PYTHON, then the
+ // interpreter that ran `flowguard init` on this machine, recorded in @RECORDED@ (git-ignored), then `python3`,
+ // `python` and, on Windows, `py -3`. When none finds the FlowGuard project package, the
+@@ -1595,10 +1655,20 @@ def _observations(directory, interrupted=(), *, unreadable=None):
+     return records
+ 
+ 
++def _test_labels(labels):
++    from collections import Counter
++
++    def visible(text):
++        return text if text.isprintable() else repr(text)[1:-1]
++
++    labels = {task: visible(label) for task, label in labels.items()}
++    copies = Counter(labels.values())
++    return {task: f'{label} [{visible(task)}]' if copies[label] > 1 else label for task, label in labels.items()}
++
++
+ def _observed_details(cfg, records):
+     """The reported Vitest test identities and input-only refusals per observation point, and the points whose
+     recording stopped at twenty distinct inputs: a later call of theirs was neither recorded nor counted."""
+-    from collections import Counter
+     observed, refusals, stopped = {}, {}, set()
+     for record in records:
+         for point, tests in record.get('function_tests', {}).items():
+@@ -1611,8 +1681,7 @@ def _observed_details(cfg, records):
+     result = {}
+     for point, tests in observed.items():
+         labels = {task: f'{cfg.rel(Path(location["file"]))}::{location["name"]}' for task, location in tests.items()}
+-        copies = Counter(labels.values())
+-        result[point] = sorted(f'{label} [{task}]' if copies[label] > 1 else label for task, label in labels.items())
++        result[point] = sorted(_test_labels(labels).values())
+     return result, refusals, stopped
+ 
+ 
+@@ -2578,6 +2647,85 @@ def _test_report(tests, *, static_red=False):
+                             and not only_agreement_failure))
+ 
+ 
++def _catch_reach(cfg, data, records, tests, report, package, problems):
++    """Only a complete, matching set of worker observations can establish that a catch was never entered."""
++    from ..map.common import MapError
++    from . import ledger
++    if (not data or not data.get('reach') or problems or not report.finished or report.partial
++            or not tests or tests['total_files'] is None):
++        return None
++    modules = tests['modules'].values()
++    if len({(m['project'], m['file']) for m in modules}) != tests['total_files']:
++        return None
++    labels, required = {}, set()
++    for module in modules:
++        for task, case in module['cases'].items():
++            if task in labels:
++                return None
++            labels[task] = f'{module["file"]}::{case["name"]}'
++            if case['state'] in ('passed', 'failed'):
++                required.add(task)
++    if not required:
++        return None
++    # Disambiguate against all tests, including a same-name test that missed this catch.
++    labels = _test_labels(labels)
++    inventory, sources = {}, {}
++    for filename, entry in data['files'].items():
++        if reach := entry.get('reach'):
++            path = Path(filename)
++            if not path.is_relative_to(cfg.root):
++                return None
++            file = path.relative_to(cfg.root).as_posix()
++            for site in reach['sites']:
++                inventory[site['id']] = (file, site, reach['safe'])
++            if package is None or path.is_relative_to(package):
++                sources[file] = reach['source']
++    if not sources:
++        return None
++
++    observed, hits = set(), {}
++    for record in records:
++        if 'handler_tests' not in record and 'handler_sites' not in record:
++            continue
++        tasks, sites = record.get('handler_tests'), record.get('handler_sites')
++        if (not isinstance(tasks, list) or not isinstance(sites, dict)
++                or not all(isinstance(task, str) and task in labels for task in tasks)):
++            return None
++        # Never merge a prior worker summary (e.g. an earlier watch run) with a new result for the same test.
++        task_ids = set(tasks)
++        if len(task_ids) != len(tasks) or not observed.isdisjoint(task_ids):
++            return None
++        observed.update(task_ids)
++        for ident, entered in sites.items():
++            if (ident not in inventory or not isinstance(entered, list)
++                    or not all(isinstance(task, str) and task in task_ids for task in entered)):
++                return None
++            hits.setdefault(ident, set()).update(entered)
++    # A test can skip itself after entering aroundEach. Static skips never start.
++    if not required <= observed:
++        return None
++    rows = []
++    for ident, (file, site, safe) in inventory.items():
++        if file not in sources:
++            continue
++        names = None
++        if ident in hits and safe:
++            # A dynamically skipped test might be the only visit. It proves neither coverage nor absence.
++            entered = hits[ident]
++            if not entered or not entered.isdisjoint(required):
++                names = sorted(labels[task] for task in entered if task in required)
++        rows.append([site['key'], site['line'], site['column'], names])
++    evidence = dict(data['reach'], sources=sources, sites=rows, skipped=len(labels) - len(required))
++    try:
++        if ledger.reach_digest(cfg) == evidence['ledger']:
++            _, changed = ledger._observed_handlers(cfg, evidence, vitest=True)
++            if not changed:
++                return evidence
++    except (MapError, OSError, RuntimeError) as error:
++        problems.append(f'catch observation: {error}')
++    return None
++
++
+ def _report_once(root, plan_path, observations, package, *, worker_input=None):
+     """Judge the run, store its lines for show --last and release its plan lease. A missing plan leaves the recorded
+     calls unjudged and the static checks visible."""
+@@ -2630,6 +2778,7 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
+                            argument_refusals=refusals, recording_stopped=stopped, recording_complete=not reasons,
+                            tests_ran=any('function_tests' in record for record in records),
+                            finished=test_report.finished, partial=test_report.partial)
++    reach = _catch_reach(cfg, data, records, tests, test_report, package, reasons)
+     verification = time.perf_counter() - judging - result['sealed_seconds']
+     own, ignored, said = delivered(result)
+     if reasons:
+@@ -2703,13 +2852,13 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
+         ignored = signals.Ignored(ignored + static['ignored'], ignored.entries | set(static.get('ignored_entries', ())))
+     # This package's slot replaces its own preparation note. The verdict already exists if the receipt cannot be kept.
+     try:
+-        cache.keep_last(cfg, signals.last_run(lines, ignored,
+-                                              scope=cache.vitest_scope(cfg, package, partial=test_report.partial),
+-                                              run='vitest', stamp=time.time(),
+-                                              baseline=result['baseline'], kind=result['baseline_kind'], title=heading,
+-                                              seconds=seconds, compared=result['comparisons'], timing=timing,
+-                                              function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line),
+-                        release=Path(plan_path), release_started=preparation_stamp)
++        payload = signals.last_run(lines, ignored, scope=cache.vitest_scope(cfg, package, partial=test_report.partial),
++                                   run='vitest', stamp=time.time(), baseline=result['baseline'], kind=result['baseline_kind'],
++                                   title=heading, seconds=seconds, compared=result['comparisons'], timing=timing,
++                                   function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line)
++        if reach:
++            payload['handler_reach'] = dict(reach, started=preparation_stamp)
++        cache.keep_last(cfg, payload, release=Path(plan_path), release_started=preparation_stamp)
+     except MapCacheError as error:
+         if worker_input is None or not _report_storage_failure(error):
+             raise
+diff --git a/flowguard/structure/readers/ecma.py b/flowguard/structure/readers/ecma.py
+index bcea7027..c7c63118 100644
+--- a/flowguard/structure/readers/ecma.py
++++ b/flowguard/structure/readers/ecma.py
+@@ -463,6 +463,19 @@ def _inline_import_type_error(error):
+             and [child.type for child in arguments.named_children if child.type not in COMMENTS] == ['string'])
+ 
+ 
++def module_statements(program):
++    """Module statements after the hashbang and directive prologue, where a recorder can be installed."""
++    directive = True
++    for statement in program.named_children:
++        if statement.type in ('hash_bang_line', 'comment'):
++            continue
++        if directive and statement.type == 'expression_statement' and [
++                child.type for child in statement.named_children if child.type != 'comment'] == ['string']:
++            continue
++        directive = False
++        yield statement
++
++
+ def extract(root, rel, data, module, is_test):
+     from .registry import language_for
+     from .context import propagate_names
+@@ -747,6 +760,35 @@ def extract(root, rel, data, module, is_test):
+             if item.type not in FUNCTIONS | CLASSES:
+                 stack.extend(item.named_children)
+ 
++    def module_binds_global_this():
++        """A module helper sees module bindings, including a var inside a block, but no catch or function locals.
++        Treat an escaped identifier in a binding as a possible spelling of globalThis."""
++        if b'globalThis' not in source and b'\\u' not in source:
++            return False
++        for item in own_nodes(tree.root_node):
++            if item.type == 'import_specifier':
++                binding = field(item, 'alias') or field(item, 'name')
++            elif item.type in ('import_clause', 'namespace_import', 'import_alias', 'import_require_clause'):
++                binding = next((child for child in item.named_children if child.type == 'identifier'), None)
++            elif item.type == 'variable_declarator' and (item.parent.type == 'variable_declaration'
++                    or item.parent.parent.type in ('program', 'export_statement')):
++                binding = field(item, 'name')
++            elif item.type == 'for_in_statement' and text(field(item, 'kind'), source) == 'var':
++                binding = field(item, 'left')
++            elif item.type == 'assignment_expression' and item.children[0].type == 'using':
++                binding = field(item, 'left')
++            elif item.type in ('function_declaration', 'generator_function_declaration', 'class_declaration',
++                               'abstract_class_declaration', 'enum_declaration', 'internal_module', 'module'):
++                binding = field(item, 'name')
++            else:
++                continue
++            if binding is None:
++                continue
++            names = {text(binding, source)} if binding.type == 'type_identifier' else bound_names(binding)
++            if any(name == 'globalThis' or '\\u' in name for name in names):
++                return True
++        return False
++
+     def logged(statement):
+         """`console.error(...)`, `logger.warn(...)`, `this.logger.info(...)`: a statement that only logs."""
+         call = unwrap(statement.named_children[0]) if statement.type == 'expression_statement' and statement.named_children else None
+@@ -869,6 +911,7 @@ def extract(root, rel, data, module, is_test):
+             ends=ending(body, handed | ({'throw'} if any(item.type == 'throw_statement' for item in throws) else set()),
+                         parameters),
+             body=text(body, source), **({'body_key': fingerprint(body, source)} if body is not None else {}),
++            body_byte=body.start_byte + 1 if body is not None and source.startswith(b'{', body.start_byte) else None,
+             **position(node, source)))
+ 
+     # ---- string literals that decide or name a value -----------------------------------------
+@@ -2281,6 +2324,12 @@ def extract(root, rel, data, module, is_test):
+     module_raisers = raising_helpers()
+     names, mutations = scoped_names(tree.root_node)
+     visit(tree.root_node, shadows=frozenset(names | mutations))
++    catches = [row for row in out['handlers'] if row['non_raising']]
++    if catches and not tree.root_node.has_error:
++        entry = next(module_statements(tree.root_node), None)
++        hidden = module_binds_global_this()
++        for row in catches:
++            row.update(module_byte=entry.start_byte if entry is not None else None, global_this_bound=hidden)
+     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']
+     possible_objects = {row['name'] for row in out['value_sets'] if row['kind'] == 'const-object'}
+     possible_objects.update(row['alias'] for row in out['bindings'] if row['name'] not in ('default', '*'))
+diff --git a/tests/intent_engine/test_last_run.py b/tests/intent_engine/test_last_run.py
+index 1e8c6fd1..9135d0f1 100644
+--- a/tests/intent_engine/test_last_run.py
++++ b/tests/intent_engine/test_last_run.py
+@@ -803,3 +803,136 @@ def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_p
+     result = run(tmp_path)
+     assert result.returncode == 1 and 'red: rule WINDOW' in result.stdout, result.stdout + result.stderr
+     assert 'not checked in this run: ' not in result.stdout, result.stdout
++
++
++def _catch_example(root):
++    from flowguard.intent import ledger
++    source = 'export function get() {try {work()} catch {return false} try {save()} catch {return 1}}'
++    _write(root, {'.flowguard/ledger.toml': '# sample\n', 'web/app.ts': source, 'web/vitest.config.mjs': '',
++                  'admin/app.ts': source, 'admin/vitest.config.mjs': ''})
++    cfg = load_config(root)
++    files = {}
++    for package in ['web', 'admin']:
++        path = root / package / 'app.ts'
++        sites = [dict(key=f'{package}/app.ts:get:any', line=1, column=i + 1, id=f'{package}-{i}')
++                 for i in [source.index('catch'), source.rindex('catch')]]
++        files[path.as_posix()] = dict(points=[], reach=dict(safe=True, source=common.content_digest(path), sites=sites))
++    data = dict(reach=dict(ledger=ledger.reach_digest(cfg), commit='d' * 40), files=files)
++    tests = dict(total_files=2, selection_known=True, filters=[], end=None,
++                 modules={task: dict(file=f'{task}.test.ts', cases={task: dict(name='same', name_match=None, state='passed')},
++                                     project='', state='passed', errors=0) for task in ['first', 'second']})
++    records = [dict(handler_tests=[task], handler_sites={site['id']: [task] if i == 0 else []
++                                                        for i, site in enumerate(files[(root / 'web/app.ts').as_posix()]['reach']['sites'])})
++               for task in tests['modules']]
++    return cfg, data, tests, records
++
++
++@pytest.mark.parametrize('condition', ['complete', 'missing', 'unknown', 'other', 'partial', 'late', 'failed-write',
++                                        'ended', 'changed', 'ledger', 'skipped', 'unloaded', 'invalid', 'stale-call',
++                                        'old-worker', 'dynamic-skip', 'only-skipped-hit'])
++def test_catch_reach_requires_matching_plans_and_complete_native_workers(tmp_path, condition):
++    from flowguard.intent import vitest
++    cfg, data, tests, records = _catch_example(tmp_path)
++    problems = []
++    if condition == 'missing':
++        records.pop()
++    elif condition == 'unknown':
++        tests['total_files'] = None
++    elif condition == 'other':
++        tests = None
++    elif condition == 'partial':
++        tests['filters'] = ['file']
++    elif condition == 'late':
++        records[0]['handler_tests'] = ['second']
++    elif condition == 'failed-write':
++        problems.append('write failed')
++    elif condition == 'ended':
++        tests['end'] = dict(reason='interrupted', unhandled_errors=0)
++    elif condition == 'changed':
++        (tmp_path / 'web/app.ts').write_text('export const x = 1;')
++    elif condition == 'ledger':
++        (tmp_path / '.flowguard/ledger.toml').write_text('# different')
++    elif condition == 'skipped':
++        tests['modules']['second']['cases']['second']['state'] = 'skipped'
++        records.pop()
++    elif condition == 'unloaded':
++        for item in records:
++            item['handler_sites'] = {}
++    elif condition == 'invalid':
++        records[0]['handler_sites'] = {'bogus': ['first']}
++    elif condition == 'old-worker':
++        records.append(dict(handler_tests=['second'], handler_sites={}))
++    elif condition in ('dynamic-skip', 'only-skipped-hit'):
++        tests['modules']['second']['cases']['second']['state'] = 'skipped'
++        if condition == 'only-skipped-hit':
++            records[0]['handler_sites'][next(iter(records[0]['handler_sites']))] = []
++    elif condition == 'stale-call':
++        records[0]['handler_sites'][next(iter(records[0]['handler_sites']))] = ['unrelated']
++    reach = vitest._catch_reach(cfg, data, records, tests, vitest._test_report(tests), tmp_path / 'web', problems)
++    if condition not in ('complete', 'skipped', 'unloaded', 'dynamic-skip', 'only-skipped-hit'):
++        assert reach is None
++        return
++    assert reach['commit'] == 'd' * 40 and set(reach['sources']) == {'web/app.ts'}
++    a, b = reach['sites']
++    assert a[:2] == b[:2] == ['web/app.ts:get:any', 1] and a[2] < b[2]
++    if condition != 'complete' and condition != 'unloaded':
++        assert reach['skipped'] == 1
++    if condition == 'unloaded':
++        assert a[-1] is b[-1] is None
++    elif condition == 'only-skipped-hit':
++        assert a[-1] is None and b[-1] == []
++    else:
++        assert a[-1] == ['first.test.ts::same'] + (['second.test.ts::same'] if condition == 'complete' else [])
++        assert b[-1] == []
++
++
++def test_catch_reports_keep_the_last_complete_observation_in_its_package(tmp_path, capsys):
++    from flowguard.intent import ledger, vitest
++    cfg, data, tests, records = _catch_example(tmp_path)
++    plan = tmp_path / 'plan.json'
++    scope = 'vitest:web'
++    reach = vitest._catch_reach(cfg, data, records, tests, vitest._test_report(tests), tmp_path / 'web', [])
++    cache.keep_last(cfg, dict(_slot(scope, 10.0), handler_reach=reach), release=plan, release_started=9.0)
++    cache.keep_last(cfg, _slot('vitest:admin', 11.0), release=plan, release_started=10.0)
++    cache.keep_last(cfg, _slot(scope, 12.0), release=plan, release_started=11.0)
++    assert cache.read_last(cfg, 'vitest:admin').get('handler_reach') is None
++    assert cache.read_last(cfg, scope)['handler_reach'] == reach
++    assert cli.show_last(cfg) == 0
++    details = capsys.readouterr().out
++    assert 'Vitest handler reach' in details and 'web/app.ts:' in details and 'admin/app.ts:' not in details
++    assert '1 reached, 1 not reached' in details and 'dddddddddddd' in details
++    (tmp_path / 'web/app.ts').write_text('export const code = 1;')
++    assert 'not reached: web/app.ts:' not in '\n'.join(ledger.handler_report(cfg, runs=cache.read_runs(cfg)))
++    (tmp_path / 'web/vitest.config.mjs').unlink()
++    assert not ledger.handler_report(cfg)
++
++
++@pytest.mark.parametrize('name', ['same', 'line\nbreak', 'name\u00a0with space', 'emoji 👩‍💻'])
++def test_catch_reach_identifies_just_one_of_two_identically_named_tests(tmp_path, name):
++    from flowguard.intent import vitest
++    cfg, data, tests, records = _catch_example(tmp_path)
++    module = tests['modules']['first']
++    module['cases']['first']['name'] = name
++    module['cases']['twin'] = dict(module['cases']['first'])
++    records[0]['handler_tests'].append('twin')
++    problems = []
++    reach = vitest._catch_reach(cfg, data, records, tests, vitest._test_report(tests), tmp_path / 'web', problems)
++    assert not problems and reach, problems
++    label, other = reach['sites'][0][-1]
++    assert label.startswith('first.test.ts::') and label.endswith(' [first]') and label.isprintable()
++    assert other == 'second.test.ts::same'
++
++
++def test_damaged_package_cannot_hide_other_catch_observations(tmp_path):
++    from flowguard.intent import ledger, vitest
++    cfg, data, tests, records = _catch_example(tmp_path)
++    tests['modules']['second']['cases']['second']['state'] = 'skipped'
++    evidence = vitest._catch_reach(cfg, data, records[:1], tests, vitest._test_report(tests), tmp_path / 'web', [])
++    plan = tmp_path / 'plan.json'
++    for package, result in [('admin', dict(evidence, sites=[False])), ('web', evidence)]:
++        cache.keep_last(cfg, dict(_slot('vitest:' + package, 9.0), handler_reach=result), release=plan, release_started=8.0)
++    for runs in [None, cache.read_runs(cfg)]:
++        text = ' '.join(ledger.handler_report(cfg, runs=runs))
++        assert '(admin): unknown; invalid handler observation row' in text
++        assert '(web): 1 reached, 1 not reached' in text
++        assert '1 skipped or excluded' in text and 'matching sources only' in text
+diff --git a/tests/intent_engine/test_vitest_adapter.py b/tests/intent_engine/test_vitest_adapter.py
+index 6fd0dc42..e4102d32 100644
+--- a/tests/intent_engine/test_vitest_adapter.py
++++ b/tests/intent_engine/test_vitest_adapter.py
+@@ -6474,3 +6474,160 @@ def test_vitest_checks_a_same_agreement_named_by_its_static_receipt(tmp_path, mo
+     line, = _agreement_steps(load_config(root), [candidate])
+     assert line.step == 'check the other copies by hand'
+     assert 'ModuleNotFoundError: optional parser unavailable' in line.detail[0]
++
++
++def test_ts_catch_reach_recorded_per_test(vitest_home):
++    """A ledger alone enables observation. Two catches can share a key and a line, and two tests can share a name."""
++    from flowguard.intent import cache
++    from flowguard.intent.config import load_config
++
++    # Display columns count characters, even when the byte and UTF-16 offsets used during transformation differ.
++    pair = ('  try { if (!raw) throw "🍐"; } catch (globalThis) { return globalThis; } '
++            'try { return JSON.parse(raw); } catch { return null; }')
++    first, second = pair.index('catch') + 1, pair.rindex('catch') + 1
++    root = _commit(vitest_home / 'catch-reach', {
++        'package.json': '{"name":"catch-reach","type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
++        'pyproject.toml': '[tool.flowguard.ledger]\npaths = ["src"]\n',
++        'src/read.ts': '\ufeffexport function read(raw: string) {\r\n' + pair + '\r\n}\r\n',
++        'src/errors.js': '''
++            export function detail() {
++              try { throw { value: 7 }; }
++              catch ({ value }) /* { */ { return value; }
++            }
++            export function fallback() {
++              try { throw 3; }
++              catch { const globalThis = 8; return globalThis; }
++            }
++            export function reason(error) {
++              try { rethrow(error); }
++              catch (caught) { return caught; }
++            }
++            function rethrow(error) {
++              try { throw error; } catch (caught) { throw caught; }
++            }
++        ''',
++        'src/offline.ts': '''
++            export function offline(raw: string) {
++              try { return JSON.parse(raw); }
++              catch { return false; }
++            }
++        ''',
++        'tests/read.test.ts': '''
++            import { expect, it } from 'vitest';
++            import { read } from '../src/read';
++            import { read as variant } from '../src/read?v2';
++            import text from '../src/read?raw';
++            const outside = read('');
++            it('duplicate', () => {
++              for (let i = 0; i < 25; ++i) expect(read('')).toBe('🍐');
++            });
++            it('duplicate', () => {
++              expect(text).toContain('export function read');
++              expect(text).not.toContain('__flowguard');
++              const original = globalThis;
++              let value;
++              try {
++                original.globalThis = undefined;
++                value = variant('');
++              } finally {
++                original.globalThis = original;
++              }
++              expect(value).toBe('🍐');
++            });
++            it('normal', () => {
++              expect(outside).toBe('🍐');
++              expect(read('42')).toBe(42);
++              // A detached copy has no module bindings. Neither it nor the recorder may change the answer.
++              const detached = Function('return (' + read.toString() + ')')();
++              expect(detached('broken')).toBe(null);
++            });
++        ''',
++        'tests/errors.test.ts': '''
++            import { expect, it } from 'vitest';
++            let release, pending;
++            it('destructures', async () => {
++              const { detail, fallback, reason } = await import('../src/errors.js');
++              expect(detail()).toBe(7);
++              expect(fallback()).toBe(8);
++              // This continuation belongs to a test that has finished when it runs.
++              pending = new Promise(resolve => { release = resolve; }).then(() => reason('late'));
++            });
++            it('keeps identity', async () => {
++              const { reason } = await import('../src/errors.js');
++              if (release) {
++                release();
++                expect(await pending).toBe('late');
++              }
++              const error = new Error('original');
++              expect(reason(error)).toBe(error);
++            });
++        ''',
++    })
++    for arguments in (('init',), ('ledger', 'init')):
++        code, text = _flowguard(root, *arguments)
++        assert code == 0, text
++    _commit(root, message='register the existing catches')
++    code, text = _vitest(root, vitest_home)
++    assert code == 0 and 'handler reach' not in text, text
++    _assert_vitest_test_status(_block(text))
++    cfg = load_config(root)
++    scope = cache.vitest_scope(cfg, root)
++    run = cache.read_last(cfg, scope)
++    evidence = run['handler_reach']
++    rows = {(key, line, column): tests for key, line, column, tests in evidence['sites']}
++    assert len(rows) == len(evidence['sites']) == 6, rows
++    duplicates = rows['src/read.ts:read:any', 2, first]
++    native = {ident for module in run['tests']['modules'].values() for ident, case in module['cases'].items()
++              if case['name'] == 'duplicate' and case['state'] == 'passed'}
++    assert len(native) == 2, native
++    assert len(duplicates) == len(set(duplicates)) == 2, duplicates
++    assert all('tests/read.test.ts::duplicate' in name for name in duplicates), duplicates
++    assert rows['src/read.ts:read:any', 2, second] == []
++    assert rows['src/offline.ts:offline:any', 3, 3] is None
++
++    code, summary = _flowguard(root, 'ledger', 'check')
++    assert code == 0, summary
++    count, = [line for line in summary.splitlines() if 'Vitest handler reach' in line]
++    assert all(part in count for part in ('4 reached, 1 not reached, 1 unobserved', 'subprocess', 'show --last')), count
++    assert 'duplicate' not in summary and 'not reached: ' not in summary and 'unobserved: ' not in summary, summary
++    details = _cli_fixture.last(root)
++    missed = f'not reached: src/read.ts:2:{second} read:any'
++    unloaded = 'unobserved: src/offline.ts:3:3 offline:any'
++    assert missed in details and unloaded in details, details
++    shared, = [s for s in details.splitlines() if s.startswith(f'reached: src/read.ts:2:{first} read:any by ')]
++    assert all(name in shared for name in duplicates), shared
++    for line, owner, case in ((3, 'detail', 'destructures'), (7, 'fallback', 'destructures'), (11, 'reason', 'keeps identity')):
++        row, = [s for s in details.splitlines() if s.startswith(f'reached: src/errors.js:{line}:3 {owner}:any by ')]
++        assert f'tests/errors.test.ts::{case}' in row and row.count('tests/') == 1, row
++
++    code, text = _vitest(root, vitest_home, '-t', '^normal$')
++    assert code == 0 and 'partial run' in _block(text)[0], text
++    assert cache.read_last(cfg, scope)['handler_reach'] == evidence
++    partial = _cli_fixture.last(root)
++    assert partial.count('Vitest handler reach') == 1 and all(s in partial for s in (shared, missed, unloaded)), partial
++
++
++def test_ledger_catches_obey_source_scope_and_keep_leased_plans_separate(tmp_path):
++    """A ledger-only change invalidates preparation even if no source or comparison point changed."""
++    body = 'export function read(value) { try { return JSON.parse(value) } catch { return null } }'
++    root = _commit(tmp_path, {
++        'pyproject.toml': '[tool.flowguard.ledger]\npaths = ["web"]\n',
++        'admin/other.js': body,
++        'web/directive.js': '#!/usr/bin/env node\n"use strict";\n' + body,
++        'web/shadow.js': 'const globalThis = {};\n' + body,
++        'web/aliased.js': "import {globalThis as safe} from './shadow.js';\n" + body,
++        'web/rethrow.ts': 'export function log() { try { run() } catch (e) { throw e } }',
++    })
++    assert _prepare(root)['status'] == 'off'
++    _write(root, {'.flowguard/ledger.toml': '# register\n'})
++    original = Path(_prepare(root)['plan'])
++    first = json.loads(original.read_text(encoding='utf-8'))
++    observed = {Path(name).relative_to(root).as_posix(): row['reach'] for name, row in first['files'].items()}
++    assert set(observed) == {'web/directive.js', 'web/shadow.js', 'web/aliased.js'}
++    assert observed['web/directive.js']['entry'] == [3, 0]
++    assert observed['web/aliased.js']['safe'] and not observed['web/shadow.js']['safe']
++    _write(root, {'pyproject.toml': '[tool.flowguard.ledger]\npaths = ["admin"]\n'})
++    changed = Path(_prepare(root)['plan'])
++    second = json.loads(changed.read_text(encoding='utf-8'))
++    assert list(second['files']) == [(root / 'admin/other.js').as_posix()]
++    assert changed != original and json.loads(original.read_text(encoding='utf-8')) == first

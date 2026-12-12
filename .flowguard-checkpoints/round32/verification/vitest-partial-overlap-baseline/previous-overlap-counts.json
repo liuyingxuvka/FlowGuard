@@ -1,0 +1,12 @@
+{
+  "same_prepared_plan": true,
+  "after_newer_finishes_lease_for_older_stays": false,
+  "after_newer_finishes_lease_for_newer_stays": true,
+  "after_both_finish_no_leases": true,
+  "seed_complete_raw_preserved_after_newer": false,
+  "seed_complete_raw_preserved_after_both": false,
+  "partial_scopes_after_newer": [],
+  "partial_scopes_after_both": [],
+  "seed_slot_count": 1,
+  "both_native_filtered_cases_passed": true
+}

@@ -1,0 +1,9 @@
+{
+  "tree": "894b341db6e0fef61ae9da1fdf22551b6e7d9a42",
+  "parent_tree": "6b9e41604c0649869cbe3da53656cdf6023e64b0",
+  "sha256": "b283f7b59bb1e3de568c6fc48d3aa677b0dc0e9d158f1aff36bf1d19af798fa2",
+  "decision": "accept",
+  "reviewer": "Independent cumulative review, including in-memory synthetic controls",
+  "review": "Bound registration methods, mutable aliases, Decimal aliases, flat expansion, SDK dates, local enum aliases and two declarations sharing a function name were examined after correction. No remaining blocker identified in the literal row scope. No repository suite run by the reviewer.",
+  "parent": "db1528e6bf4fb13c9811818abde3f5de096ca13c"
+}

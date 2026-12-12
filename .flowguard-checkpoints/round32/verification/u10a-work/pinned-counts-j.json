@@ -1,0 +1,23 @@
+{
+  "pytest cold": {
+    "cache_bytes_after": 282626,
+    "cache_bytes_before": 0,
+    "git_processes": 59,
+    "map_loads": 6,
+    "project_reads": 139,
+    "receipts": {
+      "last_lines": 2312
+    }
+  },
+  "pytest warm": {
+    "cache_bytes_after": 286820,
+    "cache_bytes_before": 282724,
+    "git_processes": 49,
+    "map_loads": 5,
+    "project_reads": 123,
+    "receipts": {
+      "last_lines": 2282,
+      "last_lines:static": 1486
+    }
+  }
+}

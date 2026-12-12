@@ -1,0 +1,9 @@
+{
+  "parent": "52a61e7731d3c5a06b4280426178a64cd472fb7d",
+  "parent_tree": "894b341db6e0fef61ae9da1fdf22551b6e7d9a42",
+  "tree": "bc34a6693ee8cd0a1d6549f78ff73519ea2264b7",
+  "sha256": "eb70b27607e02e8c7eb4c9b3cf0a7b14740c286fecaaa5d49fe2aefadafcc692",
+  "decision": "accept",
+  "reviewer": "Independent cumulative review and synthetic probes on Python 3.12 and 3.13",
+  "review": "Verified changes for handler execution at first import and reload, proxy and decorator safety, mixed and missing test evidence, callback replacement, duplicate cleanup blocks and differing source bytes. Probe isolation and repeated refused inputs retain their negative controls. Full regression runs still required."
+}

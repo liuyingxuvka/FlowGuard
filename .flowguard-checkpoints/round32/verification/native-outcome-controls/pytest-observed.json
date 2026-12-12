@@ -1,0 +1,360 @@
+{
+  "collect": {
+    "collection_errors": [],
+    "deselected": [],
+    "exit": 0,
+    "reports": {},
+    "selected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass",
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ]
+  },
+  "collection-aborts": {
+    "collection_errors": [
+      "test_broken.py"
+    ],
+    "deselected": [],
+    "exit": 2,
+    "reports": {},
+    "selected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass",
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ]
+  },
+  "collection-continues": {
+    "collection_errors": [
+      "test_broken.py"
+    ],
+    "deselected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass"
+    ],
+    "exit": 1,
+    "reports": {
+      "test_reports.py::test_09_named_parameter[trial-one]": {
+        "call": {
+          "outcome": "passed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      }
+    },
+    "selected": [
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ]
+  },
+  "first-failure": {
+    "collection_errors": [],
+    "deselected": [],
+    "exit": 1,
+    "reports": {
+      "test_reports.py::test_01_ok": {
+        "call": {
+          "outcome": "passed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_02_failure": {
+        "call": {
+          "outcome": "failed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      }
+    },
+    "selected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass",
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ]
+  },
+  "full": {
+    "collection_errors": [],
+    "deselected": [],
+    "exit": 1,
+    "reports": {
+      "test_reports.py::test_01_ok": {
+        "call": {
+          "outcome": "passed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_02_failure": {
+        "call": {
+          "outcome": "failed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_03_double_failure": {
+        "call": {
+          "outcome": "failed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "failed"
+        }
+      },
+      "test_reports.py::test_04_setup_only_failure": {
+        "setup": {
+          "outcome": "failed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_05_skip": {
+        "setup": {
+          "outcome": "skipped"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_06_xfail": {
+        "call": {
+          "expected_failure": true,
+          "outcome": "skipped"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_07_xpass": {
+        "call": {
+          "expected_failure": true,
+          "outcome": "passed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_08_strict_xpass": {
+        "call": {
+          "outcome": "failed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_09_named_parameter[trial-one]": {
+        "call": {
+          "outcome": "passed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      }
+    },
+    "selected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass",
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ]
+  },
+  "no-selection": {
+    "collection_errors": [],
+    "deselected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass",
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ],
+    "exit": 5,
+    "reports": {},
+    "selected": []
+  },
+  "setup-only": {
+    "collection_errors": [],
+    "deselected": [],
+    "exit": 1,
+    "reports": {
+      "test_reports.py::test_01_ok": {
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_02_failure": {
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_03_double_failure": {
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "failed"
+        }
+      },
+      "test_reports.py::test_04_setup_only_failure": {
+        "setup": {
+          "outcome": "failed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_05_skip": {
+        "setup": {
+          "outcome": "skipped"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_06_xfail": {
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_07_xpass": {
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_08_strict_xpass": {
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      },
+      "test_reports.py::test_09_named_parameter[trial-one]": {
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      }
+    },
+    "selected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass",
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ]
+  },
+  "subset": {
+    "collection_errors": [],
+    "deselected": [
+      "test_reports.py::test_01_ok",
+      "test_reports.py::test_02_failure",
+      "test_reports.py::test_03_double_failure",
+      "test_reports.py::test_04_setup_only_failure",
+      "test_reports.py::test_05_skip",
+      "test_reports.py::test_06_xfail",
+      "test_reports.py::test_07_xpass",
+      "test_reports.py::test_08_strict_xpass"
+    ],
+    "exit": 0,
+    "reports": {
+      "test_reports.py::test_09_named_parameter[trial-one]": {
+        "call": {
+          "outcome": "passed"
+        },
+        "setup": {
+          "outcome": "passed"
+        },
+        "teardown": {
+          "outcome": "passed"
+        }
+      }
+    },
+    "selected": [
+      "test_reports.py::test_09_named_parameter[trial-one]"
+    ]
+  }
+}

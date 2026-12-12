@@ -1,0 +1,41 @@
+{
+  "unchanged": {
+    "expected_control": [
+      [
+        0,
+        false
+      ],
+      [
+        0,
+        false
+      ]
+    ],
+    "complete_comparison": 1
+  },
+  "indirect": {
+    "expected_control": [
+      [
+        0,
+        false
+      ],
+      [
+        1,
+        true
+      ]
+    ],
+    "complete_comparison": 1
+  },
+  "direct": {
+    "expected_control": [
+      [
+        1,
+        true
+      ],
+      [
+        1,
+        true
+      ]
+    ],
+    "complete_comparison": 1
+  }
+}

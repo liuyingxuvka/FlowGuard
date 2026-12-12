@@ -1,0 +1,42 @@
+{
+  "scenarios": {
+    "flag-only-off": {
+      "current_rule": "rule.window",
+      "reported": [],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "f399be0bed0dca312c2ff76fc55c9006703f56d0"
+    },
+    "flag-only-on": {
+      "current_rule": "rule.window",
+      "reported": [],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "51695bdfaad43fec2882009301aace412f6448bc"
+    },
+    "new-flagged-rule": {
+      "current_rule": "rule.deadline-scan",
+      "reported": [
+        "recorded: rule.deadline-scan added (AI summary of R1; quote verified)"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "51695bdfaad43fec2882009301aace412f6448bc"
+    },
+    "text-and-flag": {
+      "current_rule": "rule.window",
+      "reported": [
+        "impact: rules: rule.window text changed since task start (source R1 unchanged)"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "51695bdfaad43fec2882009301aace412f6448bc"
+    },
+    "text-and-flag-off": {
+      "current_rule": "rule.window",
+      "reported": [
+        "impact: rules: rule.window text changed since task start (source R1 unchanged)"
+      ],
+      "synthetic_git_base": "51695bdfaad43fec2882009301aace412f6448bc",
+      "task_head": "f399be0bed0dca312c2ff76fc55c9006703f56d0"
+    }
+  },
+  "source_commit": "e760b39c53522f075b5b550797908a313f5d25fa",
+  "source_tree": "defe826ba0d310949388f920872f476cee1227d0"
+}

@@ -1,0 +1,1 @@
+{"exit": 0, "touched_rule_impacts": 1, "line": "impact: rule.r at a.py:f: owner R1: \"Keep it.\" -> keep to these words; if the code departs from them on purpose, ask the owner before changing either"}

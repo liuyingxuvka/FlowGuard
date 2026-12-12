@@ -1,0 +1,17 @@
+{
+  "parent": "4bf1f90f7668268d5659125baebb2b0198b15477",
+  "tree": "52f4ca43c7ede0bf7b6a50653bc8f7b816069854",
+  "sha256": "4afd02aa0c91c030fc217ac0c18d122c8a3a0d34729896cdff0d6e05ee95f6eb",
+  "author_passed": 25,
+  "author_reaped_descendants": 0,
+  "independent": "accept",
+  "independent_focused_passed": 6,
+  "independent_reaped_descendants": 0,
+  "independent_native_base_install_cases": 4,
+  "prior_author_broad_passed": 236,
+  "product_proof_tree": "f52ca8449e7319974c8360db4a5bcd82abf00ed0",
+  "product_proof_sha256": "03887e865863ad509d448ffd5d810bf2bbe50be4e3e71e86db76d7073a897a74",
+  "independent_fixture_review": "accept",
+  "revised_root_focused_passed": 138,
+  "reported_failure_reproduced_and_fixed": "tests/intent_engine/test_rule_sites.py::test_site_added_is_recorded"
+}

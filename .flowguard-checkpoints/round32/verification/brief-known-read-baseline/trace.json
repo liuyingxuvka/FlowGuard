@@ -1,0 +1,35 @@
+{
+  ".flowguard/known.toml": {
+    "intent/cli.py:_task_preview_inputs -> intent/cli.py:_task_preview_proof -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog -> intent/cli.py:screen -> intent/cli.py:main": 2,
+    "intent/sources.py:_bytes_at -> intent/sources.py:_read_catalog -> intent/sources.py:<lambda> -> intent/sources.py:_held -> intent/sources.py:catalog -> intent/cli.py:_task_preview_inputs -> intent/cli.py:_task_preview_proof": 2,
+    "intent/sources.py:_bytes_at -> intent/cache.py:<listcomp> -> intent/cache.py:structure_context -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog -> intent/cli.py:screen": 1,
+    "intent/sources.py:_bytes_at -> intent/sources.py:_read_catalog -> intent/sources.py:<lambda> -> intent/sources.py:_held -> intent/sources.py:catalog -> intent/sources.py:<lambda> -> intent/owners.py:held": 1,
+    "intent/sources.py:_bytes_at -> intent/sources.py:_read_catalog -> intent/sources.py:<lambda> -> intent/sources.py:_held -> intent/sources.py:catalog -> intent/cli.py:_brief -> intent/cli.py:screen": 1
+  },
+  "app/orders.py": {
+    "structure/store.py:_file_bytes -> structure/store.py:_files -> structure/store.py:_prepare -> structure/store.py:build -> structure/api.py:build -> structure/__init__.py:build -> intent/cli.py:_baseline_preview": 1,
+    "structure/store.py:_file_bytes -> structure/store.py:_files -> intent/cli.py:_task_preview_inputs -> intent/cli.py:_task_preview_proof -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog -> intent/cli.py:screen": 2,
+    "structure/store.py:_file_bytes -> structure/store.py:_files -> intent/owners.py:_static_map_proof -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog -> intent/cli.py:screen": 2
+  },
+  "pyproject.toml": {
+    "structure/store.py:project_config -> intent/config.py:load_config -> intent/cli.py:main": 1,
+    "structure/store.py:project_config -> structure/store.py:ignored -> structure/store.py:mapped -> structure/store.py:_files -> structure/store.py:_prepare -> structure/store.py:build -> structure/api.py:build": 1,
+    "structure/store.py:project_config -> structure/roots.py:config_roots -> structure/roots.py:detect -> structure/store.py:_plan -> structure/store.py:_prepare -> structure/store.py:build -> structure/api.py:build": 1,
+    "structure/store.py:project_config -> structure/roots.py:<dictcomp> -> structure/roots.py:_tool -> structure/roots.py:config_roots -> structure/roots.py:detect -> structure/store.py:_plan -> structure/store.py:_prepare": 3,
+    "structure/store.py:project_config -> structure/store.py:ignored -> structure/store.py:mapped -> structure/store.py:_files -> intent/cli.py:_task_preview_inputs -> intent/cli.py:_task_preview_proof -> intent/cli.py:_baseline_preview": 2,
+    "structure/store.py:project_config -> structure/roots.py:config_roots -> structure/roots.py:detect -> structure/store.py:_plan -> intent/cli.py:_task_preview_inputs -> intent/cli.py:_task_preview_proof -> intent/cli.py:_baseline_preview": 2,
+    "structure/store.py:project_config -> structure/roots.py:<dictcomp> -> structure/roots.py:_tool -> structure/roots.py:config_roots -> structure/roots.py:detect -> structure/store.py:_plan -> intent/cli.py:_task_preview_inputs": 6,
+    "intent/cli.py:_task_preview_inputs -> intent/cli.py:_task_preview_proof -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog -> intent/cli.py:screen -> intent/cli.py:main": 2,
+    "structure/store.py:project_config -> structure/store.py:ignored -> structure/store.py:mapped -> structure/api.py:_git_changed -> intent/owners.py:__init__ -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview": 1,
+    "intent/sources.py:_bytes_at -> intent/cache.py:<listcomp> -> intent/cache.py:structure_context -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog -> intent/cli.py:screen": 1,
+    "structure/store.py:project_config -> structure/store.py:ignored -> structure/store.py:mapped -> structure/store.py:_files -> intent/owners.py:_static_map_proof -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview": 2,
+    "intent/owners.py:_static_map_proof -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog -> intent/cli.py:screen -> intent/cli.py:main": 2,
+    "structure/store.py:project_config -> structure/store.py:ignored -> structure/store.py:mapped -> structure/api.py:_git_changed -> intent/owners.py:_static_map_proof -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview": 2,
+    "structure/store.py:project_config -> structure/store.py:ignored -> intent/owners.py:_ignore -> intent/owners.py:baseline_paths -> intent/owners.py:_static_map_proof -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview": 1,
+    "intent/owners.py:newly_excluded -> intent/owners.py:loosened -> intent/owners.py:<lambda> -> intent/owners.py:stage -> intent/owners.py:static_findings -> intent/cli.py:_baseline_preview -> intent/cli.py:_task_backlog": 1,
+    "intent/deps.py:_pytest_options -> intent/deps.py:test_scope -> intent/run_report.py:_brief_reds -> intent/cli.py:_brief -> intent/cli.py:screen -> intent/cli.py:main": 1,
+    "intent/cli.py:_partial_installation -> intent/cli.py:_brief -> intent/cli.py:screen -> intent/cli.py:main": 1,
+    "intent/cli.py:_pytest_addopts -> intent/cli.py:_plugin_loaded -> intent/cli.py:_partial_installation -> intent/cli.py:_brief -> intent/cli.py:screen -> intent/cli.py:main": 1,
+    "structure/store.py:project_config -> structure/store.py:ignored -> structure/store.py:mapped -> intent/cli.py:_plugin_loaded -> intent/cli.py:_partial_installation -> intent/cli.py:_brief -> intent/cli.py:screen": 1
+  }
+}
