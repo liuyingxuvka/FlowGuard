@@ -67,6 +67,7 @@ class Issue:
                                   # where `files` cannot show it (a rule whose entry it edits: `.flowguard/` is no file
                                   # of a change; a site file its exclude takes out of the map): the before line shows in
                                   # the daily block (8.0 severity policy; `sources.catalog_sites`)
+    review_tables: tuple = ()  # named fingerprints of label and lookup values, without their positions
 
 
 def _findings():
@@ -1234,6 +1235,8 @@ def labels(change, named=None, *, reuse=False):
     whose declaration this change edits (`_table_edited`), so an old disagreement is a `before` line only then, not for
     an edit elsewhere in a file that holds one of them; with `named` only the families with a table of that name
     (`show NAME`)."""
+    from .deps import digest
+
     found = _findings()
     found.ran.add('labels')
     for family in change.graph.label_tables(reuse=reuse):
@@ -1256,6 +1259,11 @@ def labels(change, named=None, *, reuse=False):
         step = (f'derive these tables from one source, or {" and ".join(repairs)}; whether the differences are meant '
                 f"(abbreviations or another purpose) is the owner's decision; if they are, {_leave(name)}")
         fresh = bool(change.baseline) and any(_table_changed(change, table) for table in tables)
+        review_tables = ()
+        if all(table.get('review_whole') for table in tables):
+            review_tables = tuple(sorted(
+                (f'{table["file"]}:{table["name"]}', digest((table['kind'], sorted(table['values'].items()))))
+                for table in tables))
         found.issues.append(Issue(name, 8, f'labels {head["name"]}', text, step, frozenset(),
                                   frozenset(table['file'] for table in tables if _table_edited(change, table)),
                                   family='labels', subject=f'labels {head["name"]}',
@@ -1263,7 +1271,8 @@ def labels(change, named=None, *, reuse=False):
                                           + ', '.join(f'{table["file"]}:{table["name"]}' for table in tables[1:]) + ': '
                                           + _ascii_part('; '.join(parts)), 'derive these tables from one source'),),
                                   fresh=frozenset({''}) if fresh else frozenset(),
-                                  review_sites=tuple(sorted(f'{table["file"]}:{table["name"]}' for table in tables))))
+                                  review_sites=tuple(sorted(f'{table["file"]}:{table["name"]}' for table in tables)),
+                                  review_tables=review_tables))
     return found
 
 
@@ -1354,14 +1363,24 @@ def finding_places(issue):
                                for place in (site if isinstance(site, tuple) else (site,)) if place))
 
 
-REVIEW_VERSION = 'structure-v1:'
+LEGACY_REVIEW_VERSION = 'structure-v1:'
+REVIEW_VERSION = 'structure-v2:'
 REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
 
 
-def review_proof(graph, matches, *, live=False):
+def review_version(fingerprint):
+    version, separator, value = fingerprint.partition(':')
+    prefix = version + separator
+    if prefix in (LEGACY_REVIEW_VERSION, REVIEW_VERSION) and re.fullmatch(r'[0-9a-f]{64}', value):
+        return prefix
+    return ''
+
+
+def review_proof(graph, matches, *, version=REVIEW_VERSION):
     """The versioned proof of one fully located historical structural group, or why it cannot be reviewed."""
-    from ..map.common import content_digest
     from .deps import digest
+    if version not in (LEGACY_REVIEW_VERSION, REVIEW_VERSION):
+        return '', 'the stored review uses an unsupported structural proof'
     if len(matches) != 1:
         return '', 'the structural finding is absent' if not matches else 'the finding name identifies several groups'
     issue = matches[0]
@@ -1377,12 +1396,114 @@ def review_proof(graph, matches, *, live=False):
         row = graph.con.execute('SELECT sha, module, parse_error FROM file WHERE path = ?', (file,)).fetchone()
         if not row or not row[0] or row[2]:
             return '', f'{file} has no complete map evidence'
-        path = graph.root / file
-        if live and (not path.is_file() or content_digest(path) != row[0]):
-            return '', f'{file} changed since the structural check read it'
         sources.append((file, row[0], row[1]))
-    return REVIEW_VERSION + digest((issue.name, issue.family, sites, sorted(issue.nodes), sources,
-                                    issue.review_facts)), ''
+    if version == LEGACY_REVIEW_VERSION:
+        return version + digest((issue.name, issue.family, sites, sorted(issue.nodes), sources, issue.review_facts)), ''
+    facts, problem = _review_member_facts(graph, issue, {file: sha for file, sha, _ in sources})
+    return ('', problem) if problem else (version + digest((issue.name, issue.family, sites, facts)), '')
+
+
+def _review_member_facts(graph, issue, source_hashes):
+    from .sources import site_pin
+
+    if issue.family == 'labels':
+        if tuple(table[0] for table in issue.review_tables) != issue.review_sites:
+            return (), 'the current label check cannot prove every table'
+        return issue.review_tables, ''
+    pins = tuple((site, site_pin(graph, site)) for site in issue.review_sites)
+    if any(pin is None for _, pin in pins):
+        return (), 'the current structural check cannot prove every member declaration'
+    shapes = _review_function_syntax(graph, issue.nodes, source_hashes)
+    if shapes is None:
+        return (), 'the current structural check cannot prove every member syntax'
+    if issue.family == 'copies':
+        return (pins, shapes), ''
+
+    model, _, field = issue.name.partition(':')[2].rpartition('.')
+    operations, problem = graph.review_writer_operations(model, field, issue.files)
+    if problem:
+        return (), problem
+    definition, model_row = graph._models().field(model, field)
+    schema_site = f'{model_row["file"]}:{model}.{field}'
+    if {operation[0] for operation in operations} != set(issue.review_sites) - {schema_site}:
+        return (), 'the current writer check cannot prove every member operation'
+    database = model_row.get('review_database')
+    if database is None:
+        return (), 'the current writer check cannot prove the table database binding'
+    enum, problem = _review_field_enum(graph, model_row['file'], definition['type'])
+    return ((), problem) if problem else ((pins, shapes, operations, tuple(sorted(database.items())), enum), '')
+
+
+def _review_function_syntax(graph, nodes, source_hashes):
+    """Include JS parse boundaries so unchanged tokens cannot hide a changed statement."""
+    from ..map.common import content_digest
+    from ..structure.readers.common import parse
+    from ..structure.readers.ecma import ecma_coverage_keys
+    from ..structure.readers.registry import ECMA, language_for
+    from .deps import digest
+
+    parsed = graph._derived.setdefault('review_parsed', {})
+    signatures = []
+    for ident in sorted(nodes):
+        node = graph.node(ident)
+        if node is None:
+            return None
+        file = node['file']
+        language = language_for(file)
+        if language not in ECMA:
+            continue
+        expected = source_hashes.get(file)
+        key = file, expected
+        if key not in parsed:
+            path = graph.root / file
+            if not expected or not path.is_file():
+                return None
+            data = path.read_bytes()
+            if content_digest(path, data=data) != expected:
+                return None
+            parsed[key] = parse(data, language)
+        proof = ecma_coverage_keys(parsed[key], node['line'], node['end_line'], column=node.get('column'),
+                                   end_column=node.get('end_column'))
+        if proof is None:
+            return None
+        signatures.append((file, node['qual'], digest(proof[0])))
+    return tuple(sorted(signatures))
+
+
+def _review_field_enum(graph, model_file, field_type):
+    from ..structure.readers.prisma import SCALARS, schema_folders
+
+    if field_type in SCALARS:
+        return (), ''
+    schemas = (dict(schema, file=file) for file, schema in graph._schema_rows() if schema.get('kind') == 'prisma')
+    matches = [entry for schema in schema_folders(schemas) if model_file in schema['files']
+               for entry in schema['enums'] if entry['name'] == field_type]
+    if len(matches) != 1:
+        return (), 'the data field has no unique mapped enum definition'
+    entry = matches[0]
+    database, members = entry.get('review_database'), entry.get('review_members')
+    if database is None or members is None:
+        return (), 'the current writer check cannot prove the field enum database binding and members'
+    return (entry['file'], entry['name'], tuple(sorted(database.items())), tuple(map(tuple, members))), ''
+
+
+def review_snapshot_problem(graph, roots, generation):
+    """Check that the evidence about to be saved still describes the live source inventory."""
+    from ..structure import store
+    from .cache import map_generation
+    from .config import load_config
+
+    if load_config(graph.root).roots != roots:
+        return 'the import roots changed since the structural check read them; retry'
+    disk = store._files(graph.root, fresh=True)
+    mapped = dict(graph.con.execute('SELECT path, sha FROM file'))
+    reader, _ = store.stored_readers(graph.con)
+    if mapped != disk['shas'] or reader != disk['tool']:
+        return 'the source inventory changed since the structural check read it; retry'
+    plan = store._plan(graph.con, graph.root, disk, roots, False, {'syspath': {}, 'installed': {}})
+    if not generation or map_generation(graph) != generation:
+        return 'the map changed since the structural check read it; retry'
+    return 'the map inputs changed since the structural check read them; retry' if plan['changes'] else ''
 
 
 def review_matches(graph, issues, entries):
@@ -1404,8 +1525,8 @@ def review_matches(graph, issues, entries):
         if len(same_name) != 1:
             result[name] = ('the finding has conflicting catalog entries', matches)
             continue
-        fingerprint, reason = review_proof(graph, matches)
         review = same_name[0]
+        fingerprint, reason = review_proof(graph, matches, version=review_version(review.fingerprint))
         if fingerprint and (fingerprint != review.fingerprint or review.sites != matches[0].review_sites):
             reason = 'the members or their source evidence changed'
         result[name] = (reason, matches)

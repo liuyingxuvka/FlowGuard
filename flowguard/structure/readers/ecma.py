@@ -1827,7 +1827,7 @@ def extract(root, rel, data, module, is_test):
         value = unwrap(value)
         if value is None or value.type != 'object':
             return None
-        table, written, whole = {}, {}, True
+        table, written, whole, distinct = {}, {}, True, True
         for pair in value.named_children:
             if pair.type in COMMENTS:
                 continue
@@ -1837,11 +1837,12 @@ def extract(root, rel, data, module, is_test):
             if name is None:
                 whole = False
                 continue
+            distinct &= name not in table
             item = unwrap(field(pair, 'value'))
             known, found = signed_literal(item, source)
             table[name] = found if known else None
             written[name] = text(item, source) if known else None
-        return (table, written, whole) if table else None
+        return (table, written, whole, distinct) if table else None
 
     def option_list(value):
         """({key: label}, {key: the label as the source spells it}) of a module-level `const NAME = [{ value: 'K',
@@ -1850,25 +1851,34 @@ def extract(root, rel, data, module, is_test):
         value = unwrap(value)
         if value is None or value.type != 'array' or not value.named_children:
             return None
-        table, written = {}, {}
+        table, written, complete = {}, {}, True
         for item in value.named_children:
             item = unwrap(item)
             if item is None or item.type != 'object':
                 return None
-            spelled = {}
+            spelled, properties = {}, []
             for pair in item.named_children:
+                if pair.type in COMMENTS:
+                    continue
                 key = field(pair, 'key') if pair.type == 'pair' else None
                 if key is not None and key.type == 'property_identifier':
+                    name = text(key, source)
+                    properties.append(name)
                     node = unwrap(field(pair, 'value'))
                     known, found = literal(node, source)
                     if known and isinstance(found, str):
-                        spelled[text(key, source)] = found, text(node, source)
+                        spelled[name] = found, text(node, source)
+                else:
+                    complete = False
             key = next((spelled[name][0] for name in OPTION_KEYS if name in spelled), None)
             label = next((spelled[name] for name in OPTION_LABELS if name in spelled), None)
             if key is None or label is None:
                 return None
+            complete &= key not in table and len(set(properties)) == len(properties)
+            complete &= sum(name in OPTION_KEYS for name in properties) == 1
+            complete &= sum(name in OPTION_LABELS for name in properties) == 1
             table[key], written[key] = label
-        return table, written
+        return table, written, complete
 
     class_fields = {}
 
@@ -2137,11 +2147,12 @@ def extract(root, rel, data, module, is_test):
         if node.type == 'variable_declarator' and not scope and field(node, 'name') is not None \
                 and field(node, 'name').type == 'identifier' and (table := const_table(field(node, 'value'))) is not None:
             out['const_tables'].append(dict(name=text(field(node, 'name'), source), file=rel, values=table[0],
-                                            written=table[1], whole=table[2], **position(node, source)))
+                                            written=table[1], whole=table[2], review_whole=table[2] and table[3],
+                                            **position(node, source)))
         if node.type == 'variable_declarator' and not scope and field(node, 'name') is not None \
                 and field(node, 'name').type == 'identifier' and (table := option_list(field(node, 'value'))):
             out['option_lists'].append(dict(name=text(field(node, 'name'), source), file=rel, values=table[0],
-                                            written=table[1], **position(node, source)))
+                                            written=table[1], review_whole=table[2], **position(node, source)))
         if node.type == 'number' and (found := number_context(node))[0]:
             out['numbers'].append(dict(node=owner, file=rel, value=found[1], context=found[0],
                                        function=named_scope(scope), **position(node, source)))
@@ -2177,6 +2188,11 @@ def extract(root, rel, data, module, is_test):
                         parameters=list(parameters), shadows=sorted(shadows), resolved=None,
                         positional_arg_count=len(args.named_children) if args else 0, keyword_count=0,
                         boolop_or_nonfinal=False, **position(node, source))
+            if args is not None:
+                direct = {text(value, source) for arg in args.named_children
+                          if (value := unwrap(arg)) is not None and value.type == 'identifier'} - local_shadows
+                if direct:
+                    call['direct_arguments'] = direct
             if not callee or callee.type != 'identifier' or node.type == 'new_expression':
                 call['reason'] = 'member/computed/constructor dispatch requires semantic context'
             elif spelling in parameters or spelling in shadows:
@@ -2208,6 +2224,13 @@ def extract(root, rel, data, module, is_test):
                 assignment = dict(node=owner, file=rel, target=text(target, source), field=key or '',
                     value=val, literal=known, operation='write', form=form,
                     binding_mutation=node.type in ('assignment_expression','augmented_assignment_expression','update_expression') and target.type=='identifier', **position(node, source))
+                if form == 'declarator' and not scope and target.type == 'identifier' \
+                        and (kind := field(node.parent, 'kind')) is not None and kind.type == 'const':
+                    holder = node.parent.parent
+                    if holder.type == 'program':
+                        assignment['module_const'] = 'local'
+                    elif holder.type == 'export_statement' and holder.parent.type == 'program':
+                        assignment['module_const'] = 'exported'
                 if assignment['binding_mutation'] and assignment['target'] in local_shadows:
                     assignment['local_binding_mutation'] = True
                 if form == 'member' and (receiver := field(target, 'object')) is not None:
@@ -2258,6 +2281,11 @@ def extract(root, rel, data, module, is_test):
     names, mutations = scoped_names(tree.root_node)
     visit(tree.root_node, shadows=frozenset(names | mutations))
     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']
+    possible_objects = {row['name'] for row in out['value_sets'] if row['kind'] == 'const-object'}
+    possible_objects.update(row['alias'] for row in out['bindings'] if row['name'] not in ('default', '*'))
+    for call in out['syntax_calls']:
+        if arguments := possible_objects.intersection(call.pop('direct_arguments', ())):
+            call['direct_arguments'] = sorted(arguments)
     if 'prisma_delete_dispatches' in out and ('Promise' in local_functions(tree.root_node) or
             any(row['alias'] == 'Promise' for row in out['bindings'])):
         del out['prisma_delete_dispatches']

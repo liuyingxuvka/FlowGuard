@@ -20,6 +20,10 @@ BLOCK = re.compile(r'^\s*(model|view|type|enum)\s+([A-Za-z_]\w*)\s*\{\s*$')
 FIELD = re.compile(r'^\s*([A-Za-z_]\w*)\s+([A-Za-z_]\w*(?:\([^)]*\))?)(\[\])?(\?)?(?:\s+(.*))?$')
 MAP = re.compile(r'@map\(\s*(?:name\s*:\s*)?"([^"]*)"')
 BLOCK_MAP = re.compile(r'@@map\(\s*(?:name\s*:\s*)?"([^"]*)"')
+_MAPPED_NAME = r'\(\s*(?:name\s*:\s*)?"((?:\\.|[^"\\])*)"\s*\)'
+_REVIEW_BLOCK_ATTRIBUTE = re.compile(r'@@(map|schema)\b')
+_REVIEW_BLOCK_BINDING = re.compile(r'@@(map|schema)\s*' + _MAPPED_NAME + r'\s*(?://.*)?')
+_REVIEW_ENUM_MEMBER = re.compile(r'([A-Za-z_]\w*)(?:\s*@map\s*' + _MAPPED_NAME + r')?\s*(?://.*)?')
 ON_DELETE = re.compile(r'@relation\(.*\bonDelete\s*:\s*(\w+)')
 OUTPUT = re.compile(r'\boutput\s*=\s*"([^"]*)"')
 # The datasource's url: env("NAME") or a literal string.
@@ -54,6 +58,20 @@ def relation(attributes: str):
     return dict(name=name.group(1) if name else '', fields=_list(body, 'fields'), references=_list(body, 'references'))
 
 
+def _review_binding(block, line):
+    """Keep the exact named database binding, or mark its evidence incomplete."""
+    attribute = _REVIEW_BLOCK_ATTRIBUTE.match(line)
+    database = block['review_database']
+    if attribute is None or database is None:
+        return
+    name = attribute.group(1)
+    bound = _REVIEW_BLOCK_BINDING.fullmatch(line)
+    if bound is None or name in database:
+        block['review_database'] = None
+    else:
+        database[name] = bound.group(2)
+
+
 def read(text: str) -> dict:
     """Models (with fields), enums, the datasource provider and url (`env:NAME` or the literal) and the
     generators' `output` folders (as written, relative to the schema's folder) of one schema text."""
@@ -64,6 +82,9 @@ def read(text: str) -> dict:
         body = '\n'.join(block.pop('text'))
         block['end'] = end
         block['fp'] = hashlib.sha256(' '.join(body.split()).encode()).hexdigest()[:20]
+        members = block.get('review_members')
+        if members is not None and (not members or len({name for name, _ in members}) != len(members)):
+            block['review_members'] = None
         (enums if block['kind'] == 'enum' else models).append(block)
 
     for number, raw in enumerate(text.splitlines(), 1):
@@ -94,7 +115,10 @@ def read(text: str) -> dict:
                 continue
             if (found := BLOCK.match(line)):
                 kind, name = found.groups()
-                block = dict(kind=kind, name=name, line=number, end=number, table=name, mapped=False, fields=[], text=[])
+                block = dict(kind=kind, name=name, line=number, end=number, table=name, mapped=False,
+                             fields=[], text=[], review_database={})
+                if kind == 'enum':
+                    block['review_members'] = []
             continue
         block['text'].append(line)
         if line.strip() == '}':
@@ -104,13 +128,21 @@ def read(text: str) -> dict:
         stripped = line.strip()
         if not stripped:
             continue
-        if block['kind'] == 'enum':
-            if not stripped.startswith('@@'):
-                block['fields'].append(dict(name=stripped.split()[0], line=number))
-            continue
         if stripped.startswith('@@'):
-            if (found := BLOCK_MAP.search(stripped)):
+            _review_binding(block, raw.strip())
+            if block['kind'] != 'enum' and (found := BLOCK_MAP.search(stripped)):
                 block['table'], block['mapped'] = found.group(1), True
+            continue
+        if block['kind'] == 'enum':
+            block['fields'].append(dict(name=stripped.split()[0], line=number))
+            members = block['review_members']
+            if members is not None:
+                found = _REVIEW_ENUM_MEMBER.fullmatch(raw.strip())
+                if found is None:
+                    block['review_members'] = None
+                else:
+                    name, mapped = found.groups()
+                    members.append((name, name if mapped is None else mapped))
             continue
         found = FIELD.match(line)
         if not found:

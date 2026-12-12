@@ -2525,7 +2525,8 @@ def _loaded_map_stage(saved):
     issues = [Issue(**dict(issue, nodes=frozenset(issue['nodes']), files=frozenset(issue['files']),
                            fresh=frozenset(issue['fresh']), parts=tuples(issue['parts']), detail=tuples(issue['detail']),
                            held_files=tuples(issue['held_files']), review_sites=tuple(issue.get('review_sites', ())),
-                           review_facts=tuples(issue.get('review_facts', ()))))
+                           review_facts=tuples(issue.get('review_facts', ())),
+                           review_tables=tuples(issue.get('review_tables', ()))))
               for issue in saved['issues']]
     lines = [Line(**dict(line, places=tuples(line['places']), detail=tuples(line['detail']))) for line in saved['lines']]
     return Findings(issues=issues, lines=lines, stats=saved['stats'].copy(), ran=set(saved['ran']))
