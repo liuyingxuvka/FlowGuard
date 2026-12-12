@@ -1,0 +1,818 @@
+{
+  "source": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "status": "reconstructed draft; original forms taxonomy unavailable",
+  "counting_convention": "Normalize a distinct writable standalone schema or independently interpreted variant to one semantic id. Record within-form controls separately. Treat aliases, list members and combinations as the same form. Keep archive creation via the supported command; protect existing bytes. Keep generated setup, proof, records and private caches out of the curated rows.",
+  "counts": {
+    "baseline_forms": 51,
+    "baseline_forms_by_category": {
+      "archive-command": 5,
+      "catalog": 6,
+      "citation": 7,
+      "configuration": 11,
+      "ledger": 2,
+      "markdown": 5,
+      "python-intent": 8,
+      "source-comment": 7
+    },
+    "recorded_within_form_controls": 24,
+    "baseline_forms_plus_recorded_controls": 75
+  },
+  "forms": [
+    {
+      "id": "config.roots",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] roots",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Read declared package roots along with mapped source roots.",
+      "value_type": "an array of strings"
+    },
+    {
+      "id": "config.intent",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] intent",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Use a repository location for the executable declarations.",
+      "value_type": "a string"
+    },
+    {
+      "id": "config.exclude",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] exclude",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Omit named paths from source reads and change comparisons.",
+      "value_type": "an array of strings"
+    },
+    {
+      "id": "config.authority_docs",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] authority_docs",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Allow named documents to supply rule-source quotations.",
+      "value_type": "an array of strings"
+    },
+    {
+      "id": "config.screen_lines",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] screen_lines",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Control the compact show view before listing the full detail.",
+      "value_type": "an integer"
+    },
+    {
+      "id": "config.check_lines",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] check_lines",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Accept and validate this old report value. No report consumer uses it at this pin.",
+      "value_type": "an integer",
+      "status": "accepted but inert"
+    },
+    {
+      "id": "config.skip_policy",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] skip_policy",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Set limits on pytest skips and xfails.",
+      "value_type": "a string"
+    },
+    {
+      "id": "config.propagate",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] propagate",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Recognize named TS or JS functions that pass on a caught error unchanged.",
+      "value_type": "an array of strings"
+    },
+    {
+      "id": "config.archives",
+      "category": "configuration",
+      "syntax": "[tool.flowguard] archives",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_excluded_files.py",
+      "purpose": "Declare archival paths while retaining their map facts.",
+      "value_type": "an array of strings"
+    },
+    {
+      "id": "config.ledger.paths",
+      "category": "configuration",
+      "syntax": "[tool.flowguard.ledger] paths",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_ledger.py",
+      "purpose": "Restrict ledger coverage while leaving the map intact."
+    },
+    {
+      "id": "config.ledger.exclude",
+      "category": "configuration",
+      "syntax": "[tool.flowguard.ledger] exclude",
+      "owner": "flowguard/intent/config.py:load_config",
+      "evidence": "tests/intent_engine/test_ledger.py",
+      "purpose": "Exclude patterns only from fallback accounting."
+    },
+    {
+      "id": "comment.same.function",
+      "category": "source-comment",
+      "syntax": "flowguard: same NAME above a function",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Compare an observed implementation in the named group.",
+      "languages": "Python and JS/TS"
+    },
+    {
+      "id": "comment.same.reference",
+      "category": "source-comment",
+      "syntax": "flowguard: same NAME ref above a function",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Select the one reference implementation.",
+      "languages": "Python and JS/TS"
+    },
+    {
+      "id": "comment.same.literal",
+      "category": "source-comment",
+      "syntax": "flowguard: same NAME above a module literal assignment",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Compare named literal definitions statically.",
+      "languages": "Python"
+    },
+    {
+      "id": "comment.writers",
+      "category": "source-comment",
+      "syntax": "flowguard: writers Model.field function[,path:function]",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Declare which functions may write a field.",
+      "languages": "Python and JS/TS"
+    },
+    {
+      "id": "comment.together",
+      "category": "source-comment",
+      "syntax": "flowguard: together Model.field Partner.field[,Partner.field]",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Enforce the co-written fields of a write operation.",
+      "languages": "Python and JS/TS"
+    },
+    {
+      "id": "comment.states",
+      "category": "source-comment",
+      "syntax": "flowguard: states Class.field = literal | literal",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Declare allowed statically readable values written to a Python field.",
+      "languages": "Python"
+    },
+    {
+      "id": "comment.event",
+      "category": "source-comment",
+      "syntax": "flowguard: event NAME(parameters)",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Name an observation point for a Flow or scenario.",
+      "languages": "Python"
+    },
+    {
+      "id": "markdown.about",
+      "category": "markdown",
+      "syntax": "<!-- flowguard: about PATH[:symbol] -->",
+      "owner": "flowguard/intent/docs.py:markers,regions,generated",
+      "evidence": "tests/intent_engine/test_docs.py",
+      "purpose": "Tie a Markdown section to a code site or to a repository path."
+    },
+    {
+      "id": "markdown.generate.fields",
+      "category": "markdown",
+      "syntax": "<!-- flowguard: generate fields MODEL --> ... <!-- flowguard: end -->",
+      "owner": "flowguard/intent/docs.py:markers,regions,generated",
+      "evidence": "tests/intent_engine/test_docs.py",
+      "purpose": "Generate a model field and column table."
+    },
+    {
+      "id": "markdown.generate.values",
+      "category": "markdown",
+      "syntax": "<!-- flowguard: generate values NAME --> ... <!-- flowguard: end -->",
+      "owner": "flowguard/intent/docs.py:markers,regions,generated",
+      "evidence": "tests/intent_engine/test_docs.py",
+      "purpose": "Generate the declared value set."
+    },
+    {
+      "id": "markdown.generate.functions",
+      "category": "markdown",
+      "syntax": "<!-- flowguard: generate functions PATH --> ... <!-- flowguard: end -->",
+      "owner": "flowguard/intent/docs.py:markers,regions,generated",
+      "evidence": "tests/intent_engine/test_docs.py",
+      "purpose": "Generate signatures of named functions and methods."
+    },
+    {
+      "id": "markdown.generate.constants",
+      "category": "markdown",
+      "syntax": "<!-- flowguard: generate constants PATH --> ... <!-- flowguard: end -->",
+      "owner": "flowguard/intent/docs.py:markers,regions,generated",
+      "evidence": "tests/intent_engine/test_docs.py",
+      "purpose": "Generate module literal constants already present in the map."
+    },
+    {
+      "id": "sdk.rule",
+      "category": "python-intent",
+      "syntax": "@rule(ID, decides=KEY, source=SOURCE, fields=SCHEMA)",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Declare a separate predicate on typed inputs and a source."
+    },
+    {
+      "id": "sdk.row",
+      "category": "python-intent",
+      "syntax": "RULE.rows(row(**values, expect=result, why=reason))",
+      "owner": "flowguard/intent/api.py:row,Rule.rows",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Preserve a literal example in an executable decision."
+    },
+    {
+      "id": "sdk.refused",
+      "category": "python-intent",
+      "syntax": "row(..., expect=Refused(ExceptionType, contains=words), ...)",
+      "owner": "flowguard/intent/api.py:Refused",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Require an actual exception with its expected message evidence."
+    },
+    {
+      "id": "sdk.states",
+      "category": "python-intent",
+      "syntax": "states(MODULE:CLASS.FIELD, literals, source=SOURCE)",
+      "owner": "flowguard/intent/api.py:states",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Check allowed field states through the separate Python intent API."
+    },
+    {
+      "id": "sdk.flow",
+      "category": "python-intent",
+      "syntax": "flow(ID, source=SOURCE, nodes=nodes, edges=edges, relations=relations)",
+      "owner": "flowguard/intent/api.py:flow",
+      "evidence": "tests/intent_engine/test_flow_model.py",
+      "purpose": "Register an explicit graph over real observations."
+    },
+    {
+      "id": "sdk.flow.node",
+      "category": "python-intent",
+      "syntax": "Node(name, anchor, phase, occurrence, start, end, model, caller)",
+      "owner": "flowguard/intent/flow.py:Node",
+      "evidence": "tests/intent_engine/test_flow_model.py",
+      "purpose": "Select an event and its role inside a graph."
+    },
+    {
+      "id": "sdk.flow.read",
+      "category": "python-intent",
+      "syntax": "Read(node, field, occurrence, view, equals)",
+      "owner": "flowguard/intent/flow.py:Read",
+      "evidence": "tests/intent_engine/test_flow_lower_projection.py",
+      "purpose": "Select a real value obtained at an event."
+    },
+    {
+      "id": "sdk.flow.relation",
+      "category": "python-intent",
+      "syntax": "Relation(rule, inputs, actual, on)",
+      "owner": "flowguard/intent/flow.py:Relation",
+      "evidence": "tests/intent_engine/test_flow_model.py",
+      "purpose": "Compare a rule with explicit readings within one Flow."
+    },
+    {
+      "id": "source.catalog-ref",
+      "category": "citation",
+      "syntax": "rule.ID",
+      "owner": "flowguard/intent/sources.py:parse",
+      "evidence": "tests/intent_engine/test_sources_strict.py",
+      "purpose": "Find a rule through its catalog entry.",
+      "scope": "SDK"
+    },
+    {
+      "id": "source.exact-request",
+      "category": "citation",
+      "syntax": "R-ID \"words\"",
+      "owner": "flowguard/intent/sources.py:parse",
+      "evidence": "tests/intent_engine/test_sources_strict.py",
+      "purpose": "Cite matching archived owner words.",
+      "scope": "SDK and catalogs"
+    },
+    {
+      "id": "source.picked",
+      "category": "citation",
+      "syntax": "R-ID picked \"words\"",
+      "owner": "flowguard/intent/sources.py:parse",
+      "evidence": "tests/intent_engine/test_sources_strict.py",
+      "purpose": "Cite only the accepted words of an option.",
+      "scope": "SDK and catalogs"
+    },
+    {
+      "id": "source.document",
+      "category": "citation",
+      "syntax": "doc PATH \"words\"",
+      "owner": "flowguard/intent/sources.py:parse",
+      "evidence": "tests/intent_engine/test_sources_strict.py",
+      "purpose": "Cite the matching text in an authority document.",
+      "scope": "SDK and catalogs"
+    },
+    {
+      "id": "source.legacy-owner",
+      "category": "citation",
+      "syntax": "owner R-ID[: detail]",
+      "owner": "flowguard/intent/sources.py:parse",
+      "evidence": "tests/intent_engine/test_sources_strict.py",
+      "purpose": "Apply the older owner-record syntax, which the SDK continues to accept.",
+      "scope": "SDK"
+    },
+    {
+      "id": "source.assumed",
+      "category": "citation",
+      "syntax": "assumed: TEXT",
+      "owner": "flowguard/intent/sources.py:parse",
+      "evidence": "tests/intent_engine/test_sources_strict.py",
+      "purpose": "Declare an assumption without owner authority.",
+      "scope": "SDK"
+    },
+    {
+      "id": "source.lesson",
+      "category": "citation",
+      "syntax": "lesson: TEXT",
+      "owner": "flowguard/intent/sources.py:parse",
+      "evidence": "tests/intent_engine/test_sources_strict.py",
+      "purpose": "Declare evidence or rationale without owner authority.",
+      "scope": "SDK"
+    },
+    {
+      "id": "catalog.rule",
+      "category": "catalog",
+      "syntax": "[rule.ID] with text and source",
+      "owner": "flowguard/intent/sources.py:_rule_entry",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Maintain an owner rule as connected to its own text evidence."
+    },
+    {
+      "id": "catalog.known.leave",
+      "category": "catalog",
+      "syntax": "[known.ID] act = \"leave\"",
+      "owner": "flowguard/intent/sources.py:_known_entry,add_known",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Record a choice to leave a known matter as it is.",
+      "fields": [
+        "sites",
+        "why",
+        "act"
+      ],
+      "other_addressable_fields": [
+        "source",
+        "finding",
+        "fix"
+      ],
+      "computer_generated": []
+    },
+    {
+      "id": "catalog.known.ask",
+      "category": "catalog",
+      "syntax": "[known.ID] act = \"ask\"",
+      "owner": "flowguard/intent/sources.py:_known_entry,add_known",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Record the owner question and optionally when it was actually asked.",
+      "fields": [
+        "sites",
+        "why",
+        "act",
+        "ask",
+        "asked"
+      ],
+      "other_addressable_fields": [
+        "source",
+        "finding",
+        "fix"
+      ],
+      "computer_generated": []
+    },
+    {
+      "id": "catalog.known.fix",
+      "category": "catalog",
+      "syntax": "[known.ID] act = \"fix\"",
+      "owner": "flowguard/intent/sources.py:_known_entry,add_known",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Record confirmed work needed when its site changes.",
+      "fields": [
+        "sites",
+        "why",
+        "act",
+        "fix"
+      ],
+      "other_addressable_fields": [
+        "source",
+        "finding",
+        "fix"
+      ],
+      "computer_generated": []
+    },
+    {
+      "id": "catalog.known.ignore",
+      "category": "catalog",
+      "syntax": "[known.ID] act = \"ignore\"",
+      "owner": "flowguard/intent/sources.py:_known_entry,add_known",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Record an allowed choice to suppress a matching automatic structure finding.",
+      "fields": [
+        "sites",
+        "why",
+        "act",
+        "finding"
+      ],
+      "other_addressable_fields": [
+        "source",
+        "finding",
+        "fix"
+      ],
+      "computer_generated": []
+    },
+    {
+      "id": "catalog.known.reviewed",
+      "category": "catalog",
+      "syntax": "[known.ID] act = \"reviewed\"",
+      "owner": "flowguard/intent/sources.py:_known_entry,add_known",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Record real review evidence for an eligible tracked structure finding.",
+      "fields": [
+        "sites",
+        "why",
+        "act",
+        "finding",
+        "evidence"
+      ],
+      "other_addressable_fields": [
+        "source",
+        "finding",
+        "fix"
+      ],
+      "computer_generated": [
+        "reviewed_at",
+        "fingerprint"
+      ]
+    },
+    {
+      "id": "ledger.listed",
+      "category": "ledger",
+      "syntax": "[\"FILE:FUNCTION:CAUGHT\"] count, reason, rule={file,text}",
+      "owner": "flowguard/intent/ledger.py:parse,evaluate",
+      "evidence": "tests/intent_engine/test_ledger.py",
+      "purpose": "Record an authorized catch or other supported fallback with its written basis."
+    },
+    {
+      "id": "ledger.legacy-reviewed",
+      "category": "ledger",
+      "syntax": "existing legacy entry reviewed = \"reason\"",
+      "owner": "flowguard/intent/ledger.py:parse,evaluate",
+      "evidence": "tests/intent_engine/test_ledger.py",
+      "purpose": "Record why an existing supported legacy handler may remain."
+    },
+    {
+      "id": "archive.request",
+      "category": "archive-command",
+      "syntax": "req add FILE --id ID",
+      "owner": "flowguard/map/requests.py:store_request",
+      "evidence": "tests/test_owner_archive.py",
+      "purpose": "Add the exact bytes the owner wrote.",
+      "mode": "use the owner-controlled command; preserve existing archive bytes"
+    },
+    {
+      "id": "archive.typed-choice",
+      "category": "archive-command",
+      "syntax": "req add REPLY --offer OPTIONS --picked TEXT",
+      "owner": "flowguard/map/requests.py:store_choice",
+      "evidence": "tests/test_owner_archive.py",
+      "purpose": "Record an exact typed owner reply and provenance for the chosen option.",
+      "mode": "use the owner-controlled command; preserve existing archive bytes"
+    },
+    {
+      "id": "archive.selected-choice",
+      "category": "archive-command",
+      "syntax": "req add REPLY --offer OPTIONS --picked TEXT --selected",
+      "owner": "flowguard/map/requests.py:store_choice",
+      "evidence": "tests/test_owner_archive.py",
+      "purpose": "Record a selection when the owner did not type a reply.",
+      "mode": "use the owner-controlled command; preserve existing archive bytes"
+    },
+    {
+      "id": "archive.supersession",
+      "category": "archive-command",
+      "syntax": "req add FILE --supersedes OLD",
+      "owner": "flowguard/map/requests.py:store_request,store_choice",
+      "evidence": "tests/test_owner_archive.py",
+      "purpose": "Record a replacement without changing the previous archive body.",
+      "mode": "use the owner-controlled command; preserve existing archive bytes"
+    },
+    {
+      "id": "archive.retirement",
+      "category": "archive-command",
+      "syntax": "req retire ID --not-owner [--note TEXT]",
+      "owner": "flowguard/map/requests.py:retire_request",
+      "evidence": "tests/test_owner_archive.py",
+      "purpose": "Record retirement when the maintainer identifies wrongly attributed words.",
+      "mode": "use the owner-controlled command; preserve existing archive bytes"
+    }
+  ],
+  "within_form_controls": [
+    {
+      "id": "comment.same.inputs-context",
+      "category": "source-comment",
+      "syntax": "same NAME(inputs; context)",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Describe input roles and separate context parameters."
+    },
+    {
+      "id": "comment.same.parameter-alias",
+      "category": "source-comment",
+      "syntax": "same NAME(canonical=source)",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Bind a differently named Python parameter to the shared input."
+    },
+    {
+      "id": "comment.same.output",
+      "category": "source-comment",
+      "syntax": "same NAME(...) -> name: type",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Declare the compared output and validate its type."
+    },
+    {
+      "id": "comment.same.projection",
+      "category": "source-comment",
+      "syntax": "same NAME -> result[0] or result.member",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Compare a selected return component."
+    },
+    {
+      "id": "comment.same.fields",
+      "category": "source-comment",
+      "syntax": "same NAME fields field=expression",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Read rule fields directly from observed arguments."
+    },
+    {
+      "id": "comment.observed.calibrated-by",
+      "category": "source-comment",
+      "syntax": "same or event ... calibrated_by=pytest-nodeid",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Bind an explicit native test for the case."
+    },
+    {
+      "id": "comment.together.operation",
+      "category": "source-comment",
+      "syntax": "together A B on=create or on=update",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Check only the indicated operation."
+    },
+    {
+      "id": "comment.together.partner-literal",
+      "category": "source-comment",
+      "syntax": "together A B=value",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Check that the partner field receives the specified value."
+    },
+    {
+      "id": "comment.together.exception",
+      "category": "source-comment",
+      "syntax": "together A B except=path:function(reason)",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "tests/intent_engine/test_anchors.py",
+      "purpose": "Preserve an authorized exception with its recorded reason."
+    },
+    {
+      "id": "sdk.rule.overrides",
+      "category": "python-intent",
+      "syntax": "overrides=RULE",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Explicitly resolve disagreeing decisions in the selected rule order."
+    },
+    {
+      "id": "sdk.rule.supersedes",
+      "category": "python-intent",
+      "syntax": "supersedes=RULE",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Replace old rules and inherit the applicable old homes."
+    },
+    {
+      "id": "sdk.rule.total",
+      "category": "python-intent",
+      "syntax": "total=True",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Require every declared partition case to have a rule answer."
+    },
+    {
+      "id": "sdk.rule.uses",
+      "category": "python-intent",
+      "syntax": "uses=[RULE]",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Declare lower rule dependencies used by explicit scenarios."
+    },
+    {
+      "id": "sdk.rule.confirmed",
+      "category": "python-intent",
+      "syntax": "confirmed=REQUEST",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Apply the older manual owner-record confirmation route."
+    },
+    {
+      "id": "sdk.rule.equivalent",
+      "category": "python-intent",
+      "syntax": "equivalent=(\"file.py:line\", \"reason\")",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Document decision sites whose tracked mutant is equivalent."
+    },
+    {
+      "id": "sdk.rule.quote",
+      "category": "python-intent",
+      "syntax": "quote=WORDS",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Ask the legacy source verifier to check an explicit quotation."
+    },
+    {
+      "id": "sdk.rule.anchor",
+      "category": "python-intent",
+      "syntax": "anchor=NAME or anchor=(NAME, ...)",
+      "owner": "flowguard/intent/api.py:rule",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Bind the rule to marked code locations."
+    },
+    {
+      "id": "sdk.row.retired",
+      "category": "python-intent",
+      "syntax": "row(..., retired=reason)",
+      "owner": "flowguard/intent/api.py:row,Rule.live_rows",
+      "evidence": "tests/intent_engine/test_engine.py",
+      "purpose": "Preserve an old case and record why it no longer applies."
+    },
+    {
+      "id": "catalog.known-site-symbol",
+      "category": "catalog",
+      "syntax": "known-site-symbol",
+      "owner": "flowguard/intent/sources.py:_known_entry",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Attach the entry to a named source site."
+    },
+    {
+      "id": "catalog.known-site-document",
+      "category": "catalog",
+      "syntax": "known-site-document",
+      "owner": "flowguard/intent/sources.py:_known_entry",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Attach the entry to a Markdown document."
+    },
+    {
+      "id": "catalog.known-finding",
+      "category": "catalog",
+      "syntax": "known-finding",
+      "owner": "flowguard/intent/sources.py:_known_entry",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Name the result the tool can track."
+    },
+    {
+      "id": "catalog.known-fix-text",
+      "category": "catalog",
+      "syntax": "known-fix-text",
+      "owner": "flowguard/intent/sources.py:_known_entry",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Keep the intended correction in the saved record."
+    },
+    {
+      "id": "catalog.known-asked",
+      "category": "catalog",
+      "syntax": "known-asked",
+      "owner": "flowguard/intent/sources.py:_known_entry",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Record the date an owner question was asked."
+    },
+    {
+      "id": "catalog.known-source",
+      "category": "catalog",
+      "syntax": "known-source",
+      "owner": "flowguard/intent/sources.py:_known_entry",
+      "evidence": "tests/intent_engine/test_catalog.py",
+      "purpose": "Cite supporting words."
+    }
+  ],
+  "read_only_or_out_of_scope": [
+    {
+      "id": "source.sensor-owner",
+      "category": "excluded",
+      "syntax": "flowguard: sensor / owner",
+      "owner": "flowguard/intent/anchor_syntax.py:source_facts,foreign_owners",
+      "evidence": "",
+      "purpose": "Preserve old rejection and a rewrite step.",
+      "state": "refusal-only"
+    },
+    {
+      "id": "sdk.removed-5",
+      "category": "excluded",
+      "syntax": "precedes, guarded_by, transitions, Transition, flow(transitions=), checks, distinct, structure_rule, allow, pytest.mark.rule",
+      "owner": "flowguard/intent/api.py:REMOVED",
+      "evidence": "",
+      "purpose": "Keep the historical refusal and migration guidance.",
+      "state": "refusal-only"
+    },
+    {
+      "id": "ledger.old-sections",
+      "category": "excluded",
+      "syntax": "[structure] and [unverified]",
+      "owner": "flowguard/intent/ledger.py:REMOVED_SECTIONS",
+      "evidence": "",
+      "purpose": "Recognize removed ledgers and name the replacement or source check.",
+      "state": "refusal-only"
+    },
+    {
+      "id": "ledger.legacy-seed",
+      "category": "excluded",
+      "syntax": "rule = \"legacy\" / prior \"旧账\"",
+      "owner": "flowguard/intent/ledger.py:parse,evaluate",
+      "evidence": "",
+      "purpose": "Read seeded fallbacks and allow authorized reductions. New unsupported handlers cannot become legacy by editing the field.",
+      "state": "generated-seed or historical alias"
+    },
+    {
+      "id": "known.review-proof",
+      "category": "excluded",
+      "syntax": "reviewed_at and fingerprint",
+      "owner": "flowguard/intent/sources.py:_new_review",
+      "evidence": "",
+      "purpose": "Bind a reviewed finding to generated structural evidence.",
+      "state": "generated proof"
+    },
+    {
+      "id": "archive.raw",
+      "category": "excluded",
+      "syntax": ".flowguard/requests/ID.md, offers/ID.md and their receipts",
+      "owner": "flowguard/map/requests.py",
+      "evidence": "",
+      "purpose": "Read typed owner words, the separately attributed offer and immutable metadata from the archive.",
+      "state": "immutable existing inputs"
+    },
+    {
+      "id": "docs.generated-body",
+      "category": "excluded",
+      "syntax": "body between generate and end",
+      "owner": "flowguard/intent/docs.py:rewrite",
+      "evidence": "",
+      "purpose": "Regenerate the region from checked source.",
+      "state": "generated body"
+    },
+    {
+      "id": "setup.integration",
+      "category": "excluded",
+      "syntax": "AGENTS.md block, older CLAUDE.md block, sentinel, pytest enable marker, CI and npm wiring",
+      "owner": "flowguard/intent/cli.py:init",
+      "evidence": "",
+      "purpose": "Install or maintain the wired tool paths using the existing setup contract.",
+      "state": "setup outputs with a separate paths gate"
+    },
+    {
+      "id": "cache",
+      "category": "excluded",
+      "syntax": ".flowguard/cache/{map,task}.sqlite, Git baseline and local receipts",
+      "owner": "flowguard/intent/cache.py",
+      "evidence": "",
+      "purpose": "Rebuild and record local verification state.",
+      "state": "generated local state"
+    },
+    {
+      "id": "native.settings",
+      "category": "excluded",
+      "syntax": "pytest/addopts, Python search roots, npm package setup, tsconfig, schemas and tests",
+      "owner": "flowguard/structure/roots.py:config_roots",
+      "evidence": "",
+      "purpose": "Read ordinary project configuration and source for analysis.",
+      "state": "external source formats"
+    },
+    {
+      "id": "sdk.value-helper",
+      "category": "excluded",
+      "syntax": "D(...)",
+      "owner": "flowguard/intent/api.py",
+      "evidence": "",
+      "purpose": "Represent an exact decimal value inside an existing rule or row.",
+      "state": "value helper"
+    }
+  ]
+}

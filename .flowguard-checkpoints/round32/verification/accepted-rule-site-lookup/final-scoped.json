@@ -1,0 +1,14 @@
+{
+  "parent": "efdc3c0e4c40dbf023a11f984457076ecab2dfdd",
+  "tree": "ba6e7942ed92ab339618fba90b8cd88dadde0404",
+  "sha256": "c9095091f4df5f12e6d7938aa4e1ce820e6b3f9c550a88ef894329c62f3fac5c",
+  "author_passed": 171,
+  "author_reaped_descendants": 111,
+  "independent": "accept",
+  "independent_focused_passed": 1,
+  "independent_reaped_descendants": 1,
+  "earlier_independent_native_streams": 4,
+  "earlier_independent_focused": 8,
+  "threshold_mode": "both directions",
+  "threshold_files_mapped": 2692
+}

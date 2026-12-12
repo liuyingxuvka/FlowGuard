@@ -1,0 +1,300 @@
+{
+  "direct_python": {
+    "added": 3534,
+    "files": 32,
+    "net": 1581,
+    "removed": 1953
+  },
+  "first_parent_count": 38,
+  "first_parent_python_totals": {
+    "added": 3740,
+    "files": 108,
+    "net": 1581,
+    "removed": 2159
+  },
+  "full_set_count": 40,
+  "off_first_parent": [
+    {
+      "added": 0,
+      "commit": "d024e248eeb39d739703604f1f91be45ebd89c75",
+      "net": 0,
+      "parent": "2ea1f925ecd32f67fd7ea759222f4b696d6eaf8a",
+      "removed": 0
+    },
+    {
+      "added": 0,
+      "commit": "3a6987551b2bfdeafd81bf955ff42d30a1442c79",
+      "net": 0,
+      "parent": "d024e248eeb39d739703604f1f91be45ebd89c75",
+      "removed": 0
+    }
+  ],
+  "snapshots": {
+    "accepted-u13a": {
+      "commit": "879a3d5aed0846ee94b0476556e34d9588b58187",
+      "flowguard": {
+        ".md": {
+          "bytes": 14649,
+          "files": 1,
+          "git_text_lines": 148,
+          "lf": 148,
+          "nonblank": 133
+        },
+        ".mjs": {
+          "bytes": 46223,
+          "files": 5,
+          "git_text_lines": 900,
+          "lf": 900,
+          "nonblank": 858
+        },
+        ".py": {
+          "bytes": 3133063,
+          "files": 66,
+          "git_text_lines": 55581,
+          "lf": 55581,
+          "nonblank": 49803
+        },
+        "all": {
+          "bytes": 3193935,
+          "files": 72,
+          "git_text_lines": 56629,
+          "lf": 56629,
+          "nonblank": 50794
+        },
+        "without-nul": {
+          "bytes": 3193935,
+          "files": 72,
+          "git_text_lines": 56629,
+          "lf": 56629,
+          "nonblank": 50794
+        }
+      },
+      "tests": {
+        ".json": {
+          "bytes": 359483,
+          "files": 3,
+          "git_text_lines": 16554,
+          "lf": 16553,
+          "nonblank": 16554
+        },
+        ".md": {
+          "bytes": 70750,
+          "files": 9,
+          "git_text_lines": 684,
+          "lf": 684,
+          "nonblank": 554
+        },
+        ".py": {
+          "bytes": 4426669,
+          "files": 240,
+          "git_text_lines": 80835,
+          "lf": 80835,
+          "nonblank": 70262
+        },
+        ".sqlite": {
+          "bytes": 49152,
+          "files": 1,
+          "git_text_lines": 14,
+          "lf": 13,
+          "nonblank": 14
+        },
+        ".txt": {
+          "bytes": 121203,
+          "files": 109,
+          "git_text_lines": 2841,
+          "lf": 2841,
+          "nonblank": 2433
+        },
+        "all": {
+          "bytes": 5027257,
+          "files": 362,
+          "git_text_lines": 100928,
+          "lf": 100926,
+          "nonblank": 89817
+        },
+        "with-nul": {
+          "bytes": 49152,
+          "files": 1,
+          "git_text_lines": 14,
+          "lf": 13,
+          "nonblank": 14
+        },
+        "without-nul": {
+          "bytes": 4978105,
+          "files": 361,
+          "git_text_lines": 100914,
+          "lf": 100913,
+          "nonblank": 89803
+        }
+      }
+    },
+    "legacy-definition-control": {
+      "commit": "0bad546e614679745a5590e7666fa9e445ee2330",
+      "flowguard": {
+        ".md": {
+          "bytes": 16067,
+          "files": 1,
+          "git_text_lines": 168,
+          "lf": 168,
+          "nonblank": 150
+        },
+        ".mjs": {
+          "bytes": 31712,
+          "files": 5,
+          "git_text_lines": 602,
+          "lf": 602,
+          "nonblank": 579
+        },
+        ".py": {
+          "bytes": 2787559,
+          "files": 66,
+          "git_text_lines": 48762,
+          "lf": 48762,
+          "nonblank": 43803
+        },
+        "all": {
+          "bytes": 2835338,
+          "files": 72,
+          "git_text_lines": 49532,
+          "lf": 49532,
+          "nonblank": 44532
+        },
+        "without-nul": {
+          "bytes": 2835338,
+          "files": 72,
+          "git_text_lines": 49532,
+          "lf": 49532,
+          "nonblank": 44532
+        }
+      },
+      "tests": {
+        ".json": {
+          "bytes": 8061,
+          "files": 1,
+          "git_text_lines": 414,
+          "lf": 414,
+          "nonblank": 414
+        },
+        ".md": {
+          "bytes": 65104,
+          "files": 10,
+          "git_text_lines": 276,
+          "lf": 276,
+          "nonblank": 249
+        },
+        ".py": {
+          "bytes": 3653288,
+          "files": 225,
+          "git_text_lines": 66790,
+          "lf": 66790,
+          "nonblank": 57943
+        },
+        ".txt": {
+          "bytes": 136929,
+          "files": 110,
+          "git_text_lines": 3255,
+          "lf": 3255,
+          "nonblank": 2807
+        },
+        "all": {
+          "bytes": 3863382,
+          "files": 346,
+          "git_text_lines": 70735,
+          "lf": 70735,
+          "nonblank": 61413
+        },
+        "without-nul": {
+          "bytes": 3863382,
+          "files": 346,
+          "git_text_lines": 70735,
+          "lf": 70735,
+          "nonblank": 61413
+        }
+      }
+    },
+    "released-baseline": {
+      "commit": "1978ef770b86001ab427941ea8888c304fefbe3d",
+      "flowguard": {
+        ".md": {
+          "bytes": 16069,
+          "files": 1,
+          "git_text_lines": 169,
+          "lf": 169,
+          "nonblank": 151
+        },
+        ".mjs": {
+          "bytes": 38726,
+          "files": 5,
+          "git_text_lines": 744,
+          "lf": 744,
+          "nonblank": 718
+        },
+        ".py": {
+          "bytes": 3053629,
+          "files": 68,
+          "git_text_lines": 54000,
+          "lf": 54000,
+          "nonblank": 48436
+        },
+        "all": {
+          "bytes": 3108424,
+          "files": 74,
+          "git_text_lines": 54913,
+          "lf": 54913,
+          "nonblank": 49305
+        },
+        "without-nul": {
+          "bytes": 3108424,
+          "files": 74,
+          "git_text_lines": 54913,
+          "lf": 54913,
+          "nonblank": 49305
+        }
+      },
+      "tests": {
+        ".json": {
+          "bytes": 8061,
+          "files": 1,
+          "git_text_lines": 414,
+          "lf": 414,
+          "nonblank": 414
+        },
+        ".md": {
+          "bytes": 71603,
+          "files": 10,
+          "git_text_lines": 697,
+          "lf": 697,
+          "nonblank": 565
+        },
+        ".py": {
+          "bytes": 4058777,
+          "files": 231,
+          "git_text_lines": 74039,
+          "lf": 74039,
+          "nonblank": 64358
+        },
+        ".txt": {
+          "bytes": 136929,
+          "files": 110,
+          "git_text_lines": 3255,
+          "lf": 3255,
+          "nonblank": 2807
+        },
+        "all": {
+          "bytes": 4275370,
+          "files": 352,
+          "git_text_lines": 78405,
+          "lf": 78405,
+          "nonblank": 68144
+        },
+        "without-nul": {
+          "bytes": 4275370,
+          "files": 352,
+          "git_text_lines": 78405,
+          "lf": 78405,
+          "nonblank": 68144
+        }
+      }
+    }
+  }
+}
