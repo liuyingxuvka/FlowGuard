@@ -583,6 +583,9 @@ a3174c1eb1e22f9da65a710e2c046637fa7f3fcfdf89d09930fac984e040cb94  ./u10a-work/u1
 336661739f6f3bc10e2468247a2f828ef89c4d37a35ca7baeb6f2b68fe7d34bd  ./u10a-work/u10a-candidate.sentinel.patch
 ab55b17459530881c71a1aaf330fac50f817a9d63fb88aac93991d59c8adb566  ./u10a-work/u10a-scope-validation.md
 38d8382bec60e7df566e913027bfe697a8d81968b5d08cbd4e97e407f66f00a3  ./u10a-work/u10a-validation.md
+35afd8006c0ceb4f067c77a16ee2098b4702dc09e539a833e0262a340a79d308  ./u16d-integrated-draft/candidate-integrated.identity
+f85064f9ba441a89e47e3a8fa77699ed72a5c47ea1b7c20e51c35fa35ff59727  ./u16d-integrated-draft/candidate-integrated.patch
+42dbd2ff90f004c7400cb53a54e397185bc616f25744cab172fecda7a3a1f334  ./u16d-integrated-draft/u16d-proof-preflight.md
 ae90f921847456faf32e9268138002dc3a0446df62affcb47692899bafaab817  ./u6/count-reference-pair.py
 b55abf256fad43d2a687944f3d9267767ce2a910d967b90cebef252aca315151  ./u6/root-design.md
 bc0ba6b2c9f8eb64e58ac9193cb1115984ae890701e1771553714b49dffc5433  ./u6/s6-7.0.0-counts.json
