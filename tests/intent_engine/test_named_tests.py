@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from _pure_helpers import call, git, write
 from flowguard.intent import calibration, sources
 from flowguard.intent.plugin import Observations
 from flowguard.structure import build
@@ -134,14 +135,13 @@ def test_named_test_resolves_class_method_and_param(graph):
 
 
 def test_named_test_missing_function_is_a_problem(graph):
-    """A name whose file holds no such test is `NAME, which does not exist`: a renamed function, a nested function,
-    a class, a method under the wrong class, a class held by a function; a missing file, an excluded file and a file
-    that does not parse say why."""
+    """Separate a member missing from the map from missing, excluded, or unparsable files."""
     absent = ['tests/test_orders.py::test_gone', 'tests/test_orders.py::test_accept::inner', 'tests/test_orders.py::TestFee',
               'tests/test_orders.py::TestNested::test_deep', 'tests/test_orders.py::TestFee::test_deep',
               'tests/test_orders.py::helper::test_late', 'tests/test_orders.py::test_local_class::TestInner::test_hidden']
     for name in absent:
-        assert sources.named_test(graph, name) == (None, f'{name}, which does not exist'), name
+        assert sources.named_test(graph, name) == (
+            None, f'{name} is not declared in the source map (pytest collection may supply it)'), name
     assert sources.named_test(graph, 'tests/test_gone.py::test_x') == (
         None, 'tests/test_gone.py::test_x, which does not exist: tests/test_gone.py is not a file of this repository')
     assert sources.named_test(graph, 'legacy/test_old.py::test_old') == (
@@ -244,3 +244,89 @@ def test_malformed_names_say_what_is_missing():
         assert sources.parse_test_name(name) == (None, f'{name} opens a [parameter id] that does not end the name'), name
     named, problem = sources.parse_test_name('tests/test_orders.py::test_accept[]')
     assert problem == '' and (named.names, named.param, named.member) == (('test_accept',), '', 'test_accept[]')
+
+
+
+def test_calibration_input_follows_a_renamed_test_only_in_explicit_review(tmp_path, capsys):
+    selector = 'tests/test_fee.py::test_fee'
+    source = (f'# flowguard: same FEE(days: int) -> cents: int calibrated_by={selector}\n'
+              'def fee(days: int) -> int:\n    return 2 * days\n')
+    write(tmp_path, 'fees.py', source)
+    test = 'def test_fee():\n    assert True\n'
+    write(tmp_path, 'tests/test_fee.py', test)
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'calibrated test fixture')
+    code, clean, _ = call(tmp_path, capsys, 'check', '--static', '--all')
+    assert code == 0 and 'calibration input' not in clean
+
+    write(tmp_path, 'tests/test_fee.py', test.replace('test_fee', 'test_charge'))
+    code, daily, _ = call(tmp_path, capsys, 'check', '--static')
+    assert code == 0 and 'calibration input' not in daily
+    problem = f'{selector} is not declared in the source map (pytest collection may supply it)'
+    code, review, _ = call(tmp_path, capsys, 'check', '--static', '--all')
+    assert code == 0 and f'not compared: calibration input at fees.py:1: {problem}' in review
+    assert 'Historical findings' not in review and 'standing backlog' not in review
+    code, receipt, _ = call(tmp_path, capsys, 'show', '--last', '--full')
+    assert code == 0 and problem in receipt
+    code, detail, _ = call(tmp_path, capsys, 'show', 'FEE')
+    assert code == 0 and f'input problem at fees.py:1: calibrated_by {problem}' in detail
+
+    write(tmp_path, 'fees.py', source.replace('::test_fee', '::test_charge'))
+    code, repaired, _ = call(tmp_path, capsys, 'check', '--static', '--all')
+    assert code == 0 and 'calibration input' not in repaired
+
+
+def test_static_review_allows_a_collected_inherited_calibration_test(tmp_path, capsys):
+    file = 'tests/test_fee.py'
+    write(tmp_path, file, """import pytest
+
+class FeeCases:
+    @pytest.mark.parametrize('days', [2], ids=['late'])
+    def test_charge(self, days):
+        assert days == 2
+
+class TestInherited(FeeCases):
+    pass
+
+class TestDirect:
+    @pytest.mark.parametrize('days', [2], ids=['late'])
+    def test_charge(self, days):
+        assert days == 2
+""")
+    inherited = f'{file}::TestInherited::test_charge[late]'
+    direct = f'{file}::TestDirect::test_charge[late]'
+    for module, selector in (('inherited', inherited), ('direct', direct)):
+        write(tmp_path, module + '.py',
+              f'# flowguard: same {module.upper()}(days: int) -> cents: int calibrated_by={selector}\n'
+              'def fee(days: int) -> int:\n    return 2 * days\n')
+    run = subprocess.run([sys.executable, '-I', '-m', 'pytest', '-p', 'no:flowguard_optional',
+                          '--collect-only', '-q', file], cwd=tmp_path, check=True, capture_output=True, text=True,
+                         timeout=120)
+    assert {inherited, direct} <= set(run.stdout.splitlines())
+    code, text, _ = call(tmp_path, capsys, 'check', '--static', '--all')
+    rows = [line for line in text.splitlines() if line.startswith('not compared: calibration input')]
+    assert code == 0 and len(rows) == 1
+    assert f'{inherited} is not declared in the source map (pytest collection may supply it)' in rows[0]
+    assert direct not in rows[0] and 'does not exist' not in rows[0]
+
+
+
+def test_a_looped_calibration_file_outside_the_map_is_an_unresolved_input(tmp_path, capsys):
+    # The map omits this alias, but an anchor can still name it and ask the input check to resolve it.
+    write(tmp_path, 'pyproject.toml', '[tool.flowguard]\nexclude = ["tests/test_loop.py"]\n')
+    path = tmp_path / 'tests/test_loop.py'
+    path.parent.mkdir()
+    path.symlink_to(path.name)
+    try:
+        write(tmp_path, 'fees.py',
+              '# flowguard: same FEE(days: int) -> cents: int calibrated_by=tests/test_loop.py::test_fee\n'
+              'def fee(days: int) -> int:\n    return 2 * days\n')
+        for command, prefix in ((('check', '--static', '--all'), 'not compared: calibration input at fees.py:1:'),
+                                (('show', 'FEE'), 'input problem at fees.py:1: calibrated_by')):
+            code, review, _ = call(tmp_path, capsys, *command)
+            assert code == 0 and prefix in review
+            assert 'tests/test_loop.py is not a file of this repository' in review
+    finally:
+        path.unlink()

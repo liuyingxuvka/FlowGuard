@@ -945,7 +945,10 @@ class Wording:
         """The brief's heading marks a paraphrase before the text that may be shortened."""
         if self.request_quote and self.unverified:
             return f'{name} (stored quote; {ORIGINAL_UNVERIFIED}):'
-        return f'{name}:' if self.request_quote else f'{name} ({AI_SUMMARY}):'
+        if self.request_quote:
+            return f'{name}:'
+        note = f'{AI_SUMMARY}; {ORIGINAL_UNVERIFIED}' if self.unverified else AI_SUMMARY
+        return f'{name} ({note}):'
 
     def quote_notice(self, *, include_id=True):
         """What a brief says when it cannot include the full quote."""
@@ -997,16 +1000,23 @@ def wording(rule, source, holds, archive):
     return Wording(rule, source, _quotes_owner(rule, source) and bool(holds), holds, bool(row and row['unverified']))
 
 
-def rule_wordings(rules, cfg):
-    """Attribute rule text in a brief or an overview without validating unrelated source quotes."""
+def rule_wordings(rules, cfg, *, brief=False):
+    """Attribute rule text. In the brief, also verify owner citations against a freshly read archive."""
     entries = [(rule, parse(rule.source, strict=True)) for rule in rules]
-    requests = [source.rids[0] for rule, source in entries if _quotes_owner(rule, source)]
-    archive = shared_archive(cfg.root) if requests else None
-    if archive is not None:
-        archive.read(requests)
+    checks = {source.text: source for rule, source in entries if _quotes_owner(rule, source) or brief and source.rids}
+    verified = {}
+    if checks:
+        archive = Archive(cfg.root) if brief else shared_archive(cfg.root)
+        archive.read([source.rids[0] for source in checks.values()])
+        for text, source in checks.items():
+            holds, _ = catalog_authority(source, cfg, archive)
+            row = archive.row(source.rids[0])
+            unverified = bool(row and row['unverified'] and (holds or brief))
+            verified[text] = holds, unverified
     for rule, source in entries:
-        holds = catalog_authority(source, cfg, archive)[0] if _quotes_owner(rule, source) else None
-        yield wording(rule, source, holds, archive)
+        exact = _quotes_owner(rule, source)
+        holds, unverified = verified.get(source.text, (None, False)) if exact or brief else (None, False)
+        yield Wording(rule, source, exact and bool(holds), holds, unverified)
 
 
 def cited(src, cfg, found=None):
@@ -1654,18 +1664,18 @@ def named_test(graph, name):
     its file on the map, each class part a class directly holding the next part; the `[parameter id]` is left to the
     run, as pytest makes the ids when it collects. The path is read as the run reads it, from the project root, so
     `./x`, `a/../b` and an absolute path inside the project name the file of its project-relative path, which is then
-    looked up on the map as a site's file is (`site_resolver`). Else (None, what is wrong): `tests/x.py::test_y, which
-    does not exist` when the file holds no such test; a file outside the project, missing, excluded or not parsed says
+    looked up on the map as a site's file is (`site_resolver`). Else (None, what is unresolved): a member may not
+    be declared in the source map even though pytest collects it; a file outside the project, missing, excluded or not parsed says
     so. Not looked up, and said so: a name in a file that is no Python file (a Vitest `file::describe > name` is parsed,
     and the Vitest run checks it), and a name that is no function or method (a doctest's `module.function`, an item a
-    plugin collects). Not on the map, so named as not existing: a test a class inherits from its base class, and one
-    a test module imports."""
+    plugin collects). A test inherited from a base class or imported by a test module may not be on the map."""
     from ..structure.readers.registry import language_for
     named, problem = parse_test_name(name)
     if problem:
         return None, problem
     root = Path(graph.root).resolve()
-    file = (root / named.path).resolve()
+    # A looped test alias is an unresolved input, so resolve real paths without raising on inaccessible links.
+    file = Path(os.path.realpath(root / named.path))
     if not file.is_relative_to(root):
         return None, f'{name} names a file outside the project'
     path = file.relative_to(root).as_posix()
@@ -1676,7 +1686,7 @@ def named_test(graph, name):
                       '(a doctest, or an item a plugin collects)')
     row = graph.con.execute('SELECT parse_error FROM file WHERE path=?', (path,)).fetchone()
     if row is None:
-        if not file.is_file():
+        if not os.path.isfile(file):
             return None, f'{name}, which does not exist: {path} is not a file of this repository'
         return None, f'{name}: the map reads no {path} (excluded, or no source file)'
     if row[0]:
@@ -1693,7 +1703,7 @@ def named_test(graph, name):
             and chain[-1] is not None and chain[-1][1] in ('test', 'function', 'method') \
             and chain[-1][2] == (quals[-2] if len(quals) > 1 else ''):
         return graph.node(chain[-1][0]), ''
-    return None, f'{name}, which does not exist'
+    return None, f'{name} is not declared in the source map (pytest collection may supply it)'
 
 
 def _sql_site(tables, symbol, models):

@@ -258,17 +258,19 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
         if notice := _claude_import_notice(cfg, instruction_files['CLAUDE.md']):
             instructions.append((notice, 'python -m flowguard show AGENTS.md'))
 
-    rules = sorted((rule for rule in found.rules.values() if not rule.every_task or rule.id not in delivered_rules),
-                   key=lambda rule: not rule.every_task)
+    wordings = list(rule_wordings(found.rules.values(), cfg, brief=True)) if budget > 1 else []
+    visible_rules = [said for said in wordings if not said.rule.every_task or said.rule.id not in delivered_rules
+                     or said.holds is False]
+    visible_rules.sort(key=lambda said: 0 if said.rule.every_task else 1 if said.holds is False and not said.unverified else 2)
     invalid = sum(issue.name.startswith('rules-entry:') for issue in found.issues)
     rule_count = len(found.rules) + invalid
     invalid_note = f' ({invalid} invalid)' if invalid else ''
-    slots = brief_layout(head=len(head), rules=len(rules) or bool(rule_count), instructions=len(instructions),
+    slots = brief_layout(head=len(head), rules=len(visible_rules) or bool(rule_count), instructions=len(instructions),
                          records=bool(records), facts=len(facts), known=len(waiting), budget=budget)
     rule_slots = slots['rules']
     shown = [_rule_line(said, rule_count - rule_slots if index == rule_slots - 1 else 0,
                         invalid_note if index == rule_slots - 1 else '', every_task=said.rule.every_task)
-             for index, said in enumerate(rule_wordings(rules[:rule_slots], cfg))]
+             for index, said in enumerate(visible_rules[:rule_slots])]
     if rule_slots and not shown:
         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
     known_slots = slots['known']
@@ -629,6 +631,20 @@ def _field_agreement(anchor):
     return anchor.kind == 'owner' and not anchor.qual
 
 
+def _calibration_inputs(graph, anchors):
+    """Calibration input places and static lookup gaps, resolved once per distinct selector."""
+    from .sources import named_test
+
+    problems = {}
+    for anchor in anchors:
+        selector = anchor.calibrated_by
+        if selector:
+            if selector not in problems:
+                _, problems[selector] = named_test(graph, selector)
+            if problem := problems[selector]:
+                yield f'{anchor.file}:{anchor.line}', problem
+
+
 def _source_pointers(index, references, graph, *, full=False):
     anchors = _anchor_targets(index, references, graph)
     lines = []
@@ -646,6 +662,7 @@ def _source_pointers(index, references, graph, *, full=False):
             lines.append('navigation unknown: ' + reference)
         elif not _anchor_targets(index, [reference], graph):
             lines.append(f'anchor {reference}: not found in the current source index')
+    lines.extend(f'input problem at {place}: calibrated_by {problem}' for place, problem in _calibration_inputs(graph, anchors))
     names = {a.name for a in anchors}
     issues = [i for i in index.issues if i.name in names] + [i for a in anchors for i in a.issues]
     lines.extend(dict.fromkeys(f'{issue.level} anchor {issue.name}: {issue.message}' for issue in issues))
@@ -2887,6 +2904,9 @@ def static_check(cfg, *, everything=False, base=None):
         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
         saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
         if everything and not target:
+            for place, problem in _calibration_inputs(graph, index.entries):
+                lines.append(signals.not_compared(f'calibration input at {place}: {problem}', [problem],
+                                                  finding=f'calibration-input:{place}', places=(place,)))
             from .history import known_pins
             catalog = sources.catalog(cfg)
             for identifier, pin in known_pins(cfg, graph, catalog.known.values()).items():
