@@ -201,6 +201,12 @@ f5cb470d13487ee3aab41adf61c4137511f5e13b65e30c6fea3c276d1cbcfc42  ./backlog-revi
 6415a4254026d8ffdd1c597b6e885a8698144c7dad6270b4e8b8cd58def95193  ./batch-b-close/batch-b-accepted.json
 60f80b9150933ce05f6dbeece7ed2b67a234e9838f32ceda78ffea36806c660d  ./batch-b-close/u10a-integration-start.json
 515d5122ce5bba05d927c841298b593807e8062a45366db63bb17e007df6967b  ./batch-b-close/u10b-keyed-evidence.md
+fabf2d10d5f1f1faabdd83735c9c0c64c78158ae040d1a11f904264cad8d0719  ./batch-c/batch-c-accepted.json
+0d6225f706880491c4842d8e6ab6af1ce9cd5cbb76aa7a50f91e976cd287a684  ./batch-c/body-check.py
+4b4b54192377be9fd7f5b38148d048d16327d5e6fd976086df326444c85a2367  ./batch-c/deep.receipt
+c10238f1e466c17618f4b41a52376ed2d25064ea97fb2a90b9449a674e6649d7  ./batch-c/fees.log
+f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae  ./batch-c/fees.receipt
+d630678ee3d657449eb5ffbd788a97d4fcda434b04450d1493ded46d545774e8  ./batch-c/results.txt
 1f7dcb85b8429783e112cba1d984100d9fb0bdeb86c114b46df4dd75ab48994a  ./brief-known-read-baseline/trace.json
 8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./brief-known-read-baseline/trace.receipt
 40b0b6b557f094bb3738abff01c49ad7c83691af5d94baf59134c3eefd8491d3  ./brief-known-read-baseline/trace_opens.py
