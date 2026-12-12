@@ -236,6 +236,14 @@ def test_module_initializer_function_is_part_of_module_identity(tmp_path):
     assert deps.file_digest(path) != changed
 
 
+def _removed_example(result):
+    errors, changes = result
+    assert errors == []
+    notice, = changes
+    assert notice.kind == 'loosened'
+    assert 'rule LIMIT row x=4' in notice.text and 'removed' in notice.text
+
+
 def test_rule_and_row_removal_compare_git_not_last_cache(tmp_path):
     root, cfg, _ = fixture(tmp_path)
     git(root, 'init', '-q')
@@ -245,11 +253,12 @@ def test_rule_and_row_removal_compare_git_not_last_cache(tmp_path):
     path = cfg.intent / 'limit.py'
     original = path.read_text()
     path.write_text(original.replace("LIMIT.rows(row(x=4,expect=False,why='fixed fourth value'))\n", ''))
-    assert any('row removed' in line for line in history.check(cfg, base))
+    _removed_example(history.check(cfg, base))
     path.unlink()
-    assert any('rule removed' in line for line in history.check(cfg, base))
+    errors, changes = history.check(cfg, base)
+    assert any('rule removed' in line for line in errors) and changes == []
     path.write_text(original.replace("why='fixed fourth value'", "why='fixed fourth value', retired='requirement replaced'"))
-    assert history.check(cfg, base) == []
+    assert history.check(cfg, base) == ([], [])
 
 
 def test_default_history_protects_a_row_in_the_first_committed_tree(tmp_path):
@@ -259,7 +268,7 @@ def test_default_history_protects_a_row_in_the_first_committed_tree(tmp_path):
     git(root, 'commit', '-qm', 'first accepted case')
     path = cfg.intent / 'limit.py'
     path.write_text(path.read_text().replace("LIMIT.rows(row(x=4,expect=False,why='fixed fourth value'))\n", ''))
-    assert any('row removed' in line for line in history.check(cfg))
+    _removed_example(history.check(cfg))
 
 
 def test_default_history_keeps_the_task_baseline_after_later_commits(tmp_path):
@@ -276,7 +285,7 @@ def test_default_history_keeps_the_task_baseline_after_later_commits(tmp_path):
     git(root, 'add', '.')
     git(root, 'commit', '-qm', 'record an unrelated note')
     assert cache.session_baseline(cfg) == baseline
-    assert any('row removed' in line for line in history.check(cfg))
+    _removed_example(history.check(cfg))
 
 
 def test_old_failure_and_new_success_proves_only_a_real_previous_home(tmp_path):
@@ -528,11 +537,11 @@ def test_history_reads_the_baseline_from_the_project_root_below_the_repository_t
     git(top, 'init', '-q')
     git(top, 'add', '.')
     git(top, 'commit', '-qm', 'baseline')
-    assert history.check(cfg, 'HEAD') == []
+    assert history.check(cfg, 'HEAD') == ([], [])
     path = cfg.intent / 'limit.py'
     path.write_text(path.read_text().replace("LIMIT.rows(row(x=4,expect=False,why='fixed fourth value'))\n", ''))
     found = history.check(cfg, 'HEAD')
-    assert any('row removed' in line for line in found), found
+    _removed_example(found)
 
 
 def test_rewriting_an_sdk_alias_does_not_look_like_deleting_a_rule(tmp_path):
@@ -544,7 +553,7 @@ def test_rewriting_an_sdk_alias_does_not_look_like_deleting_a_rule(tmp_path):
     git(root, 'add', '.')
     git(root, 'commit', '-qm', 'qualified SDK rule')
     path.write_text(direct)
-    assert history.check(cfg, 'HEAD') == []
+    assert history.check(cfg, 'HEAD') == ([], [])
 
 
 def test_unresolved_import_keeps_the_whole_file_dependency_unknown(tmp_path):

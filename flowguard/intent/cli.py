@@ -2292,7 +2292,7 @@ class _Own:
         self.ran |= ran
 
     def history(self, messages):
-        """The reds of the intent rules' history (`history.check`): a rule or row removed without its reason."""
+        """The reds of the intent rules' history (`history.check`): a rule removed without its reason."""
         for message in messages:
             what, step = _step_of(message, 'show the rule and correct its source, binding or regression rows')
             subject, colon, rest = what.partition(': ')
@@ -2932,7 +2932,9 @@ def static_check(cfg, *, everything=False, base=None):
         comments, unparsed = _index_findings(index, old=found.old_parameters)
         ledger_reds, ran = _ledger_findings(result)
         legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []
+        from .history import row_changes
         retired_declarations = cache.retired_declaration_inputs(cfg, source_bytes)
+        found.lines.extend(row_changes(cfg, baseline, found.touched_files))
         lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds, *retired_declarations],
                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
@@ -3157,7 +3159,8 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     stream_all = everything
     model = load(cfg)
     model.deep = deep
-    historical = history.check(cfg, base)
+    historical, changes = history.check(cfg, base)
+    own.lines.extend(changes)
     data = cache.read(cfg, test_inputs=True)
     retry_incomplete = bool((data.get('attempt') or {}).get('errors'))
     if not model.declared_items() and not everything and not retry_incomplete:
