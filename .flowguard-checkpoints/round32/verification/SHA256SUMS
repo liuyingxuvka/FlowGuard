@@ -372,6 +372,8 @@ a89161fdac039bf5e04efbf7e71923429afa03d4175a2c12ccd5e5344752c720  ./observer-cor
 f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae  ./observer-correction-trial/observer-312.receipt
 f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae  ./observer-correction-trial/observer-cases.receipt
 47721764155b237451a389ad1ef580b3483d9f467d6828ecae1852ab8e768108  ./observer-correction-trial/observer-proof.patch
+8386a32e316b4f567c063c97dacf358d645050c611bf98e6f2f2c6e67e193d9e  ./offline-exercises/offline-handoff-controls.md
+0fe53f7cd2b662957b520076f8f0e05a4687c2a1c9c190da21259330b31c74a0  ./offline-exercises/offline-handoff-controls.tar.gz
 2c7685747cc8533809b33fbbb5fe443094504c5bbd9e2813082a571efaaf314e  ./owner-drift-review/P7-feasibility.md
 55d437a3829e357c2ff3b3fab8632746669962f55e7973d40c43d0aebb7a3d26  ./owner-drift-review/candidate-v1-identity.txt
 43ef9c313c75294057729029af366d288f835abe4f5d50706c6961f926af6864  ./owner-drift-review/candidate-v1.patch
