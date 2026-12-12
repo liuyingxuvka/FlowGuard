@@ -1,0 +1,72 @@
+{
+  "source_head": "4bf1f90f7668268d5659125baebb2b0198b15477",
+  "installed_source_digests": {
+    "flowguard/intent/cli.py": "c2bf413345836535e5f16854f1837aa729ecc1e7631a129bdcd8e93a1adf253f",
+    "flowguard/intent/history.py": "236f751111c2ef3ede080316499c578c1d2b452010be9dc0238e86efc8737bb3",
+    "flowguard/intent/sources.py": "e0d292f0eccb451c6fe8af7f90bc57506dca4290a95459483585512a6084c838",
+    "flowguard/intent/run_report.py": "5377db58c6d2695bb2516748264db41db6e4f4773f0d8c63f1e0c120ab30017a",
+    "flowguard/structure/api.py": "44797156ca0d4e0f00394704c55542ff563713430d2818a264ae86c8dce34475"
+  },
+  "fixture": "1e15a66db6d9b4607971312d4c5b3f293e1826b5",
+  "prefeature_only": false,
+  "counts": {
+    "check cold": {
+      "measured": {
+        "project_reads": 55,
+        "git_processes": 58,
+        "map_builds": 1,
+        "map_loads": 3
+      },
+      "recorded_7_0": {
+        "project_reads": 55,
+        "git_processes": 58,
+        "map_builds": 1,
+        "map_loads": 3
+      }
+    },
+    "check warm": {
+      "measured": {
+        "project_reads": 40,
+        "git_processes": 49,
+        "map_builds": 1,
+        "map_loads": 3
+      },
+      "recorded_7_0": {
+        "project_reads": 40,
+        "git_processes": 49,
+        "map_builds": 1,
+        "map_loads": 3
+      }
+    },
+    "check --static": {
+      "measured": {
+        "project_reads": 26,
+        "git_processes": 7,
+        "map_builds": 1,
+        "map_loads": 3
+      },
+      "recorded_7_0": {
+        "project_reads": 26,
+        "git_processes": 7,
+        "map_builds": 1,
+        "map_loads": 3
+      }
+    },
+    "new-task": {
+      "measured": {
+        "project_reads": 59,
+        "git_processes": 22,
+        "map_builds": 1,
+        "map_loads": 8
+      },
+      "recorded_7_0": {
+        "project_reads": 59,
+        "git_processes": 15,
+        "map_builds": 1,
+        "map_loads": 8
+      },
+      "eligible_question_present": true,
+      "output_lines": 2
+    }
+  }
+}
