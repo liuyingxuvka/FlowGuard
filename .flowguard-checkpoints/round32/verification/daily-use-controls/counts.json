@@ -1,0 +1,20 @@
+{
+  "accepted_visible_log_count": 19,
+  "accepted_visible_impact_count": 11,
+  "accepted_ordinary_sha256_set_digest": "267c2fa97906050a56fc95626a595726dedcd050dc431be0a2065b579de2b45e",
+  "accepted_direct_zero_pair_distinct_writes": 3,
+  "accepted_direct_zero_pair_log_sha256": [
+    "17f5bac970a9ad9249be7128b551bf22091aef546537c6f0955f80227c1d0412",
+    "451c0226839f77926731591a24c2d828aae96eb320e16279f8af675f62b3fe62",
+    "df479a6ece4eb8cbabf767c72915779261e8bbbc29230677bf9445215c0dd4de"
+  ],
+  "accepted_one_folded_detail_distinct_zero_pair_writes": 6,
+  "accepted_folded_detail_log_sha256": "2d99b59eea09282f724ddcab6d49d20366f221fb3cf71b358e93369f94c304d3",
+  "accepted_zero_pair_manual_sample": {
+    "local_and_nested_lookup": 3,
+    "helper_read": 1,
+    "downstream_consumer_possible": 5
+  },
+  "separate_draft_consumer_possible": 1,
+  "draft_log_sha256": "4e6f25a96fb77762ff85fd16c25bcbfdd79b1ee4c1968d069e4403904bf4dc20"
+}

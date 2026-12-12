@@ -297,6 +297,8 @@ c42d1d2de2c8e1179d341b6b8592fa843f6c931fde4a846ba100c52ca3e8d78a  ./comparison-p
 f79f1efac7c26220d26997811533cc27dab8eff4a6e1915d25859c0b10978fc9  ./daily-selection-replay/signal-compare.json
 9912d91d31956936bd1552db567572ce94fbe80bac8bfc27739353593e6835a7  ./daily-selection-replay/signal-note.md
 7594cda343e63fdade84f39d7ff3a2b017af25d881e0db78492e8adee30c1da7  ./daily-selection-replay/summary-input.json
+166aa6d5a3893b3a4d7978f744d7d8578c30b8c3a412249ed50cd35bdc3c95ea  ./daily-use-controls/counts.json
+a03f686427d8a45c74f421aae2f02d3c219dc618eec40b9603c67841ab9fea2b  ./daily-use-controls/lookup-baseline.json
 ee5f26fdf7d917a22df2171ee4812da36164f8deaf871c71d69432375b53da95  ./default-read-census-preparation/aggregate_draft.py
 8f2d9172493269835fb67b4ad6f5c771584290c6a2ad647924460cde4f35111a  ./default-read-census-preparation/recipe.md
 49707b02c35578270bb17fdeb717eb318bb7f2a7d6ae0dd04e96494785d6fac7  ./default-read-census-preparation/synthetic-control.json
