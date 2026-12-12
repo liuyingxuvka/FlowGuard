@@ -597,6 +597,13 @@ bb2b0f60c3a9bd557a1bac98828f0caa16abc9b7f9c08067b24b007e16d5acd7  ./removals/r4-
 622a2f6a67eb2016435f9c0e2e9130aa7f8cb4cdd1358bdc8debe888dece7785  ./removals/r4-options.md
 8033850b7d633f6d667621aa75fc1247052b4042f65e1f2a1089dc0a0d409650  ./removals/r6-input-paths.md
 c56678481537e53de50acd1409dd2abd97b763c65394ff8364e50a748fb124ab  ./removals/r6-paths.md
+b05269dddcc9fcaf3ececa1f7b951555e269dc812e0f235f54571cba74c0b27e  ./repeated-jobs/counts.md
+52fba059987e257910386bc9fc96b727755f8623e1f14dfac577720319aceb9b  ./repeated-jobs/job-probe.py
+8f8f9042108fe1fa654c5a17bd0907fa07c3d405972172aa7976582c2a774ae5  ./repeated-jobs/measured.json
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./repeated-jobs/measured.receipt
+f1f98eab7a5a088dd5995be1680f515c419c1cb3808769128fb4e2bac213b57b  ./repeated-jobs/order.py
+68f5f5366d2aac304fa087245579944e15a33b3435447efb97f4babbf1353fa9  ./repeated-jobs/run.sh
+675c87546c69479690921c42cdfa545d9905eccf51746e7c99460a56f6cbb423  ./repeated-jobs/verify-jobs.py
 3c3a3f412fca5b3b4af87e010f51643be7079b671591298033a911a1dd2d4a08  ./reviewed-native-failure/isolated-focused.receipt
 19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/late-repeat.receipt
 fe82d8e95ce5448cdd9fedf0ed7be485fc04798545cd616c7811510f1e6238af  ./reviewed-native-failure/primary-focused.receipt
