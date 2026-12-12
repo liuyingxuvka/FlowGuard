@@ -630,8 +630,10 @@ def _known_entry(cfg, value, revision):
                         'ondelete:, labels:, uncreated:, copies:, declarations:, writers:); for an agreement of a '
                         'flowguard: comment write except= there')
     if act == 'reviewed':
-        from .health import REVIEW_FAMILIES, review_version
-        if family_of(finding) not in REVIEW_FAMILIES:
+        from .health import LEGACY_REVIEW_FAMILIES, LEGACY_REVIEW_VERSION, REVIEW_FAMILIES, review_version
+        version = review_version(text.get('fingerprint', ''))
+        families = LEGACY_REVIEW_FAMILIES if version == LEGACY_REVIEW_VERSION else REVIEW_FAMILIES
+        if family_of(finding) not in families:
             problems.append('act = "reviewed" needs an exact structural finding with complete review evidence')
         if not text.get('evidence', '').strip():
             problems.append('act = "reviewed" needs evidence from the review')
@@ -639,7 +641,7 @@ def _known_entry(cfg, value, revision):
         if (not re.fullmatch(r'\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ', date)
                 or date[:4] == '0000' or _date_problem(date[:10])):
             problems.append('reviewed_at needs a UTC timestamp written YYYY-MM-DDTHH:MM:SSZ')
-        if not review_version(text.get('fingerprint', '')):
+        if not version:
             problems.append('fingerprint needs a supported structural proof: rerun known add for the finding')
     elif any(key in value for key in REVIEW_KEYS):
         problems.append('evidence, reviewed_at and fingerprint belong only to act = "reviewed"')
@@ -1139,11 +1141,12 @@ def unknown_at_baseline(reason, error):
 FUNCTION_VALUES = ('arrow_function', 'function_expression', 'function', 'generator_function')
 
 
-def _declarations(path, data, symbol):
+def _declarations(path, data, symbol, *, type_aliases=True):
     """The module-level declarations of `symbol` in one TS/JS or Python source (`data`, its bytes) that a site may
     name as a constant, whatever its value (design 4.4), each as a fingerprint an edit of it changes and formatting or
     a comment does not: in TS/JS each `const`, `let` or `var` declarator of that name whose value is no function (a
-    function is found on the map as a function site); in Python each assignment to it at the top level, also in an
+    function is found on the map as a function site), or a type alias when no value declaration uses the name.
+    In Python each assignment to it at the top level, also in an
     `if`, `try` or `with` block there, as the map reads a module's constants. A Python source that does not parse
     raises SyntaxError (the caller asks the map first)."""
     import ast
@@ -1155,16 +1158,23 @@ def _declarations(path, data, symbol):
     found = []
     if language_for(path) != 'python':
         source, tree = parse(data, language_for(path))
+        aliases = []
         for statement in tree.root_node.named_children:
             inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
-            if inner is None or inner.type not in ('lexical_declaration', 'variable_declaration'):
+            if inner is None:
+                continue
+            if type_aliases and inner.type == 'type_alias_declaration':
+                name = inner.child_by_field_name('name')
+                if name is not None and text(name, source) == symbol:
+                    aliases.append('type ' + fingerprint(inner, source))
+            if inner.type not in ('lexical_declaration', 'variable_declaration'):
                 continue
             for item in inner.named_children:
                 name, value = item.child_by_field_name('name'), unwrap(item.child_by_field_name('value'))
                 if item.type == 'variable_declarator' and name is not None and name.type == 'identifier' \
                         and text(name, source) == symbol and (value is None or value.type not in FUNCTION_VALUES):
                     found.append(inner.children[0].type + ' ' + fingerprint(item, source))
-        return found
+        return found or aliases
     todo = list(reversed(syntax_tree(read_source(Path(path), data=data)).body))
     while todo:
         node = todo.pop()
@@ -1199,13 +1209,25 @@ def _plain(path, symbol):
     return '.' not in symbol and language_for(path) in ('python', *ECMA)
 
 
-def _code_site_names(path, symbol, functions, constants, declarations):
+def _code_site_names(path, symbol, functions, constants, declarations, *, type_aliases=False):
     if _plain(path, symbol):
-        return functions, declarations()
+        return functions, declarations(type_aliases=type_aliases and not functions)
     return functions + constants, []
 
 
-def _site_names(path, symbol, functions, constants, declarations, schemas, models, class_field):
+def _python_enum(path, signature, raw):
+    from ..structure import decide
+    from .anchors import _ENUM_BASES
+
+    return path.endswith('.py') and (raw.get('enum') or
+                                      bool({base.rpartition('.')[2] for base in decide.class_bases(signature or '')} & _ENUM_BASES))
+
+
+def _prisma_named_blocks(schema, symbol):
+    return [block for block in (*schema['models'], *schema['enums']) if block['name'] == symbol]
+
+
+def _site_names(path, symbol, functions, constants, declarations, schemas, models, class_field, *, review_types=None):
     """(functions, declarations, fields, tables): what one `path:symbol` site names in one version of its file, the one
     reading of a site's symbol for the map now (`site_resolver`) and for the baseline (`_named_at_baseline`); the site
     names one declaration when the first three hold one item in all. `functions` maps the declared name of each
@@ -1217,7 +1239,8 @@ def _site_names(path, symbol, functions, constants, declarations, schemas, model
     class of the file named `model` has its field `name` written, as the map binds writes to it. `tables` are the
     tables and columns the file's SQL statements name (`sql.named`)."""
     from ..structure.readers.sql import named as named_sql
-    found, declared = _code_site_names(path, symbol, list(functions.get(symbol, ())), constants, declarations)
+    found, declared = _code_site_names(path, symbol, list(functions.get(symbol, ())), constants, declarations,
+                                      type_aliases=review_types is not None)
     model, dot, name = symbol.rpartition('.')
     sql = [schema for schema in schemas if schema['kind'] == 'sql']
     fields = [symbol for schema in schemas if schema['kind'] == 'prisma' for item in schema['models']
@@ -1225,10 +1248,15 @@ def _site_names(path, symbol, functions, constants, declarations, schemas, model
     tables = {}
     for schema in sql:
         tables.update(named_sql(schema))
+    if review_types is not None and not dot:
+        fields += [symbol for schema in schemas if schema['kind'] == 'prisma'
+                   for _ in _prisma_named_blocks(schema, symbol)]
     if sql:
         fields += sorted(_sql_site(tables, symbol, models()))
     if dot and not fields and '.' not in model and class_field(model, name):
         fields.append(symbol)
+    if review_types is not None and not schemas:
+        found = [*found, *review_types()]
     return found, declared, fields, tables
 
 
@@ -1261,8 +1289,8 @@ def _named_at_baseline(change, site):
             functions.setdefault(_declared_name(path, node['qual'], node['raw']), []).append(f'{module}:{node["qual"]}')
     constants = [f'{module}:{symbol}' for node in nodes if node['kind'] == 'const' and node['qual'] == symbol]
 
-    def declarations():
-        return _declarations(path, graph._baseline_bytes(change.baseline, path), symbol)
+    def declarations(*, type_aliases):
+        return _declarations(path, graph._baseline_bytes(change.baseline, path), symbol, type_aliases=type_aliases)
 
     def class_field(model, name):
         if not any(node['kind'] == 'class' and node['qual'] == model for node in nodes):
@@ -1301,7 +1329,7 @@ def site_resolver(graph, change=None):
             written[symbol] = graph.writes(symbol, fold=False)
         return written[symbol]
 
-    def resolve(site, *, text_edits=True, include_writers=True):
+    def resolve(site, *, text_edits=True, include_writers=True, review=False):
         nodes, files = set(), set()
         path, colon, symbol = site.rpartition(':')
         if not colon and site.endswith('.md'):
@@ -1330,9 +1358,17 @@ def site_resolver(graph, change=None):
             return bool(graph.con.execute("SELECT 1 FROM node WHERE module=? AND kind='class' AND qual=?",
                                           (module, model)).fetchone()) \
                 and any(row['model'] == model and row['field'] == name for row in writes(symbol))
+
+        def declarations(*, type_aliases):
+            return _declarations(path, (graph.root / path).read_bytes(), symbol, type_aliases=type_aliases)
+
+        def types():
+            return [ident for ident, in graph.con.execute(
+                "SELECT id FROM node WHERE file=? AND kind IN ('class', 'interface', 'enum') AND qual=?", (path, symbol))]
+
         found, declared, fields, tables = _site_names(
-            path, symbol, positions[module], mapped, lambda: _declarations(path, (graph.root / path).read_bytes(), symbol),
-            schemas.get(path, ()), graph._models, class_field)
+            path, symbol, positions[module], mapped, declarations, schemas.get(path, ()), graph._models, class_field,
+            review_types=types if review else None)
         sql = any(schema['kind'] == 'sql' for schema in schemas.get(path, ()))
         dot = '.' in symbol
         count = len(found) + len(declared) + len(fields)
@@ -1458,14 +1494,17 @@ def _sql_pin_facts(schema, symbol, models, source):
     return rows or None
 
 
-def _schema_pin(schema, symbol, models, source):
+def _schema_pin(schema, symbol, models, source, *, review=False):
     if schema['kind'] == 'sql':
         facts = _sql_pin_facts(schema, symbol, models, source)
-    elif symbol:
+    elif symbol and (not review or '.' in symbol):
         model_name, _, field_name = symbol.rpartition('.')
         fields = [[model['kind'], model['name'], model['table'], field] for model in schema['models']
                   if model['name'] == model_name for field in model['fields'] if field['name'] == field_name]
         facts = fields[0] if len(fields) == 1 else None
+    elif symbol:
+        blocks = _prisma_named_blocks(schema, symbol)
+        facts = blocks[0] if len(blocks) == 1 else None
     else:
         facts = schema['models'] + schema['enums'] or None
     return _pin_digest(_pin_facts(facts)) if facts is not None else None
@@ -1505,22 +1544,23 @@ def _file_pin(rows, language):
     return _pin_digest(sorted((stable(qual), fp) for qual, _, fp, _ in rows))
 
 
-def _code_pin(path, symbol, rows, source):
+def _code_pin(path, symbol, rows, source, *, review=False):
     from ..structure.readers.registry import ECMA, language_for
     from .anchor_syntax import _declared_name
 
     language = language_for(path)
     if not symbol:
         return _file_pin(rows, language)
-    candidates = [fp for qual, kind, fp, raw in rows if kind in ('function', 'method', 'class')
+    kinds = ('function', 'method', 'class', 'interface', 'enum') if review else ('function', 'method', 'class')
+    candidates = [fp for qual, kind, fp, raw in rows if kind in kinds
                   and (_declared_name(path, qual, _pin_node_data(raw)) if language in ECMA else qual) == symbol]
     constants = [fp for qual, kind, fp, _ in rows if kind == 'const' and qual == symbol]
 
-    def declarations():
+    def declarations(*, type_aliases):
         data = source()
-        return _declarations(path, data, symbol) if data is not None else None
+        return _declarations(path, data, symbol, type_aliases=type_aliases) if data is not None else None
 
-    candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations)
+    candidates, declared = _code_site_names(path, symbol, candidates, constants, declarations, type_aliases=review)
     if declared is None or len(candidates) + len(declared) != 1:
         return None
     if candidates:
@@ -1561,7 +1601,7 @@ def live_site_pins(graph):
     return partial(site_pin, graph, read_current=read_current, verify_prisma=verify_prisma)
 
 
-def site_pin(graph, site, *, read_current=None, verify_prisma=None):
+def site_pin(graph, site, *, read_current=None, verify_prisma=None, review=False):
     """The mapped source fingerprint of a site, or None when no unique declaration can be pinned.
 
     A named code declaration keeps its map fingerprint, or the semantic stamp of an unindexed constant.
@@ -1598,14 +1638,14 @@ def site_pin(graph, site, *, read_current=None, verify_prisma=None):
             return None
         if language == 'sql' and symbol and verify_prisma is not None and not verify_prisma():
             return None
-        return _schema_pin(rows[0], symbol, graph._models, source)
+        return _schema_pin(rows[0], symbol, graph._models, source, review=review)
     slots = ','.join('?' * len(_PIN_NODE_KINDS))
     rows = graph.con.execute(f'SELECT qual, kind, fp, raw FROM node WHERE file = ? AND kind IN ({slots})',
                              (path, *_PIN_NODE_KINDS)).fetchall()
-    return _code_pin(path, symbol, rows, source)
+    return _code_pin(path, symbol, rows, source, review=review)
 
 
-def historical_site_pin(graph, revision, site, module, models):
+def historical_site_pin(graph, revision, site, module, models, *, review=False):
     """Apply the same site projection to the map's facts and bytes from one immutable revision."""
     from flowguard.map.common import is_test_file
     from ..structure.readers.registry import SCHEMA_LANGUAGES, language_for
@@ -1623,10 +1663,10 @@ def historical_site_pin(graph, revision, site, module, models):
         return graph._baseline_bytes(revision, path)
 
     if language in SCHEMA_LANGUAGES:
-        return _schema_pin(facts['schema'], symbol, models, source)
+        return _schema_pin(facts['schema'], symbol, models, source, review=review)
     rows = [(node['qual'], node['kind'], node['fp'], node.get('raw', {}))
             for node in facts['nodes'] if node['kind'] in _PIN_NODE_KINDS]
-    return _code_pin(path, symbol, rows, source)
+    return _code_pin(path, symbol, rows, source, review=review)
 
 
 def site_navigation(graph, catalog):
@@ -2093,6 +2133,20 @@ def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None):
     return [*loosened(before, current, cfg=cfg, baseline=baseline, archive=archive), *stored]
 
 
+def recorded_reviews(cfg, baseline, entries, matched):
+    """Announce a matching review added or given a new proof since the task start."""
+    from .signals import Line
+
+    if not (baseline and matched):
+        return []
+    before = {(entry.finding, entry.sites, entry.fingerprint) for entry in catalog(cfg, baseline).known.values()
+              if entry.act == 'reviewed'}
+    return [Line('recorded', f'recorded:review:{entry.finding}', '', f'reviewed {entry.finding}',
+                 places=(f'{KNOWN}:known.{entry.id}',), detail=(f'reviewed at {entry.reviewed_at}',))
+            for entry in entries if entry.act == 'reviewed' and entry.finding in matched
+            and (entry.finding, entry.sites, entry.fingerprint) not in before]
+
+
 def catalog_loosened(cfg, change):
     """Catalog changes for callers that already hold the source comparison."""
     return catalog_changes(cfg, change.baseline)
@@ -2147,7 +2201,7 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
     resolve = site_resolver(graph)
     given = list(dict.fromkeys(review.pop('sites', sites)))
     for site in given:
-        problem = _site_problem(cfg, site, None) or resolve(site)[2]
+        problem = _site_problem(cfg, site, None) or resolve(site, review=bool(review))[2]
         if problem:
             raise ValueError(f'known add: {problem}')
     if not given and finding:
@@ -2268,7 +2322,7 @@ def _new_review(cfg, graph, catalog, finding, sites, evidence):
     start = owners.baseline(cfg)
     if not start:
         raise ValueError('known add: a review needs a task baseline; run python -m flowguard new-task')
-    current = owners.static_findings(cfg, graph, anchors.collect(graph), start)
+    current = owners.static_findings(cfg, graph, anchors.collect(graph), start, reviewing=finding)
     if previous and not current.reviews[finding][0]:
         raise ValueError(f'known add: {finding} already has an active review in known.{previous.id}')
     matches = [issue for issue in current.issues if issue.name == finding]

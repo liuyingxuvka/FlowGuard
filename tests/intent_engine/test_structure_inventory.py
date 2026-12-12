@@ -1,10 +1,12 @@
 """The standing structure inventory has its own freshness and historical scope."""
 from contextlib import closing
+import tomllib
 
-from flowguard.intent import anchors, cache, health, owners
+from flowguard.intent import anchors, cache, health, owners, sources
 from flowguard.intent.config import load_config
 from flowguard.structure import build, store
 from tests._pure_helpers import git, write
+from tests.intent_engine.test_static_check import _commit, _flowguard
 
 
 DECLARATION = "from typing import Literal\nKind = Literal['open'{other}]\n"
@@ -81,6 +83,81 @@ def test_new_declarations_do_not_count_as_standing(tmp_path):
     assert issue.fresh == frozenset({''})
     assert found.summary['backlog'] == []
     assert cache.structure_inventory(cfg, baseline=base, build=generation) == []
+
+
+def _open_inventory(root):
+    cfg = load_config(root)
+    base = git(root, 'rev-parse', 'HEAD').decode().strip()
+    found, _ = _record(cfg, base)
+    return {name for name, _ in found.summary['backlog']}
+
+
+def _record_declarations_review(root, finding):
+    before = _open_inventory(root)
+    assert finding in before and 'declarations:Mode' in before, before
+    status, notice = _flowguard(root, 'new-task')
+    assert status == 0, notice
+    status, notice = _flowguard(root, 'known', 'add', finding, '--act', 'reviewed', '--why',
+                               'The two consumers use different domain values.', '--evidence',
+                               'Checked the independently declared values against their consumers.')
+    assert status == 0, notice
+    assert _open_inventory(root) == before - {finding}
+    entries = tomllib.loads((root / '.flowguard/known.toml').read_text(encoding='utf-8'))['known']
+    record, = entries.values()
+    assert record['fingerprint'].startswith('structure-v2:')
+    return record['sites'], before
+
+
+def _mode_declarations():
+    return {'a.py': _declaration().replace('Kind', 'Mode'), 'b.py': _declaration(", 'closed'").replace('Kind', 'Mode')}
+
+
+def test_review_of_type_alias_declarations_tracks_the_actual_value_source(tmp_path):
+    left = "import { BASE } from './base';\nexport type Kind = (typeof BASE)[number];\n"
+    seed = "export const BASE = ['open', 'closed'] as const;\n"
+    right = "export type Kind = 'open' | 'paused';\n"
+    finding = 'declarations:Kind'
+    _commit(tmp_path, {**_mode_declarations(), 'app/base.ts': seed,
+                       'app/left.ts': left, 'app/right.ts': right})
+    sites, opened = _record_declarations_review(tmp_path, finding)
+    assert sites == ['app/base.ts:BASE', 'app/left.ts:Kind', 'app/right.ts:Kind']
+
+    _commit(tmp_path, {'app/base.ts': '// Named separately for reuse.\n' + seed,
+                       'app/right.ts': '\n' + right + "export type Other = 'p' | 'q';\n"})
+    assert _open_inventory(tmp_path) == opened - {finding}
+    moved = "import { DIFFERENT as BASE } from './other';\nexport type Kind = (typeof BASE)[number];\n"
+    _commit(tmp_path, {'app/left.ts': moved, 'app/other.ts': "export const DIFFERENT = ['paused', 'held'] as const;\n"})
+    assert _open_inventory(tmp_path) == opened
+    _commit(tmp_path, {'app/left.ts': left})
+    assert _open_inventory(tmp_path) == opened - {finding}
+    _commit(tmp_path, {'app/base.ts': seed.replace("'closed'", "'held'")})
+    assert (tmp_path / 'app/left.ts').read_text(encoding='utf-8') == left
+    assert _open_inventory(tmp_path) == opened
+
+
+def test_review_of_field_declarations_names_the_split_enum_and_effective_sql_check(tmp_path):
+    prisma = 'enum State {\n  open\n  shut\n}\n'
+    migration = 'prisma/migrations/001_initial/migration.sql'
+    finding = 'declarations:Item.state'
+    _commit(tmp_path, {**_mode_declarations(), 'prisma/state.prisma': prisma,
+                       'prisma/item.prisma': 'model Item {\n  id Int @id\n  state State\n}\n',
+                       'app/state.ts': "export type State = 'open' | 'gone';\n",
+                       migration: "CREATE TABLE Item (id INT, state TEXT CHECK (state IN ('open', 'held')));\n"})
+    sites, opened = _record_declarations_review(tmp_path, finding)
+    assert sites == ['app/state.ts:State', 'prisma/item.prisma:Item.state', f'{migration}:Item.state',
+                     'prisma/state.prisma:State']
+    with closing(build(tmp_path)) as graph:
+        resolve = sources.site_resolver(graph)
+        for site in [*sites, 'prisma/item.prisma:Item']:
+            assert not resolve(site, include_writers=False, review=True)[2], site
+            pin = sources.site_pin(graph, site, review=True)
+            assert pin, site
+            path, _, _ = site.rpartition(':')
+            module, = graph.con.execute('SELECT module FROM file WHERE path=?', (path,)).fetchone()
+            assert sources.historical_site_pin(graph, 'HEAD', site, module, graph._models, review=True) == pin
+
+    _commit(tmp_path, {'prisma/state.prisma': prisma.replace('  shut', '  shut @map("closed")')})
+    assert _open_inventory(tmp_path) == opened
 
 
 def test_unmarked_copies_are_counted_without_replay_and_known_edits_invalidate(tmp_path, monkeypatch):

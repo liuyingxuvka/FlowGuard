@@ -208,12 +208,13 @@ class Models:
         found = self.by_table.get((table or '').casefold(), set())
         return next(iter(found)) if len(found) == 1 else None
 
-    def column_field(self, model, column):
+    def column_field(self, model, column, *, with_model=False):
+        """The field matched by its Prisma or SQL name, optionally with its declaring model."""
         for description in self.by_name.get(model, []):
             for field in description['fields']:
                 if is_column(field, self.by_name) and column.casefold() in (field['column'].casefold(), field['name'].casefold()):
-                    return field
-        return None
+                    return (field, description) if with_model else field
+        return (None, None) if with_model else None
 
     def field(self, model: str, name: str):
         for description in self.by_name.get(model, []):
@@ -278,7 +279,8 @@ def bind(rows, models: Models):
             written = {key: row[key] for key in ('values', 'refs', 'partial') if key in row}
             found = _walk(base, models, model, row['path'], row['leaf'], kind, row.get('reason', ''), written)
         for item in found:
-            key = (item['file'], item.get('call_line'), item['model'], item['field'], item['kind'])
+            key = (item['file'], item['node'], item.get('call_line'), row.get('call_column'),
+                   item['model'], item['field'], item['kind'])
             if key not in seen:
                 seen[key] = len(out)
                 out.append(item)
@@ -410,7 +412,87 @@ def prisma_tables(schema, model_names) -> dict:
     return out
 
 
-def gaps(schemas, in_use=frozenset(), package=None) -> list[dict]:
+def _review_model(schema, table):
+    models = [model for model in schema['models'] if model['kind'] == 'model' and model['table'].casefold() == table]
+    if len(models) == 1 and models[0].get('review_database') is not None:
+        return models[0]
+    return None
+
+
+def _review_table_facts(model):
+    return model['file'], model['name'], model['table'], tuple(sorted(model['review_database'].items()))
+
+
+def _review_field_facts(field):
+    return field['name'], field['column'], field['type'], field['optional'], field['list']
+
+
+def _review_model_fields(model, names, *, columns=False):
+    matches = []
+    for name in names:
+        fields = [field for field in model['fields'] if not field['relation']
+                  and (field['column'].casefold() if columns else field['name']) == name]
+        if len(fields) != 1:
+            return None
+        matches.append(fields[0])
+    return matches
+
+
+def _review_sql_columns(table, columns, inputs):
+    from .sql import named
+
+    key = table['name'].casefold()
+    namespaces = {row['schema'] for schema in inputs.values() for row in [*schema['tables'], *schema['changes']]
+                  if key in (row.get('name', row.get('table', '')).casefold(), row.get('rename', '').casefold())}
+    if len(namespaces) != 1:
+        return None
+    sites, fields, declarations = [], [], {}
+    for column in columns:
+        if column not in table['columns']:
+            continue
+        origin = table['declared'].get(column)
+        if origin is None:
+            return None
+        file = origin['file']
+        if file not in declarations:
+            declarations[file] = named(inputs[file])
+        spelling, known = declarations[file].get(key, ('', {}))
+        if column not in known:
+            return None
+        sites.append(f'{file}:{spelling}.{known[column]}')
+        fields.append((file, table['columns'][column], origin['type']))
+    return sites, (table['name'], next(iter(namespaces)), tuple(fields))
+
+
+def _review_gap_side(schema, table, columns, sql_inputs):
+    if table is None:
+        return (), None
+    if sql_inputs is not None:
+        return _review_sql_columns(table, columns, sql_inputs)
+    model = _review_model(schema, table['name'].casefold())
+    if model is None:
+        return None
+    fields = _review_model_fields(model, [name for name in columns if name in table['columns']], columns=True)
+    if fields is None:
+        return None
+    sites = [f"{model['file']}:{model['name']}.{field['name']}" for field in fields]
+    return sites, (_review_table_facts(model), tuple(map(_review_field_facts, fields)))
+
+
+def _review_gap(row, left, right, left_schema, right_schema, sql_inputs):
+    if right_schema.get('partial'):
+        return None
+    columns = sorted(left['columns']) if right is None else sorted({name.casefold() for name in row['missing'] + row['extra']})
+    reference = _review_gap_side(left_schema, left, columns, None)
+    description = _review_gap_side(right_schema, right, columns, sql_inputs)
+    if reference is None or description is None:
+        return None
+    return dict(sites=(*reference[0], *description[0]), files=(*left_schema['files'], *right_schema['files']),
+                facts=(row['kind'], row['schema'], row['description'], row['table'], tuple(columns),
+                       tuple(row['missing']), tuple(row['extra']), reference[1], description[1]))
+
+
+def gaps(schemas, in_use=frozenset(), package=None, *, include_review=False) -> list[dict]:
     """Missing columns (and, for a near-complete description, missing tables) between descriptions. Each
     description is compared once, with the Prisma schema it describes (`reference`): a SQL description and a
     schema not `in_use` (a provider template) with one in use when one shares at least half as many of their
@@ -421,9 +503,19 @@ def gaps(schemas, in_use=frozenset(), package=None) -> list[dict]:
     shows; a table it copies (`AS SELECT`, columns None) lacks no column. The Prisma schemas are those of
     `schema_folders` (a schema folder is one, named by the folder, in use when one of its files is)."""
     from .sql import describe
-    described, in_use, package, _ = _prisma_schemas(schemas, in_use, package)
-    sql = [(item['description'], item['tables'], item['partial']) for item in describe(schemas)]
+    described, in_use, package, by_name = _prisma_schemas(schemas, in_use, package)
+    sql = {item['description']: item for item in describe(schemas)}
+    sql_by_file = {item['file']: item for item in schemas if item['kind'] == 'sql'} if include_review else {}
     out = []
+
+    def record(row, left, right):
+        if include_review:
+            description = row['description']
+            opposite = sql.get(description)
+            inputs = {file: sql_by_file[file] for file in opposite['files']} if opposite is not None else None
+            row['review'] = _review_gap(row, left, right, by_name[row['schema']],
+                                        opposite if opposite is not None else by_name[description], inputs)
+        out.append(row)
 
     def compare(left_id, left, right_id, right, kind, partial=False):
         common = set(left) & set(right)
@@ -434,17 +526,18 @@ def gaps(schemas, in_use=frozenset(), package=None) -> list[dict]:
             missing = sorted(name for cf, name in a["columns"].items() if cf not in b["columns"])
             extra = sorted(name for cf, name in b['columns'].items() if cf not in a['columns'])
             if missing or extra:
-                out.append(dict(kind=kind, table=a['name'], model=a.get('model'), schema=left_id, description=right_id,
-                                file=b['file'], line=b['line'], missing=missing, extra=extra))
+                record(dict(kind=kind, table=a['name'], model=a.get('model'), schema=left_id, description=right_id,
+                            file=b['file'], line=b['line'], missing=missing, extra=extra), a, b)
         if 2 * len(common) >= len(left) and common and not partial:
             for key in sorted(set(left) - set(right)):
-                out.append(dict(kind=kind + '-table', table=left[key]['name'], model=left[key].get('model'), schema=left_id,
-                                description=right_id, file=None, line=None, missing=['<table>'], extra=[]))
+                record(dict(kind=kind + '-table', table=left[key]['name'], model=left[key].get('model'), schema=left_id,
+                            description=right_id, file=None, line=None, missing=['<table>'], extra=[]), left[key], None)
 
-    for ident, tables, partial in sql:
+    for ident, row in sql.items():
+        tables = row['tables']
         chosen = _reference(ident, tables, described, in_use)
         if chosen:
-            compare(chosen[0], chosen[1], ident, tables, 'sql', partial)
+            compare(chosen[0], chosen[1], ident, tables, 'sql', row['partial'])
     for left, right in _schema_pairs(described, in_use, package):
         compare(*left, *right, 'prisma')
     return out
@@ -562,7 +655,36 @@ def _matched(mine, theirs):
     return pairs + [(None, other) for other in rest]
 
 
-def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=False) -> list[dict]:
+def _review_relation(schema, key, counterpart):
+    table, columns, parent_table, *_ = key or counterpart
+    model, parent = _review_model(schema, table), _review_model(schema, parent_table)
+    if model is None or parent is None:
+        return None
+    place = f"{model['file']}:{model['name']}."
+    binding = (schema['file'], schema['provider'], _review_table_facts(model), _review_table_facts(parent))
+    if key is None:
+        fields = _review_model_fields(model, columns, columns=True)
+        if fields is None:
+            return None
+        return tuple(place + field['name'] for field in fields), (*binding, None, tuple(map(_review_field_facts, fields)))
+
+    field = key[3].rpartition('.')[2]
+    declarations = [row for row in model['fields'] if row['name'] == field and row['type'] == parent['name'] and row['relation']]
+    if len(declarations) != 1:
+        return None
+    relation = declarations[0]
+    fields, references = relation['relation']['fields'], relation['relation']['references']
+    if not fields or not len(fields) == len(set(fields)) == len(references) == len(set(references)):
+        return None
+    local, remote = _review_model_fields(model, fields), _review_model_fields(parent, references)
+    if local is None or remote is None:
+        return None
+    edges = tuple((_review_field_facts(left), _review_field_facts(right)) for left, right in zip(local, remote))
+    facts = (field, relation['relation']['name'], relation['optional'], relation['on_delete'], key[4], key[5], edges)
+    return (place + field,), (*binding, facts)
+
+
+def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=False, include_review=False) -> list[dict]:
     """Relations whose delete rule differs between two Prisma schemas of one database (the pairs `gaps`
     compares): {schema, description, relations: [(Model.field, rule in schema, rule in description, key)]}
     by name. Relations are matched by their foreign key (`_matched`; `key` is `table(columns)->parent`, the
@@ -597,7 +719,7 @@ def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=F
 
     out = []
     for (left, _), (right, _) in _schema_pairs(described, in_use, package):
-        differ, same = [], one_database(left, right)
+        differ, proofs, same = [], [], one_database(left, right)
         for mine, theirs in _matched(_foreign_keys(by_name[left]), _foreign_keys(by_name[right])):
             if mine is None and (same or not holds(tables[left], theirs)) or theirs is None and (same or not holds(tables[right], mine)):
                 continue
@@ -605,10 +727,16 @@ def delete_rules(schemas, in_use=frozenset(), package=None, *, include_details=F
             if rule != other:
                 key = mine or theirs
                 differ.append(((key[3], rule, other, key_text(key)), (side(left, mine), side(right, theirs))))
+                if include_review:
+                    proofs.append((_review_relation(by_name[left], mine, theirs), _review_relation(by_name[right], theirs, mine)))
         if differ:
             differ.sort(key=lambda item: (item[0][0], item[0][3]))
             finding = dict(schema=left, description=right, relations=[row for row, _ in differ])
             if include_details:
                 finding['relation_details'] = [facts for _, facts in differ]
+            if include_review and all(a is not None and b is not None for a, b in proofs):
+                sites = tuple(site for pair in proofs for side_sites, _ in pair for site in side_sites)
+                facts = tuple(sorted((tuple(sorted((a[1], b[1]))) for a, b in proofs), key=repr))
+                finding['review'] = dict(sites=sites, files=(*by_name[left]['files'], *by_name[right]['files']), facts=(same, facts))
             out.append(finding)
     return out

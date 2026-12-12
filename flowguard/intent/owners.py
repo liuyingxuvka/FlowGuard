@@ -154,6 +154,7 @@ class Change:
     def __init__(self, cfg, graph, baseline):
         self.cfg, self.graph = cfg, graph
         self.baseline = graph._baseline_revision(baseline) if baseline else None
+        self.review_families = frozenset()
         self.files = set(graph._git_changed(self.baseline)) if self.baseline else set()
         self._modules = {path: module for path, module in graph.con.execute('SELECT path, module FROM file')}
         self._texts, self._facts, self._delta, self._impact = {}, {}, {}, None
@@ -1292,6 +1293,119 @@ class _Pairs:
         return found
 
 
+def _pair_review_field(graph, owner, target):
+    """The binding this registration gives a field, using extant schema or class declarations."""
+    from .health import _review_prisma_fields
+
+    if cls := _agreed_class(graph, owner, target):
+        node = graph.node(cls)
+        if node is not None:
+            return ((f'{node["file"]}:{node["qual"]}', cls),)
+        return ()
+    return _review_prisma_fields(graph, target)
+
+
+def _pair_review_write(graph, row, evidence):
+    """Read the binding and values the pair's own operation check judges."""
+    from .health import _review_literals, _review_prisma_source
+
+    if row.get('unclear') or row.get('conditional'):
+        return None
+    if row['how'] == 'prisma':
+        source = _review_prisma_source(row, evidence)
+        if source is None:
+            return None
+        parameters, hidden = graph._review_writer_scope(row, evidence)
+        selector = graph._review_writer_selector(row, parameters, hidden)
+        literals, imports = graph._review_writer_values(source, hidden)
+        if row['receiver'] not in parameters or selector is None or not literals:
+            return None
+        if _review_literals(literals) != _review_literals(row.get('values', ())):
+            return None
+        sites = tuple(f'{file}:{name}' for _, _, file, name in imports)
+        sites += tuple(f'{fact[1]}:{fact[2]}' for _, fact in selector if fact[0] == 'imported literal')
+        binding = row['schema'], row['table'], row['db_column'], row['accessor'], row['receiver']
+    elif row['how'] == 'attribute' and row.get('owner') and 'value' in row:
+        resolved = graph.defining_class(f'{row["owner"]}:{row["model"]}')
+        if resolved is None:
+            return None
+        selector, sites, imports = (), (), ()
+        literals, binding = (row['value'],), (resolved, row.get('receiver'), row.get('form'))
+    else:
+        return None
+    return sites, (row['model'], row['field'], row['kind'], binding, 'selector' in row, selector,
+                   _review_literals(literals), imports)
+
+
+def _pair_review_basis(pairs, owner, target, missing, members, unconfirmed):
+    """Evidence for absence of a matching write inside each of the check's bounded operations."""
+    graph = pairs.change.graph
+    if not pairs.change.baseline or not owner.source_digest or owner.issues or unconfirmed:
+        return (), ()
+    registration = graph.con.execute('SELECT sha, parse_error FROM file WHERE path=?', (owner.file,)).fetchone()
+    if not registration or registration[0] != owner.source_digest or registration[1]:
+        return (), ()
+    fields = _pair_review_field(graph, owner, owner.name), _pair_review_field(graph, owner, target)
+    if not all(fields):
+        return (), ()
+    trees = {member: pairs.tree_of(member) for member in members}
+    operation_nodes = set().union(*trees.values())
+    held = _held_writes(graph, owner, pairs.writes(owner.name))
+    partner_rows = _held_writes(graph, owner, pairs.writes(target), target)
+    scoped = {id(row): row for row in [*held, *partner_rows] if _pair_function(row) in operation_nodes}
+    missing_ids = {id(row) for row in missing}
+    if not missing_ids <= scoped.keys():
+        return (), ()
+    coverage = pairs.change.held('pair review coverage', lambda: not any(
+        gap['query'] == 'writes' and any(file not in pairs.tests and not is_test_file(file) for file in gap['files'])
+        for gap in graph.query_coverage()['issues']))
+    if not coverage:
+        return (), ()
+    sites = {field[0] for binding in fields for field in binding}
+    nodes = {}
+    for ident in operation_nodes:
+        node = graph.node(ident)
+        if node is None or position_spelling(graph, ident) == ident:
+            return (), ()
+        nodes[ident] = position_spelling(graph, ident)
+    if len(nodes) != len(set(nodes.values())):
+        return (), ()
+    sites.update(nodes[ident] for ident in members)
+
+    facts, evidence, calls = [], {}, {}
+    for key, row in scoped.items():
+        file = row['file']
+        if file not in evidence:
+            evidence[file] = graph.file_facts(file) or {}
+        proof = _pair_review_write(graph, row, evidence[file])
+        if proof is None:
+            return (), ()
+        other_sites, write = proof
+        writer = nodes[_pair_function(row)]
+        sites.update((writer, *other_sites))
+        call = row['node'], row.get('call_line')
+        if call not in calls:
+            calls[call] = len(calls)
+        facts.append((writer, calls[call], key in missing_ids, write))
+    operations = tuple(sorted((nodes[member], tuple(sorted((nodes[ident], how) for ident, how in tree.items())))
+                              for member, tree in trees.items()))
+    rule = (owner.file, owner.module, owner.name, tuple(sorted(owner.pairs)), owner.on, tuple(sorted(owner.alone)))
+    return tuple(sorted(sites)), (rule, fields, operations, tuple(facts))
+
+
+def pair_review_registration(change, issue):
+    """Locate a changed pair registration even when conflicting declarations invalidate its proof."""
+    name, _, partner = issue.name.removeprefix('pair:').partition('>')
+
+    def agreement(facts):
+        return [(tuple(sorted(row['pairs'])), row.get('on', ''), tuple(sorted(row.get('alone', ()))))
+                for row in (facts or {}).get('anchors', ()) if row['kind'] == 'owner' and row['name'] == name
+                and not row['qual'] and partner in row.get('pairs', ())]
+
+    return next((file for file in sorted(change.baseline_paths())
+                 if agreement(change.old_facts(file)) != agreement(change.graph.file_facts(file))), '')
+
+
 def owner_pairs(change, index):
     """`together A B`: each write of a registered field also writes its partner in the same operation
     (`operation`: callers three levels up, then three levels down from them; a JS/TS module-level callback is an
@@ -1312,6 +1426,7 @@ def owner_pairs(change, index):
     from .health import Issue
     found = Findings()
     pairs, guard = _Pairs(change), _Calls(change)
+    agreements = index.by_name
     for owner in (a for a in index.entries if a.kind == 'owner' and a.pairs):
         for pair, missing, members, unconfirmed, calls in pairs.misses(owner):
             target, _, value = pair.partition('=')
@@ -1347,6 +1462,10 @@ def owner_pairs(change, index):
                 detail.append('JS/TS calls resolved by name')
             if any(row['kind'] == 'inplace' and function not in fresh for function, row in members.items()):
                 detail.append(INPLACE_AGREEMENTS)
+            sites = facts = ()
+            if 'pair' in change.review_families and not fresh:
+                if sum(anchor.kind == 'owner' for anchor in agreements[owner.name]) == 1:
+                    sites, facts = _pair_review_basis(pairs, owner, target, missing, members, unconfirmed)
             found.issues.append(Issue(
                 f'pair:{owner.name}>{pair}', 2, f'pair {owner.name}',
                 f'missing paired write: {where(missing)} writes {owner.name}; {OPERATION} does not write {pair}',
@@ -1355,36 +1474,43 @@ def owner_pairs(change, index):
                 parts=tuple((function, _pair_place(row), f'{_write_action(row, owner.name)} without {pair}{scope}{_name_only(row)}',
                              _pair_step(row, partner))
                             for function, row in members.items()),
-                fresh=frozenset(fresh), detail=tuple(detail)))
+                fresh=frozenset(fresh), detail=tuple(detail), review_sites=sites, review_facts=facts))
     return found
 
 
 # ---- declarations of one name that differ -------------------------------------------------------------
 
-def _declarations(graph):
+def _declarations(graph, *, review=False):
     """Named value sets the map reads: union type aliases (`type X = 'a' | 'b'`, `X = Literal[...]`) and
-    Python enums; {name: [(file, line, values)]}."""
+    Python enums; {name: [(file, line, values, review facts)]}."""
     from flowguard.structure import decide
-    from . import anchors
+    from .sources import _python_enum
     from flowguard.structure.readers.registry import ECMA, language_for
     found, sets = {}, {}
-    for row in graph.declarations():          # JS/TS: unions, `as const` arrays and objects, `new Set`, aliases
-        found.setdefault(row['name'], []).append((row['file'], row['line'], frozenset(row['values'])))
+    for row in graph.declarations(review=review):        # JS/TS: unions, `as const` arrays and objects, `new Set`, aliases
+        found.setdefault(row['name'], []).append((row['file'], row['line'], frozenset(row['values']), row.get('review', ())))
     for row in graph.literals(contexts={'union'}):
         if row.get('declaration') and language_for(row['file']) not in ECMA:
             item = sets.setdefault((row['declaration'], row['file']), [row['line'], set()])
             item[0] = min(item[0], row['line'])
             item[1].add(row['value'])
     for (name, file), (line, values) in sets.items():
-        found.setdefault(name, []).append((file, line, frozenset(values)))
+        proof = ((f'{file}:{name}', 'python-literal', tuple(sorted(values))),) if review else ()
+        found.setdefault(name, []).append((file, line, frozenset(values), proof))
     from flowguard.structure import store
     for ident, file, line, sig, raw in graph.con.execute("SELECT id,file,line,sig,raw FROM node WHERE kind='class' AND file LIKE '%.py'"):
-        if store.unpack(raw).get('enum') or {base.rpartition('.')[2] for base in decide.class_bases(sig or '')} & anchors._ENUM_BASES:
+        if _python_enum(file, sig, store.unpack(raw)):
             module, _, cls = ident.partition(':')
-            values = frozenset(folded[1] for key, folded in graph._value_env(module).items() if key.startswith(cls + '.')
-                               and '.' not in key[len(cls) + 1:] and folded and folded[0] in ('str', 'num'))
+            members = {key[len(cls) + 1:]: folded for key, folded in graph._value_env(module).items()
+                       if key.startswith(cls + '.') and '.' not in key[len(cls) + 1:]}
+            supported = {key: folded[1] for key, folded in members.items() if folded and folded[0] in ('str', 'num')}
+            values = frozenset(supported.values())
             if values:
-                found.setdefault(cls.rpartition('.')[2], []).append((file, line, values))
+                proof = ()
+                if review and len(members) == len(supported):
+                    proof = ((f'{file}:{cls}', 'python-enum', tuple(decide.class_bases(sig or '')),
+                              tuple(sorted((key, type(value).__name__, repr(value)) for key, value in supported.items()))),)
+                found.setdefault(cls.rpartition('.')[2], []).append((file, line, values, proof))
     return found
 
 
@@ -1396,9 +1522,13 @@ def declarations_differ(change):
     finding only where this change edits the statements of the field's table (`health.sql_touched`, gate-7)."""
     found = Findings()
     found.ran.add('declarations')
-    named, fields = _declarations(change.graph), change.graph.field_declarations()
+    review = 'declarations' in change.review_families
+    named = _declarations(change.graph, review=review)
+    fields = change.graph.field_declarations(review=review)
+    if not review:
+        fields = {name: [(*item, ()) for item in rows] for name, rows in fields.items()}
     for name, items in sorted([*named.items(), *fields.items()]):
-        if len(items) < 2 or len({values for _, _, values in items}) < 2:
+        if len(items) < 2 or len({values for _, _, values, _ in items}) < 2:
             continue
         found.issues.append(_declarations_issue(change, name, items, field=name in fields))
     return found
@@ -1406,12 +1536,12 @@ def declarations_differ(change):
 
 def _declarations_issue(change, name, items, *, field=False):
     from .health import Issue, LINES_ONLY, _leave
-    ordered = sorted(items)
+    ordered = sorted((file, line, values) for file, line, values, _ in items)
     def declared(values):
         return ' | '.join(map(repr, sorted(values, key=repr)))
     (first, line, values), rest = ordered[0], ordered[1:]
     what = f'declares {declared(values)}; ' + '; '.join(f'{file}:{at} declares {declared(other)}' for file, at, other in rest)
-    files = frozenset(file for file, _, _ in items)
+    files = frozenset(file for file, _, _ in ordered)
     fresh = bool(change.baseline) and bool(change.baseline_paths()) and any(
         _declared(change, name, file, field=field, then=True) != _declared(change, name, file, field=field, then=False)
         for file in sorted(files))
@@ -1422,9 +1552,44 @@ def _declarations_issue(change, name, items, *, field=False):
         files = sql_touched(change, files, tables | {model.casefold()})
     finding = f'declarations:{name}'
     own_step = f'these declarations differ in their values; whether they must differ is the owner\'s decision; {_leave(finding)}'
+    sites, proof = _declaration_review(change, items, field=field) if 'declarations' in change.review_families else ((), ())
     return Issue(finding, LINES_ONLY, f'declarations {name}', f'declarations differ: {name}: {first}:{line} {what}',
                  own_step, frozenset(), files, family='declarations', subject=f'declarations {name}',
-                 parts=(('', f'{first}:{line}', what, own_step),), fresh=frozenset({''}) if fresh else frozenset())
+                 parts=(('', f'{first}:{line}', what, own_step),), fresh=frozenset({''}) if fresh else frozenset(),
+                 review_sites=sites, review_facts=proof)
+
+
+def _declaration_review(change, items, *, field):
+    """The named declarations, plus the real sites that supply their values or bind them to a database field."""
+    from flowguard.structure.readers.registry import ECMA, language_for
+    from . import sources
+    from .anchors import _agreement_positions
+
+    graph = change.graph
+    declarations = [proof for _, _, _, proof in items]
+    if not all(declarations) or len({proof[0][0] for proof in declarations}) != len(declarations):
+        return (), ()
+    languages = set(ECMA) | ({'prisma', 'sql'} if field else {'python'})
+    unread = change.held('declaration review unread', lambda: [
+        (file, language_for(file)) for file, in graph.con.execute("SELECT path FROM file WHERE parse_error != ''")
+    ])
+    if any(language in languages and not (field and (
+            is_test_file(file) if language in ECMA else graph.archived(file))) for file, language in unread):
+        return (), ()
+    if field and any(schema.get('unread') and not graph.archived(schema['file']) for schema in graph.schemas()):
+        return (), ()
+    aliases = {site for proof in declarations for site, kind, *_ in proof if kind in ('alias', 'union')}
+    if aliases:
+        modules = change.held('declaration review modules', lambda: dict(graph.con.execute('SELECT path, module FROM file')))
+        positions = change.held('declaration review positions', lambda: _agreement_positions(graph, modules))
+        for site in aliases:
+            path, _, symbol = site.rpartition(':')
+            declared = change.held(('declaration review source', site),
+                                   lambda: sources._declarations(path, (graph.root / path).read_bytes(), symbol))
+            if len(declared) != 1 or not declared[0].startswith('type ') or positions[modules[path]].get(symbol):
+                return (), ()
+    sites = tuple(sorted({fact[0] for proof in declarations for fact in proof}))
+    return sites, tuple(sorted(declarations, key=repr))
 
 
 def _declared(change, name, file, *, field, then):
@@ -2462,7 +2627,7 @@ def _static_map_proof(change, index):
                 sorted(change.baseline_paths()), sorted(change.renamed().items()),
                 sorted((file, sha256_bytes(raw)) for file, raw in disk['blobs'].items()), disk['files'],
                 sha256_bytes(config_bytes) if config_bytes is not None else None, graph.capabilities(),
-                tuple(map(repr, index.entries)), tuple(map(repr, index.issues)))
+                tuple(map(repr, index.entries)), tuple(map(repr, index.issues)), tuple(sorted(change.review_families)))
     if version != graph.con.execute('PRAGMA data_version').fetchone()[0]:
         return None
     return dict(generation=generation, version=version, key=deps.digest(identity))
@@ -2532,7 +2697,8 @@ def _loaded_map_stage(saved):
 
 
 @timed_step('map checks setup and summary')
-def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False, memo=True, coverage=False, coverage_model=None):
+def static_findings(cfg, graph, index, base=None, *, everything=False, replay=False, memo=True, coverage=False,
+                    coverage_model=None, reviewing=''):
     """The one assembly of owner and structure findings. Without replay (pytest, `check --static`): owner
     writes and pairs, values outside declared sets, declarations of one name that differ, deletes that leave
     children, missing columns and the open structure problems (`health`). `replay` (`check`) also runs copy
@@ -2543,7 +2709,15 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     finding of such copies reads (`signals.parameters_finding`). The standing inventory is drawn from the static
     findings so an ordinary run and a full review cover the same historical scope without replay."""
     from . import cache, health, sources
+    from .signals import family_of
     change = Change(cfg, graph, baseline(cfg, base))
+    added_families = health.REVIEW_FAMILIES - health.LEGACY_REVIEW_FAMILIES
+    if everything:
+        change.review_families = added_families
+    else:
+        entries = sources.working_catalog(change).known.values() if (cfg.root / sources.KNOWN).is_file() else ()
+        requested = {family_of(entry.finding) for entry in entries if entry.act == 'reviewed'}
+        change.review_families = added_families & (requested | {family_of(reviewing)})
     context = cache.structure_context(cfg, baseline=change.baseline, build=graph.stats['build'])
     with timed_step('static proof'):
         proof = _static_map_proof(change, index) if memo and not everything else None
@@ -2599,6 +2773,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     if found.review_entries:
         found.reviews = health.review_matches(graph, [*found.issues, *inventory_only], found.review_entries)
         closed = {name for name, (reason, _) in found.reviews.items() if not reason}
+        found.lines.extend(sources.recorded_reviews(cfg, change.baseline, found.review_entries, closed))
         found.issues = [issue for issue in found.issues if issue.name not in closed]
         inventory_only = [issue for issue in inventory_only if issue.name not in closed]
     backlog = health.standing_inventory([*found.issues, *inventory_only], found.known)

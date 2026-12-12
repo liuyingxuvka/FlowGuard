@@ -1445,7 +1445,8 @@ def extract(root, rel, data, module, is_test):
             return                                 # Map.delete(key), cache.update({...}): not a Prisma argument
         if arg.type not in ('object', 'identifier') or arg.type == 'identifier' and method in ('delete', 'deleteMany'):
             return                                 # map.delete(key), set.delete(item)
-        base.update(via='prisma', accessor=text(accessor, source), method=method, receiver=text(field(receiver, 'object'), source))
+        base.update(via='prisma', accessor=text(accessor, source), method=method, receiver=text(field(receiver, 'object'), source),
+                    call_column=node.start_point.column)
         if 'where' in keys:
             base['selector'] = selector(keys['where'])
         elif 'where' in shorthand:
