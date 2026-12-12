@@ -632,6 +632,10 @@ b76b61d8caa5e14e572f5823e9acc682601d98402c777e165c44d16fc2bdf3e8  ./u16e-interru
 e6aaf24ae48a66f9452b7b0a31f6921c7d9e62492d8399cb7c70401631858b43  ./u16e-native-witness-repair/native-witness-fix.patch
 73e1e9ef3be4f7962b4cf8a5171cc146150e1652d66adda43c2f38d6fad748e1  ./u16e-native-witness-repair/witness-spelling-before.json
 52e3c6c9ec4d90ef8dc478d7d663c4b9de9d6941d9bc1387313456dccce6ed76  ./u16e-native-witness-repair/witness-spelling.receipt
+71ca1b9cff0b3a900f6cb7b864776767484572a5e35ea59dafe8b8380664a7ea  ./u29-pre-review/draft1.patch
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./u29-pre-review/edge-after.receipt
+ce584c1848901109785e270110cb3dfdead2763d4ea346fa4801072dc48aa240  ./u29-pre-review/recovery.md
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./u29-pre-review/updated-ledger.receipt
 ae90f921847456faf32e9268138002dc3a0446df62affcb47692899bafaab817  ./u6/count-reference-pair.py
 b55abf256fad43d2a687944f3d9267767ce2a910d967b90cebef252aca315151  ./u6/root-design.md
 bc0ba6b2c9f8eb64e58ac9193cb1115984ae890701e1771553714b49dffc5433  ./u6/s6-7.0.0-counts.json
