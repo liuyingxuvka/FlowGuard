@@ -1,0 +1,1 @@
+Independent real preview exits 1 on a true CommonMark indented code block; preserve exact staged source for correction. Valid authored owner quotes, true malformed delimiters and no-write controls passed.

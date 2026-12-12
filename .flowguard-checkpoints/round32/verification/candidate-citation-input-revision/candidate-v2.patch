@@ -1,0 +1,550 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index ffce8b14..8b5ffd5d 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -186,7 +186,7 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
+ 
+ 
+ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
+-           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None):
++           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None, confirmed_sources=None):
+     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
+     from . import docs
+     from .sources import catalog, rule_wordings
+@@ -258,17 +258,18 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
+         if notice := _claude_import_notice(cfg, instruction_files['CLAUDE.md']):
+             instructions.append((notice, 'python -m flowguard show AGENTS.md'))
+ 
+-    rules = sorted((rule for rule in found.rules.values() if not rule.every_task or rule.id not in delivered_rules),
+-                   key=lambda rule: not rule.every_task)
++    rules = [rule for rule in found.rules.values() if not rule.every_task or rule.id not in delivered_rules]
+     invalid = sum(issue.name.startswith('rules-entry:') for issue in found.issues)
+     rule_count = len(found.rules) + invalid
+     invalid_note = f' ({invalid} invalid)' if invalid else ''
+     slots = brief_layout(head=len(head), rules=len(rules) or bool(rule_count), instructions=len(instructions),
+                          records=bool(records), facts=len(facts), known=len(waiting), budget=budget)
+     rule_slots = slots['rules']
++    wordings = list(rule_wordings(rules, cfg, confirmed=confirmed_sources or {})) if rule_slots else []
++    wordings.sort(key=lambda said: 0 if said.rule.every_task else 1 if said.holds is False and not said.unverified else 2)
+     shown = [_rule_line(said, rule_count - rule_slots if index == rule_slots - 1 else 0,
+                         invalid_note if index == rule_slots - 1 else '', every_task=said.rule.every_task)
+-             for index, said in enumerate(rule_wordings(rules[:rule_slots], cfg))]
++             for index, said in enumerate(wordings[:rule_slots])]
+     if rule_slots and not shown:
+         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
+     known_slots = slots['known']
+@@ -321,7 +322,8 @@ def _covered(metrics, seconds):
+ 
+ 
+ @timed_step('baseline preview')
+-def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None, keep_graph=None, inventory=True):
++def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None, keep_graph=None, inventory=True,
++                      confirmed_sources=None):
+     """Record source evidence for the brief and name a few sites without running application code."""
+     from ..structure.extract import OptionalReaderUnavailable
+     from . import anchors, ledger, owners
+@@ -337,7 +339,10 @@ def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None,
+             if examples:
+                 found.summary['unregistered_example'] = examples[0].strip()
+             checked_ledger = ledger.evaluate(cfg, graph, baseline=baseline) if ledger_recheck is not None and evidence else None
+-            stable = evidence is not None and _task_preview_proof(cfg, baseline, graph.con) == evidence
++            checked = {}
++            stable = evidence is not None and _task_preview_proof(cfg, baseline, graph.con, checked) == evidence
++            if stable and confirmed_sources is not None:
++                confirmed_sources.update(checked)
+             if stable and checked_ledger is not None:
+                 ledger_recheck.append(checked_ledger)
+             with graph.con:
+@@ -411,16 +416,16 @@ def _preview_revision(root, baseline, direct_inputs):
+ 
+ 
+ @timed_step('baseline preview proof')
+-def _task_preview_proof(cfg, baseline, con):
++def _task_preview_proof(cfg, baseline, con, confirmed_sources=None):
+     """Tie the small rendered inventory to a Git tree and its live analysis inputs."""
+     try:
+-        return _task_preview_inputs(cfg, baseline, con)
++        return _task_preview_inputs(cfg, baseline, con, confirmed_sources)
+     except (OSError, MapError) as error:
+         print(f'FlowGuard cannot verify saved baseline preview: {error}', file=sys.stderr)
+         return None
+ 
+ 
+-def _task_preview_inputs(cfg, baseline, con):
++def _task_preview_inputs(cfg, baseline, con, confirmed_sources):
+     from ..map.common import sha256_bytes
+     from ..structure import store
+     from . import deps, ledger, sources
+@@ -481,7 +486,11 @@ def _task_preview_inputs(cfg, baseline, con):
+     engine = [(file.relative_to(package).as_posix(), deps.file_digest(file)) for file in sorted(package.rglob('*.py'))]
+     proof = (identity, sys.version, __version__, engine, disk['tool'], sorted(disk['shas'].items()), disk['files'],
+              inputs, plan['found_roots'], tuple(map(str, cfg.roots)))
+-    return identity[0] + ':' + deps.digest(proof)
++    evidence = identity[0] + ':' + deps.digest(proof)
++    if confirmed_sources is not None and request_citations:
++        confirmed_sources.update((source.text, archive) for source in citations if source.rids and
++                                 (row := archive.rows.get(source.rids[0])) and not row['unverified'])
++    return evidence
+ 
+ 
+ def _baseline_risk_line(inventory, legacy, example):
+@@ -514,7 +523,7 @@ def _baseline_risk_line(inventory, legacy, example):
+     return [_brief_line(start + ', '.join(filter(None, (structure, fallback))), tail=end)]
+ 
+ 
+-def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=None):
++def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, confirmed_sources, ledger_recheck=None):
+     from . import ledger
+     from ..structure.api import MapHandle
+     summary = cache.structure_summary(cfg) or {}
+@@ -523,15 +532,18 @@ def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=N
+     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
+         return (), False, False
+     if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
+-        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
++        checked = {}
++        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con, checked), scope)
+         if held is None:
+             summary = {}
+             preview = _baseline_preview(cfg, baseline, task_summary=summary, keep_graph=keep_graph,
+-                                        ledger_recheck=ledger_recheck if ledger_enabled else None)
++                                        ledger_recheck=ledger_recheck if ledger_enabled else None,
++                                        confirmed_sources=confirmed_sources)
+             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
+                 return preview, False, True
+         else:
+             summary, con = held
++            confirmed_sources.update(checked)
+             keep_graph(MapHandle(cfg.root, cfg.cache / 'map.sqlite', {}, _read_connection=con))
+     inventory = summary.get('backlog', ())
+     legacy = ledger.unreviewed_production(cfg)
+@@ -581,14 +593,16 @@ def screen(cfg, *, new_task=False):
+             data, runs = cache.read(cfg), cache.read_runs(cfg)
+             past_ledger = _past_static_ledger(runs, baseline)
+             ledger_recheck = [] if past_ledger is not None else None
++            confirmed_sources = {}
+             risks, merged, preview_unavailable = _task_backlog(cfg, baseline, refresh=new_task, scope=scope,
+-                                                               keep_graph=keep_graph, ledger_recheck=ledger_recheck)
++                                                               keep_graph=keep_graph, ledger_recheck=ledger_recheck,
++                                                               confirmed_sources=confirmed_sources)
+             structure, records = brief_content(cfg, include_structure=not merged)
+             notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
+             lines = _brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
+                            notices=notices, past_ledger=past_ledger,
+                            current_ledger=ledger_recheck[0] if ledger_recheck else None,
+-                           compare_questions=changed_questions if new_task else None)
++                           compare_questions=changed_questions if new_task else None, confirmed_sources=confirmed_sources)
+         from .differences import display
+         display('\n'.join(lines))
+     if vacuum:
+@@ -629,6 +643,20 @@ def _field_agreement(anchor):
+     return anchor.kind == 'owner' and not anchor.qual
+ 
+ 
++def _calibration_inputs(graph, anchors):
++    """Calibration input places and static lookup gaps, resolved once per distinct selector."""
++    from .sources import named_test
++
++    problems = {}
++    for anchor in anchors:
++        selector = anchor.calibrated_by
++        if selector:
++            if selector not in problems:
++                _, problems[selector] = named_test(graph, selector)
++            if problem := problems[selector]:
++                yield f'{anchor.file}:{anchor.line}', problem
++
++
+ def _source_pointers(index, references, graph, *, full=False):
+     anchors = _anchor_targets(index, references, graph)
+     lines = []
+@@ -646,6 +674,7 @@ def _source_pointers(index, references, graph, *, full=False):
+             lines.append('navigation unknown: ' + reference)
+         elif not _anchor_targets(index, [reference], graph):
+             lines.append(f'anchor {reference}: not found in the current source index')
++    lines.extend(f'input problem at {place}: calibrated_by {problem}' for place, problem in _calibration_inputs(graph, anchors))
+     names = {a.name for a in anchors}
+     issues = [i for i in index.issues if i.name in names] + [i for a in anchors for i in a.issues]
+     lines.extend(dict.fromkeys(f'{issue.level} anchor {issue.name}: {issue.message}' for issue in issues))
+@@ -2887,6 +2916,9 @@ def static_check(cfg, *, everything=False, base=None):
+         files = frozenset() if target else git_files(cfg.root)      # the vitest report prints these lines
+         saved = _saved_untouched_refusals(cfg, graph, index, baseline, found.touched_functions) if everything and not target else []
+         if everything and not target:
++            for place, problem in _calibration_inputs(graph, index.entries):
++                lines.append(signals.not_compared(f'calibration input at {place}: {problem}', [problem],
++                                                  finding=f'calibration-input:{place}', places=(place,)))
+             from .history import known_pins
+             catalog = sources.catalog(cfg)
+             for identifier, pin in known_pins(cfg, graph, catalog.known.values()).items():
+diff --git a/flowguard/intent/run_report.py b/flowguard/intent/run_report.py
+index 2adc445f..180f6158 100644
+--- a/flowguard/intent/run_report.py
++++ b/flowguard/intent/run_report.py
+@@ -53,6 +53,19 @@ def _rule_line(said, more=0, tail='', *, pointer=False, every_task=False):
+     catalog = 'python -m flowguard show rules'
+     available = BRIEF_WIDTH - len(_brief_suffix(more, tail))
+     show = f' ({command})' if pointer else ''
++    if not pointer and said.holds is False and said.source.rids:
++        from .sources import ORIGINAL_UNVERIFIED
++        status = f'; {ORIGINAL_UNVERIFIED}' if said.unverified else ' does not hold'
++        notice = f' (source {said.source.rids[0]}{status})'
++        show = f' ({command})'
++        if len(name + delivery + notice + show) > available:
++            show = f' ({catalog})'
++        if len('rule....' + delivery + notice + show) > available:
++            notice = f' (source{status})'
++        room = available - len(delivery + notice + show)
++        if len(name) > room:
++            name = name[:room - 3] + '...'
++        return _brief_line(name + delivery + notice, more, tail + show)
+     if said.request_quote:
+         text = f'{said.heading(name + delivery)} "{said.rule.text}"'
+         if len(text) + len(show) <= available and len(text.splitlines()) == 1:
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index f70b2d62..6bd26ca7 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -245,7 +245,8 @@ def shared_archive(root):
+     added, removed or rewritten (a request stored, retired or edited, its .gitattributes changed)."""
+     root = Path(root).resolve()
+     directory = root / REQUEST_DIR
+-    stamp = tuple(sorted((path.relative_to(directory).as_posix(), status.st_size, status.st_mtime_ns)
++    stamp = tuple(sorted((path.relative_to(directory).as_posix(), status.st_ino, status.st_size,
++                          status.st_mtime_ns, status.st_ctime_ns)
+                          for path in directory.rglob('*') for status in [path.lstat()])) if directory.is_dir() else ()
+     held = _ARCHIVES.get(root)
+     if held is None or held[0] != stamp:
+@@ -945,7 +946,10 @@ class Wording:
+         """The brief's heading marks a paraphrase before the text that may be shortened."""
+         if self.request_quote and self.unverified:
+             return f'{name} (stored quote; {ORIGINAL_UNVERIFIED}):'
+-        return f'{name}:' if self.request_quote else f'{name} ({AI_SUMMARY}):'
++        if self.request_quote:
++            return f'{name}:'
++        note = f'{AI_SUMMARY}; {ORIGINAL_UNVERIFIED}' if self.unverified else AI_SUMMARY
++        return f'{name} ({note}):'
+ 
+     def quote_notice(self, *, include_id=True):
+         """What a brief says when it cannot include the full quote."""
+@@ -997,16 +1001,26 @@ def wording(rule, source, holds, archive):
+     return Wording(rule, source, _quotes_owner(rule, source) and bool(holds), holds, bool(row and row['unverified']))
+ 
+ 
+-def rule_wordings(rules, cfg):
+-    """Attribute rule text in a brief or an overview without validating unrelated source quotes."""
++def rule_wordings(rules, cfg, *, confirmed=None):
++    """Attribute rule text. The brief also checks each owner's source unless its live task preview proved it."""
+     entries = [(rule, parse(rule.source, strict=True)) for rule in rules]
+-    requests = [source.rids[0] for rule, source in entries if _quotes_owner(rule, source)]
+-    archive = shared_archive(cfg.root) if requests else None
+-    if archive is not None:
+-        archive.read(requests)
++    checks = {source.text: source for rule, source in entries
++              if _quotes_owner(rule, source) or confirmed is not None and source.rids}
++    archive = shared_archive(cfg.root) if checks else None
++    # The rule text alone cannot prove a citation after an archive entry was edited, replaced or superseded.
++    verified = {text: (True, False) for text, held in (confirmed or {}).items() if held is archive}
++    pending = {text: source for text, source in checks.items() if text not in verified}
++    if pending:
++        archive.read([source.rids[0] for source in pending.values()])
++        for text, source in pending.items():
++            holds, _ = catalog_authority(source, cfg, archive)
++            row = archive.row(source.rids[0])
++            unverified = bool(row and row['unverified'] and (holds or confirmed is not None))
++            verified[text] = holds, unverified
+     for rule, source in entries:
+-        holds = catalog_authority(source, cfg, archive)[0] if _quotes_owner(rule, source) else None
+-        yield wording(rule, source, holds, archive)
++        exact = _quotes_owner(rule, source)
++        holds, unverified = verified.get(source.text, (None, False)) if exact or confirmed is not None else (None, False)
++        yield Wording(rule, source, exact and bool(holds), holds, unverified)
+ 
+ 
+ def cited(src, cfg, found=None):
+@@ -1654,18 +1668,18 @@ def named_test(graph, name):
+     its file on the map, each class part a class directly holding the next part; the `[parameter id]` is left to the
+     run, as pytest makes the ids when it collects. The path is read as the run reads it, from the project root, so
+     `./x`, `a/../b` and an absolute path inside the project name the file of its project-relative path, which is then
+-    looked up on the map as a site's file is (`site_resolver`). Else (None, what is wrong): `tests/x.py::test_y, which
+-    does not exist` when the file holds no such test; a file outside the project, missing, excluded or not parsed says
++    looked up on the map as a site's file is (`site_resolver`). Else (None, what is unresolved): a member may not
++    be declared in the source map even though pytest collects it; a file outside the project, missing, excluded or not parsed says
+     so. Not looked up, and said so: a name in a file that is no Python file (a Vitest `file::describe > name` is parsed,
+     and the Vitest run checks it), and a name that is no function or method (a doctest's `module.function`, an item a
+-    plugin collects). Not on the map, so named as not existing: a test a class inherits from its base class, and one
+-    a test module imports."""
++    plugin collects). A test inherited from a base class or imported by a test module may not be on the map."""
+     from ..structure.readers.registry import language_for
+     named, problem = parse_test_name(name)
+     if problem:
+         return None, problem
+     root = Path(graph.root).resolve()
+-    file = (root / named.path).resolve()
++    # A looped test alias is an unresolved input, so resolve real paths without raising on inaccessible links.
++    file = Path(os.path.realpath(root / named.path))
+     if not file.is_relative_to(root):
+         return None, f'{name} names a file outside the project'
+     path = file.relative_to(root).as_posix()
+@@ -1676,7 +1690,7 @@ def named_test(graph, name):
+                       '(a doctest, or an item a plugin collects)')
+     row = graph.con.execute('SELECT parse_error FROM file WHERE path=?', (path,)).fetchone()
+     if row is None:
+-        if not file.is_file():
++        if not os.path.isfile(file):
+             return None, f'{name}, which does not exist: {path} is not a file of this repository'
+         return None, f'{name}: the map reads no {path} (excluded, or no source file)'
+     if row[0]:
+@@ -1693,7 +1707,7 @@ def named_test(graph, name):
+             and chain[-1] is not None and chain[-1][1] in ('test', 'function', 'method') \
+             and chain[-1][2] == (quals[-2] if len(quals) > 1 else ''):
+         return graph.node(chain[-1][0]), ''
+-    return None, f'{name}, which does not exist'
++    return None, f'{name} is not declared in the source map (pytest collection may supply it)'
+ 
+ 
+ def _sql_site(tables, symbol, models):
+diff --git a/tests/intent_engine/test_named_tests.py b/tests/intent_engine/test_named_tests.py
+index 8c69f8f5..8eece8a7 100644
+--- a/tests/intent_engine/test_named_tests.py
++++ b/tests/intent_engine/test_named_tests.py
+@@ -15,6 +15,7 @@ from types import SimpleNamespace
+ 
+ import pytest
+ 
++from _pure_helpers import call, git, write
+ from flowguard.intent import calibration, sources
+ from flowguard.intent.plugin import Observations
+ from flowguard.structure import build
+@@ -134,14 +135,13 @@ def test_named_test_resolves_class_method_and_param(graph):
+ 
+ 
+ def test_named_test_missing_function_is_a_problem(graph):
+-    """A name whose file holds no such test is `NAME, which does not exist`: a renamed function, a nested function,
+-    a class, a method under the wrong class, a class held by a function; a missing file, an excluded file and a file
+-    that does not parse say why."""
++    """Separate a member missing from the map from missing, excluded, or unparsable files."""
+     absent = ['tests/test_orders.py::test_gone', 'tests/test_orders.py::test_accept::inner', 'tests/test_orders.py::TestFee',
+               'tests/test_orders.py::TestNested::test_deep', 'tests/test_orders.py::TestFee::test_deep',
+               'tests/test_orders.py::helper::test_late', 'tests/test_orders.py::test_local_class::TestInner::test_hidden']
+     for name in absent:
+-        assert sources.named_test(graph, name) == (None, f'{name}, which does not exist'), name
++        assert sources.named_test(graph, name) == (
++            None, f'{name} is not declared in the source map (pytest collection may supply it)'), name
+     assert sources.named_test(graph, 'tests/test_gone.py::test_x') == (
+         None, 'tests/test_gone.py::test_x, which does not exist: tests/test_gone.py is not a file of this repository')
+     assert sources.named_test(graph, 'legacy/test_old.py::test_old') == (
+@@ -244,3 +244,82 @@ def test_malformed_names_say_what_is_missing():
+         assert sources.parse_test_name(name) == (None, f'{name} opens a [parameter id] that does not end the name'), name
+     named, problem = sources.parse_test_name('tests/test_orders.py::test_accept[]')
+     assert problem == '' and (named.names, named.param, named.member) == (('test_accept',), '', 'test_accept[]')
++
++
++
++def test_calibration_input_follows_a_renamed_test_only_in_explicit_review(tmp_path, capsys):
++    selector = 'tests/test_fee.py::test_fee'
++    source = (f'# flowguard: same FEE(days: int) -> cents: int calibrated_by={selector}\n'
++              'def fee(days: int) -> int:\n    return 2 * days\n')
++    write(tmp_path, 'fees.py', source)
++    test = 'def test_fee():\n    assert True\n'
++    write(tmp_path, 'tests/test_fee.py', test)
++    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
++    git(tmp_path, 'init', '-q')
++    git(tmp_path, 'add', '-A')
++    git(tmp_path, 'commit', '-qm', 'calibrated test fixture')
++    code, clean, _ = call(tmp_path, capsys, 'check', '--static', '--all')
++    assert code == 0 and 'calibration input' not in clean
++
++    write(tmp_path, 'tests/test_fee.py', test.replace('test_fee', 'test_charge'))
++    code, daily, _ = call(tmp_path, capsys, 'check', '--static')
++    assert code == 0 and 'calibration input' not in daily
++    problem = f'{selector} is not declared in the source map (pytest collection may supply it)'
++    code, review, _ = call(tmp_path, capsys, 'check', '--static', '--all')
++    assert code == 0 and f'not compared: calibration input at fees.py:1: {problem}' in review
++    assert 'Historical findings' not in review and 'standing backlog' not in review
++    code, receipt, _ = call(tmp_path, capsys, 'show', '--last', '--full')
++    assert code == 0 and problem in receipt
++    code, detail, _ = call(tmp_path, capsys, 'show', 'FEE')
++    assert code == 0 and f'input problem at fees.py:1: calibrated_by {problem}' in detail
++
++    write(tmp_path, 'fees.py', source.replace('::test_fee', '::test_charge'))
++    code, repaired, _ = call(tmp_path, capsys, 'check', '--static', '--all')
++    assert code == 0 and 'calibration input' not in repaired
++
++
++def test_static_review_allows_a_collected_inherited_calibration_test(tmp_path, capsys):
++    file = 'tests/test_fee.py'
++    write(tmp_path, file, """import pytest
++
++class FeeCases:
++    @pytest.mark.parametrize('days', [2], ids=['late'])
++    def test_charge(self, days):
++        assert days == 2
++
++class TestInherited(FeeCases):
++    pass
++
++class TestDirect:
++    @pytest.mark.parametrize('days', [2], ids=['late'])
++    def test_charge(self, days):
++        assert days == 2
++""")
++    inherited = f'{file}::TestInherited::test_charge[late]'
++    direct = f'{file}::TestDirect::test_charge[late]'
++    for module, selector in (('inherited', inherited), ('direct', direct)):
++        write(tmp_path, module + '.py',
++              f'# flowguard: same {module.upper()}(days: int) -> cents: int calibrated_by={selector}\n'
++              'def fee(days: int) -> int:\n    return 2 * days\n')
++    run = subprocess.run([sys.executable, '-I', '-m', 'pytest', '-p', 'no:flowguard_optional',
++                          '--collect-only', '-q', file], cwd=tmp_path, check=True, capture_output=True, text=True,
++                         timeout=120)
++    assert {inherited, direct} <= set(run.stdout.splitlines())
++    code, text, _ = call(tmp_path, capsys, 'check', '--static', '--all')
++    rows = [line for line in text.splitlines() if line.startswith('not compared: calibration input')]
++    assert code == 0 and len(rows) == 1
++    assert f'{inherited} is not declared in the source map (pytest collection may supply it)' in rows[0]
++    assert direct not in rows[0] and 'does not exist' not in rows[0]
++
++
++
++def test_a_looped_calibration_file_is_an_unresolved_input_in_the_actual_review(tmp_path, capsys):
++    path = tmp_path / 'tests/test_loop.py'
++    path.parent.mkdir()
++    path.symlink_to(path.name)
++    write(tmp_path, 'fees.py',
++          '# flowguard: same FEE(days: int) -> cents: int calibrated_by=tests/test_loop.py::test_fee\n'
++          'def fee(days: int) -> int:\n    return 2 * days\n')
++    code, review, _ = call(tmp_path, capsys, 'check', '--static', '--all')
++    assert code == 0 and 'not compared: calibration input at fees.py:1:' in review
++    assert 'tests/test_loop.py is not a file of this repository' in review
+diff --git a/tests/intent_engine/test_wording.py b/tests/intent_engine/test_wording.py
+index 0994037f..57ce22f3 100644
+--- a/tests/intent_engine/test_wording.py
++++ b/tests/intent_engine/test_wording.py
+@@ -5,6 +5,7 @@ the agent offered and the owner picked. `sources.wording` and `sources.quote_lab
+ prints a rule: the brief and `show NAME` (`rule.late-fee: "words"` only for the owner's own words, else
+ `rule.late-fee (AI summary): words`), `show rules` (`summary (AI wording; ...)`) and the `recorded:` item of a rule
+ this task added (`(AI summary of R5; quote verified)`). Fixture rules only, never fg31's."""
++import os
+ import subprocess
+ import textwrap
+ 
+@@ -118,8 +119,8 @@ def test_doc_source_label(tmp_path, capsys):
+ def test_failing_source_label(tmp_path, capsys):
+     forged = 'A late day costs nothing.'            # words the archive does not hold
+     cfg, baseline = _project(tmp_path, ('forged', forged, f'R5 "{forged}"'), commit_rules=False)
+-    # Words its source quotes that do not hold are never shown as the owner's, though the text equals them.
+-    assert _brief(cfg, capsys) == [f'rule.forged (AI summary): {forged}']
++    # The smaller brief names the broken citation without repeating its alleged quote.
++    assert _brief(cfg, capsys) == ['rule.forged (source R5 does not hold) (python -m flowguard show rule.forged)']
+     assert cli.main(['--root', str(tmp_path), 'show', 'rule.forged']) == 0     # a source finding is no input problem (7.0)
+     assert capsys.readouterr().out.splitlines()[1:3] == [
+         f'    summary (AI wording; its source does not hold): {forged}',
+@@ -129,7 +130,7 @@ def test_failing_source_label(tmp_path, capsys):
+ 
+ def test_a_selected_reply_is_not_spoken_by_the_owner(tmp_path, capsys):
+     cfg, baseline = _project(tmp_path, ('psp', OPTION, f'R23 "{OPTION}"'), commit_rules=False)
+-    assert _brief(cfg, capsys) == [f'rule.psp (AI summary): {OPTION}']
++    assert _brief(cfg, capsys) == ['rule.psp (source R23 does not hold) (python -m flowguard show rule.psp)']
+     assert cli.show_catalog(cfg, 'rule.psp') == 0
+     assert capsys.readouterr().out.splitlines()[1:3] == [
+         f'    summary (AI wording; its source does not hold): {OPTION}',
+@@ -242,10 +243,9 @@ def test_added_sources_share_one_archive_listing(tmp_path, monkeypatch):
+     assert read == [('R5', 'R6')]
+ 
+ 
+-def test_the_brief_judges_only_a_text_equal_to_its_request_words(tmp_path, capsys, monkeypatch):
+-    """The brief reads no stored request for a text that differs from its source's words (every rule of the four
+-    projects measured for 8.0): whose words such a text is does not depend on the archive. A text equal to its
+-    request's words is judged once."""
++def test_the_brief_checks_distinct_owner_sources_once_for_quotes_and_summaries(tmp_path, capsys, monkeypatch):
++    """The brief identifies a broken owner citation even when a rule paraphrases it, without rechecking shared
++    citations or expanding the check to document sources."""
+     cfg, _ = _project(tmp_path, ('late-fee', OWNER, f'R5 "{OWNER}"'), ('window', 'Late fees start later.', f'R5 "{OWNER}"'),
+                       ('psp', OPTION, f'R23 picked "{OPTION}"'), ('late-days', DOC, f'doc docs/x.md "{DOC}"'))
+     judged = []
+@@ -257,4 +257,84 @@ def test_the_brief_judges_only_a_text_equal_to_its_request_words(tmp_path, capsy
+     monkeypatch.setattr(sources, 'catalog_authority', counted)
+     assert _brief(cfg, capsys) == [f'rule.late-fee: "{OWNER}"', 'rule.window (AI summary): Late fees start later.',
+                                    f'rule.psp (AI summary): {OPTION}', f'rule.late-days (AI summary): {DOC}']
+-    assert judged == [f'R5 "{OWNER}"']
++    assert judged == [f'R5 "{OWNER}"', f'R23 picked "{OPTION}"']
++
++
++
++def test_broken_source_precedes_normal_rules_in_the_bounded_brief(tmp_path, capsys):
++    source = f'R5 "{OWNER}"'
++    normal = [(identifier, 'Retain ordinary instructions.', source) for identifier in ('a', 'b', 'c', 'd')]
++    rule_text = 'Keep the old label.'
++    cfg, _ = _project(tmp_path, *normal, ('label', rule_text, f'R6 "{rule_text}"'),
++                     ('every', 'Applies to every task.', source), requests=[('R6', rule_text)])
++    catalog = tmp_path / '.flowguard/rules.toml'
++    catalog.write_text(catalog.read_text(encoding='utf-8').replace('[rule.every]', '[rule.every]\nevery_task = true'),
++                       encoding='utf-8')
++    owner = tmp_path / '.flowguard/requests/R6.md'
++    original = owner.read_bytes()
++    owner.write_bytes(b'Inputs changed without a new request.\n')
++
++    assert cli.screen(cfg) == 0
++    text = capsys.readouterr().out
++    lines = [line for line in text.splitlines() if line.startswith('rule.')]
++    assert len(text.splitlines()) <= cli.BRIEF_LINES and len(lines) == cli.BRIEF_RULES
++    assert lines[0].startswith('rule.every (every task, not in AGENTS.md yet)')
++    assert lines[1] == 'rule.label (source R6 does not hold) (python -m flowguard show rule.label)'
++    assert [line.split(' ', 1)[0] for line in lines[2:]] == ['rule.a', 'rule.b']
++    assert '+2 more: python -m flowguard show rules' in lines[-1]
++    assert rule_text not in text and 'Inputs changed without a new request.' not in text
++
++    owner.write_bytes(original)
++    restored = _brief(cfg, capsys)
++    assert [line.split(' ', 1)[0] for line in restored] == ['rule.every', 'rule.a', 'rule.b', 'rule.c']
++    assert all('does not hold' not in line for line in restored)
++
++
++def test_warm_task_preview_reuses_only_same_live_owner_source_proofs(tmp_path, capsys, monkeypatch):
++    cfg, _ = _project(tmp_path, ('fee', 'Keep the usual late charge.', f'R5 "{OWNER}"'))
++    marker = tmp_path / 'tests/test_flowguard_intent.py'
++    _write(tmp_path, {str(marker.relative_to(tmp_path)): '# Static preview can run without importing this file.\n'})
++    _git(tmp_path, 'add', '-A')
++    _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'preview fixture')
++
++    assert cli.screen(cfg, new_task=True) == 0
++    initial = capsys.readouterr().out
++    assert 'rule.fee (AI summary): Keep the usual late charge.' in initial
++    checked = []
++    authority = sources.catalog_authority
++
++    def track(source, *args, **kwargs):
++        checked.append(source.text)
++        return authority(source, *args, **kwargs)
++
++    monkeypatch.setattr(sources, 'catalog_authority', track)
++    assert cli.screen(cfg, new_task=True) == 0
++    assert 'rule.fee (AI summary): Keep the usual late charge.' in capsys.readouterr().out
++    assert checked == []
++
++    alleged = 'A newly invented line.'
++    _write(tmp_path, {'.flowguard/rules.toml': _rules(('fee', alleged, f'R5 "{alleged}"'))})
++    assert cli.screen(cfg, new_task=True) == 0
++    changed = capsys.readouterr().out
++    assert 'rule.fee (source R5 does not hold)' in changed and alleged not in changed
++    assert checked == [f'R5 "{alleged}"']
++
++    citation = f'R5 "{OWNER}"'
++    _write(tmp_path, {'.flowguard/rules.toml': _rules(('fee', 'Keep the usual late charge.', citation))})
++    brief = cli._brief
++    owner = tmp_path / '.flowguard/requests/R5.md'
++
++    def edit_archive_after_proof(*args, **kwargs):
++        assert citation in kwargs['confirmed_sources']
++        saved = owner.stat()
++        owner.write_bytes(owner.read_bytes().replace(b'2', b'9'))
++        if os.name != 'nt':
++            os.utime(owner, ns=(saved.st_atime_ns, saved.st_mtime_ns))
++        return brief(*args, **kwargs)
++
++    checked.clear()
++    monkeypatch.setattr(cli, '_brief', edit_archive_after_proof)
++    assert cli.screen(cfg, new_task=True) == 0
++    changed = capsys.readouterr().out
++    assert 'rule.fee (source R5 does not hold)' in changed and 'Keep the usual late charge.' not in changed
++    assert checked == [citation]

@@ -1,0 +1,1050 @@
+diff --git a/flowguard/intent/health.py b/flowguard/intent/health.py
+index 0b3f7028..bf3ad18c 100644
+--- a/flowguard/intent/health.py
++++ b/flowguard/intent/health.py
+@@ -62,7 +62,7 @@ class Issue:
+                                  # (`signals.BROKEN`): 'was a diverged copy of the reference at task start'
+     held_files: tuple = ()       # files that established `held` at task start, including any removed since then
+     review_sites: tuple = ()    # complete member sites supplied by the structural finding's owner
+-    review_facts: tuple = ()    # position-independent bindings supporting those sites
++    review_facts: tuple = ()    # position-independent writer bindings or v2 label fingerprints
+     record_touched: bool = False  # this change touches the saved record a before finding is about, or what it names,
+                                   # where `files` cannot show it (a rule whose entry it edits: `.flowguard/` is no file
+                                   # of a change; a site file its exclude takes out of the map): the before line shows in
+@@ -1234,6 +1234,8 @@ def labels(change, named=None, *, reuse=False):
+     whose declaration this change edits (`_table_edited`), so an old disagreement is a `before` line only then, not for
+     an edit elsewhere in a file that holds one of them; with `named` only the families with a table of that name
+     (`show NAME`)."""
++    from .deps import digest
++
+     found = _findings()
+     found.ran.add('labels')
+     for family in change.graph.label_tables(reuse=reuse):
+@@ -1256,6 +1258,11 @@ def labels(change, named=None, *, reuse=False):
+         step = (f'derive these tables from one source, or {" and ".join(repairs)}; whether the differences are meant '
+                 f"(abbreviations or another purpose) is the owner's decision; if they are, {_leave(name)}")
+         fresh = bool(change.baseline) and any(_table_changed(change, table) for table in tables)
++        review_tables = ()
++        if all(table.get('review_whole') for table in tables):
++            review_tables = tuple(sorted(
++                (f'{table["file"]}:{table["name"]}', digest((table['kind'], sorted(table['values'].items()))))
++                for table in tables))
+         found.issues.append(Issue(name, 8, f'labels {head["name"]}', text, step, frozenset(),
+                                   frozenset(table['file'] for table in tables if _table_edited(change, table)),
+                                   family='labels', subject=f'labels {head["name"]}',
+@@ -1263,7 +1270,8 @@ def labels(change, named=None, *, reuse=False):
+                                           + ', '.join(f'{table["file"]}:{table["name"]}' for table in tables[1:]) + ': '
+                                           + _ascii_part('; '.join(parts)), 'derive these tables from one source'),),
+                                   fresh=frozenset({''}) if fresh else frozenset(),
+-                                  review_sites=tuple(sorted(f'{table["file"]}:{table["name"]}' for table in tables))))
++                                  review_sites=tuple(sorted(f'{table["file"]}:{table["name"]}' for table in tables)),
++                                  review_facts=review_tables))
+     return found
+ 
+ 
+@@ -1354,14 +1362,24 @@ def finding_places(issue):
+                                for place in (site if isinstance(site, tuple) else (site,)) if place))
+ 
+ 
+-REVIEW_VERSION = 'structure-v1:'
++LEGACY_REVIEW_VERSION = 'structure-v1:'
++REVIEW_VERSION = 'structure-v2:'
+ REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
+ 
+ 
+-def review_proof(graph, matches, *, live=False):
++def review_version(fingerprint):
++    version, separator, value = fingerprint.partition(':')
++    prefix = version + separator
++    if prefix in (LEGACY_REVIEW_VERSION, REVIEW_VERSION) and re.fullmatch(r'[0-9a-f]{64}', value):
++        return prefix
++    return ''
++
++
++def review_proof(graph, matches, *, version=REVIEW_VERSION):
+     """The versioned proof of one fully located historical structural group, or why it cannot be reviewed."""
+-    from ..map.common import content_digest
+     from .deps import digest
++    if version not in (LEGACY_REVIEW_VERSION, REVIEW_VERSION):
++        return '', 'the stored review uses an unsupported structural proof'
+     if len(matches) != 1:
+         return '', 'the structural finding is absent' if not matches else 'the finding name identifies several groups'
+     issue = matches[0]
+@@ -1377,12 +1395,115 @@ def review_proof(graph, matches, *, live=False):
+         row = graph.con.execute('SELECT sha, module, parse_error FROM file WHERE path = ?', (file,)).fetchone()
+         if not row or not row[0] or row[2]:
+             return '', f'{file} has no complete map evidence'
+-        path = graph.root / file
+-        if live and (not path.is_file() or content_digest(path) != row[0]):
+-            return '', f'{file} changed since the structural check read it'
+         sources.append((file, row[0], row[1]))
+-    return REVIEW_VERSION + digest((issue.name, issue.family, sites, sorted(issue.nodes), sources,
+-                                    issue.review_facts)), ''
++    if version == LEGACY_REVIEW_VERSION:
++        facts = issue.review_facts if issue.family == 'writers' else ()
++        return version + digest((issue.name, issue.family, sites, sorted(issue.nodes), sources, facts)), ''
++    facts, problem = _review_member_facts(graph, issue, {file: sha for file, sha, _ in sources})
++    return ('', problem) if problem else (version + digest((issue.name, issue.family, sites, facts)), '')
++
++
++def _review_member_facts(graph, issue, source_hashes):
++    from .sources import site_pin
++
++    if issue.family == 'labels':
++        if tuple(table[0] for table in issue.review_facts) != issue.review_sites:
++            return (), 'the current label check cannot prove every table'
++        return issue.review_facts, ''
++    pins = tuple((site, site_pin(graph, site)) for site in issue.review_sites)
++    if any(pin is None for _, pin in pins):
++        return (), 'the current structural check cannot prove every member declaration'
++    shapes = _review_function_syntax(graph, issue.nodes, source_hashes)
++    if shapes is None:
++        return (), 'the current structural check cannot prove every member syntax'
++    if issue.family == 'copies':
++        return (pins, shapes), ''
++
++    model, _, field = issue.name.partition(':')[2].rpartition('.')
++    operations, problem = graph.review_writer_operations(model, field, issue.files)
++    if problem:
++        return (), problem
++    definition, model_row = graph._models().field(model, field)
++    schema_site = f'{model_row["file"]}:{model}.{field}'
++    if {operation[0] for operation in operations} != set(issue.review_sites) - {schema_site}:
++        return (), 'the current writer check cannot prove every member operation'
++    database = model_row.get('review_database')
++    if database is None:
++        return (), 'the current writer check cannot prove the table database binding'
++    enum, problem = _review_field_enum(graph, model_row['file'], definition['type'])
++    return ((), problem) if problem else ((pins, shapes, operations, tuple(sorted(database.items())), enum), '')
++
++
++def _review_function_syntax(graph, nodes, source_hashes):
++    """Include JS parse boundaries so unchanged tokens cannot hide a changed statement."""
++    from ..map.common import content_digest
++    from ..structure.readers.common import parse
++    from ..structure.readers.ecma import ecma_coverage_keys
++    from ..structure.readers.registry import ECMA, language_for
++    from .deps import digest
++
++    parsed = graph._derived.setdefault('review_parsed', {})
++    signatures = []
++    for ident in sorted(nodes):
++        node = graph.node(ident)
++        if node is None:
++            return None
++        file = node['file']
++        language = language_for(file)
++        if language not in ECMA:
++            continue
++        expected = source_hashes.get(file)
++        key = file, expected
++        if key not in parsed:
++            path = graph.root / file
++            if not expected or not path.is_file():
++                return None
++            data = path.read_bytes()
++            if content_digest(path, data=data) != expected:
++                return None
++            parsed[key] = parse(data, language)
++        proof = ecma_coverage_keys(parsed[key], node['line'], node['end_line'], column=node.get('column'),
++                                   end_column=node.get('end_column'))
++        if proof is None:
++            return None
++        signatures.append((file, node['qual'], digest(proof[0])))
++    return tuple(sorted(signatures))
++
++
++def _review_field_enum(graph, model_file, field_type):
++    from ..structure.readers.prisma import SCALARS, schema_folders
++
++    if field_type in SCALARS:
++        return (), ''
++    schemas = (dict(schema, file=file) for file, schema in graph._schema_rows() if schema.get('kind') == 'prisma')
++    matches = [entry for schema in schema_folders(schemas) if model_file in schema['files']
++               for entry in schema['enums'] if entry['name'] == field_type]
++    if len(matches) != 1:
++        return (), 'the data field has no unique mapped enum definition'
++    entry = matches[0]
++    database, members = entry.get('review_database'), entry.get('review_members')
++    if database is None or members is None:
++        return (), 'the current writer check cannot prove the field enum database binding and members'
++    return (entry['file'], entry['name'], tuple(sorted(database.items())), tuple(map(tuple, members))), ''
++
++
++def review_snapshot_problem(graph, roots, generation):
++    """Check that the evidence about to be saved still describes the live source inventory."""
++    from ..structure import store
++    from .cache import map_generation
++    from .config import load_config
++
++    if load_config(graph.root).roots != roots:
++        return 'the import roots changed since the structural check read them; retry'
++    disk = store._files(graph.root, fresh=True)
++    mapped = dict(graph.con.execute('SELECT path, sha FROM file'))
++    reader, _ = store.stored_readers(graph.con)
++    if mapped != disk['shas'] or reader != disk['tool']:
++        return 'the source inventory changed since the structural check read it; retry'
++    plan = store._plan(graph.con, graph.root, disk, roots, False, {'syspath': {}, 'installed': {}})
++    if not generation or map_generation(graph) != generation:
++        return 'the map changed since the structural check read it; retry'
++    return 'the map inputs changed since the structural check read them; retry' if plan['changes'] else ''
+ 
+ 
+ def review_matches(graph, issues, entries):
+@@ -1404,8 +1525,8 @@ def review_matches(graph, issues, entries):
+         if len(same_name) != 1:
+             result[name] = ('the finding has conflicting catalog entries', matches)
+             continue
+-        fingerprint, reason = review_proof(graph, matches)
+         review = same_name[0]
++        fingerprint, reason = review_proof(graph, matches, version=review_version(review.fingerprint))
+         if fingerprint and (fingerprint != review.fingerprint or review.sites != matches[0].review_sites):
+             reason = 'the members or their source evidence changed'
+         result[name] = (reason, matches)
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index e564271c..f85c5d04 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -630,7 +630,7 @@ def _known_entry(cfg, value, revision):
+                         'ondelete:, labels:, uncreated:, copies:, declarations:, writers:); for an agreement of a '
+                         'flowguard: comment write except= there')
+     if act == 'reviewed':
+-        from .health import REVIEW_FAMILIES, REVIEW_VERSION
++        from .health import REVIEW_FAMILIES, review_version
+         if family_of(finding) not in REVIEW_FAMILIES:
+             problems.append('act = "reviewed" needs an exact structural finding with complete review evidence')
+         if not text.get('evidence', '').strip():
+@@ -639,7 +639,7 @@ def _known_entry(cfg, value, revision):
+         if (not re.fullmatch(r'\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ', date)
+                 or date[:4] == '0000' or _date_problem(date[:10])):
+             problems.append('reviewed_at needs a UTC timestamp written YYYY-MM-DDTHH:MM:SSZ')
+-        if not re.fullmatch(re.escape(REVIEW_VERSION) + r'[0-9a-f]{64}', text.get('fingerprint', '')):
++        if not review_version(text.get('fingerprint', '')):
+             problems.append('fingerprint needs a supported structural proof: rerun known add for the finding')
+     elif any(key in value for key in REVIEW_KEYS):
+         problems.append('evidence, reviewed_at and fingerprint belong only to act = "reviewed"')
+@@ -2136,6 +2136,7 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
+     if finding and not family_of(finding):
+         raise ValueError(f'known add: {finding} is not a finding name (pair:..., values:..., same:..., writers:..., ...); '
+                          'python -m flowguard show --last names the finding of each line')
++    generation = cache.map_generation(graph) if act == 'reviewed' else None
+     review, previous = _new_review(cfg, graph, found, finding, sites, evidence) if act == 'reviewed' else ({}, None)
+     if previous and identifier and identifier != previous.id:
+         raise ValueError(f'known add: {finding} already has the reviewed entry known.{previous.id}')
+@@ -2189,7 +2190,7 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
+     if problems:
+         raise ValueError('known add: ' + '; '.join(problems))
+     path = cfg.root / KNOWN
+-    old = path.read_bytes() if path.is_file() else None
++    old = found.known_bytes if act == 'reviewed' else _bytes_at(cfg, None, KNOWN)
+     text = old.decode('utf-8-sig') if old is not None else ''
+     newline = '\r\n' if '\r\n' in text else '\n'
+ 
+@@ -2204,18 +2205,22 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
+              *(f'{key} = {string(value[key])}' for key in REVIEW_KEYS if key in value)]
+     head = text.rstrip('\r\n') + newline * 2 if text.strip() else ''
+     bom = b'\xef\xbb\xbf' if old is not None and old.startswith(b'\xef\xbb\xbf') else b''
+-    path.parent.mkdir(exist_ok=True)
+     if act == 'reviewed':
+         from ..map.common import atomic_write_text
++        from .health import review_snapshot_problem
+         content = (_replace_review(text, previous, newline.join(lines[1:]) + newline, value) if previous
+                    else head + newline.join(lines) + newline)
+         if tomllib.loads(content)['known'].get(identifier) != value:
+             raise ValueError(f'known add: [{identifier}] did not round-trip as a review')
++        if problem := review_snapshot_problem(graph, cfg.roots, generation):
++            raise ValueError(f'known add: cannot review {finding}: {problem}')
+         before_write = path.read_bytes() if path.is_file() else None
+         if before_write != old:
+             raise ValueError(f'known add: {KNOWN} changed while preparing the review; retry')
++        path.parent.mkdir(exist_ok=True)
+         atomic_write_text(path, bom.decode('utf-8') + content, newline='')
+         return _read_catalog(cfg, None).known[identifier]
++    path.parent.mkdir(exist_ok=True)
+     path.write_bytes(bom + (head + newline.join(lines) + newline).encode('utf-8'))
+     after = _read_catalog(cfg, None)
+     if identifier not in after.known or len(after.issues) > len(found.issues):
+@@ -2267,7 +2272,7 @@ def _new_review(cfg, graph, catalog, finding, sites, evidence):
+     if previous and not current.reviews[finding][0]:
+         raise ValueError(f'known add: {finding} already has an active review in known.{previous.id}')
+     matches = [issue for issue in current.issues if issue.name == finding]
+-    fingerprint, reason = health.review_proof(graph, matches, live=True)
++    fingerprint, reason = health.review_proof(graph, matches)
+     if not fingerprint:
+         raise ValueError(f'known add: cannot review {finding}: {reason}')
+     stamp = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+diff --git a/flowguard/structure/api.py b/flowguard/structure/api.py
+index 1dbc64ae..781041b1 100644
+--- a/flowguard/structure/api.py
++++ b/flowguard/structure/api.py
+@@ -622,6 +622,154 @@ class MapHandle:
+             rows = [row for row in rows if _writes_target(row, target, models)]
+         return Rows(sorted(rows, key=lambda row: (row['file'], row['line'], row.get('column') or 0, str(row['field']))))
+ 
++    def review_writer_operations(self, model, field, files):
++        """Mapped direct operations by site, preserving their occurrence order and value types within a site."""
++        from .readers.prisma import bind
++
++        models = self._models()
++        operations = []
++        for record in self._mapped_write_records():
++            file = record.get('file')
++            if file not in files:
++                continue
++            evidence = self.file_facts(file) or {}
++            for write in record.get('writes', ()):
++                if write.get('via') != 'prisma' or write['function'] == '<module>':
++                    continue
++                # Binding each occurrence keeps separate calls to one field on the same physical line.
++                for row in bind((write,), models):
++                    if (row['model'], row['field']) != (model, field):
++                        continue
++                    site = f"{row['file']}:{row['function']}"
++                    if row['nested'] or row['unclear'] or not row['schema'] or not row['db_column']:
++                        return (), f'{site} has no complete direct-write binding'
++                    parameters, hidden = self._review_writer_scope(row, evidence)
++                    receiver = row['receiver']
++                    if receiver not in parameters:
++                        return (), f'{site} has a client receiver the map cannot prove'
++                    selector = self._review_writer_selector(row, parameters, hidden)
++                    if selector is None:
++                        return (), f'{site} has a selector the map cannot prove'
++                    values, bindings = self._review_writer_values(row, hidden)
++                    if not values:
++                        return (), f'{site} has a written value the map cannot prove'
++                    binding = (row['schema'], row['model'], row['table'], row['field'], row['db_column'], row['accessor'])
++                    branches = tuple(mark[-1] for mark in row.get('conditional', ()))
++                    operations.append((site, (row['kind'], binding, receiver, 'selector' in row, selector, branches,
++                                              values, bindings)))
++        return tuple(sorted(operations, key=lambda item: item[0])), ''
++
++    def _review_writer_scope(self, row, evidence):
++        """Parameters that are plain inputs and names that cannot be resolved through imports at this call."""
++        calls = [call for call in evidence.get('syntax_calls', ()) if call['node'] == row['node']
++                 and call['line'] == row['call_line']]
++        if not calls:
++            return set(), set()
++        shadows = {name for call in calls for name in call.get('shadows', ())}
++        parameters = [set(call.get('parameters', ())) for call in calls]
++        hidden = shadows.union(*parameters)
++        signature = self.con.execute('SELECT sig FROM node WHERE id = ? AND file = ?', (row['node'], row['file'])).fetchone()
++        if not signature or not signature[0] or re.search(r'=(?!>)', signature[0]):
++            return set(), hidden
++        return set.intersection(*parameters) - shadows, hidden
++
++    def _review_writer_selector(self, row, parameters, hidden):
++        """Projected selector facts. Unproved expressions cannot keep a v2 review active."""
++        selector = row.get('selector', ())
++        if selector is None:
++            return None
++        facts = []
++        for key, expression in selector:
++            value = _js_literal(expression)
++            if value is not _UNREADABLE:
++                fact = ('literal', value)
++            elif expression in parameters:
++                fact = ('parameter', expression)
++            else:
++                fact = self._review_imported_scalar(row['file'], expression) if expression not in hidden else None
++                if fact is None:
++                    return None
++            facts.append((key, fact))
++        return tuple(facts)
++
++    def _review_imported_declaration(self, source, name):
++        """The unique exported module constant a named import directly uses, with no mapped rebinding."""
++        origin = self._ts_import(source, name)
++        if origin is None:
++            return None
++        file, declared = origin
++        facts = self.file_facts(file) or {}
++        exported = facts.get('exports', {}).get(declared)
++        if exported not in (None, declared) or any(item['kind'] == 'reexport' and
++                                                   (item.get('name') == '*' or item.get('alias') == declared)
++                                                   for item in facts.get('dependencies', ())):
++            return None
++        writes = [item for item in facts.get('assignments', ()) if item.get('target') == declared]
++        declarations = [item for item in writes if item.get('module_const') == 'exported'
++                        or item.get('module_const') == 'local' and exported == declared]
++        if len(declarations) != 1 or any(item.get('binding_mutation') and not item.get('local_binding_mutation')
++                                         for item in writes):
++            return None
++        return file, declared, declarations[0], facts
++
++    def _review_imported_scalar(self, source, name):
++        declaration = self._review_imported_declaration(source, name)
++        if declaration is None:
++            return None
++        file, declared, item, _ = declaration
++        value = item.get('value')
++        if not item.get('literal') or type(value) not in (bool, int, float, str, type(None)):
++            return None
++        return 'imported literal', file, declared, value
++
++    def _review_writer_values(self, row, hidden):
++        """Use typed literals or a mapped, unshadowed named import with a known constant member."""
++        literals, refs = row.get('values', ()), row.get('refs', ())
++        if row.get('partial'):
++            return (), ()
++        if not refs:
++            return tuple(literals), ()
++        sets, bindings, spellings = {}, [], []
++        for ref in refs:
++            name, key = map(str.strip, ref.split('.', 1))
++            origin = self._review_imported_declaration(row['file'], name) if name not in hidden else None
++            if origin is None:
++                return (), ()
++            file, declared, declaration, facts = origin
++            members = [item for item in facts.get('value_sets', ()) if item['name'] == declared
++                       and item['kind'] == 'const-object' and key in item['members']
++                       and (item['line'], item['column']) == (declaration['line'], declaration['column'])]
++            if len(members) != 1 or self._review_imported_member_escaped(file, declared, key, facts):
++                return (), ()
++            sets[name] = members
++            bindings.append((name, key, file, declared))
++            spellings.append(f'{name}.{key}')
++        resolved = self._resolved(dict(row, refs=spellings), sets).get('values', ())
++        return tuple(resolved), tuple(bindings)
++
++    def _review_imported_member_escaped(self, file, declared, key, origin_facts):
++        """Look for direct effects in the declaration and its mapped named importers."""
++        known = self._derived.setdefault('review_member_escapes', {})
++        identity = file, declared, key
++        if identity not in known:
++            importers = ((path, row['alias']) for path, _, data in self._kinds('dependencies')
++                         if not is_test_file(path) and not self.archived(path)
++                         for row in data.get('dependencies', ()) if row['kind'] == 'import'
++                         and row.get('name') == declared and row.get('alias'))
++            known[identity] = self._review_object_escaped(origin_facts, declared, key) or any(
++                self._ts_import(path, alias) == (file, declared)
++                and self._review_object_escaped(self.file_facts(path) or {}, alias, key)
++                for path, alias in importers)
++        return known[identity]
++
++    @staticmethod
++    def _review_object_escaped(facts, holder, key):
++        """A mapped member assignment or a call that can receive the object itself."""
++        return (any(item.get('member_mutation') in ([holder, key], [holder, '']) for item in facts.get('assignments', ()))
++                or any(holder in call.get('direct_arguments', ()) or (
++                    not call.get('member_hidden') and call.get('namespace_candidate', ())[:1] == [holder])
++                    for call in facts.get('syntax_calls', ())))
++
+     def _mapped_write_records(self):
+         """The stable inputs reused by targeted writes on this map snapshot."""
+         from .readers.registry import ECMA
+diff --git a/flowguard/structure/readers/ecma.py b/flowguard/structure/readers/ecma.py
+index 8e1afeae..c17fcd4f 100644
+--- a/flowguard/structure/readers/ecma.py
++++ b/flowguard/structure/readers/ecma.py
+@@ -1827,7 +1827,7 @@ def extract(root, rel, data, module, is_test):
+         value = unwrap(value)
+         if value is None or value.type != 'object':
+             return None
+-        table, written, whole = {}, {}, True
++        table, written, whole, distinct = {}, {}, True, True
+         for pair in value.named_children:
+             if pair.type in COMMENTS:
+                 continue
+@@ -1837,11 +1837,12 @@ def extract(root, rel, data, module, is_test):
+             if name is None:
+                 whole = False
+                 continue
++            distinct &= name not in table
+             item = unwrap(field(pair, 'value'))
+             known, found = signed_literal(item, source)
+             table[name] = found if known else None
+             written[name] = text(item, source) if known else None
+-        return (table, written, whole) if table else None
++        return (table, written, whole, distinct) if table else None
+ 
+     def option_list(value):
+         """({key: label}, {key: the label as the source spells it}) of a module-level `const NAME = [{ value: 'K',
+@@ -1850,25 +1851,34 @@ def extract(root, rel, data, module, is_test):
+         value = unwrap(value)
+         if value is None or value.type != 'array' or not value.named_children:
+             return None
+-        table, written = {}, {}
++        table, written, complete = {}, {}, True
+         for item in value.named_children:
+             item = unwrap(item)
+             if item is None or item.type != 'object':
+                 return None
+-            spelled = {}
++            spelled, properties = {}, []
+             for pair in item.named_children:
++                if pair.type in COMMENTS:
++                    continue
+                 key = field(pair, 'key') if pair.type == 'pair' else None
+                 if key is not None and key.type == 'property_identifier':
++                    name = text(key, source)
++                    properties.append(name)
+                     node = unwrap(field(pair, 'value'))
+                     known, found = literal(node, source)
+                     if known and isinstance(found, str):
+-                        spelled[text(key, source)] = found, text(node, source)
++                        spelled[name] = found, text(node, source)
++                else:
++                    complete = False
+             key = next((spelled[name][0] for name in OPTION_KEYS if name in spelled), None)
+             label = next((spelled[name] for name in OPTION_LABELS if name in spelled), None)
+             if key is None or label is None:
+                 return None
++            complete &= key not in table and len(set(properties)) == len(properties)
++            complete &= sum(name in OPTION_KEYS for name in properties) == 1
++            complete &= sum(name in OPTION_LABELS for name in properties) == 1
+             table[key], written[key] = label
+-        return table, written
++        return table, written, complete
+ 
+     class_fields = {}
+ 
+@@ -2137,11 +2147,12 @@ def extract(root, rel, data, module, is_test):
+         if node.type == 'variable_declarator' and not scope and field(node, 'name') is not None \
+                 and field(node, 'name').type == 'identifier' and (table := const_table(field(node, 'value'))) is not None:
+             out['const_tables'].append(dict(name=text(field(node, 'name'), source), file=rel, values=table[0],
+-                                            written=table[1], whole=table[2], **position(node, source)))
++                                            written=table[1], whole=table[2], review_whole=table[2] and table[3],
++                                            **position(node, source)))
+         if node.type == 'variable_declarator' and not scope and field(node, 'name') is not None \
+                 and field(node, 'name').type == 'identifier' and (table := option_list(field(node, 'value'))):
+             out['option_lists'].append(dict(name=text(field(node, 'name'), source), file=rel, values=table[0],
+-                                            written=table[1], **position(node, source)))
++                                            written=table[1], review_whole=table[2], **position(node, source)))
+         if node.type == 'number' and (found := number_context(node))[0]:
+             out['numbers'].append(dict(node=owner, file=rel, value=found[1], context=found[0],
+                                        function=named_scope(scope), **position(node, source)))
+@@ -2177,6 +2188,11 @@ def extract(root, rel, data, module, is_test):
+                         parameters=list(parameters), shadows=sorted(shadows), resolved=None,
+                         positional_arg_count=len(args.named_children) if args else 0, keyword_count=0,
+                         boolop_or_nonfinal=False, **position(node, source))
++            if args is not None:
++                direct = {text(value, source) for arg in args.named_children
++                          if (value := unwrap(arg)) is not None and value.type == 'identifier'} - local_shadows
++                if direct:
++                    call['direct_arguments'] = direct
+             if not callee or callee.type != 'identifier' or node.type == 'new_expression':
+                 call['reason'] = 'member/computed/constructor dispatch requires semantic context'
+             elif spelling in parameters or spelling in shadows:
+@@ -2208,6 +2224,13 @@ def extract(root, rel, data, module, is_test):
+                 assignment = dict(node=owner, file=rel, target=text(target, source), field=key or '',
+                     value=val, literal=known, operation='write', form=form,
+                     binding_mutation=node.type in ('assignment_expression','augmented_assignment_expression','update_expression') and target.type=='identifier', **position(node, source))
++                if form == 'declarator' and not scope and target.type == 'identifier' \
++                        and (kind := field(node.parent, 'kind')) is not None and kind.type == 'const':
++                    holder = node.parent.parent
++                    if holder.type == 'program':
++                        assignment['module_const'] = 'local'
++                    elif holder.type == 'export_statement' and holder.parent.type == 'program':
++                        assignment['module_const'] = 'exported'
+                 if assignment['binding_mutation'] and assignment['target'] in local_shadows:
+                     assignment['local_binding_mutation'] = True
+                 if form == 'member' and (receiver := field(target, 'object')) is not None:
+@@ -2258,6 +2281,11 @@ def extract(root, rel, data, module, is_test):
+     names, mutations = scoped_names(tree.root_node)
+     visit(tree.root_node, shadows=frozenset(names | mutations))
+     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']
++    possible_objects = {row['name'] for row in out['value_sets'] if row['kind'] == 'const-object'}
++    possible_objects.update(row['alias'] for row in out['bindings'] if row['name'] not in ('default', '*'))
++    for call in out['syntax_calls']:
++        if arguments := possible_objects.intersection(call.pop('direct_arguments', ())):
++            call['direct_arguments'] = sorted(arguments)
+     if 'prisma_delete_dispatches' in out and ('Promise' in local_functions(tree.root_node) or
+             any(row['alias'] == 'Promise' for row in out['bindings'])):
+         del out['prisma_delete_dispatches']
+diff --git a/flowguard/structure/readers/prisma.py b/flowguard/structure/readers/prisma.py
+index c48849fb..ef4dae2a 100644
+--- a/flowguard/structure/readers/prisma.py
++++ b/flowguard/structure/readers/prisma.py
+@@ -20,6 +20,10 @@ BLOCK = re.compile(r'^\s*(model|view|type|enum)\s+([A-Za-z_]\w*)\s*\{\s*$')
+ FIELD = re.compile(r'^\s*([A-Za-z_]\w*)\s+([A-Za-z_]\w*(?:\([^)]*\))?)(\[\])?(\?)?(?:\s+(.*))?$')
+ MAP = re.compile(r'@map\(\s*(?:name\s*:\s*)?"([^"]*)"')
+ BLOCK_MAP = re.compile(r'@@map\(\s*(?:name\s*:\s*)?"([^"]*)"')
++_MAPPED_NAME = r'\(\s*(?:name\s*:\s*)?"((?:\\.|[^"\\])*)"\s*\)'
++_REVIEW_BLOCK_ATTRIBUTE = re.compile(r'@@(map|schema)\b')
++_REVIEW_BLOCK_BINDING = re.compile(r'@@(map|schema)\s*' + _MAPPED_NAME + r'\s*(?://.*)?')
++_REVIEW_ENUM_MEMBER = re.compile(r'([A-Za-z_]\w*)(?:\s*@map\s*' + _MAPPED_NAME + r')?\s*(?://.*)?')
+ ON_DELETE = re.compile(r'@relation\(.*\bonDelete\s*:\s*(\w+)')
+ OUTPUT = re.compile(r'\boutput\s*=\s*"([^"]*)"')
+ # The datasource's url: env("NAME") or a literal string.
+@@ -54,6 +58,20 @@ def relation(attributes: str):
+     return dict(name=name.group(1) if name else '', fields=_list(body, 'fields'), references=_list(body, 'references'))
+ 
+ 
++def _review_binding(block, line):
++    """Keep the exact named database binding, or mark its evidence incomplete."""
++    attribute = _REVIEW_BLOCK_ATTRIBUTE.match(line)
++    database = block['review_database']
++    if attribute is None or database is None:
++        return
++    name = attribute.group(1)
++    bound = _REVIEW_BLOCK_BINDING.fullmatch(line)
++    if bound is None or name in database:
++        block['review_database'] = None
++    else:
++        database[name] = bound.group(2)
++
++
+ def read(text: str) -> dict:
+     """Models (with fields), enums, the datasource provider and url (`env:NAME` or the literal) and the
+     generators' `output` folders (as written, relative to the schema's folder) of one schema text."""
+@@ -64,6 +82,9 @@ def read(text: str) -> dict:
+         body = '\n'.join(block.pop('text'))
+         block['end'] = end
+         block['fp'] = hashlib.sha256(' '.join(body.split()).encode()).hexdigest()[:20]
++        members = block.get('review_members')
++        if members is not None and (not members or len({name for name, _ in members}) != len(members)):
++            block['review_members'] = None
+         (enums if block['kind'] == 'enum' else models).append(block)
+ 
+     for number, raw in enumerate(text.splitlines(), 1):
+@@ -94,7 +115,10 @@ def read(text: str) -> dict:
+                 continue
+             if (found := BLOCK.match(line)):
+                 kind, name = found.groups()
+-                block = dict(kind=kind, name=name, line=number, end=number, table=name, mapped=False, fields=[], text=[])
++                block = dict(kind=kind, name=name, line=number, end=number, table=name, mapped=False,
++                             fields=[], text=[], review_database={})
++                if kind == 'enum':
++                    block['review_members'] = []
+             continue
+         block['text'].append(line)
+         if line.strip() == '}':
+@@ -104,14 +128,22 @@ def read(text: str) -> dict:
+         stripped = line.strip()
+         if not stripped:
+             continue
+-        if block['kind'] == 'enum':
+-            if not stripped.startswith('@@'):
+-                block['fields'].append(dict(name=stripped.split()[0], line=number))
+-            continue
+         if stripped.startswith('@@'):
+-            if (found := BLOCK_MAP.search(stripped)):
++            _review_binding(block, raw.strip())
++            if block['kind'] != 'enum' and (found := BLOCK_MAP.search(stripped)):
+                 block['table'], block['mapped'] = found.group(1), True
+             continue
++        if block['kind'] == 'enum':
++            block['fields'].append(dict(name=stripped.split()[0], line=number))
++            members = block['review_members']
++            if members is not None:
++                found = _REVIEW_ENUM_MEMBER.fullmatch(raw.strip())
++                if found is None:
++                    block['review_members'] = None
++                else:
++                    name, mapped = found.groups()
++                    members.append((name, name if mapped is None else mapped))
++            continue
+         found = FIELD.match(line)
+         if not found:
+             continue
+diff --git a/flowguard/structure/store.py b/flowguard/structure/store.py
+index 46806ac4..3d3b559c 100644
+--- a/flowguard/structure/store.py
++++ b/flowguard/structure/store.py
+@@ -971,11 +971,12 @@ def _file_bytes(root, sources, *, sampled, previous):
+     return blobs, shas
+ 
+ 
+-def _files(root, *, sampled=None, previous=None) -> dict:
++def _files(root, *, sampled=None, previous=None, fresh=False) -> dict:
+     """The files a build of `root` maps, as they are now: their paths (`mapped`), the source files among them and the
+     Python ones, each source file's bytes and digest, and the digest of the readers with the project's reader context
+     (`tool`). It reads no cache, so a build reads the files before it opens a transaction."""
+-    files = mapped(root, list_files(root))
++    listed = list_files(root, fresh=True) if fresh else list_files(root)
++    files = mapped(root, listed)
+     py = [f for f in files if language_for(f)]
+     blobs, shas = _file_bytes(root, py, sampled=sampled, previous=previous)
+     readers, typescript = _reader_manifest(root, py)
+diff --git a/tests/intent_engine/test_standing_backlog.py b/tests/intent_engine/test_standing_backlog.py
+index 569e5e1f..50815d19 100644
+--- a/tests/intent_engine/test_standing_backlog.py
++++ b/tests/intent_engine/test_standing_backlog.py
+@@ -276,7 +276,7 @@ def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(t
+     records = tomllib.loads(catalog.read_text(encoding='utf-8'))['known']
+     row = records['copies-total2']
+     assert row['sites'] == ['src/copy2_a.ts:total2', 'src/copy2_b.ts:total2']
+-    assert row['fingerprint'].startswith('structure-v1:')
++    assert row['fingerprint'].startswith('structure-v2:')
+     assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', row['reviewed_at'])
+     code, output = _flowguard(root, 'show', 'copies:total2')
+     assert code == 0 and 'reviewed, kept with the same evidence' in output, output
+@@ -284,6 +284,12 @@ def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(t
+     assert 'python -m flowguard known add ' not in output, output
+ 
+     peer = 'src/copy2_b.ts'
++    _write(root, {peer: '// Shift the declaration.\n' + copies[peer]
++                        + '\nexport function reportTitle() { return "Price report"; }\n'})
++    assert standing() == set()
++    # JavaScript inserts a semicolon after the bare return. The leaf tokens still match.
++    _write(root, {peer: copies[peer].replace('return Math.round', 'return\n  Math.round')})
++    assert standing() == {'copies:total2'}
+     _write(root, {peer: copies[peer].replace('sum += item * rate;', 'sum += (item * rate);')})
+     assert standing() == {'copies:total2'}
+     for query in ('known.copies-total2', 'copies:total2'):
+@@ -338,6 +344,20 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
+     code, output = _flowguard(root, *review)
+     assert code == 2 and 'already has an active review' in output, output
+ 
++    _write(root, {'src/b.ts': '// An unrelated comment.\n' + LABELS % ('KIND_LABELS', 'Areas')
++                              + '\nexport const screenTitle = "Settings";\n'})
++    code, output = _flowguard(root, 'show', finding)
++    assert code == 0 and 'reviewed, kept with the same evidence' in output, output
++
++    normal = LABELS % ('KIND_LABELS', 'Areas')
++    incomplete = "const OVERRIDES = { AREA: 'Areas by region' };\n" + normal.replace(' };', ', ...OVERRIDES };')
++    _write(root, {'src/b.ts': incomplete})
++    code, output = _flowguard(root, 'show', finding)
++    assert code == 0 and 'review expired: the current label check cannot prove every table' in output, output
++    code, output = _flowguard(root, *review)
++    assert code == 2 and 'the current label check cannot prove every table' in output, output
++    _write(root, {'src/b.ts': normal})
++
+     for route in ('pytest', 'static', 'check'):
+         code, output = _run(root, route)
+         assert code == 0 and 'loosened:' not in output, output
+@@ -360,6 +380,39 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
+     lines, _ = _standing(output, structure=1, fallbacks=3)
+     assert any(line.startswith('red: ') and 'new_silent_default' in line for line in lines), output
+ 
++    _write(root, {'legacy.py': LEGACY, 'src/b.ts': LABELS % ('KIND_LABELS', 'Areas by group')})
++    _commit(root, message='Change one reviewed label and retain the historical fallback')
++    assert _flowguard(root, 'new-task')[0] == 0
++    code, output = _flowguard(root, 'show', finding)
++    assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
++
++
++def test_legacy_label_review_still_uses_its_original_file_proof(tmp_path):
++    labels = LABELS % ('KIND_LABELS', 'Areas')
++    root = _commit(tmp_path, {'src/a.ts': LABELS % ('TYPE_LABELS', 'Area'), 'src/b.ts': labels})
++    assert _flowguard(root, 'new-task')[0] == 0
++    # Issued by the preceding checkout's known add command for these exact two files.
++    record = (
++        '[known.labels-src-a-ts-type_labels]\n'
++        'sites = ["src/a.ts:TYPE_LABELS", "src/b.ts:KIND_LABELS"]\n'
++        'why = "The compact view uses shorter labels"\n'
++        'act = "reviewed"\n'
++        'finding = "labels:src/a.ts:TYPE_LABELS"\n'
++        'evidence = "Compared both label tables"\n'
++        'reviewed_at = "2026-12-12T06:18:06Z"\n'
++        'fingerprint = "structure-v1:78b558dda60cdc23394b4befbcda31e5c3b3378f3201ddcd3179aa27b50fd691"\n'
++    )
++    known = root / '.flowguard/known.toml'
++    known.write_bytes(record.encode('utf-8'))
++    finding = 'labels:src/a.ts:TYPE_LABELS'
++    code, output = _flowguard(root, 'show', finding)
++    assert code == 0 and 'reviewed, kept with the same evidence' in output, output
++
++    _write(root, {'src/b.ts': '// An unrelated comment.\n' + labels})
++    code, output = _flowguard(root, 'show', finding)
++    assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
++    assert known.read_bytes() == record.encode('utf-8')
++
+ 
+ def test_review_append_preserves_the_catalog_when_encoding_fails(backlog_project, monkeypatch, capsys):
+     import tomllib
+@@ -442,4 +495,12 @@ def test_vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filte
+     _write(root, {'src/b.ts': '// A clarification outside the label table.\n' + LABELS % ('KIND_LABELS', 'Areas')})
+     code, output = _vitest(root, vitest_home, 'tests/ready.test.mjs')
+     assert code == 0 and MAP_CHECKS_NOT_RUN in output, output
++    _standing(output, structure=0, fallbacks=3)
++
++    _write(root, {'src/b.ts': LABELS % ('KIND_LABELS', 'Areas by group')})
++    _commit(root, message='Update a real label and keep it as historical input')
++    code, output = _flowguard(root, 'new-task')
++    assert code == 0 and '1 review expired' in output, output
++    code, output = _vitest(root, vitest_home, 'tests/ready.test.mjs')
++    assert code == 0 and MAP_CHECKS_NOT_RUN in output, output
+     _standing(output, structure=1, fallbacks=3)
+diff --git a/tests/intent_engine/test_writer_reviews.py b/tests/intent_engine/test_writer_reviews.py
+index 76bab3fa..e2b93ac7 100644
+--- a/tests/intent_engine/test_writer_reviews.py
++++ b/tests/intent_engine/test_writer_reviews.py
+@@ -1,5 +1,6 @@
+ """Historical writer reviews require complete binding evidence and expire when that evidence changes."""
+ 
++from contextlib import closing
+ import json
+ import shutil
+ import tomllib
+@@ -13,6 +14,18 @@ FIELD = 'writers:Job.status'
+ SCHEMA = 'model Job {\n  id Int @id\n  status String\n}\n'
+ REVIEW_REASON = 'the members or their source evidence changed'
+ 
++# Minted with the original `known add --act reviewed` for the fixture below.
++LEGACY_REVIEW = '''\
++[known.writers-job-status]
++sites = ["prisma/schema.prisma:Job.status", "src/close.ts:close", "src/hold.ts:hold", "src/reopen.ts:reopen"]
++why = "Separate entry points implement different job transitions."
++act = "reviewed"
++finding = "writers:Job.status"
++evidence = "Checked the status column binding and the scope of each writer."
++reviewed_at = "2026-12-12T05:41:45Z"
++fingerprint = "structure-v1:f860a10c1dae94b31597f6ec9362630fd8a2b1477898353fd7ddf0351eae5d10"
++'''
++
+ 
+ def _writer(name, value):
+     return (f'export function {name}(prisma: any, id: number) {{\n'
+@@ -25,16 +38,22 @@ def _review(root):
+                       'Checked the status column binding and the scope of each writer.')
+ 
+ 
+-def _project(root, *, historical_writers=3):
++def _project(root, *, historical_writers=3, sources=()):
+     files = {'prisma/schema.prisma': SCHEMA}
+     for action in ('close', 'hold', 'reopen')[:historical_writers]:
+         files[f'src/{action}.ts'] = _writer(action, action)
++    files.update(sources)
+     _commit(root, files)
+     status, brief = _flowguard(root, 'new-task')
+     assert status == 0, brief
+     return root
+ 
+ 
++def _assert_review_status(root, expected):
++    status, output = _flowguard(root, 'show', FIELD)
++    assert status == 0 and f'{FIELD}: {expected}' in output, output
++
++
+ def test_review_tracks_each_writer_and_the_schema_binding(tmp_path):
+     root = _project(tmp_path)
+     status, current = _flowguard(root, 'show', FIELD)
+@@ -49,6 +68,7 @@ def test_review_tracks_each_writer_and_the_schema_binding(tmp_path):
+     assert status == 0, output
+     recorded = tomllib.loads((root / '.flowguard/known.toml').read_text(encoding='utf-8'))
+     review, = recorded['known'].values()
++    assert review['fingerprint'].startswith('structure-v2:')
+     assert review['sites'] == ['prisma/schema.prisma:Job.status', 'src/close.ts:close', 'src/hold.ts:hold',
+                                 'src/reopen.ts:reopen']
+     status, output = _static(root)
+@@ -68,11 +88,163 @@ def test_review_tracks_each_writer_and_the_schema_binding(tmp_path):
+ 
+     _write(root, {'src/reopen.ts': _writer('reopen', 'restart')})
+     status, output = _static(root, '--all')
+-    assert status == 0 and FIELD in output, output
++    assert status == 0 and _expiry_details(output), output
+     _write(root, {'src/reopen.ts': _writer('reopen', 'reopen'),
+                   'prisma/schema.prisma': SCHEMA.replace('status String', 'status String @map("stored_status")')})
+     status, output = _static(root, '--all')
+-    assert status == 0 and FIELD in output, output
++    assert status == 0 and _expiry_details(output), output
++
++
++def test_v1_review_still_matches(legacy_writer_review):
++    root, _, _ = legacy_writer_review
++    catalog = root / '.flowguard/known.toml'
++    original = catalog.read_bytes()
++    assert original.startswith(LEGACY_REVIEW.encode('utf-8'))
++    _assert_review_status(root, 'reviewed, kept with the same evidence')
++    assert catalog.read_bytes() == original
++
++
++def test_v2_review_expires_on_new_writer_not_unrelated_edit(recorded_writer_review):
++    root, _, _ = recorded_writer_review
++    close = (root / 'src/close.ts').read_text(encoding='utf-8')
++    _write(root, {
++        'src/close.ts': ('// Display and writer declarations start on new lines.\n'
++                         + close.replace('return "Job";', 'return "Order";')),
++        'prisma/schema.prisma': SCHEMA.replace('  status String', '  title String?\n  status String'),
++    })
++    for _ in range(2):
++        status, output = _static(root, '--all')
++        assert status == 0 and f'{FIELD} 3 [reviewed]' in output and not _expiry_details(output), output
++
++    _write(root, {'src/pause.ts': _writer('pause', 'pause')})
++    status, output = _static(root, '--all')
++    assert status == 0 and len(_expiry_details(output)) == 1, output
++
++
++def test_v2_review_tracks_resolved_value_of_second_write_on_the_same_line(tmp_path):
++    states = "export const JobState = { HELD: 'held' } as const;\nexport const TARGET = 7;\n"
++    imports = "import { JobState, TARGET } from './states';\n"
++    hold = (
++        'export async function hold(prisma: any, id: number) {\n'
++        "  await prisma.job.update({where: {id: TARGET}, data: {status: 'pending'}}); "
++        'await prisma.job.update({where: {id}, data: {status: JobState.HELD}});\n}\n'
++    )
++    resume = _writer('resume', 'resume')
++    root = _project(tmp_path, sources={'src/states.ts': states, 'src/hold.ts': imports + hold + resume})
++    status, output = _review(root)
++    assert status == 0, output
++    _assert_review_status(root, 'reviewed, kept with the same evidence')
++
++    _write(root, {'src/hold.ts': imports + resume + hold})
++    _assert_review_status(root, 'reviewed, kept with the same evidence')
++
++    for before, after in (("'held'", "'paused'"), ('TARGET = 7', 'TARGET = 8')):
++        _write(root, {'src/states.ts': states.replace(before, after)})
++        _assert_review_status(root, f'review expired: {REVIEW_REASON}')
++        _write(root, {'src/states.ts': states})
++        _assert_review_status(root, 'reviewed, kept with the same evidence')
++
++    rebound = states.replace('const JobState =', 'let JobState: { readonly HELD: string } =')
++    _write(root, {'src/states.ts': rebound + "JobState = { HELD: 'paused' };\n"})
++    _assert_review_status(root, 'review expired: src/hold.ts:hold has a written value the map cannot prove')
++
++    escaped = states + "Object.assign(JobState, { HELD: 'paused' });\n"
++    _write(root, {'src/states.ts': escaped})
++    _assert_review_status(root, 'review expired: src/hold.ts:hold has a written value the map cannot prove')
++
++    _write(root, {'src/states.ts': states,
++                  'src/start.ts': "import { JobState as States } from './states';\n"
++                                  "Object.assign(States, { HELD: 'paused' });\n"})
++    _assert_review_status(root, 'review expired: src/hold.ts:hold has a written value the map cannot prove')
++    (root / 'src/start.ts').unlink()
++
++    mutable_selector = states.replace('const TARGET =', 'let TARGET =') + '({TARGET} = {TARGET: 8});\n'
++    _write(root, {'src/states.ts': mutable_selector})
++    _assert_review_status(root, 'review expired: src/hold.ts:hold has a selector the map cannot prove')
++
++
++@pytest.mark.parametrize(('prelude', 'operation', 'selector'), [
++    ('const local = id + 1; ', 'update', '{id: local}'),
++    ('', 'updateMany', "{AND: [{id}, {status: 'active'}]}"),
++])
++def test_v2_writer_review_refuses_unproved_selector(tmp_path, prelude, operation, selector):
++    source = (f'export function hold(prisma: any, id: number) {{ {prelude}'
++              f'return prisma.job.{operation}({{where: {selector}, data: {{status: "hold"}}}}); }}\n')
++    root = _project(tmp_path, sources={'src/hold.ts': source})
++    status, output = _review(root)
++    assert status == 2 and 'src/hold.ts:hold has a selector the map cannot prove' in output, output
++    assert not (root / '.flowguard/known.toml').exists()
++
++
++def test_v2_review_tracks_database_enum_spelling_and_model_schema(tmp_path):
++    schema = '''\
++        enum Status {
++          close
++          hold
++          reopen
++          HELD @map("on  hold")
++        }
++        model Job {
++          id Int @id
++          status Status
++          @@schema("jobs")
++        }
++    '''
++    root = _project(tmp_path, sources={'prisma/schema.prisma': schema})
++    status, output = _review(root)
++    assert status == 0, output
++    _assert_review_status(root, 'reviewed, kept with the same evidence')
++
++    for before, after in (('"on  hold"', '"on hold"'), ('@@schema("jobs")', '@@schema("archive")')):
++        _write(root, {'prisma/schema.prisma': schema.replace(before, after)})
++        _assert_review_status(root, f'review expired: {REVIEW_REASON}')
++        _write(root, {'prisma/schema.prisma': schema})
++        _assert_review_status(root, 'reviewed, kept with the same evidence')
++
++
++def test_v2_review_refuses_enum_outside_the_bound_schema(tmp_path):
++    root = _project(tmp_path, sources={
++        'prisma/schema.prisma': SCHEMA.replace('status String', 'status Status'),
++        'prisma/unbound/status.prisma': 'enum Status {\n  close\n  hold\n  reopen\n}\n',
++    })
++    status, output = _review(root)
++    assert status == 2 and 'the data field has no unique mapped enum definition' in output, output
++    assert not (root / '.flowguard/known.toml').exists()
++
++
++def test_cannot_issue_review_from_stale_writer_inventory(tmp_path):
++    from flowguard.intent import sources
++    from flowguard.intent.config import load_config
++    from flowguard.structure import build
++
++    original_config = '[tool.flowguard]\nroots = ["src", "extra-imports"]\n'
++    root = _project(tmp_path, sources={'pyproject.toml': original_config, 'extra-imports/.keep': ''})
++    catalog = root / '.flowguard/known.toml'
++    original = b'[known.display]\nsites = ["src/close.ts:close"]\nwhy = "Keep the display as it is."\nact = "leave"\n'
++    catalog.write_bytes(original)
++    cfg = load_config(root)
++    with closing(build(root, roots=cfg.roots)) as graph:
++        _write(root, {'pyproject.toml': '[tool.flowguard]\nroots = ["src"]\n'})
++        with pytest.raises(ValueError, match='the import roots changed since the structural check read them'):
++            sources.add_known(cfg, graph, FIELD, act='reviewed', why='Separate job transitions.',
++                              evidence='Checked the field and the writers already in the source map.')
++        assert catalog.read_bytes() == original
++        _write(root, {'pyproject.toml': original_config})
++        _write(root, {'src/pause.ts': _writer('pause', 'pause')})
++        assert graph.con.execute('SELECT path FROM file WHERE path = ?', ('src/pause.ts',)).fetchone() is None
++        with pytest.raises(ValueError, match=r'cannot review writers:Job\.status'):
++            sources.add_known(cfg, graph, FIELD, act='reviewed', why='Separate job transitions.',
++                              evidence='Checked the field and the writers already in the source map.')
++    assert catalog.read_bytes() == original
++
++    _commit(root, message='Record the additional writer before reviewing the current group')
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++    status, output = _review(root)
++    assert status == 0, output
++    recorded = tomllib.loads(catalog.read_text(encoding='utf-8'))['known']
++    assert recorded['display'] == tomllib.loads(original.decode('utf-8'))['known']['display']
++    assert 'src/pause.ts:pause' in recorded['writers-job-status']['sites']
+ 
+ 
+ @pytest.mark.parametrize(('path', 'contents', 'reason'), [
+@@ -103,8 +275,7 @@ def test_crossing_the_writers_threshold_is_a_new_advisory_finding(tmp_path):
+     assert status == 0 and 'standing backlog:' not in ordinary, ordinary
+ 
+ 
+-@pytest.fixture
+-def recorded_writer_review(tmp_path):
++def _recorded_writer_review(tmp_path, *, legacy=False):
+     root = _project(tmp_path)
+     sibling = '\nexport function helpText(): string {\n  return "Job";\n}\n'
+     _write(root, {
+@@ -126,22 +297,35 @@ def recorded_writer_review(tmp_path):
+     assert status == 0 and '1 open structure issue (write Job.status)' in output, output
+     assert '1 unreviewed legacy fallback' in output, output
+ 
+-    status, output = _review(root)
+-    assert status == 0, output
+     catalog = root / '.flowguard/known.toml'
++    if legacy:
++        catalog.write_bytes(LEGACY_REVIEW.encode('utf-8'))
++    else:
++        status, output = _review(root)
++        assert status == 0, output
+     raw = catalog.read_text(encoding='utf-8')
+     (identifier, review), = tomllib.loads(raw)['known'].items()
+-    assert review['fingerprint'].startswith('structure-v1:')
+-    catalog.write_text(raw + '\n[known.import-hint]\n'
+-                       'sites = ["legacy.py:read_amount"]\n'
+-                       'why = "The input may omit amounts."\n'
+-                       'act = "leave"\n', encoding='utf-8')
++    assert review['fingerprint'].startswith('structure-v1:' if legacy else 'structure-v2:')
++    catalog.write_bytes((raw + '\n[known.import-hint]\n'
++                         'sites = ["legacy.py:read_amount"]\n'
++                         'why = "The input may omit amounts."\n'
++                         'act = "leave"\n').encode('utf-8'))
+     _commit(root, message='Record the active writer review and an independent matter')
+     status, output = _flowguard(root, 'new-task')
+     assert status == 0 and 'review expired' not in output, output
+     return root, identifier, review
+ 
+ 
++@pytest.fixture
++def recorded_writer_review(tmp_path):
++    return _recorded_writer_review(tmp_path)
++
++
++@pytest.fixture
++def legacy_writer_review(tmp_path):
++    return _recorded_writer_review(tmp_path, legacy=True)
++
++
+ def _expiry_details(output):
+     return [line for line in output.splitlines() if FIELD in line and 'review expired' in line]
+ 
+@@ -215,8 +399,8 @@ def test_expired_review_counted_once(recorded_writer_review):
+     assert status == 0 and 'the structural finding is absent' in exact, exact
+ 
+ 
+-def test_review_expired_line_only_when_touched_or_all(recorded_writer_review):
+-    root, _, review = recorded_writer_review
++def test_review_expired_line_only_when_touched_or_all(legacy_writer_review):
++    root, _, review = legacy_writer_review
+     path = root / 'src/close.ts'
+     path.write_text(path.read_text(encoding='utf-8').replace('return "Job";', 'return "Order";'), encoding='utf-8')
+     status, daily = _static(root)

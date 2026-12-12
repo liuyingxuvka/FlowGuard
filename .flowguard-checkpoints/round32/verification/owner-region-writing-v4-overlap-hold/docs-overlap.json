@@ -1,0 +1,15 @@
+{
+  "exit": 0,
+  "lines": [
+    "AGENTS.md:9 generate constants app.ts: rewritten",
+    "AGENTS.md:4 every-task rules: rewritten"
+  ],
+  "moved_owner_was_after_exports": true,
+  "moved_owner_still_after_exports": false,
+  "ranking": {
+    "before_owner": 138,
+    "before_generated_end": 43,
+    "after_owner": 18,
+    "after_exports": 459
+  }
+}

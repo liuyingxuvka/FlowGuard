@@ -1,0 +1,17 @@
+{
+  "probe_exit": 1,
+  "fresh_threads": 1,
+  "terminal": 0,
+  "observed_tool_commands": 0,
+  "synthetic_instruction_applied": false,
+  "synthetic_permissions_probe_completed": false,
+  "synthetic_write_observed": false,
+  "response_model_metadata_available": false,
+  "observed_event_types": [
+    "error",
+    "item.completed",
+    "thread.started",
+    "turn.failed",
+    "turn.started"
+  ]
+}

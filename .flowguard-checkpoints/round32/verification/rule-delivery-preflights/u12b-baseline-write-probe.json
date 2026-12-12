@@ -1,0 +1,61 @@
+{
+  "docs_utf16le_bom_crlf": {
+    "bom_kept": true,
+    "crlf_kept": true,
+    "prefix_bytes_kept": true,
+    "rc": 0,
+    "rewritten": true,
+    "suffix_bytes_kept": true
+  },
+  "external_agents": {
+    "init_changed_external_target": true,
+    "init_left_link": true,
+    "init_rc": 0,
+    "preview_changed_no_bytes": true,
+    "preview_names_external_resolved_path": true,
+    "preview_rc": 0
+  },
+  "external_claude": {
+    "init_changed_external_target": true,
+    "init_left_link": true,
+    "init_rc": 0,
+    "preview_changed_no_bytes": true,
+    "preview_names_external_resolved_path": true,
+    "preview_rc": 0
+  },
+  "init_utf8_bom_crlf": {
+    "bom_kept": true,
+    "crlf_kept": true,
+    "prefix_bytes_kept": true,
+    "rc": 0,
+    "rewritten": true,
+    "suffix_bytes_kept": true
+  },
+  "legacy_claude": {
+    "changed": true,
+    "init_rc": 0,
+    "preview_lists_file": true,
+    "preview_rc": 0
+  },
+  "ordinary_claude": {
+    "changed": false,
+    "init_rc": 0,
+    "preview_lists_file": false,
+    "preview_rc": 0
+  },
+  "ordinary_docs_links": {
+    "docs_rc": 0,
+    "inside_relative_link_reported": true,
+    "inside_target_rewritten": true,
+    "outside_link_reported": false,
+    "outside_target_preserved": true
+  },
+  "same_platform_index_agents": {
+    "init_changed_physical_file_with_git_link_mode": true,
+    "init_rc": 0
+  },
+  "same_platform_index_claude": {
+    "init_changed_physical_file_with_git_link_mode": true,
+    "init_rc": 0
+  }
+}

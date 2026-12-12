@@ -1,0 +1,850 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 2640eb90..cc7c4c7a 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -185,9 +185,10 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
+     return slots
+ 
+ 
+-def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(), delivered_rules=(),
++def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
+            past_ledger=None, current_ledger=None, budget=BRIEF_LINES):
+     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
++    from . import docs
+     from .sources import catalog, rule_wordings
+     version = '.'.join(__version__.split('.')[:2])
+     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
+@@ -229,7 +230,10 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
+         facts.append(('; '.join(tail), 'last-run fact' if has_last_run_fact else 'catalog error',
+                       '; '.join(fact_commands)))
+ 
+-    stale, unreadable = _stale_rules(cfg)
++    agents_path = cfg.root / 'AGENTS.md'
++    agents = (_rules_text(agents_path) if not agents_path.is_file() or agents_path.resolve().is_relative_to(cfg.root)
++              else (('', b'', 'utf-8'), ''))
++    stale, unreadable = _stale_rules(cfg, agents=agents)
+     instructions = [(f'{error}; its FlowGuard rules block is not compared', f'python -m flowguard show {file}')
+                     for file, error in unreadable.items()]
+     if stale:
+@@ -240,9 +244,18 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
+             f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
+             f'rewrites {"them" if len(stale) > 1 else "it"}' + differences,
+             '; '.join(f'python -m flowguard show {file}' for file in stale)))
+-    if _partial_installation(cfg):
++    if _partial_installation(cfg, agents=agents):
+         instructions.append((NO_RULES_BLOCK, 'python -m flowguard show AGENTS.md'))
+ 
++    delivered_rules = ()
++    if agents[0] is not None:
++        owner = docs.read_owner_region(agents[0][0])
++        notice, delivered_rules = docs.owner_instruction(cfg, found.rules.values(), owner)
++        if notice:
++            message, step = notice
++            instructions.insert(0, (f'{docs.OWNER_INSTRUCTIONS}: {message} -> {step}',
++                                    'python -m flowguard check --static --all'))
++
+     rules = sorted((rule for rule in found.rules.values() if not rule.every_task or rule.id not in delivered_rules),
+                    key=lambda rule: not rule.every_task)
+     invalid = sum(issue.name.startswith('rules-entry:') for issue in found.issues)
+@@ -4398,12 +4411,12 @@ def _rule_differences(content):
+             for number in sorted(now.keys() | expected.keys()) if now.get(number) != expected.get(number)]
+ 
+ 
+-def _partial_installation(cfg):
++def _partial_installation(cfg, *, agents=None):
+     pyproject = cfg.root / 'pyproject.toml'
+     if pyproject.is_file() and 'flowguard' in tomllib.loads(pyproject.read_text(encoding='utf-8-sig')).get('tool', {}):
+         return False
+     for name in RULES_FILES:
+-        words, _ = _rules_text(cfg.root / name)
++        words, _ = agents if name == 'AGENTS.md' and agents is not None else _rules_text(cfg.root / name)
+         if words is None or _rules_block(words[0]):
+             return False
+     return _plugin_loaded(cfg)
+@@ -4425,12 +4438,12 @@ def _show_init_preview(cfg, name, *, can_write=None):
+     return init(cfg, preview=True, owner_advisory=name == 'AGENTS.md', can_write=can_write)
+ 
+ 
+-def _stale_rules(cfg):
++def _stale_rules(cfg, *, agents=None):
+     """Files with outdated FlowGuard blocks and the differing rule numbers, plus unreadable files."""
+     from flowguard.map.common import normalize_newlines
+     stale, unreadable = {}, {}
+     for name in RULES_FILES:
+-        decoded, problem = _rules_text(cfg.root / name)
++        decoded, problem = agents if name == 'AGENTS.md' and agents is not None else _rules_text(cfg.root / name)
+         if problem:
+             unreadable[name] = problem
+             continue
+diff --git a/flowguard/intent/docs.py b/flowguard/intent/docs.py
+index da52cedc..344c71a3 100644
+--- a/flowguard/intent/docs.py
++++ b/flowguard/intent/docs.py
+@@ -26,9 +26,10 @@ import os
+ import re
+ import stat
+ 
++from dataclasses import dataclass, field, replace
+ from pathlib import Path, PurePosixPath
+ 
+-from flowguard.map.common import document_text, git_common_directory, git_files, git_run, is_test_file
++from flowguard.map.common import document_text, git_blob, git_common_directory, git_files, git_run, is_test_file
+ 
+ MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
+ HEADING = re.compile(r'(#{1,6})\s')
+@@ -47,6 +48,9 @@ OWNER_HEADER = ('FlowGuard writes this list from .flowguard/rules.toml: change a
+                 'one marked doc comes from that document.')
+ # Line separators beyond CR and LF, including those JSON leaves unescaped in a quotation.
+ OWNER_LINE_BREAKS = {value: f'\\u{value:04x}' for value in (0x0B, 0x0C, 0x1C, 0x1D, 0x1E, 0x85, 0x2028, 0x2029)}
++OWNER_INSTRUCTIONS = 'instructions:AGENTS.md'
++OWNER_DRIFT = "the owner's rules for every task differ from .flowguard/rules.toml"
++OWNER_REWRITE = 'python -m flowguard docs rewrites them'
+ 
+ 
+ def _outside_fences(text):
+@@ -74,18 +78,26 @@ def _outside_code(text):
+ def owner_region_bounds(name, text):
+     """The owner region's top-level marker line numbers (1-based), or None when absent. Read only markers outside code
+     and reject a malformed pair before writes."""
+-    return _owner_region_bounds(_outside_code(text), name=name)
++    bounds, problem = _owner_region_bounds(_outside_code(text))
++    if problem:
++        raise ValueError(f'{name}:{problem[0]}: {problem[1]}')
++    return bounds
++
++
++def _owner_overlap(name, bounds, first, last, description):
++    if bounds is not None and first <= bounds[1] and bounds[0] <= last:
++        return bounds[0], f'the every-task rules region overlaps the {description} at {name}:{first}'
++    return None
+ 
+ 
+ def require_disjoint_owner_region(name, bounds, first, last, description):
+     """Refuse to overwrite either generated region when they claim the same physical lines."""
+-    if bounds is not None and first <= bounds[1] and bounds[0] <= last:
+-        raise ValueError(f'{name}:{bounds[0]}: the every-task rules region overlaps the {description} at {name}:{first}'
+-                         ' -> move the owner region outside that block')
++    if problem := _owner_overlap(name, bounds, first, last, description):
++        raise ValueError(f'{name}:{problem[0]}: {problem[1]} -> move the owner region outside that block')
+ 
+ 
+-def _owner_region_bounds(plain, *, name=None):
+-    """Find a well-formed owner region. Writers supply a name to report an invalid pair with its location."""
++def _owner_region_bounds(plain):
++    """Find an owner marker pair, or give the location and cause of a malformed pair."""
+     start = end = None
+     for number, line in enumerate(plain, 1):
+         marker = line.lstrip(' ')
+@@ -107,11 +119,9 @@ def _owner_region_bounds(plain, *, name=None):
+             end = number
+     else:
+         if start is None or end is not None:
+-            return (start, end) if start is not None else None
++            return ((start, end) if start is not None else None), None
+         number, problem = start, f'no {OWNER_END} marker ends it'
+-    if name is not None:
+-        raise ValueError(f'{name}:{number}: {problem}')
+-    return None
++    return ((start, end) if start is not None else None), (number, problem)
+ 
+ 
+ def _markup_document(root, name, text, previous=''):
+@@ -125,7 +135,7 @@ def _markup(text, document):
+     """The generic document's text and visible markup at their original physical line numbers."""
+     lines, plain = text.splitlines(), _outside_code(text)
+     if (os.path.normcase(document) == os.path.normcase('AGENTS.md') and OWNER_START in text
+-            and (bounds := _owner_region_bounds(plain)) is not None):
++            and (bounds := _owner_region_bounds(plain)[0]) is not None and bounds[1] is not None):
+         first, last = bounds
+         lines[first - 1:last] = [None] * (last - first + 1)
+         plain[first - 1:last] = [''] * (last - first + 1)
+@@ -136,31 +146,150 @@ def owner_region(cfg, rules=None, *, newline='\n'):
+     """The generated AGENTS.md owner region and its rule count, in catalog order. Empty when no rule applies to every
+     task. Give each summary its complete source quotation where that source holds, without calling an unverifiable
+     stored quote the owner's words. Escape quoted line breaks so each rule occupies one physical line."""
+-    import json
+-    from dataclasses import replace
++    rows = [line[0] for line in _owner_rows(cfg, rules)]
++    return (newline.join([OWNER_START, OWNER_HEADER, *rows, OWNER_END, '']), len(rows)) if rows else ('', 0)
++
+ 
++def _owner_rows(cfg, rules, *, revision=None):
++    """Exact renderer rows. Recovery at a revision allows either archive label for its known stored quotation."""
++    import json
+     from . import sources
+ 
+     if rules is None:
+-        rules = sources.catalog(cfg).rules.values()
++        rules = sources.catalog(cfg, revision).rules.values()
+     entries = [(rule, sources.parse(rule.source, strict=True)) for rule in rules if rule.every_task]
+-    if not entries:
+-        return '', 0
+     requests = [source.rids[0] for _, source in entries if source.rids]
+     archive = sources.shared_archive(cfg.root) if requests else None
+     if archive is not None:
+         archive.read(requests)
+-    lines = [OWNER_START, OWNER_HEADER]
++    can_check_docs = (revision is None or not any(source.kind == 'doc' for _, source in entries)
++                      or sources.authority_docs_readable_at(cfg, revision))
+     for rule, source in entries:
+-        holds, _ = sources.catalog_authority(source, cfg, archive)
++        if source.kind == 'doc' and not can_check_docs:
++            yield ()
++            continue
++        holds, _ = sources.catalog_authority(source, cfg, archive, revision=revision)
+         said = sources.wording(rule, source, holds, archive)
+         quote = json.dumps(source.quote, ensure_ascii=False)[1:-1]
+-        if said.unverified:
+-            label = f'{said.quote_notice()}: "{quote}"'
+-        else:
+-            label = sources.quote_label(replace(source, quote=quote), holds)
+-        lines.append(f'- {rule.text} (rule.{rule.id}; {label})'.translate(OWNER_LINE_BREAKS))
+-    return newline.join([*lines, OWNER_END, '']), len(entries)
++        label = sources.quote_label(replace(source, quote=quote), holds)
++        labels = (label,)
++        if holds and source.rids and (revision is not None or said.unverified):
++            stored = f'{replace(said, unverified=True).quote_notice()}: "{quote}"'
++            labels = (label, stored) if revision is not None else (stored,)
++        yield tuple(f'- {rule.text} (rule.{rule.id}; {item})'.translate(OWNER_LINE_BREAKS) for item in labels)
++
++
++@dataclass(frozen=True)
++class OwnerRegion:
++    """The generated span's content, or a diagnostic. Moving otherwise unchanged lines is not an edit."""
++    text: str = ''
++    problem: str = ''
++    line: int = field(default=0, compare=False)
++    blocked_listing: int = field(default=0, compare=False)
++
++
++def read_owner_region(text):
++    """Read just the owner region for a check or brief. Normalize the document's line endings for comparison."""
++    if OWNER_START not in text and OWNER_END not in text:
++        return OwnerRegion()
++    text = text.replace('\r\n', '\n').replace('\r', '\n')
++    bounds, problem, listing = _owner_region_for_docs('AGENTS.md', text)
++    if bounds is None or bounds[1] is None:
++        return OwnerRegion(problem=problem[1], line=problem[0]) if problem else OwnerRegion()
++    start, end = bounds
++    body = ''.join(text.splitlines(keepends=True)[start - 1:end])
++    return OwnerRegion(body, problem[1] if problem else '', problem[0] if problem else start, listing)
++
++
++def owner_instruction(cfg, rules, held):
++    """The region's (advisory, delivered rule ids). Each complete matching row delivers its own rule."""
++    if held.problem:
++        return (f'AGENTS.md:{held.line}: {held.problem}',
++                'correct the owner region in AGENTS.md before running python -m flowguard docs'), ()
++    rules = [rule for rule in rules if rule.every_task]
++    expected, _ = owner_region(cfg, rules)
++    live_rows = set(held.text.splitlines()[1:-1])
++    delivered = {rule.id for rule, row in zip(rules, expected.splitlines()[2:-1]) if row in live_rows}
++    if expected != held.text:
++        step = (OWNER_REWRITE if write_guard(cfg.root)(cfg.root / 'AGENTS.md')
++                else 'restore a regular AGENTS.md at the project root before running python -m flowguard docs')
++        return (OWNER_DRIFT, step), delivered
++    return None, delivered
++
++
++def _unclosed_owner_prefix(text):
++    """The lines and first body index of an unclosed owner region with the generated header, or None."""
++    if OWNER_START not in text:
++        return None
++    bounds, _ = _owner_region_bounds(_outside_code(text))
++    if bounds is None or bounds[1] is not None:
++        return None
++    start = bounds[0]
++    lines = text.splitlines()
++    return (lines, start) if start < len(lines) and lines[start] == OWNER_HEADER else None
++
++
++def _without_known_owner_prefix(opened, original, *established):
++    """Blank only consecutive exact matches from an established owner span, keeping all physical line numbers."""
++    lines, start = opened
++    matched = 0
++    for rows in established:
++        length = 0
++        for current, known in zip(lines[start:], rows):
++            if current not in known or (length and not (current.startswith('- ') and ' (rule.' in current)):
++                break
++            length += 1
++        matched = max(matched, length)
++    if not matched:
++        return original
++    lines[start:start + matched] = [''] * matched
++    return '\n'.join(lines)
++
++
++def _last_closed_owner_span(change):
++    """Use the nearest earlier closed span of root AGENTS.md, regardless of today's wording or authority."""
++    if change.baseline == ':':
++        return ''
++    history = git_run(change.cfg.root, 'log', '--first-parent', '--format=%H', change.baseline, '--', 'AGENTS.md')
++    for revision in history.stdout.decode('ascii').splitlines():
++        if revision == change.baseline:
++            continue
++        raw = git_blob(change.cfg.root, revision, 'AGENTS.md')
++        if raw is not None:
++            text, _ = document('AGENTS.md', raw)
++            if span := read_owner_region(text).text:
++                return span
++    return ''
++
++
++def _owner_prefix_rows(span):
++    return tuple((line,) for line in span.splitlines()[1:-1])
++
++
++def _prior_owner_prefix(change):
++    span = _last_closed_owner_span(change)
++    if span or change.baseline == ':':
++        return _owner_prefix_rows(span)
++    rows = tuple(_owner_rows(change.cfg, None, revision=change.baseline))
++    return ((OWNER_HEADER,), *rows) if rows else ()
++
++
++def _protect_quoted_owner_markup(change, now, then):
++    """Keep proven generated quotes inert on either side of the document comparison."""
++    current_open = _unclosed_owner_prefix(now)
++    previous_open = _unclosed_owner_prefix(then or '')
++    if not (current_open or previous_open):
++        return now, then
++    if previous_open:
++        established = change.held('prior owner prefix', lambda: _prior_owner_prefix(change))
++        then = _without_known_owner_prefix(previous_open, then, established)
++    else:
++        established = _owner_prefix_rows(read_owner_region(then or '').text)
++    if current_open:
++        from .sources import working_catalog
++        generated, _ = owner_region(change.cfg, working_catalog(change).rules.values())
++        now = _without_known_owner_prefix(current_open, now, established, _owner_prefix_rows(generated))
++    return now, then
+ 
+ 
+ def replace_owner_region(text, region, bounds):
+@@ -324,16 +453,19 @@ def findings(change, touched, *, everything=False):
+     (`_generated_from`) or the region or its marker itself (`everything`: every one); one this change writes that
+     cannot be written is red. Each is counted in `stats['stale_regions']`, those that cannot be written also in
+     `stats['unwritable_regions']`, for the session brief (R99). Without a baseline nothing is compared, and no region
+-    is counted."""
++    is counted. Owner instruction drift is reported separately and never fails a check."""
+     from .owners import Findings
+     from .signals import Line
+-    from .sources import _input, site_resolver
++    from .sources import _input, catalog, site_resolver, working_catalog
+     found = Findings(stats=dict(stale_regions=0, unwritable_regions=0))
+     if not change.baseline:
+         return found
+     graph, resolve, linked = change.graph, None, None       # both read once, when a marker needs them
+     neighbours = []
++    saw_agents = False
+     for name in documents(graph.root):
++        agents = os.path.normcase(name) == os.path.normcase('AGENTS.md')
++        saw_agents |= agents
+         old = graph._baseline_bytes(change.baseline, name)
+         then = document(name, old)[0] if old is not None else None
+         now, unread = document(name, (graph.root / name).read_bytes())
+@@ -342,7 +474,12 @@ def findings(change, touched, *, everything=False):
+                 found.lines.append(Line('impact', f'docs:{name}', '', unread, 'save it as UTF-8 for its markers to be read',
+                                         (name,), ()))
+             continue
++        held = read_owner_region(now) if agents else OwnerRegion()
++        if agents:
++            _owner_region_finding(found, change, held, then or '', everything=everything)
+         subject = _markup_document(graph.root, name, now, then or '')
++        if os.path.normcase(subject) == os.path.normcase('AGENTS.md'):
++            now, then = _protect_quoted_owner_markup(change, now, then)
+         before = {(site, span) for site, _, span in markers(then, document=subject)} if then is not None else set()
+         sites_then = {site for site, _ in before}
+         for site, line, span in markers(now, document=subject):
+@@ -403,12 +540,53 @@ def findings(change, touched, *, everything=False):
+                 found.lines.append(Line('impact', f'docs:{place}', '', f'{place} generate {kind} {argument} cannot be written',
+                                         'correct its marker or remove the region', (place,), (problem,)))
+             else:
++                step = ('move the owner region outside this listing before running python -m flowguard docs'
++                        if line == held.blocked_listing else 'python -m flowguard docs rewrites it')
+                 found.lines.append(Line('impact', f'docs:{place}', '', f'{place} generate {kind} {argument} is out of date',
+-                                        'python -m flowguard docs rewrites it', (place,), ()))
++                                        step, (place,), ()))
++    if not saw_agents and (everything or any(rule.every_task for found_catalog in
++                                            (working_catalog(change), catalog(change.cfg, change.baseline))
++                                            for rule in found_catalog.rules.values())):
++        _owner_region_outside_documents(found, change, everything=everything)
+     found.lines.extend(neighbours)
+     return found
+ 
+ 
++def _owner_region_outside_documents(found, change, *, everything):
++    """Read root instructions even when the Git-scoped Markdown list omits them."""
++    path = change.cfg.root / 'AGENTS.md'
++    now = ''
++    if path.is_file() and path.resolve().is_relative_to(change.cfg.root):
++        now, problem = document(path.name, path.read_bytes())
++        if problem:
++            return
++    # An ignored file without a known revision has no evidence of a region edit against this task's baseline.
++    then = now
++    if path.name in change.baseline_paths():
++        old = change.graph._baseline_bytes(change.baseline, path.name)
++        then = document(path.name, old)[0] if old is not None else ''
++    _owner_region_finding(found, change, read_owner_region(now), then, everything=everything)
++
++
++def _owner_region_finding(found, change, held, then, *, everything):
++    from .signals import Line
++    from .sources import catalog, working_catalog
++
++    current = working_catalog(change)
++    rules = current.rules.values()
++    if not (held.text or held.problem or any(rule.every_task for rule in rules)):
++        return
++    edited = held != read_owner_region(then) or current.rule_bytes != catalog(change.cfg, change.baseline).rule_bytes
++    if edited or everything:
++        notice, _ = owner_instruction(change.cfg, rules, held)
++        if not notice:
++            return
++        message, step = notice
++        text = f'{OWNER_INSTRUCTIONS}: {message}'
++        found.lines.append(Line('impact' if edited else 'before', OWNER_INSTRUCTIONS, text=text, step=step,
++                                places=(f'AGENTS.md:{held.line}' if held.line else 'AGENTS.md',)))
++
++
+ def _generated_from(change, kind, argument):
+     """Whether this change edits, adds or removes what a region of `kind` is generated from (`generated`): for
+     `functions` and `constants` the file the argument names; for `fields` and `values` the declaration facts of the
+@@ -811,11 +989,22 @@ def regions(text, *, document=''):
+ 
+ def validate_owner_region_for_docs(document, text):
+     """Check the regions this writer understands before it builds a map or writes any document."""
+-    bounds = owner_region_bounds(document, text)
++    _, problem, _ = _owner_region_for_docs(document, text)
++    if problem:
++        line, message, step = problem
++        raise ValueError(f'{document}:{line}: {message}' + (f' -> {step}' if step else ''))
++
++
++def _owner_region_for_docs(document, text):
++    bounds, problem = _owner_region_bounds(_outside_code(text))
++    if problem:
++        return bounds, (*problem, ''), 0
+     if bounds is not None:
+         for kind, _, line, _, end, _ in regions(text, document=document):
+-            if kind in KINDS and end is not None:
+-                require_disjoint_owner_region(document, bounds, line, end + 1, 'generated listing')
++            if (kind in KINDS and end is not None
++                    and (overlap := _owner_overlap(document, bounds, line, end + 1, 'generated listing'))):
++                return bounds, (*overlap, 'move the owner region outside that block'), line
++    return bounds, None, 0
+ 
+ 
+ def _cell(text):
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index 4e7f4d08..352ff29c 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -16,7 +16,7 @@ from .api import IntentError
+ from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_requests, added_since, exact_quote, offer_path,
+                                     quote_matches, read_offer_bytes, read_request_bytes, request_states, requests_elsewhere,
+                                     sidecar_fields)
+-from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run
++from flowguard.map.common import decode_text, document_text, git_blob, git_common_directory, git_head, git_run, normalize_newlines
+ from flowguard.structure.readers.registry import RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP, retired_source
+ 
+ 
+@@ -367,6 +367,7 @@ class Catalog:
+     rules: dict = field(default_factory=dict)
+     known: dict = field(default_factory=dict)
+     issues: list = field(default_factory=list)
++    rule_bytes: bytes | None = field(default=None, repr=False, compare=False)
+ 
+ 
+ def catalog_files(cfg):
+@@ -620,12 +621,19 @@ def catalog(cfg, revision=None):
+     return _held(cfg, revision, 'catalog', lambda: _read_catalog(cfg, revision))
+ 
+ 
++def working_catalog(change):
++    """Share one working-tree catalog among the static findings for this change."""
++    return change.held('working catalog', lambda: catalog(change.cfg))
++
++
+ def _read_catalog(cfg, revision):
+     result = Catalog()
+     for name, table in ((RULES, 'rule'), (KNOWN, 'known')):
+         raw = _bytes_at(cfg, revision, name)
+         if raw is None:
+             continue
++        if name == RULES:
++            result.rule_bytes = normalize_newlines(raw)
+         data, error = _load(raw)
+         if data is None:
+             result.issues.append(_input(f'{PREFIX[table]}-file:{name}', name, name, [f'not TOML: {error}'],
+@@ -678,6 +686,17 @@ def _authority_docs(cfg, revision):
+     return _listed_docs(cfg, _bytes_at(cfg, revision, 'pyproject.toml'))
+ 
+ 
++def authority_docs_readable_at(cfg, revision):
++    """Can an optional historical proof read authority_docs using the same types as the source validator?"""
++    from flowguard.structure.store import _HISTORICAL_FLOWGUARD_KEYS, _wrong_type
++
++    raw = _bytes_at(cfg, revision, 'pyproject.toml')
++    if raw is None:
++        return True
++    document, problem = _load(raw)
++    return not problem and not _wrong_type(document, 'flowguard', {'authority_docs': _HISTORICAL_FLOWGUARD_KEYS['authority_docs']})
++
++
+ def _added(cfg, revision, rid):
+     return _held(cfg, revision, 'added:' + rid, lambda: added_since(cfg.root, revision, rid))
+ 
+@@ -1551,7 +1570,7 @@ def findings(cfg, graph, change, *, everything=False):
+     from .signals import RECORD_CHANGES, not_compared
+     baseline = change.baseline
+     present = catalog_files(cfg)
+-    now = catalog(cfg) if present else Catalog()
++    now = working_catalog(change) if present else Catalog()
+     then, found = Catalog(), Findings()
+     archive = shared_archive(cfg.root) if present else None
+     words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
+diff --git a/tests/intent_engine/test_docs.py b/tests/intent_engine/test_docs.py
+index 0face607..353fe34b 100644
+--- a/tests/intent_engine/test_docs.py
++++ b/tests/intent_engine/test_docs.py
+@@ -214,7 +214,8 @@ def test_duplicate_owner_markers_stop_with_file_line(tmp_path, markers, line, re
+         assert _snapshot(tmp_path) == before
+         assert not (tmp_path / '.flowguard').exists()
+     code, output = _static(tmp_path)
+-    assert code == 0 and f'AGENTS.md:{line}: {reason}' not in output, output
++    assert code == 0 and f'impact: instructions:AGENTS.md: AGENTS.md:{line}: {reason}' in output, output
++    assert 'correct the owner region in AGENTS.md before running python -m flowguard docs' in output, output
+ 
+ 
+ @pytest.mark.parametrize('excess', [0, 1], ids=['4-KiB', '4-KiB-plus-one-byte'])
+@@ -256,6 +257,241 @@ def _every_task_project(root):
+     })
+ 
+ 
++OWNER_DRIFT = ("instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml"
++               ' -> python -m flowguard docs rewrites them')
++
++
++@pytest.mark.parametrize('edit', ['catalog', 'catalog-comment', 'region', 'delete-region', 'new-catalog-rule'])
++def test_owner_region_drift_is_impact_when_touched(tmp_path, edit):
++    _every_task_project(tmp_path)
++    agents, rules = tmp_path / 'AGENTS.md', tmp_path / '.flowguard/rules.toml'
++    if edit == 'new-catalog-rule':
++        correct = rules.read_bytes()
++        rules.write_bytes(correct.replace(b'every_task = true', b'# not for every task'))
++        _commit(tmp_path, message='catalog without every-task rules')
++        rules.write_bytes(correct)
++    else:
++        assert _flowguard(tmp_path, 'docs')[0] == 0
++        if edit == 'catalog-comment':
++            agents.write_bytes(agents.read_bytes().replace(b'- Review pricing', b'- Ignore pricing'))
++        _commit(tmp_path, message='initial owner region')
++        if edit == 'catalog':
++            rules.write_bytes(rules.read_bytes().replace(b'text = "Review pricing after tax."',
++                                                        b'text = "Use after-tax pricing."'))
++        elif edit == 'catalog-comment':
++            rules.write_bytes(b'# Maintainer note.\n' + rules.read_bytes())
++        elif edit == 'region':
++            agents.write_bytes(agents.read_bytes().replace(b'- Review pricing', b'- Ignore pricing'))
++        else:
++            agents.unlink()
++    for options in ((), ('--all',)):
++        code, output = _static(tmp_path, *options)
++        assert code == 0 and 'impact:' in output and f'before: {OWNER_DRIFT}' not in output, output
++        assert _last(tmp_path, 'impact: instructions:AGENTS.md:') == [(f'impact: {OWNER_DRIFT}', [])]
++    code, output = _flowguard(tmp_path, 'docs')
++    assert code == 0 and 'every-task rules: rewritten' in output, output
++    code, output = _static(tmp_path, '--all')
++    assert code == 0 and OWNER_DRIFT not in output, output
++
++
++@pytest.mark.parametrize('edit', ['outside-prose', 'move-unchanged', 'line-endings-and-bom'])
++def test_owner_region_drift_is_before_only_when_this_task_leaves_the_region_alone(tmp_path, edit):
++    _every_task_project(tmp_path)
++    assert _flowguard(tmp_path, 'docs')[0] == 0
++    agents = tmp_path / 'AGENTS.md'
++    region = agents.read_text(encoding='utf-8').replace('- Review pricing', '- Ignore pricing')
++    prose = '# Agent instructions\n\nRead these before editing.\n'
++    agents.write_bytes((region + prose).encode())
++    _commit(tmp_path, message='historical stale owner region')
++    if edit == 'outside-prose':
++        agents.write_bytes((region + prose + 'This is an unrelated note.\n').encode())
++    elif edit == 'move-unchanged':
++        agents.write_bytes((prose + region).encode())
++    else:
++        agents.write_bytes(codecs.BOM_UTF16_LE + (region + prose).replace('\n', '\r\n').encode('utf-16-le'))
++    code, output = _static(tmp_path)
++    assert code == 0 and OWNER_DRIFT not in output, output
++    code, output = _static(tmp_path, '--all')
++    assert code == 0 and f'before: {OWNER_DRIFT}' in output and f'impact: {OWNER_DRIFT}' not in output, output
++
++
++def test_owner_region_drift_never_fails_pytest(tmp_path):
++    from tests.intent_engine.test_session_finish import _pytest
++
++    _every_task_project(tmp_path)
++    _write(tmp_path, {'tests/test_fee.py': 'def test_fee(): assert 2 + 2 == 4\n'})
++    assert _flowguard(tmp_path, 'init')[0] == 0
++    _commit(tmp_path, message='working installation')
++    agents = tmp_path / 'AGENTS.md'
++    agents.write_bytes(agents.read_bytes().replace(b'- Review pricing', b'- Ignore pricing'))
++    run = _pytest(tmp_path)
++    assert run.returncode == 0 and '0 red' in run.stdout and f'impact: {OWNER_DRIFT}' in run.stdout, run.stdout + run.stderr
++
++
++@pytest.mark.parametrize('blocked', ['overlap', 'recorded-link'])
++def test_owner_region_drift_names_what_prevents_docs_from_rewriting(tmp_path, blocked):
++    _every_task_project(tmp_path)
++    agents = tmp_path / 'AGENTS.md'
++    portion = f'{OWNER_START}\nOlder instructions.\n{OWNER_END}\n'
++    if blocked == 'overlap':
++        agents.write_bytes(('<!-- flowguard: generate functions app.py -->\n' + portion + '<!-- flowguard: end -->\n').encode())
++    else:
++        agents.write_bytes(portion.encode())
++        _recorded_link(tmp_path, 'AGENTS.md')
++    code, output = _static(tmp_path)
++    expected = ('correct the owner region in AGENTS.md before running python -m flowguard docs' if blocked == 'overlap'
++                else 'restore a regular AGENTS.md at the project root before running python -m flowguard docs')
++    assert code == 0 and 'impact: instructions:AGENTS.md:' in output, output
++    [(line, _)] = _last(tmp_path, 'impact: instructions:AGENTS.md:')
++    assert expected in line and 'python -m flowguard docs rewrites them' not in line, line
++    if blocked == 'overlap':
++        [(listing, _)] = _last(tmp_path, 'impact: AGENTS.md:1 generate')
++        assert listing.endswith('move the owner region outside this listing before running python -m flowguard docs'), listing
++    code, output = _flowguard(tmp_path, 'docs')
++    reason = 'overlaps the generated listing' if blocked == 'overlap' else 'cannot write through a link'
++    assert code == 2 and reason in output, output
++
++
++def test_a_git_ignored_owner_region_is_compared_from_the_actual_file(tmp_path):
++    _every_task_project(tmp_path)
++    ignore = {'.gitignore': 'AGENTS.md\n.flowguard/cache/\n__pycache__/\n'}
++    _commit(tmp_path, ignore, message='keep the root instructions local')
++    assert _flowguard(tmp_path, 'docs')[0] == 0
++    assert _git(tmp_path, 'check-ignore', 'AGENTS.md').strip() == 'AGENTS.md'
++    agents = tmp_path / 'AGENTS.md'
++    held = agents.read_bytes()
++    code, output = _static(tmp_path, '--all')
++    assert code == 0 and OWNER_DRIFT not in output, output
++    assert agents.read_bytes() == held
++
++    rules = tmp_path / '.flowguard/rules.toml'
++    rules.write_bytes(rules.read_bytes().replace(b'every_task = true', b'# previously every task'))
++    code, output = _static(tmp_path)
++    assert code == 0 and f'impact: {OWNER_DRIFT}' in output, output
++    assert agents.read_bytes() == held
++    _commit(tmp_path, ignore, message='the last every-task rule was withdrawn')
++    code, output = _flowguard(tmp_path, 'new-task')
++    assert code == 0 and OWNER_DRIFT in output, output
++    code, output = _static(tmp_path)
++    assert code == 0 and OWNER_DRIFT not in output, output
++    code, output = _static(tmp_path, '--all')
++    assert code == 0 and f'before: {OWNER_DRIFT}' in output, output
++
++
++@pytest.mark.parametrize('edit', ['duplicate-close', 'missing-close'])
++def test_a_broken_owner_delimiter_does_not_activate_literal_quoted_markers(tmp_path, edit):
++    _every_task_project(tmp_path)
++    words = ('Keep the examples <!-- flowguard: about fictitious.py:gone --> '
++             'and <!-- flowguard: generate constants fictitious.py --> in reference notes.')
++    _write(tmp_path, {'docs/team.md': '~~~text\n' + words + '\n~~~\n', '.flowguard/rules.toml': _owner_rules(
++        ('quotes', 'Keep marker examples in reference notes.', f'doc docs/team.md "{words}"'))})
++    assert _flowguard(tmp_path, 'docs')[0] == 0
++    _commit(tmp_path, message='generated owner quote containing literal marker examples')
++    agents = tmp_path / 'AGENTS.md'
++    original = agents.read_bytes()
++    closing = OWNER_END.encode() + b'\n'
++    assert original.endswith(closing) and words.encode() in original
++    broken = original + closing if edit == 'duplicate-close' else original.removesuffix(closing)
++    agents.write_bytes(broken)
++    for options in ((), ('--all',)):
++        code, output = _static(tmp_path, *options)
++        assert code == 0 and 'impact: instructions:AGENTS.md:' in output and 'fictitious.py' not in output, output
++    before = _snapshot(tmp_path)
++    code, output = _flowguard(tmp_path, 'docs')
++    assert code == 2 and OWNER_END in output, output
++    assert _snapshot(tmp_path) == before
++
++    appended = broken + b'\n<!-- flowguard: about external.py:gone -->\nActual project text.\n'
++    agents.write_bytes(appended)
++    line = appended.splitlines().index(b'<!-- flowguard: about external.py:gone -->') + 1
++    code, output = _static(tmp_path)
++    assert code == 1 and 'impact: instructions:AGENTS.md:' in output and 'fictitious.py' not in output, output
++    [(red, _)] = _last(tmp_path, 'red: ')
++    assert red.startswith('red: about external.py:gone:') and f'AGENTS.md:{line}' in red, red
++
++
++@pytest.mark.parametrize('directive', ['about', 'generate'])
++def test_historical_unclosed_owner_quotes_do_not_hide_new_identically_spelled_markup(tmp_path, directive):
++    _every_task_project(tmp_path)
++    target = 'vanished.py:gone' if directive == 'about' else 'functions vanished.py'
++    marker = f'<!-- flowguard: {directive} {target} -->'
++    old_words = f'Keep the literal example {marker} for documentation.'
++    _write(tmp_path, {'docs/team.md': f'~~~text\n{old_words}\n~~~\n', '.flowguard/rules.toml': _owner_rules(
++        ('quotes', 'Keep the older examples.', f'doc docs/team.md "{old_words}"'))})
++    assert _flowguard(tmp_path, 'docs')[0] == 0
++    _commit(tmp_path, message='complete owner region with the old source')
++    agents = tmp_path / 'AGENTS.md'
++    raw = agents.read_bytes()
++    assert old_words.encode() in raw
++    broken = raw.replace(OWNER_END.encode() + b'\n', b'')
++    agents.write_bytes(broken)
++    _write(tmp_path, {
++        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/replacement.md"]\n',
++        'docs/replacement.md': 'Follow the newer documentation.\n',
++        '.flowguard/rules.toml': _owner_rules(
++            ('quotes', 'Follow the new examples.', 'doc docs/replacement.md "Follow the newer documentation."')),
++    })
++    _commit(tmp_path, message='leave the delimiter broken while replacing the rule and its authority')
++    assert _flowguard(tmp_path, 'new-task')[0] == 0
++    code, output = _static(tmp_path)
++    assert code == 0 and 'vanished.py' not in output, output
++
++    suffix = 'Authored text.\n' if directive == 'about' else '<!-- flowguard: end -->\n'
++    appended = broken + f'\n{marker}\n{suffix}'.encode()
++    agents.write_bytes(appended)
++    line = appended.splitlines().index(marker.encode()) + 1
++    for options in ((), ('--all',)):
++        code, output = _static(tmp_path, *options)
++        assert code == 1, output
++        [(red, _)] = _last(tmp_path, 'red: ')
++        assert red.startswith(f'red: {directive} {target}:') and f'AGENTS.md:{line}' in red, red
++
++
++@pytest.mark.parametrize('kind,directive', [('document', 'about'), ('document', 'generate'), ('request', 'about'),
++                                          ('picked', 'about')])
++def test_a_shallow_baseline_uses_its_own_exact_rendering_for_unclosed_owner_rows(tmp_path, kind, directive):
++    origin, shallow = tmp_path / 'origin', tmp_path / 'shallow'
++    _every_task_project(origin)
++    target = 'vanished.py:gone' if directive == 'about' else 'functions vanished.py'
++    marker = f'<!-- flowguard: {directive} {target} -->'
++    words = f'Keep the literal example {marker} for documentation.'
++    if kind == 'request':
++        store_request(origin, (words + '\n').encode(), identifier='R7')
++        citation = f'R7 "{words}"'
++    elif kind == 'picked':
++        offer = f'How to handle it?\nA. {words}\nB. Remove the examples.\n'.encode()
++        store_choice(origin, (words + '\n').encode(), offer, [f'A. {words}'], identifier='R7', selected=True)
++        citation = f'R7 picked "{words}"'
++    else:
++        _write(origin, {'docs/team.md': f'~~~text\n{words}\n~~~\n'})
++        citation = f'doc docs/team.md "{words}"'
++    _commit(origin, {'.flowguard/rules.toml': _owner_rules(('quotes', 'Keep the old examples.', citation))},
++            message='persist the authority for the literal example')
++    assert _flowguard(origin, 'docs')[0] == 0
++    agents = origin / 'AGENTS.md'
++    raw = agents.read_bytes()
++    assert words.encode() in raw and b'original unverifiable here' not in raw
++    agents.write_bytes(raw.replace(OWNER_END.encode() + b'\n', b''))
++    _commit(origin, message='keep a malformed baseline of the once generated region')
++    _git(tmp_path, 'clone', '--quiet', '--depth', '1', origin.as_uri(), str(shallow))
++    assert _git(shallow, 'rev-list', '--count', 'HEAD').strip() == '1'
++    assert _flowguard(shallow, 'new-task')[0] == 0
++    code, output = _static(shallow)
++    assert code == 0 and 'vanished.py' not in output, output
++
++    rules = shallow / '.flowguard/rules.toml'
++    rules.write_bytes(rules.read_bytes().replace(b'Keep the old examples.', b'This task has a different summary.'))
++    authored = (shallow / 'AGENTS.md').read_bytes() + f'\n{marker}\n'.encode()
++    authored += b'Authored text.\n' if directive == 'about' else b'<!-- flowguard: end -->\n'
++    (shallow / 'AGENTS.md').write_bytes(authored)
++    line = authored.splitlines().index(marker.encode()) + 1
++    for options in ((), ('--all',)):
++        code, output = _static(shallow, *options)
++        assert code == 1, output
++        [(red, _)] = _last(shallow, 'red: ')
++        assert red.startswith(f'red: {directive} {target}:') and f'AGENTS.md:{line}' in red, red
++
++
+ @pytest.mark.parametrize('command', ['init', 'docs'])
+ @pytest.mark.parametrize('bom,encoding', [(codecs.BOM_UTF8, 'utf-8'), (codecs.BOM_UTF16_LE, 'utf-16-le')])
+ def test_owner_region_written_before_block_and_kept_where_owner_moved_it(tmp_path, command, bom, encoding):
+diff --git a/tests/intent_engine/test_session_brief.py b/tests/intent_engine/test_session_brief.py
+index 3c4e92e8..47b108ad 100644
+--- a/tests/intent_engine/test_session_brief.py
++++ b/tests/intent_engine/test_session_brief.py
+@@ -872,20 +872,66 @@ def test_every_task_rules_reaching_agents_not_repeated(tmp_path):
+                     encoding='utf-8')
+     baseline, data = git(root, 'rev-parse', 'HEAD'), cache.read(cfg)
+     lines = cli._brief(cfg, data, baseline, '', runs=())
+-    assert lines[1:] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task.',
+-                         'rule.fee (AI summary): Rule for fee edits.']
++    assert lines[1:3] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task.',
++                          'rule.fee (AI summary): Rule for fee edits.']
++    assert lines[3].startswith("instructions:AGENTS.md: the owner's rules for every task differ"), lines
+     lines = cli._brief(cfg, data, baseline, '', runs=(), budget=2)
+     assert lines[1:] == ['rule.always (every task, not in AGENTS.md yet) (AI summary): Rule for every task; '
+-                         '+1 more: python -m flowguard show rules']
+-    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always'})
++                         '+1 more: python -m flowguard show rules; '
++                         '+1 more: 1 instruction (python -m flowguard check --static --all)']
++    assert _run(root, 'docs')[0] == 0
++    lines = cli._brief(cfg, data, baseline, '', runs=())
+     assert lines[1:] == ['rule.fee (AI summary): Rule for fee edits; +1 more: python -m flowguard show rules']
+-    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always', 'fee'}, budget=2)
++    lines = cli._brief(cfg, data, baseline, '', runs=(), budget=2)
+     assert lines[1:] == ['rule.fee (AI summary): Rule for fee edits; +1 more: python -m flowguard show rules']
+     path.write_text('[rule.always]' + path.read_text(encoding='utf-8').partition('[rule.always]')[2], encoding='utf-8')
+-    lines = cli._brief(cfg, data, baseline, '', runs=(), delivered_rules={'always'})
++    lines = cli._brief(cfg, data, baseline, '', runs=())
+     assert lines[1:] == ['1 owner rules: python -m flowguard show rules']
+ 
+ 
++def test_owner_region_drift_is_brief_line_otherwise(tmp_path):
++    root, cfg = project(tmp_path, rules=0)
++    rules_toml(root, [('always', 'Rule for every task.', 'doc SPEC.txt "The fourth day stays refused."')])
++    catalog = root / '.flowguard/rules.toml'
++    catalog.write_bytes(catalog.read_bytes().replace(b'[rule.always]', b'[rule.always]\nevery_task = true'))
++    assert _run(root, 'docs')[0] == 0
++    agents = root / 'AGENTS.md'
++    agents.write_bytes(agents.read_bytes().replace(b'- Rule for every task.', b'- Outdated instructions.'))
++    git(root, 'add', 'AGENTS.md', '.flowguard/rules.toml')
++    git(root, 'commit', '--quiet', '-m', 'historical stale instructions')
++    code, text = _run(root, 'new-task')
++    lines = text.splitlines()
++    assert code == 0 and len(lines) <= 8, text
++    assert [line for line in lines if line.startswith('instructions:')] == [
++        "instructions:AGENTS.md: the owner's rules for every task differ from .flowguard/rules.toml"
++        ' -> python -m flowguard docs rewrites them',
++    ]
++    assert any(line.startswith('rule.always (every task, not in AGENTS.md yet)') for line in lines), text
++
++    assert _run(root, 'docs')[0] == 0
++    code, text = _run(root, 'new-task')
++    assert code == 0 and 'instructions:AGENTS.md' not in text and 'rule.always' not in text, text
++    assert '1 owner rules: python -m flowguard show rules' in text, text
++
++
++def test_a_stale_owner_region_does_not_repeat_a_rule_it_delivered_exactly(tmp_path):
++    root, _ = project(tmp_path, rules=0)
++    citation = 'doc SPEC.txt "The fourth day stays refused."'
++    rules_toml(root, [('alpha', 'Retain the first decision.', citation),
++                     ('beta', 'Keep the second decision.', citation)])
++    catalog = root / '.flowguard/rules.toml'
++    rules = catalog.read_bytes().replace(b'\ntext = ', b'\nevery_task = true\ntext = ')
++    catalog.write_bytes(rules)
++    assert _run(root, 'docs')[0] == 0
++    catalog.write_bytes(rules.replace(b'Keep the second decision.', b'Review the second decision.'))
++    code, text = _run(root, 'new-task')
++    assert code == 0 and len(text.splitlines()) <= 8, text
++    assert 'instructions:AGENTS.md: the owner' in text, text
++    rows = [line for line in text.splitlines() if line.startswith('rule.')]
++    assert len(rows) == 1 and rows[0].startswith('rule.beta (every task, not in AGENTS.md yet)'), text
++    assert 'Review the second decision' in rows[0] and '+1 more: python -m flowguard show rules' in rows[0], text
++
++
+ def test_brief_keeps_long_every_task_rule_label(tmp_path):
+     root, cfg = project(tmp_path, rules=0)
+     name = 'fee-' * 60 + 'cap'
+@@ -893,7 +939,7 @@ def test_brief_keeps_long_every_task_rule_label(tmp_path):
+     path = root / '.flowguard/rules.toml'
+     path.write_text(path.read_text(encoding='utf-8') + 'every_task = true\n', encoding='utf-8')
+     baseline = git(root, 'rev-parse', 'HEAD')
+-    [line] = cli._brief(cfg, cache.read(cfg), baseline, '', runs=())[1:]
++    [line] = [line for line in cli._brief(cfg, cache.read(cfg), baseline, '', runs=()) if line.startswith('rule.')]
+     assert '... (every task, not in AGENTS.md yet) (AI summary):' in line
+     assert line.endswith('(python -m flowguard show rules)') and len(line) <= cli.BRIEF_WIDTH
+ 
