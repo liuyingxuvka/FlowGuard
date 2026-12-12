@@ -1,0 +1,42 @@
+{
+  "base_commit": "85345c20003f3ce540ca91017ab946549bdbd7b0",
+  "clean_receipts": {
+    "current_clean_receipt_has_tests_line": false,
+    "pytest cold": {
+      "baseline": 1845,
+      "budget": 480,
+      "delta": 465,
+      "receipt": 2310
+    },
+    "pytest warm": {
+      "baseline": 1818,
+      "budget": 480,
+      "delta": 462,
+      "receipt": 2280
+    }
+  },
+  "fee_demo": {
+    "block_lines": 3,
+    "guarded_exit": 1,
+    "native_exit": 0,
+    "ordinary_passed": 2,
+    "red_lines": 2,
+    "tests_lines": 0
+  },
+  "patch_counts": {
+    "product": {
+      "added": 230,
+      "files": 4,
+      "removed": 56
+    },
+    "tests": {
+      "added": 299,
+      "files": 8,
+      "removed": 33
+    }
+  },
+  "patch_sha256": "d1380ee84053f8edecb6175376d3b765efa756b5ed711953db563ca617276e1e",
+  "targeted_passed": 406,
+  "tree": "827fd1106d82c3778131ad9562eb8459b1fed411",
+  "unit": "U10b"
+}
