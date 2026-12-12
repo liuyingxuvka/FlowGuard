@@ -2487,7 +2487,42 @@ def copies_issue(name, fresh, old, *, places, files=()):
                  fresh=frozenset(new), detail=(f'copies: {", ".join(every)}',) if len(every) > PLACES else ())
 
 
-def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=None):
+@dataclass(frozen=True)
+class CopyEvidence:
+    """Sealed answers available to combine before rendering a full check's copy findings."""
+
+    rows: tuple
+    reference: str | None
+    places: tuple[str, ...]
+    parameters: tuple | None = None
+
+    def uses_reference(self):
+        return self.reference is not None and any(place == self.reference for _, answers, _, _ in self.rows
+                                                  for place, _ in answers)
+
+    def same_group(self, other):
+        return (self.reference == other.reference and set(self.places) == set(other.places)
+                and self.parameters == other.parameters and self.uses_reference() == other.uses_reference())
+
+    def findings(self, name, *, additional=None):
+        """An explicit full comparison separates old and new even when it has no test evidence to add."""
+        from .runtime import _decoded, _encoded_equal
+
+        rows = [*self.rows, *(row for evidence in additional for row in evidence.rows)] if additional else self.rows
+        show = lambda value: value_text(_decoded(value))
+        fresh, old, _ = copy_partition(rows, _encoded_equal, show, self.reference, len(self.places),
+                                       words=copy_says, distinct_pairs=additional is not None)
+        if self.parameters is not None:
+            line, took = self.parameters
+            (old if took else fresh).insert(0, line)
+        files = {place.rpartition(':')[0] for place in self.places}
+        # The same pair can differ historically on one input and be newly broken on another.
+        groups = ((fresh, ()), ((), old)) if additional is not None else ((fresh, old),)
+        return tuple(copies_issue(name, new, prior, places=self.places, files=files)
+                     for new, prior in groups if new or prior)
+
+
+def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=None, distinct_pairs=False):
     """The lines of one same-name red, in the same words in pytest and `check`: [(input, text, step, pairs)].
 
     `inputs` [(input, [(place, value)])] is what the copies answered each input, in the order to report. A line
@@ -2496,7 +2531,8 @@ def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=N
     it first shows two copies that differ. `pairs` holds the pairs of places the line shows to differ. On another
     line a copy that answers as the owner but differs from it elsewhere is set apart (`copy_answers`). `only`, one
     set of pairs per input, keeps each input to those of its pairs. `words` words each line (`copy_answers` when
-    None, the reason of a pair whose baseline could not run; `copy_says` for the 4.3 block)."""
+    None, the reason of a pair whose baseline could not run; `copy_says` for the 4.3 block).
+    Where a full check merges sources of evidence, `distinct_pairs` shows each pair on its first witness only."""
     owned = owner is not None and any(place == owner for _, answers in inputs for place, _ in answers)
     kept, seen = [], set()
     for number, (where, answers) in enumerate(inputs):
@@ -2504,16 +2540,23 @@ def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=N
         if only is not None:
             pairs &= only[number]
         if pairs - seen:
-            kept.append((where, answers, pairs))
+            kept.append((where, answers, pairs - seen if distinct_pairs else pairs))
         seen |= pairs
     lines = []
     for where, answers, pairs in kept:
+        count = total
+        if distinct_pairs:
+            members = set().union(*pairs)
+            relevant = [(place, value) for place, value in answers if place in members]
+            if total is not None:
+                count = total - (len(answers) - len(relevant))
+            answers = relevant
         values = dict(answers)
         apart = [(place, next(other for other, _, theirs in kept if frozenset((owner, place)) in theirs))
                  for place, value in answers
                  if owned and place != owner and same(values[owner], value)
                  and any(frozenset((owner, place)) in theirs for _, _, theirs in kept)]
-        text, step = (words or copy_answers)(answers, same, show, owner=owner if owned else None, total=total, apart=apart)
+        text, step = (words or copy_answers)(answers, same, show, owner=owner if owned else None, total=count, apart=apart)
         lines.append((where, text, step, pairs))
     return lines
 
@@ -2529,7 +2572,7 @@ def _differing(answers, same, owner=None):
             for other, theirs in answers[number + 1:] if not same(value, theirs)}
 
 
-def copy_partition(rows, same, show, owner=None, total=None, *, words=None):
+def copy_partition(rows, same, show, owner=None, total=None, *, words=None, distinct_pairs=False):
     """Each input judged on its own against the copies' versions at the baseline (design 4.5): neither an old
     disagreement nor an input whose baseline could not run hides a pair of copies newly broken on another input.
 
@@ -2556,7 +2599,8 @@ def copy_partition(rows, same, show, owner=None, total=None, *, words=None):
             kinds[kind].add(pair)
         for lines, pairs in zip(split, kinds):
             lines.append(pairs)
-    return tuple(copy_lines(inputs, same, show, owner, total, only=pairs, words=words) for pairs in split)
+    return tuple(copy_lines(inputs, same, show, owner, total, only=pairs, words=words, distinct_pairs=distinct_pairs)
+                 for pairs in split)
 
 
 def copy_inputs(recorded, numbers, limit=64):
