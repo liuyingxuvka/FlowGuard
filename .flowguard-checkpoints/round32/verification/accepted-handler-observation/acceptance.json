@@ -1,0 +1,23 @@
+{
+  "parent": "52a61e7731d3c5a06b4280426178a64cd472fb7d",
+  "tree": "bc34a6693ee8cd0a1d6549f78ff73519ea2264b7",
+  "sha256": "eb70b27607e02e8c7eb4c9b3cf0a7b14740c286fecaaa5d49fe2aefadafcc692",
+  "independent": "accept",
+  "author_passed": 389,
+  "commit": "060fdf8eb98a7fc686d9a215e33d35340cf193a6",
+  "focused": {
+    "passed": 389,
+    "skipped": 2,
+    "unverified": 18
+  },
+  "native": {
+    "passed": 4216,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 18
+  },
+  "reaped_descendants": 986,
+  "result": "0 red, 6 impact, 3 loosened, 3 not compared"
+}

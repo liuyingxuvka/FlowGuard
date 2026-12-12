@@ -1,0 +1,35 @@
+{
+  "accepted_commit": "9024b7bdf27eb04ee84496d70427e5a187e0b57a",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "exit": 0,
+  "flowguard_red": 0,
+  "focused_passed": 343,
+  "focused_processes_drained": 375,
+  "impact": 1,
+  "native_counts": {
+    "deselected": 1,
+    "passed": 3947,
+    "skipped": 2,
+    "subtests passed": 28,
+    "unverified": 24,
+    "warnings": 3
+  },
+  "not_compared": 2,
+  "ordinary_selected": 3943,
+  "parent": "0473f1dadaed388c334f9f08e6ee911ea5643e24",
+  "production_lines_added": 292,
+  "production_lines_removed": 62,
+  "remote_verified": {
+    "refs/heads/main": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "refs/heads/round32-codex": "9024b7bdf27eb04ee84496d70427e5a187e0b57a"
+  },
+  "test_lines_added": 251,
+  "test_lines_removed": 28,
+  "tree": "cc6704d6426f5977677c35f06b6f3c0006ff782e",
+  "whole_processes_drained": 1566
+}

@@ -1,0 +1,651 @@
+diff --git a/.flowguard/ledger.toml b/.flowguard/ledger.toml
+index d02716c1..ac88849f 100644
+--- a/.flowguard/ledger.toml
++++ b/.flowguard/ledger.toml
+@@ -523,6 +523,11 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；
+ rule = "legacy"
+ reviewed = "A lower result outside its declared input domain is a red mismatch instead of a missing observation. The report keeps the actual case and the field or parameter mismatch reason."
+ 
++["flowguard/intent/history.py:_cases:(ValueError, TypeError, ArithmeticError)"]
++count = 1
++reason = "A literal or an inert constructor could not be resolved. Name that error as not compared instead of asserting an example was removed."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
+ ["flowguard/intent/history.py:known_pins:(MapError, OSError, UnreadableConfig)"]
+ count = 1
+ reason = "Show the original Git, file-read or historical configuration error on the affected question. A failed read cannot give the question a fingerprint or establish that its code still matches."
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index ada2cec8..6ec98372 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -482,7 +482,19 @@ def remember_baseline(cfg, *, new_task=False, map_upgrade=None, notice=None):
+     return head, ''
+ 
+ 
+-def scan(cfg, texts=None, *, literal_sites=False):
++def row_arguments(node, aliases, bindings, imports=None, seen=()):
++    """Unpack literal row lists and aliases, with the bindings of the statement that created each row."""
++    if isinstance(node, ast.Starred):
++        return row_arguments(node.value, aliases, bindings, imports, seen)
++    if isinstance(node, (ast.List, ast.Tuple)):
++        return [entry for child in node.elts for entry in row_arguments(child, aliases, bindings, imports, seen)]
++    if isinstance(node, ast.Name) and node.id in bindings and node.id not in seen:
++        held = bindings[node.id]
++        return held if isinstance(held, list) else row_arguments(held, aliases, bindings, imports, (*seen, node.id))
++    return [(node if isinstance(node, ast.Call) and api_call_name(node, aliases) == 'row' else None, imports, aliases)]
++
++
++def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
+     """Static screen/history facts from text or bytes, or just direct SDK sites with literal bindings."""
+     texts = texts if texts is not None else {cfg.rel(p): p.read_bytes() for p in intent_files(cfg)}
+     rules, errors, lines = {}, [], 0
+@@ -543,6 +555,8 @@ def scan(cfg, texts=None, *, literal_sites=False):
+                 field_node = next((k.value for k in decorator.keywords if k.arg == 'fields'), None)
+                 rules[identifier]['fields'] = {_literal(key): ast.unparse(value) for key, value in zip(field_node.keys, field_node.values)} if isinstance(field_node, ast.Dict) else {}
+                 rules[identifier]['direct_anchors'] = list(rules[identifier]['anchors'])
++        if registrations is not None and names:
++            registrations(tree, names, module)
+         calls = ((node, aliases) for node in ast.walk(tree) if isinstance(node, ast.Call))
+         if literal_sites:
+             calls = ((node.value, names) for node, names in scopes.items()
+@@ -569,28 +583,22 @@ def scan(cfg, texts=None, *, literal_sites=False):
+                 continue
+             if call.func.attr != 'rows':
+                 continue
+-            def rows(node, seen=()):
+-                if isinstance(node, ast.Call) and api_call_name(node, aliases) == 'row':
+-                    return [node]
+-                if isinstance(node, ast.Starred):
+-                    return rows(node.value, seen)
+-                if isinstance(node, (ast.List, ast.Tuple)):
+-                    return [row for child in node.elts for row in rows(child, seen)]
+-                if isinstance(node, ast.Name) and node.id in bindings and node.id not in seen:
+-                    return rows(bindings[node.id], (*seen, node.id))
+-                errors.append(dict(file=relative, line=call.lineno, msg='row registration unresolved by AST: ' + ast.unparse(node)))
+-                return []
+-            for row in [row for argument in call.args for row in rows(argument)]:
+-                inputs = {k.arg: k.value for k in row.keywords if k.arg is not None and k.arg not in {'expect', 'why', 'retired'}}
+-                fields = {name: ast.dump(value, include_attributes=False) for name, value in inputs.items()}
+-                values = {k.arg: _literal(k.value) for k in row.keywords}
+-                retired = values.get('retired')
+-                expect = next((ast.dump(k.value, include_attributes=False) for k in row.keywords if k.arg == 'expect'), '')
+-                literal_inputs = all(k.arg is not None for k in row.keywords) and all(map(is_literal, inputs.values()))
+-                shown = ' '.join(f'{name}={ast.unparse(value)}' for name, value in sorted(inputs.items())) if literal_inputs else ''
+-                item['row_records'].append(dict(fields=fields, expect=expect, line=row.lineno, retired=retired,
+-                                                why=values.get('why', ''), inputs=shown))
+-                item['retired' if retired else 'rows'] += 1
++            for argument in call.args:
++                for row, _, _ in row_arguments(argument, aliases, bindings):
++                    if row is None:
++                        errors.append(dict(file=relative, line=call.lineno,
++                                           msg='row registration unresolved by AST: ' + ast.unparse(argument)))
++                        continue
++                    inputs = {k.arg: k.value for k in row.keywords if k.arg is not None and k.arg not in {'expect', 'why', 'retired'}}
++                    fields = {name: ast.dump(value, include_attributes=False) for name, value in inputs.items()}
++                    values = {k.arg: _literal(k.value) for k in row.keywords}
++                    retired = values.get('retired')
++                    expect = next((ast.dump(k.value, include_attributes=False) for k in row.keywords if k.arg == 'expect'), '')
++                    literal_inputs = all(k.arg is not None for k in row.keywords) and all(map(is_literal, inputs.values()))
++                    shown = ' '.join(f'{name}={ast.unparse(value)}' for name, value in sorted(inputs.items())) if literal_inputs else ''
++                    item['row_records'].append(dict(fields=fields, expect=expect, line=row.lineno, retired=retired,
++                                                    why=values.get('why', ''), inputs=shown))
++                    item['retired' if retired else 'rows'] += 1
+     def refs(node, names, imported):
+         if isinstance(node, ast.Constant):
+             return [node.value] if isinstance(node.value, str) else []
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 1cd23ef6..55654852 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2292,7 +2292,7 @@ class _Own:
+         self.ran |= ran
+ 
+     def history(self, messages):
+-        """The reds of the intent rules' history (`history.check`): a rule or row removed without its reason."""
++        """The reds of the intent rules' history (`history.check`): a rule removed without its reason."""
+         for message in messages:
+             what, step = _step_of(message, 'show the rule and correct its source, binding or regression rows')
+             subject, colon, rest = what.partition(': ')
+@@ -2932,7 +2932,9 @@ def static_check(cfg, *, everything=False, base=None):
+         comments, unparsed = _index_findings(index, old=found.old_parameters)
+         ledger_reds, ran = _ledger_findings(result)
+         legacy = [_legacy_item_line(item) for item in result.legacy_inventory] if everything else []
++        from .history import row_changes
+         retired_declarations = cache.retired_declaration_inputs(cfg, source_bytes)
++        found.lines.extend(row_changes(cfg, baseline, found.touched_files))
+         lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds, *retired_declarations],
+                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
+                                          found, everything=everything)
+@@ -3157,7 +3159,8 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
+     stream_all = everything
+     model = load(cfg)
+     model.deep = deep
+-    historical = history.check(cfg, base)
++    historical, changes = history.check(cfg, base)
++    own.lines.extend(changes)
+     data = cache.read(cfg, test_inputs=True)
+     retry_incomplete = bool((data.get('attempt') or {}).get('errors'))
+     if not model.declared_items() and not everything and not retry_incomplete:
+diff --git a/flowguard/intent/history.py b/flowguard/intent/history.py
+index 5e490e07..9d6f4c26 100644
+--- a/flowguard/intent/history.py
++++ b/flowguard/intent/history.py
+@@ -15,36 +15,211 @@ from .cache import scan
+ 
+ 
+ def _texts(cfg, revision, folder):
+-    """{path: text} of the Python files under `folder` at `revision`, both relative to the project's root: ls-tree
++    """{path: source bytes} of the Python files under `folder` at `revision`, both relative to the project's root: ls-tree
+     names them from there, and `./` makes `git show` read them from there too, also below the repository's top
+     folder (a bare `revision:path` is read from that top folder)."""
+     paths = git_run(cfg.root, 'ls-tree', '-r', '--name-only', '-z', revision, '--', folder).stdout.split(b'\0')
+-    return {path.decode(): git_run(cfg.root, 'show', revision + ':./' + path.decode()).stdout.decode('utf-8-sig')
+-            for path in paths if path and path.endswith(b'.py')}
++    return {path.decode(): normalize_newlines(git_run(cfg.root, 'show', revision + ':./' + path.decode()).stdout)
++            for path in paths if path.endswith(b'.py') and not Path(path.decode()).name.startswith('_')}
++
++
++def _registered(tree, names, module, rows):
++    """Read direct declarations in source order. Later bindings cannot change an already registered example."""
++    from ..structure.query import bindings
++    from .cache import row_arguments
++    from .loader import sdk_statement_aliases
++
++    held, rules, imports = {}, {}, {}
++    for stmt, aliases in sdk_statement_aliases(tree):
++        definition = isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
++        value = stmt.value if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
++        if isinstance(stmt, ast.AnnAssign) and value is None:
++            continue
++        # Rule.rows returns the same Rule. Read the innermost registration first.
++        target, chain = value, []
++        while isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute) and target.func.attr == 'rows':
++            chain.append(target)
++            target = target.func.value
++        owner = rules.get(target.id) if isinstance(target, ast.Name) else None
++        if owner:
++            for call in reversed(chain):
++                destination = rows.setdefault(owner, [])
++                for arg in call.args:
++                    destination.extend(row_arguments(arg, aliases, held, imports))
++        for call in (node for node in ast.walk(stmt) if isinstance(node, ast.Call) and node not in chain):
++            if (isinstance(call.func, ast.Attribute) and call.func.attr == 'rows'
++                    and isinstance(call.func.value, ast.Name) and call.func.value.id in rules):
++                rows.setdefault(rules[call.func.value.id], []).append((None, {}, {}))
++
++        # Take the right hand side before discarding names rebound by this statement.
++        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
++        saved = row_arguments(value, aliases, held, imports) if targets else []
++        original = value.id if isinstance(value, ast.Name) else ''
++        rule, binding = owner, imports.get(original)
++        shadowed = {stmt.name} if definition else bindings(stmt)
++        imports = dict(imports)
++        for name in shadowed:
++            for table in (held, rules, imports):
++                table.pop(name, None)
++        for target in targets:
++            if isinstance(target, ast.Name):
++                held[target.id] = saved
++                if rule:
++                    rules[target.id] = rule
++                if binding:
++                    imports[target.id] = binding
++        if isinstance(stmt, ast.ImportFrom):
++            package = module.split('.')[:-stmt.level] if stmt.level else []
++            source = '.'.join([*package, stmt.module or '']).strip('.')
++            for entry in stmt.names:
++                imports[entry.asname or entry.name] = source + '.' + entry.name
++        if definition and stmt.name in names:
++            rules[stmt.name] = names[stmt.name]
++        if isinstance(stmt, ast.ClassDef):
++            imported = module + '.' + stmt.name
++            imports[stmt.name] = imported
++            if any(isinstance(base, ast.Name) and imports.get(base.id) in {'enum.Enum', 'enum.IntEnum', 'enum.StrEnum'}
++                   for base in stmt.bases):
++                for item in stmt.body:
++                    if isinstance(item, ast.Assign) and isinstance(item.value, ast.Constant):
++                        for target in item.targets:
++                            if isinstance(target, ast.Name) and not target.id.startswith('_'):
++                                imports[imported + '.' + target.id] = item.value.value
++
++
++def _row_value(node, imports, aliases):
++    """A typed identity for a closed literal. Neither current nor historical project code runs here."""
++    from datetime import date, datetime, timedelta
++    from decimal import Decimal
++    from .api import Refused
++    from .loader import api_call_name, is_literal
++    from .runtime import _literal
++
++    if not is_literal(node):
++        raise ValueError(f'not a literal: {ast.unparse(node)}')
++    if isinstance(node, (ast.Tuple, ast.List)):
++        return type(node), tuple(_row_value(child, imports, aliases) for child in node.elts)
++    if isinstance(node, ast.Attribute):
++        # Members are qualified by the defining import, not by a local alias or just the member name.
++        owner = imports.get(node.value.id)
++        if owner is None:
++            raise ValueError(f'unknown member: {ast.unparse(node)}')
++        key = owner + '.' + node.attr
++        return ('enum', owner, imports[key]) if key in imports else ('member', owner, node.attr)
++    if isinstance(node, ast.Call) and api_call_name(node, aliases) == 'Refused':
++        kwargs = {key.arg: key.value for key in node.keywords}
++        args = list(node.args)
++        exc = args.pop(0) if args else kwargs.pop('type', None)
++        if exc is None:
++            raise ValueError('missing exception type in Refused')
++        name = (imports.get(exc.id, exc.id).rsplit('.', 1)[-1] if isinstance(exc, ast.Name) else _literal(exc, {}))
++        if not isinstance(name, str):
++            raise ValueError('unresolved exception type in Refused')
++        return Refused, Refused(name, *(_literal(arg, {}) for arg in args),
++                                **{key: _literal(value, {}) for key, value in kwargs.items()})
++    constructors = {'decimal.Decimal': Decimal, 'datetime.date': date, 'datetime.datetime': datetime,
++                    'datetime.timedelta': timedelta}
++    if aliases.get('D') == 'D':
++        imports = {**imports, 'D': 'decimal.Decimal'}
++    value = _literal(node, {name: constructors[path] for name, path in imports.items() if path in constructors})
++    if isinstance(value, Decimal) and not value.is_finite():
++        raise ValueError('non-finite decimal')
++    return type(value), value
++
++
++def _case(node, imports, aliases):
++    """Separate the identity of a row from the result and justification someone can edit."""
++    values = {key.arg: key.value for key in node.keywords}
++    if node.args or None in values or not {'expect', 'why'} <= values.keys():
++        raise ValueError('incomplete literal row')
++    expected = values.pop('expect')
++    reason = values.pop('why')
++    retired = values.pop('retired', None)
++    fields = tuple((name, _row_value(value, imports, aliases)) for name, value in sorted(values.items()))
++    answer = _row_value(expected, imports, aliases), _row_value(reason, imports, aliases)
++    inputs = ' '.join(f'{key}={ast.unparse(values[key])}' for key in sorted(values))
++    record = dict(inputs=inputs, retired=retired is not None and isinstance(retired, ast.Constant) and retired.value)
++    return fields, answer, record, f'expect {ast.unparse(expected)} (why: {ast.unparse(reason)})'
++
++
++def _cases(calls):
++    """Keep one bucket per input. An unresolved registration cannot establish a removal."""
++    buckets, unknown = {}, []
++    for node, imports, aliases in calls:
++        try:
++            if node is None:
++                raise ValueError('conditional or indirect row registration')
++            key, answer, record, text = _case(node, imports, aliases)
++            buckets.setdefault(key, []).append((answer, text, record))
++        except (ValueError, TypeError, ArithmeticError) as error:
++            unknown.append(str(error) or type(error).__name__)
++    return buckets, unknown
++
++
++def _changes(rid, old, new):
++    """Cancel exact matches first so reordering repeated inputs never changes the judgement."""
++    from .signals import Line, not_compared
++    before, old_unknown = _cases(old)
++    now, new_unknown = _cases(new)
++    if old_unknown or new_unknown:
++        yield not_compared(f'rule {rid} rows', old_unknown + new_unknown, needs_review=True)
++    ordinal = 0
++    for key in dict.fromkeys([*before, *now]):
++        remaining = list(now.get(key, ()))
++        missing = []
++        for case in before.get(key, ()):
++            match = next((i for i, other in enumerate(remaining) if other[0] == case[0]), None)
++            if match is not None:
++                remaining.pop(match)
++            elif not case[2]['retired']:
++                missing.append(case)
++        for _, text, record in missing:
++            if not remaining and new_unknown:
++                continue
++            after = remaining.pop(0)[1] if remaining else 'removed'
++            ordinal += 1
++            yield Line('loosened', f'loosened:row:{rid}', str(ordinal),
++                       f'rule {rid} row {record["inputs"]}: {text} -> {after}',
++                       "name it in your report; ask before changing the owner's decision unless newer owner words replace it")
++        for _, text, record in remaining:
++            if not old_unknown and not record['retired']:
++                ordinal += 1
++                yield Line('recorded', f'recorded:row:{rid}', str(ordinal),
++                           f'rule {rid} row {record["inputs"]} added: {text}')
+ 
+ 
+ def check(cfg, base=None):
+-    """Compare Git's baseline, never a cache that might already have forgotten a deleted rule."""
++    """Return whole-rule errors and separate nonblocking edits to registered examples."""
++    from .config import intent_files
+     from .owners import baseline
+     revision = baseline(cfg, base)
+     if revision is None:
+-        return []      # the report names the unavailable comparison; it cannot establish a history regression
+-    previous = scan(cfg, _texts(cfg, revision, cfg.rel(cfg.intent)))
+-    current = scan(cfg)
+-    red = []
+-    superseded = {old for rule in current['rules'].values() for old in rule.get('supersedes', [])}
+-    for rid, old in previous['rules'].items():
+-        new = current['rules'].get(rid)
+-        if new is None:
+-            if rid not in superseded:
+-                red.append(f'rule removed without supersedes= or retired=: {rid} ({old["file"]})')
+-            continue
+-        cases = [row['fields'] for row in new['row_records']]
+-        for row in old['row_records']:
+-            if row['retired'] or row['fields'] in cases:
+-                continue
+-            red.append(f'row removed or narrowed without retired=: {rid} {old["file"]}:{row["line"]} -> retain the case or retire it with a reason')
+-    return red
++        return [], []
++    previous = _texts(cfg, revision, cfg.rel(cfg.intent))
++    current = {cfg.rel(path): normalize_newlines(path.read_bytes()) for path in intent_files(cfg)}
++    if previous == current:
++        return [], []
++    then, now = {}, {}
++    old = scan(cfg, previous, registrations=lambda *args: _registered(*args, then))
++    new = scan(cfg, current, registrations=lambda *args: _registered(*args, now))
++    red, notices = [], []
++    for rid, rule in old['rules'].items():
++        if rid not in new['rules']:
++            red.append(f'rule removed without supersedes= or retired=: {rid} ({rule["file"]})')
++        else:
++            notices.extend(_changes(rid, then.get(rid, ()), now.get(rid, ())))
++    for rid in sorted(new['rules'].keys() - old['rules'].keys()):
++        notices.extend(_changes(rid, (), now.get(rid, ())))
++    return red, notices
++
++
++def row_changes(cfg, revision, touched=None):
++    """Native and static runs need only row notices. The check wrapper already owns its comparison."""
++    if not revision or not cfg.intent.is_dir():
++        return []
++    if touched is not None and not any((cfg.root / rel).is_relative_to(cfg.intent) for rel in touched):
++        return []
++    return check(cfg, revision)[1]
+ 
+ 
+ _BLAME_ROW = re.compile(rb'([0-9a-f]{40}(?:[0-9a-f]{24})?) [0-9]+ ([0-9]+)(?: [0-9]+)?')
+diff --git a/flowguard/intent/loader.py b/flowguard/intent/loader.py
+index 275157c9..b08fc5db 100644
+--- a/flowguard/intent/loader.py
++++ b/flowguard/intent/loader.py
+@@ -28,7 +28,7 @@ def api_aliases(tree):
+         if isinstance(node, ast.ImportFrom) and node.module in modules:
+             for name in node.names:
+                 if name.name == '*':
+-                    aliases.update({key: key for key in ('rule', 'row', 'flow', 'Node', 'Read', 'Relation')})
++                    aliases.update({key: key for key in ('rule', 'row', 'flow', 'Node', 'Read', 'Relation', 'D', 'Refused')})
+                 else:
+                     aliases[name.asname or name.name] = name.name
+         elif isinstance(node, ast.ImportFrom) and node.module == 'flowguard':
+@@ -128,7 +128,7 @@ def sdk_statement_aliases(tree):
+ 
+     aliases = {}
+     definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+-    supported = {'@module', 'rule', 'flow', 'Node', 'Read', 'Relation'}
++    supported = {'@module', 'rule', 'row', 'flow', 'Node', 'Read', 'Relation', 'D', 'Refused'}
+     for statement in tree.body:
+         yield statement, aliases
+         value = statement.value if isinstance(statement, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index c4c30834..ebb49f21 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -1612,6 +1612,9 @@ class Observations:
+                                 places=(issue.file,), scope=True)
+         found, inventory, expired = None, (), ()
+         collector = _SIGNALS.get()
++        if collector is None:
++            from .history import row_changes
++            self.changes.extend(row_changes(self.cfg, self.runtime.baseline, self.touched))
+         catalog = sources.catalog_files(self.cfg)
+         from ..map.common import MapError
+         if self.map_error is None:      # else the map could not be built when the session began (`_map`)
+diff --git a/tests/intent_engine/test_incremental.py b/tests/intent_engine/test_incremental.py
+index 18604baa..80fda526 100644
+--- a/tests/intent_engine/test_incremental.py
++++ b/tests/intent_engine/test_incremental.py
+@@ -236,6 +236,14 @@ def test_module_initializer_function_is_part_of_module_identity(tmp_path):
+     assert deps.file_digest(path) != changed
+ 
+ 
++def _removed_example(result):
++    errors, changes = result
++    assert errors == []
++    notice, = changes
++    assert notice.kind == 'loosened'
++    assert 'rule LIMIT row x=4' in notice.text and 'removed' in notice.text
++
++
+ def test_rule_and_row_removal_compare_git_not_last_cache(tmp_path):
+     root, cfg, _ = fixture(tmp_path)
+     git(root, 'init', '-q')
+@@ -245,11 +253,12 @@ def test_rule_and_row_removal_compare_git_not_last_cache(tmp_path):
+     path = cfg.intent / 'limit.py'
+     original = path.read_text()
+     path.write_text(original.replace("LIMIT.rows(row(x=4,expect=False,why='fixed fourth value'))\n", ''))
+-    assert any('row removed' in line for line in history.check(cfg, base))
++    _removed_example(history.check(cfg, base))
+     path.unlink()
+-    assert any('rule removed' in line for line in history.check(cfg, base))
++    errors, changes = history.check(cfg, base)
++    assert any('rule removed' in line for line in errors) and changes == []
+     path.write_text(original.replace("why='fixed fourth value'", "why='fixed fourth value', retired='requirement replaced'"))
+-    assert history.check(cfg, base) == []
++    assert history.check(cfg, base) == ([], [])
+ 
+ 
+ def test_default_history_protects_a_row_in_the_first_committed_tree(tmp_path):
+@@ -259,7 +268,7 @@ def test_default_history_protects_a_row_in_the_first_committed_tree(tmp_path):
+     git(root, 'commit', '-qm', 'first accepted case')
+     path = cfg.intent / 'limit.py'
+     path.write_text(path.read_text().replace("LIMIT.rows(row(x=4,expect=False,why='fixed fourth value'))\n", ''))
+-    assert any('row removed' in line for line in history.check(cfg))
++    _removed_example(history.check(cfg))
+ 
+ 
+ def test_default_history_keeps_the_task_baseline_after_later_commits(tmp_path):
+@@ -276,7 +285,7 @@ def test_default_history_keeps_the_task_baseline_after_later_commits(tmp_path):
+     git(root, 'add', '.')
+     git(root, 'commit', '-qm', 'record an unrelated note')
+     assert cache.session_baseline(cfg) == baseline
+-    assert any('row removed' in line for line in history.check(cfg))
++    _removed_example(history.check(cfg))
+ 
+ 
+ def test_old_failure_and_new_success_proves_only_a_real_previous_home(tmp_path):
+@@ -528,11 +537,11 @@ def test_history_reads_the_baseline_from_the_project_root_below_the_repository_t
+     git(top, 'init', '-q')
+     git(top, 'add', '.')
+     git(top, 'commit', '-qm', 'baseline')
+-    assert history.check(cfg, 'HEAD') == []
++    assert history.check(cfg, 'HEAD') == ([], [])
+     path = cfg.intent / 'limit.py'
+     path.write_text(path.read_text().replace("LIMIT.rows(row(x=4,expect=False,why='fixed fourth value'))\n", ''))
+     found = history.check(cfg, 'HEAD')
+-    assert any('row removed' in line for line in found), found
++    _removed_example(found)
+ 
+ 
+ def test_rewriting_an_sdk_alias_does_not_look_like_deleting_a_rule(tmp_path):
+@@ -544,7 +553,7 @@ def test_rewriting_an_sdk_alias_does_not_look_like_deleting_a_rule(tmp_path):
+     git(root, 'add', '.')
+     git(root, 'commit', '-qm', 'qualified SDK rule')
+     path.write_text(direct)
+-    assert history.check(cfg, 'HEAD') == []
++    assert history.check(cfg, 'HEAD') == ([], [])
+ 
+ 
+ def test_unresolved_import_keeps_the_whole_file_dependency_unknown(tmp_path):
+diff --git a/tests/intent_engine/test_recorded_row_changes.py b/tests/intent_engine/test_recorded_row_changes.py
+new file mode 100644
+index 00000000..81c06a5a
+--- /dev/null
++++ b/tests/intent_engine/test_recorded_row_changes.py
+@@ -0,0 +1,168 @@
++"""Changing the answers in both the application and its examples must leave a reviewable difference."""
++import pytest
++
++from tests.intent_engine import _cli_fixture
++from tests.intent_engine.fixtures.reference_projects import PROJECTS, SAME_ORDERS, TEST_SAME_ORDERS, WINDOW
++from tests.intent_engine.test_plugin import run as run_pytest
++from tests.intent_engine.test_static_check import _commit, _flowguard, _write
++
++
++POLICY = 'tests/intent/window.py'
++INSIDE = 'WINDOW.rows(row(days=1, expect=True, why="inside window"))\n'
++OUTSIDE = 'WINDOW.rows(row(days=5, expect=False, why="outside window"))\n'
++
++
++@pytest.fixture
++def shop(tmp_path):
++    root = _commit(tmp_path, {**PROJECTS['intent']['files'], POLICY: WINDOW + INSIDE + OUTSIDE})
++    code, text = _flowguard(root, 'new-task')
++    assert code == 0, text
++    return root
++
++
++def _notices(output):
++    return [line for line in output.splitlines() if line.startswith(('loosened: ', 'recorded: '))]
++
++
++@pytest.mark.parametrize('route', ['check', 'static', 'pytest'])
++def test_rewriting_an_example_to_match_the_new_code_is_named_once_even_when_tests_pass(shop, route):
++    # The two copies and both ordinary tests agree. The recorded answer and its reason also changed.
++    policy = (WINDOW.replace('<= 3', '<= 4').replace('expect=False', 'expect=True')
++              .replace('the fourth day was accepted by mistake', 'fourth day now allowed'))
++    _write(shop, {POLICY: policy + INSIDE + OUTSIDE, 'app/orders.py': SAME_ORDERS.replace('<= 3', '<= 4'),
++                  'tests/test_orders.py': TEST_SAME_ORDERS.replace('and not ', 'and ')})
++    if route == 'pytest':
++        result = run_pytest(shop)
++        assert result.returncode == 0 and 'passed' in result.stdout, result.stdout + result.stderr
++        output = result.stdout
++    else:
++        code, output = _flowguard(shop, 'check', *(['--static'] if route == 'static' else []))
++        assert code == 0, output
++    for report in (output, _cli_fixture.last(shop)):
++        notices = _notices(report)
++        assert len(notices) == 1 and notices[0].startswith('loosened: '), report
++        item = notices[0]
++        assert all(part in item for part in ('WINDOW', 'days=4', 'False', 'True',
++                                             'the fourth day was accepted by mistake', 'fourth day now allowed')), item
++        assert ' -> ' in item and 'report' in item and 'owner' in item, item
++
++
++def test_edited_reason_removed_example_and_new_example_remain_distinct_after_commit(shop):
++    added = 'WINDOW.rows(row(days=2, expect=True, why="second day"))\n'
++    _commit(shop, {POLICY: WINDOW + INSIDE.replace('inside window', 'first day') + added}, 'revise examples')
++    code, output = _flowguard(shop, 'check')
++    assert code == 0, output
++    for report in (output, _cli_fixture.last(shop)):
++        notices = _notices(report)
++        assert len(notices) == 3 and all('WINDOW' in line for line in notices), report
++        first, = [line for line in notices if 'days=1' in line]
++        fifth, = [line for line in notices if 'days=5' in line]
++        second, = [line for line in notices if 'days=2' in line]
++        assert first.startswith('loosened: ') and 'inside window' in first and 'first day' in first, first
++        assert fifth.startswith('loosened: ') and 'removed' in fifth, fifth
++        assert ' -> ' in first and ' -> ' in fifth
++        assert second.startswith('recorded: '), second
++
++
++def test_clean_reordered_and_respelled_examples_do_not_report_changes(shop):
++    definition, original = WINDOW.split('WINDOW.rows', 1)
++    moved = definition + OUTSIDE + INSIDE + '\nWINDOW.rows' + original.replace('days=4', 'days = +4')
++    for policy in (WINDOW + INSIDE + OUTSIDE, moved):
++        _write(shop, {POLICY: policy})
++        code, output = _flowguard(shop, 'check')
++        assert code == 0 and not _notices(output), output
++        assert not _notices(_cli_fixture.last(shop))
++
++
++def test_removing_a_whole_rule_still_uses_the_rule_removal_report(shop):
++    (shop / POLICY).unlink()
++    code, output = _flowguard(shop, 'check')
++    assert code == 1 and 'rule removed' in output and 'WINDOW' in output, output
++    for report in (output, _cli_fixture.last(shop)):
++        assert not _notices(report), report
++
++
++def _compare_sources(root, before, after):
++    from flowguard.intent import history
++    from flowguard.intent.config import load_config
++
++    prelude = 'from flowguard.intent import rule, row, Refused\n'
++    _commit(root, {POLICY: prelude + before})
++    _write(root, {POLICY: prelude + after})
++    red, notices = history.check(load_config(root), 'HEAD')
++    assert red == []
++    return notices
++
++
++DECLARATION = WINDOW.split('WINDOW.rows', 1)[0]
++
++
++def test_examples_use_the_values_bound_at_registration_and_ignore_unused_later_assignments(tmp_path):
++    before = DECLARATION + """
++case = row(days=4, expect=False, why="outside")
++cases: tuple = (case,)
++alias = WINDOW
++alias.rows(*cases)
++case = row(days=4, expect=True, why="unused")
++"""
++    after = before.replace('outside', 'later').replace('unused', 'still unused')
++    notice, = _compare_sources(tmp_path, before, after)
++    assert notice.kind == 'loosened'
++    assert 'outside' in notice.text and 'later' in notice.text and 'unused' not in notice.text
++
++
++def test_equal_constructors_enums_and_refusal_spellings_stay_quiet_without_executing_a_module(tmp_path):
++    before = DECLARATION + """
++from decimal import Decimal as D
++from enum import Enum
++from datetime import date, timedelta
++class Code(Enum):
++    FIRST = 1
++    ALIAS = 1
++Alias = Code
++raise AssertionError("static history must not import the module")
++WINDOW.rows(row(days=Code.FIRST, expect=Refused(ValueError, contains='bad'), why='error'))
++WINDOW.rows(row(days=D("4.0"), expect=(date(2025, 1, 1), [timedelta(days=1)]), why='date'))
++"""
++    after = (before.replace('Code.FIRST', 'Alias.ALIAS').replace('D("4.0")', 'D("4")')
++             .replace("ValueError, contains='bad'", "type='ValueError', contains=('bad',)")
++             .replace('timedelta(days=1)', 'timedelta(hours=24)'))
++    assert _compare_sources(tmp_path, before, after) == []
++
++
++def test_one_unresolved_registration_cannot_hide_a_rewritten_example_or_prove_a_removal(tmp_path):
++    before = DECLARATION + INSIDE + OUTSIDE
++    after = DECLARATION + INSIDE.replace('inside window', 'changed') + 'if enabled:\n    ' + OUTSIDE
++    changes = _compare_sources(tmp_path, before, after)
++    assert sorted(c.kind for c in changes) == ['loosened', 'not compared']
++    changed, = [c.text for c in changes if c.kind == 'loosened']
++    assert 'days=1' in changed and 'changed' in changed and 'removed' not in changed
++
++
++def test_reused_input_reordering_preserves_exact_matches_and_reports_only_the_edited_reason(tmp_path):
++    before = DECLARATION + INSIDE + INSIDE.replace('inside window', 'second purpose')
++    after = DECLARATION + INSIDE.replace('inside window', 'second purpose') + INSIDE.replace('inside window', 'first purpose')
++    change, = _compare_sources(tmp_path, before, after)
++    assert change.kind == 'loosened'
++    assert 'inside window' in change.text and 'first purpose' in change.text and 'second purpose' not in change.text
++
++
++def test_change_in_a_chained_registration_is_not_missed(tmp_path):
++    before = DECLARATION + INSIDE.rstrip() + OUTSIDE.removeprefix('WINDOW')
++    after = before.replace('outside window', 'outside changed')
++    notice, = _compare_sources(tmp_path, before, after)
++    assert notice.kind == 'loosened' and 'days=5' in notice.text and 'outside changed' in notice.text
++
++
++def test_rebound_decimal_is_unknown_and_does_not_execute_the_constructor(tmp_path):
++    change = 'D = lambda text: __import__("decimal").Decimal(text) + 1\n'
++    before = DECLARATION + 'from decimal import Decimal as D\n' + INSIDE.replace('days=1', 'days=D("1")')
++    after = before.replace('WINDOW.rows', change + 'WINDOW.rows')
++    notice, = _compare_sources(tmp_path, before, after)
++    assert notice.kind == 'not compared' and 'WINDOW' in notice.text
++
++
++def test_refusal_changed_by_keyword_is_a_new_answer_only(tmp_path):
++    before = DECLARATION + INSIDE.replace('expect=True', 'expect=Refused(type="ValueError")')
++    notice, = _compare_sources(tmp_path, before, before.replace('ValueError', 'TypeError'))
++    assert notice.kind == 'loosened' and 'ValueError' in notice.text and 'TypeError' in notice.text

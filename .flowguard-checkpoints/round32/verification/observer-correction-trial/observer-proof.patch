@@ -1,0 +1,89 @@
+diff --git a/flowguard/intent/runtime.py b/flowguard/intent/runtime.py
+index 25fbb991..6fa474ba 100644
+--- a/flowguard/intent/runtime.py
++++ b/flowguard/intent/runtime.py
+@@ -2015,7 +2015,7 @@ class Runtime:
+             return self.observe(original, bound, owner=function, name=name, axes=axes,
+                                 private=private, fields=fields, line=line, recorded=recorded, named=named,
+                                 retain_actual=retain_actual)
+-        callback.__flowguard_transport__ = (type(self).observe.__code__,)
++        callback.__flowguard_transport__ = (type(self).observe.__code__, type(self)._refused_again.__code__)
+         with sites.intercepted(function, callback, keep=lambda: private or named or not self.full(function),
+                                prepared=self._interceptions) as original:
+             yield original
+diff --git a/tests/intent_engine/test_probe_observer_boundary.py b/tests/intent_engine/test_probe_observer_boundary.py
+index 1b261f88..f8280a24 100644
+--- a/tests/intent_engine/test_probe_observer_boundary.py
++++ b/tests/intent_engine/test_probe_observer_boundary.py
+@@ -3,6 +3,7 @@ from contextlib import ExitStack
+ from pathlib import Path
+ from types import SimpleNamespace
+ import importlib
++import subprocess
+ import sys
+ import uuid
+ 
+@@ -114,6 +115,21 @@ def test_external_debugger_is_not_removed_by_the_probe_boundary(tmp_path):
+ 
+ 
+ def test_new_foreign_trace_is_retained_and_marks_the_ordinary_scope_unknown(tmp_path):
++    # Changing the process tracer must invalidate this capture without also invalidating
++    # the surrounding project's unrelated observations.
++    root = Path(__file__).resolve().parents[2]
++    script = """import sys
++from pathlib import Path
++sys.path.insert(0, sys.argv[1])
++from tests.intent_engine.test_probe_observer_boundary import _change_trace
++_change_trace(Path(sys.argv[2]))
++"""
++    result = subprocess.run([sys.executable, '-I', '-c', script, str(root), str(tmp_path)],
++                            capture_output=True, text=True, timeout=20)
++    assert result.returncode == 0, result.stdout + result.stderr
++
++
++def _change_trace(tmp_path):
+     _, index, _, _, model = project(tmp_path)
+     ambient = sys.gettrace()
+ 
+diff --git a/tests/intent_engine/test_sealed_runtime.py b/tests/intent_engine/test_sealed_runtime.py
+index b96b000c..4ff5148a 100644
+--- a/tests/intent_engine/test_sealed_runtime.py
++++ b/tests/intent_engine/test_sealed_runtime.py
+@@ -212,6 +212,37 @@ def test_twenty_unique_samples_remove_the_hook_and_later_scopes_do_not_reinstall
+     assert len(runtime.readings) == 20
+ 
+ 
++@pytest.mark.parametrize('route, caller, verdict', [('pick', 'exercise', 'ok'), ('helper', 'helper', 'grey')])
++def test_repeated_opaque_inputs_keep_the_real_caller(tmp_path, monkeypatch, route, caller, verdict):
++    from flowguard.intent.anchors import collect_sources
++    from flowguard.intent.flow import Capture, Flow, Node, runtime_check
++
++    app = module(tmp_path, monkeypatch, f"""
++# flowguard: event PICK(value: object)
++def pick(value):
++    return 7
++def helper(value):
++    return pick(value)
++# flowguard: event CASE()
++def exercise():
++    return {route}(object())
++""")
++    index = collect_sources(tmp_path, [(Path(app.__file__).name, app.__name__, True)])
++    flow = Flow('READ', 'assumed: caller must be direct',
++                (Node('case', 'CASE'), Node('reading', 'PICK', phase='return', caller='case'),
++                 Node('done', 'CASE', phase='return')), (('case', 'reading'), ('reading', 'done')))
++    runtime = Runtime(tmp_path, previous={})
++    with runtime.hook(app.pick):
++        for i in range(22):
++            with Capture(tmp_path, index, str(i), models=[flow], _ordinary=True) as capture:
++                assert app.exercise() == 7
++            assert not capture.issues
++            called, = [e for e in capture.events if e.anchor == 'PICK' and e.phase == 'call']
++            assert called.caller[1] == caller, i + 1
++            assert runtime_check(flow, capture.events, index)['verdict'] == verdict, i + 1
++    assert [reading.calls for reading in runtime.readings] == [1] * 19 + [3]
++
++
+ def test_refused_calls_never_take_the_hook_off_and_twenty_readings_count_them_all(tmp_path, monkeypatch):
+     """A call whose arguments are no JSON data is no distinct input: forty of them leave the hook on, and a JSON call
+     after them is recorded. Twenty keep a reading each and the later ones join the last, which counts every call and
