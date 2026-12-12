@@ -1,0 +1,33 @@
+{
+  "agreement-red-only": {
+    "exit": 1,
+    "native_cases": {
+      "FlowGuard execution side": "passed",
+      "FlowGuard check --static": "failed",
+      "named project case": "skipped",
+      "later project case": "skipped",
+      "declared skip": "skipped",
+      "case in another file": "skipped"
+    },
+    "block": [
+      "FlowGuard 7.0 (since 9a9bec4): 1 red; all selected tests were skipped",
+      "tests: 0 passed, 0 failed; 4 skipped -> run the full suite before reporting the tests as passed",
+      "red: ledger: New unregistered fallback: fallback.js:4 catch any can end without raising -> python -m flowguard ledger check prints what to change"
+    ]
+  },
+  "no-agreement-red": {
+    "exit": 0,
+    "native_cases": {
+      "FlowGuard execution side": "passed",
+      "FlowGuard check --static": "passed",
+      "named project case": "skipped",
+      "later project case": "skipped",
+      "declared skip": "skipped",
+      "case in another file": "skipped"
+    },
+    "block": [
+      "FlowGuard 7.0 (since 9a9bec4): 0 red; all selected tests were skipped",
+      "tests: 0 passed, 0 failed; 4 skipped -> run the full suite before reporting the tests as passed"
+    ]
+  }
+}
