@@ -1125,7 +1125,10 @@ def syntax_records(tree, module, rel):
 
             proof = raises_call if helpers and not self.in_class_body() else None
             non_raising = handler_outcome(node.body, raises_call=proof) != (False, False)
+            # Instruction positions use zero-based UTF-8 byte offsets and an exclusive end.
+            first, last = node.body[0], node.body[-1]
             self.add("handlers", node, kind='except', type=ast.unparse(node.type) if node.type else "", name=node.name,
+                     body_at=(first.lineno, first.col_offset, last.end_lineno, last.end_col_offset),
                      end_line=node.end_lineno, raises=raises,
                      reraise=any(isinstance(n, ast.Raise) and n.exc is None for n in body),
                      non_raising=non_raising, ends=_ending(node.body, body, raises or bool(through)),

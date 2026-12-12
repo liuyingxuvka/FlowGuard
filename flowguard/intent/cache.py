@@ -38,7 +38,7 @@ CACHE_LAYOUT = {
                                'import_declaration'}),
     'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
                              'ordinary_collection', 'ordinary_input_snapshot', 'ordinary_syntax_facts',
-                             'runtime_observations', LEASES, 'task_start_notice',
+                             'runtime_observations', 'python_handler_reach', LEASES, 'task_start_notice',
                              'previous_task_format', 'map_rebuild_notice', 'site_history_build', SEALED_COPIES},
                         prefixes=('last_lines:',),
                         tables={'reading', 'result', 'test_dependency', 'site_history'}),
@@ -766,6 +766,25 @@ def observations(cfg):
     except (ValueError, TypeError) as error:
         from flowguard.map.common import MapError
         raise MapError('historical observations could not be read; run tests to rebuild them') from error
+
+
+def handler_reach(cfg):
+    """The most recent complete observation survives partial runs and ordinary report replacement."""
+    from ..structure.store import MapCacheError
+    path = cfg.cache / 'task.sqlite'
+    with task_reader(path) as con:
+        if con is None:
+            return None
+        row = con.execute("SELECT v FROM meta WHERE k='python_handler_reach'").fetchone()
+        if not row:
+            return None
+        try:
+            evidence = json.loads(row[0])
+            if not isinstance(evidence, dict) or not isinstance(evidence.get('sites'), list):
+                raise ValueError('invalid handler observation')
+            return evidence
+        except (TypeError, ValueError) as error:
+            raise MapCacheError(path, 'handler observation could not be read', error) from error
 
 
 def read(cfg: Config, *, test_inputs=False):

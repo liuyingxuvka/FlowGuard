@@ -890,6 +890,7 @@ class Observations:
         self.old_parameters = None  # the same names whose copies took their different parameters at the task start
                                     # (`_parameters_then`)
         self.event_record = self.capture = None
+        self.reach = self.reach_result = None
         self.text = ''
         self.final = None           # FlowGuard's own seconds in the session, taken once after all its work (`_final`)
         self.note = ''              # what the first line says the session did not cover (`ended_early`, set by `_verify`)
@@ -1080,6 +1081,86 @@ class Observations:
         if missed not in self.map_missed:
             self.map_missed.append(missed)
         return None
+
+    @contextmanager
+    def _handler_inputs(self):
+        """Guard only reads for optional evidence. Project imports and tests run outside this guard."""
+        from ..map.common import MapError
+        try:
+            yield
+        except (MapError, OSError) as error:
+            self._unchecked('handler observation', [str(error)])
+
+    def _handler_plan(self):
+        from ..map.common import git_head
+        from . import cache, ledger
+        with self._handler_inputs():
+            digest = ledger.reach_digest(self.cfg)
+            if not digest or (cache.handler_reach(self.cfg) or {}).get('ledger') == digest:
+                return None
+            if _selection(self.state, (), (), False, ''):
+                return None
+            graph = self._map()
+            if graph is None:
+                return None
+            sites = ledger.python_handler_sites(self.cfg, graph)
+            if not sites:
+                return None
+            hashes = {path: sha for path, sha in graph.con.execute("SELECT path,sha FROM file") if path in sites}
+            return sites, dict(ledger=digest, commit=git_head(self.cfg.root), sources=hashes)
+
+    @contextmanager
+    def handler_observation(self):
+        """One binding per loaded module, independent of test order and of the copy recorder."""
+        from importlib.util import source_hash
+        from ..map.common import content_digest
+        from .imports import observe_imports, imported_hash
+        from .runtime import HandlerReach, module_codes
+        plan = self._handler_plan()
+        if plan is None:
+            yield
+            return
+        sites, evidence = plan
+
+        def bind(filename, module, source=None):
+            if not filename or (file := self.cfg.rel(filename)) not in sites:
+                return
+            with self._handler_inputs():
+                path = self.cfg.root / file
+                if source is None:
+                    source = path.read_bytes()
+                    if imported_hash(path, name=module.__name__) != source_hash(source):
+                        reach.issues.append(f'{file} changed since import')
+                        return
+                if content_digest(path, data=source) != evidence['sources'].get(file):
+                    reach.issues.append(f'{file} differs from the planned source')
+                    return
+                targets = sites[file]
+                for code in module_codes(module, {(filename, qual) for qual in targets}, exact_types=True):
+                    reach.bind(code, targets[code.co_qualname.replace('.<locals>.', '.')])
+
+        def loaded(module):
+            bind(vars(module).get('__file__'), module)
+
+        with HandlerReach(self.runtime) as reach, observe_imports(self.cfg.root, loaded, before_exec=bind):
+            self.reach = reach
+            try:
+                yield
+            finally:
+                self.reach = None
+        if reach.issues:
+            self._unchecked('handler observation', reach.issues)
+        elif reach.hits and ('handler observation', '') not in self.unchecked:
+            evidence['sites'] = [[key, line, sorted(reach.hits[key, line]) if (key, line) in reach.hits else None]
+                                 for groups in sites.values() for items in groups.values() for key, line, _ in items]
+            self.reach_result = evidence
+
+    def confirmed_reach(self):
+        from .ledger import reach_digest
+        if self.reach_result:
+            with self._handler_inputs():
+                if self.reach_result['ledger'] == reach_digest(self.cfg):
+                    return self.reach_result
 
     def _module(self, module):
         import types
@@ -2426,7 +2507,7 @@ def _is_reported_test(item, state):
                         co_linetable=generated.co_linetable) != generated
 
 
-@pytest.hookimpl(tryfirst=True)
+@pytest.hookimpl(tryfirst=True, wrapper=True)
 def pytest_runtestloop(session):
     state = session.config._flowguard_intent
     if state.complete_collection is not None and {item.nodeid for item in session.items} != state.complete_collection:
@@ -2438,6 +2519,12 @@ def pytest_runtestloop(session):
     state.ordinary_selection_known = True
     if len(reported) != len(state.selected_tests):
         state.repeated_selection = {node: count for node, count in Counter(reported).items() if count > 1}
+
+    if (hasattr(sys, 'monitoring') and reported and state.previous_session is None and state.observations is not None
+            and not state.deselected_tests and not state.start_error):
+        with state.observations.handler_observation():
+            return (yield)
+    return (yield)
 
 
 def pytest_deselected(items):
@@ -2646,6 +2733,8 @@ def pytest_runtest_protocol(item, nextitem):
     capture = None
     with ExitStack() as scopes:
         with state.timed('hooks'):  # entering the test's observation scopes is FlowGuard's own work
+            if nodeid and state.observations is not None and state.observations.reach is not None:
+                scopes.enter_context(state.observations.reach.test(nodeid))
             if ordinary and state.observations is not None:
                 scopes.enter_context(state.observations.scope(item))
             from .calibration import probe_context
@@ -3350,6 +3439,7 @@ def _verify(session, exitstatus):
         elif native is not None:
             state.selection = ('ended early',)
         flowguard_red = False
+        reach = observed.confirmed_reach() if observed is not None else None
         reported_red = observed is not None and observed.report(finished=not early)
         if native is None and reported_red and not no_test:
             flowguard_red = ended == pytest.ExitCode.OK and not unrun and not state.session_errors
@@ -3411,6 +3501,10 @@ def _verify(session, exitstatus):
             with state.timed('verification'):
                 con = transaction.enter_context(cache.task_writer(state.cfg))
                 _meta(con, 'intent_attempt', attempt)
+                if (reach and not state.selection and not early and not state.session_errors
+                        and not state.no_test and not state.deselected_tests
+                        and signals.complete_pytest_observation(tests or state.test_evidence())):
+                    _meta(con, 'python_handler_reach', reach)
                 if not state.no_test and observed is not None and observed.payload is not None:
                     _meta(con, 'runtime_observations', observed.payload)
                 if complete:

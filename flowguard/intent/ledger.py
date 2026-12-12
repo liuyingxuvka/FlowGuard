@@ -244,6 +244,24 @@ def _handler_key(row):
     return f"{row['file']}:{function}:{caught}", function, caught, language
 
 
+def reach_digest(cfg):
+    """A ledger change, including its configured scope, requests a fresh complete observation."""
+    from .deps import digest
+    ledger = path(cfg)
+    return digest((normalize_newlines(ledger.read_bytes()), cfg.ledger_paths, cfg.ledger_exclude)) if ledger.is_file() else None
+
+
+def python_handler_sites(cfg, graph):
+    """Use the same inventory as the fallback check. Keep separate locations for a repeated key."""
+    covered, files = _scope(cfg), {}
+    for row in graph.handlers(language='python'):
+        if row['kind'] == 'except' and row['non_raising'] and covered(row['file']):
+            key, qual, _, _ = _handler_key(row)
+            sites = files.setdefault(row['file'], {}).setdefault(qual, [])
+            sites.append((key, row['line'], row.get('body_at')))
+    return files
+
+
 def _fallback_rows(rows):
     found = {}
     for row in sorted(rows, key=lambda row: (row['file'], row['line'])):

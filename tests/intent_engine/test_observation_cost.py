@@ -1,12 +1,22 @@
 """The observation and replay costs follow changed source, with fresh test contexts."""
 
+from collections import Counter
+import dis
 import json
+import os
+import sys
+import tomllib
 
 import pytest
 
+from flowguard.intent.cache import handler_reach
+from flowguard.intent.config import load_config
 from flowguard.intent.runtime import Runtime
+from tests._pure_helpers import write
 from tests.intent_engine.test_hook_source import _git
+from tests.intent_engine.test_ledger import init as init_ledger
 from tests.intent_engine.test_plugin import run
+from tests.intent_engine.test_static_check import _commit, _git as git_output
 
 
 def project(root, source, tests):
@@ -100,3 +110,311 @@ def count():
         for historical in (True, False):
             assert runtime.evaluate_sealed(file, module, text, 'count', [], {}, historical=historical) == \
                 {'status': 'ok', 'value': value}
+
+
+SOURCE = '''class DéjàVu(Exception):
+    pass
+
+def read(key):
+    try:
+        if key == "fallback":
+            raise DéjàVu
+        return {"ok": 1}[key]
+    except DéjàVu: return 2
+    except KeyError: return 3
+
+def twice(first, second):
+    try:
+        first = int(first)
+    except ValueError: first = 4
+    try:
+        second = int(second)
+    except ValueError: second = 5
+    return first + second
+
+def unseen(x):
+    try:
+        return int(x)
+    except TypeError:
+        return 0
+
+def ordinary(x):
+    return x + 1
+'''
+
+TESTS = '''import pytest
+from shop import read, twice, ordinary
+
+def test_normal():
+    assert read("ok") == 1 and twice("1", "2") == 3
+    assert ordinary(1) == 2
+
+def test_next_handler():
+    assert read("other") == 3
+    assert twice("1", "x") == 6
+
+@pytest.mark.parametrize("number", [1, 2])
+def test_repeat(number):
+    assert read("fallback") == 2
+    assert read("fallback") == 2
+    assert twice("x", "2") == 6
+'''
+
+# No tool ID is allocated here and no extra events are enabled. Record exactly which
+# instructions the real callback disables and which it keeps active across test IDs.
+SPY = '''import json, os, sys
+from pathlib import Path
+
+calls = []
+mon = getattr(sys, "monitoring", None)
+if mon is not None:
+    from flowguard.intent.runtime import _HUB
+    callback = _HUB._instruction
+
+    def counted(code, offset):
+        result = callback(code, offset)
+        if Path(code.co_filename).name == "shop.py":
+            node = os.environ.get("PYTEST_CURRENT_TEST", "").partition(" (")[0]
+            calls.append((node, code.co_name, offset, result is mon.DISABLE))
+        return result
+
+    _HUB._instruction = counted
+
+def pytest_unconfigure(config):
+    Path("observed.json").write_text(json.dumps(calls))
+'''
+
+
+@pytest.fixture
+def reach_project(tmp_path):
+    unloaded = 'def missing(x):\n    try: return int(x)\n    except TypeError: return 0\n'
+    write(tmp_path, 'offline.py', unloaded)
+    write(tmp_path, 'shop.py', SOURCE)
+    write(tmp_path, 'test_shop.py', TESTS)
+    write(tmp_path, 'conftest.py', SPY)
+    write(tmp_path, 'pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["."]\n')
+    init_ledger(tmp_path)
+    data = tomllib.loads((tmp_path / '.flowguard/ledger.toml').read_text(encoding='utf-8'))
+    assert data['shop.py:twice:ValueError']['count'] == 2
+    assert data['offline.py:missing:TypeError']['count'] == 1
+    return _commit(tmp_path, {'.gitignore': 'observed.json\n.flowguard/cache/\n__pycache__/\n.pytest_cache/\n'})
+
+
+def _calls(root, *args, no_columns=False):
+    path = root / 'observed.json'
+    path.unlink(missing_ok=True)
+    env = dict(os.environ, PYTHONNODEBUGRANGES='1') if no_columns else None
+    result = run(root, *args, env=env)
+    assert result.returncode == 0 and 'passed' in result.stdout, result.stdout + result.stderr
+    return json.loads(path.read_text())
+
+
+def _first_instruction(function, statement):
+    line, text = next((i, s) for i, s in enumerate(SOURCE.splitlines(), 1) if s.endswith(': ' + statement))
+    start = len(text.removesuffix(statement).encode('utf-8'))
+    code = next(c for c in compile(SOURCE, 'shop.py', 'exec').co_consts if getattr(c, 'co_name', '') == function)
+    return next(i.offset for i in dis.get_instructions(code)
+                if i.positions.lineno == line and i.positions.col_offset is not None and i.positions.col_offset >= start)
+
+
+def test_two_parameterized_tests_both_see_handler_reach(reach_project):
+    calls = _calls(reach_project)
+    receipt = handler_reach(load_config(reach_project))
+    if not hasattr(sys, 'monitoring'):
+        assert calls == [] and receipt is None
+        return
+    reached = Counter((test, name, offset) for test, name, offset, disabled in calls if not disabled)
+    expected = Counter()
+    other = 'test_shop.py::test_next_handler'
+    # The first handler's match expression ran too. Its body did not.
+    expected[other, 'read', _first_instruction('read', 'return 3')] = 1
+    expected[other, 'twice', _first_instruction('twice', 'second = 5')] = 1
+    for number in (1, 2):
+        test = f'test_shop.py::test_repeat[{number}]'
+        expected[test, 'read', _first_instruction('read', 'return 2')] = 2
+        expected[test, 'twice', _first_instruction('twice', 'first = 4')] = 1
+    assert reached == expected
+    repeat = [f'test_shop.py::test_repeat[{n}]' for n in (1, 2)]
+    def line(text):
+        return next(i for i, row in enumerate(SOURCE.splitlines(), 1) if text in row)
+    assert receipt['commit'] == git_output(reach_project, 'rev-parse', 'HEAD').strip()
+    assert {(key, at): tests for key, at, tests in receipt['sites']} == {
+        ('shop.py:read:DéjàVu', line('except DéjàVu')): repeat,
+        ('shop.py:read:KeyError', line('except KeyError')): [other],
+        ('shop.py:twice:ValueError', line('first = 4')): repeat,
+        ('shop.py:twice:ValueError', line('second = 5')): [other],
+        ('shop.py:unseen:TypeError', line('except TypeError')): [],
+        ('offline.py:missing:TypeError', 3): None,
+    }
+    disabled = Counter((name, offset) for _, name, offset, off in calls if off)
+    assert disabled and max(disabled.values()) == 1
+    assert all(name != 'ordinary' for _, name, _, _ in calls)
+
+
+def test_unchanged_ledger_does_not_arm_instructions_again(reach_project):
+    first = _calls(reach_project)
+    assert any(not off for _, _, _, off in first) == hasattr(sys, 'monitoring')
+    assert _calls(reach_project) == []
+    path = reach_project / '.flowguard/ledger.toml'
+    text = path.read_text(encoding='utf-8')
+    path.write_text(text + '\nreviewed = "This existing fallback keeps the shop response stable."\n', encoding='utf-8')
+    assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
+    assert _calls(reach_project) == []
+
+
+def test_filtered_or_unobservable_run_does_not_consume_the_first_complete_observation(reach_project):
+    assert _calls(reach_project, '-k', 'test_normal') == []
+    assert not any(not disabled for _, _, _, disabled in _calls(reach_project, no_columns=True))
+    assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
+
+
+def test_partial_run_and_changed_ledger_cannot_replace_complete_handler_evidence(reach_project):
+    cfg = load_config(reach_project)
+    _calls(reach_project)
+    complete = handler_reach(cfg)
+    assert (complete is not None) == hasattr(sys, 'monitoring')
+    ledger = reach_project / '.flowguard' / 'ledger.toml'
+    ledger.write_bytes(ledger.read_bytes() + b'\n')
+    assert _calls(reach_project, '-k', 'test_normal') == []
+    assert handler_reach(cfg) == complete
+    suite = reach_project / 'test_shop.py'
+    suite.write_text(TESTS + '''
+def test_last():
+    from pathlib import Path
+    ledger = Path('.flowguard/ledger.toml')
+    ledger.write_bytes(ledger.read_bytes() + b'\\n')
+''')
+    _calls(reach_project)
+    assert handler_reach(cfg) == complete
+
+
+def test_observing_a_handler_never_inspects_unrelated_project_proxies(reach_project):
+    source = SOURCE + '''
+class Proxy:
+    @property
+    def __class__(self):
+        from pathlib import Path
+        Path('proxy-access').touch()
+        raise RuntimeError('this project did not access its lazy object')
+
+untouched = Proxy()
+'''
+    write(reach_project, 'shop.py', source)
+    _calls(reach_project)
+    assert not (reach_project / 'proxy-access').exists()
+
+
+def test_user_test_named_like_the_sentinel_owns_its_own_observation(reach_project):
+    suite = TESTS + '''
+def test_flowguard_intent():
+    from shop import unseen
+    assert unseen(None) == 0
+'''
+    write(reach_project, 'test_shop.py', suite)
+    _calls(reach_project)
+    receipt = handler_reach(load_config(reach_project))
+    if not hasattr(sys, 'monitoring'):
+        assert receipt is None
+        return
+    calls, = [tests for key, _, tests in receipt['sites'] if key == 'shop.py:unseen:TypeError']
+    assert calls == ['test_shop.py::test_flowguard_intent']
+
+
+def test_temporary_version_imported_during_test_cannot_prove_original_handler_reach(reach_project):
+    write(reach_project, 'test_shop.py', TESTS + '''
+def test_late_import():
+    from pathlib import Path
+    path = Path('offline.py')
+    saved = path.read_bytes()
+    try:
+        path.write_bytes(saved.replace(b'int(x)', b'int(None)'))
+        import offline
+        assert offline.missing(1) == 0
+    finally:
+        path.write_bytes(saved)
+''')
+    _calls(reach_project)
+    assert handler_reach(load_config(reach_project)) is None
+
+
+def test_swallowed_user_test_protocol_cannot_consume_a_complete_run(reach_project):
+    write(reach_project, 'test_shop.py', TESTS + '''
+def test_flowguard_intent():
+    from shop import unseen
+    assert unseen(None) == 0
+''')
+    write(reach_project, 'conftest.py', SPY + '''
+def pytest_runtest_protocol(item, nextitem):
+    if item.name == 'test_flowguard_intent':
+        return True
+''')
+    _calls(reach_project)
+    assert handler_reach(load_config(reach_project)) is None
+
+
+def test_no_test_body_ran_does_not_replace_handler_evidence(reach_project):
+    write(reach_project, 'test_shop.py', TESTS + '''
+pytestmark = pytest.mark.skipif(True, reason="unavailable on this platform")
+''')
+    result = run(reach_project)
+    assert result.returncode == 0 and '4 skipped' in result.stdout, result.stdout + result.stderr
+    assert handler_reach(load_config(reach_project)) is None
+    write(reach_project, 'test_shop.py', TESTS)
+    assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
+
+
+def test_first_import_can_itself_reach_an_exception_handler(reach_project):
+    write(reach_project, 'offline.py', '''def missing(x):
+    try: return int(x)
+    except TypeError: return 0
+
+answer = missing(None)
+''')
+    write(reach_project, 'test_shop.py', TESTS + '''
+def test_import():
+    import offline
+    assert offline.answer == 0
+''')
+    # Exercise both freshly compiled code and the loader's checked bytecode.
+    for _ in range(2):
+        _calls(reach_project)
+        receipt = handler_reach(load_config(reach_project))
+        if hasattr(sys, 'monitoring'):
+            calls, = [tests for key, _, tests in receipt['sites'] if key == 'offline.py:missing:TypeError']
+            assert calls == ['test_shop.py::test_import']
+        else:
+            assert receipt is None
+        ledger = reach_project / '.flowguard/ledger.toml'
+        ledger.write_bytes(ledger.read_bytes() + b'\n')
+
+
+def test_unrelated_wrapped_objects_need_no_hash_or_dynamic_lookup(reach_project):
+    write(reach_project, 'shop.py', SOURCE + '''
+from functools import wraps
+
+class Callable:
+    __hash__ = None
+
+    def __call__(self):
+        return 1
+
+@wraps(Callable())
+def wrapper():
+    return 2
+''')
+    _calls(reach_project)
+    assert (handler_reach(load_config(reach_project)) is not None) == hasattr(sys, 'monitoring')
+
+
+def test_legitimate_platform_exclusions_keep_the_other_test_evidence(reach_project):
+    write(reach_project, 'test_shop.py', TESTS + '''
+@pytest.mark.xfail(run=False, reason="known failure")
+def test_known():
+    raise AssertionError("not run")
+
+@pytest.mark.skipif(True, reason="other platform")
+def test_elsewhere():
+    raise AssertionError("not run")
+''')
+    assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
+    assert not _calls(reach_project)
