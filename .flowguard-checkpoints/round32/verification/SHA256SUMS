@@ -586,6 +586,10 @@ ab55b17459530881c71a1aaf330fac50f817a9d63fb88aac93991d59c8adb566  ./u10a-work/u1
 35afd8006c0ceb4f067c77a16ee2098b4702dc09e539a833e0262a340a79d308  ./u16d-integrated-draft/candidate-integrated.identity
 f85064f9ba441a89e47e3a8fa77699ed72a5c47ea1b7c20e51c35fa35ff59727  ./u16d-integrated-draft/candidate-integrated.patch
 42dbd2ff90f004c7400cb53a54e397185bc616f25744cab172fecda7a3a1f334  ./u16d-integrated-draft/u16d-proof-preflight.md
+587a08b47e0f46cdc104b05fdb21dd76fe3b1a9a73a68419d1ce21942b4d4707  ./u16d-targeted-repair/author-integrated-failure.json
+de3c091f60f794c319e50686fbd167e9180c84cb9b59a834c9282ed00df60d20  ./u16d-targeted-repair/author-integrated.receipt
+a7daafffb4f231ea476da8ebe2e20bd5d40d18dc6f8da03748f5146c92d08dd6  ./u16d-targeted-repair/candidate-repair-targeted.identity
+2d7ab6ad069067a48b0a4247c309ca3a08cb7a7a54dc6678339309682b277cba  ./u16d-targeted-repair/candidate-repair-targeted.patch
 ae90f921847456faf32e9268138002dc3a0446df62affcb47692899bafaab817  ./u6/count-reference-pair.py
 b55abf256fad43d2a687944f3d9267767ce2a910d967b90cebef252aca315151  ./u6/root-design.md
 bc0ba6b2c9f8eb64e58ac9193cb1115984ae890701e1771553714b49dffc5433  ./u6/s6-7.0.0-counts.json
