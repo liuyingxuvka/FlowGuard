@@ -971,11 +971,12 @@ def _file_bytes(root, sources, *, sampled, previous):
     return blobs, shas
 
 
-def _files(root, *, sampled=None, previous=None) -> dict:
+def _files(root, *, sampled=None, previous=None, fresh=False) -> dict:
     """The files a build of `root` maps, as they are now: their paths (`mapped`), the source files among them and the
     Python ones, each source file's bytes and digest, and the digest of the readers with the project's reader context
     (`tool`). It reads no cache, so a build reads the files before it opens a transaction."""
-    files = mapped(root, list_files(root))
+    listed = list_files(root, fresh=True) if fresh else list_files(root)
+    files = mapped(root, listed)
     py = [f for f in files if language_for(f)]
     blobs, shas = _file_bytes(root, py, sampled=sampled, previous=previous)
     readers, typescript = _reader_manifest(root, py)

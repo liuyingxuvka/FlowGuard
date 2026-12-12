@@ -276,7 +276,7 @@ def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(t
     records = tomllib.loads(catalog.read_text(encoding='utf-8'))['known']
     row = records['copies-total2']
     assert row['sites'] == ['src/copy2_a.ts:total2', 'src/copy2_b.ts:total2']
-    assert row['fingerprint'].startswith('structure-v1:')
+    assert row['fingerprint'].startswith('structure-v2:')
     assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', row['reviewed_at'])
     code, output = _flowguard(root, 'show', 'copies:total2')
     assert code == 0 and 'reviewed, kept with the same evidence' in output, output
@@ -284,6 +284,12 @@ def test_reviewed_copies_leave_the_inventory_and_only_changed_evidence_reopens(t
     assert 'python -m flowguard known add ' not in output, output
 
     peer = 'src/copy2_b.ts'
+    _write(root, {peer: '// Shift the declaration.\n' + copies[peer]
+                        + '\nexport function reportTitle() { return "Price report"; }\n'})
+    assert standing() == set()
+    # JavaScript inserts a semicolon after the bare return. The leaf tokens still match.
+    _write(root, {peer: copies[peer].replace('return Math.round', 'return\n  Math.round')})
+    assert standing() == {'copies:total2'}
     _write(root, {peer: copies[peer].replace('sum += item * rate;', 'sum += (item * rate);')})
     assert standing() == {'copies:total2'}
     for query in ('known.copies-total2', 'copies:total2'):
@@ -338,6 +344,20 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
     code, output = _flowguard(root, *review)
     assert code == 2 and 'already has an active review' in output, output
 
+    _write(root, {'src/b.ts': '// An unrelated comment.\n' + LABELS % ('KIND_LABELS', 'Areas')
+                              + '\nexport const screenTitle = "Settings";\n'})
+    code, output = _flowguard(root, 'show', finding)
+    assert code == 0 and 'reviewed, kept with the same evidence' in output, output
+
+    normal = LABELS % ('KIND_LABELS', 'Areas')
+    incomplete = "const OVERRIDES = { AREA: 'Areas by region' };\n" + normal.replace(' };', ', ...OVERRIDES };')
+    _write(root, {'src/b.ts': incomplete})
+    code, output = _flowguard(root, 'show', finding)
+    assert code == 0 and 'review expired: the current label check cannot prove every table' in output, output
+    code, output = _flowguard(root, *review)
+    assert code == 2 and 'the current label check cannot prove every table' in output, output
+    _write(root, {'src/b.ts': normal})
+
     for route in ('pytest', 'static', 'check'):
         code, output = _run(root, route)
         assert code == 0 and 'loosened:' not in output, output
@@ -359,6 +379,39 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
     assert code == 1, output
     lines, _ = _standing(output, structure=1, fallbacks=3)
     assert any(line.startswith('red: ') and 'new_silent_default' in line for line in lines), output
+
+    _write(root, {'legacy.py': LEGACY, 'src/b.ts': LABELS % ('KIND_LABELS', 'Areas by group')})
+    _commit(root, message='Change one reviewed label and retain the historical fallback')
+    assert _flowguard(root, 'new-task')[0] == 0
+    code, output = _flowguard(root, 'show', finding)
+    assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
+
+
+def test_legacy_label_review_still_uses_its_original_file_proof(tmp_path):
+    labels = LABELS % ('KIND_LABELS', 'Areas')
+    root = _commit(tmp_path, {'src/a.ts': LABELS % ('TYPE_LABELS', 'Area'), 'src/b.ts': labels})
+    assert _flowguard(root, 'new-task')[0] == 0
+    # Issued by the preceding checkout's known add command for these exact two files.
+    record = (
+        '[known.labels-src-a-ts-type_labels]\n'
+        'sites = ["src/a.ts:TYPE_LABELS", "src/b.ts:KIND_LABELS"]\n'
+        'why = "The compact view uses shorter labels"\n'
+        'act = "reviewed"\n'
+        'finding = "labels:src/a.ts:TYPE_LABELS"\n'
+        'evidence = "Compared both label tables"\n'
+        'reviewed_at = "2026-12-12T06:18:06Z"\n'
+        'fingerprint = "structure-v1:78b558dda60cdc23394b4befbcda31e5c3b3378f3201ddcd3179aa27b50fd691"\n'
+    )
+    known = root / '.flowguard/known.toml'
+    known.write_bytes(record.encode('utf-8'))
+    finding = 'labels:src/a.ts:TYPE_LABELS'
+    code, output = _flowguard(root, 'show', finding)
+    assert code == 0 and 'reviewed, kept with the same evidence' in output, output
+
+    _write(root, {'src/b.ts': '// An unrelated comment.\n' + labels})
+    code, output = _flowguard(root, 'show', finding)
+    assert code == 0 and 'review expired: the members or their source evidence changed' in output, output
+    assert known.read_bytes() == record.encode('utf-8')
 
 
 def test_review_append_preserves_the_catalog_when_encoding_fails(backlog_project, monkeypatch, capsys):
@@ -440,6 +493,14 @@ def test_vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filte
     _standing(output, structure=0, fallbacks=3)
 
     _write(root, {'src/b.ts': '// A clarification outside the label table.\n' + LABELS % ('KIND_LABELS', 'Areas')})
+    code, output = _vitest(root, vitest_home, 'tests/ready.test.mjs')
+    assert code == 0 and MAP_CHECKS_NOT_RUN in output, output
+    _standing(output, structure=0, fallbacks=3)
+
+    _write(root, {'src/b.ts': LABELS % ('KIND_LABELS', 'Areas by group')})
+    _commit(root, message='Update a real label and keep it as historical input')
+    code, output = _flowguard(root, 'new-task')
+    assert code == 0 and '1 review expired' in output, output
     code, output = _vitest(root, vitest_home, 'tests/ready.test.mjs')
     assert code == 0 and MAP_CHECKS_NOT_RUN in output, output
     _standing(output, structure=1, fallbacks=3)

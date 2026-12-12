@@ -630,7 +630,7 @@ def _known_entry(cfg, value, revision):
                         'ondelete:, labels:, uncreated:, copies:, declarations:, writers:); for an agreement of a '
                         'flowguard: comment write except= there')
     if act == 'reviewed':
-        from .health import REVIEW_FAMILIES, REVIEW_VERSION
+        from .health import REVIEW_FAMILIES, review_version
         if family_of(finding) not in REVIEW_FAMILIES:
             problems.append('act = "reviewed" needs an exact structural finding with complete review evidence')
         if not text.get('evidence', '').strip():
@@ -639,7 +639,7 @@ def _known_entry(cfg, value, revision):
         if (not re.fullmatch(r'\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ', date)
                 or date[:4] == '0000' or _date_problem(date[:10])):
             problems.append('reviewed_at needs a UTC timestamp written YYYY-MM-DDTHH:MM:SSZ')
-        if not re.fullmatch(re.escape(REVIEW_VERSION) + r'[0-9a-f]{64}', text.get('fingerprint', '')):
+        if not review_version(text.get('fingerprint', '')):
             problems.append('fingerprint needs a supported structural proof: rerun known add for the finding')
     elif any(key in value for key in REVIEW_KEYS):
         problems.append('evidence, reviewed_at and fingerprint belong only to act = "reviewed"')
@@ -2136,6 +2136,7 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
     if finding and not family_of(finding):
         raise ValueError(f'known add: {finding} is not a finding name (pair:..., values:..., same:..., writers:..., ...); '
                          'python -m flowguard show --last names the finding of each line')
+    generation = cache.map_generation(graph) if act == 'reviewed' else None
     review, previous = _new_review(cfg, graph, found, finding, sites, evidence) if act == 'reviewed' else ({}, None)
     if previous and identifier and identifier != previous.id:
         raise ValueError(f'known add: {finding} already has the reviewed entry known.{previous.id}')
@@ -2189,7 +2190,7 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
     if problems:
         raise ValueError('known add: ' + '; '.join(problems))
     path = cfg.root / KNOWN
-    old = path.read_bytes() if path.is_file() else None
+    old = found.known_bytes if act == 'reviewed' else _bytes_at(cfg, None, KNOWN)
     text = old.decode('utf-8-sig') if old is not None else ''
     newline = '\r\n' if '\r\n' in text else '\n'
 
@@ -2204,18 +2205,22 @@ def add_known(cfg, graph, finding, *, act, why, ask='', identifier='', sites=(),
              *(f'{key} = {string(value[key])}' for key in REVIEW_KEYS if key in value)]
     head = text.rstrip('\r\n') + newline * 2 if text.strip() else ''
     bom = b'\xef\xbb\xbf' if old is not None and old.startswith(b'\xef\xbb\xbf') else b''
-    path.parent.mkdir(exist_ok=True)
     if act == 'reviewed':
         from ..map.common import atomic_write_text
+        from .health import review_snapshot_problem
         content = (_replace_review(text, previous, newline.join(lines[1:]) + newline, value) if previous
                    else head + newline.join(lines) + newline)
         if tomllib.loads(content)['known'].get(identifier) != value:
             raise ValueError(f'known add: [{identifier}] did not round-trip as a review')
+        if problem := review_snapshot_problem(graph, cfg.roots, generation):
+            raise ValueError(f'known add: cannot review {finding}: {problem}')
         before_write = path.read_bytes() if path.is_file() else None
         if before_write != old:
             raise ValueError(f'known add: {KNOWN} changed while preparing the review; retry')
+        path.parent.mkdir(exist_ok=True)
         atomic_write_text(path, bom.decode('utf-8') + content, newline='')
         return _read_catalog(cfg, None).known[identifier]
+    path.parent.mkdir(exist_ok=True)
     path.write_bytes(bom + (head + newline.join(lines) + newline).encode('utf-8'))
     after = _read_catalog(cfg, None)
     if identifier not in after.known or len(after.issues) > len(found.issues):
@@ -2267,7 +2272,7 @@ def _new_review(cfg, graph, catalog, finding, sites, evidence):
     if previous and not current.reviews[finding][0]:
         raise ValueError(f'known add: {finding} already has an active review in known.{previous.id}')
     matches = [issue for issue in current.issues if issue.name == finding]
-    fingerprint, reason = health.review_proof(graph, matches, live=True)
+    fingerprint, reason = health.review_proof(graph, matches)
     if not fingerprint:
         raise ValueError(f'known add: cannot review {finding}: {reason}')
     stamp = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
