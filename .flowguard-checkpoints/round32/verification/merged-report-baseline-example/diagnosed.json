@@ -1,0 +1,22 @@
+{
+  "parent": "060fdf8eb98a7fc686d9a215e33d35340cf193a6",
+  "tree": "5b411db10ae5df49064a3a76fe322ad4e093f4ac",
+  "unchanged": {
+    "flowguard/intent/vitest.py": "d06c48ef4a10ae87c797c9ef5bbedb7e406315a119ab4f1b98c3436c82c1168f",
+    "flowguard/adapters/vitest/sealed.mjs": "90f9e25ab8dc6a96a2e90fa7cdcdb935368eaaa6dd4c6dd86bf3635381649629",
+    "tests/intent_engine/test_vitest_adapter.py": "4a0a034f44e9a1047c93812fc059bbcdb23fbd4d9fab5a061d4e039fd342e76a"
+  },
+  "failed": "tests/intent_engine/test_vitest_adapter.py::test_the_report_merges_the_map_checks_the_static_test_saved_and_fails_only_on_its_own_reds",
+  "first_ordinary": 1,
+  "first_passed": 4224,
+  "exception": "baseline: sealed execution failed or timed out",
+  "controls": {
+    "parent": 2,
+    "candidate": 2
+  },
+  "batches_each": 6,
+  "comparisons_per_batch": 28,
+  "answers_equal": true,
+  "missing": 0,
+  "conclusion": "Additional incomplete comparison did not recur on either version. Cause of the original failed execution cannot be distinguished from a timeout. No change to tests, limits or reporting."
+}
