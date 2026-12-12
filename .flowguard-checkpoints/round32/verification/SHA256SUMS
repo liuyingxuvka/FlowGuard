@@ -494,6 +494,12 @@ c8b26ff4b6138a9daae3a116ae86c9d2ddeb55518918e5f075019b52f6e0b75c  ./site-history
 bff5a4f2ca5781dc7192b665f6aa3da7c71d7d073e059f643f789927c4f3b616  ./standing-review-preflight/public-head-source-anchors.md
 4c082d46e5eedbcf3ef21ada08a1118d12fc142aad22b1531ad4302df43e0df2  ./standing-review-preflight/standing-review-baseline.json
 6b1f859dc4186fad0f4d5f1d37c2546d2d5e744577a6a050eea3d0cb580af1cd  ./standing-review-preflight/standing-review-preflight.md
+2c3a09bfc9f3bd49767510b40ad754f4cb92136dd03b7667d720edb18ddf9c94  ./synthetic-lifecycle-and-review-preparation/mint-legacy-review.py
+88fd2e19dd4183c5a7a04214da07d1d1c977fbc790c7856477689790786f1b32  ./synthetic-lifecycle-and-review-preparation/mint-v1-after-signoff.sh
+6ab1eb764c67c38877438d136c388b8f9985fd9d0491324101c6c87457c9cc55  ./synthetic-lifecycle-and-review-preparation/native-lifecycle-preflight.json
+224bfbe48f29a450019ba02d1313beb5151b34544cdcb73f08b67f6f4c438cc9  ./synthetic-lifecycle-and-review-preparation/native-lifecycle-smoke.py
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./synthetic-lifecycle-and-review-preparation/native-lifecycle-smoke.receipt
+3743948640a89a37249476d9edf5c63c426159419605a849b54f57a5195637df  ./synthetic-lifecycle-and-review-preparation/u16c-proof-preflight.md
 a1530087ccff4ea2eb54d53a435ea365e5fb223b17f2c91b0c6ea87166dc0943  ./synthetic-session-transport/native-ndjson-adapter.py
 502a27772a0b4252015416c3f915b154b3a672947b410fae010d3828c7a3650a  ./synthetic-session-transport/native-ndjson-preflight.json
 2971d1cb69c1c2a5256c2070fc9758f32dbd872081899e0f305e4d001d9a0eff  ./synthetic-session-transport/native-ndjson-smoke.py
