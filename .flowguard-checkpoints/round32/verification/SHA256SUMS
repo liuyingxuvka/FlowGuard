@@ -227,6 +227,13 @@ ec94bdd24517fc0488a9cee489478c384b4fdc017115ec7bfa28df95d0e449e6  ./c-report-pre
 9e23b34021f34372f30a3cb1fe2cf74ddeb078126bdb2a3dc62345604776f5e1  ./c-report-prep/u11-preflight.md
 041bafce7cb2ac5a99750173a0fc9dac5cb241c63f82ff2f016ebf012b7f06bc  ./c-report-prep/u12-u13-preflight.md
 79e368d0b2f0948ae9b2139000aa2d4f8865a19c9d37ec56fedb7e04a96d1927  ./c-report/outcome-parity.md
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./callable-discovery-trial/controls-after2.receipt
+cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880  ./callable-discovery-trial/metaclass-before.receipt
+cd814c9fb1149d52c70d4ea7d894d24319a5ed7bbe79a7d7d9affb028d6ca60c  ./callable-discovery-trial/wrapped-02.patch
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./callable-discovery-trial/wrapped-after.receipt
+cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880  ./callable-discovery-trial/wrapped-bad-proxy.receipt
+cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880  ./callable-discovery-trial/wrapped-before.receipt
+c00efcf093f847ea6259153ea0ba6e1c65c6455a68c228f4c1dd81e89cdf8861  ./callable-discovery-trial/wrapper-controls.md
 63927cb69fb0cf01883feddc3bc96f776539feec951527106c60e26aa2cdaf03  ./candidate-citation-input-revision/candidate-v2-identity.txt
 3d5e9dcb767c4d5c027887eae1ba67b814ace35e9122f8be989543e39395f0a2  ./candidate-citation-input-revision/candidate-v2.patch
 ba13fa712e0a94b49c2181b30eb4eb0f66bbf8d12806d7cf901fa9f0c00f375f  ./candidate-expired-reviews-and-copy-evidence/candidate-early-identity.txt
