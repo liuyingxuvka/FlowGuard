@@ -1,0 +1,44 @@
+{
+  "duplicate-native-exit": 1,
+  "duplicate-partial-item": {
+    "phases": {
+      "call": "failed",
+      "setup": "passed",
+      "teardown": "passed"
+    },
+    "reported_count": 1,
+    "selected": true,
+    "selected_count": 2
+  },
+  "duplicate-partial-selection": [
+    "ended early"
+  ],
+  "duplicate-prior-slot-preserved": true,
+  "rerun-native-exit": 0,
+  "rerun-receipt": {
+    "collection_errors": [],
+    "items": {
+      "tests/test_retry.py::test_retry": {
+        "executions": [
+          {
+            "phases": {
+              "call": "rerun",
+              "setup": "passed",
+              "teardown": "passed"
+            }
+          },
+          {
+            "phases": {
+              "call": "passed",
+              "setup": "passed",
+              "teardown": "passed"
+            }
+          }
+        ],
+        "selected": true
+      }
+    },
+    "selection_known": true
+  },
+  "rerun-show-exit": 0
+}

@@ -1,0 +1,32 @@
+{
+  "source_tree": "83d640270ef285412cd4999940a7410ef0fbe683",
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check",
+    "--all"
+  ],
+  "check_exit": 1,
+  "show_exit": 0,
+  "native_message_in_terminal": true,
+  "native_message_in_saved_output": false,
+  "real_red_in_terminal": true,
+  "real_red_in_saved_output": true,
+  "terminal_flowguard_blocks": 1,
+  "native_pytest_exit": 3,
+  "selected": 3,
+  "ran": 2,
+  "standalone": {
+    "exit": 3,
+    "native_internalerror": true,
+    "reported_input_copy_disagreement": true,
+    "saved_report_copy_disagreement": true,
+    "saved_native_tear_down_trace": true,
+    "header_has_source_baseline": true,
+    "header_has_2_of_3": true,
+    "saved_prior_raw_receipt_matches": true,
+    "full_receipts_before": 1,
+    "more_receipts_after": true
+  }
+}
