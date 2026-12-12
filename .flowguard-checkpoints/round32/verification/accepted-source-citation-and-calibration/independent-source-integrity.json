@@ -1,0 +1,26 @@
+{
+  "parent": {
+    "warm_preview": true,
+    "brief_checks": 1,
+    "actual_authority": false,
+    "warm_rule_rows": 1,
+    "exit": 0,
+    "advisory_reported": false
+  },
+  "wip2": {
+    "warm_preview": true,
+    "brief_checks": 0,
+    "actual_authority": false,
+    "warm_rule_rows": 1,
+    "exit": 0,
+    "advisory_reported": false
+  },
+  "wip4": {
+    "warm_preview": true,
+    "brief_checks": 1,
+    "actual_authority": false,
+    "warm_rule_rows": 1,
+    "exit": 0,
+    "advisory_reported": true
+  }
+}

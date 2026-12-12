@@ -1,0 +1,54 @@
+{
+  "commit": "ec55a3ce6769051d7b38812a855d5053d79d247f",
+  "tree": "e36f7136426e863729f0200118f5b4062fe8410a",
+  "parent": "db91bf17e0986bba96d78be515a99405431ce64d",
+  "exit": 0,
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "native": {
+    "passed": 4106,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 24
+  },
+  "flowguard": "0 red, 7 not compared",
+  "processes_drained": 977,
+  "ledger_drained": 0,
+  "focused_drained": 18,
+  "root_focused": 49,
+  "source_lines": {
+    "added": 63,
+    "removed": 20,
+    "net": 43
+  },
+  "test_lines": {
+    "added": 166,
+    "removed": 14,
+    "net": 152
+  },
+  "scoped": {
+    "parent": "db91bf17e0986bba96d78be515a99405431ce64d",
+    "tree": "e36f7136426e863729f0200118f5b4062fe8410a",
+    "sha256": "75fa8d45b437855d1cc325bbeca5de85e0b422b1549d5a24673a6db70a5becec",
+    "author_passed": 132,
+    "count_caps_passed": 3,
+    "author_reaped_descendants": {
+      "core": 117,
+      "counts": 0,
+      "ledger": 0
+    },
+    "independent": "accept",
+    "independent_native_cases": 3,
+    "previous_retry_citation_rejected": true
+  },
+  "remote": {
+    "refs/heads/main": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "refs/heads/round32-codex": "ec55a3ce6769051d7b38812a855d5053d79d247f"
+  }
+}
