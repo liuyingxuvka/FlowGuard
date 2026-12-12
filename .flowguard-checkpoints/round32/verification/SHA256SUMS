@@ -160,6 +160,8 @@ ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflig
 7b250cae3bf3605a6b7f8754534acfc2d9c80af66b2fb09de0bad5810bf3fcc6  ./gate-preflight/dynamic-preflight.md
 797ba2e3a40ad0588ae7893fc5ff8adcd67e45049aeb77690b7f7a63ceeaac01  ./gate-preflight/dynamic-preflight.py
 0272864d8a0a382215f2feecfe85add29b2b85937723d93e2ec006ad0f59bc90  ./gate-preflight/measure-demo.py
+94729bde384e2c4d6c31732138dc8639c30cd02071d0317df067ae78cad39a73  ./known-brief-reminder-draft/brief-source-milestone.patch
+07fb93173a84fc3f206cceabdaffc1506fd505126244707d0c2b84ce2bab6cda  ./known-brief-reminder-draft/brief-source-milestone.txt
 dfb918607d363ccfa6f88adf2cd55a36172be655db56465bb475cf478ac76de6  ./later-count-and-compatibility-preflights/r5-preflight.md
 5676f348151f4b17419104a79f780b4d78b693a6fd582d7fa56c910b48c3c80e  ./later-count-and-compatibility-preflights/r5-protected-api.json
 6ef18124ee78971479e9cf71563c347352e912f9f9c00ec70f54c339f4f020c9  ./later-count-and-compatibility-preflights/u15-compatibility-boundaries.md
