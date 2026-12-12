@@ -1,0 +1,4 @@
+parent 4ce046a2590baa45cdf3dbab33176d87e3a72189
+tree 134157facef0462dcc758aafb4021f46baab633a
+patch sha256 f0f8a300ff237a26f896bb2f620ce21f0d792efed8761a42e80628f69042264b
+status V6 combines physical and canonical baseline evidence for exact prior prefixes; validation pending

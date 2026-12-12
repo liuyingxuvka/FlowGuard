@@ -1,0 +1,151 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 7f22f5a23466a97a491c0f569b4e068807ad30b3..7d8bd6f16401abcd3e4cb1c92f5a8f7aebc1864e 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -186,7 +186,7 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
+ 
+ 
+ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
+-           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None):
++           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None, parsed_catalog=None):
+     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
+     from . import docs
+     from .sources import catalog, rule_wordings
+@@ -195,7 +195,7 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
+     if baseline:
+         first += " (the change is this whole working tree's difference from it)"
+     head = [first + ('; ' + note.removeprefix('baseline: ') if note else ''), *notices]
+-    found = catalog(cfg)
++    found = catalog(cfg) if parsed_catalog is None else parsed_catalog
+     waiting = _known_order(entry for entry in found.known.values() if entry.act not in ('ignore', 'reviewed'))
+     last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
+     if note.startswith('baseline: task start,') and last and (metrics := last.get('timing')):
+@@ -523,23 +523,28 @@ def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=N
+     ledger_enabled = ledger.path(cfg).is_file()
+     has_inventory = 'backlog' in summary
+     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
+-        return (), False, False
+-    if refresh and (has_inventory or ledger_enabled or (cfg.root / sources.KNOWN).is_file()
+-                    or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
++        return (), False, False, None
++    parsed_catalog = None
++    preview_needed = refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file())
++    if refresh and not preview_needed and (cfg.root / sources.KNOWN).is_file():
++        parsed_catalog = sources.catalog(cfg)
++        preview_needed = any(entry.act == 'reviewed' for entry in parsed_catalog.known.values())
++    if preview_needed:
++        parsed_catalog = None  # The brief reads live records after checking or reusing the preview.
+         held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
+         if held is None:
+             summary = {}
+             preview = _baseline_preview(cfg, baseline, task_summary=summary, keep_graph=keep_graph,
+                                         ledger_recheck=ledger_recheck if ledger_enabled else None)
+             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
+-                return preview, False, True
++                return preview, False, True, None
+         else:
+             summary, con = held
+             keep_graph(MapHandle(cfg.root, cfg.cache / 'map.sqlite', {}, _read_connection=con))
+     inventory = summary.get('backlog', ())
+     legacy = ledger.unreviewed_production(cfg)
+     example = summary.get('unregistered_example') if not ledger_enabled else ''
+-    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary, False
++    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary, False, parsed_catalog
+ 
+ 
+ def screen(cfg, *, new_task=False):
+@@ -584,14 +589,14 @@ def screen(cfg, *, new_task=False):
+             data, runs = cache.read(cfg), cache.read_runs(cfg)
+             past_ledger = _past_static_ledger(runs, baseline)
+             ledger_recheck = [] if past_ledger is not None else None
+-            risks, merged, preview_unavailable = _task_backlog(cfg, baseline, refresh=new_task, scope=scope,
+-                                                               keep_graph=keep_graph, ledger_recheck=ledger_recheck)
++            risks, merged, preview_unavailable, parsed_catalog = _task_backlog(
++                cfg, baseline, refresh=new_task, scope=scope, keep_graph=keep_graph, ledger_recheck=ledger_recheck)
+             structure, records = brief_content(cfg, include_structure=not merged)
+             notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
+             lines = _brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
+                            notices=notices, past_ledger=past_ledger,
+                            current_ledger=ledger_recheck[0] if ledger_recheck else None,
+-                           compare_questions=changed_questions if new_task else None)
++                           compare_questions=changed_questions if new_task else None, parsed_catalog=parsed_catalog)
+         from .differences import display
+         display('\n'.join(lines))
+     if vacuum:
+diff --git a/tests/intent_engine/test_installation_preview.py b/tests/intent_engine/test_installation_preview.py
+index 0d9cf0b31e594bb25a9035853f1729220a9fce33..6ecf6dae647b10d8c61294a543c06994cec1717b 100644
+--- a/tests/intent_engine/test_installation_preview.py
++++ b/tests/intent_engine/test_installation_preview.py
+@@ -345,6 +345,35 @@ _PREVIEW_FALLBACK = ('def load(text):\n    try:\n        return int(text)\n'
+                      '    except Exception:\n        return 0\n')
+ 
+ 
++@pytest.mark.parametrize('act', ['ask', 'fix', 'leave'])
++def test_cold_new_task_reads_ordinary_known_entries_without_an_inventory(tmp_path, capsys, monkeypatch, act):
++    from flowguard.intent import cli, owners, sources
++    from flowguard.intent.config import load_config
++
++    extra = {'ask': 'ask = "Should the limit change?"\n', 'fix': 'fix = "Adjust the limit."\n'}
++    known = (f'[known.limit]\nsites = ["app.py:limit"]\nwhy = "The limit is recorded."\nact = "{act}"\n'
++             + extra.get(act, ''))
++    root = _commit(tmp_path, {'app.py': 'def limit(): return 3\n', '.flowguard/known.toml': known})
++    cfg = load_config(root)
++    reads, catalog = [], sources.catalog
++
++    def read_catalog(cfg, revision=None):
++        reads.append(revision)
++        return catalog(cfg, revision)
++
++    def unexpected_inventory(*args, **kwargs):
++        pytest.fail('ordinary known entries do not request a cold structure inventory')
++
++    monkeypatch.setattr(sources, 'catalog', read_catalog)
++    monkeypatch.setattr(owners, 'static_findings', unexpected_inventory)
++    assert cli.screen(cfg, new_task=True) == 0
++    output = capsys.readouterr().out
++    assert 'known.limit' in output and 'Baseline risks:' not in output, output
++    assert reads == [None]
++    if act != 'ask':
++        assert not (cfg.cache / 'map.sqlite').exists()
++
++
+ def test_new_task_reuses_clean_tree_across_distinct_commits_and_repins_the_brief(tmp_path, capsys, monkeypatch):
+     from flowguard.intent import cache, cli, owners
+     from flowguard.intent.config import load_config
+diff --git a/tests/intent_engine/test_writer_reviews.py b/tests/intent_engine/test_writer_reviews.py
+index 482ac7e941e043e617b7a7645f8bef44270798b0..76bab3fa763d571fc589f89fcb59db4bf54576f8 100644
+--- a/tests/intent_engine/test_writer_reviews.py
++++ b/tests/intent_engine/test_writer_reviews.py
+@@ -1,6 +1,7 @@
+ """Historical writer reviews require complete binding evidence and expire when that evidence changes."""
+ 
+ import json
++import shutil
+ import tomllib
+ 
+ import pytest
+@@ -145,6 +146,24 @@ def _expiry_details(output):
+     return [line for line in output.splitlines() if FIELD in line and 'review expired' in line]
+ 
+ 
++def test_cold_new_task_previews_a_committed_expired_review(tmp_path):
++    root = _project(tmp_path)
++    status, output = _review(root)
++    assert status == 0, output
++    _commit(root, message='Record a valid review of the historical writers')
++    _write(root, {'src/reopen.ts': _writer('reopen', 'restart')})
++    _commit(root, message='Keep the revised writer at the next task baseline')
++
++    flowguard = root / '.flowguard'
++    assert not (flowguard / 'ledger.toml').exists()
++    assert not (root / 'tests/test_flowguard_intent.py').exists()
++    shutil.rmtree(flowguard / 'cache')
++    status, output = _flowguard(root, 'new-task')
++    assert status == 0, output
++    assert any(line.startswith('records: 1 review expired') for line in output.splitlines()), output
++    assert '1 historical structure issue' in output, output
++
++
+ def test_expired_review_counted_once(recorded_writer_review):
+     from flowguard.intent import cache
+     from flowguard.intent.config import load_config

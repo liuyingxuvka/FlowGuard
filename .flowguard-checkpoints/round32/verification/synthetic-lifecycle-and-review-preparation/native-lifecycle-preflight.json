@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "child_saw_active_before_output": true,
+      "outcome": "terminal-confirmed-marker-cleared",
+      "separate_process_refused_slot": true,
+      "workers_reaped": 2
+    },
+    {
+      "child_saw_active_before_output": true,
+      "outcome": "terminal-missing-marker-retained",
+      "separate_process_refused_slot": true,
+      "workers_reaped": 2
+    }
+  ],
+  "client_or_model_processes": 0,
+  "mode": "synthetic-lifecycle",
+  "scoring_eligible": false,
+  "smoke_source_sha256": "224bfbe48f29a450019ba02d1313beb5151b34544cdcb73f08b67f6f4c438cc9"
+}

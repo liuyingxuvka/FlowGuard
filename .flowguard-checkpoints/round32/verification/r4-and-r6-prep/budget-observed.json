@@ -1,0 +1,85 @@
+{
+  "reference-default": {
+    "shown": [
+      "red: comment orders.py:1: sensor was removed in 5.0 | comment orders.py:5: sensor was removed in 5.0 -> write # flowguard: same CASE_0; write # flowguard: same CASE_1 +5 more: python -m flowguard show --last"
+    ],
+    "reported_reds": 7,
+    "exit": 1
+  },
+  "reference-1": {
+    "shown": [
+      "red: comment orders.py:1: sensor was removed in 5.0 | comment orders.py:5: sensor was removed in 5.0 -> write # flowguard: same CASE_0; write # flowguard: same CASE_1 +5 more: python -m flowguard show --last"
+    ],
+    "reported_reds": 7,
+    "exit": 1
+  },
+  "reference-20": {
+    "shown": [
+      "red: comment orders.py:1: sensor was removed in 5.0 | comment orders.py:5: sensor was removed in 5.0 -> write # flowguard: same CASE_0; write # flowguard: same CASE_1 +5 more: python -m flowguard show --last"
+    ],
+    "reported_reds": 7,
+    "exit": 1
+  },
+  "start-default": {
+    "shown": [
+      "red: comment orders.py:1: sensor was removed in 5.0 -> write # flowguard: same CASE_0",
+      "red: comment orders.py:5: sensor was removed in 5.0 -> write # flowguard: same CASE_1",
+      "red: comment orders.py:9: sensor was removed in 5.0 -> write # flowguard: same CASE_2",
+      "red: comment orders.py:13: sensor was removed in 5.0 -> write # flowguard: same CASE_3",
+      "red: comment orders.py:17: sensor was removed in 5.0 -> write # flowguard: same CASE_4",
+      "red: +2 more (2 input) -> python -m flowguard show --last"
+    ],
+    "reported_reds": 7,
+    "exit": 1
+  },
+  "start-1": {
+    "shown": [
+      "red: comment orders.py:1: sensor was removed in 5.0 -> write # flowguard: same CASE_0",
+      "red: comment orders.py:5: sensor was removed in 5.0 -> write # flowguard: same CASE_1",
+      "red: comment orders.py:9: sensor was removed in 5.0 -> write # flowguard: same CASE_2",
+      "red: comment orders.py:13: sensor was removed in 5.0 -> write # flowguard: same CASE_3",
+      "red: comment orders.py:17: sensor was removed in 5.0 -> write # flowguard: same CASE_4",
+      "red: +2 more (2 input) -> python -m flowguard show --last"
+    ],
+    "reported_reds": 7,
+    "exit": 1
+  },
+  "start-20": {
+    "shown": [
+      "red: comment orders.py:1: sensor was removed in 5.0 -> write # flowguard: same CASE_0",
+      "red: comment orders.py:5: sensor was removed in 5.0 -> write # flowguard: same CASE_1",
+      "red: comment orders.py:9: sensor was removed in 5.0 -> write # flowguard: same CASE_2",
+      "red: comment orders.py:13: sensor was removed in 5.0 -> write # flowguard: same CASE_3",
+      "red: comment orders.py:17: sensor was removed in 5.0 -> write # flowguard: same CASE_4",
+      "red: +2 more (2 input) -> python -m flowguard show --last"
+    ],
+    "reported_reds": 7,
+    "exit": 1
+  },
+  "candidate-default": {
+    "shown": [
+      "red: comment orders.py:1: sensor was removed in 5.0 -> write # flowguard: same CASE_0",
+      "red: comment orders.py:5: sensor was removed in 5.0 -> write # flowguard: same CASE_1",
+      "red: comment orders.py:9: sensor was removed in 5.0 -> write # flowguard: same CASE_2",
+      "red: comment orders.py:13: sensor was removed in 5.0 -> write # flowguard: same CASE_3",
+      "red: comment orders.py:17: sensor was removed in 5.0 -> write # flowguard: same CASE_4",
+      "red: +2 more (2 input) -> python -m flowguard show --last"
+    ],
+    "reported_reds": 7,
+    "exit": 1
+  },
+  "candidate-1": {
+    "shown": [
+      "red: pyproject.toml: unknown key check_lines was removed in 8.0 -> remove the key, rerun the check, then use python -m flowguard show --last --full to see all findings"
+    ],
+    "reported_reds": 1,
+    "exit": 1
+  },
+  "candidate-20": {
+    "shown": [
+      "red: pyproject.toml: unknown key check_lines was removed in 8.0 -> remove the key, rerun the check, then use python -m flowguard show --last --full to see all findings"
+    ],
+    "reported_reds": 1,
+    "exit": 1
+  }
+}

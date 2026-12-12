@@ -1,0 +1,21 @@
+{
+  "source_tree": "2a1f29a2c8e9f29e8a25f5acc64dbbb2eb560874",
+  "focused-final": {
+    "passing_tests": 323,
+    "fully_drained": true,
+    "source_tree": "7fcd3e9efc05709e708aeccb51a4c355ffe73383"
+  },
+  "focused-exact": {
+    "passing_tests": 333,
+    "fully_drained": true,
+    "source_tree": "2a1f29a2c8e9f29e8a25f5acc64dbbb2eb560874"
+  },
+  "intent-scope": {
+    "passing_tests": 63,
+    "fully_drained": true
+  },
+  "vitest-declared-sites": {
+    "passing_tests": 6,
+    "fully_drained": true
+  }
+}

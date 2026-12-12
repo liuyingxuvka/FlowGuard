@@ -1,0 +1,54 @@
+{
+  "commit": "65759d93fc7b46b0675b8151df99a5e50d68e6de",
+  "tree": "e67825c959e476155456eaebdc2270b9a7e445a5",
+  "parent": "ec55a3ce6769051d7b38812a855d5053d79d247f",
+  "exit": 0,
+  "command": [
+    "python",
+    "-m",
+    "flowguard",
+    "check"
+  ],
+  "native": {
+    "passed": 4127,
+    "skipped": 2,
+    "deselected": 1,
+    "warnings": 3,
+    "subtests passed": 28,
+    "unverified": 24
+  },
+  "flowguard": "0 red, 2 impact, 5 not compared",
+  "processes_drained": 977,
+  "ledger_drained": 0,
+  "focused_drained": 0,
+  "root_focused": 6,
+  "source_lines": {
+    "added": 442,
+    "removed": 63,
+    "net": 379
+  },
+  "test_lines": {
+    "added": 511,
+    "removed": 3,
+    "net": 508
+  },
+  "scoped": {
+    "parent": "ec55a3ce6769051d7b38812a855d5053d79d247f",
+    "tree": "e67825c959e476155456eaebdc2270b9a7e445a5",
+    "sha256": "fcc12ac93d48d47c6dc2bf9261e71a0538c85980f0cdffa3d8c15266aabeb76d",
+    "author_passed": 6,
+    "author_edge_passed": 20,
+    "previous_authored_scope_passed": 99,
+    "previous_review_production_tree": "5f156bb3001130dc72303c6115be99bd1a393531",
+    "independent": "accept",
+    "independent_mode": "exact source and test-delta review",
+    "previous_root_failures": [
+      "tests/intent_engine/test_excluded_files.py::test_optional_reader_failure_keeps_a_question_plain_and_an_inventory_preview_explicit",
+      "tests/intent_engine/test_known_history.py::test_new_task_leaves_an_ask_without_git_history_unmarked_and_unmapped"
+    ]
+  },
+  "remote": {
+    "refs/heads/main": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "refs/heads/round32-codex": "65759d93fc7b46b0675b8151df99a5e50d68e6de"
+  }
+}

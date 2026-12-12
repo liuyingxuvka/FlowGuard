@@ -1,0 +1,384 @@
+{
+  "python": [
+    3,
+    11,
+    18
+  ],
+  "case": "official U6b intent fixture",
+  "fixture_base": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+  "recorded_7_0_order": [
+    [
+      "check cold",
+      "flowguard",
+      [
+        "check"
+      ],
+      true,
+      false
+    ],
+    [
+      "check warm",
+      "flowguard",
+      [
+        "check"
+      ],
+      false,
+      false
+    ],
+    [
+      "check --static",
+      "flowguard",
+      [
+        "check",
+        "--static"
+      ],
+      false,
+      false
+    ],
+    [
+      "new-task",
+      "flowguard",
+      [
+        "new-task"
+      ],
+      false,
+      false
+    ],
+    [
+      "pytest warm",
+      "pytest",
+      [
+        "-q"
+      ],
+      false,
+      false
+    ],
+    [
+      "pytest cold",
+      "pytest",
+      [
+        "-q"
+      ],
+      true,
+      false
+    ],
+    [
+      "check --static after add",
+      "flowguard",
+      [
+        "check",
+        "--static"
+      ],
+      false,
+      true
+    ]
+  ],
+  "recorded_7_0": {
+    "check --static": {
+      "resolved_calls": 0,
+      "resolved_misses": 0,
+      "map_stages_loaded": 15,
+      "map_stages_saved": 0,
+      "map_builds": 1,
+      "map_loads": 3,
+      "map_files_linked": 0,
+      "map_files_parsed": 0,
+      "exit": 0
+    },
+    "new-task": {
+      "resolved_calls": 0,
+      "resolved_misses": 0,
+      "map_stages_loaded": 15,
+      "map_stages_saved": 0,
+      "map_builds": 1,
+      "map_loads": 8,
+      "map_files_linked": 0,
+      "map_files_parsed": 0,
+      "exit": 0
+    },
+    "pytest cold": {
+      "resolved_calls": 1041,
+      "resolved_misses": 342,
+      "map_stages_loaded": 0,
+      "map_stages_saved": 15,
+      "map_builds": 2,
+      "map_loads": 6,
+      "map_files_linked": 7,
+      "map_files_parsed": 7,
+      "exit": 0
+    },
+    "pytest warm": {
+      "resolved_calls": 1038,
+      "resolved_misses": 341,
+      "map_stages_loaded": 15,
+      "map_stages_saved": 0,
+      "map_builds": 2,
+      "map_loads": 5,
+      "map_files_linked": 0,
+      "map_files_parsed": 0,
+      "exit": 0
+    }
+  },
+  "reference": {
+    "commit": "1978ef770b86001ab427941ea8888c304fefbe3d",
+    "files": 74,
+    "package_sha256": "747d96d2c64020f470ff9c1383a71b7b83b7def92edfc8d71879e6afc4c21393",
+    "identity": {
+      "base": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+      "diff_sha": "a0f925184f6fc11da4d17ad353078d6e39c3ecd1d98c5cb859495410132e3fac",
+      "tracked_edit": [
+        " M app/fees.py",
+        " M app/orders.py"
+      ]
+    },
+    "static": {
+      "tool": "flowguard",
+      "args": [
+        "check",
+        "--static"
+      ],
+      "counts": {
+        "resolved_calls": 0,
+        "resolved_misses": 0,
+        "map_stages_loaded": 0,
+        "map_stages_saved": 15,
+        "map_builds": 1,
+        "map_loads": 3,
+        "map_files_linked": 7,
+        "map_files_parsed": 7,
+        "exit": 0
+      },
+      "before": [],
+      "after": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "receipts": {
+        "last_lines:static": {
+          "run": "check --static",
+          "scope": "static",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": null
+        }
+      }
+    },
+    "pytest_after_static": {
+      "tool": "pytest",
+      "args": [
+        "-q"
+      ],
+      "counts": {
+        "resolved_calls": 1119,
+        "resolved_misses": 368,
+        "map_stages_loaded": 15,
+        "map_stages_saved": 0,
+        "map_builds": 2,
+        "map_loads": 5,
+        "map_files_linked": 0,
+        "map_files_parsed": 0,
+        "exit": 0
+      },
+      "before": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "after": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "receipts": {
+        "last_lines": {
+          "run": "pytest",
+          "scope": "repo",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": {
+            "errors": 0,
+            "exit": 0,
+            "failed": 0,
+            "stopped": ""
+          }
+        },
+        "last_lines:static": {
+          "run": "check --static",
+          "scope": "static",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": null
+        }
+      }
+    },
+    "pytest_cold": {
+      "tool": "pytest",
+      "args": [
+        "-q"
+      ],
+      "counts": {
+        "resolved_calls": 1122,
+        "resolved_misses": 369,
+        "map_stages_loaded": 0,
+        "map_stages_saved": 15,
+        "map_builds": 2,
+        "map_loads": 6,
+        "map_files_linked": 7,
+        "map_files_parsed": 7,
+        "exit": 0
+      },
+      "before": [],
+      "after": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "receipts": {
+        "last_lines": {
+          "run": "pytest",
+          "scope": "repo",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": {
+            "errors": 0,
+            "exit": 0,
+            "failed": 0,
+            "stopped": ""
+          }
+        }
+      }
+    }
+  },
+  "accepted": {
+    "commit": "9024b7bdf27eb04ee84496d70427e5a187e0b57a",
+    "files": 72,
+    "package_sha256": "d9bde9e5c8a3e60252a86a10fd4d6722ea610d0f87a3ad9e8ed71f30552e2bf3",
+    "identity": {
+      "base": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+      "diff_sha": "a0f925184f6fc11da4d17ad353078d6e39c3ecd1d98c5cb859495410132e3fac",
+      "tracked_edit": [
+        " M app/fees.py",
+        " M app/orders.py"
+      ]
+    },
+    "static": {
+      "tool": "flowguard",
+      "args": [
+        "check",
+        "--static"
+      ],
+      "counts": {
+        "resolved_calls": 0,
+        "resolved_misses": 0,
+        "map_stages_loaded": 0,
+        "map_stages_saved": 15,
+        "map_builds": 1,
+        "map_loads": 3,
+        "map_files_linked": 7,
+        "map_files_parsed": 7,
+        "exit": 0
+      },
+      "before": [],
+      "after": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "receipts": {
+        "last_lines:static": {
+          "run": "check --static",
+          "scope": "static",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": null
+        }
+      }
+    },
+    "pytest_after_static": {
+      "tool": "pytest",
+      "args": [
+        "-q"
+      ],
+      "counts": {
+        "resolved_calls": 1128,
+        "resolved_misses": 371,
+        "map_stages_loaded": 15,
+        "map_stages_saved": 0,
+        "map_builds": 2,
+        "map_loads": 5,
+        "map_files_linked": 0,
+        "map_files_parsed": 0,
+        "exit": 0
+      },
+      "before": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "after": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "receipts": {
+        "last_lines": {
+          "run": "pytest",
+          "scope": "repo",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": {
+            "errors": 0,
+            "exit": 0,
+            "failed": 0,
+            "stopped": ""
+          }
+        },
+        "last_lines:static": {
+          "run": "check --static",
+          "scope": "static",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": null
+        }
+      }
+    },
+    "pytest_cold": {
+      "tool": "pytest",
+      "args": [
+        "-q"
+      ],
+      "counts": {
+        "resolved_calls": 1131,
+        "resolved_misses": 372,
+        "map_stages_loaded": 0,
+        "map_stages_saved": 15,
+        "map_builds": 2,
+        "map_loads": 6,
+        "map_files_linked": 7,
+        "map_files_parsed": 7,
+        "exit": 0
+      },
+      "before": [],
+      "after": [
+        ".gitignore",
+        "map.sqlite",
+        "task.sqlite"
+      ],
+      "receipts": {
+        "last_lines": {
+          "run": "pytest",
+          "scope": "repo",
+          "baseline": "0b38481d8fb389e6c128028851f7fa2ee78ef577",
+          "version": "7.0.0",
+          "pytest": {
+            "errors": 0,
+            "exit": 0,
+            "failed": 0,
+            "stopped": ""
+          }
+        }
+      }
+    }
+  }
+}

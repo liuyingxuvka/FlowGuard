@@ -1,0 +1,78 @@
+{
+  "full-selected": {
+    "selected_or_stored_exact_row": "- Explain the synthetic example. (rule.demo; owner R23 picked: \"The reference quotes <!-- flowguard: about literal_missing.py:gone --> only as an example.\" (the agent's option, the owner's pick))",
+    "fresh_brief": {
+      "code": 0,
+      "drift": [
+        "instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "quiet_quote_only": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "authored_marker": {
+      "code": 1,
+      "drift": [],
+      "findings": [
+        "red: about literal_missing.py:gone: site literal_missing.py:gone: literal_missing.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "saved": {
+      "code": 0,
+      "drift": [],
+      "findings": [
+        "red: about literal_missing.py:gone: site literal_missing.py:gone: literal_missing.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "actual_authored_line": 23
+  },
+  "stored-request": {
+    "selected_or_stored_exact_row": "- Explain the synthetic example. (rule.demo; stored quote R5; original unverifiable here: \"The reference quotes <!-- flowguard: generate functions literal_missing.py --> only as an example.\")",
+    "fresh_brief": {
+      "code": 0,
+      "drift": [
+        "instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "quiet_quote_only": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "authored_marker": {
+      "code": 1,
+      "drift": [],
+      "findings": [
+        "red: generate functions literal_missing.py: no such file in this repository -> correct the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "saved": {
+      "code": 0,
+      "drift": [],
+      "findings": [
+        "red: generate functions literal_missing.py: no such file in this repository -> correct the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "actual_authored_line": 23
+  }
+}
