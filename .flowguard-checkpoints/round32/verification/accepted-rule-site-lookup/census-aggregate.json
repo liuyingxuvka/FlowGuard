@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "status": "preliminary before U1b",
+  "frozen_rerun_required": true,
+  "source_commit": "efdc3c0e4c40dbf023a11f984457076ecab2dfdd",
+  "production_tree_equivalent_candidate": "ba6e7942ed92ab339618fba90b8cd88dadde0404",
+  "files_mapped": 2692,
+  "bidirectional_max": 1,
+  "files_over_five": 0,
+  "before_after_project_bytes_equal": true,
+  "lanes": [
+    {
+      "practice": "planning-tool",
+      "practice_pin": "649941b4d037a41a3b538a3ba9f5b24091a9f55a",
+      "archive_sha256": "cbf2dfe04526cf868fb1d601f1ce500930dfeedf8fd7e2c3811e4a26df4ec795",
+      "comparison_source_sha256": "4b45cf8ff62f8d64b8d17a0e9d9dc1db5b651f9c06812e6c28937a98e373d9f5",
+      "selection_patch_sha256": "0f5ee83c13234a32f6165740b8cccee999df650205576781082aab988cdbb508",
+      "bound": "conservative upper bound from V2",
+      "files_mapped": 1983,
+      "resolved_direct_edges": 40269,
+      "files_with_parse_errors": 0,
+      "project_files_byte_equal": 2856,
+      "remaining_two_way": {
+        "histogram": {
+          "0": 1963,
+          "1": 20
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      },
+      "remaining_direct_callers": {
+        "histogram": {
+          "0": 1972,
+          "1": 11
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      },
+      "unfiltered_two_way": {
+        "histogram": {
+          "0": 1957,
+          "1": 26
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      },
+      "unfiltered_direct_callers": {
+        "histogram": {
+          "0": 1967,
+          "1": 16
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      }
+    },
+    {
+      "practice": "electrolyzer",
+      "practice_pin": "fda35de36e162a7a136d87687605c6aa571b68b9",
+      "archive_sha256": "6290d2e3c5081039ce1d982d58b95269272bd5c7f8d51b8b7d6ebc4929dbc68c",
+      "comparison_source_sha256": "03b5cceffaa46d0acace79fc4d47131c5b7e5b17eacf2fe29f41e2af7b5469bf",
+      "selection_patch_sha256": "02d7020d87476bba270afe742f84ee104b5e46ad4b4733621ce44b4061799485",
+      "bound": "V3 production files",
+      "files_mapped": 709,
+      "resolved_direct_edges": 6319,
+      "files_with_parse_errors": 31,
+      "project_files_byte_equal": 1269,
+      "remaining_two_way": {
+        "histogram": {
+          "0": 703,
+          "1": 6
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      },
+      "remaining_direct_callers": {
+        "histogram": {
+          "0": 703,
+          "1": 6
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      },
+      "unfiltered_two_way": {
+        "histogram": {
+          "0": 701,
+          "1": 8
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      },
+      "unfiltered_direct_callers": {
+        "histogram": {
+          "0": 701,
+          "1": 8
+        },
+        "files_over_five": 0,
+        "maximum": 1
+      }
+    }
+  ]
+}

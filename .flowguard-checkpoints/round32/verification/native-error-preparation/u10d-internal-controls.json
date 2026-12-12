@@ -1,0 +1,54 @@
+{
+  "collection-package": {
+    "native_exit": 3,
+    "events": [
+      {
+        "event": "internalerror",
+        "package_origin": true,
+        "error": "AttributeError",
+        "frame_file": "signals.py"
+      },
+      {
+        "event": "sessionfinish",
+        "exit": 3
+      }
+    ]
+  },
+  "collection-project": {
+    "native_exit": 3,
+    "events": [
+      {
+        "event": "internalerror",
+        "package_origin": false,
+        "error": "RuntimeError",
+        "frame_file": "conftest.py"
+      },
+      {
+        "event": "sessionfinish",
+        "exit": 3
+      }
+    ]
+  },
+  "before-finish-package": {
+    "native_exit": 3,
+    "events": [
+      {
+        "event": "internalerror",
+        "package_origin": true,
+        "error": "AttributeError",
+        "frame_file": "signals.py"
+      }
+    ]
+  },
+  "before-finish-project": {
+    "native_exit": 3,
+    "events": [
+      {
+        "event": "internalerror",
+        "package_origin": false,
+        "error": "RuntimeError",
+        "frame_file": "conftest.py"
+      }
+    ]
+  }
+}

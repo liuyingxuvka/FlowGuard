@@ -1,0 +1,26 @@
+{
+  "parent": "95c4f8b1ecb9661e5ede786347f5db20743fad23",
+  "tree": "90ae20e5a743e30974a90b6e1ffbdc8bd9bcc97c",
+  "sha256": "c8b26ff4b6138a9daae3a116ae86c9d2ddeb55518918e5f075019b52f6e0b75c",
+  "author_passed": 168,
+  "author_reaped_descendants": 67,
+  "author_saved_input_passed": 10,
+  "independent": "accept",
+  "independent_focused_passed": 13,
+  "independent_reaped_descendants": 0,
+  "independent_native_commands": 30,
+  "independent_multiline_forms": 2,
+  "independent_live_source_cases": 4,
+  "cold_warm_ordinary_git": [
+    53,
+    45
+  ],
+  "cold_warm_pull_git": [
+    17,
+    14
+  ],
+  "cold_warm_pull_blame": [
+    1,
+    0
+  ]
+}

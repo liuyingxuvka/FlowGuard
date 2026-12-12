@@ -1,0 +1,4 @@
+parent 4ce046a2590baa45cdf3dbab33176d87e3a72189
+tree 3b86216c3db5fa0317812bb2aacec8bd38d3e74e
+patch sha256 43ef9c313c75294057729029af366d288f835abe4f5d50706c6961f926af6864
+status not accepted; author reproduced false stale in the all view when a regular, current AGENTS.md is Git-ignored. Independent reviews in progress.
