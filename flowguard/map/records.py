@@ -313,13 +313,17 @@ def _addition_rows(root, path, *, all_refs=False):
     return _cached_history((root, path, all_refs), read)
 
 
-def _shallow_boundaries(root):
+def _shallow_boundaries(root, *, fresh=False):
     def read():
-        if git_run(root, "rev-parse", "--is-shallow-repository").stdout.strip() != b"true":
+        if fresh:
+            shallow, listing = git_run(root, "rev-parse", "--is-shallow-repository", "--git-path", "shallow").stdout.splitlines()
+        else:
+            shallow = git_run(root, "rev-parse", "--is-shallow-repository").stdout.strip()
+            listing = git_run(root, "rev-parse", "--git-path", "shallow").stdout if shallow == b"true" else b""
+        if shallow != b"true":
             return set()
-        listing = git_run(root, "rev-parse", "--git-path", "shallow").stdout
         return set((root / os.fsdecode(listing).strip()).read_text(encoding="ascii").splitlines())
-    return _cached_history((root, "shallow boundaries"), read)
+    return read() if fresh else _cached_history((root, "shallow boundaries"), read)
 
 
 def _ancestor(root, earlier, later):

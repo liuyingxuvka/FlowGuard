@@ -33,7 +33,7 @@ CACHE_LAYOUT = {
     'map.sqlite': dict(keys={'brief_counts', 'task_backlog_preview', 'build', 'built_at', 'reader_digest', 'reader_parts',
                             'static_map_findings',
                             'ledger_handler_facts', 'ledger_evaluation', 'label_groups', 'copy_groups', 'writer_groups'},
-                        prefixes=('baseline_facts:',),
+                        prefixes=('baseline_facts:', 'known_pin_record:', 'known_pin_sites:'),
                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part',
                                'import_declaration'}),
     'task.sqlite': dict(keys={'task_baseline', 'last_lines', 'intent_attempt', 'intent_collection', 'intent_dependencies',
