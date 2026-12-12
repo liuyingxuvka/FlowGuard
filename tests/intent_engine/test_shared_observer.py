@@ -380,3 +380,19 @@ def test_handler_observation_does_not_format_project_constants(tmp_path):
             assert parse('x').bit_length() == 16000
     assert not reach.issues
     assert reach.hits == ({('ValueError', 3): {'example'}} if hasattr(sys, 'monitoring') else {})
+
+
+def test_lru_cache_wrapped_function_observed_only_on_real_calls(tmp_path):
+    from functools import lru_cache
+
+    _, index, _, app = make_case(tmp_path)
+    app.accept = lru_cache(maxsize=8)(app.accept)
+    with Capture(tmp_path, index, 'cached') as capture:
+        assert app.accept(True) is True
+        assert app.accept(True) is True
+        assert app.accept(False) is False
+    assert not capture.issues
+    assert app.accept.cache_info().hits == 1
+    assert app.accept.cache_info().misses == 2
+    assert [(event.phase, event.result) for event in capture.events] == [
+        ('call', None), ('return', True), ('call', None), ('return', False)]

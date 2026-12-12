@@ -418,3 +418,15 @@ def test_elsewhere():
 ''')
     assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
     assert not _calls(reach_project)
+
+
+def test_an_already_loaded_cache_wrapper_keeps_the_original_handler(reach_project):
+    source = 'from functools import lru_cache\n' + SOURCE.replace('def read(key):', '@lru_cache()\ndef read(key):')
+    write(reach_project, 'shop.py', source)
+    _calls(reach_project)
+    receipt = handler_reach(load_config(reach_project))
+    if not hasattr(sys, 'monitoring'):
+        assert receipt is None
+        return
+    calls, = [tests for key, _, tests in receipt['sites'] if key == 'shop.py:read:DéjàVu']
+    assert calls == ['test_shop.py::test_repeat[1]']

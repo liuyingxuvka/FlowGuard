@@ -1579,6 +1579,30 @@ _INERT = frozenset({str, bytes, int, float, complex, bool, type(None), tuple, li
                     types.GetSetDescriptorType, types.MemberDescriptorType, types.ClassMethodDescriptorType,
                     types.MethodWrapperType})
 
+def _wrapped(value):
+    """Read a decorator link without asking the project to look it up."""
+    kind = type(value)
+    if kind is types.FunctionType:
+        return dict.get(value.__dict__, '__wrapped__')
+    if type(kind) is type and not issubclass(kind, type):
+        return inspect.getattr_static(value, '__wrapped__', None)
+    # getattr_static can hash a class or ask its metaclass for __dict__.
+    # With custom metaclasses only inspect the built-in dictionaries themselves.
+    is_class = issubclass(kind, type)
+    bases = type.__dict__['__mro__'].__get__(value if is_class else kind)
+    namespaces = [type.__dict__['__dict__'].__get__(base) for base in bases]
+    link = next((ns['__wrapped__'] for ns in namespaces if '__wrapped__' in ns), None)
+    if not is_class:
+        for base, ns in zip(bases, namespaces):
+            if '__dict__' in ns:
+                slot = ns['__dict__']
+                if (type(slot) is types.GetSetDescriptorType and slot.__objclass__ is base
+                        and slot.__name__ == '__dict__'):
+                    return dict.get(slot.__get__(value), '__wrapped__', link)
+                break
+    return link
+
+
 def module_codes(module, wanted, *, exact_types=False):
     """Code objects of `module` whose (co_filename, qualname without '<locals>') is in `wanted`.
 
@@ -1607,32 +1631,43 @@ def module_codes(module, wanted, *, exact_types=False):
     # A module inspected just for handler suggestions can contain arbitrary lazy proxies.
     # Asking isinstance(proxy, ...) can run their __class__ getter. Existing anchor walks
     # deliberately include function doubles, so keep their treatment unchanged.
-    matches = (lambda value, kind: type(value) is kind) if exact_types else isinstance
-    def value_walk(value, depth):
+    def exact(value, kind):
+        return type(value) is kind
+
+    def value_walk(value, depth, matches=exact if exact_types else isinstance, *, closure=False):
         if matches(value, staticmethod) or matches(value, classmethod):
             value = value.__func__
         if matches(value, property):
             for part in (value.fget, value.fset, value.fdel):
-                value_walk(part, depth)
+                value_walk(part, depth, matches, closure=closure)
             return
-        chain = 0
-        while matches(value, types.FunctionType) and chain < 20:
-            plain = type(value) is types.FunctionType
-            # A real function without a closure has no cells to look into.
-            for function in (value,) if plain and value.__closure__ is None else \
-                    (value, *(cell for cell in _cells(value) if matches(cell, types.FunctionType))):
-                # Both the running code (an installed mutant) and the original under a shim.
-                code_walk(function.__code__)
-                if (origin := sites.installed_origin(function, follow=not exact_types)) is not None:
+        for _ in range(20):
+            if matches(value, types.FunctionType):
+                # Follow the same static links for a decorated function kept only in a cell.
+                cells = () if closure or type(value) is types.FunctionType and value.__closure__ is None else _cells(value)
+                code_walk(value.__code__)
+                if (origin := sites.installed_origin(value, follow=False)) is not None:
                     code_walk(origin)
-            # getattr_static of a real function reads its own __dict__ (the function type has no such attribute).
-            value, chain = (dict.get(value.__dict__, '__wrapped__') if plain
-                            else inspect.getattr_static(value, '__wrapped__', None)), chain + 1
-        if matches(value, type) and depth < 6 and id(value) not in seen:
-            seen.add(id(value))
-            for part in list(vars(value).values()):
-                if type(type(part)) is not type or type(part) not in _INERT:
-                    value_walk(part, depth + 1)
+                for cell in cells:
+                    if callable(cell) and not issubclass(type(cell), type):
+                        value_walk(cell, depth, exact, closure=True)
+            elif not callable(value) or id(value) in seen:
+                return
+            elif issubclass(type(value), type):
+                if depth >= 6:
+                    return
+                seen.add(id(value))
+                for part in list(type.__dict__['__dict__'].__get__(value).values()):
+                    if type(type(part)) is not type or type(part) not in _INERT:
+                        value_walk(part, depth + 1, matches)
+            # A hidden object need not be a function or a test double. Do not invoke
+            # its __class__ descriptor, or call it to find out what it wraps.
+            value = _wrapped(value)
+            if type(value) is staticmethod or type(value) is classmethod or type(value) is types.MethodType:
+                value = value.__func__
+            if value is None:
+                return
+            matches = exact
     for value in list(vars(module).values()):
         if type(type(value)) is not type or type(value) not in _INERT:
             value_walk(value, 0)
