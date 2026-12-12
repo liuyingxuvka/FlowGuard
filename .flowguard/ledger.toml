@@ -705,6 +705,11 @@ count = 1
 reason = "When the map cannot supply locations absent from a saved finding, show prints the original cache error alongside the stored report and leaves both caches as they are."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
+["flowguard/intent/ledger.py:handler_report:(MapError, OSError, RuntimeError)"]
+count = 1
+reason = "If saved observations or source identities cannot be read, show the error and mark reach unknown. No missing evidence may change the ledger verdict."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/plugin.py:Observations._handler_inputs:(MapError, OSError)"]
 count = 1
 reason = "If the observation inputs cannot be read, keep the error in the report and do not record coverage. The project's tests still run."

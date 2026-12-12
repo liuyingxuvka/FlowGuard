@@ -753,6 +753,7 @@ def show_last(cfg, full=False):
     besides their lines (`_kept_lines`). Read from the cache (`cache.read_runs`, `cache.read`), without building the
     map."""
     from ..structure.store import MapCacheError, _cache_space
+    from .ledger import handler_report
     from .differences import display
     runs, kept = cache.read_runs(cfg), _kept_lines(cfg, cache.read(cfg))
     notices = cache.cache_notices(cfg, runs=runs)
@@ -768,13 +769,14 @@ def show_last(cfg, full=False):
         backlog = _brief_backlog_details(cfg, runs)
     except MapCacheError as error:
         notices.append(str(error))
-    if not runs and not kept and not notices and not installation and not backlog:
+    handlers = handler_report(cfg, runs=runs)
+    if not runs and not kept and not notices and not installation and not backlog and not handlers:
         print('FlowGuard: no last run recorded')
         return 0
     has_full = any(run['scope'] == cache.REPO and run['stamp'] is not None for run in runs)
     display('\n'.join([*installation, *(['FlowGuard: no last run recorded'] if not runs else []),
                        *(line for run in runs for line in _run_lines(run, full, locations=locations, has_full=has_full)),
-                       *notices, *backlog, *kept]))
+                       *notices, *backlog, *kept, *handlers]))
     return 0
 
 
@@ -4903,7 +4905,8 @@ def ledger(cfg, operation):
                          f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.',
                          *notices]))
         return 0
-    print('\n'.join([*missing, fallbacks.summary(result), *fallbacks.lines(result), *unchecked, *notices]))
+    print('\n'.join([*missing, fallbacks.summary(result), *fallbacks.lines(result), *unchecked, *notices,
+                     *fallbacks.handler_report(cfg)]))
     return int(bool(result.red or result.sections))
 
 
