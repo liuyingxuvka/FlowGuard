@@ -1,0 +1,176 @@
+{
+  "direct": {
+    "exit": 0,
+    "items": {
+      "tests/test_a_other.py::test_first": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_business.py::test_flowguard_intent": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      }
+    },
+    "recent_slots": {
+      "repo": 0
+    },
+    "scope": "repo"
+  },
+  "earlier-layout": {
+    "exit": 0,
+    "items": {
+      "tests/test_a_other.py::test_first": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_business.py::test_flowguard_intent": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      }
+    },
+    "recent_slots": {
+      "repo": 0
+    },
+    "scope": "repo"
+  },
+  "filtered": {
+    "exit": 0,
+    "items": {
+      "tests/test_a_other.py::test_first": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_business.py::test_flowguard_intent": {
+        "phases": {},
+        "selected": false
+      }
+    },
+    "recent_slots": {
+      "partial": 0,
+      "repo": 0
+    },
+    "scope": "partial"
+  },
+  "linked": {
+    "exit": 0,
+    "items": {
+      "tests/test_a_other.py::test_first": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_business.py::test_flowguard_intent": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      }
+    },
+    "recent_slots": {
+      "repo": 0
+    },
+    "scope": "repo"
+  },
+  "linked-stopped": {
+    "exit": 1,
+    "items": {
+      "tests/test_a_other.py::test_first": {
+        "phases": {
+          "call": "failed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_business.py::test_flowguard_intent": {
+        "phases": {},
+        "selected": true
+      }
+    },
+    "recent_slots": {
+      "partial": 1,
+      "repo": 0
+    },
+    "scope": "partial"
+  },
+  "ordinary-at-reserved-path": {
+    "exit": 0,
+    "items": {
+      "tests/test_a_other.py::test_first": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_business.py::test_flowguard_intent": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_flowguard_intent.py::test_flowguard_intent": {
+        "phases": {
+          "call": "passed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      }
+    },
+    "recent_slots": {
+      "repo": 0
+    },
+    "scope": "repo"
+  },
+  "stopped": {
+    "exit": 1,
+    "items": {
+      "tests/test_a_other.py::test_first": {
+        "phases": {
+          "call": "failed",
+          "setup": "passed",
+          "teardown": "passed"
+        },
+        "selected": true
+      },
+      "tests/test_business.py::test_flowguard_intent": {
+        "phases": {},
+        "selected": true
+      }
+    },
+    "recent_slots": {
+      "partial": 1,
+      "repo": 0
+    },
+    "scope": "partial"
+  }
+}

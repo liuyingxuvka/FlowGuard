@@ -1,0 +1,9 @@
+{
+  "tree": "5f156bb3001130dc72303c6115be99bd1a393531",
+  "exit": 1,
+  "failures": [
+    "tests/intent_engine/test_excluded_files.py::test_optional_reader_failure_keeps_a_question_plain_and_an_inventory_preview_explicit",
+    "tests/intent_engine/test_known_history.py::test_new_task_leaves_an_ask_without_git_history_unmarked_and_unmapped"
+  ],
+  "fully_drained": true
+}

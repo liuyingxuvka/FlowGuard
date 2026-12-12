@@ -1,0 +1,18 @@
+{
+  "active_held_claude": {
+    "init_exit": 0,
+    "outside_bytes_preserved": true,
+    "preview_byte_clean": true,
+    "preview_exit": 0,
+    "preview_lists_claude": true,
+    "updated": true
+  },
+  "commit": "e760b39c53522f075b5b550797908a313f5d25fa",
+  "native_chain": {
+    "correct_target_rewritten": true,
+    "exit": 0,
+    "link_retained": true,
+    "unrelated_root_file_unchanged": true
+  },
+  "tree": "defe826ba0d310949388f920872f476cee1227d0"
+}
