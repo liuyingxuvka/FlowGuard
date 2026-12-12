@@ -32,6 +32,11 @@ PRISMA_CLIENT = re.compile(r'(^|/)(@prisma/client|\.prisma/client|generated/pris
 _ANONYMOUS_POSITION = re.compile(r'<anonymous@\d+,\d+>')
 
 
+def _ts_declaration_fact(row):
+    return (f"{row['file']}:{row['name']}", row['kind'], row.get('of', ''), bool(row.get('optional')),
+            tuple(sorted(set(row.get('values', ())))), tuple(sorted(row.get('members', {}).items())))
+
+
 def _label_spellings(tables):
     """Disagreements in the complete component, keeping each label's ordered member positions."""
     differ = {}
@@ -981,18 +986,21 @@ class MapHandle:
             self._derived['ts_sets'] = _sets_of(facts for _, _, facts in self._kinds('value_sets'))
         return self._derived['ts_sets']
 
-    def _ts_values(self, name, file=None, seen=frozenset()):
+    def _ts_values(self, name, file=None, seen=frozenset(), *, review=False):
         """(values, row) a JS/TS set name stands for, following aliases (`(typeof X)[number]`); a name
         defined more than once with different values resolves only in the file that defines it, or through the
         file's own import of it (`import type { Granularity } from './types'`); otherwise test files' definitions
-        do not stand in the way of the production ones."""
+        do not stand in the way of the production ones. A review also needs a unique, fully resolved chain of
+        named declarations. The ordinary value result still accepts multiple equivalent definitions."""
         rows = self._ts_sets().get(name, [])
         local = [row for row in rows if row['file'] == file]
         if not local and file is not None and len(rows) > 1 and len(seen) < 4:
             imported = self._ts_import(file, name)
             if imported is not None and imported[0] != file:
-                values, origin = self._ts_values(imported[1], imported[0], seen | {name})
+                values, origin = self._ts_values(imported[1], imported[0], seen | {name}, review=review)
                 if values is not None:
+                    if review and origin['file'] != imported[0]:
+                        origin = dict(origin, review=())
                     return values, origin
             production = [row for row in rows if not is_test_file(row['file'])]
             rows = production or rows
@@ -1002,14 +1010,26 @@ class MapHandle:
             if row['kind'] == 'alias':
                 if row['of'] in seen | {name}:
                     continue
-                values, origin = self._ts_values(row['of'], row['file'], seen | {name})
+                values, origin = self._ts_values(row['of'], row['file'], seen | {name}, review=review)
                 if values is not None:
-                    resolved.append((tuple(values), dict(origin, line=row['line'], file=row['file'], name=name)))
+                    resolved_row = dict(origin, line=row['line'], file=row['file'], name=name)
+                    if review:
+                        chain = origin['review']
+                        resolved_row['review'] = (_ts_declaration_fact(row), *chain) if chain else ()
+                    resolved.append((tuple(values), resolved_row))
             else:
-                resolved.append((tuple(row['values']), row))
+                resolved.append((tuple(row['values']), dict(row, review=(_ts_declaration_fact(row),)) if review else row))
         if len({values for values, _ in resolved}) != 1:
             return None, None
-        return list(resolved[0][0]), resolved[0][1]
+        values, origin = resolved[0]
+        if review and len(rows) != 1:
+            origin = dict(origin, review=())
+        if review and file is not None and not local:
+            dependencies = (self.file_facts(file) or {}).get('dependencies', ())
+            named = [row for row in dependencies if row['kind'] == 'import' and row.get('alias') == name]
+            if named and (len(named) != 1 or self._ts_import(file, name) != (origin['file'], origin['name'])):
+                origin = dict(origin, review=())
+        return list(values), origin
 
     def _ts_import(self, file, name):
         """(file, imported name) that `file` imports `name` from, when it imports it from a mapped file."""
@@ -1041,21 +1061,26 @@ class MapHandle:
             values.append(members[0]['members'][key])
         return dict(row, values=values)
 
-    def declarations(self, *, exported=True):
+    def declarations(self, *, exported=True, review=False):
         """Named JS/TS value sets with their resolved values: [{name, file, line, values, kind}] (an alias
         appears with the values of the set it names). Only exported declarations by default: a module's
         own local type of one name is not a second declaration of another module's. A `{K: 'v'} as const`
-        object counts only when its values are codes (no white space), not texts or class lists."""
+        object counts only when its values are codes (no white space), not texts or class lists.
+        A review also retains the declaration and its uniquely resolved value source, positions aside."""
         out = []
         for name, rows in sorted(self._ts_sets().items()):
             for row in rows:
                 if exported and not row.get('exported'):
                     continue
-                values, origin = self._ts_values(name, row['file']) if row['kind'] == 'alias' else (row['values'], row)
+                alias = row['kind'] == 'alias'
+                values, origin = self._ts_values(name, row['file'], review=review) if alias else (row['values'], row)
                 if values and (origin or row)['kind'] == 'const-object' and any(len(value.split()) != 1 for value in values):
                     continue
                 if values:
-                    out.append(dict(name=name, file=row['file'], line=row['line'], values=tuple(values), kind=row['kind']))
+                    entry = dict(name=name, file=row['file'], line=row['line'], values=tuple(values), kind=row['kind'])
+                    if review:
+                        entry['review'] = origin['review'] if alias else (_ts_declaration_fact(row),)
+                    out.append(entry)
         return out
 
     def prisma_schemas_in_use(self):
@@ -1297,13 +1322,14 @@ class MapHandle:
             self._derived['archives'] = archive_patterns(store.project_config(self.root).get('archives'))
         return is_archived(path, self._derived['archives'])
 
-    def _check_sets(self):
-        """{Model.field: (per description {description: (values, file, line)}, the gate's set)} of SQL
+    def _check_sets(self, *, review=False):
+        """{Model.field: (per description {description: (values, file, line, proof)}, the gate's set)} of SQL
         `CHECK (column IN (...))` on mapped tables outside `archived` files: a migrations folder's latest CHECK
         of a column, or one file's. The gate's set adds the descriptions up when they agree on comparison
         semantics, citing a migrations folder first (its `description`: the folder or the .sql file)."""
-        if 'check_sets' in self._derived:
-            return self._derived['check_sets']
+        cache_key = 'review_check_sets' if review else 'check_sets'
+        if cache_key in self._derived:
+            return self._derived[cache_key]
         from .readers.sql import MIGRATION, SQL_SERVER_BIN2, bin2_text
         models, groups = self._models(), {}
         for schema in sorted((item for item in self.schemas() if item.get('kind') == 'sql' and not self.archived(item['file'])),
@@ -1313,39 +1339,64 @@ class MapHandle:
             for item in [*schema.get('tables', ()), *schema.get('changes', ())]:
                 for check in item.get('checks', ()):
                     group[(item.get('name') or item['table']).casefold(), check['column'].casefold()] = \
-                        (item.get('name') or item['table'], dict(check, file=schema['file']))
+                        (item.get('name') or item['table'], item['schema'], dict(check, file=schema['file']))
         declarations = {}
         for description, group in sorted(groups.items(), key=lambda item: (not item[0].endswith('/'), item[0])):
-            for (table, column), (spelled, check) in group.items():
+            for spelled, namespace, check in group.values():
                 model = models.table_model(spelled)
-                field = models.column_field(model, check['column']) if model else None
+                field, owner = models.column_field(model, check['column'], with_model=True)
                 if field is not None:
-                    declarations.setdefault(f"{model}.{field['name']}", []).append((description, check))
-        out = {}
+                    proof = ()
+                    database = owner.get('review_database') if review else None
+                    if database is not None:
+                        site = f"{check['file']}:{spelled}.{check['column']}"
+                        binding = f"{owner['file']}:{model}.{field['name']}"
+                        proof = (
+                            (site, 'sql-check', description, namespace, check.get('collation', ''),
+                             tuple(sorted(set(check['values'])))),
+                            (binding, 'prisma-field', owner['table'], field['column'], field['type'],
+                             tuple(sorted(database.items()))),
+                        )
+                    declarations.setdefault(f"{model}.{field['name']}", []).append(
+                        (description, dict(check, table=spelled, namespace=namespace), proof))
+        out, sources = {}, {}
         for key, rows in declarations.items():
-            each = {description: (tuple(check['values']), check['file'], check['line'])
-                    for description, check in rows if check.get('collation') in (None, SQL_SERVER_BIN2)}
-            description, first = rows[0]
+            each = {description: (tuple(check['values']), check['file'], check['line'], proof)
+                    for description, check, proof in rows if check.get('collation') in (None, SQL_SERVER_BIN2)}
+            description, first, _ = rows[0]
             # Preserve a single description's values verbatim, as before.
             values = tuple(first['values']) if len(rows) == 1 else tuple(dict.fromkeys(
-                value for _, check in rows for value in check['values']))
+                value for _, check, _ in rows for value in check['values']))
             mode = first.get('collation')
             comparable = mode is None or mode == SQL_SERVER_BIN2 and all(map(bin2_text, values))
             gate = None
-            if comparable and all(check.get('collation') == mode for _, check in rows):
+            if comparable and all(check.get('collation') == mode for _, check, _ in rows):
                 gate = dict(values=values, where=f"CHECK {first['file']}:{first['line']}", file=first['file'], description=description)
+                if review:
+                    sources[key] = tuple(
+                        (description, row['file'], row['table'], row['namespace'], row['column'],
+                         tuple(row['values']), row.get('collation', ''))
+                        for description, row, _ in rows)
                 if mode:
                     gate['collation'] = mode
             if each or gate is not None:
                 out[key] = (each, gate)
-        self._derived['check_sets'] = out
+        self._derived[cache_key] = out
+        if review:
+            self._derived['review_check_sources'] = sources
         return out
 
-    def field_declarations(self):
+    def review_check_sources(self, name):
+        """The effective SQL CHECK declarations that build the named field's gate, without line numbers."""
+        self._check_sets(review=True)
+        return self._derived['review_check_sources'].get(name, ())
+
+    def field_declarations(self, *, review=False):
         """{Model.field: [(file, line, values)]}: every declaration of one database field's values, also those
         of schemas not in use: each Prisma schema's enum typing it (a schema folder is one schema, its enums
         cited from their own files; `archived` files left out), each SQL description's CHECK on its column
-        and each exported JS/TS declaration (outside tests) named like one of those enums."""
+        and each exported JS/TS declaration (outside tests) named like one of those enums. When reviewing,
+        each row also holds the facts of its effective declaration and the source sites that bind it."""
         from .readers.prisma import schema_folders
         enum_names, found = {}, {}
         for schema in schema_folders(self._live_prisma()):
@@ -1355,16 +1406,29 @@ class MapHandle:
                     enum = enums.get(field['type'])
                     if enum and enum['fields']:
                         key = f"{model['name']}.{field['name']}"
-                        found.setdefault(key, []).append((enum['file'], enum['line'],
-                                                          frozenset(member['name'] for member in enum['fields'])))
+                        entry = (enum['file'], enum['line'], frozenset(member['name'] for member in enum['fields']))
+                        if review:
+                            database, members = enum.get('review_database'), enum.get('review_members')
+                            binding = model.get('review_database')
+                            facts = () if database is None or members is None or binding is None else (
+                                (f"{enum['file']}:{enum['name']}", 'prisma-enum', tuple(sorted(database.items())),
+                                 tuple(sorted(map(tuple, members)))),
+                                (f"{model['file']}:{key}", 'prisma-field', model['table'], field['column'], field['type'],
+                                 tuple(sorted(binding.items())), schema['provider']),
+                            )
+                            entry += (facts,)
+                        found.setdefault(key, []).append(entry)
                         enum_names.setdefault(key, set()).add(field['type'])
-        for key, (each, _) in self._check_sets().items():
-            found.setdefault(key, []).extend((file, line, frozenset(values)) for values, file, line in each.values())
+        for key, (each, _) in self._check_sets(review=review).items():
+            for values, file, line, facts in each.values():
+                entry = (file, line, frozenset(values))
+                found.setdefault(key, []).append((*entry, facts) if review else entry)
         from flowguard.map.common import is_test_file
         by_name = {}
-        for row in self.declarations():
+        for row in self.declarations(review=review):
             if not is_test_file(row['file']):
-                by_name.setdefault(row['name'], []).append((row['file'], row['line'], frozenset(row['values'])))
+                entry = (row['file'], row['line'], frozenset(row['values']))
+                by_name.setdefault(row['name'], []).append((*entry, row['review']) if review else entry)
         for key, names in enum_names.items():
             found[key].extend(item for name in sorted(names) for item in by_name.get(name, ()))
         return found
@@ -2108,7 +2172,7 @@ class MapHandle:
                                      depth + 1) if imported != '*' or member else (False, None)
         return False, None
 
-    def schema_gaps(self, schemas=None):
+    def schema_gaps(self, schemas=None, *, include_review=False):
         """Columns one description of a table has and another lacks. Each SQL description of tables (one
         .sql file, or one Prisma `migrations/` folder applied in order) and each Prisma schema (models, @map,
         @@map) is compared once, with the schema it describes: one in use (`prisma_schemas_in_use`) when one
@@ -2119,9 +2183,10 @@ class MapHandle:
         it lacks. `schemas` replaces the map's descriptions (for example with a baseline's)."""
         from .readers.prisma import gaps
         rows = self.schemas() if schemas is None else schemas
-        return gaps([row for row in rows if not self.archived(row['file'])], self.prisma_schemas_in_use(), self.package)
+        return gaps([row for row in rows if not self.archived(row['file'])], self.prisma_schemas_in_use(), self.package,
+                    include_review=include_review)
 
-    def schema_delete_rules(self, schemas=None, *, include_details=False):
+    def schema_delete_rules(self, schemas=None, *, include_details=False, include_review=False):
         """Relations whose delete rule differs between two Prisma schemas of one database, the pairs
         `schema_gaps` compares (`readers.prisma.delete_rules`): a provider template that cascades or nulls
         where the schema in use refuses the delete, or either schema without a foreign key the other has.
@@ -2131,7 +2196,8 @@ class MapHandle:
         rows = self.schemas() if schemas is None else schemas
         rows = [dict(row, url=self._config_url(row['file'])) if row.get('kind') == 'prisma' and row['provider'] and not row['url']
                 else row for row in rows if not self.archived(row['file'])]
-        return delete_rules(rows, self.prisma_schemas_in_use(), self.package, include_details=include_details)
+        return delete_rules(rows, self.prisma_schemas_in_use(), self.package, include_details=include_details,
+                            include_review=include_review)
 
     def calls(self, *, include_reads=False, language=None):
         """Syntactic calls; optionally include symbol reads, never execution evidence."""

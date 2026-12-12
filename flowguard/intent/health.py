@@ -62,7 +62,7 @@ class Issue:
                                  # (`signals.BROKEN`): 'was a diverged copy of the reference at task start'
     held_files: tuple = ()       # files that established `held` at task start, including any removed since then
     review_sites: tuple = ()    # complete member sites supplied by the structural finding's owner
-    review_facts: tuple = ()    # position-independent writer bindings or v2 label fingerprints
+    review_facts: tuple = ()    # the finding owner's position-independent review evidence
     record_touched: bool = False  # this change touches the saved record a before finding is about, or what it names,
                                   # where `files` cannot show it (a rule whose entry it edits: `.flowguard/` is no file
                                   # of a change; a site file its exclude takes out of the map): the before line shows in
@@ -185,6 +185,175 @@ def _issue_names(sets):
     return out
 
 
+def _review_literals(values):
+    """Keep the value gate's typed equality, including booleans distinct from numbers."""
+    return tuple(sorted(((type(value).__name__, value) for value in values), key=repr))
+
+
+def _review_prisma_fields(graph, target):
+    """The mapped field and its table/namespace bindings, projected without other fields."""
+    model, _, name = target.rpartition('.')
+    rows = []
+    for table in graph._models().by_name.get(model, ()):
+        fields = [field for field in table['fields'] if field['name'] == name]
+        database = table.get('review_database')
+        if len(fields) != 1 or database is None:
+            return ()
+        field = fields[0]
+        relation = field['relation']
+        relation = (relation['name'], tuple(relation['fields']), tuple(relation['references'])) if relation else ()
+        shape = (field['type'], field['column'], field['optional'], field['list'], field['on_delete'], relation)
+        rows.append((f'{table["file"]}:{target}', table['kind'], table['table'], tuple(sorted(database.items())), shape))
+    return tuple(sorted(rows, key=lambda row: row[0]))
+
+
+def _review_prisma_source(row, evidence):
+    """The unique direct reader row for the field this mapped Prisma write names."""
+    field = row['field'].rpartition('.')[2]
+    if row.get('nested') or not row.get('schema') or not row.get('db_column'):
+        return None
+    rows = [write for write in evidence.get('writes', ()) if write.get('via') == 'prisma'
+            and write['call_line'] == row['call_line']
+            and write['accessor'] == row['accessor'] and write['method'] == row['method']
+            and write['path'] == [field]]
+    matched = [write for write in rows if all(write[key] == row[key] for key in ('node', 'line', 'column'))]
+    if len(matched) == 1 and (len(rows) == 1 or all('call_column' in write for write in rows)):
+        return matched[0]
+    return None
+
+
+def _review_value_write(graph, row):
+    """The stable written value evidence, tied to the gate's actual type/client and source occurrence."""
+    from .owners import position_spelling, row_function
+
+    identity = row_function(row)
+    site = position_spelling(graph, identity)
+    if site == identity:
+        return None
+    evidence = graph.file_facts(row['file']) or {}
+    if row.get('how') == 'prisma':
+        raw = _review_prisma_source(row, evidence)
+        parameters, hidden = graph._review_writer_scope(row, evidence)
+        if raw is None or row['receiver'] not in parameters:
+            return None
+        binding = (row['kind'], row['schema'], row['table'], row['db_column'], row['accessor'], row['receiver'])
+    elif 'container' in row:
+        rows = [item for item in evidence.get('typed_writes', ())
+                if all(item[key] == row[key] for key in ('container', 'node', 'line', 'column'))
+                and item['field'] == row['field'].rpartition('.')[2]]
+        if len(rows) != 1 or rows[0].get('refs'):
+            return None
+        raw, hidden = rows[0], set()
+        binding = (row['container'], row['prisma'], row['schema'], row['type_from'])
+    else:
+        return None
+    literals, bindings = graph._review_writer_values(dict(raw, partial=False), hidden)
+    actual = _review_literals(value for value in literals if value is not None)
+    if actual != _review_literals(row['values']):
+        return None
+    return (site, binding, row['field'], row['scope'], row['package'], bool(raw.get('partial')),
+            actual, bindings)
+
+
+def _review_enum_domain(graph, declared):
+    """Which live schemas contribute this enum and its database spellings, including split schemas."""
+    from ..structure.readers.prisma import schema_folders
+
+    model, _, name = declared['name'].rpartition('.')
+    sites, enums = [], []
+    for schema in schema_folders(graph._live_prisma()):
+        if not declared['guessed'] and schema['file'] not in declared['scope']:
+            continue
+        for table in schema['models']:
+            if table['name'] != model:
+                continue
+            types = {field['type'] for field in table['fields'] if field['name'] == name}
+            for enum in schema['enums']:
+                if enum['name'] not in types or enum['file'] not in declared['files']:
+                    continue
+                if _review_literals(field['name'] for field in enum['fields']) != _review_literals(declared['values']):
+                    continue
+                members, database = enum.get('review_members'), enum.get('review_database')
+                if members is None or database is None:
+                    return (), ()
+                site = f'{enum["file"]}:{enum["name"]}'
+                sites.append(site)
+                enums.append((site, schema['file'], schema['provider'], table['file'], tuple(sorted(database.items())),
+                              tuple(sorted(map(tuple, members)))))
+    if not enums or {site.rpartition(':')[0] for site in sites} != set(declared['files']):
+        return (), ()
+    return tuple(sites), tuple(sorted(enums))
+
+
+def _review_type_domain(graph, declared):
+    """Name the typed member's declaration and the unique source of a closed set it uses."""
+    container, _, name = declared['name'].rpartition('.')
+    sites, positions, origins = [], [], set()
+    allowed = _review_literals(declared['values'])
+    for file in declared['scope']:
+        evidence = graph.file_facts(file) or {}
+        members = []
+        for member in evidence.get('typed_fields', ()):
+            if (member['container'], member['field']) != (container, name):
+                continue
+            if member['kind'] == 'union':
+                values, origin_file, origin_name = member['values'], file, ''
+            else:
+                values, origin = graph._ts_values(member['of'], file, review=True)
+                if not values or not origin['review']:
+                    continue
+                origin_file, origin_name = origin['file'], origin['name']
+                definitions = [item for item in graph._ts_sets().get(origin_name, ()) if item['file'] == origin_file]
+                if len(definitions) != 1 or definitions[0]['kind'] == 'alias':
+                    return (), ()
+            if _review_literals(values) == allowed:
+                members.append((origin_file, origin_name, member.get('of', ''), member['optional']))
+        if len(members) != 1:
+            return (), ()
+        origin_file, origin_name, reference, optional = members[0]
+        site = f'{file}:{container}'
+        sites.append(site)
+        if origin_name:
+            sites.append(f'{origin_file}:{origin_name}')
+        origins.add(origin_file)
+        positions.append((site, name, origin_file, origin_name, reference, optional))
+    return (tuple(sites), tuple(sorted(positions))) if origins == set(declared['files']) else ((), ())
+
+
+def _review_value_basis(graph, gate, declared, items):
+    """Complete witness to this interpreted value domain and every outside-set write occurrence."""
+    kind, name = declared['kind'], declared['name']
+    fields = () if kind == 'ts-type' else _review_prisma_fields(graph, name)
+    if kind != 'ts-type' and not fields:
+        return (), ()
+    if kind == 'sql-check':
+        checks = graph.review_check_sources(name)
+        if len({namespace for _, _, _, namespace, _, _, _ in checks}) != 1:
+            return (), ()
+        domain_sites = tuple(f'{file}:{table}.{column}' for _, file, table, _, column, _, _ in checks)
+        domain = tuple((description, file, table, namespace, column, _review_literals(values), mode)
+                       for description, file, table, namespace, column, values, mode in checks)
+    elif kind == 'prisma-enum':
+        domain_sites, domain = _review_enum_domain(graph, declared)
+    else:
+        domain_sites, domain = _review_type_domain(graph, declared)
+    if not domain or any(row['function'] == '<module>' for row, _ in items):
+        return (), ()
+    writes = []
+    sites = {*domain_sites, *(site for site, *_ in fields)}
+    for row, value in items:
+        write = _review_value_write(graph, row)
+        if write is None:
+            return (), ()
+        sites.add(write[0])
+        sites.update(f'{file}:{name}' for _, _, file, name in write[-1])
+        writes.append((write, _review_literals((value,))[0]))
+    policy = (kind, gate, declared['guessed'], declared['fold'], declared.get('collation', ''),
+              tuple(sorted(declared['scope'])), tuple(sorted(declared['excluded_packages'])),
+              _review_literals(declared['values']))
+    return tuple(sorted(sites)), (policy, fields, tuple(sorted(domain, key=repr)), tuple(sorted(writes, key=repr)))
+
+
 def values(change):
     """A value written outside its declared set is a `values` finding, one member per function writing it; a member
     is new where its function writes that value outside the set more often than the baseline code did. One gate
@@ -225,14 +394,84 @@ def values(change):
                       for function, (row, written) in sorted(members.items()))
         new = frozenset(function for function, (_, written) in members.items() if then is not None
                         and any(now[key(*item)] > then[key(*item)] for item in written.values()))
+        sites, facts = (_review_value_basis(change.graph, gate, declared, items)
+                        if 'values' in change.review_families and not new else ((), ()))
         found.issues.append(Issue(issue_name, 1, f'value {name}', text, step,
                                   frozenset(row_function(row) for row, _ in items), frozenset(row['file'] for row, _ in items),
                                   family='values', subject=f'values {items[0][0]["field"]}',
-                                  parts=parts, fresh=new, detail=(f'declared at {where}',)))
+                                  parts=parts, fresh=new, detail=(f'declared at {where}',),
+                                  review_sites=sites, review_facts=facts))
     return found
 
 
 # ---- deletes that leave restricting children (Prisma) --------------------------------------------
+
+def _db_review_live(graph, file, tests, *, ignore_archives):
+    return file not in tests and not is_test_file(file) and not (ignore_archives and graph.archived(file))
+
+
+def _db_review_covered(graph, tests, *, ignore_archives):
+    """An absence is reviewable only within the production sources the readers could cover."""
+    def live(file):
+        return _db_review_live(graph, file, tests, ignore_archives=ignore_archives)
+
+    coverage = graph.capabilities()
+    unread = graph.con.execute("SELECT path FROM file WHERE coalesce(sha, '') = '' OR coalesce(parse_error, '') <> ''")
+    return not (coverage.get('root_diagnostics') or any(live(file) for (file,) in unread)
+                or any(live(file) for file in (*coverage.get('unsupported_files', ()), *graph._retired_paths))
+                or any(live(file) and schema.get('unread') for file, schema in graph._schema_rows()))
+
+
+def _db_review_model(graph, model):
+    """The unambiguous Prisma table binding, without the datasource URL or unrelated columns."""
+    from ..structure.readers.prisma import lower_first, schema_folders
+
+    models = graph._models()
+    descriptions = models.by_name.get(model, ())
+    if len(descriptions) != 1 or models.by_accessor.get(lower_first(model)) != model:
+        return None
+    description = descriptions[0]
+    database = description.get('review_database')
+    if description['kind'] != 'model' or database is None:
+        return None
+    if 'review_db_schemas' not in graph._derived:
+        schemas = [dict(schema, file=file) for file, schema in graph._schema_rows()]
+        graph._derived['review_db_schemas'] = {
+            file: (schema['provider'], tuple(sorted(schema['outputs'])))
+            for schema in schema_folders(schemas) for file in schema['files']
+        }
+    file = description['file']
+    return (f'{file}:{model}', lower_first(model), description['table'], tuple(sorted(database.items())),
+            graph._derived['review_db_schemas'][file])
+
+
+def _db_row_facts(graph, rows, *, sites):
+    """The mapped operations, without positions, expression text or unrelated argument values."""
+    from .deps import digest
+
+    operations = []
+    for row in rows:
+        how = row.get('how', 'prisma')
+        receiver = row.get('receiver') or ''
+        selector = row.get('selector')
+        if how == 'prisma':
+            evidence = graph.file_facts(row['file']) or {}
+            scope = row if 'call_line' in row else dict(row, call_line=row['line'])
+            parameters, hidden = graph._review_writer_scope(scope, evidence)
+            selector = graph._review_writer_selector(row, parameters, hidden)
+            if receiver not in parameters or selector is None:
+                return None
+            sites.update(f'{fact[1]}:{fact[2]}' for _, fact in selector if fact[0] == 'imported literal')
+        elif selector is not None:
+            selector = tuple((key, digest(value)) for key, value in selector)
+        operations.append((row['file'], row['function'], how, row['method'], row.get('kind'), row['model'],
+                           row.get('accessor'), row.get('table'), row.get('schema'), row.get('field'), row.get('db_column'),
+                           digest(receiver) if receiver else '', bool(row.get('nested')), bool(row.get('loop')), selector,
+                           tuple(row.get('keys', ())), tuple(row.get('counts', ())), tuple(row.get('loads', ())),
+                           bool(row.get('projection_only')), bool(row.get('partial')), None in (row.get('values') or ()),
+                           tuple(mark[-1] for mark in row.get('conditional', ()))))
+    return tuple(sorted(operations, key=repr))
+
 
 def _restricts(child):
     """NoAction/Restrict, or no onDelete on a relation whose key can never be null (Prisma's default
@@ -315,6 +554,67 @@ def _registry_children(change, models, parent, function, name, member, calls, ch
     return open_children, not_compared(subject, detail, finding=name, function=member, places=places, needs_review=True)
 
 
+def _delete_review(graph, parent, calls, children, open_children, creators, links, scope, tree):
+    """The actual restricting links, row origins and local operation where no cleanup was found."""
+    from .anchor_syntax import _declared_name
+    from .owners import named
+    from ..structure.store import unpack
+
+    parent_binding = _db_review_model(graph, parent)
+    if parent_binding is None or 'name' in tree.values():
+        return (), ()
+    sites, relations = set(), []
+    models = graph._models()
+    for child in children:
+        model, relation = child['child'], child['relation']
+        binding = _db_review_model(graph, model)
+        definition, description = models.field(model, relation)
+        if binding is None or definition is None or description['file'] != child['file']:
+            return (), ()
+        link = definition['relation']
+        keys = [(models.field(model, key)[0], models.field(parent, ref)[0])
+                for key, ref in zip(child['keys'], link['references'])]
+        if len(keys) != len(child['keys']) or len(keys) != len(link['references']) or any(
+                field is None for pair in keys for field in pair):
+            return (), ()
+        site = f'{child["file"]}:{model}.{relation}'
+        sites.add(site)
+        back = tuple(sorted(field['name'] for field in models.by_name[parent][0]['fields'] if field['type'] == model))
+        columns = tuple(tuple((field['name'], field['column'], field['type'], field['optional']) for field in pair)
+                        for pair in keys)
+        relations.append((site, binding, link['name'], columns, child['on_delete'], child['required'],
+                          child['nullable'], back, child in open_children.get(model, ())))
+    child_models = {child['child'] for child in children}
+    related = {parent, *child_models}
+    relevant = [row for row in scope if row.get('model') in related or row.get('model') is None]
+    if any(row.get('kind') == 'sql:?' or row.get('how') == 'prisma' and not row.get('model')
+           or row.get('model') in related and not row.get('projection_only') and
+           (row.get('unclear') or row.get('unresolved') or row.get('unresolved_fields') or row.get('selector', ()) is None)
+           for row in relevant):
+        return (), ()
+    covered = {(row['file'], row.get('call_line', row['line']), '.'.join((row['receiver'], row['accessor'], row['method'])))
+               for row in scope if row.get('model') and row.get('accessor') and row.get('receiver')}
+    for ident in tree:
+        node = graph.con.execute("SELECT file,qual,raw FROM node WHERE id=? AND kind IN ('function','method')", (ident,)).fetchone()
+        if node is None:
+            return (), ()
+        file, qual, raw = node
+        symbol = _declared_name(file, qual, unpack(raw))
+        sites.add(f'{file}:{symbol}')
+        if any(not call.get('resolved') and (file, call['line'], call['text']) not in covered
+               for call in (graph.file_facts(file) or {}).get('syntax_calls', ()) if named(call['node']) == ident):
+            return (), ()
+    self_keys = {key for child in children if child['child'] == parent and child['nullable'] for key in child['keys']}
+    operations = tuple(_db_row_facts(graph, rows, sites=sites) for rows in (
+        calls, (row for row in relevant if row.get('model')),
+        (row for model in child_models for row in creators.get(model, ())),
+        (row for key in self_keys for row in links.get((parent, key), ())),
+    ))
+    if any(group is None for group in operations):
+        return (), ()
+    return tuple(sorted(sites)), (parent_binding, tuple(sorted(relations)), *operations)
+
+
 def deletes(change):
     """A Prisma delete of a parent whose restricting children (NoAction/Restrict) are not deleted, nulled
     or counted anywhere in the same operation: the function's callers three levels up and what they call
@@ -328,17 +628,22 @@ def deletes(change):
     models = graph._models()
     if not models.by_name:
         return found
-    rows = [row for row in change.writes() if row.get('how') in ('prisma', 'sql') and row.get('model')]
+    writes = [row for row in change.writes() if row.get('how') in ('prisma', 'sql')]
+    rows = [row for row in writes if row.get('model')]
     tests = {path for (path,) in graph.con.execute('SELECT path FROM file WHERE is_test = 1')}
     # A table no production code creates or updates rows in (only deletes or counts them) holds no rows the
     # code makes; its restricting relations are left out.
-    created = {row['model'] for row in rows if row['file'] not in tests and not is_test_file(row['file'])
-               and (row['kind'] in CREATING or row['kind'].startswith(('nested:create', 'nested:upsert', 'nested:update',
-                                                                       'nested:connectOrCreate')))}
-    queries = [row for row in graph.queries() if row.get('model')]
+    created = {}
+    for row in rows:
+        if (row['file'] not in tests and not is_test_file(row['file']) and
+                (row['kind'] in CREATING or row['kind'].startswith(
+                    ('nested:create', 'nested:upsert', 'nested:update', 'nested:connectOrCreate')))):
+            created.setdefault(row['model'], []).append(row)
+    all_queries = graph.queries()
+    queries = [row for row in all_queries if row.get('model')]
     registry = None
     by_function = {}
-    for row in [*rows, *queries]:
+    for row in [*writes, *all_queries]:
         by_function.setdefault(row_function(row), []).append(row)
     groups = {}
     for row in rows:
@@ -346,10 +651,14 @@ def deletes(change):
             continue
         groups.setdefault((row['file'], row['function'], row['model'], row_function(row)), []).append(row)
     # Rows production code creates or keeps with a self reference set (`parentDemandId: id`): a tree of that table.
-    trees = {(row['model'], row['field']) for row in rows if row['file'] not in tests and not is_test_file(row['file'])
-             and (row['kind'] in CREATING or row['kind'] == 'connect' or row['kind'].startswith(('nested:create', 'nested:upsert',
-                                                                                                  'nested:connect')))
-             and not (row.get('values') and not row.get('partial') and all(value is None for value in row['values']))}
+    trees = {}
+    for row in rows:
+        if (row['file'] not in tests and not is_test_file(row['file'])
+                and (row['kind'] in CREATING or row['kind'] == 'connect'
+                     or row['kind'].startswith(('nested:create', 'nested:upsert', 'nested:connect')))
+                and not (row.get('values') and not row.get('partial') and all(value is None for value in row['values']))):
+            trees.setdefault((row['model'], row['field']), []).append(row)
+    complete = 'delete' in change.review_families and groups and _db_review_covered(graph, tests, ignore_archives=False)
     for (file, function, parent, ident), calls in sorted(groups.items()):
         # A self relation whose parent key can be null (a tree's parent: the root has none) is read only for a
         # delete of one row, outside a loop, of a table whose rows code links into a tree: a deleteMany or a
@@ -361,9 +670,9 @@ def deletes(change):
         if not children:
             continue
         tree = operation(graph, ident)
+        scope = [item for node in tree for item in by_function.get(node, ())]
         own = {(row['file'], row['call_line']) for row in calls}      # a delete never handles its own children
-        near = [item for node in tree for item in by_function.get(node, ())
-                if (item['file'], item.get('call_line')) not in own]
+        near = [item for item in scope if item.get('model') and (item['file'], item.get('call_line')) not in own]
         back = {field['name'] for description in models.by_name.get(parent, []) for field in description['fields']}
         open_children = {}
         for child in children:
@@ -375,6 +684,7 @@ def deletes(change):
         if not open_children:
             continue
         name, member = f'delete:{file}:{function}:{parent}', named(ident)
+        unchecked = None
         if registry is None:
             registry = graph._delete_registry(queries)
         if registry:
@@ -407,10 +717,14 @@ def deletes(change):
                 + (' (calls resolved by name)' if by_name else ''))
         detail.extend(f'{child} ({", ".join(relation["keys"])}, {relation["on_delete"] or "Restrict"})'
                       for child, relations in open_children.items() for relation in relations)
+        sites, facts = ((), ())
+        if complete and not fresh and unchecked is None:
+            sites, facts = _delete_review(graph, parent, calls, children, open_children, created, trees, scope, tree)
         found.issues.append(Issue(name, 4, f'delete {parent} ({function})', text, step,
                                   frozenset({member}), frozenset({file}),
                                   family='delete', subject=f'delete {parent}', parts=((member, place(calls[0]), what, step),),
-                                  fresh=frozenset({member}) if fresh else frozenset(), detail=tuple(detail)))
+                                  fresh=frozenset({member}) if fresh else frozenset(), detail=tuple(detail),
+                                  review_sites=sites, review_facts=facts))
     return found
 
 
@@ -479,13 +793,28 @@ def _gap_key(item):
     return item['table'].casefold(), item['description'], item['schema']
 
 
+def _schema_review(graph, rows):
+    proofs = [row.get('review') for row in rows]
+    if not proofs or any(proof is None for proof in proofs):
+        return {}
+    checked = graph._derived.setdefault('review_schema_inputs', {})
+    for path in sorted({path for proof in proofs for path in proof['files']}):
+        if path not in checked:
+            mapped = graph.con.execute('SELECT sha, parse_error FROM file WHERE path = ?', (path,)).fetchone()
+            checked[path] = bool(mapped and mapped[0] and not mapped[1])
+        if not checked[path]:
+            return {}
+    return dict(review_sites=tuple(sorted({site for proof in proofs for site in proof['sites']})),
+                review_facts=tuple(proof['facts'] for proof in proofs))
+
+
 def columns(change):
     """Columns (and tables) one description has and another lacks (`MapHandle.schema_gaps()`): one issue per pair of
     descriptions with every table and column, new when this change adds a gap; a SQL description touches it only
     where this change edits the statements of one of those tables (`sql_touched`)."""
     found = _findings()
     found.ran.add('columns')
-    gaps = change.graph.schema_gaps()
+    gaps = change.graph.schema_gaps(include_review='columns' in change.review_families)
     if not gaps:
         return found
     before = None
@@ -522,7 +851,8 @@ def columns(change):
                                                                        {item['table'].casefold() for item in items}),
                                   family='columns', subject=f'columns {description} against {schema}',
                                   parts=(('', description, 'lacks ' + '; '.join(_ascii_part(part) for part in parts), step),),
-                                  fresh=frozenset({''}) if fresh else frozenset()))
+                                  fresh=frozenset({''}) if fresh else frozenset(),
+                                  **_schema_review(change.graph, items)))
     return found
 
 
@@ -540,7 +870,7 @@ def delete_rules(change):
     from .owners import _counted
     found = _findings()
     found.ran.add('ondelete')
-    rules = change.graph.schema_delete_rules(include_details=True)
+    rules = change.graph.schema_delete_rules(include_details=True, include_review='ondelete' in change.review_families)
     if not rules:
         return found
 
@@ -599,7 +929,7 @@ def delete_rules(change):
                                   _schema_files(change.graph, schema, description),
                                   family='ondelete', subject=f'onDelete {description} against {schema}',
                                   parts=(('', description, what, step),), fresh=frozenset({''}) if fresh else frozenset(),
-                                  detail=tuple(detail)))
+                                  detail=tuple(detail), **_schema_review(change.graph, (item,))))
     return found
 
 
@@ -1167,6 +1497,60 @@ def _baseline_queries(change, models):
 UNCREATED_KEPT = 3          # task-start places an uncreated line names; more are counted
 
 
+def _unknown_creator_targets(graph, writes, tests):
+    """Models whose absence of creation cannot be established by the mapped write facts."""
+    models = graph._models()
+    unknown = {model for file, schema in graph._schema_rows() if schema.get('kind') == 'sql'
+               and _db_review_live(graph, file, tests, ignore_archives=True)
+               for change in schema['changes'] if change['verb'] == 'copy'
+               for model in models.by_table.get(change['table'].casefold(), ())}
+    nested = set()
+    for row in writes:
+        how = row.get('how')
+        if how not in ('sql', 'prisma') or not _db_review_live(graph, row['file'], tests, ignore_archives=True):
+            continue
+        if how == 'sql':
+            if row['kind'] == 'sql:?':
+                return models.by_name.keys()
+            if row['kind'] == 'sql:insert' and not row.get('model'):
+                unknown.update(models.by_table.get((row.get('table') or '').casefold(), ()))
+        elif row['kind'].removeprefix('nested:') in (*CREATING, 'upsert', 'connectOrCreate') and row.get('unclear'):
+            # An opaque create/upsert/update payload can hide nested creation through its model's relations.
+            if not row.get('model'):
+                return models.by_name.keys()
+            pending = [row['model']]
+            while pending:
+                target = pending.pop()
+                if target not in nested:
+                    nested.add(target)
+                    pending.extend(field['type'] for description in models.by_name.get(target, ()) for field in description['fields']
+                                   if field['type'] in models.by_name)
+    return unknown | nested
+
+
+def _uncreated_review(graph, model, verbs):
+    """The scoped absence of a creator and every production operation using the table."""
+    from .owners import row_function
+
+    binding = _db_review_model(graph, model)
+    if binding is None:
+        return (), ()
+    sites = {binding[0]}
+    operations = []
+    for verb, rows in sorted(verbs.items()):
+        facts = _db_row_facts(graph, rows, sites=sites)
+        if facts is None:
+            return (), ()
+        operations.append((verb, facts))
+        for row in rows:
+            symbol = row_function(row).partition(':')[2]
+            if not symbol:
+                return (), ()
+            sites.add(f'{row["file"]}:{symbol}')
+    return tuple(sorted(sites)), (binding, tuple(operations),
+                                  'no production create, upsert or INSERT in the mapped sources')
+
+
 def uncreated(change):
     """A Prisma model production code reads or deletes (also updates) while no production code or live SQL in the
     files FlowGuard reads makes its rows (create, createMany, upsert, a nested create, INSERT): the rows come from
@@ -1190,7 +1574,8 @@ def uncreated(change):
                 members.setdefault(row_function(row), (row, []))[1].append(verb)
         return members
 
-    uses = _uses(graph, graph._models(), change.writes(), graph.queries())
+    writes = change.writes()
+    uses = _uses(graph, graph._models(), writes, graph.queries())
     then = None
     if uses and change.baseline and not change.baseline_paths():
         then = {model: members_of(verbs) for model, verbs in uses.items()}
@@ -1198,6 +1583,9 @@ def uncreated(change):
         models = change.baseline_definitions().models
         then = {model: members_of(verbs)
                 for model, verbs in _uses(graph, models, change.baseline_writes(), _baseline_queries(change, models)).items()}
+    tests = _test_files(graph) if uses else set()
+    complete = 'uncreated' in change.review_families and uses and _db_review_covered(graph, tests, ignore_archives=True)
+    unknown = _unknown_creator_targets(graph, writes, tests) if complete else ()
     for model, verbs in sorted(uses.items()):
         text = (f'Rows of {model}: ' + ', '.join(f'{verb} {_places(verbs[verb])}' for verb in ('read', 'delete', 'update') if verb in verbs)
                 + f'; no create/upsert/INSERT of {model} found in the files FlowGuard reads')
@@ -1216,12 +1604,14 @@ def uncreated(change):
         parts = tuple((function, place(row), ' and '.join(verb + 's' for verb in dict.fromkeys(done)) + f' {model}; no creator found'
                        + (earlier if function not in old else ''), step)
                       for function, (row, done) in sorted(members.items()))
+        fresh = frozenset(set(members) - set(old)) if then is not None else frozenset()
+        sites, facts = _uncreated_review(graph, model, verbs) if complete and model not in unknown and not fresh else ((), ())
         found.issues.append(Issue(f'uncreated:{model}', 7, f'row creation {model}', text, step,
                                   frozenset(row_function(row) for items in verbs.values() for row in items),
                                   frozenset(row['file'] for items in verbs.values() for row in items),
                                   family='uncreated',
                                   subject=f'uncreated {model}', parts=parts,
-                                  fresh=frozenset(set(members) - set(old)) if then is not None else frozenset()))
+                                  fresh=fresh, review_sites=sites, review_facts=facts))
     return found
 
 
@@ -1364,7 +1754,10 @@ def finding_places(issue):
 
 LEGACY_REVIEW_VERSION = 'structure-v1:'
 REVIEW_VERSION = 'structure-v2:'
-REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
+LEGACY_REVIEW_FAMILIES = frozenset({'copies', 'labels', 'writers'})
+REVIEW_FAMILIES = LEGACY_REVIEW_FAMILIES | {
+    'columns', 'declarations', 'delete', 'ondelete', 'pair', 'uncreated', 'values',
+}
 
 
 def review_version(fingerprint):
@@ -1384,7 +1777,8 @@ def review_proof(graph, matches, *, version=REVIEW_VERSION):
         return '', 'the structural finding is absent' if not matches else 'the finding name identifies several groups'
     issue = matches[0]
     sites = issue.review_sites
-    if issue.family not in REVIEW_FAMILIES or not sites or len(sites) != len(set(sites)):
+    families = LEGACY_REVIEW_FAMILIES if version == LEGACY_REVIEW_VERSION else REVIEW_FAMILIES
+    if issue.family not in families or not sites or len(sites) != len(set(sites)):
         return '', 'the current structural check cannot prove every member'
     if issue.fresh:
         return '', 'the finding has a member this task introduced'
@@ -1410,9 +1804,14 @@ def _review_member_facts(graph, issue, source_hashes):
         if tuple(table[0] for table in issue.review_facts) != issue.review_sites:
             return (), 'the current label check cannot prove every table'
         return issue.review_facts, ''
-    pins = tuple((site, site_pin(graph, site)) for site in issue.review_sites)
+    extended = issue.family not in LEGACY_REVIEW_FAMILIES
+    pins = tuple((site, site_pin(graph, site, review=extended)) for site in issue.review_sites)
     if any(pin is None for _, pin in pins):
         return (), 'the current structural check cannot prove every member declaration'
+    if extended:
+        if not issue.review_facts:
+            return (), 'the current structural check cannot prove the defining facts'
+        return issue.review_facts, ''
     shapes = _review_function_syntax(graph, issue.nodes, source_hashes)
     if shapes is None:
         return (), 'the current structural check cannot prove every member syntax'
@@ -1533,13 +1932,21 @@ def review_matches(graph, issues, entries):
     return result
 
 
-def _review_site_touched(change, resolve, site, functions):
+def _review_site_touched(change, resolve, site, functions, *, extended):
     from . import sources
 
     path, _, symbol = site.rpartition(':')
-    nodes, files, problem = resolve(site, include_writers=False)
+    nodes, files, problem = resolve(site, include_writers=False, review=extended)
     if nodes & functions:
         return True
+    if extended:
+        if path not in change.baseline_paths() and path not in change.newly_excluded()[0]:
+            return False
+        old_path = next((old for old, new in change.renamed().items() if new == path), path)
+        before = sources.historical_site_pin(change.graph, change.baseline, f'{old_path}:{symbol}',
+                                             change.module(old_path), lambda: change.baseline_definitions().models,
+                                             review=True)
+        return before != sources.site_pin(change.graph, site, review=True)
     if problem:
         removed = path in change.baseline_paths() and not (change.graph.root / path).exists()
         if removed or path in change.renamed() or path in change.newly_excluded()[0]:
@@ -1564,7 +1971,7 @@ def _review_site_touched(change, resolve, site, functions):
 
 def add_expired_reviews(change, found, *, everything):
     """Record expiry only on a review's still-open structural identity and locate its daily notice."""
-    from . import signals, sources
+    from . import owners, signals, sources
 
     expired = {}
     for name, _ in found.summary['backlog']:
@@ -1579,10 +1986,11 @@ def add_expired_reviews(change, found, *, everything):
         earlier = sources.catalog(change.cfg, change.baseline).known
         resolve = sources.site_resolver(change.graph, change)
 
-    def site_touched(site):
-        if site not in touched:
-            touched[site] = _review_site_touched(change, resolve, site, found.touched_functions)
-        return touched[site]
+    def site_touched(site, extended):
+        key = site, extended
+        if key not in touched:
+            touched[key] = _review_site_touched(change, resolve, site, found.touched_functions, extended=extended)
+        return touched[key]
 
     reported = set()
     for entry in found.review_entries:
@@ -1594,7 +2002,14 @@ def add_expired_reviews(change, found, *, everything):
         previous = earlier.get(entry.id)
         record_touched = previous is None or any(getattr(previous, key) != getattr(entry, key)
                                                 for key in sources.KNOWN_KEYS)
-        changed = () if everything else tuple(site for site in sites if site_touched(site))
+        changed = ()
+        if not everything:
+            extended = issues[0].family not in LEGACY_REVIEW_FAMILIES
+            changed = tuple(site for site in sites if site_touched(site, extended))
+            if not changed and issues[0].family == 'pair':
+                registration = owners.pair_review_registration(change, issues[0])
+                if registration:
+                    changed = (registration,)
         if everything or record_touched or changed:
             places = changed or sites
             location = f' ({places[0]})' if changed else ''
