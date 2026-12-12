@@ -360,6 +360,12 @@ b1056822227efec8e21ae629e4f89ee5f4758357c6d8c90e78d896ff4a5f01a9  ./reviewed-nat
 19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/spot9.receipt
 19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061  ./reviewed-native-failure/spot90.receipt
 a784e0bb32176863fe49004459a96c98c4c45866eb133969b313f746cb3ecb2f  ./reviewed-native-failure/verification.md
+79215ca2e8c7a609b960cb3e604bfafa29fba6dd9b0c97dd806becbe18d4389c  ./reviewed-question-brief-fixture/failed-attempt-summary.md
+e3e9ac5de046ece4e7d861a32895a8b52479d146b5b275b600bf56ee9e15566b  ./reviewed-question-brief-fixture/final-scoped.json
+7ab6ba34d226a58527b0941a81c32c84fe6beb94bb272b8e2ce49f6f03af2df8  ./reviewed-question-brief-fixture/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./reviewed-question-brief-fixture/ledger.receipt
+03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8  ./reviewed-question-brief-fixture/reproduction.receipt
+f3b343300ba1559bfde5c8bef6d95b85121e982708163143e8c6dbac4510ab1e  ./reviewed-question-brief-fixture/verified-candidate-identity.txt
 8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./reviewed-question-brief/author-focused.receipt
 a305ab0e70c94b36e81b419c3ac3054b4e056b3f4a506b6b1dcfe1b8cac67124  ./reviewed-question-brief/brief-counts.json
 1314b45483d3c680fcb0a57fa960b778cbc671cc6b65812593809e12a01ce096  ./reviewed-question-brief/final-scoped.json
