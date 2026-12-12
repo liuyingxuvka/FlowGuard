@@ -262,6 +262,88 @@ def python_handler_sites(cfg, graph):
     return files
 
 
+def _observed_handlers(cfg, evidence):
+    """Validate the saved inventory before using any path or attributing a missed handler to a test."""
+    from ..map.common import content_digest
+
+    sources = evidence.get('sources')
+    commit = evidence.get('commit')
+    if (not isinstance(sources, dict) or not sources or 'commit' not in evidence
+            or commit is not None and (not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', commit))):
+        raise MapError('invalid handler observation header')
+
+    def printable(value):
+        return isinstance(value, str) and value and value.isprintable()
+
+    sites = {}
+    files = set()
+    for row in evidence['sites']:
+        if not isinstance(row, list) or len(row) != 3:
+            raise MapError('invalid handler observation row')
+        key, line, tests = row
+        if (not printable(key) or type(line) is not int or line < 1
+                or tests is not None and (not isinstance(tests, list) or not all(map(printable, tests)))):
+            raise MapError('invalid handler observation site')
+        file, _, owner = key.partition(':')
+        function, _, caught = owner.partition(':')
+        if file not in sources or not function or not caught or (file, line, owner) in sites:
+            raise MapError('invalid handler observation location')
+        files.add(file)
+        sites[file, line, owner] = tests
+    if files != sources.keys():
+        raise MapError('invalid handler observation inventory')
+    covered, changed = _scope(cfg), set()
+    for file, sha in sources.items():
+        source = cfg.root / file
+        if (not covered(file) or Path(file).anchor or '..' in Path(file).parts or language_for(file) != 'python'
+                or source.resolve() != source or not isinstance(sha, str) or not re.fullmatch('[a-f0-9]{64}', sha)):
+            raise MapError('invalid handler observation path or digest')
+        if not source.is_file() or content_digest(source) != sha:
+            changed.add(file)
+    return {site: tests for site, tests in sites.items() if site[0] not in changed}, sorted(changed)
+
+
+def handler_report(cfg, *, runs=None):
+    """Keep complete observations separate from the last pytest selection. Only show --last lists locations."""
+    from . import cache as saved
+
+    label = 'Python handler reach: '
+    try:
+        evidence = saved.handler_reach(cfg)
+        if evidence is None:
+            if not path(cfg).is_file():
+                return []
+            previous = saved.previous_pytest(cfg) if runs is None else next((r for r in runs if r['scope'] == saved.REPO), None)
+            if not previous or previous.get('run') != 'pytest' or previous.get('stamp') is None:
+                return []
+            version = previous.get('version')
+            origin = f' (last full pytest: FlowGuard {version})' if version else ''
+            return [label + f'unknown{origin}; no complete observation. Run the full suite on Python 3.12 or later.']
+        if not evidence.get('ledger') or evidence['ledger'] != reach_digest(cfg):
+            return [label + 'unknown; ledger changed since the last observation. Run the full suite on Python 3.12 or later.']
+        sites, changed = _observed_handlers(cfg, evidence)
+    except (MapError, OSError, RuntimeError) as error:
+        return [label + 'unknown; ' + ' '.join(str(error).splitlines())]
+
+    head = (evidence['commit'] or 'uncommitted')[:12]
+    counts = 'unknown'
+    if sites:
+        reached = sum(bool(tests) for tests in sites.values())
+        unseen = sum(tests == [] for tests in sites.values())
+        counts = f'{reached} reached, {unseen} not reached, {len(sites) - reached - unseen} unobserved'
+    if changed:
+        counts += f', {len(changed)} changed file{"s" if len(changed) != 1 else ""} excluded'
+    summary = f'{label}{counts} (last complete observation at {head}; active test thread only, no subprocesses)'
+    if runs is None:
+        return [summary + ' -> python -m flowguard show --last']
+    lines = [summary, *(f'unknown: {file} (source changed since observation)' for file in changed)]
+    for (file, line, owner), tests in sorted(sites.items()):
+        status = 'unobserved' if tests is None else 'reached' if tests else 'not reached'
+        suffix = ' by ' + ', '.join(tests) if tests else ''
+        lines.append(f'{status}: {file}:{line} {owner}{suffix}')
+    return lines
+
+
 def _fallback_rows(rows):
     found = {}
     for row in sorted(rows, key=lambda row: (row['file'], row['line'])):

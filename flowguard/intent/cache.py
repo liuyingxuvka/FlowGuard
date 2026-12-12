@@ -768,6 +768,22 @@ def observations(cfg):
         raise MapError('historical observations could not be read; run tests to rebuild them') from error
 
 
+def previous_pytest(cfg):
+    """Read only the repo slot. A damaged partial report has no bearing on the ledger check."""
+    from ..structure.store import MapCacheError
+    path = cfg.cache / 'task.sqlite'
+    with task_reader(path) as con:
+        if con is None:
+            return None
+        try:
+            run = _stored_run(con, REPO)
+            if run is not None and (not isinstance(run, dict) or 'stamp' not in run or 'run' not in run):
+                raise ValueError('invalid repository report')
+            return run
+        except (ValueError, TypeError) as error:
+            raise MapCacheError(path, 'repository report could not be read', error) from error
+
+
 def handler_reach(cfg):
     """The most recent complete observation survives partial runs and ordinary report replacement."""
     from ..structure.store import MapCacheError

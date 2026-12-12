@@ -430,3 +430,132 @@ def test_an_already_loaded_cache_wrapper_keeps_the_original_handler(reach_projec
         return
     calls, = [tests for key, _, tests in receipt['sites'] if key == 'shop.py:read:DéjàVu']
     assert calls == ['test_shop.py::test_repeat[1]']
+
+
+def _reach_views(cfg, capsys):
+    from flowguard.intent import cli
+    capsys.readouterr()
+    assert cli.ledger(cfg, 'check') == 0
+    summary = capsys.readouterr().out
+    assert cli.show_last(cfg) == 0
+    details = capsys.readouterr().out
+    return summary, details
+
+
+def test_handler_report_counts_only_observed_sites_and_keeps_the_complete_run(reach_project, capsys):
+    cfg = load_config(reach_project)
+    head = git_output(reach_project, 'rev-parse', 'HEAD').strip()
+    _calls(reach_project)
+    summary, details = _reach_views(cfg, capsys)
+    if not hasattr(sys, 'monitoring'):
+        assert handler_reach(cfg) is None
+        assert 'Python handler reach: unknown' in summary and 'Python 3.12' in summary
+        assert 'not reached:' not in details
+        return
+    counts = [line for line in summary.splitlines() if line.startswith('Python handler reach:')]
+    assert len(counts) == 1
+    assert all(text in counts[0] for text in ('4 reached', '1 not reached', '1 unobserved', 'subprocess', head[:12],
+                                               'show --last')), counts
+    assert 'shop.py:unseen' not in summary and 'test_repeat' not in summary
+    assert counts[0].partition(' -> ')[0] in details
+    assert 'not reached: shop.py:24' in details and 'unseen' in details
+    assert 'unobserved: offline.py:3' in details and 'not reached: offline' not in details
+    for line, test in ((15, 'test_repeat[2]'), (18, 'test_next_handler')):
+        row, = [s for s in details.splitlines() if s.startswith(f'reached: shop.py:{line} ')]
+        assert 'twice' in row and 'test_shop.py::' + test in row
+    _calls(reach_project, '-k', 'test_normal')
+    after, partial = _reach_views(cfg, capsys)
+    assert counts[0] in after and 'not reached: shop.py:24' in partial
+    assert 'reached: shop.py:15 ' in partial and partial.count('Python handler reach:') == 1
+
+
+def _saved_site(root, *, edit=None):
+    from flowguard.intent import cache, ledger
+    from flowguard.map.common import content_digest
+    cfg = load_config(root)
+    evidence = dict(ledger=ledger.reach_digest(cfg), commit=None,
+                    sources={'shop.py': content_digest(root / 'shop.py')},
+                    sites=[['shop.py:unseen:TypeError', 24, []]])
+    if edit:
+        edit(evidence)
+    with cache.task_writer(cfg) as con:
+        cache.put_meta(con, 'python_handler_reach', json.dumps(evidence))
+    return cfg
+
+
+@pytest.mark.parametrize('changed', ['ledger', 'source', 'removed', 'older', 'invalid', 'escape', 'empty', 'encoding'])
+def test_handler_report_never_calls_old_unknown_or_corrupt_evidence_untested(reach_project, changed, capsys):
+    from flowguard.intent import cache
+    def change(data):
+        if changed == 'invalid':
+            data['sites'][0][-1] = False
+        elif changed == 'empty':
+            data['sites'][0][0] = 'shop.py::'
+        elif changed == 'encoding':
+            data['sources'] = {'\ud800.py': data['sources']['shop.py']}
+            data['sites'][0][0] = '\ud800.py:unseen:TypeError'
+        elif changed == 'escape':
+            data['sources'] = {'../shop.py': data['sources']['shop.py']}
+            data['sites'][0][0] = '../shop.py:unseen:TypeError'
+    cfg = _saved_site(reach_project, edit=change)
+    if changed == 'older':
+        with cache.task_writer(cfg) as con:
+            con.execute("DELETE FROM meta WHERE k='python_handler_reach'")
+            cache.save_last(con, dict(scope='repo', version='7.0.0', stamp=1.0, run='pytest', baseline='a' * 40,
+                                      baseline_kind='task', title='Earlier tests', seconds=0.0, pytest=None,
+                                      lines=[], ignored=0, compared=[]))
+    elif changed == 'ledger':
+        record = reach_project / '.flowguard/ledger.toml'
+        record.write_bytes(record.read_bytes() + b'\n')
+    elif changed == 'source':
+        source = reach_project / 'shop.py'
+        source.write_bytes(b'# newer source\n' + source.read_bytes())
+    elif changed == 'removed':
+        (reach_project / 'shop.py').unlink()
+    from flowguard.intent import cli
+    capsys.readouterr()
+    code = cli.ledger(cfg, 'check')
+    assert code == (1 if changed == 'removed' else 0)
+    summary = capsys.readouterr().out
+    assert cli.show_last(cfg) == 0
+    details = capsys.readouterr().out
+    if changed in ('source', 'removed'):
+        [count] = [s for s in summary.splitlines() if s.startswith('Python handler reach:')]
+        assert '1 changed file excluded' in count and 'shop.py' not in count and 'show --last' in count
+        assert 'unknown: shop.py (source changed since observation)' in details
+    for view in (summary, details):
+        assert 'Python handler reach: unknown' in view, view
+        assert 'not reached:' not in view and '0 reached' not in view, view
+        if changed == 'older':
+            assert '7.0.0' in view and 'Python 3.12' in view
+        if changed in ('invalid', 'escape', 'empty', 'encoding'):
+            assert 'invalid handler observation' in view
+
+
+@pytest.mark.parametrize('slot, raw', [('last_lines:partial', '{'), ('last_lines', '{}'), ('last_lines', '[')])
+def test_unrelated_or_broken_run_cannot_block_ledger_check(reach_project, capsys, slot, raw):
+    from flowguard.intent import cache, cli
+    cfg = load_config(reach_project)
+    with cache.task_writer(cfg) as con:
+        cache.put_meta(con, slot, raw)
+    capsys.readouterr()
+    assert cli.ledger(cfg, 'check') == 0
+    summary = capsys.readouterr().out
+    assert '0 red, 0 unverified' in summary
+    assert ('Python handler reach: unknown' in summary) == (slot == 'last_lines')
+
+
+def test_changed_source_does_not_erase_other_files_observed_by_the_same_run(reach_project, capsys):
+    from flowguard.map.common import content_digest
+
+    def pair(data):
+        data['sources']['offline.py'] = content_digest(reach_project / 'offline.py')
+        data['sites'].append(['offline.py:missing:TypeError', 3, ['test_import.py::test_offline']])
+
+    cfg = _saved_site(reach_project, edit=pair)
+    source = reach_project / 'shop.py'
+    source.write_bytes(b'# moved\n' + source.read_bytes())
+    summary, details = _reach_views(cfg, capsys)
+    assert '1 reached, 0 not reached' in summary and '1 changed file' in summary
+    assert 'reached: offline.py:3 missing:TypeError by test_import.py::test_offline' in details
+    assert 'shop.py:24' not in details and 'shop.py' in details and 'source changed' in details
