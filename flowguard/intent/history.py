@@ -254,11 +254,12 @@ def _compare_question(history, revision, sites, current_pin):
     return KnownPin('fresh', f'code still matches this question at {revision[:7]}', detail)
 
 
-def _compare_known(cfg, graph, entries, context, pending):
+def _compare_known(cfg, graph, entries, context, pending, raw):
     from .sources import KNOWN, KNOWN_KEYS, _bytes_at, known_spans, live_site_pins
 
     head, boundaries = context
-    raw = _bytes_at(cfg, None, KNOWN)
+    if raw is None:
+        raw = _bytes_at(cfg, None, KNOWN)
     current = _known_content(raw)
     blob = git_path_object(cfg.root, head, KNOWN)
     held = git_run(cfg.root, 'cat-file', 'blob', blob).stdout if blob else None
@@ -303,7 +304,7 @@ def _compare_known(cfg, graph, entries, context, pending):
     return compared
 
 
-def known_pins(cfg, graph, entries):
+def known_pins(cfg, graph, entries, *, raw=None):
     """Pulled evidence for active owner questions. A Git failure is named and cannot reset a question's age."""
     from .cache import put_meta
     from ..structure.store import UnreadableConfig
@@ -317,11 +318,11 @@ def known_pins(cfg, graph, entries):
             if problem:
                 return {entry.id: KnownPin('unavailable', problem) for entry in ask}
             pending = {}
-            result = _compare_known(cfg, graph, ask, context, pending)
+            result = _compare_known(cfg, graph, ask, context, pending, raw)
             if result is None or _known_pin_context(cfg.root, verify=True)[0] != context:
                 return {entry.id: KnownPin('unavailable', 'not pinned: Git or the question changed during comparison')
                         for entry in ask}
-            if pending:
+            if pending and not graph._read_only:
                 with graph.con:
                     for key, value in pending.items():
                         put_meta(graph.con, key, json.dumps(value))

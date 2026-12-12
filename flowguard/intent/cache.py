@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 import json
 import os
@@ -854,13 +854,15 @@ def _read_task_preview(raw):
         return None
 
 
-def reuse_task_preview(cfg, baseline, prove):
-    """Return a preview proved against this map, retagging its brief context for a new commit of the same tree."""
+def reuse_task_preview(cfg, baseline, prove, scope):
+    """Keep the proved map snapshot in scope, retagging the preview for a new commit of the same tree."""
     from ..structure import store
     path = cfg.cache / 'map.sqlite'
     if not path.is_file():
         return None
-    with _read_only(path) as con, con:
+    with ExitStack() as opened:
+        con = opened.enter_context(_read_only(path))
+        opened.enter_context(con)
         con.execute('BEGIN')
         if not store._ready(con):
             return None
@@ -875,16 +877,25 @@ def reuse_task_preview(cfg, baseline, prove):
         if rows.get('build') != context[3] or prove(con) != evidence:
             return None
         latest = json.loads(rows[STRUCTURE]) if STRUCTURE in rows else {}
-    context[2] = baseline
-    if latest.get('backlog_context') != context:
-        with closing(store.connect(path)) as con, con:
-            begin_write(con)
-            current = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
-            if current != rows:
+        context[2] = baseline
+        if latest.get('backlog_context') != context:
+            opened.close()
+            con = opened.enter_context(closing(store.connect(path)))
+            with con:
+                begin_write(con)
+                current = dict(con.execute("SELECT k,v FROM meta WHERE k IN (?, 'build', 'task_backlog_preview')", (STRUCTURE,)))
+                if current != rows:
+                    return None
+                version = con.execute('PRAGMA data_version').fetchone()
+                save_structure(con, summary)
+                save_task_preview(con, summary, evidence)
+            opened.enter_context(con)
+            con.execute('BEGIN')
+            generation = con.execute("SELECT v FROM meta WHERE k='build'").fetchone()
+            if generation != (context[3],) or con.execute('PRAGMA data_version').fetchone() != version:
                 return None
-            save_structure(con, summary)
-            save_task_preview(con, summary, evidence)
-    return summary
+        scope.enter_context(opened.pop_all())
+        return summary, con
 
 
 def map_generation(graph):

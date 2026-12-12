@@ -369,6 +369,7 @@ class Catalog:
     known: dict = field(default_factory=dict)
     issues: list = field(default_factory=list)
     rule_bytes: bytes | None = field(default=None, repr=False, compare=False)
+    known_bytes: bytes | None = field(default=None, repr=False, compare=False)
 
 
 def catalog_files(cfg):
@@ -664,14 +665,16 @@ def working_catalog(change):
     return change.held('working catalog', lambda: catalog(change.cfg))
 
 
-def _read_catalog(cfg, revision):
+def _read_catalog(cfg, revision, *, contents=None):
     result = Catalog()
     for name, table in ((RULES, 'rule'), (KNOWN, 'known')):
-        raw = _bytes_at(cfg, revision, name)
+        raw = _bytes_at(cfg, revision, name) if contents is None else contents[name]
         if raw is None:
             continue
         if name == RULES:
             result.rule_bytes = normalize_newlines(raw)
+        else:
+            result.known_bytes = raw
         data, error = _load(raw)
         if data is None:
             result.issues.append(_input(f'{PREFIX[table]}-file:{name}', name, name, [f'not TOML: {error}'],

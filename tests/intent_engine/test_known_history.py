@@ -4,7 +4,8 @@ import sqlite3
 import tomllib
 
 from _pure_helpers import call, git, write
-from flowguard.intent import history, sources
+from flowguard.intent import cache, cli, history, sources
+from flowguard.intent.config import load_config
 
 
 RECORDS = '.flowguard/known.toml'
@@ -52,10 +53,12 @@ def test_known_history_distinguishes_code_changes_and_record_edits(tmp_path, cap
     first_question = _question() + '\n' + _question('Independent question.', name='independent')
     initial = _project(root, first_question)
     assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
+    assert 'code changed' not in _view(root, capsys, 'new-task')
 
     write(root, 'fees.py', '# A source comment only\n' + _code(2))
     _commit(root, 'Explain the charge')
     assert f'code still matches this question at {initial[:7]}' in _view(root, capsys, 'show', 'known.charge')
+    assert 'code changed' not in _view(root, capsys, 'new-task')
 
     write(root, 'fees.py', _code(5))
     _commit(root, 'Change the charge calculation')
@@ -63,8 +66,15 @@ def test_known_history_distinguishes_code_changes_and_record_edits(tmp_path, cap
     assert expected in _view(root, capsys, 'show', 'known.charge')
     assert expected in _view(root, capsys, 'check', '--static', '--all')
     assert expected in _view(root, capsys, 'show', '--last')
-    for args in (('check', '--static'), ('check',), ('new-task',), ('show', 'rules')):
-        assert 'recorded question may be stale' not in _view(root, capsys, *args)
+    for args in (('check', '--static'), ('check',), ('show', 'rules'), ()):
+        report = _view(root, capsys, *args)
+        assert 'recorded question may be stale' not in report and 'code changed' not in report
+    brief = _view(root, capsys, 'new-task')
+    assert 'recorded question may be stale' not in brief
+    assert [line for line in brief.splitlines() if 'code changed' in line] == [
+        'known.charge: open question for the owner: Which behavior should stay? (code changed)',
+        'known.independent: open question for the owner: Which behavior should stay? (code changed)',
+    ]
 
     administrative = _question().replace('why =', 'asked = "2026-01-02"\nwhy =')
     write(root, RECORDS, _question('Updated unrelated question.', name='independent') + '\n' + administrative)
@@ -75,8 +85,10 @@ def test_known_history_distinguishes_code_changes_and_record_edits(tmp_path, cap
     write(root, 'fees.py', _code(7))
     write(root, RECORDS, replacement)
     assert 'not pinned: this question has no matching committed record' in _view(root, capsys, 'show', 'known.charge')
+    assert 'code changed' not in _view(root, capsys, 'new-task')
     moved = _commit(root, 'Record new words alongside the code they concern')
     assert f'code still matches this question at {moved[:7]}' in _view(root, capsys, 'show', 'known.charge')
+    assert 'code changed' not in _view(root, capsys, 'new-task')
 
 
 def test_identical_blob_reintroduction_cannot_keep_the_old_record_pin(tmp_path, capsys):
@@ -145,7 +157,7 @@ model Invoice {
     assert f'changed since this question was recorded at {recording[:7]}' in _view(root, capsys, 'show', 'known.charge')
 
 
-def test_known_history_reuses_blame_and_sites_only_in_the_pulled_view(tmp_path, capsys, monkeypatch):
+def test_known_history_reuses_blame_and_sites_when_explicitly_requested(tmp_path, capsys, monkeypatch):
     root = tmp_path / 'project'
     initial = _project(root, _question())
     real, context = history.git_run, history._known_pin_context
@@ -163,7 +175,7 @@ def test_known_history_reuses_blame_and_sites_only_in_the_pulled_view(tmp_path, 
     monkeypatch.setattr(history, '_known_pin_context', context_read)
     _view(root, capsys, 'check')
     _view(root, capsys, 'check', '--static')
-    _view(root, capsys, 'new-task')
+    _view(root, capsys)
     assert provenance_reads == []
     assert 'blame' not in commands and 'log' not in commands
 
@@ -177,6 +189,10 @@ def test_known_history_reuses_blame_and_sites_only_in_the_pulled_view(tmp_path, 
     assert 'blame' not in commands and 'log' not in commands
     assert _pin_keys(root, 'known_pin_record:') == old_record_keys
     assert _pin_keys(root, 'known_pin_sites:') == old_site_keys
+    provenance_reads.clear()
+    assert 'code changed' not in _view(root, capsys, 'new-task')
+    assert provenance_reads == [root, root]
+    assert 'blame' not in commands and 'log' not in commands
 
 
 def test_real_git_blame_error_survives_both_pulled_views(tmp_path, capsys, monkeypatch):
@@ -223,6 +239,139 @@ fingerprint = "structure-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     monkeypatch.setattr(history, '_known_pin_context', forbidden)
     assert 'known.charge' in _view(root, capsys, 'show', 'known.charge')
     assert 'not pinned' not in _view(root, capsys, 'check', '--static', '--all')
+    assert 'known.charge: left as it is: An established owner decision.' in _view(root, capsys, 'new-task')
+
+
+def test_new_task_compares_only_visible_asks_and_keeps_the_existing_fold(tmp_path, capsys, monkeypatch):
+    root = tmp_path / 'project'
+    long_question = '账单规则是否应该保持一致？' * 25
+
+    def question(name):
+        return _question(name=name).replace('Which behavior should stay?', long_question)
+
+    asked = question('asked').replace('why =', 'asked = "2026-01-02"\nwhy =')
+    hidden = question('hidden').replace('why =', 'asked = "2026-01-03"\nwhy =')
+    _project(root, '\n'.join((asked, question('unasked'), hidden)))
+    write(root, 'fees.py', _code(3))
+    _commit(root, 'Change the agreed charge')
+    compared = []
+    compare = history.known_pins
+
+    def observe(cfg, graph, entries, **kwargs):
+        compared.append([entry.id for entry in entries])
+        return compare(cfg, graph, entries, **kwargs)
+
+    monkeypatch.setattr(history, 'known_pins', observe)
+    original = _view(root, capsys)
+    lines = _view(root, capsys, 'new-task').splitlines()
+    known = [line for line in lines if line.startswith('known.')]
+    assert compared == [['unasked', 'asked']]
+    assert len(lines) <= 8
+    assert [line.split(':', 1)[0] for line in known] == ['known.unasked', 'known.asked']
+    assert known[0].endswith('... (code changed)')
+    assert known[1].endswith('... (code changed); +1 more: python -m flowguard show rules')
+    assert all(len(line) == 200 for line in known)
+    original_known = [line for line in original.splitlines() if line.startswith('known.')]
+    added = sum(len(line.encode('utf-8')) for line in known) - sum(len(line.encode('utf-8')) for line in original_known)
+    assert added <= 40
+
+    def forbidden(*args):
+        raise AssertionError('A hidden question cannot open its provenance reader')
+
+    cfg = load_config(root)
+    head = git(root, 'rev-parse', 'HEAD').decode().strip()
+    brief = cli._brief(cfg, cache.read(cfg), head, '', runs=(), budget=1, compare_questions=forbidden)
+    assert len(brief) == 1 and '3 known (python -m flowguard show rules)' in brief[0]
+
+
+def test_new_task_leaves_an_ask_without_git_history_unmarked_and_unmapped(tmp_path, capsys, monkeypatch):
+    root = tmp_path / 'project'
+    root.mkdir()
+    git(root, 'init', '-q')
+    write(root, 'fees.py', _code(2))
+    write(root, RECORDS, _question())
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('An uncommitted project cannot prove that a recorded question is stale')
+
+    monkeypatch.setattr(cli, 'build', forbidden)
+    monkeypatch.setattr(history, '_known_pin_context', forbidden)
+    brief = _view(root, capsys, 'new-task')
+    assert 'baseline none (no Git commit)' in brief
+    assert 'known.charge: open question for the owner: Which behavior should stay?\n' in brief
+    assert 'code changed' not in brief
+    assert not (root / '.flowguard/cache/map.sqlite').exists()
+
+
+def test_new_task_shares_one_proved_map_without_rebuilding_a_held_preview(tmp_path, capsys, monkeypatch):
+    root = tmp_path / 'project'
+    _project(root, _question())
+    write(root, 'fees.py', _code(9))
+    _commit(root, 'Change the charge after the question')
+    _view(root, capsys, 'check', '--static')
+    calls = []
+    build, proof = cli.build, cli._task_preview_proof
+
+    def count_build(*args, **kwargs):
+        calls.append('build')
+        return build(*args, **kwargs)
+
+    def observe_proof(*args, **kwargs):
+        calls.append('proof')
+        return proof(*args, **kwargs)
+
+    monkeypatch.setattr(cli, 'build', count_build)
+    monkeypatch.setattr(cli, '_task_preview_proof', observe_proof)
+    line = 'known.charge: open question for the owner: Which behavior should stay? (code changed)'
+    assert line in _view(root, capsys, 'new-task')
+    assert calls == ['build', 'proof', 'proof']
+    path = root / '.flowguard/cache/map.sqlite'
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("DELETE FROM meta WHERE k LIKE 'known_pin_%' OR k LIKE 'baseline_facts:%'")
+    assert _pin_keys(root, 'known_pin_record:') == _pin_keys(root, 'baseline_facts:') == []
+    calls.clear()
+    assert line in _view(root, capsys, 'new-task')
+    assert calls == ['proof']
+    assert _pin_keys(root, 'known_pin_record:') == _pin_keys(root, 'baseline_facts:') == []
+
+    git(root, 'commit', '--allow-empty', '-qm', 'Keep the same tree at a new baseline')
+    calls.clear()
+    assert line in _view(root, capsys, 'new-task')
+    assert calls == ['proof']
+
+
+def test_new_task_cannot_mark_stale_from_a_prisma_alias_changed_mid_read(tmp_path, capsys, monkeypatch):
+    root = tmp_path / 'project'
+    _project(root, _question(site='pricing.sql:Quote.fee'))
+    schema = '''\
+model Quote {
+  fee Int @map("recorded_amount")
+  @@map("quotes")
+}
+'''
+    write(root, 'models.prisma', schema)
+    write(root, 'pricing.sql', 'CREATE TABLE quotes (recorded_amount INT, current_amount BIGINT);\n')
+    write(root, RECORDS, _question('Decide the mapped quote format.', site='pricing.sql:Quote.fee'))
+    _commit(root, 'Record the question and its mapped field')
+    write(root, 'models.prisma', schema.replace('recorded_amount', 'current_amount'))
+    _commit(root, 'Move the Prisma alias to the other SQL column')
+    _view(root, capsys, 'check', '--static')
+    assert 'code changed' in _view(root, capsys, 'new-task')
+
+    # The saved map really still describes the stale binding when this proved preview is opened.
+    pins = history._compare_known
+    mutations = []
+
+    def change_after_proof(cfg, graph, *args):
+        assert graph._read_only
+        write(root, 'models.prisma', schema)
+        mutations.append(1)
+        return pins(cfg, graph, *args)
+
+    monkeypatch.setattr(history, '_compare_known', change_after_proof)
+    report = _view(root, capsys, 'new-task')
+    assert mutations == [1]
+    assert 'known.charge:' in report and 'code changed' not in report
 
 
 def test_known_spans_prove_escaped_header_and_reject_fake_multiline_header():
