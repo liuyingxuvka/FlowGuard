@@ -150,6 +150,8 @@ ba13fa712e0a94b49c2181b30eb4eb0f66bbf8d12806d7cf901fa9f0c00f375f  ./candidate-ex
 489491627e8b311d58edc23a6409020da7b3d7234c4c9f254514d0c8011447d0  ./candidate-historical-copy-proof/candidate-verified.patch
 f4232bd9d050fe17aea2e00bf0981419b483c2beb0b83d3088c782632c78c126  ./candidate-live-citation-revision/candidate-v4-identity.txt
 75fa8d45b437855d1cc325bbeca5de85e0b422b1549d5a24673a6db70a5becec  ./candidate-live-citation-revision/candidate-v4.patch
+a6b3721824cd5e7bc072e2997e546cd3976c7547b65d4d00eb14badcfe6bb17e  ./candidate-overlap-and-census-proof/candidate-census-identity.txt
+9bccc49ba2d08f510278859ade09377973d7c449fa04fc14a9696f65c8eab0ad  ./candidate-overlap-and-census-proof/candidate-census.patch
 174f4e674ad1d93bef240510b4a82b41a339242fd2e3aaad20d19ae75903be07  ./candidate-reconciled-expiry-and-copy-proof/candidate-combined-identity.txt
 1c6fc15d43c84c5acbb8b6c15a472e304a077d69922ae8e1535b9d7875ab662a  ./candidate-reconciled-expiry-and-copy-proof/candidate-combined.patch
 9d09d2426596edc00affea60882d1fc13394111076ef72533b61213358675fd2  ./candidate-reviewed-coverage-revision/candidate-revision-identity.txt
