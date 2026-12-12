@@ -361,6 +361,7 @@ def test_review_requires_live_historical_evidence_and_never_waives_a_red(backlog
     for route in ('pytest', 'static', 'check'):
         code, output = _run(root, route)
         assert code == 0 and 'loosened:' not in output, output
+        assert output.count(f'recorded: reviewed {finding}') == 1, output
         _, summary = _standing(output, structure=1, fallbacks=3)
         assert 'missing columns' in summary and 'TYPE_LABELS' not in summary, output
 

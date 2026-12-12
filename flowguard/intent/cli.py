@@ -1631,7 +1631,7 @@ def _show_current_structure(cfg, query, entries):
 
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         start = owners.baseline(cfg)
-        found = owners.static_findings(cfg, graph, anchors.collect(graph), everything=not start)
+        found = owners.static_findings(cfg, graph, anchors.collect(graph), everything=not start, reviewing=query)
         issues = [issue for issue in found.issues if issue.name == query]
         if not issues:
             return False
