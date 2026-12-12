@@ -1,0 +1,11 @@
+{
+  "tree": "808342f992669d70a2a65f8ce75ddef6c82c0de9",
+  "last_reported_percent": 25,
+  "failure_markers": 1,
+  "reason": "Definite existing report compatibility failure, repaired candidate already backed up and targeted controls passed.",
+  "exercised_passed": 1116,
+  "failed_cases": [
+    "tests/intent_engine/test_comparison_display.py::test_real_comparison_displays_survive_cp1252_and_keep_unicode_data"
+  ],
+  "check_completed": false
+}
