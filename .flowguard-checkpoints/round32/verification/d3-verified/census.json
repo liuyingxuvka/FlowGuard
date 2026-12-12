@@ -1,0 +1,176 @@
+{
+  "commit": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "exit": [
+    0,
+    0
+  ],
+  "ordinary_tests": {
+    "PASSED": 3721,
+    "SKIPPED": 2
+  },
+  "inner_controls": [
+    "tests/intent_engine/test_deep_mode.py::test_assumed_source_stays_grey_and_does_not_reuse_a_deep_receipt",
+    "tests/intent_engine/test_deep_mode.py::test_deep_check_runs_mutation_survival_after_a_complete_default_cache",
+    "tests/intent_engine/test_deep_mode.py::test_default_check_finds_a_new_code_boundary_without_dynamic_probe",
+    "tests/intent_engine/test_deep_mode.py::test_ordinary_pytest_never_calls_decision_probes_or_mutants",
+    "tests/intent_engine/test_deep_mode.py::test_unresolved_callee_boundaries_stay_grey_and_deep_finds_the_counterexample"
+  ],
+  "intent": [
+    29,
+    37
+  ],
+  "unverified": [
+    24,
+    32
+  ],
+  "common_report_rows": 28,
+  "only_new_rows": 8,
+  "common_state_differences": {
+    "tests/intent/archive_and_sources.py::PROJECT_CODE[flowguard.structure.paths.project_code:cells]": {
+      "old": [
+        "flowguard.structure.paths:_accepted",
+        "flowguard.structure.paths:_environment",
+        "flowguard.structure.paths:_lexical",
+        "flowguard.structure.paths:_resolved",
+        "flowguard.structure.paths:project_code"
+      ],
+      "new": [
+        "flowguard.structure.paths:project_code"
+      ]
+    },
+    "tests/intent/archive_and_sources.py::PROJECT_CODE[rules]": {
+      "old": [
+        "flowguard.structure.paths:_accepted",
+        "flowguard.structure.paths:_environment",
+        "flowguard.structure.paths:_lexical",
+        "flowguard.structure.paths:_resolved",
+        "flowguard.structure.paths:project_code"
+      ],
+      "new": [
+        "flowguard.structure.paths:project_code"
+      ]
+    }
+  },
+  "deep_only": [
+    {
+      "name": "tests/intent/archive_and_sources.py::INTENT_SENTINEL[flowguard.intent.plugin.sentinel:live]",
+      "count": 14,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent"
+      ],
+      "info": [
+        "no decision site turns on INTENT_SENTINEL's cells in flowguard.intent.plugin:sentinel or the 0 functions with sites it calls: liveness has nothing to require"
+      ]
+    },
+    {
+      "name": "tests/intent/archive_and_sources.py::PROJECT_CODE[flowguard.structure.paths.project_code:live]",
+      "count": 4,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent",
+        "unreached site flowguard/structure/paths.py:15 _lexical(filename, root) -> add a reaching row or equivalent reason",
+        "unreached site flowguard/structure/paths.py:32 bool(filename) -> add a reaching row or equivalent reason",
+        "unreached site flowguard/structure/paths.py:32 bool(filename) and os.path.normcase(filename).startswith(os.path.normcase(str(root).rstrip(os.sep) + os.sep)) -> add a reaching row or equivalent reason",
+        "unreached site flowguard/structure/paths.py:32 os.path.normcase(filename).startswith(os.path.normcase(str(root).rstrip(os.sep) + os.sep)) -> add a reaching row or equivalent reason"
+      ],
+      "info": [
+        "no decision site turns on PROJECT_CODE's cells in flowguard.structure.paths:project_code or the 4 functions with sites it calls: liveness has nothing to require"
+      ]
+    },
+    {
+      "name": "tests/intent/archive_and_sources.py::QUOTE_WORDS[flowguard.intent.sources.authority:live]",
+      "count": 11,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent",
+        "unreached site flowguard/intent/sources.py:271 quote_matches(decoded[0], src.quote) -> add a reaching row or equivalent reason"
+      ],
+      "info": [
+        "no decision site turns on QUOTE_WORDS's cells in flowguard.intent.sources:authority or the 0 functions with sites it calls: liveness has nothing to require"
+      ]
+    },
+    {
+      "name": "tests/intent/archive_and_sources.py::QUOTE_WORDS[flowguard.map.requests.quote_matches:live]",
+      "count": 2,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent"
+      ],
+      "info": [
+        "no decision site turns on QUOTE_WORDS's cells in flowguard.map.requests:quote_matches or the 0 functions with sites it calls: liveness has nothing to require"
+      ]
+    },
+    {
+      "name": "tests/intent/archive_and_sources.py::REQUEST_BYTES[flowguard.map.records.write_once:live]",
+      "count": 2,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent"
+      ],
+      "info": [
+        "no decision site turns on REQUEST_BYTES's cells in flowguard.map.records:write_once or the 0 functions with sites it calls: liveness has nothing to require"
+      ]
+    },
+    {
+      "name": "tests/intent/archive_and_sources.py::REQUEST_BYTES[flowguard.map.requests.store_request:live]",
+      "count": 0,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent"
+      ],
+      "info": [
+        "no decision site turns on REQUEST_BYTES's cells in flowguard.map.requests:store_request or the 0 functions with sites it calls: liveness has nothing to require"
+      ]
+    },
+    {
+      "name": "tests/intent/literal_rows.py::ROW_LITERALS[flowguard.intent.loader.is_literal:live]",
+      "count": 24,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent"
+      ],
+      "info": [
+        "no decision site turns on ROW_LITERALS's cells in flowguard.intent.loader:is_literal or the 0 functions with sites it calls: liveness has nothing to require"
+      ]
+    },
+    {
+      "name": "tests/intent/literal_rows.py::ROW_LITERALS[flowguard.intent.loader.literal_problems:live]",
+      "count": 28,
+      "diagnostics": [
+        "nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent"
+      ],
+      "info": [
+        "no decision site turns on ROW_LITERALS's cells in flowguard.intent.loader:literal_problems or the 0 functions with sites it calls: liveness has nothing to require"
+      ]
+    }
+  ],
+  "raw_sites": 85,
+  "realized_sites": 0,
+  "positive_mutation_receipt": false,
+  "mutations": 0,
+  "independent_flips": {
+    "flowguard/structure/paths.py:15 _lexical(filename, root)": [
+      "source",
+      "empty",
+      "ordinary_dot_directory",
+      "relative"
+    ],
+    "flowguard/structure/paths.py:32 bool(filename)": [
+      "source",
+      "ordinary_dot_directory"
+    ],
+    "flowguard/structure/paths.py:32 bool(filename) and os.path.normcase(filename).startswith(os.path.normcase(str(root).rstrip(os.sep) + os.sep))": [
+      "relative"
+    ],
+    "flowguard/structure/paths.py:32 os.path.normcase(filename).startswith(os.path.normcase(str(root).rstrip(os.sep) + os.sep))": [
+      "source",
+      "ordinary_dot_directory",
+      "relative"
+    ],
+    "flowguard/intent/sources.py:271 quote_matches(decoded[0], src.quote)": [
+      "EXACT",
+      "WHITESPACE",
+      "ELISION",
+      "REVERSED",
+      "CHANGED",
+      "EMPTY",
+      "ONLY_ELISION"
+    ]
+  },
+  "observed_deep_only_actionable_findings": 0,
+  "scope": "Public source on this pin only. No statement about coverage, absence of defects or results on other projects."
+}
