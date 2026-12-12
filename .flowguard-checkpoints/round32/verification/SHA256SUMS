@@ -610,6 +610,12 @@ df6293783e79f193da890254875091d8d9b7e5c921633d07f65a532522e9daaf  ./u16d-signed-
 de3c091f60f794c319e50686fbd167e9180c84cb9b59a834c9282ed00df60d20  ./u16d-targeted-repair/author-integrated.receipt
 a7daafffb4f231ea476da8ebe2e20bd5d40d18dc6f8da03748f5146c92d08dd6  ./u16d-targeted-repair/candidate-repair-targeted.identity
 2d7ab6ad069067a48b0a4247c309ca3a08cb7a7a54dc6678339309682b277cba  ./u16d-targeted-repair/candidate-repair-targeted.patch
+eb16d6cc1dd8f21abc4dac5374a9935a4c4850f083999e887d51b055c4820471  ./u16e-copy-coverage-candidate/candidate-approved.identity
+d7b05ee6c67f2e6cb5b1520fd9175f61baefa5bd79b6d1abbe5934d1cc5f2c29  ./u16e-copy-coverage-candidate/candidate-approved.patch
+45871082400a3e26fa0b3b3a0bde4a815d9d3fb8b82c11031c2930de1b5ff4db  ./u16e-copy-coverage-candidate/mixed-kind-before.receipt
+47a8c93e85fe55ed0bd0c16c9bcacd17f68ffdc09cd17afa74d1eaa4bee56574  ./u16e-copy-coverage-candidate/old-fresh-test.patch
+45292ef986541fa46b28ac173a0cbc30b614a68f32ccf64fca0f95eee4a89133  ./u16e-copy-coverage-candidate/overlap-before.receipt
+34c13a06f16d032b51894a83f85e204d62ffab321aeae01cf72a7a47ccb834d3  ./u16e-copy-coverage-candidate/regression-sequence.json
 cbe61516cb8b76349b3ddef844570d0faee47d69eade180dac6751b1a7fb8757  ./u16e-full-copy-comparison/author-focused.receipt
 45292ef986541fa46b28ac173a0cbc30b614a68f32ccf64fca0f95eee4a89133  ./u16e-full-copy-comparison/authored-before.receipt
 891a9bef77d11f6a6885b4fae38cac896c77b704ed1318cfd6969eb3d36faac0  ./u16e-full-copy-comparison/boolean-witness-counts.json

@@ -1,0 +1,455 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index d142314e..f4c459ce 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2548,7 +2548,7 @@ def _judged_names(model, data):
+ 
+ 
+ @timed_step('same-name copies')
+-def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=None, updates=None):
++def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=None, updates=None, recorded=None):
+     """D24 and design 4.5: the same-name copies check's pytest batch did not compare (`compared`: the names it did).
+     Where their current code differs (`differences._compare_pairs`), the copies are compared as a pytest session
+     compares them (`plugin.compare_copies`): sealed, now and at `baseline`, on the inputs where they differ. A pair
+@@ -2559,15 +2559,16 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=N
+     session, old where their name is in `old`, the static findings' `old_parameters`: the copies took these parameters
+     at the task start, `signals.parameters_finding`; a group whose flowguard comments already show what they declare
+     differently, `anchors._index`, has the comments' finding alone), and what could not be compared is not compared.
+-    (issues, lines, ran, touched functions):
++    (issues, lines, ran, touched functions, combined native finding identities, unclassified disagreements):
+     `ran` names the groups whose every pair was compared on every input made for it and agreed (`same:NAME`), whose
+-    known entry is then `known fixed?`, as in pytest."""
++    known entry is then `known fixed?`, as in pytest. A full check can combine sealed answers with its batches
++    before the shared formatter chooses one set of witnesses."""
+     from dataclasses import replace
+     from ..map.common import git_renames
+     from .differences import _compare_pairs, sealed_copy_group
+     from .runtime import Runtime
+     from .signals import copies_parameters, finding, not_compared, parameters_finding
+-    issues, lines, ran, members = [], [], set(), set()
++    issues, lines, ran, members, combined, unjudged = [], [], set(), set(), set(), set()
+     # the groups whose flowguard comments already show copies that take different parameters (`anchors._index`),
+     # and those the comments show to declare other roles, units or types: their red is the comments' own
+     named = {issue.name for issue in index.issues if issue.level == 'red' and issue.code == 'parameters'}
+@@ -2590,13 +2591,23 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=N
+             found = sealed_copy_group(copies, differ, runtime, renamed, said=name in named, took=name in old,
+                                       memos=memos, updates=updates)
+             if found.issue is not None:
+-                issues.append(found.issue)
+-                if found.issue.files & touched:
+-                    members.update(part[0] for part in found.issue.parts)
++                same = [(native, evidence) for native, evidence in (recorded or {}).get(name, ())
++                        if found.evidence.same_group(evidence)]
++                if same:
++                    group = found.evidence.findings(name, additional=[evidence for _, evidence in same])
++                    combined.update(id(native) for native, _ in same)
++                else:
++                    group = (found.issue,)
++                issues.extend(group)
++                for issue in group:
++                    if issue.files & touched:
++                        members.update(part[0] for part in issue.parts)
+             grey = [reason.removeprefix(name + ': ') for reason in found.grey]
+             if found.issue is None and not grey:
+                 grey = ['its copies differ on their current code, not in the closed environment']
+             if grey:
++                if recorded is not None and found.unclassified:
++                    unjudged.add(f'same:{name}')
+                 lines.append(replace(not_compared(name, grey, places=places, needs_review=True), text=f'same {name}',
+                                      step='run the agreement tests or review these copies'))
+         # what kept a pair from being compared; a pair shown to differ was compared
+@@ -2625,7 +2636,7 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=N
+             # comparison): a known entry naming their disagreement may be fixed, also where the inputs, not a
+             # proof, leave a not compared line
+             ran.add(f'same:{name}')
+-    return issues, lines, ran, members
++    return issues, lines, ran, members, combined, unjudged
+ 
+ 
+ def _uncovered_alone(issues, deliveries, index):
+@@ -2652,7 +2663,7 @@ def _uncovered_alone(issues, deliveries, index):
+ def check(cfg, *, everything=False, deep=False, base=None):
+     """Run the one ordinary pytest route; source validation executes no code. The 4.3 block at the end: the findings
+     of its pytest batch (`plugin.collect_signals().deliveries`), its own (the intent results, the comments, the
+-    same-name copies no batch compared) and the static ones with copy discovery (`_owner_findings`), through one
++    same-name copies) and the static ones with copy discovery (`_owner_findings`), through one
+     `signals.collect`, one line per (kind, name, function); `everything` (`--all`) lists every old finding and has no
+     budget. The first line counts FlowGuard's own seconds: its batch's
+     and check's own work besides pytest; the lines are kept for `show --last` with that first line, and a place is
+@@ -2693,15 +2704,21 @@ def check(cfg, *, everything=False, deep=False, base=None):
+     issues, lines = _index_findings(index, old=found.old_parameters)
+     own.issues += issues
+     own.lines += lines
+-    # A same-name group the batch compared (a changed copy it observed, or copies it found differing) is its own.
+-    compared = {item['name'] for part in reports for item in part['items'] if item.get('file')}
+-    compared |= {name for part in reports for name in part.get('checked_copies', ())}
+-    compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
+-    compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
++    # A test batch can compare a group on only some inputs. Full checks still try its source witnesses.
++    compared = set()
++    if not everything:
++        compared = {item['name'] for part in reports for item in part['items'] if item.get('file')}
++        compared |= {name for part in reports for name in part.get('checked_copies', ())}
++        compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
++        compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
+     copy_updates = {}
+-    same_issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
+-                                                           found.old_parameters, memos=cache.sealed_copy_results(cfg),
+-                                                           updates=copy_updates)
++    same_issues, lines, ran, members, combined, unjudged = _same_name_findings(
++        cfg, index, compared, touched, owner_baseline(cfg, base), found.old_parameters,
++        memos=cache.sealed_copy_results(cfg), updates=copy_updates, recorded=reports.copy_evidence if everything else None)
++    if combined or unjudged:
++        # A batch's passing inputs cannot settle a known question the full check found unresolved.
++        deliveries = [dict(part, issues=[issue for issue in part['issues'] if id(issue) not in combined],
++                           ran=part['ran'] - unjudged) for part in deliveries]
+     own.issues += same_issues
+     own.lines += lines
+     own.ran |= ran
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index df4b3721..c4c30834 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -55,6 +55,7 @@ class SignalReports(list):
+         self.agreement_seconds = 0.0
+         self.changed_points = {}        # the changed agreement functions the batches observed, function -> file
+         self.copy_comparisons = []
++        self.copy_evidence = {}
+         self.ledger_phase_seconds = Counter()
+         self.ordinary_targets = ()
+ 
+@@ -523,7 +524,7 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs=NO_R
+     import ast
+     from types import SimpleNamespace
+     from . import cells as C, runtime as R, signals
+-    out = SimpleNamespace(grey=[], issue=None, ran=False, agreed_inputs=0)
++    out = SimpleNamespace(grey=[], issue=None, ran=False, agreed_inputs=0, unclassified=False, evidence=None)
+     def value(result):
+         return result.get('value') if result['status'] == 'ok' else {'raises': result.get('error')}
+     def equal(left, right):
+@@ -594,26 +595,22 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs=NO_R
+                 for row, now, old, unknown in rows]
+     def show(value):
+         return C.show(R._decoded(value))
+-    def show_value(value):
+-        return signals.value_text(R._decoded(value))
+     open_lines = signals.copy_partition(spelled(places, show), equal, show, owner, len(points))[2]
+     if open_lines:
++        out.unclassified = True
+         why = '; '.join(f'{place}: {reason}' for place, reason in unrun.items() if reason)
+         out.grey.append(name + ': baseline comparison unavailable' + (f' ({why})' if why else '') + '; current copies disagree ('
+                         + '; '.join(f'{where}, {text}' for where, text, _, _ in open_lines) + ')')
+     reference = next((named[point['target']] for point in points if point['anchor'].owner), None)
+-    fresh, old, _ = signals.copy_partition(spelled(named, show_value), equal, show_value, reference, len(points),
+-                                          words=signals.copy_says)
++    parameters = None
+     if unfit and not said:
+         # an old matter where every copy took these parameters at the baseline as well (R99, `took`), else this change's
+         text, step = signals.copies_parameters([(named[point['target']], signatures[point['target']][1]) for point in points])
+         line = ('', text, step, {frozenset((named[one], named[other])) for one, other in unfit})
+-        if took:
+-            old = [line, *old]
+-        else:
+-            fresh = [line, *fresh]
+-    if fresh or old:
+-        out.issue = signals.copies_issue(name, fresh, old, places=list(named.values()), files={point['file'] for point in points})
++        parameters = (line, took)
++    out.evidence = signals.CopyEvidence(tuple(spelled(named, lambda value: signals.value_text(R._decoded(value)))),
++                                        reference, tuple(named.values()), parameters)
++    out.issue = next(iter(out.evidence.findings(name)), None)
+     out.ran = bool(rows) and not unavailable and not open_lines and not unfit
+     if out.ran and not (out.grey or out.issue or unrun or said) and len(rows) == len(inputs):
+         out.agreed_inputs = complete_values
+@@ -1328,6 +1325,9 @@ class Observations:
+             self.grey.extend(found.grey)
+             if found.issue is not None:
+                 self.copies.append(found.issue)
++                collector = _SIGNALS.get()
++                if collector is not None and collector.everything:
++                    collector.copy_evidence.setdefault(name, []).append((found.issue, found.evidence))
+             if found.ran and stopped:
+                 # its later calls went uncompared: checked, but a known entry of the group is not read as fixed (`ran`)
+                 self.partly_ran.add(f'same:{name}')
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index 48ad969d..31011cfd 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -2487,7 +2487,41 @@ def copies_issue(name, fresh, old, *, places, files=()):
+                  fresh=frozenset(new), detail=(f'copies: {", ".join(every)}',) if len(every) > PLACES else ())
+ 
+ 
+-def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=None):
++@dataclass(frozen=True)
++class CopyEvidence:
++    """Sealed answers available to combine before rendering a full check's copy findings."""
++
++    rows: tuple
++    reference: str | None
++    places: tuple[str, ...]
++    parameters: tuple | None = None
++
++    def uses_reference(self):
++        return self.reference is not None and any(place == self.reference for _, answers, _, _ in self.rows
++                                                  for place, _ in answers)
++
++    def same_group(self, other):
++        return (self.reference == other.reference and set(self.places) == set(other.places)
++                and self.parameters == other.parameters and self.uses_reference() == other.uses_reference())
++
++    def findings(self, name, *, additional=()):
++        from .runtime import _decoded, _encoded_equal
++
++        rows = [*self.rows, *(row for evidence in additional for row in evidence.rows)] if additional else self.rows
++        show = lambda value: value_text(_decoded(value))
++        fresh, old, _ = copy_partition(rows, _encoded_equal, show, self.reference, len(self.places),
++                                       words=copy_says, distinct_pairs=bool(additional))
++        if self.parameters is not None:
++            line, took = self.parameters
++            (old if took else fresh).insert(0, line)
++        files = {place.rpartition(':')[0] for place in self.places}
++        # The same pair can differ historically on one input and be newly broken on another.
++        groups = ((fresh, ()), ((), old)) if additional else ((fresh, old),)
++        return tuple(copies_issue(name, new, prior, places=self.places, files=files)
++                     for new, prior in groups if new or prior)
++
++
++def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=None, distinct_pairs=False):
+     """The lines of one same-name red, in the same words in pytest and `check`: [(input, text, step, pairs)].
+ 
+     `inputs` [(input, [(place, value)])] is what the copies answered each input, in the order to report. A line
+@@ -2496,7 +2530,8 @@ def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=N
+     it first shows two copies that differ. `pairs` holds the pairs of places the line shows to differ. On another
+     line a copy that answers as the owner but differs from it elsewhere is set apart (`copy_answers`). `only`, one
+     set of pairs per input, keeps each input to those of its pairs. `words` words each line (`copy_answers` when
+-    None, the reason of a pair whose baseline could not run; `copy_says` for the 4.3 block)."""
++    None, the reason of a pair whose baseline could not run; `copy_says` for the 4.3 block).
++    Where a full check merges sources of evidence, `distinct_pairs` shows each pair on its first witness only."""
+     owned = owner is not None and any(place == owner for _, answers in inputs for place, _ in answers)
+     kept, seen = [], set()
+     for number, (where, answers) in enumerate(inputs):
+@@ -2504,16 +2539,23 @@ def copy_lines(inputs, same, show, owner=None, total=None, *, only=None, words=N
+         if only is not None:
+             pairs &= only[number]
+         if pairs - seen:
+-            kept.append((where, answers, pairs))
++            kept.append((where, answers, pairs - seen if distinct_pairs else pairs))
+         seen |= pairs
+     lines = []
+     for where, answers, pairs in kept:
++        count = total
++        if distinct_pairs:
++            members = set().union(*pairs)
++            relevant = [(place, value) for place, value in answers if place in members]
++            if total is not None:
++                count = total - (len(answers) - len(relevant))
++            answers = relevant
+         values = dict(answers)
+         apart = [(place, next(other for other, _, theirs in kept if frozenset((owner, place)) in theirs))
+                  for place, value in answers
+                  if owned and place != owner and same(values[owner], value)
+                  and any(frozenset((owner, place)) in theirs for _, _, theirs in kept)]
+-        text, step = (words or copy_answers)(answers, same, show, owner=owner if owned else None, total=total, apart=apart)
++        text, step = (words or copy_answers)(answers, same, show, owner=owner if owned else None, total=count, apart=apart)
+         lines.append((where, text, step, pairs))
+     return lines
+ 
+@@ -2529,7 +2571,7 @@ def _differing(answers, same, owner=None):
+             for other, theirs in answers[number + 1:] if not same(value, theirs)}
+ 
+ 
+-def copy_partition(rows, same, show, owner=None, total=None, *, words=None):
++def copy_partition(rows, same, show, owner=None, total=None, *, words=None, distinct_pairs=False):
+     """Each input judged on its own against the copies' versions at the baseline (design 4.5): neither an old
+     disagreement nor an input whose baseline could not run hides a pair of copies newly broken on another input.
+ 
+@@ -2556,7 +2598,8 @@ def copy_partition(rows, same, show, owner=None, total=None, *, words=None):
+             kinds[kind].add(pair)
+         for lines, pairs in zip(split, kinds):
+             lines.append(pairs)
+-    return tuple(copy_lines(inputs, same, show, owner, total, only=pairs, words=words) for pairs in split)
++    return tuple(copy_lines(inputs, same, show, owner, total, only=pairs, words=words, distinct_pairs=distinct_pairs)
++                 for pairs in split)
+ 
+ 
+ def copy_inputs(recorded, numbers, limit=64):
+diff --git a/tests/intent_engine/test_owner_copies.py b/tests/intent_engine/test_owner_copies.py
+index cf6b4743..e525aa98 100644
+--- a/tests/intent_engine/test_owner_copies.py
++++ b/tests/intent_engine/test_owner_copies.py
+@@ -10,6 +10,8 @@ import subprocess
+ import sys
+ import textwrap
+ 
++import pytest
++
+ from tests.intent_engine import _cli_fixture
+ from tests.intent_engine._cli_fixture import display_text as _text
+ 
+@@ -706,6 +708,167 @@ def test_check_leaves_the_choice_between_copies_when_none_is_the_owner(tmp_path)
+                    '-> decide which copy is right, then make the others agree'], text
+ 
+ 
++def test_same_value_norule_reported_by_all(tmp_path):
++    # The ordinary test observes one Boolean input. The complete check must still try the other one.
++    reference = '# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> int:\n    return 1 if enabled else 0\n'
++    peer = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
++    test = 'from checkout import live_quote\n\ndef test_disabled():\n    assert live_quote(False) == 0\n'
++    _project(tmp_path, {'checkout.py': reference, 'exporter.py': peer, 'tests/test_quote.py': test})
++    agreeing = _git(tmp_path, 'rev-parse', 'HEAD').strip()
++    exporter = tmp_path / 'exporter.py'
++    exporter.write_text(peer.replace('return 1', 'return 2'), encoding='utf-8')
++    _git(tmp_path, 'add', 'exporter.py')
++    _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Diverge on True')
++
++    def disagreements(output):
++        return [line for line in output.splitlines() if line.startswith(('before: same QUOTE ', 'red: same QUOTE:'))]
++
++    result = _pytest(tmp_path)
++    assert result.returncode == 0 and '1 passed' in result.stdout and not disagreements(result.stdout), _text(result)
++    code, text = _check(tmp_path)
++    assert code == 0 and not disagreements(text), text
++
++    witness = ('on enabled=True: the reference checkout.py:live_quote returns 1, exporter.py:export_quote returns 2 '
++               '-> make exporter.py:export_quote agree with the reference')
++    code, text = _check(tmp_path, '--all')
++    before = ['before: same QUOTE disagreed at task start ' + witness]
++    assert code == 0 and 'test_disabled PASSED' in text and disagreements(text) == before, text
++    shown = _cli_fixture.last(tmp_path)
++    assert disagreements(shown) == before, shown
++
++    code, text = _check(tmp_path, '--all', '--base', agreeing)
++    red = ['red: same QUOTE: ' + witness]
++    assert code == 1 and disagreements(text) == red, text
++
++    # When the project tests also observe the mismatch, report that pair only once.
++    (tmp_path / 'tests/test_quote.py').write_text(test + '    assert live_quote(True) == 1\n', encoding='utf-8')
++    code, text = _check(tmp_path, '--all', '--base', agreeing)
++    assert code == 1 and disagreements(text) == red, text
++
++    exporter.write_text(peer, encoding='utf-8')
++    code, text = _check(tmp_path, '--all', '--base', agreeing)
++    assert code == 0 and not disagreements(text), text
++
++
++@pytest.mark.parametrize('broader_first', [True, False], ids=['broader-first', 'broader-last'])
++def test_check_all_does_not_repeat_a_pair_inside_a_broader_same_finding(tmp_path, broader_first):
++    reference = '# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> int:\n    return 0\n'
++    export = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
++    preview = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'preview_quote')
++    test = 'from checkout import live_quote\n\ndef test_enabled():\n    assert live_quote(True) == 0\n'
++    _project(tmp_path, {'checkout.py': reference, 'exporter.py': export, 'preview.py': preview,
++                        'tests/test_quote.py': test})
++    export_value, preview_value = ('0 if enabled else 1', '1') if broader_first else ('1', '1 if enabled else 0')
++    (tmp_path / 'exporter.py').write_text(export.replace('return 0', f'return {export_value}'), encoding='utf-8')
++    (tmp_path / 'preview.py').write_text(preview.replace('return 0', f'return {preview_value}'), encoding='utf-8')
++
++    code, text = _check(tmp_path, '--all')
++    assert code == 1 and 'test_enabled PASSED' in text, text
++    witnesses = [line for line in _block(text) if line.startswith('red: same QUOTE:')]
++    assert len(witnesses) == (1 if broader_first else 2), text
++    assert 'enabled=False' in witnesses[0] and 'exporter.py:export_quote' in witnesses[0], text
++    assert 'preview.py:preview_quote' in witnesses[0 if broader_first else 1], text
++    assert sum('exporter.py:export_quote' in line for line in witnesses) == 1, text
++    assert sum('preview.py:preview_quote' in line for line in witnesses) == 1, text
++    if not broader_first:
++        assert 'enabled=True' in witnesses[1], text
++    shown = _cli_fixture.last(tmp_path)
++    assert [line for line in shown.splitlines() if line.startswith('red: same QUOTE:')] == witnesses, shown
++
++
++def test_check_all_leaves_ask_open_when_same_disagreement_cannot_be_classified(tmp_path):
++    reference = ('# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> int:\n'
++                 '    if enabled:\n        raise RuntimeError("quote unavailable")\n    return 0\n')
++    export = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
++    test = 'from checkout import live_quote\n\ndef test_disabled():\n    assert live_quote(False) == 0\n'
++    known = ('[known.quote]\nsites = ["checkout.py:live_quote", "exporter.py:export_quote"]\n'
++             'why = "The enabled quote needs a decision."\nact = "ask"\n'
++             'ask = "Which enabled quote is right?"\nfinding = "same:QUOTE"\n')
++    _project(tmp_path, {'checkout.py': reference, 'exporter.py': export, 'tests/test_quote.py': test,
++                        '.flowguard/known.toml': known})
++    guard = '    if enabled:\n        raise RuntimeError("quote unavailable")\n    return 0'
++    (tmp_path / 'checkout.py').write_text(reference.replace(guard, '    return 1 if enabled else 0'), encoding='utf-8')
++    (tmp_path / 'exporter.py').write_text(export.replace(guard, '    return 2 if enabled else 0'), encoding='utf-8')
++
++    code, text = _check(tmp_path, '--all')
++    assert code == 0 and 'test_disabled PASSED' in text, text
++    block = _block(text)
++    assert any(line.startswith('known: known.quote') and 'Which enabled quote is right?' in line for line in block), text
++    assert not any(line.startswith(('known fixed?: known.quote', 'red: same QUOTE:')) for line in block), text
++    shown = _cli_fixture.last(tmp_path)
++    assert 'baseline comparison unavailable' in shown and 'current copies disagree' in shown, shown
++
++    (tmp_path / 'tests/test_quote.py').write_text(test + '    assert live_quote(True) == 1\n', encoding='utf-8')
++    code, text = _check(tmp_path, '--all')
++    assert code == 0 and 'known: known.quote' in text and 'known fixed?: known.quote' not in text, text
++    shown = _cli_fixture.last(tmp_path)
++    assert len([line for line in _lines(shown, 'not compared: ') if 'QUOTE' in line]) == 1, shown
++    assert 'baseline comparison unavailable; current copies disagree' in shown, shown
++
++
++def test_check_all_retains_the_peer_pair_only_observed_by_pytest(tmp_path):
++    reference = '# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> float:\n    return 0.0\n'
++    export = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
++    preview = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'preview_quote')
++    test = 'from exporter import export_quote\n\ndef test_disabled():\n    assert export_quote(False) == 0.0\n'
++    _project(tmp_path, {'checkout.py': reference, 'exporter.py': export, 'preview.py': preview,
++                        'tests/test_quote.py': test})
++    (tmp_path / 'checkout.py').write_text(reference.replace('return 0.0', 'return 0.0 if enabled else 1e999'),
++                                          encoding='utf-8')
++    (tmp_path / 'exporter.py').write_text(export.replace('return 0.0', 'return 1.0 if enabled else 0.0'),
++                                          encoding='utf-8')
++    (tmp_path / 'preview.py').write_text(preview.replace('return 0.0', 'return 0.0 if enabled else 1.0'),
++                                         encoding='utf-8')
++
++    code, text = _check(tmp_path, '--all')
++    assert code == 1 and 'test_disabled PASSED' in text, text
++    witnesses = [line for line in _block(text) if line.startswith('red: same QUOTE:')]
++    assert len(witnesses) == 2, text
++    disabled = next((line for line in witnesses if 'enabled=False' in line), '')
++    assert 'exporter.py:export_quote returns 0.0' in disabled, text
++    assert 'preview.py:preview_quote returns 1.0' in disabled and 'checkout.py:live_quote' not in disabled, text
++    enabled = next((line for line in witnesses if 'enabled=True' in line), '')
++    assert 'checkout.py:live_quote' in enabled and 'exporter.py:export_quote returns 1.0' in enabled, text
++    shown = _cli_fixture.last(tmp_path)
++    assert [line for line in shown.splitlines() if line.startswith('red: same QUOTE:')] == witnesses, shown
++
++
++def test_check_all_keeps_old_and_new_disagreements_of_the_same_pair(tmp_path):
++    from flowguard.intent import cache
++    from flowguard.intent.config import load_config
++
++    reference = '# flowguard: same QUOTE ref\ndef live_quote(status: str) -> int:\n    return 0\n'
++    peer = (
++        '# flowguard: same QUOTE\ndef export_quote(status: str) -> int:\n'
++        '    if status.startswith("vip") and status.endswith("legacy"):\n        return 1\n'
++        '    return 0\n'
++    )
++    test = ('from checkout import live_quote\n\ndef test_legacy_quote():\n'
++            '    assert live_quote("vip-legacy") == 0\n')
++    _project(tmp_path, {'checkout.py': reference, 'exporter.py': peer, 'tests/test_quote.py': test})
++    new_branch = '    if status == "fresh":\n        return 2\n'
++    (tmp_path / 'exporter.py').write_text(peer.replace('    if status.startswith', new_branch + '    if status.startswith'),
++                                          encoding='utf-8')
++
++    code, text = _check(tmp_path, '--all')
++    assert code == 1 and 'test_legacy_quote PASSED' in text, text
++    expected = [
++        ('red', "same QUOTE: on status='fresh': the reference checkout.py:live_quote returns 0, "
++                'exporter.py:export_quote returns 2'),
++        ('before', "same QUOTE disagreed at task start on status='vip-legacy': the reference "
++                   'checkout.py:live_quote returns 0, exporter.py:export_quote returns 1'),
++    ]
++    step = 'make exporter.py:export_quote agree with the reference'
++    assert [line for line in _block(text) if line.startswith(('red: same QUOTE:', 'before: same QUOTE '))] == [
++        f'{kind}: {line} -> {step}' for kind, line in expected], text
++
++    receipt = cache.read_last(load_config(tmp_path), cache.REPO)
++    lines = [line for line in receipt['lines'] if line['name'] == 'same:QUOTE']
++    assert [(line['kind'], line['text']) for line in lines] == expected, receipt
++    assert all(line['function'] == 'checkout.py:live_quote|exporter.py:export_quote'
++               and line['step'] == step for line in lines), receipt
++
++
+ KNOWN_LIMIT = (
+     '[known.limit]\nsites = ["limits.py:chart", "limits.py:calendar"]\nwhy = "the copies disagree at 4"\nact = "ask"\n'
+     'ask = "which limit is right?"\nfinding = "same:LIMIT"\n')
