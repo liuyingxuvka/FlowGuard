@@ -186,7 +186,7 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
 
 
 def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
-           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None):
+           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None, parsed_catalog=None):
     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
     from . import docs
     from .sources import catalog, rule_wordings
@@ -195,7 +195,7 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
     if baseline:
         first += " (the change is this whole working tree's difference from it)"
     head = [first + ('; ' + note.removeprefix('baseline: ') if note else ''), *notices]
-    found = catalog(cfg)
+    found = catalog(cfg) if parsed_catalog is None else parsed_catalog
     waiting = _known_order(entry for entry in found.known.values() if entry.act not in ('ignore', 'reviewed'))
     last = next((run for run in runs if run['scope'] in (cache.REPO, cache.PARTIAL) and run['stamp'] is not None), None)
     if note.startswith('baseline: task start,') and last and (metrics := last.get('timing')):
@@ -517,28 +517,34 @@ def _baseline_risk_line(inventory, legacy, example):
 
 
 def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=None):
-    from . import ledger
+    from . import ledger, sources
     from ..structure.api import MapHandle
     summary = cache.structure_summary(cfg) or {}
     ledger_enabled = ledger.path(cfg).is_file()
     has_inventory = 'backlog' in summary
     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
-        return (), False, False
-    if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
+        return (), False, False, None
+    parsed_catalog = None
+    preview_needed = refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file())
+    if refresh and not preview_needed and (cfg.root / sources.KNOWN).is_file():
+        parsed_catalog = sources.catalog(cfg)
+        preview_needed = any(entry.act == 'reviewed' for entry in parsed_catalog.known.values())
+    if preview_needed:
+        parsed_catalog = None  # The brief reads live records after checking or reusing the preview.
         held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
         if held is None:
             summary = {}
             preview = _baseline_preview(cfg, baseline, task_summary=summary, keep_graph=keep_graph,
                                         ledger_recheck=ledger_recheck if ledger_enabled else None)
             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
-                return preview, False, True
+                return preview, False, True, None
         else:
             summary, con = held
             keep_graph(MapHandle(cfg.root, cfg.cache / 'map.sqlite', {}, _read_connection=con))
     inventory = summary.get('backlog', ())
     legacy = ledger.unreviewed_production(cfg)
     example = summary.get('unregistered_example') if not ledger_enabled else ''
-    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary, False
+    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary, False, parsed_catalog
 
 
 def screen(cfg, *, new_task=False):
@@ -583,14 +589,14 @@ def screen(cfg, *, new_task=False):
             data, runs = cache.read(cfg), cache.read_runs(cfg)
             past_ledger = _past_static_ledger(runs, baseline)
             ledger_recheck = [] if past_ledger is not None else None
-            risks, merged, preview_unavailable = _task_backlog(cfg, baseline, refresh=new_task, scope=scope,
-                                                               keep_graph=keep_graph, ledger_recheck=ledger_recheck)
+            risks, merged, preview_unavailable, parsed_catalog = _task_backlog(
+                cfg, baseline, refresh=new_task, scope=scope, keep_graph=keep_graph, ledger_recheck=ledger_recheck)
             structure, records = brief_content(cfg, include_structure=not merged)
             notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
             lines = _brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
                            notices=notices, past_ledger=past_ledger,
                            current_ledger=ledger_recheck[0] if ledger_recheck else None,
-                           compare_questions=changed_questions if new_task else None)
+                           compare_questions=changed_questions if new_task else None, parsed_catalog=parsed_catalog)
         from .differences import display
         display('\n'.join(lines))
     if vacuum:
@@ -1665,7 +1671,7 @@ def _show_legacy_item(cfg, query):
 
 
 def _show_review(cfg, query, entries):
-    from . import anchors, owners
+    from . import anchors, health, owners
     from .differences import display
 
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
@@ -1679,6 +1685,8 @@ def _show_review(cfg, query, entries):
                       *(f'    site {site}' for site in entry.sites)))
     for issue in issues:
         lines.extend((issue.text, *issue.detail))
+    if reason and issues:
+        lines.append(f'Next: review it again with {health.review_command(query)}, or fix it')
     display('\n'.join(lines))
     return 0
 
@@ -2893,7 +2901,8 @@ def static_check(cfg, *, everything=False, base=None):
         lines, ignored = signals.collect([signals.delivery([*comments, *ledger_reds, *retired_declarations],
                                                            [*unparsed, *legacy, *fallbacks.extra_lines(result)], ran=ran)],
                                          found, everything=everything)
-        standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy)
+        standing = signals.standing_backlog(found.summary['backlog'], result.production_legacy,
+                                           expired=found.summary.get('backlog_expired', ()))
         if standing is not None:
             lines.append(standing)
         target = os.environ.get('FLOWGUARD_LINES')       # the static test inside a vitest run (NPM_CHECK)
@@ -2982,7 +2991,8 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
             found.lines.extend(_legacy_lines(ledger.open_legacy(cfg, graph, structured=True)))
         if production_legacy is None:
             production_legacy = ledger.unreviewed_production(cfg, graph)
-        standing = signals.standing_backlog(found.summary['backlog'], production_legacy)
+        standing = signals.standing_backlog(found.summary['backlog'], production_legacy,
+                                           expired=found.summary.get('backlog_expired', ()))
         if standing is not None:
             found.lines.append(standing)
         with graph.con:

@@ -2342,17 +2342,18 @@ def _unreported_backlog(cfg, package, commit):
         return signals.standing_backlog((), ledger.unreviewed_production(cfg)), (), 0.0, ()
     changed = _differs(cfg, commit)
     if not changed:
-        inventory = cache.structure_inventory(cfg, baseline=commit)
+        inventory = cache.structure_inventory(cfg, baseline=commit, with_expiry=True)
         if inventory is not None:
-            backlog = signals.standing_backlog(inventory, ledger.unreviewed_production(cfg))
+            structure, expired = inventory
+            backlog = signals.standing_backlog(structure, ledger.unreviewed_production(cfg), expired=expired)
             return backlog, (), 0.0, sources.request_changes(cfg, commit)
     relevant = any(_inside(cfg, rel, package) for rel in changed)
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
-        inventory = cache.structure_inventory(cfg, baseline=commit, build=graph.stats['build'])
+        inventory = cache.structure_inventory(cfg, baseline=commit, build=graph.stats['build'], with_expiry=True)
         unchecked, seconds, recorded = (), 0.0, None
         if inventory is None:
             snapshot = owners.static_findings(cfg, graph, anchors.collect(graph), commit, coverage=relevant)
-            inventory = snapshot.summary['backlog']
+            inventory = snapshot.summary['backlog'], snapshot.summary.get('backlog_expired', ())
             unchecked, seconds = snapshot.unchecked, snapshot.coverage_seconds
             recorded = [line for line in snapshot.lines if line.name.startswith(sources.RECORDED_REQUEST)]
             with graph.con:
@@ -2362,7 +2363,8 @@ def _unreported_backlog(cfg, package, commit):
             change = owners.Change(cfg, graph, commit)
             unchecked = anchors.unchecked_agreements(change, anchors.collect(graph), change.touched())
             seconds = time.perf_counter() - started
-        backlog = signals.standing_backlog(inventory, ledger.unreviewed_production(cfg, graph))
+        structure, expired = inventory
+        backlog = signals.standing_backlog(structure, ledger.unreviewed_production(cfg, graph), expired=expired)
         if recorded is None:
             recorded = sources.request_changes(cfg, commit)
         return backlog, unchecked, seconds, recorded

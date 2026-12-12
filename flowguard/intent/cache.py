@@ -998,10 +998,11 @@ def structure_context(cfg, *, baseline, build):
             *(sha256_bytes(raw) if raw is not None else None for raw in inputs)]
 
 
-def structure_inventory(cfg, *, baseline, build=None):
+def structure_inventory(cfg, *, baseline, build=None, with_expiry=False):
     """A reusable standing inventory, or None when one must be derived. With no build, call only when the working tree
     was found unchanged against the pinned baseline. A snapshot of edited code must not survive restoring that code;
-    only use it with a just-checked map generation. Old brief summaries remain readable without an inventory."""
+    only use it with a just-checked map generation. Old brief summaries remain readable without an inventory.
+    `with_expiry` also supplies the identities of its expired reviews."""
     data, generation = _structure_summary(cfg)
     if data is None or generation is None or 'backlog_context' not in data:
         return None
@@ -1012,6 +1013,10 @@ def structure_inventory(cfg, *, baseline, build=None):
         return None
     if data['backlog_context'] != structure_context(cfg, baseline=baseline, build=generation):
         return None
+    if with_expiry:
+        if data.get('backlog_reviews') and 'backlog_expired' not in data:
+            return None
+        return data['backlog'], data.get('backlog_expired', ())
     return data['backlog']
 
 
