@@ -160,6 +160,8 @@ ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflig
 7b250cae3bf3605a6b7f8754534acfc2d9c80af66b2fb09de0bad5810bf3fcc6  ./gate-preflight/dynamic-preflight.md
 797ba2e3a40ad0588ae7893fc5ff8adcd67e45049aeb77690b7f7a63ceeaac01  ./gate-preflight/dynamic-preflight.py
 0272864d8a0a382215f2feecfe85add29b2b85937723d93e2ec006ad0f59bc90  ./gate-preflight/measure-demo.py
+87eb4b68a254324061660169d5c8315a7b6427ca39eeca12b95f37897f309a6b  ./known-brief-no-history/candidate-v2-identity.txt
+cee48b75a335219f43d3d2390e94bf14e0874b36ce34183a12f7bf5fa1699403  ./known-brief-no-history/candidate-v2.patch
 262b4bd189c4b76fc61f7e43d8fc6d8b88b64d3e384ca558ffe8ae0898e20220  ./known-brief-reminder-candidate/candidate-v1-identity.txt
 73ad94117cb8cf3eb88ca84e7e28186fd6c41cd1bbdf0ffa6b8642b2921d4a71  ./known-brief-reminder-candidate/candidate-v1.patch
 dfa719fb6b02667b3b832c73658bfd060634136aac190822691fc6936362e308  ./known-brief-reminder-candidate/count-summary.json
