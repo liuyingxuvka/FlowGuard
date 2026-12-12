@@ -150,6 +150,8 @@ f4232bd9d050fe17aea2e00bf0981419b483c2beb0b83d3088c782632c78c126  ./candidate-li
 75fa8d45b437855d1cc325bbeca5de85e0b422b1549d5a24673a6db70a5becec  ./candidate-live-citation-revision/candidate-v4.patch
 174f4e674ad1d93bef240510b4a82b41a339242fd2e3aaad20d19ae75903be07  ./candidate-reconciled-expiry-and-copy-proof/candidate-combined-identity.txt
 1c6fc15d43c84c5acbb8b6c15a472e304a077d69922ae8e1535b9d7875ab662a  ./candidate-reconciled-expiry-and-copy-proof/candidate-combined.patch
+9d09d2426596edc00affea60882d1fc13394111076ef72533b61213358675fd2  ./candidate-reviewed-coverage-revision/candidate-revision-identity.txt
+5275d991ed9deb7a291918546de71749fcc2d8d9146ef95bcd758157611d472b  ./candidate-reviewed-coverage-revision/candidate-revision.patch
 37260eab3a35f10b1b9016039e6d01c2585d100750fbf417d655199cf7230f79  ./candidate-source-citation-and-calibration/candidate-v1-identity.txt
 88b880215c90c176564b5c7db768a97eba695fd748042da2d987a945c843ce6b  ./candidate-source-citation-and-calibration/candidate-v1.patch
 bcd1705a938c200f54dcc7ea6a885a2912e747a403297661699af377e97ec9cc  ./comparison-preflight/app-server-protocol-draft.json
