@@ -790,6 +790,15 @@ class _HealthGroups:
             cache.save_health_groups(self.graph, self.generation, self.version, self.name, self.current)
 
 
+def _extra_copy_name(qual, path):
+    """The structural identity of a group outside the first file's group."""
+    from ..map.common import sha256_bytes
+
+    label = re.sub(r'[^A-Za-z0-9_]', '_', qual)
+    anchor = sha256_bytes(f'{qual}\0{path}'.encode('utf-8'))[:32]
+    return f'copies:{label}@{anchor}'
+
+
 def copies(change, index, *, before=False, reuse=False, grouped=None):
     """Module-level functions with one name in different files, almost the same structure (3-gram shape
     similarity SIMILAR_COPY or more) but different bodies: copies that drifted apart. The groups rooted at each
@@ -800,7 +809,6 @@ def copies(change, index, *, before=False, reuse=False, grouped=None):
     every member of a finding of two files (`Issue.joint`), its one impact line names both, `app/psp.py:display_ancestry
     and web/psp.py:display_ancestry differ`. The step says how they resemble and who decides (`copies_step`); the
     detail (`_copies_detail`) locates the difference, and is read only for the problems as they stand now."""
-    from flowguard.map.common import sha256_bytes
     from flowguard.structure.store import shape_list
     from .owners import STRUCTURAL_COPIES
     found = _findings()
@@ -829,10 +837,7 @@ def copies(change, index, *, before=False, reuse=False, grouped=None):
             if first == 0:
                 by_files.setdefault(files, []).append((name, members))
             else:
-                # Use the full qualifier in the digest, even when its display label has shell metacharacters.
-                label = re.sub(r'[^A-Za-z0-9_]', '_', name)
-                anchor = sha256_bytes(f'{name}\0{rows[first][1]}'.encode('utf-8'))[:32]
-                discovered.append((files, [(name, members)], f'copies:{label}@{anchor}'))
+                discovered.append((files, [(name, members)], _extra_copy_name(name, rows[first][1])))
     ordered = [(files, items, 'copies:' + '+'.join(name for name, _ in items))
                for files, items in sorted(by_files.items(), key=lambda item: sorted(item[0]))]
     ordered.extend(discovered)
@@ -1407,6 +1412,79 @@ def review_matches(graph, issues, entries):
     return result
 
 
+def _review_site_touched(change, resolve, site, functions):
+    from . import sources
+
+    path, _, symbol = site.rpartition(':')
+    nodes, files, problem = resolve(site, include_writers=False)
+    if nodes & functions:
+        return True
+    if problem:
+        removed = path in change.baseline_paths() and not (change.graph.root / path).exists()
+        if removed or path in change.renamed() or path in change.newly_excluded()[0]:
+            return sources._named_at_baseline(change, site)
+        if path in change.files:
+            current = change.graph.con.execute('SELECT parse_error FROM file WHERE path = ?', (path,)).fetchone()
+            if current and (current[0] or problem.startswith(f'site {site} names nothing in {path}')):
+                return sources._named_at_baseline(change, site)
+        module = change.module(path)
+        return bool(module and f'{module}:{symbol}' in change.moves()
+                    and sources._named_at_baseline(change, site))
+    if not files & change.files:
+        return False
+    if path.endswith('.prisma'):
+        old_path = next((old for old, new in change.renamed().items() if new == path), path)
+        before = sources.historical_site_pin(change.graph, change.baseline, f'{old_path}:{symbol}',
+                                             change.module(old_path), lambda: change.baseline_definitions().models)
+        now = sources.site_pin(change.graph, site)
+        return before is not None and now is not None and before != now
+    return True
+
+
+def add_expired_reviews(change, found, *, everything):
+    """Record expiry only on a review's still-open structural identity and locate its daily notice."""
+    from . import signals, sources
+
+    expired = {}
+    for name, _ in found.summary['backlog']:
+        reason, issues = found.reviews.get(name, ('', ()))
+        if reason and issues:
+            expired[name] = reason, issues
+    found.summary['backlog_expired'] = list(expired)
+    if not expired or not (everything or change.baseline):
+        return
+    earlier, touched = {}, {}
+    if not everything:
+        earlier = sources.catalog(change.cfg, change.baseline).known
+        resolve = sources.site_resolver(change.graph, change)
+
+    def site_touched(site):
+        if site not in touched:
+            touched[site] = _review_site_touched(change, resolve, site, found.touched_functions)
+        return touched[site]
+
+    reported = set()
+    for entry in found.review_entries:
+        name = entry.finding
+        if entry.act != 'reviewed' or name not in expired or name in reported:
+            continue
+        reason, issues = expired[name]
+        sites = tuple(dict.fromkeys((*entry.sites, *(site for issue in issues for site in issue.review_sites))))
+        previous = earlier.get(entry.id)
+        record_touched = previous is None or any(getattr(previous, key) != getattr(entry, key)
+                                                for key in sources.KNOWN_KEYS)
+        changed = () if everything else tuple(site for site in sites if site_touched(site))
+        if everything or record_touched or changed:
+            places = changed or sites
+            location = f' ({places[0]})' if changed else ''
+            title = f'{signals.REVIEW_EXPIRED}: {name} (known.{entry.id}, {entry.reviewed_at[:10]})'
+            detail = (f'reviewed at {entry.reviewed_at}', entry.why, entry.evidence,
+                      *(text for issue in issues for text in (issue.text, *issue.detail)))
+            found.lines.append(signals.Line('before', name, '', f'{title}: {reason}{location}',
+                                            f'review it again with {review_command(name)}, or fix it', places, detail))
+            reported.add(name)
+
+
 def brief_content(cfg, *, include_structure=True):
     """Read the cached structure facts and generated-region record once for the task brief."""
     from . import cache
@@ -1429,16 +1507,22 @@ def brief_content(cfg, *, include_structure=True):
                          + (': ' + ', '.join(fields) if fields else '') + ' (last check; check --static --all lists each)')
     regions, unwritable = data['regions'], data['unwritable']
     counted, when = f'{regions} generated region{"s" * (regions != 1)}', '(last check or docs run)'
-    if not regions:
-        return lines, ''
-    if not unwritable:
+    record = ''
+    if regions and not unwritable:
         record = (f'{counted} {"are" if regions != 1 else "is"} out of date {when}: '
                   f'python -m flowguard docs rewrites {"them" if regions != 1 else "it"}')
-    elif regions == unwritable:
+    elif regions and regions == unwritable:
         record = f'{counted} cannot be written {when}: python -m flowguard docs says why'
-    else:
+    elif regions:
         record = (f'{counted} are out of date, {unwritable} of them cannot be written {when}: '
                   'python -m flowguard docs rewrites the others and says why')
+    if expired := data.get('backlog_expired'):
+        from .signals import review_expiry_count
+
+        count = review_expiry_count(len(set(expired) & dict(data.get('backlog', ())).keys()))
+        if count:
+            note = f'{count} -> python -m flowguard check --static --all lists the reviews'
+            record = f'{record}; {note}' if record else note
     return lines, record
 
 

@@ -106,6 +106,17 @@ def test_an_old_member_is_before_only_when_the_change_touches_its_function_or_wi
     assert deliver([PAIR], touched_functions=(), touched_files=(), everything=True)[0][1].step == 'fix m:g'
 
 
+def test_expiry_replaces_the_static_detail_and_keeps_an_independent_replay_finding():
+    name = 'copies:total'
+    sites = ('src/a.ts:total', 'src/b.ts:total')
+    static = replace(issue(name, 'copies', ('a:total', sites[0]), ('b:total', sites[1])), review_sites=sites)
+    replay = issue(name, 'copies', ('other:replay', 'other.py:replay'))
+    expiry = Line('before', name, '', 'review expired: copies:total (known.total, 2026-12-09): the source has changed')
+    lines, _ = deliver([static, replay], touched_functions=(), touched_files=(), everything=True, extra=[expiry])
+    assert kinds(lines) == [('before', name, 'other:replay'), ('before', name, '')]
+    assert lines[1] == expiry
+
+
 @pytest.mark.parametrize('act', ['leave', 'ask', 'fix', 'ignore'])
 def test_a_known_entry_never_silences_a_fresh_red_and_is_named_in_its_detail(act):
     # D29: also an entry whose sites the change touches gets no line of its own beside that red.

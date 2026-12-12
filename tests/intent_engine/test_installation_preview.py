@@ -345,6 +345,38 @@ _PREVIEW_FALLBACK = ('def load(text):\n    try:\n        return int(text)\n'
                      '    except Exception:\n        return 0\n')
 
 
+@pytest.mark.parametrize('act', ['ask', 'fix', 'leave'])
+def test_cold_new_task_reads_ordinary_known_entries_without_an_inventory(tmp_path, capsys, monkeypatch, act):
+    from flowguard.intent import cli, owners, sources
+    from flowguard.intent.config import load_config
+
+    extra = {'ask': 'ask = "Should the limit change?"\n', 'fix': 'fix = "Adjust the limit."\n'}
+    known = (f'[known.limit]\nsites = ["app.py:limit"]\nwhy = "The limit is recorded."\nact = "{act}"\n'
+             + extra.get(act, ''))
+    root = _commit(tmp_path, {'app.py': 'def limit(): return 3\n', '.flowguard/known.toml': known})
+    cfg = load_config(root)
+    reads, catalog = [], sources.catalog
+
+    def read_catalog(cfg, revision=None):
+        reads.append(revision)
+        return catalog(cfg, revision)
+
+    def unexpected_inventory(*args, **kwargs):
+        pytest.fail('ordinary known entries do not request a cold structure inventory')
+
+    def unexpected_build(*args, **kwargs):
+        pytest.fail('a cold fix or leave entry does not build the source map')
+
+    monkeypatch.setattr(sources, 'catalog', read_catalog)
+    monkeypatch.setattr(owners, 'static_findings', unexpected_inventory)
+    if act != 'ask':
+        monkeypatch.setattr(cli, 'build', unexpected_build)
+    assert cli.screen(cfg, new_task=True) == 0
+    output = capsys.readouterr().out
+    assert 'known.limit' in output and 'Baseline risks:' not in output, output
+    assert reads == [None]
+
+
 def test_new_task_reuses_clean_tree_across_distinct_commits_and_repins_the_brief(tmp_path, capsys, monkeypatch):
     from flowguard.intent import cache, cli, owners
     from flowguard.intent.config import load_config

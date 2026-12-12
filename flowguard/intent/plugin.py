@@ -1610,7 +1610,7 @@ class Observations:
                               + ': cannot be parsed, only this file is unverified: ' + issue.message)
                 self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
                                 places=(issue.file,), scope=True)
-        found, inventory = None, ()
+        found, inventory, expired = None, (), ()
         collector = _SIGNALS.get()
         catalog = sources.catalog_files(self.cfg)
         from ..map.common import MapError
@@ -1636,7 +1636,7 @@ class Observations:
                 else:
                     with self.state.timed('map checks'):
                         if collector is None and self.runtime.baseline:
-                            inventory = cache.structure_inventory(self.cfg, baseline=self.runtime.baseline)
+                            inventory = cache.structure_inventory(self.cfg, baseline=self.runtime.baseline, with_expiry=True)
                             if inventory is None:
                                 # A cold inventory is source evidence only. Keep the existing selection of verdicts.
                                 from . import anchors, owners
@@ -1648,6 +1648,7 @@ class Observations:
                                 self.changes.extend(line for line in snapshot.lines
                                                     if line.name.startswith(sources.RECORDED_REQUEST))
                             else:
+                                inventory, expired = inventory
                                 self.changes.extend(sources.request_changes(self.cfg, self.runtime.baseline))
                         if catalog:
                             # Invalid catalog entries are red even when an unchanged run skips the map checks (D4).
@@ -1746,7 +1747,9 @@ class Observations:
                 self._report_agreement_coverage(found, collector)
         if collector is None:
             structure = self.structure['backlog'] if self.structure is not None else inventory or ()
-            standing = signals.standing_backlog(structure, fallbacks.production_legacy)
+            if self.structure is not None:
+                expired = self.structure.get('backlog_expired', ())
+            standing = signals.standing_backlog(structure, fallbacks.production_legacy, expired=expired)
             if standing is not None:
                 self.lines.append(standing)
         from dataclasses import fields

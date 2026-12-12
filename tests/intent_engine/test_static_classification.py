@@ -7,10 +7,12 @@ function or file the change touches is `before`. Each fixture commits its baseli
 """
 from contextlib import closing
 
+import pytest
+
 from flowguard.intent import anchors, owners, signals
 from flowguard.intent.config import load_config
 from flowguard.structure import build
-from tests.intent_engine.test_static_check import _commit, _write
+from tests.intent_engine.test_static_check import _commit, _git, _write
 
 
 def _found(root, *, everything=False, replay=False):
@@ -391,7 +393,7 @@ def test_a_python_enum_declaration_is_new_only_when_its_own_members_change(tmp_p
     assert _issue(_found(tmp_path), 'declarations:Status').fresh == frozenset({''})
 
 
-def test_known_fixed_is_said_only_for_a_family_every_check_of_which_judged_the_whole_project(tmp_path):
+def test_whole_family_coverage_still_supports_known_fixed_without_entry_proof(tmp_path):
     from flowguard.intent.sources import Known
     _commit(tmp_path, {'limits.py': LIMITS % 3, 'pyproject.toml': '[tool.pytest.ini_options]\npythonpath=["."]\n',
                        'caps.py': 'def cap(days: int) -> bool:\n    return days <= 5\n'})      # a look-alike of chart
@@ -416,6 +418,306 @@ def test_known_fixed_is_said_only_for_a_family_every_check_of_which_judged_the_w
     gone = Known(id='fmt-copies', sites=('limits.py:chart',), why='the owner deferred it', act='leave', finding='copies:fmt')
     assert 'copies' in found.ran
     assert [(line.kind, line.name) for line in _deliver(found, known=(gone,))] == [('known fixed?', 'known.fmt-copies')]
+
+
+_COPY_FINDING = 'copies:bandTotal'
+_COPY_SITES = '["src/a.ts:bandTotal", "src/b.ts:bandTotal"]'
+_COPY_BODY = '''
+    export function bandTotal(items: number[], rate: number): number {
+      let sum = 0;
+      for (const item of items) {
+        if (item > LIMIT) { sum += item * rate; } else { sum += item; }
+      }
+      return Math.round(sum * 100) / 100;
+    }
+'''
+_PYTHON_COPY_SITES = '["src/a.py:bandTotal", "src/b.py:bandTotal"]'
+_PYTHON_COPY_BODY = ('def bandTotal(items, rate):\n    total = 0\n    for item in items:\n'
+                     '        if item > LIMIT:\n            total += item * rate\n'
+                     '        else:\n            total += item\n    return round(total * 100) / 100\n')
+
+
+def _known_copy(identifier, sites=_COPY_SITES):
+    return (f'[known.{identifier}]\nsites = {sites}\nwhy = "The two reports must be checked."\n'
+            f'act = "leave"\nfinding = "{_COPY_FINDING}"\n')
+
+
+def _copy_pair():
+    return {'src/a.ts': _COPY_BODY.replace('LIMIT', '10'), 'src/b.ts': _COPY_BODY.replace('LIMIT', '20')}
+
+
+def _python_copy_pair():
+    return {'src/a.py': _PYTHON_COPY_BODY.replace('LIMIT', '10'),
+            'src/b.py': _PYTHON_COPY_BODY.replace('LIMIT', '20')}
+
+
+def _fixed_entries(lines):
+    return [line.name for line in lines if line.kind == 'known fixed?']
+
+
+def test_copies_entry_whose_finding_vanished_is_known_fixed(tmp_path):
+    pair = _copy_pair()
+    reference = 'def fits(days: int) -> bool:\n    return days <= 3\n'
+    current = _known_copy('band-total') + _known_copy('background', '["notes.md"]')
+    catalog = '.flowguard/known.toml'
+    _commit(tmp_path, {**pair, 'rules.py': '# flowguard: same OTHER ref\n' + reference,
+                       'notes.md': '# Background\n', catalog: current + _known_copy('old')})
+    found = _found(tmp_path)
+    assert _issue(found, _COPY_FINDING).family == 'copies'
+    assert not _fixed_entries(signals.collect((), found)[0])
+
+    # The ordinary old-format catalog still applies after the repair. Scoped coverage
+    # belongs to the record that names the copy sites, including on the memoized read.
+    _write(tmp_path, {'src/b.ts': pair['src/a.ts'], catalog: current})
+    for _ in range(2):
+        found = _found(tmp_path)
+        assert 'copies' not in found.ran
+        assert all(issue.name != _COPY_FINDING for issue in found.issues)
+        lines, _ = signals.collect((), found)
+        assert _fixed_entries(lines) == ['known.band-total']
+        assert next(line for line in lines if line.kind == 'known fixed?').text == (
+            'known.band-total: copies:bandTotal no longer found')
+        assert any(line.name == 'loosened:known.old' for line in lines)
+        assert not any(line.kind == 'resolved' for line in lines)
+
+    # An unreadable named declaration does not count as proof that it was repaired.
+    _write(tmp_path, {'src/b.ts': 'export function bandTotal( {\n'})
+    lines, _ = signals.collect((), _found(tmp_path))
+    assert not _fixed_entries(lines)
+    assert any(line.name == 'known-entry:known.band-total' and line.kind == 'red' for line in lines)
+
+    # When the entire family was checked, old entries and removal use the existing proof.
+    _write(tmp_path, {'rules.py': reference, 'src/b.ts': pair['src/a.ts']})
+    found = _found(tmp_path)
+    assert 'copies' in found.ran
+    lines, _ = signals.collect((), found)
+    assert set(_fixed_entries(lines)) == {'known.band-total', 'known.background'}
+    assert any(line.name == 'resolved:known.old' and line.kind == 'resolved' for line in lines)
+
+
+@pytest.mark.parametrize('language', ['typescript', 'python'])
+def test_copies_entry_requires_replay_for_reference_with_its_finding_name(tmp_path, monkeypatch, language):
+    from flowguard.intent import runtime
+
+    if language == 'python':
+        left, right = 'src/a.py', 'src/b.py'
+        pair, sites = _python_copy_pair(), _PYTHON_COPY_SITES
+    else:
+        left, right = 'src/a.ts', 'src/b.ts'
+        pair, sites = _copy_pair(), _COPY_SITES
+    other = 'def net(cost: int, tax: int) -> int:\n    return cost + tax\n'
+    other_reference = '# flowguard: same OTHER ref\n' + other
+    _commit(tmp_path, {**pair, '.flowguard/known.toml': _known_copy('band-total', sites),
+                       'reference.py': '# flowguard: same bandTotal ref\ndef fits(days: int) -> bool:\n    return days <= 3\n',
+                       'candidate.py': 'def permits(days: int) -> bool:\n    return days <= 3\n',
+                       'other_reference.py': other_reference,
+                       'other_candidate.py': 'def subtotal(cost: int, tax: int) -> int:\n    return cost + tax\n'})
+    assert _issue(_found(tmp_path), _COPY_FINDING).family == 'copies'
+    _write(tmp_path, {right: pair[left]})
+
+    def result(*, replay=False):
+        found = _found(tmp_path, replay=replay)
+        return found, signals.collect((), found)[0]
+
+    # The catalog names neither the reference nor its candidate. That does not make
+    # a reference that can emit the same finding ID unrelated.
+    for replay in (False, True):
+        found, lines = result(replay=replay)
+        assert 'copies' not in found.ran
+        assert all(issue.name != _COPY_FINDING for issue in found.issues)
+        assert not _fixed_entries(lines)
+
+    # Editing the existing candidate gives the ordinary run an input to replay.
+    # The independent reference still has an unchecked candidate.
+    _write(tmp_path, {'candidate.py': '# Recheck the existing copy.\ndef permits(days: int) -> bool:\n    return days <= 3\n'})
+    sealed, gaps, compared = runtime.sealed, [], []
+
+    def omit_one_comparison(source, qual, args, kwargs):
+        if qual != 'permits':
+            return sealed(source, qual, args, kwargs)
+        if not gaps:
+            gaps.append(args)
+            return {'status': 'unavailable', 'reason': 'the recorded input was unavailable'}
+        outcome = sealed(source, qual, args, kwargs)
+        if outcome['status'] == 'ok':
+            compared.append(args)
+        return outcome
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime, 'sealed', omit_one_comparison)
+        found, lines = result(replay=True)
+        assert gaps and compared
+        assert all(issue.name != _COPY_FINDING for issue in found.issues)
+        assert not _fixed_entries(lines)
+
+        # The same gap still blocks the entry when no independent reference needs replay.
+        _write(tmp_path, {'other_reference.py': other})
+        gaps.clear()
+        compared.clear()
+        found, lines = result(replay=True)
+        assert gaps and compared
+        assert not _fixed_entries(lines)
+
+    _write(tmp_path, {'other_reference.py': other_reference})
+    cfg = load_config(tmp_path)
+    with closing(build(tmp_path, roots=cfg.roots)) as graph:
+        index = anchors.collect(graph)
+        static = owners.static_findings(cfg, graph, index, 'HEAD')
+        found = owners.check_findings(cfg, graph, index, 'HEAD', static=static)
+        assert 'copies' not in found.ran
+        assert all(issue.name != _COPY_FINDING for issue in found.issues)
+        assert not _fixed_entries(signals.collect((), static)[0])
+        assert _fixed_entries(signals.collect((), found)[0]) == ['known.band-total']
+
+    _write(tmp_path, {'candidate.py': 'def permits(days: int) -> bool:\n    return days <= 5\n'})
+    found, lines = result(replay=True)
+    assert 'diverged copy' in _issue(found, _COPY_FINDING).text
+    assert not _fixed_entries(lines)
+
+
+@pytest.mark.parametrize('hide', ['reference', 'candidate', 'unsupported candidate'])
+def test_copies_entry_stays_open_when_a_previous_comparison_loses_scope(tmp_path, hide):
+    reference = 'def fits(days: int) -> bool:\n    return days <= 3\n'
+    candidate = 'def permits(days: int) -> bool:\n    return days <= 5\n'
+    record = ('[known.cap]\nsites = ["reference.py:fits", "candidate.py:permits"]\n'
+              'why = "Two overlapping limits diverge."\nact = "leave"\nfinding = "copies:CAP"\n')
+    _commit(tmp_path, {'reference.py': '# flowguard: same CAP ref\n' + reference,
+                       'candidate.py': candidate, 'third.py': candidate.replace('permits', 'admits'),
+                       'pyproject.toml': '[tool.flowguard]\n', '.flowguard/known.toml': record})
+    original = _found(tmp_path, replay=True, everything=True)
+    assert 'diverged copy' in _issue(original, 'copies:CAP').text
+
+    if hide == 'reference':
+        _write(tmp_path, {'reference.py': reference})
+    elif hide == 'candidate':
+        _write(tmp_path, {'candidate.py': candidate.replace('<= 5', '<= 3'),
+                          'pyproject.toml': '[tool.flowguard]\nexclude = ["third.py"]\n'})
+    else:
+        _write(tmp_path, {'candidate.py': candidate.replace('(days: int)', '(*, days: int)'),
+                          'third.py': candidate.replace('permits', 'admits').replace('<= 5', '<= 3')})
+    found = _found(tmp_path, replay=True, everything=True)
+    assert 'copies' in found.ran and len(found.known) == 1
+    assert all(issue.name != 'copies:CAP' for issue in found.issues)
+    assert not _fixed_entries(signals.collect((), found)[0])
+
+
+def test_copies_entry_requires_its_saved_members_to_stay_in_the_structural_comparison(tmp_path):
+    pair = _copy_pair()
+    _commit(tmp_path, {**pair, '.flowguard/known.toml': _known_copy('band-total')})
+    assert _issue(_found(tmp_path), _COPY_FINDING).family == 'copies'
+    _write(tmp_path, {'src/b.ts': '// flowguard: same BAND\n' + pair['src/b.ts'].lstrip()})
+    found = _found(tmp_path)
+    assert 'copies' in found.ran and len(found.known) == 1
+    assert all(issue.name != _COPY_FINDING for issue in found.issues)
+    assert not _fixed_entries(signals.collect((), found)[0])
+
+
+def test_replay_finding_is_not_fixed_by_same_named_candidates_leaving_the_census(tmp_path):
+    left, right = 'a.py', 'b.py'
+    name = 'copies:cost'
+    candidate = 'def cost(days: int) -> bool:\n    return days <= 5\n'
+    record = ('[known.cost]\nsites = ["a.py:cost", "b.py:cost"]\n'
+              'why = "Both caller limits diverge from the reference."\nact = "leave"\nfinding = "copies:cost"\n')
+    _commit(tmp_path, {left: candidate, right: candidate, '.flowguard/known.toml': record,
+                       'reference.py': '# flowguard: same cost ref\ndef fits(days: int) -> bool:\n    return days <= 3\n'})
+    assert all(issue.name != name for issue in _found(tmp_path).issues)
+    baseline = _found(tmp_path, replay=True, everything=True)
+    assert 'diverged copy' in _issue(baseline, name).text
+
+    unsupported = candidate.replace('cost(days:', 'cost(*, days:')
+    _write(tmp_path, {left: unsupported, right: unsupported})
+    current = _found(tmp_path, replay=True, everything=True)
+    assert 'copies' in current.ran and len(current.known) == 1
+    assert all(issue.name != name for issue in current.issues)
+    assert not _fixed_entries(signals.collect((), current)[0])
+
+
+def test_an_old_structural_mismatch_does_not_prove_a_shared_replay_finding_was_fixed(tmp_path):
+    body = ('def NAME(days: int) -> bool:\n    value = days\n    if value < 0:\n        return False\n'
+            '    if value == 17:\n        return True\n    return value <= LIMIT\n')
+    name = 'copies:cost'
+    record = ('[known.cost]\nsites = ["a.py:cost", "b.py:cost"]\n'
+              'why = "The same-named decisions diverge."\nact = "leave"\nfinding = "copies:cost"\n')
+    a, b = 'a.py', 'b.py'
+    _commit(tmp_path, {a: body.replace('NAME', 'cost').replace('LIMIT', '4'),
+                       b: body.replace('NAME', 'cost').replace('LIMIT', '5'), '.flowguard/known.toml': record,
+                       'reference.py': '# flowguard: same cost ref\n' + body.replace('NAME', 'fits').replace('LIMIT', '3')})
+    original = _found(tmp_path, replay=True, everything=True)
+    matching = [issue for issue in original.issues if issue.name == name]
+    assert any(issue.review_sites for issue in matching)
+    assert any('diverged copy' in issue.text for issue in matching)
+
+    changed = body.replace('NAME(days:', 'cost(*, days:').replace('LIMIT', '5')
+    _write(tmp_path, {a: changed, b: changed})
+    current = _found(tmp_path, replay=True, everything=True)
+    assert 'copies' in current.ran and len(current.known) == 1
+    assert all(issue.name != name for issue in current.issues)
+    assert not _fixed_entries(signals.collect((), current)[0])
+
+
+def test_a_renamed_foreign_reference_has_no_old_python_replay_cohort(tmp_path):
+    pair = _python_copy_pair()
+    unchanged = ''.join(f'"A shared note for both implementations {index}"\n' for index in range(12))
+    typescript = '// flowguard: same bandTotal ref\nexport function fits(days: number): boolean { return days <= 3; }\n'
+    python = '# flowguard: same bandTotal ref\ndef fits(days: int) -> bool:\n    return days <= 3\n'
+    _commit(tmp_path, {**pair, 'reference.ts': unchanged + typescript,
+                       '.flowguard/known.toml': _known_copy('band-total', _PYTHON_COPY_SITES),
+                       'candidate.py': 'def permits(days: int) -> bool:\n    return days <= 3\n'})
+    assert _issue(_found(tmp_path), _COPY_FINDING).family == 'copies'
+
+    _git(tmp_path, 'mv', 'reference.ts', 'reference.py')
+    _write(tmp_path, {'reference.py': unchanged + python, 'src/b.py': pair['src/a.py']})
+    cfg = load_config(tmp_path)
+    with closing(build(tmp_path, roots=cfg.roots)) as graph:
+        change = owners.Change(cfg, graph, 'HEAD')
+        assert change.renamed() == {'reference.ts': 'reference.py'}
+        index = anchors.collect(graph)
+        found = owners.static_findings(cfg, graph, index, 'HEAD', replay=True, everything=True)
+    assert all(issue.name != _COPY_FINDING for issue in found.issues)
+    assert _fixed_entries(signals.collect((), found)[0]) == ['known.band-total']
+
+
+def test_legacy_copy_record_keeps_its_backlog_when_an_old_member_is_excluded(tmp_path):
+    pair = _copy_pair()
+    pyproject = '[tool.flowguard]\n'
+    _commit(tmp_path, {**pair, '.flowguard/known.toml': _known_copy('old-format', '["notes.md"]'),
+                       'notes.md': '# Historical decision\n', 'pyproject.toml': pyproject,
+                       'helper.ts': 'export function unrelated() { return 1; }\n'})
+    assert _issue(_found(tmp_path), _COPY_FINDING).family == 'copies'
+
+    _write(tmp_path, {'pyproject.toml': pyproject + 'exclude = ["src/b.ts"]\n'})
+    found = _found(tmp_path)
+    assert 'copies' in found.ran and all(issue.name != _COPY_FINDING for issue in found.issues)
+    assert not _fixed_entries(signals.collect((), found)[0])
+
+    _write(tmp_path, {'pyproject.toml': pyproject + 'exclude = ["helper.ts"]\n', 'src/b.ts': pair['src/a.ts']})
+    assert _fixed_entries(signals.collect((), _found(tmp_path))[0]) == ['known.old-format']
+
+
+def test_copy_record_stays_open_if_the_baseline_exclude_config_was_unreadable(tmp_path):
+    pair = _copy_pair()
+    _commit(tmp_path, {**pair, '.flowguard/known.toml': _known_copy('band-total'),
+                       'pyproject.toml': '[tool.flowguard]\nexclude = true\n'})
+    _write(tmp_path, {'pyproject.toml': '[tool.flowguard]\n', 'src/b.ts': pair['src/a.ts']})
+    found = _found(tmp_path)
+    lines, _ = signals.collect((), found)
+    assert 'copies' in found.ran and any(line.kind == 'not compared' for line in lines)
+    assert not _fixed_entries(lines)
+
+
+def test_reusing_static_copies_does_not_mix_censuses_of_different_sources(tmp_path):
+    pair = _copy_pair()
+    _commit(tmp_path, {**pair, '.flowguard/known.toml': _known_copy('band-total')})
+    _write(tmp_path, {'src/b.ts': pair['src/a.ts']})
+    static = _found(tmp_path)
+    assert _fixed_entries(signals.collect((), static)[0]) == ['known.band-total']
+
+    _write(tmp_path, {'src/b.ts': pair['src/b.ts']})
+    assert _issue(_found(tmp_path), _COPY_FINDING).family == 'copies'
+    cfg = load_config(tmp_path)
+    with closing(build(tmp_path, roots=cfg.roots)) as graph:
+        checked = owners.check_findings(cfg, graph, anchors.collect(graph), 'HEAD', static=static)
+    assert not _fixed_entries(signals.collect((), checked)[0])
 
 
 def test_a_red_step_of_two_copies_changed_alone_is_ascii(tmp_path):
