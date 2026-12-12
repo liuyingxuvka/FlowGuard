@@ -523,6 +523,8 @@ f78ecc9e5371ec572f6f24a9f6524b4cc8667ff1a6de6cd22802a5efd69ae42a  ./structural-r
 8406c844a33c25f3899f6db7d5e9e7171e9e4bf4167d13df68dc5ff6272b3326  ./structural-review-compatibility-repair/recover-initial-failure.py
 2a438902ae050e64bc5fcdd8dbd9ebf56a515d0c145d2a73593577e5cabf3040  ./structural-review-compatibility-repair/retry-compat-when-diagnosed.sh
 3efbe3c5369b6c02ec0117448b679d46b686cfe76ae159c802b421599eabff72  ./structural-review-compatibility-repair/run-author-compat.sh
+103fd7a71479afd4d04047141e7022a7f6a4b06b92bffb010d552b82dddcc23a  ./structural-review-confirmed-retry/recover-initial-failure.py
+7962dd273ecfd5d003f3b60623751044cb3b2f584ffd865c74fcf64d38057ef7  ./structural-review-confirmed-retry/summary.json
 d8f5a66469816d88acd77a828760f06a10b0efd85624a63090a19419078ecce2  ./structural-review-proof-initial/candidate-initial.identity
 d3c6a61442949e1e2b3aadfbc5ee27fc6f44411f8e968573e421120bb86ab297  ./structural-review-proof-initial/candidate-initial.patch
 b04401c8d5b107459ba0bedb70e4b7ee12b061bfcdcec35ec2cd30523a2e2e42  ./structural-review-proof-initial/legacy-writer-v1.toml
