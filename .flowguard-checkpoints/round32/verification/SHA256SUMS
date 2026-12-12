@@ -610,6 +610,13 @@ df6293783e79f193da890254875091d8d9b7e5c921633d07f65a532522e9daaf  ./u16d-signed-
 de3c091f60f794c319e50686fbd167e9180c84cb9b59a834c9282ed00df60d20  ./u16d-targeted-repair/author-integrated.receipt
 a7daafffb4f231ea476da8ebe2e20bd5d40d18dc6f8da03748f5146c92d08dd6  ./u16d-targeted-repair/candidate-repair-targeted.identity
 2d7ab6ad069067a48b0a4247c309ca3a08cb7a7a54dc6678339309682b277cba  ./u16d-targeted-repair/candidate-repair-targeted.patch
+cbe61516cb8b76349b3ddef844570d0faee47d69eade180dac6751b1a7fb8757  ./u16e-full-copy-comparison/author-focused.receipt
+45292ef986541fa46b28ac173a0cbc30b614a68f32ccf64fca0f95eee4a89133  ./u16e-full-copy-comparison/authored-before.receipt
+891a9bef77d11f6a6885b4fae38cac896c77b704ed1318cfd6969eb3d36faac0  ./u16e-full-copy-comparison/boolean-witness-counts.json
+9de4b1c0d4365da3531c9fe7dbcbfd48631f08c3ea790d8047ba3141f9e90733  ./u16e-full-copy-comparison/candidate-first.identity
+0115898264e708d5d92861723f4ac9e27b64922942b165d55003139628f0f6d4  ./u16e-full-copy-comparison/candidate-first.patch
+32bf6bf25732fed5ae2429e2aa3a666ec334e0944d9bc88a47dfb827437b9274  ./u16e-full-copy-comparison/witness-after.jsonl
+54cb44fb1229d46ea5dde4974690113c60026892986a6366424919ec8561c6f5  ./u16e-full-copy-comparison/witness-before.jsonl
 ae90f921847456faf32e9268138002dc3a0446df62affcb47692899bafaab817  ./u6/count-reference-pair.py
 b55abf256fad43d2a687944f3d9267767ce2a910d967b90cebef252aca315151  ./u6/root-design.md
 bc0ba6b2c9f8eb64e58ac9193cb1115984ae890701e1771553714b49dffc5433  ./u6/s6-7.0.0-counts.json
