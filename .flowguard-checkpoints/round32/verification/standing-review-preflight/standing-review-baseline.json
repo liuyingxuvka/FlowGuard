@@ -1,0 +1,141 @@
+{
+  "source": "e760b39c53522f075b5b550797908a313f5d25fa",
+  "python": "3.11.18",
+  "v1_review_sites": 4,
+  "writer_probe": [
+    {
+      "condition": "not reviewed at baseline",
+      "target_open": true,
+      "open_by_family": {
+        "writers": 1
+      },
+      "unreviewed_legacy": 1,
+      "writer_review": null,
+      "daily_expiry_line": false,
+      "daily_standing_line": true
+    },
+    {
+      "condition": "recorded v1 review",
+      "target_open": false,
+      "open_by_family": {},
+      "unreviewed_legacy": 1,
+      "writer_review": {
+        "reason": "",
+        "members": 1
+      },
+      "daily_expiry_line": false,
+      "daily_standing_line": true
+    },
+    {
+      "condition": "different file changed",
+      "target_open": false,
+      "open_by_family": {},
+      "unreviewed_legacy": 1,
+      "writer_review": {
+        "reason": "",
+        "members": 1
+      },
+      "daily_expiry_line": false,
+      "daily_standing_line": true
+    },
+    {
+      "condition": "unrelated function in reviewed writer file added",
+      "target_open": true,
+      "open_by_family": {
+        "writers": 1
+      },
+      "unreviewed_legacy": 1,
+      "writer_review": {
+        "reason": "the members or their source evidence changed",
+        "members": 1
+      },
+      "daily_expiry_line": false,
+      "daily_standing_line": true
+    },
+    {
+      "condition": "writer file restored",
+      "target_open": false,
+      "open_by_family": {},
+      "unreviewed_legacy": 1,
+      "writer_review": {
+        "reason": "",
+        "members": 1
+      },
+      "daily_expiry_line": false,
+      "daily_standing_line": true
+    },
+    {
+      "condition": "new actual writer added",
+      "target_open": true,
+      "open_by_family": {
+        "writers": 1
+      },
+      "unreviewed_legacy": 1,
+      "writer_review": {
+        "reason": "the finding has a member this task introduced",
+        "members": 1
+      },
+      "daily_expiry_line": false,
+      "daily_standing_line": true
+    }
+  ],
+  "copy_probe": [
+    {
+      "reference": "none",
+      "before": {
+        "reference_count": 0,
+        "known_count": 1,
+        "target_exists": true,
+        "family_complete": true,
+        "known_fixed": 0
+      },
+      "after": {
+        "reference_count": 0,
+        "known_count": 1,
+        "target_exists": false,
+        "family_complete": true,
+        "known_fixed": 1
+      }
+    },
+    {
+      "reference": "OTHER",
+      "before": {
+        "reference_count": 1,
+        "known_count": 1,
+        "target_exists": true,
+        "family_complete": false,
+        "known_fixed": 0
+      },
+      "after": {
+        "reference_count": 1,
+        "known_count": 1,
+        "target_exists": false,
+        "family_complete": false,
+        "known_fixed": 0
+      }
+    },
+    {
+      "reference": "bandTotal",
+      "before": {
+        "reference_count": 1,
+        "known_count": 1,
+        "target_exists": true,
+        "family_complete": false,
+        "known_fixed": 0
+      },
+      "after": {
+        "reference_count": 1,
+        "known_count": 1,
+        "target_exists": false,
+        "family_complete": false,
+        "known_fixed": 0
+      }
+    }
+  ],
+  "current_review_approval_families": [
+    "copies",
+    "labels",
+    "writers"
+  ],
+  "product_edits": 0
+}
