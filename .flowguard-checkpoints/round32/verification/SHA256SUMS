@@ -586,6 +586,12 @@ ab55b17459530881c71a1aaf330fac50f817a9d63fb88aac93991d59c8adb566  ./u10a-work/u1
 35afd8006c0ceb4f067c77a16ee2098b4702dc09e539a833e0262a340a79d308  ./u16d-integrated-draft/candidate-integrated.identity
 f85064f9ba441a89e47e3a8fa77699ed72a5c47ea1b7c20e51c35fa35ff59727  ./u16d-integrated-draft/candidate-integrated.patch
 42dbd2ff90f004c7400cb53a54e397185bc616f25744cab172fecda7a3a1f334  ./u16d-integrated-draft/u16d-proof-preflight.md
+a43ea2f9a1237aaa5f1fa35eb6671b53a666590e6572da766cff2a21f6c3eb12  ./u16d-module-scope-repair/candidate-approved.identity
+de434c0de5a2f840c8d8f573cf846bc910d03bfff98d96347e47dc0ac5f89ace  ./u16d-module-scope-repair/candidate-approved.patch
+749383e57a536cdf10e8a7097c0552f972067cada949c50a6410dfe9e7ebe918  ./u16d-module-scope-repair/failure-summary.json
+780c5ee398d1a058756baf995dee66f01a63a3d41f1c614b46f3607d1168d1e2  ./u16d-module-scope-repair/independent-review.json
+8aea5fa6c4e9a6b0f0ebf31dabd88ecf2d593e08568e95247ed8f0a64fdf366b  ./u16d-module-scope-repair/module-scope-fix.patch
+afab144442dcaee102ed710c9b529d8164d853fc0f9bcd1d46adfadc3aaa7859  ./u16d-module-scope-repair/ordinary.receipt
 2dfcb1c5a25b5538afae9c3af9f8a5f151916c068f36f629bb2769385b0f4827  ./u16d-signed-author/candidate-signed-author.identity
 7721b288aa40eb13d63700267613c0071456cd0f3899fb0d9edc829d7981133c  ./u16d-signed-author/candidate-signed-author.patch
 df6293783e79f193da890254875091d8d9b7e5c921633d07f65a532522e9daaf  ./u16d-signed-author/review-iteration-results.json
