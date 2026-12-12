@@ -55,6 +55,7 @@ class SignalReports(list):
         self.agreement_seconds = 0.0
         self.changed_points = {}        # the changed agreement functions the batches observed, function -> file
         self.copy_comparisons = []
+        self.copy_evidence = {}
         self.ledger_phase_seconds = Counter()
         self.ordinary_targets = ()
 
@@ -523,7 +524,7 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs=NO_R
     import ast
     from types import SimpleNamespace
     from . import cells as C, runtime as R, signals
-    out = SimpleNamespace(grey=[], issue=None, ran=False, agreed_inputs=0)
+    out = SimpleNamespace(grey=[], issue=None, ran=False, agreed_inputs=0, unclassified=False, evidence=None)
     def value(result):
         return result.get('value') if result['status'] == 'ok' else {'raises': result.get('error')}
     def equal(left, right):
@@ -594,26 +595,22 @@ def compare_copies(name, points, recorded, source, run, place, *, no_inputs=NO_R
                 for row, now, old, unknown in rows]
     def show(value):
         return C.show(R._decoded(value))
-    def show_value(value):
-        return signals.value_text(R._decoded(value))
     open_lines = signals.copy_partition(spelled(places, show), equal, show, owner, len(points))[2]
     if open_lines:
+        out.unclassified = True
         why = '; '.join(f'{place}: {reason}' for place, reason in unrun.items() if reason)
         out.grey.append(name + ': baseline comparison unavailable' + (f' ({why})' if why else '') + '; current copies disagree ('
                         + '; '.join(f'{where}, {text}' for where, text, _, _ in open_lines) + ')')
     reference = next((named[point['target']] for point in points if point['anchor'].owner), None)
-    fresh, old, _ = signals.copy_partition(spelled(named, show_value), equal, show_value, reference, len(points),
-                                          words=signals.copy_says)
+    parameters = None
     if unfit and not said:
         # an old matter where every copy took these parameters at the baseline as well (R99, `took`), else this change's
         text, step = signals.copies_parameters([(named[point['target']], signatures[point['target']][1]) for point in points])
         line = ('', text, step, {frozenset((named[one], named[other])) for one, other in unfit})
-        if took:
-            old = [line, *old]
-        else:
-            fresh = [line, *fresh]
-    if fresh or old:
-        out.issue = signals.copies_issue(name, fresh, old, places=list(named.values()), files={point['file'] for point in points})
+        parameters = (line, took)
+    out.evidence = signals.CopyEvidence(tuple(spelled(named, lambda value: signals.value_text(R._decoded(value)))),
+                                        reference, tuple(named.values()), parameters)
+    out.issue = next(iter(out.evidence.findings(name)), None)
     out.ran = bool(rows) and not unavailable and not open_lines and not unfit
     if out.ran and not (out.grey or out.issue or unrun or said) and len(rows) == len(inputs):
         out.agreed_inputs = complete_values
@@ -1328,6 +1325,9 @@ class Observations:
             self.grey.extend(found.grey)
             if found.issue is not None:
                 self.copies.append(found.issue)
+                collector = _SIGNALS.get()
+                if collector is not None and collector.everything:
+                    collector.copy_evidence.setdefault(name, []).append((found.issue, found.evidence))
             if found.ran and stopped:
                 # its later calls went uncompared: checked, but a known entry of the group is not read as fixed (`ran`)
                 self.partly_ran.add(f'same:{name}')
