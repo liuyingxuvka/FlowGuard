@@ -509,6 +509,9 @@ d8f5a66469816d88acd77a828760f06a10b0efd85624a63090a19419078ecce2  ./structural-r
 d3c6a61442949e1e2b3aadfbc5ee27fc6f44411f8e968573e421120bb86ab297  ./structural-review-proof-initial/candidate-initial.patch
 b04401c8d5b107459ba0bedb70e4b7ee12b061bfcdcec35ec2cd30523a2e2e42  ./structural-review-proof-initial/legacy-writer-v1.toml
 8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./structural-review-proof-initial/mint-v1.receipt
+86708ac806a040e36cab8261e1c649a7c00e76fdcf4a493b84e65890e32539bd  ./structural-review-proof-updated/candidate-final.identity
+d1a906779c31e73eee9b38b05999894efa4ef69e49056641d114e043fcb2e69f  ./structural-review-proof-updated/candidate-final.patch
+b17fb132c2c85edcbe58e719f92c9b249e55f179a42c7157c0b8f322f701f7c6  ./structural-review-proof-updated/run-author-final.sh
 2c3a09bfc9f3bd49767510b40ad754f4cb92136dd03b7667d720edb18ddf9c94  ./synthetic-lifecycle-and-review-preparation/mint-legacy-review.py
 88fd2e19dd4183c5a7a04214da07d1d1c977fbc790c7856477689790786f1b32  ./synthetic-lifecycle-and-review-preparation/mint-v1-after-signoff.sh
 6ab1eb764c67c38877438d136c388b8f9985fd9d0491324101c6c87457c9cc55  ./synthetic-lifecycle-and-review-preparation/native-lifecycle-preflight.json
