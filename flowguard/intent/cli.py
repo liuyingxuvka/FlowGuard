@@ -186,7 +186,7 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
 
 
 def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
-           past_ledger=None, current_ledger=None, budget=BRIEF_LINES):
+           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None):
     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
     from . import docs
     from .sources import catalog, rule_wordings
@@ -272,9 +272,13 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
     if rule_slots and not shown:
         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
     known_slots = slots['known']
+    visible = waiting[:known_slots]
+    ask = [entry for entry in visible if entry.act == 'ask']
+    aged = compare_questions(ask, found.known_bytes) if ask and compare_questions is not None else ()
     known = [_brief_line(' '.join(_known_brief(entry, runs).splitlines()),
-                         len(waiting) - known_slots if index == known_slots - 1 else 0)
-             for index, entry in enumerate(waiting[:known_slots])]
+                         len(waiting) - known_slots if index == known_slots - 1 else 0,
+                         before_suffix=' (code changed)' if entry.id in aged else '')
+             for index, entry in enumerate(visible)]
     heading = head[:slots['head']]
     if slots['head'] < len(head):
         # The reason for recording the baseline and its context may be visible only during this brief.
@@ -317,12 +321,16 @@ def _covered(metrics, seconds):
 
 
 @timed_step('baseline preview')
-def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
+def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None, keep_graph=None, inventory=True):
     """Record source evidence for the brief and name a few sites without running application code."""
     from ..structure.extract import OptionalReaderUnavailable
     from . import anchors, ledger, owners
     try:
-        with closing(build(cfg.root, roots=cfg.roots)) as graph:
+        with ExitStack() as opened:
+            graph = opened.enter_context(closing(build(cfg.root, roots=cfg.roots)))
+            if not inventory:
+                keep_graph(graph, opened)
+                return []
             evidence = _task_preview_proof(cfg, baseline, graph.con) if task_summary is not None else None
             found = owners.static_findings(cfg, graph, anchors.collect(graph), baseline)
             examples = ledger.fallback_preview(cfg, graph, limit=3, unregistered=True, include_empty=False)
@@ -338,6 +346,8 @@ def _baseline_preview(cfg, baseline, *, task_summary=None, ledger_recheck=None):
                     cache.save_task_preview(graph.con, found.summary, evidence)
             if task_summary is not None:
                 task_summary.update(found.summary)
+            if keep_graph is not None:
+                keep_graph(graph, opened)
     except OptionalReaderUnavailable as error:
         return [f'Baseline preview unavailable: {error}']
     issues = {issue.name: issue for issue in found.issues}
@@ -434,9 +444,11 @@ def _task_preview_inputs(cfg, baseline, con):
     files = {file for file in disk['files'] if file.endswith('.md') or Path(file).name in store.rootmod.CONFIGS}
     files.update(direct_inputs | changed_paths)
     inputs = []
+    catalog_bytes = {}
     for file in sorted(files):
         path = root / file
         value = None
+        raw = None
         if path.is_file():
             if not path.resolve().is_relative_to(root):
                 return None
@@ -450,7 +462,9 @@ def _task_preview_inputs(cfg, baseline, con):
         elif file in changed_paths and path.is_dir():
             return None
         inputs.append((file, value))
-    catalog = sources.catalog(cfg)
+        if file in (sources.RULES, sources.KNOWN):
+            catalog_bytes[file] = raw
+    catalog = sources._read_catalog(cfg, None, contents=catalog_bytes)
     citations = [sources.parse(entry.source, strict=True) for entry in (*catalog.rules.values(), *catalog.known.values())
                  if entry.source]
     request_citations = [source.rids[0] for source in citations if source.kind in ('request', 'picked')]
@@ -500,33 +514,36 @@ def _baseline_risk_line(inventory, legacy, example):
     return [_brief_line(start + ', '.join(filter(None, (structure, fallback))), tail=end)]
 
 
-def _task_backlog(cfg, baseline, *, refresh, ledger_recheck=None):
+def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=None):
     from . import ledger
+    from ..structure.api import MapHandle
     summary = cache.structure_summary(cfg) or {}
     ledger_enabled = ledger.path(cfg).is_file()
     has_inventory = 'backlog' in summary
     if not refresh and (not has_inventory or cache.structure_baseline(summary) != baseline):
-        return (), False
+        return (), False, False
     if refresh and (has_inventory or ledger_enabled or (cfg.root / 'tests/test_flowguard_intent.py').is_file()):
-        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con))
+        held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
         if held is None:
             summary = {}
-            preview = _baseline_preview(cfg, baseline, task_summary=summary,
+            preview = _baseline_preview(cfg, baseline, task_summary=summary, keep_graph=keep_graph,
                                         ledger_recheck=ledger_recheck if ledger_enabled else None)
             if 'backlog' not in summary or cache.structure_baseline(summary) != baseline:
-                return preview, False
+                return preview, False, True
         else:
-            summary = held
+            summary, con = held
+            keep_graph(MapHandle(cfg.root, cfg.cache / 'map.sqlite', {}, _read_connection=con))
     inventory = summary.get('backlog', ())
     legacy = ledger.unreviewed_production(cfg)
     example = summary.get('unregistered_example') if not ledger_enabled else ''
-    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary
+    return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary, False
 
 
 def screen(cfg, *, new_task=False):
     """The brief. It keeps the task baseline while HEAD descends from it, and on a detached HEAD moves or records
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
     from .health import brief_content
+    from .history import known_pins
     from ..structure.store import MapCacheError
     map_upgrade, task_notice = [], []
     with timed_step('task baseline'):
@@ -539,16 +556,41 @@ def screen(cfg, *, new_task=False):
             raise
     vacuum = cache._vacuum_map(cfg) if new_task and baseline is not None else ''
     with timed_step('task brief'):
-        data, runs = cache.read(cfg), cache.read_runs(cfg)
-        past_ledger = _past_static_ledger(runs, baseline)
-        ledger_recheck = [] if past_ledger is not None else None
+        with ExitStack() as scope:
+            graph = None
+
+            def keep_graph(value, opened=None):
+                nonlocal graph
+                graph = value
+                if opened is not None:
+                    scope.enter_context(opened.pop_all())
+
+            def changed_questions(entries, raw):
+                if baseline is None or preview_unavailable:
+                    return ()
+                if graph is None:
+                    _baseline_preview(cfg, baseline, keep_graph=keep_graph, inventory=False)
+                if graph is None:
+                    return ()
+                generation = cache.map_generation(graph) if not graph._read_only else None
+                pins = known_pins(cfg, graph, entries, raw=raw)
+                if not graph._read_only and (generation is None or cache.map_generation(graph) != generation):
+                    return ()
+                return {identifier for identifier, pin in pins.items() if pin.state == 'stale'}
+
+            data, runs = cache.read(cfg), cache.read_runs(cfg)
+            past_ledger = _past_static_ledger(runs, baseline)
+            ledger_recheck = [] if past_ledger is not None else None
+            risks, merged, preview_unavailable = _task_backlog(cfg, baseline, refresh=new_task, scope=scope,
+                                                               keep_graph=keep_graph, ledger_recheck=ledger_recheck)
+            structure, records = brief_content(cfg, include_structure=not merged)
+            notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
+            lines = _brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
+                           notices=notices, past_ledger=past_ledger,
+                           current_ledger=ledger_recheck[0] if ledger_recheck else None,
+                           compare_questions=changed_questions if new_task else None)
         from .differences import display
-        risks, merged = _task_backlog(cfg, baseline, refresh=new_task, ledger_recheck=ledger_recheck)
-        structure, records = brief_content(cfg, include_structure=not merged)
-        notices = cache.cache_notices(cfg, upgraded_from=next(iter(map_upgrade), None)) + task_notice
-        display('\n'.join(_brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
-                                 notices=notices, past_ledger=past_ledger,
-                                 current_ledger=ledger_recheck[0] if ledger_recheck else None)))
+        display('\n'.join(lines))
     if vacuum:
         print(vacuum, file=sys.stderr)
     return int(bool(data['summary']['errors']))

@@ -104,9 +104,9 @@ def rule_sites(monkeypatch):
         return fields, problems + [problem for problem in (sources._site_problem(None, site, None, defer_missing=True)
                                                            for site in value.get('sites', ())) if problem]
 
-    def read_catalog(cfg, revision):
-        result = read(cfg, revision)
-        raw = sources._bytes_at(cfg, revision, sources.RULES)
+    def read_catalog(cfg, revision, *, contents=None):
+        result = read(cfg, revision, contents=contents)
+        raw = sources._bytes_at(cfg, revision, sources.RULES) if contents is None else contents[sources.RULES]
         tables = tomllib.loads(raw.decode('utf-8-sig')).get('rule', {}) if raw is not None else {}
         result.rules = {identifier: replace(rule, sites=tuple(tables[identifier].get('sites', ())))
                         for identifier, rule in result.rules.items()}

@@ -108,6 +108,16 @@ def test_static_check_and_new_task_read_within_reference(intent_counts, tmp_path
         within_reference('rules', step, found[step], project_reads=6)
 
 
+def test_new_task_reads_a_visible_question_within_reference(tmp_path):
+    root = reference_project(tmp_path, 'known')
+    count_runs.settle()
+    for step, tool, arguments, _, _ in count_runs.STEPS[:4]:
+        found, output = count(root, tmp_path / f'{step}.json', tool, *arguments)
+        if step in ('check --static', 'new-task'):
+            within_reference('known', step, found, project_reads=0, map_builds=0, map_loads=0)
+    assert 'known.weekend: open question for the owner:' in output and 'code changed' not in output
+
+
 def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts, intent_workspace):
     cases = ('tests/test_fees.py::test_late_fee', 'tests/test_orders.py::test_accept',
              'tests/test_orders.py::test_preview_accept')
