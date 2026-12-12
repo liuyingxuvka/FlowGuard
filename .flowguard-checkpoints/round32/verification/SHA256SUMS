@@ -101,6 +101,17 @@ fd19663dc9d8e582934cdd7e20e3247683aa77cd31871e48a6fc712b21519ce7  ./accepted-sit
 29a45567aa66eaaf43acee95eb55ca34530d446c39c8b40dcd775a1051e28363  ./accepted-site-fingerprints/position-artifacts.json
 dc6d63d9f4d580b9ae4e4917fac7e7650ac4a82972bbcfeda4212cf5bfc8e4f5  ./accepted-site-fingerprints/v3-holds.md
 e92bdfe6d51c014714c6c36edd089ae1e7ffa0f8efa8a30516503f4f69089f2f  ./accepted-site-fingerprints/verified-candidate-identity.txt
+7045dc454aece49f5a412fd767f85e14e7752365f51a3a0002cb8a21604a1258  ./accepted-source-citation-and-calibration/acceptance.json
+f4232bd9d050fe17aea2e00bf0981419b483c2beb0b83d3088c782632c78c126  ./accepted-source-citation-and-calibration/candidate-v4-identity.txt
+87ae323aec1ff50e0401b012bc60d17a3e388968786b856e0a2bf796710022b3  ./accepted-source-citation-and-calibration/final-scoped.json
+6aa5989d70c66077678fd555b9f57a9651183560c2658562ba851d971e3e403b  ./accepted-source-citation-and-calibration/focused.receipt
+f78943e0b156bbc7db689eb80af52af563699b7a9a4b0ac286e936f876d739dc  ./accepted-source-citation-and-calibration/independent-source-integrity.json
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-source-citation-and-calibration/ledger.receipt
+6265788a2eba86cb6e38684ff984d9af0e89c0eab3b2a45ec8c187b86d84a1f5  ./accepted-source-citation-and-calibration/ordinary.receipt
+9b67ceff45cf2986dabd681675765bbceaa85c7050109c59271324273968e837  ./accepted-source-citation-and-calibration/wip4-core.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-source-citation-and-calibration/wip4-counts.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-source-citation-and-calibration/wip4-ledger.receipt
+3b7a4968e7799da78dd650b31d1338ca13f264c746c67b31a254642ed9422ca3  ./accepted-source-citation-and-calibration/wip4-measured-counts.json
 03df9e01dab0e1deae2fed0cef470d79407055933d7c63502fdf57941f459c71  ./accepted-vendor-advisory/acceptance.json
 924c6062f51fc9933c3578c941b5f01cefe123c0348009b76796c26d2b1b48c6  ./accepted-vendor-advisory/candidate-v2-identity.txt
 d479caa4c3c80cf81dc2d9535e72ad95d1bf4b4a007d019553dca169bf5b67d9  ./accepted-vendor-advisory/final-scoped.json
