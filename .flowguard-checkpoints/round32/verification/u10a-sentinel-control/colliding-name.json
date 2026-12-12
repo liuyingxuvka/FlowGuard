@@ -1,0 +1,6 @@
+{
+  "ordinary_item": "tests/test_business.py::test_flowguard_intent",
+  "ordinary_item_in_receipt": false,
+  "ordinary_test_reached_body": true,
+  "sentinel_item_in_receipt": false
+}

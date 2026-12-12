@@ -1,0 +1,25 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index f4c459ce..ebd7e54a 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2593,11 +2593,16 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=N
+             if found.issue is not None:
+                 same = [(native, evidence) for native, evidence in (recorded or {}).get(name, ())
+                         if found.evidence.same_group(evidence)]
++                group = (found.issue,)
+                 if same:
+-                    group = found.evidence.findings(name, additional=[evidence for _, evidence in same])
+-                    combined.update(id(native) for native, _ in same)
+-                else:
+-                    group = (found.issue,)
++                    members_of_issue = sorted(part[0] for part in found.issue.parts)
++                    if any(native.fresh == found.issue.fresh and sorted(part[0] for part in native.parts) == members_of_issue
++                           for native, _ in same):
++                        # Keep the original example when the source pass proves the same pairs in the same way.
++                        group = ()
++                    else:
++                        group = found.evidence.findings(name, additional=[evidence for _, evidence in same])
++                        combined.update(id(native) for native, _ in same)
+                 issues.extend(group)
+                 for issue in group:
+                     if issue.files & touched:

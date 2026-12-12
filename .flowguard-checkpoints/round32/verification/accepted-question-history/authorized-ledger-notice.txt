@@ -1,0 +1,1 @@
+loosened: ledger: history.py:known_pins:(MapError, OSError, UnreadableConfig) entry added -> name it in your report; loosening an agreement is the owner's decision

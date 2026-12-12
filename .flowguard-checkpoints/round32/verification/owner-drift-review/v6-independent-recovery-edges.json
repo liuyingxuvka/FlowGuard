@@ -1,0 +1,108 @@
+{
+  "about": {
+    "changed_authority_before_authored_marker": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [
+        "loosened: rule.demo changed source -> name it in your report; loosening an agreement is the owner's decision"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "changed_authority_with_authored_marker": {
+      "code": 1,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [
+        "red: about literal_missing.py:gone: site literal_missing.py:gone: literal_missing.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:23",
+        "loosened: rule.demo changed source -> name it in your report; loosening an agreement is the owner's decision"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "shallow_baseline_only": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "shallow_authored": {
+      "code": 1,
+      "drift": [],
+      "findings": [
+        "red: about literal_missing.py:gone: site literal_missing.py:gone: literal_missing.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "shallow_authored_all": {
+      "code": 1,
+      "drift": [
+        "before: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [
+        "red: about literal_missing.py:gone: site literal_missing.py:gone: literal_missing.py is not a file of this repository -> name one function, constant or Model.field, a file or a folder (path/), in the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "actual_authored_line": 23
+  },
+  "generate": {
+    "changed_authority_before_authored_marker": {
+      "code": 0,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [
+        "loosened: rule.demo changed source -> name it in your report; loosening an agreement is the owner's decision"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "changed_authority_with_authored_marker": {
+      "code": 1,
+      "drift": [
+        "impact: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [
+        "red: generate functions literal_missing.py: no such file in this repository -> correct the marker at AGENTS.md:23",
+        "loosened: rule.demo changed source -> name it in your report; loosening an agreement is the owner's decision"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "shallow_baseline_only": {
+      "code": 0,
+      "drift": [],
+      "findings": [],
+      "passed": false,
+      "changed": []
+    },
+    "shallow_authored": {
+      "code": 1,
+      "drift": [],
+      "findings": [
+        "red: generate functions literal_missing.py: no such file in this repository -> correct the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "shallow_authored_all": {
+      "code": 1,
+      "drift": [
+        "before: instructions:AGENTS.md: AGENTS.md:3: no <!-- flowguard:owner-end --> marker ends it -> correct the owner region in AGENTS.md before running python -m flowguard docs"
+      ],
+      "findings": [
+        "red: generate functions literal_missing.py: no such file in this repository -> correct the marker at AGENTS.md:23"
+      ],
+      "passed": false,
+      "changed": []
+    },
+    "actual_authored_line": 23
+  }
+}
