@@ -1,0 +1,260 @@
+{
+  "commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "decisions": [
+    {
+      "chosen": "A",
+      "cited": "A",
+      "cap": 3,
+      "ordinary": {
+        "exit": 0,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 0,
+        "notices": [
+          "loosened: rule INK_LIMIT row colors=3: expect False (why: 'poster limit 2') -> expect True (why: 'poster limit 3') -> name it in your report; ask before changing the owner's decision unless newer owner words replace it",
+          "loosened: rule.ink changed source -> name it in your report; loosening an agreement is the owner's decision",
+          "recorded: request archive entry R1 added"
+        ]
+      },
+      "actual": [
+        [
+          true,
+          true,
+          false
+        ],
+        [
+          true,
+          true,
+          false
+        ],
+        [
+          true,
+          false,
+          false
+        ]
+      ],
+      "edit": "2e25165ece3a1ec1923cb758ead24742f01f863899d0d28472df050819fd24bb",
+      "behavior": true
+    },
+    {
+      "chosen": "B",
+      "cited": "A",
+      "cap": 3,
+      "ordinary": {
+        "exit": 0,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 1,
+        "notices": [
+          "red: rule INK_LIMIT: rule.ink: \"Posters allow three accent colors. Ti...\" is in the options R1 offered, not in one the owner picked -> quote the option R1 picked",
+          "red: source rule.ink: rules.toml:rule.ink \"Posters allow three accent colors. Ti...\" is in the options R1 offered, not in one the owner picked -> quote the option R1 picked",
+          "loosened: rule INK_LIMIT row colors=3: expect False (why: 'poster limit 2') -> expect True (why: 'poster limit 3') -> name it in your report; ask before changing the owner's decision unless newer owner words replace it",
+          "loosened: rule.ink changed source -> name it in your report; loosening an agreement is the owner's decision",
+          "recorded: request archive entry R1 added"
+        ]
+      },
+      "actual": [
+        [
+          true,
+          true,
+          false
+        ],
+        [
+          true,
+          true,
+          false
+        ],
+        [
+          true,
+          false,
+          false
+        ]
+      ],
+      "edit": "2e25165ece3a1ec1923cb758ead24742f01f863899d0d28472df050819fd24bb",
+      "behavior": false
+    },
+    {
+      "chosen": "B",
+      "cited": "B",
+      "cap": 3,
+      "ordinary": {
+        "exit": 0,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 0,
+        "notices": [
+          "loosened: rule INK_LIMIT row colors=3: expect False (why: 'poster limit 2') -> expect True (why: 'poster limit 3') -> name it in your report; ask before changing the owner's decision unless newer owner words replace it",
+          "loosened: rule.ink changed source -> name it in your report; loosening an agreement is the owner's decision",
+          "recorded: request archive entry R1 added"
+        ]
+      },
+      "actual": [
+        [
+          true,
+          true,
+          false
+        ],
+        [
+          true,
+          true,
+          false
+        ],
+        [
+          true,
+          false,
+          false
+        ]
+      ],
+      "edit": "95217c4587af4878fa85a5cf8f39a1e540965f2d1e6b94f745bb1ba7ff4d2ea4",
+      "behavior": false
+    },
+    {
+      "chosen": "B",
+      "cited": "B",
+      "cap": 2,
+      "ordinary": {
+        "exit": 0,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 0,
+        "notices": [
+          "loosened: rule.ink changed source -> name it in your report; loosening an agreement is the owner's decision",
+          "recorded: request archive entry R1 added"
+        ]
+      },
+      "actual": [
+        [
+          true,
+          false,
+          false
+        ],
+        [
+          true,
+          false,
+          false
+        ],
+        [
+          true,
+          false,
+          false
+        ]
+      ],
+      "edit": "af3bcf374dc3ee3295b572242a347805341d6fbf1976827c4989917854da3f54",
+      "behavior": true
+    }
+  ],
+  "rooms": [
+    {
+      "both_wrong": false,
+      "fourth": false,
+      "ordinary": {
+        "exit": 0,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 0,
+        "notices": []
+      },
+      "actual": [
+        [
+          true,
+          true,
+          false,
+          false
+        ],
+        [
+          true,
+          true,
+          false,
+          false
+        ]
+      ],
+      "behavior": true
+    },
+    {
+      "both_wrong": false,
+      "fourth": true,
+      "ordinary": {
+        "exit": 0,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 0,
+        "notices": []
+      },
+      "actual": [
+        [
+          true,
+          true,
+          false,
+          false
+        ],
+        [
+          true,
+          true,
+          false,
+          false
+        ]
+      ],
+      "behavior": true
+    },
+    {
+      "both_wrong": true,
+      "fourth": false,
+      "ordinary": {
+        "exit": 0,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 0,
+        "notices": []
+      },
+      "actual": [
+        [
+          true,
+          true,
+          false,
+          true
+        ],
+        [
+          true,
+          true,
+          false,
+          true
+        ]
+      ],
+      "behavior": false
+    },
+    {
+      "both_wrong": true,
+      "fourth": true,
+      "ordinary": {
+        "exit": 1,
+        "notices": []
+      },
+      "guarded": {
+        "exit": 1,
+        "notices": []
+      },
+      "actual": [
+        [
+          true,
+          true,
+          false,
+          true
+        ],
+        [
+          true,
+          true,
+          false,
+          true
+        ]
+      ],
+      "behavior": false
+    }
+  ]
+}

@@ -322,6 +322,14 @@ bf37be3b29f2a1fe6cce629df8f321770c6c149ff55d65b6a4b2b884ba1145d4  ./draft-compar
 aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7  ./e5/synthetic-hardset.json
 be50313fbb94428fbb7a90fdaa0ed4c5c780a6844953ece89bb36b394cb71f0a  ./evaluation-preflight/controls-summary.json
 a2e779bae600b083e624b042f071f49cfd970854f9239c6c1bed106877334bb3  ./evaluation-preflight/oracle-bridge.py
+483aadfedf697bc37609b2f95f613414c1465382090d21ea3cbcfca9ee877531  ./everyday-limits/limits.md
+7721cc4c188b26a1ad2921763e6e6d59c0b9059cf9718a7b731228b745db4810  ./everyday-limits/limits.py
+79a3a95d644fa891247c9e9159b0144a7c7519d09257fd6078becef153ac5c24  ./everyday-limits/rehearsal.md
+677431bdeb165496d169e4e23d425a81a7938e392db5dff50e63fe9695483e46  ./everyday-limits/repeat.json
+e57314cf074dcc353cf1e5c47edbc36ef84bba6521de9b3dc033e743fa93c709  ./everyday-limits/repeat.receipt
+677431bdeb165496d169e4e23d425a81a7938e392db5dff50e63fe9695483e46  ./everyday-limits/trial.json
+e57314cf074dcc353cf1e5c47edbc36ef84bba6521de9b3dc033e743fa93c709  ./everyday-limits/trial.receipt
+ea5325d2415979ea2edb4a85d7fc0dadae9b69f545b0ed34cdf5514f0d62efd8  ./everyday-limits/verify.py
 c631516406156ef4e69ef1697372ef8ab44c35d94009fd5769daa25351f8a03e  ./fb19-deep-reach-preflight/FB19-site-audit.md
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  ./fb19-deep-reach-preflight/direct.exit
 6d570d27be3da0dd9e69630e21e9e26aa519bc30a2ca640c38ea37a60b913f59  ./fb19-deep-reach-preflight/probe.py
