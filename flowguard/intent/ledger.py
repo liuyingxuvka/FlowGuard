@@ -262,7 +262,7 @@ def python_handler_sites(cfg, graph):
     return files
 
 
-def _observed_handlers(cfg, evidence):
+def _observed_handlers(cfg, evidence, *, vitest=False):
     """Validate the saved inventory before using any path or attributing a missed handler to a test."""
     from ..map.common import content_digest
 
@@ -278,24 +278,27 @@ def _observed_handlers(cfg, evidence):
     sites = {}
     files = set()
     for row in evidence['sites']:
-        if not isinstance(row, list) or len(row) != 3:
+        if not isinstance(row, list) or len(row) != (4 if vitest else 3):
             raise MapError('invalid handler observation row')
-        key, line, tests = row
+        key, line, *columns, tests = row
+        column = columns[0] if columns else None
+        if vitest and (type(column) is not int or column < 1):
+            raise MapError('invalid handler observation column')
         if (not printable(key) or type(line) is not int or line < 1
                 or tests is not None and (not isinstance(tests, list) or not all(map(printable, tests)))):
             raise MapError('invalid handler observation site')
         file, _, owner = key.partition(':')
         function, _, caught = owner.partition(':')
-        if file not in sources or not function or not caught or (file, line, owner) in sites:
+        if file not in sources or not function or not caught or (file, line, column, owner) in sites:
             raise MapError('invalid handler observation location')
         files.add(file)
-        sites[file, line, owner] = tests
+        sites[file, line, column, owner] = tests
     if files != sources.keys():
         raise MapError('invalid handler observation inventory')
     covered, changed = _scope(cfg), set()
     for file, sha in sources.items():
         source = cfg.root / file
-        if (not covered(file) or Path(file).anchor or '..' in Path(file).parts or language_for(file) != 'python'
+        if (not covered(file) or Path(file).anchor or '..' in Path(file).parts or language_for(file) not in (ECMA if vitest else ('python',))
                 or source.resolve() != source or not isinstance(sha, str) or not re.fullmatch('[a-f0-9]{64}', sha)):
             raise MapError('invalid handler observation path or digest')
         if not source.is_file() or content_digest(source) != sha:
@@ -304,27 +307,39 @@ def _observed_handlers(cfg, evidence):
 
 
 def handler_report(cfg, *, runs=None):
-    """Keep complete observations separate from the last pytest selection. Only show --last lists locations."""
+    """Keep the last complete observation of each suite separate from its most recent selection."""
     from . import cache as saved
-
-    label = 'Python handler reach: '
+    lines = []
     try:
-        evidence = saved.handler_reach(cfg)
-        if evidence is None:
-            if not path(cfg).is_file():
-                return []
-            previous = saved.previous_pytest(cfg) if runs is None else next((r for r in runs if r['scope'] == saved.REPO), None)
-            if not previous or previous.get('run') != 'pytest' or previous.get('stamp') is None:
-                return []
-            version = previous.get('version')
-            origin = f' (last full pytest: FlowGuard {version})' if version else ''
-            return [label + f'unknown{origin}; no complete observation. Run the full suite on Python 3.12 or later.']
-        if not evidence.get('ledger') or evidence['ledger'] != reach_digest(cfg):
-            return [label + 'unknown; ledger changed since the last observation. Run the full suite on Python 3.12 or later.']
-        sites, changed = _observed_handlers(cfg, evidence)
+        packages = saved.vitest_observations(cfg) if runs is None else {
+            r['scope']: r['handler_reach'] for r in runs if r['scope'].startswith(saved.VITEST) and 'handler_reach' in r}
     except (MapError, OSError, RuntimeError) as error:
-        return [label + 'unknown; ' + ' '.join(str(error).splitlines())]
+        lines.append('Vitest handler reach: unknown; ' + ' '.join(str(error).splitlines()))
+        packages = {}
+    for scope in [None, *sorted(packages)]:
+        label = f'Vitest handler reach ({scope.removeprefix(saved.VITEST)}): ' if scope else 'Python handler reach: '
+        try:
+            evidence = packages[scope] if scope else saved.handler_reach(cfg)
+            if scope or evidence is not None:
+                lines.extend(_reach_lines(cfg, label, evidence, runs is not None, vitest=bool(scope)))
+            elif path(cfg).is_file():
+                previous = saved.previous_pytest(cfg) if runs is None else next((r for r in runs if r['scope'] == saved.REPO), None)
+                if previous and previous.get('run') == 'pytest' and previous.get('stamp') is not None:
+                    version = previous.get('version')
+                    origin = f' (last full pytest: FlowGuard {version})' if version else ''
+                    lines.append(label + f'unknown{origin}; no complete observation. Run the full suite on Python 3.12 or later.')
+        except (MapError, OSError, RuntimeError) as error:
+            lines.append(label + 'unknown; ' + ' '.join(str(error).splitlines()))
+    return [' | '.join(lines)] if lines and runs is None else lines
 
+
+def _reach_lines(cfg, label, evidence, details, *, vitest=False):
+    if not isinstance(evidence, dict) or not isinstance(evidence.get('sites'), list):
+        raise MapError('invalid handler observation')
+    if not evidence.get('ledger') or evidence['ledger'] != reach_digest(cfg):
+        step = 'Run all package tests.' if vitest else 'Run the full suite on Python 3.12 or later.'
+        return [label + 'unknown; ledger changed since the last observation. ' + step]
+    sites, changed = _observed_handlers(cfg, evidence, vitest=vitest)
     head = (evidence['commit'] or 'uncommitted')[:12]
     counts = 'unknown'
     if sites:
@@ -333,14 +348,24 @@ def handler_report(cfg, *, runs=None):
         counts = f'{reached} reached, {unseen} not reached, {len(sites) - reached - unseen} unobserved'
     if changed:
         counts += f', {len(changed)} changed file{"s" if len(changed) != 1 else ""} excluded'
-    summary = f'{label}{counts} (last complete observation at {head}; active test thread only, no subprocesses)'
-    if runs is None:
+    scope = 'last complete observation'
+    if vitest:
+        skipped = evidence.get('skipped', 0)
+        if type(skipped) is not int or skipped < 0:
+            raise MapError('invalid skipped test count')
+        # Vitest can report tests excluded by .only as skipped. Never imply they were run.
+        scope = 'last observed tests, matching sources only'
+        if skipped:
+            scope += f', {skipped} skipped or excluded'
+    summary = f'{label}{counts} ({scope} at {head}; active test thread only, no subprocesses)'
+    if not details:
         return [summary + ' -> python -m flowguard show --last']
     lines = [summary, *(f'unknown: {file} (source changed since observation)' for file in changed)]
-    for (file, line, owner), tests in sorted(sites.items()):
+    for (file, line, column, owner), tests in sorted(sites.items()):
+        position = f'{file}:{line}:{column}' if column else f'{file}:{line}'
         status = 'unobserved' if tests is None else 'reached' if tests else 'not reached'
         suffix = ' by ' + ', '.join(tests) if tests else ''
-        lines.append(f'{status}: {file}:{line} {owner}{suffix}')
+        lines.append(f'{status}: {position} {owner}{suffix}')
     return lines
 
 

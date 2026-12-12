@@ -1198,6 +1198,11 @@ def _save_vitest_report(con, payload, started, *, legacy):
             else:
                 del earlier['started'], earlier['waits']
                 save_last(con, earlier)
+    if scope == full_scope and 'handler_reach' in earlier:
+        saved = earlier['handler_reach']
+        if 'handler_reach' not in payload or (isinstance(saved, dict) and
+                isinstance(saved.get('started'), (int, float)) and saved['started'] > (started or 0)):
+            payload = dict(payload, handler_reach=saved)
     save_last(con, payload)
 
 
@@ -1263,6 +1268,22 @@ def _package_present(cfg, scope):
     from .vitest import CONFIGS
     folder = scope.partition(':')[2]
     return folder == '.' or any((cfg.root / folder / name).is_file() for name in CONFIGS)
+
+
+def vitest_observations(cfg):
+    """Only complete package slots can carry handler evidence. Ignore unrelated (including partial) reports."""
+    path = cfg.cache / 'task.sqlite'
+    with task_reader(path) as con:
+        if con is None:
+            return {}
+        prefix = _last_key(VITEST)
+        rows = con.execute("SELECT substr(k, ?), v FROM meta WHERE substr(k, 1, ?) = ? AND instr(v, 'handler_reach')",
+                           (len(LAST) + 2, len(prefix), prefix))
+        try:
+            return {scope: run['handler_reach'] for scope, raw in rows
+                    if _package_present(cfg, scope) and isinstance(run := json.loads(raw), dict) and 'handler_reach' in run}
+        except (TypeError, ValueError) as error:
+            raise MapError(f'cannot read Vitest handler observation: {error}') from error
 
 
 def read_runs(cfg):

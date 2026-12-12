@@ -6474,3 +6474,160 @@ def test_vitest_checks_a_same_agreement_named_by_its_static_receipt(tmp_path, mo
     line, = _agreement_steps(load_config(root), [candidate])
     assert line.step == 'check the other copies by hand'
     assert 'ModuleNotFoundError: optional parser unavailable' in line.detail[0]
+
+
+def test_ts_catch_reach_recorded_per_test(vitest_home):
+    """A ledger alone enables observation. Two catches can share a key and a line, and two tests can share a name."""
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    # Display columns count characters, even when the byte and UTF-16 offsets used during transformation differ.
+    pair = ('  try { if (!raw) throw "🍐"; } catch (globalThis) { return globalThis; } '
+            'try { return JSON.parse(raw); } catch { return null; }')
+    first, second = pair.index('catch') + 1, pair.rindex('catch') + 1
+    root = _commit(vitest_home / 'catch-reach', {
+        'package.json': '{"name":"catch-reach","type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'pyproject.toml': '[tool.flowguard.ledger]\npaths = ["src"]\n',
+        'src/read.ts': '\ufeffexport function read(raw: string) {\r\n' + pair + '\r\n}\r\n',
+        'src/errors.js': '''
+            export function detail() {
+              try { throw { value: 7 }; }
+              catch ({ value }) /* { */ { return value; }
+            }
+            export function fallback() {
+              try { throw 3; }
+              catch { const globalThis = 8; return globalThis; }
+            }
+            export function reason(error) {
+              try { rethrow(error); }
+              catch (caught) { return caught; }
+            }
+            function rethrow(error) {
+              try { throw error; } catch (caught) { throw caught; }
+            }
+        ''',
+        'src/offline.ts': '''
+            export function offline(raw: string) {
+              try { return JSON.parse(raw); }
+              catch { return false; }
+            }
+        ''',
+        'tests/read.test.ts': '''
+            import { expect, it } from 'vitest';
+            import { read } from '../src/read';
+            import { read as variant } from '../src/read?v2';
+            import text from '../src/read?raw';
+            const outside = read('');
+            it('duplicate', () => {
+              for (let i = 0; i < 25; ++i) expect(read('')).toBe('🍐');
+            });
+            it('duplicate', () => {
+              expect(text).toContain('export function read');
+              expect(text).not.toContain('__flowguard');
+              const original = globalThis;
+              let value;
+              try {
+                original.globalThis = undefined;
+                value = variant('');
+              } finally {
+                original.globalThis = original;
+              }
+              expect(value).toBe('🍐');
+            });
+            it('normal', () => {
+              expect(outside).toBe('🍐');
+              expect(read('42')).toBe(42);
+              // A detached copy has no module bindings. Neither it nor the recorder may change the answer.
+              const detached = Function('return (' + read.toString() + ')')();
+              expect(detached('broken')).toBe(null);
+            });
+        ''',
+        'tests/errors.test.ts': '''
+            import { expect, it } from 'vitest';
+            let release, pending;
+            it('destructures', async () => {
+              const { detail, fallback, reason } = await import('../src/errors.js');
+              expect(detail()).toBe(7);
+              expect(fallback()).toBe(8);
+              // This continuation belongs to a test that has finished when it runs.
+              pending = new Promise(resolve => { release = resolve; }).then(() => reason('late'));
+            });
+            it('keeps identity', async () => {
+              const { reason } = await import('../src/errors.js');
+              if (release) {
+                release();
+                expect(await pending).toBe('late');
+              }
+              const error = new Error('original');
+              expect(reason(error)).toBe(error);
+            });
+        ''',
+    })
+    for arguments in (('init',), ('ledger', 'init')):
+        code, text = _flowguard(root, *arguments)
+        assert code == 0, text
+    _commit(root, message='register the existing catches')
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and 'handler reach' not in text, text
+    _assert_vitest_test_status(_block(text))
+    cfg = load_config(root)
+    scope = cache.vitest_scope(cfg, root)
+    run = cache.read_last(cfg, scope)
+    evidence = run['handler_reach']
+    rows = {(key, line, column): tests for key, line, column, tests in evidence['sites']}
+    assert len(rows) == len(evidence['sites']) == 6, rows
+    duplicates = rows['src/read.ts:read:any', 2, first]
+    native = {ident for module in run['tests']['modules'].values() for ident, case in module['cases'].items()
+              if case['name'] == 'duplicate' and case['state'] == 'passed'}
+    assert len(native) == 2, native
+    assert len(duplicates) == len(set(duplicates)) == 2, duplicates
+    assert all('tests/read.test.ts::duplicate' in name for name in duplicates), duplicates
+    assert rows['src/read.ts:read:any', 2, second] == []
+    assert rows['src/offline.ts:offline:any', 3, 3] is None
+
+    code, summary = _flowguard(root, 'ledger', 'check')
+    assert code == 0, summary
+    count, = [line for line in summary.splitlines() if 'Vitest handler reach' in line]
+    assert all(part in count for part in ('4 reached, 1 not reached, 1 unobserved', 'subprocess', 'show --last')), count
+    assert 'duplicate' not in summary and 'not reached: ' not in summary and 'unobserved: ' not in summary, summary
+    details = _cli_fixture.last(root)
+    missed = f'not reached: src/read.ts:2:{second} read:any'
+    unloaded = 'unobserved: src/offline.ts:3:3 offline:any'
+    assert missed in details and unloaded in details, details
+    shared, = [s for s in details.splitlines() if s.startswith(f'reached: src/read.ts:2:{first} read:any by ')]
+    assert all(name in shared for name in duplicates), shared
+    for line, owner, case in ((3, 'detail', 'destructures'), (7, 'fallback', 'destructures'), (11, 'reason', 'keeps identity')):
+        row, = [s for s in details.splitlines() if s.startswith(f'reached: src/errors.js:{line}:3 {owner}:any by ')]
+        assert f'tests/errors.test.ts::{case}' in row and row.count('tests/') == 1, row
+
+    code, text = _vitest(root, vitest_home, '-t', '^normal$')
+    assert code == 0 and 'partial run' in _block(text)[0], text
+    assert cache.read_last(cfg, scope)['handler_reach'] == evidence
+    partial = _cli_fixture.last(root)
+    assert partial.count('Vitest handler reach') == 1 and all(s in partial for s in (shared, missed, unloaded)), partial
+
+
+def test_ledger_catches_obey_source_scope_and_keep_leased_plans_separate(tmp_path):
+    """A ledger-only change invalidates preparation even if no source or comparison point changed."""
+    body = 'export function read(value) { try { return JSON.parse(value) } catch { return null } }'
+    root = _commit(tmp_path, {
+        'pyproject.toml': '[tool.flowguard.ledger]\npaths = ["web"]\n',
+        'admin/other.js': body,
+        'web/directive.js': '#!/usr/bin/env node\n"use strict";\n' + body,
+        'web/shadow.js': 'const globalThis = {};\n' + body,
+        'web/aliased.js': "import {globalThis as safe} from './shadow.js';\n" + body,
+        'web/rethrow.ts': 'export function log() { try { run() } catch (e) { throw e } }',
+    })
+    assert _prepare(root)['status'] == 'off'
+    _write(root, {'.flowguard/ledger.toml': '# register\n'})
+    original = Path(_prepare(root)['plan'])
+    first = json.loads(original.read_text(encoding='utf-8'))
+    observed = {Path(name).relative_to(root).as_posix(): row['reach'] for name, row in first['files'].items()}
+    assert set(observed) == {'web/directive.js', 'web/shadow.js', 'web/aliased.js'}
+    assert observed['web/directive.js']['entry'] == [3, 0]
+    assert observed['web/aliased.js']['safe'] and not observed['web/shadow.js']['safe']
+    _write(root, {'pyproject.toml': '[tool.flowguard.ledger]\npaths = ["admin"]\n'})
+    changed = Path(_prepare(root)['plan'])
+    second = json.loads(changed.read_text(encoding='utf-8'))
+    assert list(second['files']) == [(root / 'admin/other.js').as_posix()]
+    assert changed != original and json.loads(original.read_text(encoding='utf-8')) == first

@@ -803,3 +803,136 @@ def test_partial_pytest_names_an_edited_rule_home_its_tests_did_not_verify(tmp_p
     result = run(tmp_path)
     assert result.returncode == 1 and 'red: rule WINDOW' in result.stdout, result.stdout + result.stderr
     assert 'not checked in this run: ' not in result.stdout, result.stdout
+
+
+def _catch_example(root):
+    from flowguard.intent import ledger
+    source = 'export function get() {try {work()} catch {return false} try {save()} catch {return 1}}'
+    _write(root, {'.flowguard/ledger.toml': '# sample\n', 'web/app.ts': source, 'web/vitest.config.mjs': '',
+                  'admin/app.ts': source, 'admin/vitest.config.mjs': ''})
+    cfg = load_config(root)
+    files = {}
+    for package in ['web', 'admin']:
+        path = root / package / 'app.ts'
+        sites = [dict(key=f'{package}/app.ts:get:any', line=1, column=i + 1, id=f'{package}-{i}')
+                 for i in [source.index('catch'), source.rindex('catch')]]
+        files[path.as_posix()] = dict(points=[], reach=dict(safe=True, source=common.content_digest(path), sites=sites))
+    data = dict(reach=dict(ledger=ledger.reach_digest(cfg), commit='d' * 40), files=files)
+    tests = dict(total_files=2, selection_known=True, filters=[], end=None,
+                 modules={task: dict(file=f'{task}.test.ts', cases={task: dict(name='same', name_match=None, state='passed')},
+                                     project='', state='passed', errors=0) for task in ['first', 'second']})
+    records = [dict(handler_tests=[task], handler_sites={site['id']: [task] if i == 0 else []
+                                                        for i, site in enumerate(files[(root / 'web/app.ts').as_posix()]['reach']['sites'])})
+               for task in tests['modules']]
+    return cfg, data, tests, records
+
+
+@pytest.mark.parametrize('condition', ['complete', 'missing', 'unknown', 'other', 'partial', 'late', 'failed-write',
+                                        'ended', 'changed', 'ledger', 'skipped', 'unloaded', 'invalid', 'stale-call',
+                                        'old-worker', 'dynamic-skip', 'only-skipped-hit'])
+def test_catch_reach_requires_matching_plans_and_complete_native_workers(tmp_path, condition):
+    from flowguard.intent import vitest
+    cfg, data, tests, records = _catch_example(tmp_path)
+    problems = []
+    if condition == 'missing':
+        records.pop()
+    elif condition == 'unknown':
+        tests['total_files'] = None
+    elif condition == 'other':
+        tests = None
+    elif condition == 'partial':
+        tests['filters'] = ['file']
+    elif condition == 'late':
+        records[0]['handler_tests'] = ['second']
+    elif condition == 'failed-write':
+        problems.append('write failed')
+    elif condition == 'ended':
+        tests['end'] = dict(reason='interrupted', unhandled_errors=0)
+    elif condition == 'changed':
+        (tmp_path / 'web/app.ts').write_text('export const x = 1;')
+    elif condition == 'ledger':
+        (tmp_path / '.flowguard/ledger.toml').write_text('# different')
+    elif condition == 'skipped':
+        tests['modules']['second']['cases']['second']['state'] = 'skipped'
+        records.pop()
+    elif condition == 'unloaded':
+        for item in records:
+            item['handler_sites'] = {}
+    elif condition == 'invalid':
+        records[0]['handler_sites'] = {'bogus': ['first']}
+    elif condition == 'old-worker':
+        records.append(dict(handler_tests=['second'], handler_sites={}))
+    elif condition in ('dynamic-skip', 'only-skipped-hit'):
+        tests['modules']['second']['cases']['second']['state'] = 'skipped'
+        if condition == 'only-skipped-hit':
+            records[0]['handler_sites'][next(iter(records[0]['handler_sites']))] = []
+    elif condition == 'stale-call':
+        records[0]['handler_sites'][next(iter(records[0]['handler_sites']))] = ['unrelated']
+    reach = vitest._catch_reach(cfg, data, records, tests, vitest._test_report(tests), tmp_path / 'web', problems)
+    if condition not in ('complete', 'skipped', 'unloaded', 'dynamic-skip', 'only-skipped-hit'):
+        assert reach is None
+        return
+    assert reach['commit'] == 'd' * 40 and set(reach['sources']) == {'web/app.ts'}
+    a, b = reach['sites']
+    assert a[:2] == b[:2] == ['web/app.ts:get:any', 1] and a[2] < b[2]
+    if condition != 'complete' and condition != 'unloaded':
+        assert reach['skipped'] == 1
+    if condition == 'unloaded':
+        assert a[-1] is b[-1] is None
+    elif condition == 'only-skipped-hit':
+        assert a[-1] is None and b[-1] == []
+    else:
+        assert a[-1] == ['first.test.ts::same'] + (['second.test.ts::same'] if condition == 'complete' else [])
+        assert b[-1] == []
+
+
+def test_catch_reports_keep_the_last_complete_observation_in_its_package(tmp_path, capsys):
+    from flowguard.intent import ledger, vitest
+    cfg, data, tests, records = _catch_example(tmp_path)
+    plan = tmp_path / 'plan.json'
+    scope = 'vitest:web'
+    reach = vitest._catch_reach(cfg, data, records, tests, vitest._test_report(tests), tmp_path / 'web', [])
+    cache.keep_last(cfg, dict(_slot(scope, 10.0), handler_reach=reach), release=plan, release_started=9.0)
+    cache.keep_last(cfg, _slot('vitest:admin', 11.0), release=plan, release_started=10.0)
+    cache.keep_last(cfg, _slot(scope, 12.0), release=plan, release_started=11.0)
+    assert cache.read_last(cfg, 'vitest:admin').get('handler_reach') is None
+    assert cache.read_last(cfg, scope)['handler_reach'] == reach
+    assert cli.show_last(cfg) == 0
+    details = capsys.readouterr().out
+    assert 'Vitest handler reach' in details and 'web/app.ts:' in details and 'admin/app.ts:' not in details
+    assert '1 reached, 1 not reached' in details and 'dddddddddddd' in details
+    (tmp_path / 'web/app.ts').write_text('export const code = 1;')
+    assert 'not reached: web/app.ts:' not in '\n'.join(ledger.handler_report(cfg, runs=cache.read_runs(cfg)))
+    (tmp_path / 'web/vitest.config.mjs').unlink()
+    assert not ledger.handler_report(cfg)
+
+
+@pytest.mark.parametrize('name', ['same', 'line\nbreak', 'name\u00a0with space', 'emoji 👩‍💻'])
+def test_catch_reach_identifies_just_one_of_two_identically_named_tests(tmp_path, name):
+    from flowguard.intent import vitest
+    cfg, data, tests, records = _catch_example(tmp_path)
+    module = tests['modules']['first']
+    module['cases']['first']['name'] = name
+    module['cases']['twin'] = dict(module['cases']['first'])
+    records[0]['handler_tests'].append('twin')
+    problems = []
+    reach = vitest._catch_reach(cfg, data, records, tests, vitest._test_report(tests), tmp_path / 'web', problems)
+    assert not problems and reach, problems
+    label, other = reach['sites'][0][-1]
+    assert label.startswith('first.test.ts::') and label.endswith(' [first]') and label.isprintable()
+    assert other == 'second.test.ts::same'
+
+
+def test_damaged_package_cannot_hide_other_catch_observations(tmp_path):
+    from flowguard.intent import ledger, vitest
+    cfg, data, tests, records = _catch_example(tmp_path)
+    tests['modules']['second']['cases']['second']['state'] = 'skipped'
+    evidence = vitest._catch_reach(cfg, data, records[:1], tests, vitest._test_report(tests), tmp_path / 'web', [])
+    plan = tmp_path / 'plan.json'
+    for package, result in [('admin', dict(evidence, sites=[False])), ('web', evidence)]:
+        cache.keep_last(cfg, dict(_slot('vitest:' + package, 9.0), handler_reach=result), release=plan, release_started=8.0)
+    for runs in [None, cache.read_runs(cfg)]:
+        text = ' '.join(ledger.handler_report(cfg, runs=runs))
+        assert '(admin): unknown; invalid handler observation row' in text
+        assert '(web): 1 reached, 1 not reached' in text
+        assert '1 skipped or excluded' in text and 'matching sources only' in text

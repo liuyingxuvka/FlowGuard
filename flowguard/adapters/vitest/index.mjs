@@ -73,6 +73,25 @@ function sourceMap(code, file, starts, inserts) {
   return { version: 3, sources: [file], sourcesContent: [code], names: [], mappings };
 }
 
+function insertHandlers(code, reach, offset, add) {
+  // An earlier plugin may have changed this module since preparation. Register only the exact parsed source.
+  const source = code.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  if (createHash('sha256').update(source).digest('hex') !== reach.sha || !reach.entry) return;
+  const start = offset(reach.entry);
+  if (!(start >= 0 && start < code.length) || reach.sites.some(({ at }) => !at || code[offset(at) - 1] !== '{')) return;
+
+  // A catch parameter or a block binding can shadow globalThis. Use a fresh module binding, hoisted for cycles.
+  const identifiers = code.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g,
+    (_, wide, unit) => String.fromCharCode(parseInt(wide ?? unit, 16)));
+  let name = '__flowguardReach';
+  while (identifiers.includes(name)) name += '_';
+  const ids = reach.sites.map(({ id }) => JSON.stringify(id).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
+  // Capture the worker callback before tests can replace globals. A function copied as text has no module binding.
+  const install = `${RECORDER}?.registerHandlers?.([${ids.join(',')}])`;
+  add(start, `;function ${name}(id){${RECORDER}?.reach?.(id)};${name}=${install};`);
+  reach.sites.forEach(({ at }, index) => add(offset(at), `if(typeof ${name}==="function")${name}(${ids[index]});`));
+}
+
 export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, runStarted }) {
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   const preparation = prepareSeconds ?? plan.prepare_seconds;
@@ -86,6 +105,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
   let viteRoot = root, injected = false;
   const available = typeof process.getBuiltinModule === 'function';
   const provide = { flowguardRunStarted: runStarted ?? null };
+  if (plan.reach) provide.flowguardHandlerReach = true;
   const lookup = (id) => {
     const key = normalize(id, windows);
     if (files.has(key)) return files.get(key);
@@ -173,14 +193,19 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
       return null;
     },
     transform(code, id) {
-      if (!available || id.includes('?') || id.includes('\0')) return null;
+      if (!available || id.includes('\0')) return null;
       const entry = lookup(id);
-      if (!entry || !entry.points.some((point) => point.recordable !== false)) return null;
+      if (!entry) return null;
+      const handlers = plan.reach && entry.reach?.safe;
+      // A query may import a second instance of the same source. Observe exact matches only, never wrap variants.
+      const points = id.includes('?') ? [] : entry.points;
+      if (!handlers && !points.some((point) => point.recordable !== false)) return null;
       const starts = [0, ...Array.from(code.matchAll(LINE_END), (ending) => ending.index + ending[0].length)];
       const offset = ([line, column]) => starts[line - 1] + column + (line === 1 && code.startsWith('\ufeff') ? 1 : 0);
       const inserts = new Map(), bindings = new Set();
-      const insert = (at, code) => inserts.set(at, (inserts.get(at) ?? '') + `;if (${WORKER}) ${code};`);
-      for (const point of entry.points) {
+      const add = (at, text) => inserts.set(at, (inserts.get(at) ?? '') + text);
+      if (handlers) insertHandlers(code, entry.reach, offset, add);
+      for (const point of points) {
         if (point.recordable === false) continue;
         if (point.form === 'const') {
           const at = offset(point.const_at);
@@ -196,8 +221,9 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
         const install = point.form === 'member'
           ? `${RECORDER}.member(${meta}, ${point.holder}, ${JSON.stringify(point.key)})`
           : `${point.fn} = ${RECORDER}.wrap(${meta}, ${point.fn})`;
-        insert(offset(point.insert), install);
+        add(offset(point.insert), `;if (${WORKER}) ${install};`);
       }
+      if (!inserts.size) return null;
       let edited = code;
       for (const at of [...bindings].sort((a, b) => b - a)) {
         edited = edited.slice(0, at) + 'let  ' + edited.slice(at + 5);
