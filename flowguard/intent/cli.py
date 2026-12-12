@@ -2548,7 +2548,8 @@ def _judged_names(model, data):
 
 
 @timed_step('same-name copies')
-def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=None, updates=None):
+def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=None, updates=None, recorded=None,
+                        interrupted_checks=()):
     """D24 and design 4.5: the same-name copies check's pytest batch did not compare (`compared`: the names it did).
     Where their current code differs (`differences._compare_pairs`), the copies are compared as a pytest session
     compares them (`plugin.compare_copies`): sealed, now and at `baseline`, on the inputs where they differ. A pair
@@ -2559,15 +2560,16 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=N
     session, old where their name is in `old`, the static findings' `old_parameters`: the copies took these parameters
     at the task start, `signals.parameters_finding`; a group whose flowguard comments already show what they declare
     differently, `anchors._index`, has the comments' finding alone), and what could not be compared is not compared.
-    (issues, lines, ran, touched functions):
+    (issues, lines, ran, touched functions, combined native finding identities, unclassified disagreements):
     `ran` names the groups whose every pair was compared on every input made for it and agreed (`same:NAME`), whose
-    known entry is then `known fixed?`, as in pytest."""
+    known entry is then `known fixed?`, as in pytest. A full check can combine sealed answers with its batches
+    before the shared formatter chooses one set of witnesses."""
     from dataclasses import replace
     from ..map.common import git_renames
     from .differences import _compare_pairs, sealed_copy_group
     from .runtime import Runtime
     from .signals import copies_parameters, finding, not_compared, parameters_finding
-    issues, lines, ran, members = [], [], set(), set()
+    issues, lines, ran, members, combined, unjudged = [], [], set(), set(), set(), set()
     # the groups whose flowguard comments already show copies that take different parameters (`anchors._index`),
     # and those the comments show to declare other roles, units or types: their red is the comments' own
     named = {issue.name for issue in index.issues if issue.level == 'red' and issue.code == 'parameters'}
@@ -2590,13 +2592,28 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=N
             found = sealed_copy_group(copies, differ, runtime, renamed, said=name in named, took=name in old,
                                       memos=memos, updates=updates)
             if found.issue is not None:
-                issues.append(found.issue)
-                if found.issue.files & touched:
-                    members.update(part[0] for part in found.issue.parts)
+                same = [(native, evidence) for native, evidence in (recorded or {}).get(name, ())
+                        if found.evidence.same_group(evidence)]
+                group = (found.issue,)
+                if same:
+                    members_of_issue = sorted(part[0] for part in found.issue.parts)
+                    if any(native.fresh == found.issue.fresh and sorted(part[0] for part in native.parts) == members_of_issue
+                           for native, _ in same):
+                        # Keep the original example when the source pass proves the same pairs in the same way.
+                        group = ()
+                    else:
+                        group = found.evidence.findings(name, additional=[evidence for _, evidence in same])
+                        combined.update(id(native) for native, _ in same)
+                issues.extend(group)
+                for issue in group:
+                    if issue.files & touched:
+                        members.update(part[0] for part in issue.parts)
             grey = [reason.removeprefix(name + ': ') for reason in found.grey]
             if found.issue is None and not grey:
                 grey = ['its copies differ on their current code, not in the closed environment']
             if grey:
+                if recorded is not None and found.unclassified:
+                    unjudged.add(f'same:{name}')
                 lines.append(replace(not_compared(name, grey, places=places, needs_review=True), text=f'same {name}',
                                      step='run the agreement tests or review these copies'))
         # what kept a pair from being compared; a pair shown to differ was compared
@@ -2617,15 +2634,20 @@ def _same_name_findings(cfg, index, compared, touched, baseline, old, *, memos=N
                                       function='signature', places=tuple(f'{anchor.file}:{anchor.qual}' for anchor in copies),
                                       files=files))
         elif reasons:
-            lines.append(replace(not_compared(name, reasons, places=places, needs_review=True), text=f'same {name}',
-                                 step='run the agreement tests or review these copies'))
+            # An interrupted run already names the test failure. Retain that display when native tests compared
+            # this group and source sampling answered every selected input for every pair without a difference.
+            sampled = (not result['changes'] and result['selected'] == len(copies) - 1
+                       and all(item['total'] and item['checked'] == item['total'] for item in result['items']))
+            if name not in interrupted_checks or not sampled:
+                lines.append(replace(not_compared(name, reasons, places=places, needs_review=True), text=f'same {name}',
+                                     step='run the agreement tests or review these copies'))
         if (not result['changes'] and result['selected'] == len(copies) - 1 and result['total']
                 and result['checked'] == result['total'] and not result['unknown']):
             # every pair compared on every input made for it, and they agree (as a pytest session's sealed
             # comparison): a known entry naming their disagreement may be fixed, also where the inputs, not a
             # proof, leave a not compared line
             ran.add(f'same:{name}')
-    return issues, lines, ran, members
+    return issues, lines, ran, members, combined, unjudged
 
 
 def _uncovered_alone(issues, deliveries, index):
@@ -2652,7 +2674,7 @@ def _uncovered_alone(issues, deliveries, index):
 def check(cfg, *, everything=False, deep=False, base=None):
     """Run the one ordinary pytest route; source validation executes no code. The 4.3 block at the end: the findings
     of its pytest batch (`plugin.collect_signals().deliveries`), its own (the intent results, the comments, the
-    same-name copies no batch compared) and the static ones with copy discovery (`_owner_findings`), through one
+    same-name copies) and the static ones with copy discovery (`_owner_findings`), through one
     `signals.collect`, one line per (kind, name, function); `everything` (`--all`) lists every old finding and has no
     budget. The first line counts FlowGuard's own seconds: its batch's
     and check's own work besides pytest; the lines are kept for `show --last` with that first line, and a place is
@@ -2693,15 +2715,26 @@ def check(cfg, *, everything=False, deep=False, base=None):
     issues, lines = _index_findings(index, old=found.old_parameters)
     own.issues += issues
     own.lines += lines
-    # A same-name group the batch compared (a changed copy it observed, or copies it found differing) is its own.
-    compared = {item['name'] for part in reports for item in part['items'] if item.get('file')}
-    compared |= {name for part in reports for name in part.get('checked_copies', ())}
-    compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
-    compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
+    # A test batch can compare a group on only some inputs. Full checks still try its source witnesses.
+    compared = set()
+    if not everything:
+        compared = {item['name'] for part in reports for item in part['items'] if item.get('file')}
+        compared |= {name for part in reports for name in part.get('checked_copies', ())}
+        compared |= {issue.name.partition(':')[2] for part in deliveries for issue in part['issues'] if issue.family == 'same'}
+        compared |= {name.partition(':')[2] for part in deliveries for name in part['ran'] if name.startswith('same:')}
+    interrupted = everything and any('ended early' in batch.selection or batch.outcome['exit'] in (2, 3)
+                                     for batch in reports.pytest_batches)
+    interrupted_checks = {name.partition(':')[2] for part in deliveries for name in part['ran']
+                          if name.startswith('same:')} if interrupted else ()
     copy_updates = {}
-    same_issues, lines, ran, members = _same_name_findings(cfg, index, compared, touched, owner_baseline(cfg, base),
-                                                           found.old_parameters, memos=cache.sealed_copy_results(cfg),
-                                                           updates=copy_updates)
+    same_issues, lines, ran, members, combined, unjudged = _same_name_findings(
+        cfg, index, compared, touched, owner_baseline(cfg, base), found.old_parameters,
+        memos=cache.sealed_copy_results(cfg), updates=copy_updates, recorded=reports.copy_evidence if everything else None,
+        interrupted_checks=interrupted_checks)
+    if combined or unjudged:
+        # A batch's passing inputs cannot settle a known question the full check found unresolved.
+        deliveries = [dict(part, issues=[issue for issue in part['issues'] if id(issue) not in combined],
+                           ran=part['ran'] - unjudged) for part in deliveries]
     own.issues += same_issues
     own.lines += lines
     own.ran |= ran

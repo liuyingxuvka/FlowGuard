@@ -10,6 +10,8 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
+
 from tests.intent_engine import _cli_fixture
 from tests.intent_engine._cli_fixture import display_text as _text
 
@@ -704,6 +706,177 @@ def test_check_leaves_the_choice_between_copies_when_none_is_the_owner(tmp_path)
     red, text = _checked_red(tmp_path, _copies(3, 3, 4))
     assert red == ['red: same LIMIT: on days=4: limits.py:chart and limits.py:calendar return False, limits.py:report returns True '
                    '-> decide which copy is right, then make the others agree'], text
+
+
+def test_same_value_norule_reported_by_all(tmp_path):
+    # The ordinary test observes one Boolean input. The complete check must still try the other one.
+    reference = '# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> int:\n    return 1 if enabled else 0\n'
+    peer = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
+    test = 'from checkout import live_quote\n\ndef test_disabled():\n    assert live_quote(False) == 0\n'
+    _project(tmp_path, {'checkout.py': reference, 'exporter.py': peer, 'tests/test_quote.py': test})
+    agreeing = _git(tmp_path, 'rev-parse', 'HEAD').strip()
+    exporter = tmp_path / 'exporter.py'
+    exporter.write_text(peer.replace('return 1', 'return 2'), encoding='utf-8')
+    _git(tmp_path, 'add', 'exporter.py')
+    _git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Diverge on True')
+
+    def disagreements(output):
+        return [line for line in output.splitlines() if line.startswith(('before: same QUOTE ', 'red: same QUOTE:'))]
+
+    result = _pytest(tmp_path)
+    assert result.returncode == 0 and '1 passed' in result.stdout and not disagreements(result.stdout), _text(result)
+    code, text = _check(tmp_path)
+    assert code == 0 and not disagreements(text), text
+
+    witness = ('on enabled=True: the reference checkout.py:live_quote returns 1, exporter.py:export_quote returns 2 '
+               '-> make exporter.py:export_quote agree with the reference')
+    code, text = _check(tmp_path, '--all')
+    before = ['before: same QUOTE disagreed at task start ' + witness]
+    assert code == 0 and 'test_disabled PASSED' in text and disagreements(text) == before, text
+    shown = _cli_fixture.last(tmp_path)
+    assert disagreements(shown) == before, shown
+
+    code, text = _check(tmp_path, '--all', '--base', agreeing)
+    red = ['red: same QUOTE: ' + witness]
+    assert code == 1 and disagreements(text) == red, text
+
+    # An interrupted test batch still leaves a genuine difference that only source inputs reach.
+    conftest = tmp_path / 'conftest.py'
+    conftest.write_text('def pytest_runtest_logreport(report):\n'
+                        '    if report.nodeid.endswith("::test_disabled") and report.when == "teardown":\n'
+                        '        raise RuntimeError("project teardown hook failed")\n', encoding='utf-8')
+    code, text = _check(tmp_path, '--all', '--base', agreeing)
+    assert code == 1 and 'run ended early (exit 3)' in text and disagreements(text) == red, text
+    assert disagreements(_cli_fixture.last(tmp_path)) == red
+    conftest.unlink()
+
+    # When the project tests also observe the mismatch, report that pair only once.
+    (tmp_path / 'tests/test_quote.py').write_text(test + '    assert live_quote(True) == 1\n', encoding='utf-8')
+    code, text = _check(tmp_path, '--all', '--base', agreeing)
+    assert code == 1 and disagreements(text) == red, text
+
+    exporter.write_text(peer, encoding='utf-8')
+    code, text = _check(tmp_path, '--all', '--base', agreeing)
+    assert code == 0 and not disagreements(text), text
+
+
+@pytest.mark.parametrize('broader_first', [True, False], ids=['broader-first', 'broader-last'])
+def test_check_all_does_not_repeat_a_pair_inside_a_broader_same_finding(tmp_path, broader_first):
+    reference = '# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> int:\n    return 0\n'
+    export = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
+    preview = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'preview_quote')
+    test = 'from checkout import live_quote\n\ndef test_enabled():\n    assert live_quote(True) == 0\n'
+    _project(tmp_path, {'checkout.py': reference, 'exporter.py': export, 'preview.py': preview,
+                        'tests/test_quote.py': test})
+    export_value, preview_value = ('0 if enabled else 1', '1') if broader_first else ('1', '1 if enabled else 0')
+    (tmp_path / 'exporter.py').write_text(export.replace('return 0', f'return {export_value}'), encoding='utf-8')
+    (tmp_path / 'preview.py').write_text(preview.replace('return 0', f'return {preview_value}'), encoding='utf-8')
+
+    code, text = _check(tmp_path, '--all')
+    assert code == 1 and 'test_enabled PASSED' in text, text
+    witnesses = [line for line in _block(text) if line.startswith('red: same QUOTE:')]
+    assert len(witnesses) == (1 if broader_first else 2), text
+    assert 'enabled=False' in witnesses[0] and 'exporter.py:export_quote' in witnesses[0], text
+    assert 'preview.py:preview_quote' in witnesses[0 if broader_first else 1], text
+    assert sum('exporter.py:export_quote' in line for line in witnesses) == 1, text
+    assert sum('preview.py:preview_quote' in line for line in witnesses) == 1, text
+    if not broader_first:
+        assert 'enabled=True' in witnesses[1], text
+    shown = _cli_fixture.last(tmp_path)
+    assert [line for line in shown.splitlines() if line.startswith('red: same QUOTE:')] == witnesses, shown
+
+
+def test_check_all_leaves_ask_open_when_same_disagreement_cannot_be_classified(tmp_path):
+    reference = ('# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> int:\n'
+                 '    if enabled:\n        raise RuntimeError("quote unavailable")\n    return 0\n')
+    export = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
+    test = 'from checkout import live_quote\n\ndef test_disabled():\n    assert live_quote(False) == 0\n'
+    known = ('[known.quote]\nsites = ["checkout.py:live_quote", "exporter.py:export_quote"]\n'
+             'why = "The enabled quote needs a decision."\nact = "ask"\n'
+             'ask = "Which enabled quote is right?"\nfinding = "same:QUOTE"\n')
+    _project(tmp_path, {'checkout.py': reference, 'exporter.py': export, 'tests/test_quote.py': test,
+                        '.flowguard/known.toml': known})
+    guard = '    if enabled:\n        raise RuntimeError("quote unavailable")\n    return 0'
+    (tmp_path / 'checkout.py').write_text(reference.replace(guard, '    return 1 if enabled else 0'), encoding='utf-8')
+    (tmp_path / 'exporter.py').write_text(export.replace(guard, '    return 2 if enabled else 0'), encoding='utf-8')
+
+    code, text = _check(tmp_path, '--all')
+    assert code == 0 and 'test_disabled PASSED' in text, text
+    block = _block(text)
+    assert any(line.startswith('known: known.quote') and 'Which enabled quote is right?' in line for line in block), text
+    assert not any(line.startswith(('known fixed?: known.quote', 'red: same QUOTE:')) for line in block), text
+    shown = _cli_fixture.last(tmp_path)
+    assert 'baseline comparison unavailable' in shown and 'current copies disagree' in shown, shown
+
+    (tmp_path / 'tests/test_quote.py').write_text(test + '    assert live_quote(True) == 1\n', encoding='utf-8')
+    code, text = _check(tmp_path, '--all')
+    assert code == 0 and 'known: known.quote' in text and 'known fixed?: known.quote' not in text, text
+    shown = _cli_fixture.last(tmp_path)
+    assert len([line for line in _lines(shown, 'not compared: ') if 'QUOTE' in line]) == 1, shown
+    assert 'baseline comparison unavailable; current copies disagree' in shown, shown
+
+
+def test_check_all_retains_the_peer_pair_only_observed_by_pytest(tmp_path):
+    reference = '# flowguard: same QUOTE ref\ndef live_quote(enabled: bool) -> float:\n    return 0.0\n'
+    export = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'export_quote')
+    preview = reference.replace('QUOTE ref', 'QUOTE').replace('live_quote', 'preview_quote')
+    test = 'from exporter import export_quote\n\ndef test_disabled():\n    assert export_quote(False) == 0.0\n'
+    _project(tmp_path, {'checkout.py': reference, 'exporter.py': export, 'preview.py': preview,
+                        'tests/test_quote.py': test})
+    (tmp_path / 'checkout.py').write_text(reference.replace('return 0.0', 'return 0.0 if enabled else 1e999'),
+                                          encoding='utf-8')
+    (tmp_path / 'exporter.py').write_text(export.replace('return 0.0', 'return 1.0 if enabled else 0.0'),
+                                          encoding='utf-8')
+    (tmp_path / 'preview.py').write_text(preview.replace('return 0.0', 'return 0.0 if enabled else 1.0'),
+                                         encoding='utf-8')
+
+    code, text = _check(tmp_path, '--all')
+    assert code == 1 and 'test_disabled PASSED' in text, text
+    witnesses = [line for line in _block(text) if line.startswith('red: same QUOTE:')]
+    assert len(witnesses) == 2, text
+    disabled = next((line for line in witnesses if 'enabled=False' in line), '')
+    assert 'exporter.py:export_quote returns 0.0' in disabled, text
+    assert 'preview.py:preview_quote returns 1.0' in disabled and 'checkout.py:live_quote' not in disabled, text
+    enabled = next((line for line in witnesses if 'enabled=True' in line), '')
+    assert 'checkout.py:live_quote' in enabled and 'exporter.py:export_quote returns 1.0' in enabled, text
+    shown = _cli_fixture.last(tmp_path)
+    assert [line for line in shown.splitlines() if line.startswith('red: same QUOTE:')] == witnesses, shown
+
+
+def test_check_all_keeps_old_and_new_disagreements_of_the_same_pair(tmp_path):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    reference = '# flowguard: same QUOTE ref\ndef live_quote(status: str) -> int:\n    return 0\n'
+    peer = (
+        '# flowguard: same QUOTE\ndef export_quote(status: str) -> int:\n'
+        '    if status.startswith("vip") and status.endswith("legacy"):\n        return 1\n'
+        '    return 0\n'
+    )
+    test = ('from checkout import live_quote\n\ndef test_legacy_quote():\n'
+            '    assert live_quote("vip-legacy") == 0\n')
+    _project(tmp_path, {'checkout.py': reference, 'exporter.py': peer, 'tests/test_quote.py': test})
+    new_branch = '    if status == "fresh":\n        return 2\n'
+    (tmp_path / 'exporter.py').write_text(peer.replace('    if status.startswith', new_branch + '    if status.startswith'),
+                                          encoding='utf-8')
+
+    code, text = _check(tmp_path, '--all')
+    assert code == 1 and 'test_legacy_quote PASSED' in text, text
+    expected = [
+        ('red', "same QUOTE: on status='fresh': the reference checkout.py:live_quote returns 0, "
+                'exporter.py:export_quote returns 2'),
+        ('before', "same QUOTE disagreed at task start on status='vip-legacy': the reference "
+                   'checkout.py:live_quote returns 0, exporter.py:export_quote returns 1'),
+    ]
+    step = 'make exporter.py:export_quote agree with the reference'
+    assert [line for line in _block(text) if line.startswith(('red: same QUOTE:', 'before: same QUOTE '))] == [
+        f'{kind}: {line} -> {step}' for kind, line in expected], text
+
+    receipt = cache.read_last(load_config(tmp_path), cache.REPO)
+    lines = [line for line in receipt['lines'] if line['name'] == 'same:QUOTE']
+    assert [(line['kind'], line['text']) for line in lines] == expected, receipt
+    assert all(line['function'] == 'checkout.py:live_quote|exporter.py:export_quote'
+               and line['step'] == step for line in lines), receipt
 
 
 KNOWN_LIMIT = (
