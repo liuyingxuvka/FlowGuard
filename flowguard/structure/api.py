@@ -622,6 +622,154 @@ class MapHandle:
             rows = [row for row in rows if _writes_target(row, target, models)]
         return Rows(sorted(rows, key=lambda row: (row['file'], row['line'], row.get('column') or 0, str(row['field']))))
 
+    def review_writer_operations(self, model, field, files):
+        """Mapped direct operations by site, preserving their occurrence order and value types within a site."""
+        from .readers.prisma import bind
+
+        models = self._models()
+        operations = []
+        for record in self._mapped_write_records():
+            file = record.get('file')
+            if file not in files:
+                continue
+            evidence = self.file_facts(file) or {}
+            for write in record.get('writes', ()):
+                if write.get('via') != 'prisma' or write['function'] == '<module>':
+                    continue
+                # Binding each occurrence keeps separate calls to one field on the same physical line.
+                for row in bind((write,), models):
+                    if (row['model'], row['field']) != (model, field):
+                        continue
+                    site = f"{row['file']}:{row['function']}"
+                    if row['nested'] or row['unclear'] or not row['schema'] or not row['db_column']:
+                        return (), f'{site} has no complete direct-write binding'
+                    parameters, hidden = self._review_writer_scope(row, evidence)
+                    receiver = row['receiver']
+                    if receiver not in parameters:
+                        return (), f'{site} has a client receiver the map cannot prove'
+                    selector = self._review_writer_selector(row, parameters, hidden)
+                    if selector is None:
+                        return (), f'{site} has a selector the map cannot prove'
+                    values, bindings = self._review_writer_values(row, hidden)
+                    if not values:
+                        return (), f'{site} has a written value the map cannot prove'
+                    binding = (row['schema'], row['model'], row['table'], row['field'], row['db_column'], row['accessor'])
+                    branches = tuple(mark[-1] for mark in row.get('conditional', ()))
+                    operations.append((site, (row['kind'], binding, receiver, 'selector' in row, selector, branches,
+                                              values, bindings)))
+        return tuple(sorted(operations, key=lambda item: item[0])), ''
+
+    def _review_writer_scope(self, row, evidence):
+        """Parameters that are plain inputs and names that cannot be resolved through imports at this call."""
+        calls = [call for call in evidence.get('syntax_calls', ()) if call['node'] == row['node']
+                 and call['line'] == row['call_line']]
+        if not calls:
+            return set(), set()
+        shadows = {name for call in calls for name in call.get('shadows', ())}
+        parameters = [set(call.get('parameters', ())) for call in calls]
+        hidden = shadows.union(*parameters)
+        signature = self.con.execute('SELECT sig FROM node WHERE id = ? AND file = ?', (row['node'], row['file'])).fetchone()
+        if not signature or not signature[0] or re.search(r'=(?!>)', signature[0]):
+            return set(), hidden
+        return set.intersection(*parameters) - shadows, hidden
+
+    def _review_writer_selector(self, row, parameters, hidden):
+        """Projected selector facts. Unproved expressions cannot keep a v2 review active."""
+        selector = row.get('selector', ())
+        if selector is None:
+            return None
+        facts = []
+        for key, expression in selector:
+            value = _js_literal(expression)
+            if value is not _UNREADABLE:
+                fact = ('literal', value)
+            elif expression in parameters:
+                fact = ('parameter', expression)
+            else:
+                fact = self._review_imported_scalar(row['file'], expression) if expression not in hidden else None
+                if fact is None:
+                    return None
+            facts.append((key, fact))
+        return tuple(facts)
+
+    def _review_imported_declaration(self, source, name):
+        """The unique exported module constant a named import directly uses, with no mapped rebinding."""
+        origin = self._ts_import(source, name)
+        if origin is None:
+            return None
+        file, declared = origin
+        facts = self.file_facts(file) or {}
+        exported = facts.get('exports', {}).get(declared)
+        if exported not in (None, declared) or any(item['kind'] == 'reexport' and
+                                                   (item.get('name') == '*' or item.get('alias') == declared)
+                                                   for item in facts.get('dependencies', ())):
+            return None
+        writes = [item for item in facts.get('assignments', ()) if item.get('target') == declared]
+        declarations = [item for item in writes if item.get('module_const') == 'exported'
+                        or item.get('module_const') == 'local' and exported == declared]
+        if len(declarations) != 1 or any(item.get('binding_mutation') and not item.get('local_binding_mutation')
+                                         for item in writes):
+            return None
+        return file, declared, declarations[0], facts
+
+    def _review_imported_scalar(self, source, name):
+        declaration = self._review_imported_declaration(source, name)
+        if declaration is None:
+            return None
+        file, declared, item, _ = declaration
+        value = item.get('value')
+        if not item.get('literal') or type(value) not in (bool, int, float, str, type(None)):
+            return None
+        return 'imported literal', file, declared, value
+
+    def _review_writer_values(self, row, hidden):
+        """Use typed literals or a mapped, unshadowed named import with a known constant member."""
+        literals, refs = row.get('values', ()), row.get('refs', ())
+        if row.get('partial'):
+            return (), ()
+        if not refs:
+            return tuple(literals), ()
+        sets, bindings, spellings = {}, [], []
+        for ref in refs:
+            name, key = map(str.strip, ref.split('.', 1))
+            origin = self._review_imported_declaration(row['file'], name) if name not in hidden else None
+            if origin is None:
+                return (), ()
+            file, declared, declaration, facts = origin
+            members = [item for item in facts.get('value_sets', ()) if item['name'] == declared
+                       and item['kind'] == 'const-object' and key in item['members']
+                       and (item['line'], item['column']) == (declaration['line'], declaration['column'])]
+            if len(members) != 1 or self._review_imported_member_escaped(file, declared, key, facts):
+                return (), ()
+            sets[name] = members
+            bindings.append((name, key, file, declared))
+            spellings.append(f'{name}.{key}')
+        resolved = self._resolved(dict(row, refs=spellings), sets).get('values', ())
+        return tuple(resolved), tuple(bindings)
+
+    def _review_imported_member_escaped(self, file, declared, key, origin_facts):
+        """Look for direct effects in the declaration and its mapped named importers."""
+        known = self._derived.setdefault('review_member_escapes', {})
+        identity = file, declared, key
+        if identity not in known:
+            importers = ((path, row['alias']) for path, _, data in self._kinds('dependencies')
+                         if not is_test_file(path) and not self.archived(path)
+                         for row in data.get('dependencies', ()) if row['kind'] == 'import'
+                         and row.get('name') == declared and row.get('alias'))
+            known[identity] = self._review_object_escaped(origin_facts, declared, key) or any(
+                self._ts_import(path, alias) == (file, declared)
+                and self._review_object_escaped(self.file_facts(path) or {}, alias, key)
+                for path, alias in importers)
+        return known[identity]
+
+    @staticmethod
+    def _review_object_escaped(facts, holder, key):
+        """A mapped member assignment or a call that can receive the object itself."""
+        return (any(item.get('member_mutation') in ([holder, key], [holder, '']) for item in facts.get('assignments', ()))
+                or any(holder in call.get('direct_arguments', ()) or (
+                    not call.get('member_hidden') and call.get('namespace_candidate', ())[:1] == [holder])
+                    for call in facts.get('syntax_calls', ())))
+
     def _mapped_write_records(self):
         """The stable inputs reused by targeted writes on this map snapshot."""
         from .readers.registry import ECMA
