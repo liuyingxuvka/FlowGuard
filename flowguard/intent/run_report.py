@@ -31,13 +31,13 @@ def _brief_suffix(more, tail):
     return f'; +{more} more: python -m flowguard show rules{tail}' if more else tail
 
 
-def _brief_line(text, more=0, tail=''):
+def _brief_line(text, more=0, tail='', *, before_suffix=''):
     """A rule or known line of the brief or of `show`: at most BRIEF_WIDTH characters with `tail` (show's place to
     read the whole entry) kept whole; in the brief the last of its kind ends with the count of the entries `show
     rules` lists besides."""
     if more:
         text = text.removesuffix('.')
-    tail = _brief_suffix(more, tail)
+    tail = before_suffix + _brief_suffix(more, tail)
     width = BRIEF_WIDTH - len(tail)
     return (text if len(text) <= width else text[:width - 3] + '...') + tail
 

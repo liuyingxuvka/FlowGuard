@@ -62,10 +62,11 @@ def build(root, store_path=None, *, roots=None, force=False, workers=None, _sour
 
 
 class MapHandle:
-    def __init__(self, root: Path, path: Path, stats: dict, options=None, *, _retired_paths=()):
+    def __init__(self, root: Path, path: Path, stats: dict, options=None, *, _retired_paths=(), _read_connection=None):
         self.root, self.path, self.stats = root, path, stats
         self.options = dict(options or {}, force=False)
-        self.con = sqlite3.connect(path, timeout=CACHE_TIMEOUT)
+        self._read_only = _read_connection is not None
+        self.con = _read_connection if self._read_only else sqlite3.connect(path, timeout=CACHE_TIMEOUT)
         self._syntax_cache = None
         self._file_cache = {}
         self._derived = {}
@@ -731,13 +732,14 @@ class MapHandle:
             if row is None:
                 data = self._baseline_bytes(revision, path)
                 packed = store.pack(extract(self.root, path, data, module, is_test))
-                active = self.con.in_transaction
-                from flowguard.intent.cache import put_meta
-                put_meta(self.con, key, packed)
                 decoded = store.unpack(packed)
-                self._put_parts(key, decoded)          # in the same commit
-                if not active:
-                    self.con.commit()
+                if not self._read_only:
+                    active = self.con.in_transaction
+                    from flowguard.intent.cache import put_meta
+                    put_meta(self.con, key, packed)
+                    self._put_parts(key, decoded)      # in the same commit
+                    if not active:
+                        self.con.commit()
             else:
                 decoded = store.unpack(row[0])
             decoded['nodes']  # Required fact record; a broken cache is not an absent source file.
@@ -787,10 +789,11 @@ class MapHandle:
             else:
                 # A record kept before its parts were: they are written once, in one commit.
                 facts = self._baseline_facts(revision, path, module, is_test)
-                active = self.con.in_transaction
-                self._put_parts(key, facts)
-                if not active:
-                    self.con.commit()
+                if not self._read_only:
+                    active = self.con.in_transaction
+                    self._put_parts(key, facts)
+                    if not active:
+                        self.con.commit()
                 value = facts.get(kind)
             parts[(key, kind)] = value
         return parts[(key, kind)]

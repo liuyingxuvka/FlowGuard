@@ -100,6 +100,24 @@ except importlib.metadata.PackageNotFoundError:
     assert result.stdout.strip() == 'absent', result.stdout + result.stderr
 
 
+def test_optional_reader_failure_keeps_a_question_plain_and_an_inventory_preview_explicit(tmp_path):
+    root = _commit(tmp_path, {'app.py': 'def fee():\n    return 2\n', 'sibling.ts': 'export const limit = 7;\n',
+                              '.flowguard/known.toml': '[known.fee]\nact = "ask"\nwhy = "Choose the fee."\n'
+                                                       'ask = "Should the fee change?"\nsites = ["app.py:fee"]\n'})
+    plain = _flowguard(root, 'new-task')
+    question = 'known.fee: open question for the owner: Should the fee change?'
+    assert plain.returncode == 0 and plain.stderr == '', display_text(plain)
+    assert question in plain.stdout.splitlines()
+    assert 'reader unavailable' not in plain.stdout
+
+    installed = _flowguard(root, 'init')
+    reason = 'Baseline preview unavailable: sibling.ts: typescript reader unavailable: missing tree-sitter'
+    assert installed.returncode == 0 and reason in installed.stdout, display_text(installed)
+    preview = _flowguard(root, 'new-task')
+    assert preview.returncode == 0 and preview.stderr == '', display_text(preview)
+    assert question in preview.stdout.splitlines() and reason in preview.stdout
+
+
 def test_an_excluded_catalogue_edited_after_new_task_is_never_read(tmp_path):
     # PEMEL ex1: `exclude = ["translations/*.ts"]` and a Qt Linguist catalogue, a Python-only install, an empty cache.
     root = _commit(tmp_path, {'pyproject.toml': PYPROJECT.format(flowguard='[tool.flowguard]\nexclude = ["translations/*.ts"]\n'),
