@@ -1,3 +1,14 @@
+14bdbd4015d3e58d76277452210d901734ac9e3d7764c764da4b2e183fe96b57  ./accepted-expiry-and-copy-proof/acceptance.json
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-expiry-and-copy-proof/author-cold-verified.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-expiry-and-copy-proof/authored-ledger.receipt
+566373278bc2f05b6e1979698bc5ce229548fb27b1ebdb1012cf4582bcaa01b7  ./accepted-expiry-and-copy-proof/authored-scoped.receipt
+775edf458e661edaeebfec6c38b72ed232b64d11a50becca2d14b25c3e864a2c  ./accepted-expiry-and-copy-proof/final-scoped.json
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-expiry-and-copy-proof/focused.receipt
+8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66  ./accepted-expiry-and-copy-proof/ledger.receipt
+6265788a2eba86cb6e38684ff984d9af0e89c0eab3b2a45ec8c187b86d84a1f5  ./accepted-expiry-and-copy-proof/ordinary.receipt
+757894b70443b62ac9e2402460f4d6df474e6be9922eddfded34d8b886df61b5  ./accepted-expiry-and-copy-proof/previous-whole-failures.json
+9afd21e174774651a3e1a3a37f2a38e366cca67b19e618ff5728a40cf016a07b  ./accepted-expiry-and-copy-proof/review-evidence.json
+07cf7a7cbb5262b01c6e97358707ce3f81bd03b54b15437a4773e3d4fc2419ae  ./accepted-expiry-and-copy-proof/verified-candidate-identity.txt
 3457d7deff61e3b6b0f3c8063e086be9e06caaedb4756835bc5ee2b49bd98d54  ./accepted-native-failure/acceptance.json
 19a37fbd08c173328174db5d0dd0ace3b80836e5aadd39609753cde209c94ff9  ./accepted-native-failure/exact-signoff.commit
 fe82d8e95ce5448cdd9fedf0ed7be485fc04798545cd616c7811510f1e6238af  ./accepted-native-failure/focused.receipt
