@@ -272,8 +272,15 @@ ce0799b2db76bab0bf7936fbf2b680e9cb7770ec51811cf58afe93778956ae15  ./gate-preflig
 7b250cae3bf3605a6b7f8754534acfc2d9c80af66b2fb09de0bad5810bf3fcc6  ./gate-preflight/dynamic-preflight.md
 797ba2e3a40ad0588ae7893fc5ff8adcd67e45049aeb77690b7f7a63ceeaac01  ./gate-preflight/dynamic-preflight.py
 0272864d8a0a382215f2feecfe85add29b2b85937723d93e2ec006ad0f59bc90  ./gate-preflight/measure-demo.py
+cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880  ./handler-observation-preflight/constant-before.receipt
+cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880  ./handler-observation-preflight/empty-before.receipt
+52e3c6c9ec4d90ef8dc478d7d663c4b9de9d6941d9bc1387313456dccce6ed76  ./handler-observation-preflight/exit-after.receipt
+cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880  ./handler-observation-preflight/exit-before.receipt
 d34e042bb2ce00f32a311e4d3c7094966135b17a3cbdd2b17facdda52f2ca609  ./handler-observation-preflight/handler-review-01.md
 4400c2928ecb63101ab24e4344ff26f06ab6f7478ba3994e2cc581b4929f9846  ./handler-observation-preflight/handler-review-01.patch
+320ea28134bb2e850f32f5704f3d1ffb8b0a95abc42e1f27ea6c5399254f430f  ./handler-observation-preflight/handler-review-02.patch
+cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880  ./handler-observation-preflight/invalid-before.receipt
+7d850076a5831654e41c093add8cf3ed83f56c8a586a5bad29d1113ab23c1541  ./handler-observation-preflight/observation-boundaries-02.md
 52e3c6c9ec4d90ef8dc478d7d663c4b9de9d6941d9bc1387313456dccce6ed76  ./handler-observation-preflight/safety-improved.receipt
 87eb4b68a254324061660169d5c8315a7b6427ca39eeca12b95f37897f309a6b  ./known-brief-no-history/candidate-v2-identity.txt
 cee48b75a335219f43d3d2390e94bf14e0874b36ce34183a12f7bf5fa1699403  ./known-brief-no-history/candidate-v2.patch
