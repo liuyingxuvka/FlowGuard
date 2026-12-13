@@ -1,0 +1,16 @@
+{
+  "base_commit": "ce9a739d9a3c5a0cfa46d766089e6eb17d471207",
+  "source_head": "ce9a739d9a3c5a0cfa46d766089e6eb17d471207",
+  "source_head_tree": "60393ea290950dab68c25603196266dd28c9ce4e",
+  "staged_tree": "0e5471e37d543b061828b43fec277e51f67dd1c1",
+  "sha256": {
+    "materials/pair-prep/0e5471e37d543b061828b43fec277e51f67dd1c1.xn2NCt/counts.txt": "961d5587374d46263f660e3e477916d4790be0e08d923f756d1ae7a8f297c5b4",
+    "materials/pair-prep/0e5471e37d543b061828b43fec277e51f67dd1c1.xn2NCt/matrix.tsv": "17f0ebb1fc0a11a4db7bb49e2078599ee120e179b610363e17d669de85f8391c",
+    "materials/s1/final.scope": "5d4af3c0712fb1131bd21b62d0694226b8d9b7755ec7bd69d8763e7ac0f6eef8",
+    "materials/s1/final.sha256": "938645f3d7a5a3a7c8eda544b125ef405568e1f310800246f521db8e21535509",
+    "materials/s1/final.tree": "f1cc2350dfd23c0d759d50479bd54298f68736af45c2a94f3916e506232f158b",
+    "materials/s1/paths-final.txt": "fee8bd9911cefae22654c85719e016fc3f46c7ce06484cc4565ff60b7a93b906",
+    "materials/s1/paths.py": "ee9dd110ab33b7fc29e5e5f37f39c0d2948fb93a28193836ef96ba355ca2b43a",
+    "recover-index.py": "7911e4cd050438b4568790381ec2cd7a2a568fa2284661f322db4daddc67dc1c"
+  }
+}
