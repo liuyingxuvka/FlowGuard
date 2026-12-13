@@ -1,6 +1,7 @@
 """Count the work of the current daily commands against the pinned FlowGuard 7.0.0 runs."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -141,6 +142,17 @@ def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts, inte
         growth = max(0, found['cache_bytes_after'] - found['cache_bytes_before'])
         reference_growth = max(0, expected['cache_bytes_after'] - expected['cache_bytes_before'])
         assert growth <= reference_growth + allocated_budget, (REFERENCE['commit'], step, growth, reference_growth, allocated_budget)
+
+
+def test_capture_path_lookups_and_static_stage_reuse(intent_counts):
+    for step in ('pytest warm', 'pytest cold'):
+        found = intent_counts[step]
+        assert 0 < found['resolved_misses'] <= found['resolved_calls']
+        if os.name == 'posix':  # The parent and leaf split is valid only here.
+            within_reference('intent', step, found, resolved_calls=0, resolved_misses=0)
+        expected = BASELINE['intent'][step]
+        assert (found['map_stages_loaded'], found['map_stages_saved']) == (
+            expected['map_stages_loaded'], expected['map_stages_saved'])
 
 
 def test_rules_catalog_without_sites_does_not_load_map(tmp_path):

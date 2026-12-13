@@ -548,6 +548,93 @@ def test_capture_plan_reads_late_imports_and_a_manual_replacement_module(tmp_pat
     assert not unused.events and not unused.issues and not late.issues and not replacement.issues
 
 
+@pytest.mark.parametrize('alias', ['reassign', 'chdir', 'file_link', 'directory_link', 'file_to_link'])
+def test_capture_events_equal_with_memo(tmp_path, monkeypatch, alias):
+    # Keep the same code object. Only the path that says which module it belongs to changes.
+    here, other = tmp_path / 'here', tmp_path / 'other'
+    here.mkdir()
+    other.mkdir()
+    index, module = source(here, BASIC)
+    path = Path(module.__file__)
+    decoy, link = other / path.name, tmp_path / 'alias'
+    decoy.write_text(BASIC)
+    # An external prefix does not prove an import still points elsewhere.
+    monkeypatch.setattr(sys, 'prefix', str(tmp_path))
+    plan = CapturePlan(here)
+
+    def point(at):
+        if alias == 'reassign':
+            module.__file__ = str(at)
+        elif alias == 'chdir':
+            module.__file__ = at.name
+            monkeypatch.chdir(at.parent)
+        else:
+            link.unlink(missing_ok=True)
+            if alias == 'directory_link':
+                link.symlink_to(at.parent, target_is_directory=True)
+                module.__file__ = str(link / at.name)
+            else:
+                if alias == 'file_to_link' and at == decoy:
+                    link.write_text(BASIC)
+                else:
+                    link.symlink_to(at)
+                module.__file__ = str(link)
+
+    try:
+        for target in (decoy, path, decoy):
+            point(target)
+            with plan.capture(index, 'use current location', models=()) as run:
+                assert module.save(9) == 9
+            expected = [('call', {'value': 9}, None), ('return', {'value': 9}, 9)] if target == path else []
+            assert [(e.phase, e.values, e.result) for e in run.events] == expected
+            assert not run.issues
+    finally:
+        del sys.modules[module.__name__]
+
+
+def test_an_unrelated_long_module_filename_does_not_interrupt_capture(tmp_path, monkeypatch):
+    from types import ModuleType
+
+    placeholder = ModuleType('nonexistent_module')
+    placeholder.__file__ = str(tmp_path / ('x' * 256))
+    monkeypatch.setitem(sys.modules, placeholder.__name__, placeholder)
+    index, module = source(tmp_path, BASIC)
+    try:
+        with CapturePlan(tmp_path).capture(index, 'ordinary call', models=()) as run:
+            assert module.save(5) == 5
+        assert [(e.phase, e.result) for e in run.events] == [('call', None), ('return', 5)]
+        assert not run.issues
+    finally:
+        del sys.modules[module.__name__]
+
+
+def test_capture_rereads_a_module_reloaded_after_a_link_becomes_a_regular_file(tmp_path, monkeypatch):
+    name = 'reload_case_' + uuid.uuid4().hex
+    path, original = tmp_path / (name + '.py'), tmp_path / 'original.py'
+    original.write_text(BASIC)
+    path.symlink_to(original)
+    index = collect_sources(tmp_path, [(path.name, name)])
+    monkeypatch.syspath_prepend(str(tmp_path))
+    plan = CapturePlan(tmp_path)
+    module = importlib.import_module(name)
+    old_save = module.save
+    try:
+        with plan.capture(index, 'link', models=()) as first:
+            assert old_save(1) == 1
+        assert not first.events   # the link's compiled filename is not the indexed target
+        path.unlink()
+        path.write_text(BASIC)
+        assert importlib.reload(module) is module and module.save.__code__ is not old_save.__code__
+        with plan.capture(index, 'reload', models=()) as second:
+            assert old_save(2) == 2
+            assert module.save(3) == 3
+        assert [(e.phase, e.values, e.result) for e in second.events] == [
+            ('call', {'value': 3}, None), ('return', {'value': 3}, 3)]
+        assert not second.issues
+    finally:
+        del sys.modules[name]
+
+
 def test_capture_plan_rechecks_all_source_digests_during_and_between_cases(tmp_path):
     index, module = source(tmp_path, BASIC)
     source_path = Path(module.__file__)

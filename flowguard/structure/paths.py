@@ -32,17 +32,17 @@ def _lexical(filename, root):
     return bool(filename) and os.path.normcase(filename).startswith(os.path.normcase(str(root).rstrip(os.sep) + os.sep))
 
 
-def _resolved(filename, directories):
+def _resolved(filename, directories, *, resolve=Path.resolve, is_link=Path.is_symlink):
     """Path(filename).resolve(); with `directories`, the folder's real path is resolved once per listing
     (POSIX: the real path of folder/name is the folder's real path joined with name, unless name is a link)."""
     head, name = os.path.split(filename)
     if directories is None or not head or name in ('', '.', '..'):
-        return Path(filename).resolve()
+        return resolve(Path(filename))
     folder = directories.get(head)
     if folder is None:
-        folder = directories[head] = Path(head).resolve()
+        folder = directories[head] = resolve(Path(head))
     path = folder / name
-    return path.resolve() if path.is_symlink() else path
+    return resolve(path) if is_link(path) else path
 
 
 def _accepted(filename, project, prefix, environments, directories):

@@ -11,6 +11,7 @@ from functools import lru_cache
 from dataclasses import dataclass, field as data_field
 import dis
 import inspect
+import os
 from enum import Enum
 from pathlib import Path
 import sys
@@ -906,8 +907,9 @@ def _without_ordinary_observers():
                 scope._problems.append('trace hook changed during calibration probe')
 
 
-@lru_cache(maxsize=None)
-def _resolved(filename):
+@lru_cache(maxsize=512)
+def _resolved(filename, scan):
+    """Share lookups within one scan only. A link or the current directory can change between cases."""
     return str(Path(filename).resolve())
 
 
@@ -1053,12 +1055,23 @@ class Capture:
         self._active = False
 
     def _codes(self, modules):
+        from ..structure import paths
         from .runtime import module_codes
-        wanted_for = self._by_file.get
+        if not self._by_file:
+            return
+        scan = object()
+        directories = {} if os.name == 'posix' else None
+        def resolve(path):
+            return Path(_resolved(str(path), scan))
         for module in modules:
-            # Use the current registry and module, including a manual loader, alias, or dynamic __file__.
+            # Inspect the current module every time. Only this listing shares directory lookups:
+            # even a previously unrelated file can become a link to an event source between tests.
             filename = getattr(module, '__file__', None)
-            if isinstance(filename, str) and (wanted := wanted_for(_resolved(filename))):
+            if not isinstance(filename, str):
+                continue
+            # A loaded module may supply a virtual filename, even one the OS cannot open.
+            path = paths._resolved(filename, directories, resolve=resolve, is_link=os.path.islink)
+            if wanted := self._by_file.get(str(path)):
                 for code in module_codes(module, wanted):
                     yield code, ''
 

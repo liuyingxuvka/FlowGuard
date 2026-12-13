@@ -522,17 +522,19 @@ def _sealed_call(scope, item, index, test, calls, event, inputs, passed, changed
     why it is not compared. `calls`: the test's call expressions by source span (`_spans`); `known`: the test's
     names that may depend on a changed input, its fixed inputs and every name it binds."""
     from .flow import _resolved
+    scan = object()
     tainted, kept, stored = known
     anchors = [anchor for anchor in index.named(event.anchor) if anchor.target == event.site]
     if len(anchors) != 1:
         return _unavailable(f'not compared: {event.anchor} has no unique indexed source anchor')
     anchor = anchors[0]
-    if (len(event.caller) < 4 or _resolved(event.caller[0]) != _resolved(test.__code__.co_filename)
+    if (len(event.caller) < 4 or _resolved(event.caller[0], scan) != _resolved(test.__code__.co_filename, scan)
             or event.caller[1] != test.__qualname__.replace('.<locals>.', '.')):
         return _unavailable(f'not compared: {anchor.name} is called inside another function, not by the scenario '
                             'test itself; another input cannot be put into that call')
     function = sites.unwrap(sites.resolve_loaded(anchor.target))
-    if (not inspect.isfunction(function) or _resolved(function.__code__.co_filename) != _resolved(str(scope.runtime.root / anchor.file))
+    if (not inspect.isfunction(function) or _resolved(function.__code__.co_filename, scan)
+            != _resolved(str(scope.runtime.root / anchor.file), scan)
             or function.__qualname__.replace('.<locals>.', '.') != anchor.qual):
         return _unavailable('loaded function does not match the actual source anchor')
     # The sealed environment is deterministic: one answer per source, recorded call and inputs in this session.
