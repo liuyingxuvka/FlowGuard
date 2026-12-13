@@ -1,0 +1,7 @@
+python new check exit 1 {'silent': 11, 'red': 1}
+python old check exit 0 {'silent': 11, 'before': 1}
+typescript new check exit 0 {'silent': 12}
+typescript old check exit 0 {'silent': 12}
+prisma new check exit 1 {'silent': 9, 'red': 1}
+prisma old check exit 0 {'silent': 9, 'before': 1}
+cases 68 differences 26
