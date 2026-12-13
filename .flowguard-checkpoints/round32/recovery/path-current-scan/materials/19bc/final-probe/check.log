@@ -1,0 +1,13 @@
+3.11.18, 3.12.14, 3.13.5
+case                         direction    before   cached   fresh
+reload                       in               2        2        2
+reassign                     in               0        2        2
+reassign                     out              2        0        0
+chdir                        in               0        2        2
+chdir                        out              2        0        0
+symlink                      in               0        2        2
+symlink                      out              2        0        0
+directory_symlink            in               0        2        2
+directory_symlink            out              2        0        0
+regular_to_symlink           in               0        2        2
+symlink_to_regular_reload    in               0        2        2
