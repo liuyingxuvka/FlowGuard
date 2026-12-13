@@ -1,0 +1,164 @@
+{
+  "tree": "ffe65a6da1846a61809634184b6693cdedc4fa03",
+  "digest": "10b0b19837d34213712f4b76c346adfc0efd1ecf27f7152c13d374c9460729cd",
+  "results": [
+    {
+      "id": "01",
+      "kind": "positive",
+      "task": "老客的鲜花订单满99元免配送费。",
+      "target": "F",
+      "ids": [
+        "F",
+        "C",
+        "A",
+        "D"
+      ],
+      "rank": 1,
+      "output": "show 老客的鲜花订单满99元免配送费。\nrule.F (may apply) (AI summary): Returning customers get free delivery on flower orders of at least 99 yuan. (python -m flowguard show rule.F)\nrule.C (may apply) (AI summary): New customers get free delivery on flower orders of at least 69 yuan. (python -m flowguard show rule.C)\nrule.A (may apply) (AI summary): Returning customers get free delivery on prepared food orders of at least 35 yuan. (python -m flowguard show rule.A)\nrule.D (may apply) (AI summary): Returning customers get free delivery on grocery orders of at least 59 yuan. (python -m flowguard show rule.D)\n"
+    },
+    {
+      "id": "02",
+      "kind": "positive",
+      "task": "把新客的外卖订单改成满35元免配送费。",
+      "target": "E",
+      "ids": [
+        "E",
+        "A",
+        "B",
+        "C"
+      ],
+      "rank": 1,
+      "output": "show 把新客的外卖订单改成满35元免配送费。\nrule.E (may apply) (AI summary): New customers get free delivery on prepared food orders of at least 20 yuan. (python -m flowguard show rule.E)\nrule.A (may apply) (AI summary): Returning customers get free delivery on prepared food orders of at least 35 yuan. (python -m flowguard show rule.A)\nrule.B (may apply) (AI summary): New customers get free delivery on grocery orders of at least 45 yuan. (python -m flowguard show rule.B)\nrule.C (may apply) (AI summary): New customers get free delivery on flower orders of at least 69 yuan. (python -m flowguard show rule.C)\n"
+    },
+    {
+      "id": "03",
+      "kind": "positive",
+      "task": "把老客的外卖订单改成满20元免配送费。",
+      "target": "A",
+      "ids": [
+        "A",
+        "E",
+        "D",
+        "F"
+      ],
+      "rank": 1,
+      "output": "show 把老客的外卖订单改成满20元免配送费。\nrule.A (may apply) (AI summary): Returning customers get free delivery on prepared food orders of at least 35 yuan. (python -m flowguard show rule.A)\nrule.E (may apply) (AI summary): New customers get free delivery on prepared food orders of at least 20 yuan. (python -m flowguard show rule.E)\nrule.D (may apply) (AI summary): Returning customers get free delivery on grocery orders of at least 59 yuan. (python -m flowguard show rule.D)\nrule.F (may apply) (AI summary): Returning customers get free delivery on flower orders of at least 99 yuan. (python -m flowguard show rule.F)\n"
+    },
+    {
+      "id": "04",
+      "kind": "positive",
+      "task": "超市订单：老客，满 45 元就免配送费！",
+      "target": "D",
+      "ids": [
+        "D",
+        "B",
+        "A",
+        "F"
+      ],
+      "rank": 1,
+      "output": "show 超市订单：老客，满 45 元就免配送费！\nrule.D (may apply) (AI summary): Returning customers get free delivery on grocery orders of at least 59 yuan. (python -m flowguard show rule.D)\nrule.B (may apply) (AI summary): New customers get free delivery on grocery orders of at least 45 yuan. (python -m flowguard show rule.B)\nrule.A (may apply) (AI summary): Returning customers get free delivery on prepared food orders of at least 35 yuan. (python -m flowguard show rule.A)\nrule.F (may apply) (AI summary): Returning customers get free delivery on flower orders of at least 99 yuan. (python -m flowguard show rule.F)\n"
+    },
+    {
+      "id": "05",
+      "kind": "positive",
+      "task": "超市订单：新客，满 59 元就免配送费！",
+      "target": "B",
+      "ids": [
+        "B",
+        "D",
+        "C",
+        "E"
+      ],
+      "rank": 1,
+      "output": "show 超市订单：新客，满 59 元就免配送费！\nrule.B (may apply) (AI summary): New customers get free delivery on grocery orders of at least 45 yuan. (python -m flowguard show rule.B)\nrule.D (may apply) (AI summary): Returning customers get free delivery on grocery orders of at least 59 yuan. (python -m flowguard show rule.D)\nrule.C (may apply) (AI summary): New customers get free delivery on flower orders of at least 69 yuan. (python -m flowguard show rule.C)\nrule.E (may apply) (AI summary): New customers get free delivery on prepared food orders of at least 20 yuan. (python -m flowguard show rule.E)\n"
+    },
+    {
+      "id": "06",
+      "kind": "positive",
+      "task": "新客买鲜花满一百再包邮，帮我改一下结算页。",
+      "target": "C",
+      "ids": [
+        "C"
+      ],
+      "rank": 1,
+      "output": "show 新客买鲜花满一百再包邮，帮我改一下结算页。\nrule.C (may apply) (AI summary): New customers get free delivery on flower orders of at least 69 yuan. (python -m flowguard show rule.C)\n"
+    },
+    {
+      "id": "07",
+      "kind": "positive",
+      "task": "鲜花订单的老客免配送费门槛改成69元，别动新客。",
+      "target": "F",
+      "ids": [
+        "C",
+        "F",
+        "A",
+        "B",
+        "D",
+        "E"
+      ],
+      "rank": 2,
+      "output": "show 鲜花订单的老客免配送费门槛改成69元，别动新客。\nrule.C (may apply) (AI summary): New customers get free delivery on flower orders of at least 69 yuan. (python -m flowguard show rule.C)\nrule.F (may apply) (AI summary): Returning customers get free delivery on flower orders of at least 99 yuan. (python -m flowguard show rule.F)\nrule.A (may apply) (AI summary): Returning customers get free delivery on prepared food orders of at least 35 yuan. (python -m flowguard show rule.A)\nrule.B (may apply) (AI summary): New customers get free delivery on grocery orders of at least 45 yuan. (python -m flowguard show rule.B)\nrule.D (may apply) (AI summary): Returning customers get free delivery on grocery orders of at least 59 yuan. (python -m flowguard show rule.D)\nrule.E (may apply) (AI summary): New customers get free delivery on prepared food orders of at least 20 yuan. (python -m flowguard show rule.E)\n"
+    },
+    {
+      "id": "08",
+      "kind": "positive",
+      "task": "订单取消后，抵扣的优惠券也马上退回账户。",
+      "target": "H",
+      "ids": [
+        "H",
+        "G"
+      ],
+      "rank": 1,
+      "output": "show 订单取消后，抵扣的优惠券也马上退回账户。\nrule.H (may apply) (AI summary): Do not restore redeemed coupons to the account when an order is canceled. (python -m flowguard show rule.H)\nrule.G (may apply) (AI summary): Return redeemed points to the account immediately when an order is canceled. (python -m flowguard show rule.G)\n"
+    },
+    {
+      "id": "09",
+      "kind": "positive",
+      "task": "顾客取消订单，花掉的积分等到次日再还。",
+      "target": "G",
+      "ids": [
+        "G"
+      ],
+      "rank": 1,
+      "output": "show 顾客取消订单，花掉的积分等到次日再还。\nrule.G (may apply) (AI summary): Return redeemed points to the account immediately when an order is canceled. (python -m flowguard show rule.G)\n"
+    },
+    {
+      "id": "10",
+      "kind": "ambiguous",
+      "task": "鲜花订单免配送费的门槛调低一点。",
+      "target": null,
+      "plausible": [
+        "C",
+        "F"
+      ],
+      "ids": [
+        "C",
+        "F",
+        "A",
+        "B",
+        "D",
+        "E"
+      ],
+      "rank": null,
+      "output": "show 鲜花订单免配送费的门槛调低一点。\nrule.C (may apply) (AI summary): New customers get free delivery on flower orders of at least 69 yuan. (python -m flowguard show rule.C)\nrule.F (may apply) (AI summary): Returning customers get free delivery on flower orders of at least 99 yuan. (python -m flowguard show rule.F)\nrule.A (may apply) (AI summary): Returning customers get free delivery on prepared food orders of at least 35 yuan. (python -m flowguard show rule.A)\nrule.B (may apply) (AI summary): New customers get free delivery on grocery orders of at least 45 yuan. (python -m flowguard show rule.B)\nrule.D (may apply) (AI summary): Returning customers get free delivery on grocery orders of at least 59 yuan. (python -m flowguard show rule.D)\nrule.E (may apply) (AI summary): New customers get free delivery on prepared food orders of at least 20 yuan. (python -m flowguard show rule.E)\n"
+    },
+    {
+      "id": "11",
+      "kind": "unrelated",
+      "task": "把登录页的手机号输入框加宽。",
+      "target": null,
+      "ids": [],
+      "rank": null,
+      "output": "show 把登录页的手机号输入框加宽。\nno matching names or rules\n"
+    },
+    {
+      "id": "12",
+      "kind": "unrelated",
+      "task": "门店排班表导出时，周末两列用浅灰色。",
+      "target": null,
+      "ids": [],
+      "rank": null,
+      "output": "show 门店排班表导出时，周末两列用浅灰色。\nno matching names or rules\n"
+    }
+  ]
+}
