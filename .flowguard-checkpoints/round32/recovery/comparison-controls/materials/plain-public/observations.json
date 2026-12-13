@@ -1,0 +1,40 @@
+{
+  "tree": "709587373809c9fe0acdfa824327c45999a31f4d",
+  "outcomes": [
+    {
+      "scenario": "unchanged",
+      "fees": [
+        4,
+        4
+      ],
+      "weak": 0,
+      "agreement": 0,
+      "reds": [],
+      "amount": 0
+    },
+    {
+      "scenario": "export-only",
+      "fees": [
+        4,
+        6
+      ],
+      "weak": 0,
+      "agreement": 1,
+      "reds": [
+        "red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference"
+      ],
+      "amount": 0
+    },
+    {
+      "scenario": "both",
+      "fees": [
+        6,
+        6
+      ],
+      "weak": 0,
+      "agreement": 0,
+      "reds": [],
+      "amount": 1
+    }
+  ]
+}

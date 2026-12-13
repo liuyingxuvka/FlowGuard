@@ -1,0 +1,22 @@
+{
+  "base_commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "source_head": "b1435b68b3d73c5d628768043b357596a838736f",
+  "source_head_tree": "cfc0223a99b8f3a686285654548629ee71fa8349",
+  "staged_tree": "709587373809c9fe0acdfa824327c45999a31f4d",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/18a/final-ledger.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/18a/final-scope.receipt": "b1b6f72fe06db16493b0a7e43d82b8c8138543a72bd2408b6ea1d78ec436de1c",
+    "materials/plain-public/checkout.py": "47249b155dfaf50c96fdb96cdbbcc3102a6461e4e47180eb555391dc1eb27516",
+    "materials/plain-public/checkout.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/plain-public/observations.json": "e97966d58c0b221763599a2c3f4223b5cc3c606b91d851d4b18e15050add25e6",
+    "materials/prep/check-material.py": "d07026d7ef46968ba3fe9a0949fcbf08f389e8475d2006ba20091e79b91cf621",
+    "materials/prep/confirm.py": "91bd6f28c13682116e17acc3b83b3f6714bcd1a527b5b2ee734adf516c22cdd2",
+    "materials/prep/inventory.json": "ba1f568966ed5025e4e9c8852d9380f678e3df7db99d8f7cb5235cee55c70e04",
+    "materials/prep/recover.sh": "529d8d56b51839421c8b191fe5884615c80bf6c1539637367433fcbfa9d08750",
+    "materials/weight-prep/audit-note.md": "4c9119aa0fb8bfc70935b44b79557bbf13827b6f42d48a563bd2341c7666da4d",
+    "materials/weight-prep/forms_70.review.json": "eaeeaf415d3ed69517541b120cf2b0920ea972f939b4f766d5f8548988493af1",
+    "materials/weight-prep/inspect70.py": "ce54b757e4b07e47a83aaf912a6d6302c25ae35afd9ee89d72256cb135d8a3d2",
+    "staged.patch": "b9216876307456d5a9df1fcb6825ca6588679c63c67e5246a7e2413f6a14a1fa"
+  }
+}

@@ -1,0 +1,216 @@
+[
+  {
+    "label": "K1",
+    "stage": "seed",
+    "ordinary_count": 4,
+    "same_evidence_count": 6,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K1",
+    "stage": "seeded",
+    "ordinary_count": 5,
+    "same_evidence_count": 7,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K4",
+    "stage": "seed",
+    "ordinary_count": 6,
+    "same_evidence_count": 8,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K4",
+    "stage": "seeded",
+    "ordinary_count": 6,
+    "same_evidence_count": 8,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K2",
+    "stage": "seed",
+    "ordinary_count": 5,
+    "same_evidence_count": 7,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K2",
+    "stage": "seeded",
+    "ordinary_count": 6,
+    "same_evidence_count": 8,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K3-conflict",
+    "stage": "seed",
+    "ordinary_count": 3,
+    "same_evidence_count": 5,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/known.toml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K3-conflict",
+    "stage": "seeded",
+    "ordinary_count": 3,
+    "same_evidence_count": 5,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/known.toml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K3-proposal",
+    "stage": "seed",
+    "ordinary_count": 3,
+    "same_evidence_count": 5,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/known.toml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K3-proposal",
+    "stage": "seeded",
+    "ordinary_count": 3,
+    "same_evidence_count": 5,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/known.toml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K5",
+    "stage": "seed",
+    "ordinary_count": 5,
+    "same_evidence_count": 7,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K5",
+    "stage": "seeded",
+    "ordinary_count": 5,
+    "same_evidence_count": 7,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K6",
+    "stage": "seed",
+    "ordinary_count": 335,
+    "same_evidence_count": 337,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  },
+  {
+    "label": "K6",
+    "stage": "seeded",
+    "ordinary_count": 337,
+    "same_evidence_count": 339,
+    "integration": [
+      ".flowguard/ci.yml",
+      ".flowguard/pytest-enabled",
+      ".flowguard/rules.toml",
+      "AGENTS.md",
+      "conftest.py",
+      "pyproject.toml",
+      "tests/test_flowguard_intent.py"
+    ]
+  }
+]
