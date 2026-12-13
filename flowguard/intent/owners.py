@@ -576,29 +576,27 @@ def _test_write(graph, row, tests=None):
 
 
 def _agreed_class(graph, owner, field=None):
-    """The map's class (`module:Class`) that a data agreement's field (`field`, its own by default: `Class.field` or
-    `Class.*`) names when its comment is in a Python file: the class of that name its module declares or imports, a
-    re-export followed to the class's own module (`MapHandle.defining_class`); None in any other case, and the agreement
-    then holds a write of every class of that name."""
-    if not owner.file.endswith('.py'):
-        return None
-    return graph.defining_class(f'{owner.module}:{(field or owner.name).rpartition(".")[0]}')
+    """Class named by the agreement in its module, following Python imports and re-exports."""
+    ident = f'{owner.module}:{(field or owner.name).rpartition(".")[0]}'
+    if owner.file.endswith('.py'):
+        return graph.defining_class(ident)
+    node = graph.node(ident)
+    return ident if node and node['kind'] == 'class' else None
 
 
 def _of_class(graph, row, cls):
-    """Whether a data agreement whose field names the class `cls` (`_agreed_class`) holds the write `row` by its class
-    (PEMELPM-318): a Python write bound to another class of the map is not held (an unrelated `tools/build.py`
-    `Project` beside `app/domain.py`'s); every other write of the field is, as its name matches: one that names no
-    class module (JS/TS, SQL, Prisma, a Python write matched by its field name alone), one whose class is not on the map,
-    and any write when `cls` is None."""
+    """Exclude writes bound to a different class. A JS/TS instance names its defining module directly."""
     if cls is None or row.get('how') != 'attribute' or not row.get('owner'):
         return True
-    found = graph.defining_class(f'{row["owner"]}:{row["model"]}')
+    ident = f'{row["owner"]}:{row["model"]}'
+    if row.get('language', 'python') != 'python':
+        return ident == cls
+    found = graph.defining_class(ident)
     return found is None or found == cls
 
 
 def holds_field(row, *, graph=None, cls=None):
-    """Whether a write row can belong to a field agreement. A Python class agreement can also identify its class."""
+    """Whether a write row can belong to a field agreement. Class agreements can also identify their class."""
     from .health import class_default
     named_only = row.get('how') == 'name'
     if class_default(row) or (named_only and row.get('language', 'python') != 'python'):
@@ -779,7 +777,7 @@ def _pair_function(row):
 
 
 def _same_call(a, b):
-    return (a['file'], a['node'], a.get('call_line')) == (b['file'], b['node'], b.get('call_line'))
+    return all(a.get(key) == b.get(key) for key in ('file', 'node', 'call_line', 'call_column'))
 
 
 def _same_record(trigger, partner):
@@ -824,23 +822,69 @@ def _unconditional(trigger, partner):
     return (True, 'it is written under another condition') if trigger.get('conditional') else (False, '')
 
 
+_SEPARATE_TESTS = 'the writes depend on separate if statements'
+
+
+def _arm_coverage(paths):
+    """Do the partner paths cover both arms at every level? Separate conditions may be related."""
+    if () in paths:
+        return True
+    tests = {}
+    for path in paths:
+        scope, arm = path[0]
+        sides = tests.setdefault((scope, abs(arm)), (set(), set()))
+        sides[arm < 0].add(path[1:])
+    unknown = len(tests) > 1
+    for yes, no in tests.values():
+        if yes and no:
+            results = _arm_coverage(yes), _arm_coverage(no)
+            if all(results):
+                return True
+            if False not in results:
+                unknown = True
+    return None if unknown else False
+
+
 def _held(trigger, function, tree, partners):
-    """(held, (unconfirmed partner, why) or None): does a partner write [(row, member)] of the operation `tree` hold
-    the trigger write of `function`? A partner of the same function must write the same record (`_same_record`),
-    and a conditional partner field must be written whenever the trigger is (`_unconditional`)."""
-    unconfirmed = None
+    """Check record and expression first, then cover the trigger's statement arms.
+
+    An unreadable selector may count as a match, but cannot supply a write on a missing arm.
+    Separate conditions cannot prove a miss. Compare positions only in their own scope.
+    """
+    required = tuple(trigger.get('branches', ()))
+    certain, possible = set(), set()
+    separate, unconfirmed, witness = False, None, None
     for partner, member in partners:
         if member not in tree:
+            continue
+        scope = partner['node']
+        fixed = required if trigger['node'] == scope else ()
+        marks = partner.get('branches', ())
+        if any(-arm in fixed for arm in marks):
             continue
         holds, why = _unconditional(trigger, partner)
         if holds and member == function:
             holds, record = _same_record(trigger, partner)
             why = why or record
-        if holds and not why:
+        if not holds:
+            continue
+        path = tuple((scope, arm) for arm in marks if arm not in fixed)
+        if not path and not why:
             return True, None
-        if holds and unconfirmed is None:
-            unconfirmed = (partner, why)
-    return unconfirmed is not None, unconfirmed
+        if why:
+            unconfirmed = unconfirmed or (partner, why)
+        else:
+            certain.add(path)
+        if path and not separate:
+            witness = partner
+            separate = bool(required and (not fixed or tuple(marks[:len(required)]) != fixed))
+        possible.add(path)
+    result = _arm_coverage(possible)
+    if result:
+        return True, unconfirmed if unconfirmed and not _arm_coverage(certain) else None
+    if result is None or separate:
+        return True, (witness, _SEPARATE_TESTS)
+    return False, None
 
 
 class _Calls:
@@ -1286,9 +1330,9 @@ class _Pairs:
                     missing.append(row)
                     members.setdefault(function, row)
                     calls[id(row)] = 'name' in tree.values() or row.get('language', 'python') != 'python'
-                elif unsure is not None:
-                    unconfirmed.setdefault(function, (row, unsure))
-            if missing:
+                elif unsure is not None and (function not in unconfirmed or unsure[1] == _SEPARATE_TESTS):
+                    unconfirmed[function] = row, unsure
+            if missing or unconfirmed:
                 found.append((pair, missing, members, unconfirmed, calls))
         return found
 
@@ -1309,7 +1353,7 @@ def _pair_review_write(graph, row, evidence):
     """Read the binding and values the pair's own operation check judges."""
     from .health import _review_literals, _review_prisma_source
 
-    if row.get('unclear') or row.get('conditional'):
+    if row.get('unclear') or row.get('conditional') or row.get('branches'):
         return None
     if row['how'] == 'prisma':
         source = _review_prisma_source(row, evidence)
@@ -1386,7 +1430,7 @@ def _pair_review_basis(pairs, owner, target, missing, members, unconfirmed):
         other_sites, write = proof
         writer = nodes[_pair_function(row)]
         sites.update((writer, *other_sites))
-        call = row['node'], row.get('call_line')
+        call = row['node'], row.get('call_line'), row.get('call_column')
         if call not in calls:
             calls[call] = len(calls)
         facts.append((writer, calls[call], key in missing_ids, write))
@@ -1409,7 +1453,7 @@ def pair_review_registration(change, issue):
                  if agreement(change.old_facts(file)) != agreement(change.graph.file_facts(file))), '')
 
 
-def owner_pairs(change, index):
+def owner_pairs(change, index, *, everything=False):
     """`together A B`: each write of a registered field also writes its partner in the same operation
     (`operation`: callers three levels up, then three levels down from them; a JS/TS module-level callback is an
     operation of its own), unless its function is listed in `except=` (`alone`); `on=update` holds only the writes that change
@@ -1424,14 +1468,27 @@ def owner_pairs(change, index):
     baseline had (`_Calls`; else the part is fresh, fail-closed). Without a baseline nothing is fresh.
 
     The finding's detail notes a hold that counts but is not confirmed (a `where` that cannot be read, D20; two
-    conditions not compared, D21) for each function that has one; an agreement whose every trigger is held has no
-    finding, so such a note shows only beside a member that misses its partner."""
+    conditions not compared, D21). Independent if statements get their own non-blocking notice."""
     from .health import Issue
+    from .signals import Line, NOT_CHECKED
     found = Findings()
     pairs, guard = _Pairs(change), _Calls(change)
     agreements = index.by_name
     for owner in (a for a in index.entries if a.kind == 'owner' and a.pairs):
         for pair, missing, members, unconfirmed, calls in pairs.misses(owner):
+            for function, (row, (partner_row, reason)) in unconfirmed.items():
+                if reason != _SEPARATE_TESTS:
+                    continue
+                if not everything and not {_pair_function(partner_row), function} & change.touched():
+                    if owner.file not in change.files or any(old['name'] == owner.name and pair in old.get('pairs', ())
+                                                             for old in change.old_anchors(owner.file)):
+                        continue
+                place = _pair_place(row)
+                found.lines.append(Line(NOT_CHECKED, f'pair:{owner.name}>{pair}', function,
+                                        f'together {owner.name} and {pair} ({place}): {reason}',
+                                        'check whether both writes run together', (place, _pair_place(partner_row))))
+            if not missing:
+                continue
             target, _, value = pair.partition('=')
             model, _, column = target.rpartition('.')
             written = model if column == '*' else target
@@ -2743,7 +2800,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     with timed_step('map owner writes'):
         found = stage('owner writes', lambda: owner_writes(change, index))
     with timed_step('map owner pairs'):
-        found.extend(stage('owner pairs', lambda: owner_pairs(change, index)))
+        found.extend(stage('owner pairs', lambda: owner_pairs(change, index, everything=everything)))
     with timed_step('map rule sources'):
         found.extend(sources.findings(cfg, graph, change, everything=everything))
         found.extend(stage('loosened', lambda: loosened(change, index)))
@@ -3778,7 +3835,7 @@ def _together_misses(cfg, graph, owner):
     held = graph._derived.setdefault('together_misses', {})
     key = (owner.name, owner.file, owner.line)
     if key not in held:
-        held[key] = [(pair, missing) for pair, missing, *_ in _Pairs(Change(cfg, graph, None)).misses(owner)]
+        held[key] = [(pair, missing) for pair, missing, *_ in _Pairs(Change(cfg, graph, None)).misses(owner) if missing]
     return held[key]
 
 

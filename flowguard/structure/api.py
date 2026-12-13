@@ -568,7 +568,7 @@ class MapHandle:
                 if indexed is None and dot and _assignment_field(row, kind) != wanted:
                     continue
                 row = self._folded(row, env_of) if kind == 'python' and fold else row
-                if kind in ECMA and row.get('operation') == 'inplace':
+                if kind in ECMA and (row.get('operation') == 'inplace' or row.get('model')):
                     model = row.get('model')
                     owner = row['node'].partition(':')[0]
                     if row.get('declared_type'):
@@ -584,10 +584,13 @@ class MapHandle:
                     if model or by_name:
                         rows.append(dict(node=row['node'], function=row['function'], file=row['file'], line=row['line'],
                                          column=row.get('column'), call_line=row['line'], how='attribute' if model else 'name',
-                                         method=row['method'], kind='inplace', model=model, field=row['field'], table=None,
+                                         method=row.get('method', 'assign'), kind='inplace' if row.get('operation') == 'inplace' else 'assign',
+                                         model=model, field=row['field'], table=None,
                                          db_column=None, nested=False, unclear=False, schema=None, receiver=row['receiver'],
                                          reason='' if model else 'collection change matched by field name only', language=kind,
-                                         **({'owner': owner} if model else {})))
+                                         **({'owner': owner} if model else {}),
+                                         **({'value': row['value']} if row.get('literal') else {}),
+                                         **({'branches': row['branches']} if 'branches' in row else {})))
                 elif kind in ECMA and row.get('form') == 'member' and by_name and row.get('field'):
                     rows.append(dict(node=row['node'], function=row['node'].partition(':')[2] or '<module>', file=row['file'],
                                      line=row['line'], column=row.get('column'), call_line=row['line'], how='name',
@@ -616,6 +619,7 @@ class MapHandle:
                                      reason='attribute assignment matched by field name only' if unresolved else '',
                                      language=kind, **({} if unresolved else {'owner': owner}),
                                      **({'form': row['form']} if 'form' in row else {}),
+                                     **({'branches': row['branches']} if 'branches' in row else {}),
                                      **({'value': row['value']} if row.get('literal') else {}),
                                      **({key: row[key] for key in ('value', 'values') if key in row} if row.get('values') else {})))
         if by_name:         # `data.f = x` whose object a resolved Prisma write reads (`tx.project.update({ data })`)

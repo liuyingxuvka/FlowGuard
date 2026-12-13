@@ -2039,7 +2039,8 @@ def unchecked_agreements(candidates, lines, *, checked=()):
     """Keep affected contracts without an actual result or an existing named refusal. A function a `not checked in
     this run` line of the run already names (`unreached`) keeps that one line."""
     checked = set(checked)
-    named = {line.function for line in lines if line.kind == NOT_CHECKED and line.function}
+    named = {line.function for line in lines if line.kind == NOT_CHECKED and line.function
+             and not line.name.startswith('pair:')}
     for line in lines:
         if line.kind in ('red', 'before') and line.name.startswith(('rule:', 'same:')):
             checked.add(line.name)

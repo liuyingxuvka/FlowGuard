@@ -1155,6 +1155,19 @@ def extract(root, rel, data, module, is_test):
     def add_write(rows, base, path, leaf, at, reason='', written=None):
         rows.append(dict(base, path=path, leaf=leaf, reason=reason, **(written or {}), **position(at, source)))
 
+    def statement_arms(node):
+        """Enclosing if statements of this write, outer to inner. Negate the position for else."""
+        arms = []
+        while (parent := node.parent) is not None and parent.type not in FUNCTIONS and parent.type not in CLASSES:
+            if parent.type == 'if_statement':
+                position = parent.start_byte + 1
+                if node == field(parent, 'consequence'):
+                    arms.append(position)
+                elif node == field(parent, 'alternative'):
+                    arms.append(-position)
+            node = parent
+        return {'branches': arms[::-1]} if arms else {}
+
     def in_loop(node):
         """Is a call inside a loop of its function: a for/while/do body, or a callback of `.forEach`/`.map`?"""
         child, parent = node, node.parent
@@ -1201,7 +1214,7 @@ def extract(root, rel, data, module, is_test):
         return dict(values=[value for kind, value in parts if kind == 'value'], refs=[value for kind, value in parts if kind == 'ref'],
                     **({'partial': True} if ('partial', None) in parts else {}))
 
-    def object_fields(value, base, prefix, rows, depth=0):
+    def object_fields(value, base, prefix, rows, depth=0, *, use=None):
         """Write paths of one Prisma data value: fields, nested operations and what stays unclear. A path only one
         branch of `c ? {...} : {...}` writes, or one side of `c && {...}`, `a || {...}` or `a ?? {...}` writes, is
         `conditional`: one mark per such expression, outermost first, its position and its branch ('LINE:COL?' and
@@ -1248,13 +1261,22 @@ def extract(root, rel, data, module, is_test):
         if value.type in ('identifier', 'shorthand_property_identifier'):
             found, members, reason = local_value(value)
             if found is not None and found != value:
-                object_fields(found, base, prefix, rows, depth + 1)
+                # Aliases share the object until its final use. Spreads and object literals copy at their own sites.
+                use = value.start_byte if use is None else use
+                object_fields(found, base, prefix, rows, depth + 1, use=use)
                 for member in members:
                     prop = field(member, 'property')
                     if member.parent is not None and member.parent.type == 'assignment_expression' \
                             and unset(field(member.parent, 'right')):
                         continue                    # `data.x = undefined`: no write, as in the literal
-                    add_write(rows, base, prefix + [text(prop, source)], 'field', member,
+                    if member.start_byte >= use:
+                        continue
+                    arms = set(base.get('branches', ()))
+                    arms.update(statement_arms(member).get('branches', ()))
+                    if any(-arm in arms for arm in arms):
+                        continue
+                    path = dict(base, branches=sorted(arms, key=abs)) if arms else base
+                    add_write(rows, path, prefix + [text(prop, source)], 'field', member,
                               written=written_of(field(member.parent, 'right')) if member.parent is not None else None)
                 return
             add_write(rows, base, prefix + ['...'], 'spread', value, reason)
@@ -1458,6 +1480,7 @@ def extract(root, rel, data, module, is_test):
         if registered is not None:
             base['callback'] = registered
         if method in RAW_WRITES:
+            base.update(statement_arms(node))
             from .sql import statements
             query = sql_text(args if args.type == 'template_string' else args.named_children[0] if args.named_children else None)
             if query is None:
@@ -1489,7 +1512,7 @@ def extract(root, rel, data, module, is_test):
         if arg.type not in ('object', 'identifier') or arg.type == 'identifier' and method in ('delete', 'deleteMany'):
             return                                 # map.delete(key), set.delete(item)
         base.update(via='prisma', accessor=text(accessor, source), method=method, receiver=text(field(receiver, 'object'), source),
-                    call_column=node.start_point.column)
+                    call_column=node.start_point.column, **statement_arms(node))
         if 'where' in keys:
             base['selector'] = selector(keys['where'])
         elif 'where' in shorthand:
@@ -2026,7 +2049,7 @@ def extract(root, rel, data, module, is_test):
                                        target=text(target, source), receiver=text(receiver, source),
                                        model=class_name if local_class else None, literal=False, value=None,
                                        operation='inplace', method=method, form='member',
-                                       **({'declared_type': class_name} if class_name and not local_class else {}),
+                                       **({'declared_type': class_name} if class_name and not local_class else {}), **statement_arms(node),
                                        **position(node, source)))
         return method == 'item assign'
 
@@ -2105,7 +2128,7 @@ def extract(root, rel, data, module, is_test):
                        column=position(node, source)['column'], end_column=position(node, source)['end_column'])
             raw = row['raw']
             if raw['holder']:
-                modifiers = node.parent.children if node.parent.type == 'public_field_definition' else node.children
+                modifiers = node.parent.children if node.parent.type in FIELD_KEYS else node.children
                 raw['static_member'] = any(child.type == 'static' for child in modifiers)
                 raw['accessor'] = any(child.type in ('get', 'set') for child in node.children)
             if is_class and not scope:
@@ -2278,8 +2301,15 @@ def extract(root, rel, data, module, is_test):
                 if assignment['binding_mutation'] and assignment['target'] in local_shadows:
                     assignment['local_binding_mutation'] = True
                 if form == 'member' and (receiver := field(target, 'object')) is not None:
-                    if receiver.type == 'this' and this_holder:
+                    if this_holder and unwrap(receiver, await_result=False).type == 'this':
                         assignment['member_mutation'] = [this_holder[0], key or '']
+                        if key and cls and this_holder == (cls, False):
+                            assignment.update(model=cls, receiver='this', function=named_scope(scope),
+                                              **statement_arms(node))
+                            if node.type == 'assignment_expression':
+                                assignment['literal'], assignment['value'] = signed_literal(unwrap(value), source)
+                            else:
+                                assignment.update(literal=False, value=None)
                     elif receiver.type == 'identifier' and text(receiver, source) not in local_shadows:
                         assignment['member_mutation'] = [text(receiver, source), key or '']
                 out['assignments'].append(assignment)

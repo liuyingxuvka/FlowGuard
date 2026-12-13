@@ -672,12 +672,21 @@ def unpacked(target, value):
         yield target, value
 
 
-def syntax_records(tree, module, rel):
+def _statement_arms(node, parents):
+    """Enclosing if statements within this scope, outer to inner. Negative means else."""
+    arms = []
+    while (parent := parents.get(node)) is not None and not isinstance(parent, (*DEFS, ast.Lambda)):
+        if isinstance(parent, ast.If) and node is not parent.test:
+            arms.append(-parent.lineno if node in parent.orelse else parent.lineno)
+        node = parent
+    return {'branches': arms[::-1]} if arms else {}
+
+
+def syntax_records(tree, module, rel, parents):
     """Fixed structural facts, retained once with the file parse (never a second scanner)."""
     found = {"handlers": [], "literal_sets": [], "assignments": [], "syntax_calls": [], "symbol_reads": [], "field_types": [],
              "literals": [], "field_reads": []}
     package = module if rel.endswith('__init__.py') else module.rpartition('.')[0]
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
     def value_position(node):
         """A literal member or an explicit value, except in a Python call's argument expression."""
@@ -1047,6 +1056,8 @@ def syntax_records(tree, module, rel):
             self.generic_visit(node)
 
         def add(self, category, node, **facts):
+            if category == 'assignments' and '.' in facts['field'].partition(':')[2]:
+                facts.update(_statement_arms(node, parents))
             found[category].append(dict(node=module + (":" + self.qual if self.qual else ""),
                                    file=rel, line=node.lineno, **facts))
 
@@ -1444,7 +1455,7 @@ def syntax_records(tree, module, rel):
     return found
 
 
-def sql_writes(nodes: list, module: str, rel: str, qual: str) -> list[dict]:
+def sql_writes(nodes: list, module: str, rel: str, qual: str, parents) -> list[dict]:
     """INSERT, UPDATE and DELETE statements spelled in this scope's string literals, read by the one SQL
     statement reader and recorded for the function that holds them (`<module>` outside functions). A value
     the statement spells as a literal is kept per column; a placeholder or expression has none."""
@@ -1460,7 +1471,7 @@ def sql_writes(nodes: list, module: str, rel: str, qual: str) -> list[dict]:
             fact = dict(node=module + (':' + qual if qual else ''), file=rel,
                         line=node.lineno + line_of(node.value, row['offset']) - 1, via='sql', statement=row['verb'],
                         function=qual or '<module>', table=row['table'], schema=row['schema'],
-                        columns=[column['name'] for column in row['columns']] or ['*'])
+                        columns=[column['name'] for column in row['columns']] or ['*'], **_statement_arms(node, parents))
             values = {column['name']: column['value'] for column in row['columns'] if 'value' in column}
             if values:
                 fact['values'] = values
@@ -1525,7 +1536,8 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
         from flowguard.map.common import content_digest
         out.update(source_facts(tree, text, module, rel,
                                 source_digest=content_digest(root / rel, data=data), is_test=is_test))
-    out.update(syntax_records(tree, module, rel))
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    out.update(syntax_records(tree, module, rel, parents))
     if is_test:
         out["literals"] = []          # a test's strings are its own data, not the code's labels
     out["syspath"] = syspath_entries(tree, rel) if "sys.path" in text or "addsitedir" in text else []
@@ -1554,7 +1566,7 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
     module_level = [n for s in tree.body if not isinstance(s, DEFS) for n in own_nodes([s])]
     out["keys"] += [(k, v, line, "") for k, v, line in keys_of(module_level)]
     if not is_test:
-        out["writes"] += sql_writes(module_level, module, rel, "")
+        out["writes"] += sql_writes(module_level, module, rel, "", parents)
 
     def consts(body, prefix):
         for node in body:
@@ -1621,7 +1633,7 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
                     row["raw"] = {k: v for k, v in raw.items() if v}
                     out["keys"] += [(k, v, line, qual) for k, v, line in keys_of(own)]
                     out["keys"] += [("sql", t[4:], node.lineno, qual) for t in raw["sr"] + raw["sw"] if t.startswith("sql:")]
-                    out["writes"] += sql_writes(own, module, rel, qual)
+                    out["writes"] += sql_writes(own, module, rel, qual, parents)
                     out["keys"] += [("file", f, node.lineno, qual) for f in raw["fr"] + raw["fw"]]
                 elif is_class and qual in enums:
                     row['raw'] = {'enum': True}

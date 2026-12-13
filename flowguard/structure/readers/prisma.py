@@ -261,13 +261,13 @@ class Models:
 
 def bind(rows, models: Models):
     """Writes with model, field and column, from one reader's Prisma path rows (one row per written
-    field per call: the first path that reaches it keeps its position). A row keeps the call's `selector` (its
+    field per statement arm and call: the first path that reaches it keeps its position). A row keeps the call's `selector` (its
     `where`), the `callback` that registers its module-level function and, when every path that reaches the field
     is conditional, the `conditional` positions of the first."""
     out, seen = [], {}
     for row in rows:
-        base = {key: row[key] for key in ('node', 'function', 'file', 'line', 'column', 'call_line', 'loop', 'selector',
-                                          'callback', 'conditional') if key in row}
+        base = {key: row[key] for key in ('node', 'function', 'file', 'line', 'column', 'call_line', 'call_column', 'loop', 'selector',
+                                          'callback', 'conditional', 'branches') if key in row}
         base.update(how='prisma', method=row['method'], receiver=row.get('receiver', ''), accessor=row['accessor'])
         model = models.by_accessor.get(row['accessor'])
         kind = row['method'] + (':' + row['branch'] if row.get('branch') else '')
@@ -280,7 +280,7 @@ def bind(rows, models: Models):
             found = _walk(base, models, model, row['path'], row['leaf'], kind, row.get('reason', ''), written)
         for item in found:
             key = (item['file'], item['node'], item.get('call_line'), row.get('call_column'),
-                   item['model'], item['field'], item['kind'])
+                   item['model'], item['field'], item['kind'], tuple(item.get('branches', ())))
             if key not in seen:
                 seen[key] = len(out)
                 out.append(item)
@@ -343,7 +343,7 @@ def bind_sql(rows, models: Models):
     file is not called from anywhere: its call line is its own line, as every write row has one."""
     out = []
     for row in rows:
-        base = {key: row[key] for key in ('node', 'function', 'file', 'line', 'column') if key in row}
+        base = {key: row[key] for key in ('node', 'function', 'file', 'line', 'column', 'branches') if key in row}
         base['call_line'] = row['call_line'] if 'call_line' in row else row['line']
         model = models.table_model(row.get('table'))
         values = row.get('values', {})
