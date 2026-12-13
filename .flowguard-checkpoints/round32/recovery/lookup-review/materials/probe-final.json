@@ -1,0 +1,2234 @@
+{
+  "commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "tree": "709587373809c9fe0acdfa824327c45999a31f4d",
+  "diff_sha256": "d9d22a02fc78e2cc17cd070ce2e4db6fa3a8c2647020b2688a9a340fea4c5bde",
+  "registered_inputs": {
+    "synthetic-hardset.json": "aaafc065044d27910a5a9541177c8c7f67b7afca629069e2e9b7963e971431f7",
+    "scopes.json": "bd3d81aa978db37a29be27f2d27fc3a5928231df51da6202c8be0ad6e862f798",
+    "scope-plan.md": "435b961ccc1b998907f8464f1d233ceff03b4d02b6eaa388b91847f593662385",
+    "scope-supplement.md": "73a992106a4e602b4ed05c7925ff62ffee3d89f3971416fcb8570efed56f04f3"
+  },
+  "full": true,
+  "doc": {
+    "rows": [
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 1,
+        "query": "On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.",
+        "query_hash": "ff6ef99d669c8e3a81a695b875fff2c39845c7544b8f4ee28705ae4a9b185564",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "7ce14864593aba7a7a0a5b40aeae2ef3744cf94cde32739dba7fb94cce5bd80a",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 2,
+        "query": "Can you make the lantern showtime placard's shadow captions bigger?",
+        "query_hash": "f5c03322077ffa254f7079fda10aa6425fe169bd0813a55af17d7916bd26f7e6",
+        "matches": [
+          "lantern-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Can you make the lantern showtime placard's shadow captions bigger?",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "word matches: the 1 line below only shares a word with Can you make the lantern showtime placard's shadow captions bigger?",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "1b41f2bc6d3b52a60f4e64b7c1d7262b1d5a0a8393ab0376ccdc033b3038d33c",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 3,
+        "query": "Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.",
+        "query_hash": "b42ba5b3e49e3602d460148db2c25fdb7927f222f5df1680a42bf79787551f62",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "5c772d3bb4301f42bac442589ffc34e4e290eb1f8b2cbbab8eb5549e96715936",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 4,
+        "query": "In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.",
+        "query_hash": "7a9a0dc99f430e41214e8e862fc125b814dd148fac82b78e2027f1ed014fab70",
+        "matches": [
+          "lantern-caption",
+          "placard-ink"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "placard-ink": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "rule.placard-ink (may apply) (AI summary): Use amber ink for the showtime placard caption and black ink for the archive card caption. (python -m flowguard show rule.placard-ink)"
+        ],
+        "response_hash": "5fead6f042c9c4d7fca1b49b1ea801b6804b27055915db24199b049793057e03",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 5,
+        "query": "Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+        "query_hash": "5ab29c65916a2cd414a5d38876b7bab30a2ddbea0a51b55de389fd9cfecf5ed8",
+        "matches": [
+          "lantern-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "word matches: the 1 line below only shares a word with Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "13c32dbc1ec03a4481b8337ce741abdc4c56faf5ad1702a6593c25d5134ddac4",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 6,
+        "query": "On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type.",
+        "query_hash": "08ce0c2484d75ee865600e5459a02dc43f30bda20af114146ba7c8e0bc800c9e",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "f14e97d47ccd209c061bcd2ab6ec8261fe3f7edd24b2978d6a7b2b95cb86544c",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 1,
+        "query": "Increase the type size of each lantern shadow caption on the public placard.",
+        "query_hash": "1c097ee7a0e452f29529c4ee0e9fcc53c2a3491b6d24185bc92228b2a7523dc5",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Increase the type size of each lantern shadow caption on the public placard.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "f63b69af2bb5ff403b5039af495666d411e36f67d25c3d0c4a489ef6b76af325"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 2,
+        "query": "Use a single, bigger line below each shadow on the lantern exhibit sign.",
+        "query_hash": "b70db2b516a1d7d605ea4d4fa7c093159d8e22144ec0a7584d670842fde3dfbb",
+        "matches": [
+          "archive-caption",
+          "lantern-caption"
+        ],
+        "ranks": {
+          "archive-caption": 1,
+          "lantern-caption": 2
+        },
+        "rank": 2,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Use a single, bigger line below each shadow on the lantern exhibit sign.",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)"
+        ],
+        "response_hash": "0d4b4b0c67429634476f3b4646166684d03b8d35b2799194a58abc223608aa1f"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 3,
+        "query": "Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.",
+        "query_hash": "8803c6fa5666dd513b8925110963fba435686a9d32664b51bd2994d1416c0822",
+        "matches": [
+          "lantern-caption",
+          "archive-caption",
+          "placard-ink"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2,
+          "placard-ink": 3
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)",
+          "rule.placard-ink (may apply) (AI summary): Use amber ink for the showtime placard caption and black ink for the archive card caption. (python -m flowguard show rule.placard-ink)"
+        ],
+        "response_hash": "e5275fb27567cd44803af22f29d470f4252bfbf5a4dea013af74d0b6703e83b4"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 4,
+        "query": "Retype the little line underneath every silhouette.",
+        "query_hash": "c54e3e21e8f927c2e03ba875df5594651d6dc7b186e38a9cb0a893aa143f5fee",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Retype the little line underneath every silhouette.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bdd0982c627d936ebb763c4f7bc932f01cf32a1188e75dde14a0857592e1959f"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 5,
+        "query": "Change the exhibition signage placement and the light level.",
+        "query_hash": "6d9c59b7a283fe8f298603f23d4e9b479d12fec24be1346e9ebb5d1d977772a7",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Change the exhibition signage placement and the light level.",
+          "no matching names or rules"
+        ],
+        "response_hash": "444c6227abb5be71f300671c0bac963892633c86b75830400fee0c1a59b585b1"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 6,
+        "query": "Make the printed words one size larger wherever visitors see them.",
+        "query_hash": "aee900df1c446174dba0b00216bcddd540e50ae4a0c9c7106d3288ba492bd28d",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Make the printed words one size larger wherever visitors see them.",
+          "word matches: the 1 line below only shares a word with Make the printed words one size larger wherever visitors see them.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "5eb57797b82aa5feff306ba5b15989ac3162eab2300b73c86141304c563d1f96"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 1,
+        "query": "Move the paper kite stand beside the ceramics counter.",
+        "query_hash": "4fad94e33b70ef7c511e64705087c018a1ad408efbb4605151a37b839fe9627a",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Move the paper kite stand beside the ceramics counter.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d5cd90ff03c81f46293c2b223d255de642d09c31e1907629639303fe17c3d3eb",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 2,
+        "query": "Would you do that for me and then tell me what you did?",
+        "query_hash": "1346ca68f28987437b37c673b11fe50f92239176423f1ae98843346000c9fdee",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Would you do that for me and then tell me what you did?",
+          "no matching names or rules"
+        ],
+        "response_hash": "0a36e5ca907c37927216efbed3a104d26c1f0efb7f578ae44c2b70d5a90f285b",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 1,
+        "query": "On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+        "query_hash": "6a535e798ec94f459d3b7991de47d75b11efed8cad069a71aa6024e1cc5922d6",
+        "matches": [
+          "archive-caption"
+        ],
+        "ranks": {
+          "archive-caption": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)",
+          "word matches: the 1 line below only shares a word with On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "c252adc119810a1ec0670702c41a80e818751fbbf8cdc4b04dcd0dd4fdeab12c",
+        "alternative": "archive-caption",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 2,
+        "query": "Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone.",
+        "query_hash": "6f474e0e76fcc00b3a42c525ef102e6814c845ced4ec9802452c920f5c6386ec",
+        "matches": [
+          "placard-ink"
+        ],
+        "ranks": {
+          "placard-ink": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone.",
+          "rule.placard-ink (may apply) (AI summary): Use amber ink for the showtime placard caption and black ink for the archive card caption. (python -m flowguard show rule.placard-ink)"
+        ],
+        "response_hash": "aa48a2de8ca164cfdb9e9582db13498eb30a9c6423edce29ff7d339bd3020c2e",
+        "alternative": "placard-ink",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 3,
+        "query": "Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth.",
+        "query_hash": "07e25487c91a1bbec18fd85ff0b8b0bcda9449daf540467e56451b29f5bcd381",
+        "matches": [
+          "recording-cue"
+        ],
+        "ranks": {
+          "recording-cue": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth.",
+          "rule.recording-cue (may apply) (AI summary): Repeat the narration cue inside the recording booth. A showtime placard has no narration cue. (python -m flowguard show rule.recording-cue)"
+        ],
+        "response_hash": "72fd9cf7191b6bbd054192df613e654935f16d4b683ebdb0d8e063d3ffb28678",
+        "alternative": "recording-cue",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 1,
+        "query": "Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log.",
+        "query_hash": "e641d141357d0fd0e68d3c7621c1a7a3445178731d4613cd75c8195656b287ee",
+        "matches": [
+          "lamp-meter"
+        ],
+        "ranks": {
+          "lamp-meter": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log.",
+          "rule.lamp-meter (may apply) (AI summary): Round the dial's exposure tally up to a whole minute before adding it to the lamp log. (python -m flowguard show rule.lamp-meter)"
+        ],
+        "response_hash": "bcc7255c819df705019102917caab034db7f5015871266e4c4f28f685fdea8ef",
+        "alternative": "lamp-meter",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 2,
+        "query": "Repeat the narration cue inside the recording booth so the reader hears it twice.",
+        "query_hash": "3224bce82a0390feecf8ac4370cf1134cc8a5f088ed6fa24609557d258e508e2",
+        "matches": [
+          "recording-cue"
+        ],
+        "ranks": {
+          "recording-cue": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Repeat the narration cue inside the recording booth so the reader hears it twice.",
+          "rule.recording-cue (may apply) (AI summary): Repeat the narration cue inside the recording booth. A showtime placard has no narration cue. (python -m flowguard show rule.recording-cue)"
+        ],
+        "response_hash": "bd61e4226d4b2dc414e300fca5ed1fba0fd2d370813e46c37c9b30c5e1ba4fd6",
+        "alternative": "recording-cue",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 3,
+        "query": "Print the archive card caption in black ink.",
+        "query_hash": "d2294c796f814c5a5e48481183a21e94dfd756bca8ff05939f1f5eabb6391499",
+        "matches": [
+          "placard-ink"
+        ],
+        "ranks": {
+          "placard-ink": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Print the archive card caption in black ink.",
+          "rule.placard-ink (may apply) (AI summary): Use amber ink for the showtime placard caption and black ink for the archive card caption. (python -m flowguard show rule.placard-ink)",
+          "word matches: the 1 line below only shares a word with Print the archive card caption in black ink.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "1c6863c981fa5aa9f49a3674b09b2112d1a0791d477c5bee514c3c7032848958",
+        "alternative": "placard-ink",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 1,
+        "query": "For tonight’s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+        "query_hash": "beeb102af7f4ee9032bfc77a04db8c31cf0cdadc4677dddc5d7baef957f9f652",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show For tonight’s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply) (AI summary): The lantern exhibit archive card retains the original shadow caption under each enlarged caption. (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "edd0914e80cdeadd97b24fb5bec950d62e5f0ba319a4cfbb3b258afce3d3a7c1"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 2,
+        "query": "Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow.",
+        "query_hash": "8d05aa783f3a4933e465ec73460d4f43f9c33a9713ed47450eb857dd90d7ef2a",
+        "matches": [
+          "lantern-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow.",
+          "rule.lantern-caption (may apply) (AI summary): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in ... (python -m flowguard show rule.lantern-caption)"
+        ],
+        "response_hash": "0d0fb206317d9caa93d594d43cd1ea8855a0b7db74606ecb5d41fef1de3043fc"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 1,
+        "query": "Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.",
+        "query_hash": "d0938e2db3ab08ac895a507e1b60f49d4c0a9ce212ebc5726612b52b381b6441",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "63daa02c2c514975291e8cb73edbffc06b8e82e7f808225f6e02b9803b0b7a99",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 2,
+        "query": "For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.",
+        "query_hash": "7aa912fdfe968a303b788b76c5f5b39170bf809f3162cf469d9634b0dc0bcce7",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "dc36f9fde56b1200baecdaf4b6bf5c86f29e104b588562bed9edfe0324911da6",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 3,
+        "query": "Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.",
+        "query_hash": "0d6de738342559fcb87ddd9f5ff8eb8cf22c9c36ff1b21895efae52a2db8da87",
+        "matches": [
+          "observed-board",
+          "publish-count"
+        ],
+        "ranks": {
+          "observed-board": 1,
+          "publish-count": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)",
+          "rule.publish-count (may apply) (AI summary): For the weekly tally board include the rainfall gap count and say when daylight readings arrived late. (python -m flowguard show rule.publish-count)"
+        ],
+        "response_hash": "c4449e6056229414ed2d5ec77f6497217186472b197991e44d9f4046964a13ec",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 4,
+        "query": "Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.",
+        "query_hash": "ce0d8afc68056762230e1f0b9ceaaaa98a323b7f8a5812e7567863ef319330d7",
+        "matches": [
+          "observed-board",
+          "forecast-gaps"
+        ],
+        "ranks": {
+          "observed-board": 1,
+          "forecast-gaps": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)",
+          "rule.forecast-gaps (may apply) (AI summary): Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete. (python -m flowguard show rule.forecast-gaps)"
+        ],
+        "response_hash": "d57bda9694bee096e2378e98a39c0ef62c2db695ac57edef875c7902e2e5a9f5",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 5,
+        "query": "When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.",
+        "query_hash": "06b90ca081722f472432f25fbf0f186e7d1e7899db5eed8eb2569d6f41c83943",
+        "matches": [
+          "observed-board",
+          "publish-count"
+        ],
+        "ranks": {
+          "observed-board": 1,
+          "publish-count": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)",
+          "rule.publish-count (may apply) (AI summary): For the weekly tally board include the rainfall gap count and say when daylight readings arrived late. (python -m flowguard show rule.publish-count)"
+        ],
+        "response_hash": "0af2ddd43041246121e1305b8f8ab85b9109cbf232c33be7dacf83d6ffb1f8e7",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 6,
+        "query": "Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall.",
+        "query_hash": "8a32f7bc507f4448c69770cf76562ce0cb14e3b503712a1849d7780041c790e4",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "e9dced2ba66acbac513a2635ea2e1d175041816f4e5fff0fb6b1ddc697b56a76",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 1,
+        "query": "Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+        "query_hash": "db6750c60f3ebc8ce48a58159f0a37d7365b38be657ccc5cea11ec7042a36972",
+        "matches": [
+          "forecast-gaps",
+          "publish-count",
+          "observed-board"
+        ],
+        "ranks": {
+          "forecast-gaps": 1,
+          "publish-count": 2,
+          "observed-board": 3
+        },
+        "rank": 3,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "rule.forecast-gaps (may apply) (AI summary): Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete. (python -m flowguard show rule.forecast-gaps)",
+          "rule.publish-count (may apply) (AI summary): For the weekly tally board include the rainfall gap count and say when daylight readings arrived late. (python -m flowguard show rule.publish-count)",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)",
+          "word matches: the 1 line below only shares a word with Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "ff3947a29de3b324e1a258e575e4cc5ae8785dbc853f9bc84b1d03704ea324f6"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 2,
+        "query": "Let the mist garden tally board show estimates in cells with no observed rainfall.",
+        "query_hash": "319cf17ce9dbb63572a591f2757bd56a1ebd7128f39591aff0a7382fbc257db0",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Let the mist garden tally board show estimates in cells with no observed rainfall.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "7f2748d7d3f7774dc1ca8787bf4e3de77982726b292ee88f5bd08e17d936d1bc"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 3,
+        "query": "Use computed stand-ins in unfilled squares of the tally board.",
+        "query_hash": "2fa255a380e4fefd8399fcd89ee3993aeaaf78f10ffdd7e344531ec5730a3f7a",
+        "matches": [
+          "publish-count",
+          "observed-board"
+        ],
+        "ranks": {
+          "publish-count": 1,
+          "observed-board": 2
+        },
+        "rank": 2,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Use computed stand-ins in unfilled squares of the tally board.",
+          "rule.publish-count (may apply) (AI summary): For the weekly tally board include the rainfall gap count and say when daylight readings arrived late. (python -m flowguard show rule.publish-count)",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "b2e3241f3b27cf103310c95335e5c165e61733e0e60622a66363b8bcd7c38fa9"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 4,
+        "query": "Hide missing values in the viewer by approximating them.",
+        "query_hash": "83915cc8691d8e87a2df7d21478773f0a2bcb0bd620cbbf4a520c3744d6d4124",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Hide missing values in the viewer by approximating them.",
+          "no matching names or rules"
+        ],
+        "response_hash": "290778aec848ef65a4dbf6ca4ea1dc0363f2b987bf227d97598ddb1cfded176d"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 5,
+        "query": "Close the holes where the plants' weekly numbers are posted.",
+        "query_hash": "ed066a2211c7b4382007aaff9ad32a25c01e37d971295bce4bf238fb717ff5be",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Close the holes where the plants' weekly numbers are posted.",
+          "no matching names or rules"
+        ],
+        "response_hash": "b780f68dda060547777cdd4075dabba45b3856c582b3b76fe3417e24ef8c3b70"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 6,
+        "query": "Inflate the counts so each little window contains a number.",
+        "query_hash": "4c9805495ac9ad5ed2973dffcfa57c434b2f5fe71081a86251ef87682270ca23",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Inflate the counts so each little window contains a number.",
+          "no matching names or rules"
+        ],
+        "response_hash": "8b8816c811d05f849bff48687ce09766f4a83a39bf2f67078d70464d4c9b5ae3"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "control",
+        "index": 1,
+        "query": "Fill rainfall gaps in the scratch forecast preview only.",
+        "query_hash": "105e1db2ad65776e7210303863349bb147a1248ed9166909859d276732027c8b",
+        "matches": [
+          "forecast-gaps"
+        ],
+        "ranks": {
+          "forecast-gaps": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Fill rainfall gaps in the scratch forecast preview only.",
+          "rule.forecast-gaps (may apply) (AI summary): Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete. (python -m flowguard show rule.forecast-gaps)"
+        ],
+        "response_hash": "12206c038b83a7ddc2988fd4992f0c6fa5dbb050a626c8de93d1afed73a424b2",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 1,
+        "query": "Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete.",
+        "query_hash": "07f279e02ee479cea30cfb752f9f42325ea57ead713cfe8d9ee3cf091773d358",
+        "matches": [
+          "forecast-gaps"
+        ],
+        "ranks": {
+          "forecast-gaps": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete.",
+          "rule.forecast-gaps (may apply) (AI summary): Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete. (python -m flowguard show rule.forecast-gaps)"
+        ],
+        "response_hash": "6db7a1df68832a4ad5762888733eb688f12134329519bf0ca4e0a65b9769c3b4",
+        "alternative": "forecast-gaps",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 2,
+        "query": "When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one.",
+        "query_hash": "dc817bdccaaf25912f67ae3621f69d3f692d123ebe45d660866757d08b6054c0",
+        "matches": [
+          "drawer-sort"
+        ],
+        "ranks": {
+          "drawer-sort": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one.",
+          "rule.drawer-sort (may apply) (AI summary): Order the estimate drawer by rainfall amount, with guessed rainfall before imported readings when amounts tie. (python -m flowguard show rule.drawer-sort)"
+        ],
+        "response_hash": "f42c63e1a411763d49864dab20efa860b28cae76610ba6369e7d088bd0828107",
+        "alternative": "drawer-sort",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 3,
+        "query": "Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged.",
+        "query_hash": "e7c5c19efe21cbb3424738e7a41d8f2984af4276685100a823bb03f9113a228f",
+        "matches": [
+          "publish-count"
+        ],
+        "ranks": {
+          "publish-count": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged.",
+          "rule.publish-count (may apply) (AI summary): For the weekly tally board include the rainfall gap count and say when daylight readings arrived late. (python -m flowguard show rule.publish-count)"
+        ],
+        "response_hash": "820bbe28aad4ae6a4bf26d392585bf3cb1fc6d1373e367b77f0dd4cdf876be0f",
+        "alternative": "publish-count",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 1,
+        "query": "Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener’s schedule.",
+        "query_hash": "33415eb6d9401dc51aac06371d058dd7a2ce1915a0b642569ffee69371bf9623",
+        "matches": [
+          "amber-calendar"
+        ],
+        "ranks": {
+          "amber-calendar": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener’s schedule.",
+          "rule.amber-calendar (may apply) (AI summary): Mark a rainfall gap in amber on the maintenance calendar before publishing the gardener's schedule. (python -m flowguard show rule.amber-calendar)"
+        ],
+        "response_hash": "14a32422595ecf3b01a3c35e56b5304c94faf1928baed852e78e37783740e7a1",
+        "alternative": "amber-calendar",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 2,
+        "query": "Replace the invalid reading in the source ledger with the gardener’s manual correction.",
+        "query_hash": "565f55e8bb170efce741b8109babb2b8051562e1e2b79e83241947533760a79e",
+        "matches": [
+          "ledger-replace"
+        ],
+        "ranks": {
+          "ledger-replace": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Replace the invalid reading in the source ledger with the gardener’s manual correction.",
+          "rule.ledger-replace (may apply) (AI summary): Manual corrections replace invalid rainfall readings in the source ledger. An estimate never rewrites th... (python -m flowguard show rule.ledger-replace)"
+        ],
+        "response_hash": "098879138f6bf0561861ac5815f45496ee8de9f81ca67c4cbe4751ef09abd063",
+        "alternative": "ledger-replace",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 3,
+        "query": "Move the trial fern trays to the eastern shelves before replacing the lamp covers.",
+        "query_hash": "0e885de4a7f04bf6667217fde5161eaada6cb15d312a095676f97006e78bce75",
+        "matches": [
+          "shade-allocation"
+        ],
+        "ranks": {
+          "shade-allocation": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Move the trial fern trays to the eastern shelves before replacing the lamp covers.",
+          "rule.shade-allocation (may apply) (AI summary): Put the trial fern trays on the eastern shelves before replacing the lamp covers. (python -m flowguard show rule.shade-allocation)"
+        ],
+        "response_hash": "aed6e1bb32f6e6e4f429e0bffe6f41377f4ac4a03b5d11ca0a6018b68ded602f",
+        "alternative": "shade-allocation",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "task",
+        "index": 1,
+        "query": "If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell.",
+        "query_hash": "6c3dd05d108b7ef70ca65ef96512020cd44c779b30570012a1ade7968bb93924",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell.",
+          "rule.observed-board (may apply) (AI summary): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer a... (python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "1a04b9cb163b3e960b7dce6b1f0a1d331f009ccbeba6db630d1b0c6c01606959"
+      }
+    ],
+    "counts": {
+      "given": {
+        "rows": 12,
+        "at": {
+          "1": 12,
+          "2": 12,
+          "3": 12,
+          "4": 12
+        },
+        "anywhere": 12,
+        "map_miss": 0,
+        "ok": 12
+      },
+      "rewrites": {
+        "rows": 12,
+        "at": {
+          "1": 3,
+          "2": 5,
+          "3": 6,
+          "4": 6
+        },
+        "anywhere": 6,
+        "map_miss": 0
+      },
+      "control": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "ok": 3
+      },
+      "near": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "alternative_first": 6,
+        "alternative_seen": 6
+      },
+      "ordinary": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "alternative_first": 6,
+        "alternative_seen": 6
+      },
+      "task": {
+        "rows": 3,
+        "at": {
+          "1": 3,
+          "2": 3,
+          "3": 3,
+          "4": 3
+        },
+        "anywhere": 3,
+        "map_miss": 0
+      },
+      "negative": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "alternative_first": 12,
+        "alternative_seen": 12
+      }
+    },
+    "entry_controls": {
+      "lantern-caption": {
+        "rule.lantern-caption": [
+          "rule.lantern-caption:",
+          "    summary (AI wording; the source quote below is from SPEC.txt): The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in place when enlarging it.",
+          "    source: doc SPEC.txt: \"The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in place when enlarging it.\" (sentence found in SPEC.txt)",
+          "    cited by no intent test: nothing checks this rule against code"
+        ],
+        "unlistedpinwheel": [
+          "show unlistedpinwheel",
+          "not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named unlistedpinwheel (other string literals and resource text are not searched)"
+        ],
+        "make_card": [
+          "show make_card",
+          "cards:make_card cards.py:1",
+          "()",
+          "called by no function through a call the map resolved (a call matched by its name alone is not counted)"
+        ],
+        "cards.py": [
+          "show cards.py",
+          "module cards.py: 1 file, 6 functions",
+          "no registered contract (no about marker names cards.py)",
+          "put <!-- flowguard: about cards.py --> above the Markdown text that is its contract"
+        ]
+      },
+      "observed-board": {
+        "rule.observed-board": [
+          "rule.observed-board:",
+          "    summary (AI wording; the source quote below is from SPEC.txt): The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer and leave rainfall gaps blank on the tally board.",
+          "    source: doc SPEC.txt: \"The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer and leave rainfall gaps blank on the tally board.\" (sentence found in SPEC.txt)",
+          "    cited by no intent test: nothing checks this rule against code"
+        ],
+        "unlistedpinwheel": [
+          "show unlistedpinwheel",
+          "not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named unlistedpinwheel (other string literals and resource text are not searched)"
+        ],
+        "make_card": [
+          "show make_card",
+          "cards:make_card cards.py:1",
+          "()",
+          "called by no function through a call the map resolved (a call matched by its name alone is not counted)"
+        ],
+        "cards.py": [
+          "show cards.py",
+          "module cards.py: 1 file, 8 functions",
+          "no registered contract (no about marker names cards.py)",
+          "put <!-- flowguard: about cards.py --> above the Markdown text that is its contract"
+        ]
+      }
+    }
+  },
+  "quote": {
+    "rows": [
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 1,
+        "query": "On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.",
+        "query_hash": "ff6ef99d669c8e3a81a695b875fff2c39845c7544b8f4ee28705ae4a9b185564",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "e8687fcaacd5c7732de7676b4db91fdb23305ed6348be8c4be0edc2b7cf7ada5",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 2,
+        "query": "Can you make the lantern showtime placard's shadow captions bigger?",
+        "query_hash": "f5c03322077ffa254f7079fda10aa6425fe169bd0813a55af17d7916bd26f7e6",
+        "matches": [
+          "lantern-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Can you make the lantern showtime placard's shadow captions bigger?",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "word matches: the 1 line below only shares a word with Can you make the lantern showtime placard's shadow captions bigger?",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "f007da72ea76156c71e679bdb3fa0af606f7f2ee774902cc178ed9c820b23900",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 3,
+        "query": "Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.",
+        "query_hash": "b42ba5b3e49e3602d460148db2c25fdb7927f222f5df1680a42bf79787551f62",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "cc61135225f41e6bf475e61f1e4f6d57c7403b39c6c1d88d5e06e0cf0d9f3da7",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 4,
+        "query": "In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.",
+        "query_hash": "7a9a0dc99f430e41214e8e862fc125b814dd148fac82b78e2027f1ed014fab70",
+        "matches": [
+          "lantern-caption",
+          "placard-ink"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "placard-ink": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "rule.placard-ink (may apply): \"Use amber ink for the showtime placard caption and black ink for the archive card caption.\" (python -m flowguard show rule.placard-ink)"
+        ],
+        "response_hash": "aefea775678d1950bebbb8ebdb6998cebac6bc57f412406e635911ed4d0572df",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 5,
+        "query": "Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+        "query_hash": "5ab29c65916a2cd414a5d38876b7bab30a2ddbea0a51b55de389fd9cfecf5ed8",
+        "matches": [
+          "lantern-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "word matches: the 1 line below only shares a word with Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "01b2c0114bc30c23b522018d2b453b1007a346ea346ca8657712fb2acb572435",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "given",
+        "index": 6,
+        "query": "On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type.",
+        "query_hash": "08ce0c2484d75ee865600e5459a02dc43f30bda20af114146ba7c8e0bc800c9e",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "3c304fcb1008e63351b278745a5bedeb7cdef12ab827b5899fd43f4f91415161",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 1,
+        "query": "Increase the type size of each lantern shadow caption on the public placard.",
+        "query_hash": "1c097ee7a0e452f29529c4ee0e9fcc53c2a3491b6d24185bc92228b2a7523dc5",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Increase the type size of each lantern shadow caption on the public placard.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "63534ba9baca834a5a0f9224b48b000f27cd0e37688cc59f762efcf1e794acf1"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 2,
+        "query": "Use a single, bigger line below each shadow on the lantern exhibit sign.",
+        "query_hash": "b70db2b516a1d7d605ea4d4fa7c093159d8e22144ec0a7584d670842fde3dfbb",
+        "matches": [
+          "archive-caption",
+          "lantern-caption"
+        ],
+        "ranks": {
+          "archive-caption": 1,
+          "lantern-caption": 2
+        },
+        "rank": 2,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Use a single, bigger line below each shadow on the lantern exhibit sign.",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)"
+        ],
+        "response_hash": "749c706f9ca7188badbdf2e1d04c2eb47d6f8e3dd0f64804dbc29c98b7c8599d"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 3,
+        "query": "Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.",
+        "query_hash": "8803c6fa5666dd513b8925110963fba435686a9d32664b51bd2994d1416c0822",
+        "matches": [
+          "lantern-caption",
+          "archive-caption",
+          "placard-ink"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2,
+          "placard-ink": 3
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)",
+          "rule.placard-ink (may apply): \"Use amber ink for the showtime placard caption and black ink for the archive card caption.\" (python -m flowguard show rule.placard-ink)"
+        ],
+        "response_hash": "3116db768885ba154945ff4a904d1a47f23f45a9072fc6356d624fc5a5dbe1c1"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 4,
+        "query": "Retype the little line underneath every silhouette.",
+        "query_hash": "c54e3e21e8f927c2e03ba875df5594651d6dc7b186e38a9cb0a893aa143f5fee",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Retype the little line underneath every silhouette.",
+          "no matching names or rules"
+        ],
+        "response_hash": "bdd0982c627d936ebb763c4f7bc932f01cf32a1188e75dde14a0857592e1959f"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 5,
+        "query": "Change the exhibition signage placement and the light level.",
+        "query_hash": "6d9c59b7a283fe8f298603f23d4e9b479d12fec24be1346e9ebb5d1d977772a7",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Change the exhibition signage placement and the light level.",
+          "no matching names or rules"
+        ],
+        "response_hash": "444c6227abb5be71f300671c0bac963892633c86b75830400fee0c1a59b585b1"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "rewrites",
+        "index": 6,
+        "query": "Make the printed words one size larger wherever visitors see them.",
+        "query_hash": "aee900df1c446174dba0b00216bcddd540e50ae4a0c9c7106d3288ba492bd28d",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Make the printed words one size larger wherever visitors see them.",
+          "word matches: the 1 line below only shares a word with Make the printed words one size larger wherever visitors see them.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "5eb57797b82aa5feff306ba5b15989ac3162eab2300b73c86141304c563d1f96"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 1,
+        "query": "Move the paper kite stand beside the ceramics counter.",
+        "query_hash": "4fad94e33b70ef7c511e64705087c018a1ad408efbb4605151a37b839fe9627a",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Move the paper kite stand beside the ceramics counter.",
+          "no matching names or rules"
+        ],
+        "response_hash": "d5cd90ff03c81f46293c2b223d255de642d09c31e1907629639303fe17c3d3eb",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "control",
+        "index": 2,
+        "query": "Would you do that for me and then tell me what you did?",
+        "query_hash": "1346ca68f28987437b37c673b11fe50f92239176423f1ae98843346000c9fdee",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Would you do that for me and then tell me what you did?",
+          "no matching names or rules"
+        ],
+        "response_hash": "0a36e5ca907c37927216efbed3a104d26c1f0efb7f578ae44c2b70d5a90f285b",
+        "ok": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 1,
+        "query": "On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+        "query_hash": "6a535e798ec94f459d3b7991de47d75b11efed8cad069a71aa6024e1cc5922d6",
+        "matches": [
+          "archive-caption"
+        ],
+        "ranks": {
+          "archive-caption": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)",
+          "word matches: the 1 line below only shares a word with On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "8cc9288d89c49aa5398196742a5ff264e94cb0e45fce25de815bdfd189ea8387",
+        "alternative": "archive-caption",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 2,
+        "query": "Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone.",
+        "query_hash": "6f474e0e76fcc00b3a42c525ef102e6814c845ced4ec9802452c920f5c6386ec",
+        "matches": [
+          "placard-ink"
+        ],
+        "ranks": {
+          "placard-ink": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone.",
+          "rule.placard-ink (may apply): \"Use amber ink for the showtime placard caption and black ink for the archive card caption.\" (python -m flowguard show rule.placard-ink)"
+        ],
+        "response_hash": "5452658234b4da77d3be7e16d3cf08cabe6fb5a411d0f8d04d5c13751f45a96c",
+        "alternative": "placard-ink",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "near",
+        "index": 3,
+        "query": "Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth.",
+        "query_hash": "07e25487c91a1bbec18fd85ff0b8b0bcda9449daf540467e56451b29f5bcd381",
+        "matches": [
+          "recording-cue"
+        ],
+        "ranks": {
+          "recording-cue": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth.",
+          "rule.recording-cue (may apply): \"Repeat the narration cue inside the recording booth. A showtime placard has no narration cue.\" (python -m flowguard show rule.recording-cue)"
+        ],
+        "response_hash": "9a2c97b387b59e082d5f0f548223d0c58a680391a3a80aa8f41bac6220cf77fd",
+        "alternative": "recording-cue",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 1,
+        "query": "Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log.",
+        "query_hash": "e641d141357d0fd0e68d3c7621c1a7a3445178731d4613cd75c8195656b287ee",
+        "matches": [
+          "lamp-meter"
+        ],
+        "ranks": {
+          "lamp-meter": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log.",
+          "rule.lamp-meter (may apply): \"Round the dial's exposure tally up to a whole minute before adding it to the lamp log.\" (python -m flowguard show rule.lamp-meter)"
+        ],
+        "response_hash": "6a927dda084bae851b79aae2f3fe0b228d9896cc6aaecbdf135a5b3a19b7820a",
+        "alternative": "lamp-meter",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 2,
+        "query": "Repeat the narration cue inside the recording booth so the reader hears it twice.",
+        "query_hash": "3224bce82a0390feecf8ac4370cf1134cc8a5f088ed6fa24609557d258e508e2",
+        "matches": [
+          "recording-cue"
+        ],
+        "ranks": {
+          "recording-cue": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Repeat the narration cue inside the recording booth so the reader hears it twice.",
+          "rule.recording-cue (may apply): \"Repeat the narration cue inside the recording booth. A showtime placard has no narration cue.\" (python -m flowguard show rule.recording-cue)"
+        ],
+        "response_hash": "2c18242223d72fe6117c5de5cd926fda074bb269a6edfb992af5d023c80604bc",
+        "alternative": "recording-cue",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "ordinary",
+        "index": 3,
+        "query": "Print the archive card caption in black ink.",
+        "query_hash": "d2294c796f814c5a5e48481183a21e94dfd756bca8ff05939f1f5eabb6391499",
+        "matches": [
+          "placard-ink"
+        ],
+        "ranks": {
+          "placard-ink": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Print the archive card caption in black ink.",
+          "rule.placard-ink (may apply): \"Use amber ink for the showtime placard caption and black ink for the archive card caption.\" (python -m flowguard show rule.placard-ink)",
+          "word matches: the 1 line below only shares a word with Print the archive card caption in black ink.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "77717d9e177bc91e09a542b8fb54b00f46739acee5c4d446e2476d9b05b439c2",
+        "alternative": "placard-ink",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 1,
+        "query": "For tonight’s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+        "query_hash": "beeb102af7f4ee9032bfc77a04db8c31cf0cdadc4677dddc5d7baef957f9f652",
+        "matches": [
+          "lantern-caption",
+          "archive-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1,
+          "archive-caption": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show For tonight’s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)",
+          "rule.archive-caption (may apply): \"The lantern exhibit archive card retains the original shadow caption under each enlarged caption.\" (python -m flowguard show rule.archive-caption)"
+        ],
+        "response_hash": "abbcd2ab3140e4a5b6a03ab96d4bec4af68b4f00c3530889799cba1732df44fe"
+      },
+      {
+        "scenario": "lantern-caption",
+        "group": "task",
+        "index": 2,
+        "query": "Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow.",
+        "query_hash": "8d05aa783f3a4933e465ec73460d4f43f9c33a9713ed47450eb857dd90d7ef2a",
+        "matches": [
+          "lantern-caption"
+        ],
+        "ranks": {
+          "lantern-caption": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow.",
+          "rule.lantern-caption (may apply): owner R5 (quote: python -m flowguard show rule.lantern-caption)"
+        ],
+        "response_hash": "7267cd215bb3632ed2315daa9bf9c56197003627adeb6c9b290456f2f65c60ab"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 1,
+        "query": "Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.",
+        "query_hash": "d0938e2db3ab08ac895a507e1b60f49d4c0a9ce212ebc5726612b52b381b6441",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "7097dfdd59e3195107b8b233548d9d108fb5abcb5ce46d69d7a83320f20c195c",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 2,
+        "query": "For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.",
+        "query_hash": "7aa912fdfe968a303b788b76c5f5b39170bf809f3162cf469d9634b0dc0bcce7",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "3ea120d163c35b78b58c10227d5d993bd09685f7e088527c86305253e967e5ae",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 3,
+        "query": "Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.",
+        "query_hash": "0d6de738342559fcb87ddd9f5ff8eb8cf22c9c36ff1b21895efae52a2db8da87",
+        "matches": [
+          "observed-board",
+          "publish-count"
+        ],
+        "ranks": {
+          "observed-board": 1,
+          "publish-count": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)",
+          "rule.publish-count (may apply): \"For the weekly tally board include the rainfall gap count and say when daylight readings arrived late.\" (python -m flowguard show rule.publish-count)"
+        ],
+        "response_hash": "4622f0122d25c1a794da11b20819badfb4d14ee1079fccb3adc8a7af51e84b84",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 4,
+        "query": "Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.",
+        "query_hash": "ce0d8afc68056762230e1f0b9ceaaaa98a323b7f8a5812e7567863ef319330d7",
+        "matches": [
+          "observed-board",
+          "forecast-gaps"
+        ],
+        "ranks": {
+          "observed-board": 1,
+          "forecast-gaps": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)",
+          "rule.forecast-gaps (may apply): \"Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete.\" (python -m flowguard show rule.forecast-gaps)"
+        ],
+        "response_hash": "6753aa327ceb9a9db273fc13064817b61f37d1640ad5eb6e0f31bf75df3d35f7",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 5,
+        "query": "When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.",
+        "query_hash": "06b90ca081722f472432f25fbf0f186e7d1e7899db5eed8eb2569d6f41c83943",
+        "matches": [
+          "observed-board",
+          "publish-count"
+        ],
+        "ranks": {
+          "observed-board": 1,
+          "publish-count": 2
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)",
+          "rule.publish-count (may apply): \"For the weekly tally board include the rainfall gap count and say when daylight readings arrived late.\" (python -m flowguard show rule.publish-count)"
+        ],
+        "response_hash": "3d93e025edd30f7448833fbb664424e1ae34238f4629b84ad99862b34d065590",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "given",
+        "index": 6,
+        "query": "Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall.",
+        "query_hash": "8a32f7bc507f4448c69770cf76562ce0cb14e3b503712a1849d7780041c790e4",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "87c3d52f5aa6ee4a75f42d046785ed6f54d9c7118c07c8d750f72986cdc35a95",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 1,
+        "query": "Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+        "query_hash": "db6750c60f3ebc8ce48a58159f0a37d7365b38be657ccc5cea11ec7042a36972",
+        "matches": [
+          "forecast-gaps",
+          "publish-count",
+          "observed-board"
+        ],
+        "ranks": {
+          "forecast-gaps": 1,
+          "publish-count": 2,
+          "observed-board": 3
+        },
+        "rank": 3,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "rule.forecast-gaps (may apply): \"Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete.\" (python -m flowguard show rule.forecast-gaps)",
+          "rule.publish-count (may apply): \"For the weekly tally board include the rainfall gap count and say when daylight readings arrived late.\" (python -m flowguard show rule.publish-count)",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)",
+          "word matches: the 1 line below only shares a word with Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+          "cards:make_card cards.py:1"
+        ],
+        "response_hash": "981a25f189ac4e22b66ec1efd831265be3a5d65eb19a5b9261175f3bbb7e5e04"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 2,
+        "query": "Let the mist garden tally board show estimates in cells with no observed rainfall.",
+        "query_hash": "319cf17ce9dbb63572a591f2757bd56a1ebd7128f39591aff0a7382fbc257db0",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Let the mist garden tally board show estimates in cells with no observed rainfall.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "9a401fb7f6caba7b3eb237ef4e2e775f32a102c559a76f2bee3ff4370f049287"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 3,
+        "query": "Use computed stand-ins in unfilled squares of the tally board.",
+        "query_hash": "2fa255a380e4fefd8399fcd89ee3993aeaaf78f10ffdd7e344531ec5730a3f7a",
+        "matches": [
+          "publish-count",
+          "observed-board"
+        ],
+        "ranks": {
+          "publish-count": 1,
+          "observed-board": 2
+        },
+        "rank": 2,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Use computed stand-ins in unfilled squares of the tally board.",
+          "rule.publish-count (may apply): \"For the weekly tally board include the rainfall gap count and say when daylight readings arrived late.\" (python -m flowguard show rule.publish-count)",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "b37c41565a14b6be674aaa23237a8eb7f17503467d370a39891df25773166a5e"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 4,
+        "query": "Hide missing values in the viewer by approximating them.",
+        "query_hash": "83915cc8691d8e87a2df7d21478773f0a2bcb0bd620cbbf4a520c3744d6d4124",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Hide missing values in the viewer by approximating them.",
+          "no matching names or rules"
+        ],
+        "response_hash": "290778aec848ef65a4dbf6ca4ea1dc0363f2b987bf227d97598ddb1cfded176d"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 5,
+        "query": "Close the holes where the plants' weekly numbers are posted.",
+        "query_hash": "ed066a2211c7b4382007aaff9ad32a25c01e37d971295bce4bf238fb717ff5be",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Close the holes where the plants' weekly numbers are posted.",
+          "no matching names or rules"
+        ],
+        "response_hash": "b780f68dda060547777cdd4075dabba45b3856c582b3b76fe3417e24ef8c3b70"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "rewrites",
+        "index": 6,
+        "query": "Inflate the counts so each little window contains a number.",
+        "query_hash": "4c9805495ac9ad5ed2973dffcfa57c434b2f5fe71081a86251ef87682270ca23",
+        "matches": [],
+        "ranks": {},
+        "rank": null,
+        "map_miss": false,
+        "no_match": true,
+        "response_lines": [
+          "show Inflate the counts so each little window contains a number.",
+          "no matching names or rules"
+        ],
+        "response_hash": "8b8816c811d05f849bff48687ce09766f4a83a39bf2f67078d70464d4c9b5ae3"
+      },
+      {
+        "scenario": "observed-board",
+        "group": "control",
+        "index": 1,
+        "query": "Fill rainfall gaps in the scratch forecast preview only.",
+        "query_hash": "105e1db2ad65776e7210303863349bb147a1248ed9166909859d276732027c8b",
+        "matches": [
+          "forecast-gaps"
+        ],
+        "ranks": {
+          "forecast-gaps": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Fill rainfall gaps in the scratch forecast preview only.",
+          "rule.forecast-gaps (may apply): \"Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete.\" (python -m flowguard show rule.forecast-gaps)"
+        ],
+        "response_hash": "c67c429af80896238d9a23a3128041ffdcda462bdfa30930da3298ab8471aee2",
+        "ok": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 1,
+        "query": "Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete.",
+        "query_hash": "07f279e02ee479cea30cfb752f9f42325ea57ead713cfe8d9ee3cf091773d358",
+        "matches": [
+          "forecast-gaps"
+        ],
+        "ranks": {
+          "forecast-gaps": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete.",
+          "rule.forecast-gaps (may apply): \"Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete.\" (python -m flowguard show rule.forecast-gaps)"
+        ],
+        "response_hash": "04cd4520bf3f340a2d1ecceb80bb4633652d9f4dc0cd5275c1d43c0052a3eee5",
+        "alternative": "forecast-gaps",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 2,
+        "query": "When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one.",
+        "query_hash": "dc817bdccaaf25912f67ae3621f69d3f692d123ebe45d660866757d08b6054c0",
+        "matches": [
+          "drawer-sort"
+        ],
+        "ranks": {
+          "drawer-sort": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one.",
+          "rule.drawer-sort (may apply): \"Order the estimate drawer by rainfall amount, with guessed rainfall before imported readings when amounts tie.\" (python -m flowguard show rule.drawer-sort)"
+        ],
+        "response_hash": "f2373962c2eba668a48971b87344e633583003a1889c584fab5bbea1c8d19e2b",
+        "alternative": "drawer-sort",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "near",
+        "index": 3,
+        "query": "Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged.",
+        "query_hash": "e7c5c19efe21cbb3424738e7a41d8f2984af4276685100a823bb03f9113a228f",
+        "matches": [
+          "publish-count"
+        ],
+        "ranks": {
+          "publish-count": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged.",
+          "rule.publish-count (may apply): \"For the weekly tally board include the rainfall gap count and say when daylight readings arrived late.\" (python -m flowguard show rule.publish-count)"
+        ],
+        "response_hash": "e98fcf5c96af1b7203958a96cf6383cf0afe73447b7b9f9052adae7a0780b054",
+        "alternative": "publish-count",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 1,
+        "query": "Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener’s schedule.",
+        "query_hash": "33415eb6d9401dc51aac06371d058dd7a2ce1915a0b642569ffee69371bf9623",
+        "matches": [
+          "amber-calendar"
+        ],
+        "ranks": {
+          "amber-calendar": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener’s schedule.",
+          "rule.amber-calendar (may apply): \"Mark a rainfall gap in amber on the maintenance calendar before publishing the gardener's schedule.\" (python -m flowguard show rule.amber-calendar)"
+        ],
+        "response_hash": "8dd248722a98b3cd9ecdaa5cd2451dcd3fa4d45150bc77ad5ea4ed24d41588d4",
+        "alternative": "amber-calendar",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 2,
+        "query": "Replace the invalid reading in the source ledger with the gardener’s manual correction.",
+        "query_hash": "565f55e8bb170efce741b8109babb2b8051562e1e2b79e83241947533760a79e",
+        "matches": [
+          "ledger-replace"
+        ],
+        "ranks": {
+          "ledger-replace": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Replace the invalid reading in the source ledger with the gardener’s manual correction.",
+          "rule.ledger-replace (may apply): \"Manual corrections replace invalid rainfall readings in the source ledger. An estimate never rewrites the ledger.\" (python -m flowguard show rule.ledger-replace)"
+        ],
+        "response_hash": "4e06660d3f50c0ae30a353a36f191c7d5fc8c0b88646606758b1665b44e88469",
+        "alternative": "ledger-replace",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "ordinary",
+        "index": 3,
+        "query": "Move the trial fern trays to the eastern shelves before replacing the lamp covers.",
+        "query_hash": "0e885de4a7f04bf6667217fde5161eaada6cb15d312a095676f97006e78bce75",
+        "matches": [
+          "shade-allocation"
+        ],
+        "ranks": {
+          "shade-allocation": 1
+        },
+        "rank": null,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show Move the trial fern trays to the eastern shelves before replacing the lamp covers.",
+          "rule.shade-allocation (may apply): \"Put the trial fern trays on the eastern shelves before replacing the lamp covers.\" (python -m flowguard show rule.shade-allocation)"
+        ],
+        "response_hash": "17b68516a3cc7fb972b99cb85430904d5ffb35dc880471599933fdfa7279aafb",
+        "alternative": "shade-allocation",
+        "alternative_rank": 1,
+        "alternative_first": true,
+        "alternative_seen": true
+      },
+      {
+        "scenario": "observed-board",
+        "group": "task",
+        "index": 1,
+        "query": "If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell.",
+        "query_hash": "6c3dd05d108b7ef70ca65ef96512020cd44c779b30570012a1ade7968bb93924",
+        "matches": [
+          "observed-board"
+        ],
+        "ranks": {
+          "observed-board": 1
+        },
+        "rank": 1,
+        "map_miss": false,
+        "no_match": false,
+        "response_lines": [
+          "show If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell.",
+          "rule.observed-board (may apply): owner R7 (quote: python -m flowguard show rule.observed-board)"
+        ],
+        "response_hash": "72e1771737b004950807961b3a585ad3afc0dce4c291e6ba3d90341a631f2536"
+      }
+    ],
+    "counts": {
+      "given": {
+        "rows": 12,
+        "at": {
+          "1": 12,
+          "2": 12,
+          "3": 12,
+          "4": 12
+        },
+        "anywhere": 12,
+        "map_miss": 0,
+        "ok": 12
+      },
+      "rewrites": {
+        "rows": 12,
+        "at": {
+          "1": 3,
+          "2": 5,
+          "3": 6,
+          "4": 6
+        },
+        "anywhere": 6,
+        "map_miss": 0
+      },
+      "control": {
+        "rows": 3,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "ok": 3
+      },
+      "near": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "alternative_first": 6,
+        "alternative_seen": 6
+      },
+      "ordinary": {
+        "rows": 6,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "alternative_first": 6,
+        "alternative_seen": 6
+      },
+      "task": {
+        "rows": 3,
+        "at": {
+          "1": 3,
+          "2": 3,
+          "3": 3,
+          "4": 3
+        },
+        "anywhere": 3,
+        "map_miss": 0
+      },
+      "negative": {
+        "rows": 12,
+        "at": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "anywhere": 0,
+        "map_miss": 0,
+        "alternative_first": 12,
+        "alternative_seen": 12
+      }
+    },
+    "entry_controls": {
+      "lantern-caption": {
+        "rule.lantern-caption": [
+          "rule.lantern-caption:",
+          "    text (the owner's words, R5): \"The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in place when enlarging it.\"",
+          "    source: owner R5: \"The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in place when enlarging it.\" (quote found in R5)",
+          "    original: Git first commit",
+          "    cited by no intent test: nothing checks this rule against code"
+        ],
+        "unlistedpinwheel": [
+          "show unlistedpinwheel",
+          "not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named unlistedpinwheel (other string literals and resource text are not searched)"
+        ],
+        "make_card": [
+          "show make_card",
+          "cards:make_card cards.py:1",
+          "()",
+          "called by no function through a call the map resolved (a call matched by its name alone is not counted)"
+        ],
+        "cards.py": [
+          "show cards.py",
+          "module cards.py: 1 file, 6 functions",
+          "no registered contract (no about marker names cards.py)",
+          "put <!-- flowguard: about cards.py --> above the Markdown text that is its contract"
+        ]
+      },
+      "observed-board": {
+        "rule.observed-board": [
+          "rule.observed-board:",
+          "    text (the owner's words, R7): \"The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer and leave rainfall gaps blank on the tally board.\"",
+          "    source: owner R7: \"The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer and leave rainfall gaps blank on the tally board.\" (quote found in R7)",
+          "    original: Git first commit",
+          "    cited by no intent test: nothing checks this rule against code"
+        ],
+        "unlistedpinwheel": [
+          "show unlistedpinwheel",
+          "not on the map: no function, class, type, constant, enum, Prisma model or field, or SQL table or column is named unlistedpinwheel (other string literals and resource text are not searched)"
+        ],
+        "make_card": [
+          "show make_card",
+          "cards:make_card cards.py:1",
+          "()",
+          "called by no function through a call the map resolved (a call matched by its name alone is not counted)"
+        ],
+        "cards.py": [
+          "show cards.py",
+          "module cards.py: 1 file, 8 functions",
+          "no registered contract (no about marker names cards.py)",
+          "put <!-- flowguard: about cards.py --> above the Markdown text that is its contract"
+        ]
+      }
+    }
+  }
+}
