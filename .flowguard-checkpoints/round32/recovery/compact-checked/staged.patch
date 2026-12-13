@@ -1,0 +1,357 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 9e1b9bf071d42b7d288f5656e74a1e2904289363..fdb4dd6e4adca3cdf6c4203b0d4de90b872c13f8 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -816,10 +816,9 @@ def _literal_rows(item, full):
+ 
+ 
+ def show_catalog(cfg, query, full=False, *, found=None):
+-    """`show rules`: every rule of .flowguard/rules.toml (its text, its source and whether it holds now, the intent
+-    declarations that cite it), every entry of .flowguard/known.toml (act, why, ask, fix, its sites resolved on the
+-    map, its finding and what the last run said of it, its source), then the input problems of both files; `show
+-    rule.<id>` and `show known.<id>` one entry. Exit 1 when an input problem is listed (or the entry is missing)."""
++    """List rules and their scope, known entries and input problems. `--full` includes each rule's source and
++    citing checks. `show rule.<id>` and `show known.<id>` explain one entry. Exit 1 when an input problem is
++    listed or the entry is missing."""
+     from .differences import display
+     from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive, wording
+     if found is None:
+@@ -838,8 +837,8 @@ def show_catalog(cfg, query, full=False, *, found=None):
+                 pins = known_pins(cfg, graph, (entry,))
+     sites = {entry.id: entry for entry in resolved}
+     problems = [*found.issues, *unresolved]
+-    archive, data, runs = shared_archive(cfg.root), cache.read(cfg), cache.read_runs(cfg)
+-    cited = citing(data['summary']['rules'])
++    compact = query == 'rules' and not full
++    archive = shared_archive(cfg.root)
+     rules = [rule for rule in found.rules.values() if query == 'rules' or table == 'rule' and rule.id == wanted]
+     entries = [entry for entry in found.known.values() if query == 'rules' or table == 'known' and entry.id == wanted]
+     if query != 'rules':     # the entry's own problem, and its file's (an entry of an invalid file is not read)
+@@ -848,11 +847,18 @@ def show_catalog(cfg, query, full=False, *, found=None):
+     archive.read([source.rids[0] for source in cited_words if source.kind in ('request', 'picked')])  # one listing
+     lines = [f'FlowGuard rules: {len(found.rules)} in {RULES}, {len(found.known)} known in {KNOWN}, '
+              f'{len(problems)} input problems'] if query == 'rules' else []
++    if rules and not compact:
++        data = cache.read(cfg)
++        cited = citing(data['summary']['rules'])
+     for rule in rules:
+         source = parse(rule.source, strict=True)
+         valid, reason = catalog_authority(source, cfg, archive)
++        said = wording(rule, source, valid, archive)
++        if compact:
++            lines.append(said.compact(BRIEF_WIDTH))
++            continue
+         lines.append(f'rule.{rule.id}:')
+-        lines.append('    ' + wording(rule, source, valid, archive).shown())
++        lines.append('    ' + said.shown())
+         lines.extend(_source_lines(source, valid, reason, archive, label_quote=True))
+         declarations = cited.get(rule.id, ())
+         if not declarations:
+@@ -865,6 +871,9 @@ def show_catalog(cfg, query, full=False, *, found=None):
+             lines.append('      ' + _catalog_result(data, item))
+             if rows := _literal_rows(item, full):
+                 lines.append('      ' + rows)
++    if compact and rules:
++        lines.append('python -m flowguard show rules --full lists sources and checks')
++    runs = cache.read_runs(cfg) if any(item.finding and item.act != 'reviewed' for item in entries) else {}
+     for entry in entries:
+         act = (f'ask, asked on {entry.asked}' if entry.asked else 'ask, not asked yet') if entry.act == 'ask' else entry.act
+         lines.append(f'known.{entry.id}: act {act}')
+diff --git a/flowguard/intent/run_report.py b/flowguard/intent/run_report.py
+index 274bec5800c1226bdc6544470b300581dc9c80fd..d86e69a98f62940350c5b6170746f8b46ec5fbc1 100644
+--- a/flowguard/intent/run_report.py
++++ b/flowguard/intent/run_report.py
+@@ -50,7 +50,7 @@ def _rule_line(said, more=0, tail='', *, pointer=False, every_task=False, tentat
+     name = f'rule.{said.rule.id}'
+     delivery = ' (every task, not in AGENTS.md yet)' if every_task else ' (may apply)' if tentative else ''
+     command = f'python -m flowguard show {name}'
+-    catalog = 'python -m flowguard show rules'
++    catalog = 'python -m flowguard show rules --full'
+     available = BRIEF_WIDTH - len(_brief_suffix(more, tail))
+     show = f' ({command})' if pointer else ''
+     if said.holds is False and (tentative or not pointer and said.source.rids):
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index 82697ffdc3025796b38b6fe8c816840127901b19..935b61f4cfdf69ab254b52e33b8910a74c24e47a 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -957,6 +957,22 @@ class Wording:
+         rid = ' ' + self.source.rids[0] if include_id else ''
+         return f'stored quote{rid}; {ORIGINAL_UNVERIFIED}' if self.unverified else f'owner{rid}'
+ 
++    def compact(self, width):
++        """Show scope and wording on one line, keeping the full rule ID. Never shorten a quotation or present a broken source as authority."""
++        marks = ['every task'] if self.rule.every_task else []
++        if count := len(set(self.rule.sites)):
++            marks.append(f'{count} place' if count == 1 else f'{count} places')
++        head = f'rule.{self.rule.id}: ' + (f'[{", ".join(marks)}] ' if marks else '')
++        if self.holds is False:
++            return head + SOURCE_FAILS + ' (see --full)'
++        text = self.rule.text
++        if self.request_quote:
++            label = head + self.quote_notice()
++            whole = f'{label}: "{text}"'
++            return whole if len(whole) <= width and len(whole.splitlines()) == 1 else label + ' (see --full)'
++        label = head + AI_SUMMARY + (f' ({ORIGINAL_UNVERIFIED})' if self.unverified else '')
++        return label + ': ' + ' '.join(text.splitlines())
++
+     def shown(self):
+         """`show rules`'s line of the text, above the source line that quotes the words: `text (the owner's words,
+         R5): "words"`, or `summary (AI wording; ...): words` saying whose the quote below is: the owner's, the agent's
+diff --git a/tests/intent_engine/test_catalog.py b/tests/intent_engine/test_catalog.py
+index 52b2223ccd4b44c99f628976dd1034cc764daa7b..0463cd04f836373e0235c499421d6ed7665770a4 100644
+--- a/tests/intent_engine/test_catalog.py
++++ b/tests/intent_engine/test_catalog.py
+@@ -13,6 +13,7 @@ from flowguard.intent.config import load_config
+ from flowguard.intent.signals import deliver
+ from flowguard.map.requests import store_request
+ from flowguard.structure import build
++from tests.intent_engine.test_catalog_sites import rule_sites
+ from tests.intent_engine.test_plugin import run as run_pytest
+ 
+ 
+@@ -701,7 +702,62 @@ def test_repairing_an_invalid_baseline_catalog_does_not_assert_an_addition(tmp_p
+         ([] if bad_file else ['recorded:rule.extension']) + ['loosened:known.value'])
+ 
+ 
+-def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_then_known_then_input(tmp_path, capsys):
++def test_compact_show_rules_marks_every_task_and_sites(tmp_path, capsys, rule_sites, monkeypatch):
++    rules = RULES.replace('[rule.three-days]', '[rule.three-days]\nevery_task = true')
++    rules += '''
++        sites = ["src/fees.py:fee", "src/fees.py:Shop.buy", "src/fees.py:fee"]
++
++        [rule.prices]
++        every_task = true
++        sites = ["src/fees.py:fee"]
++        text = "Members pay less than others."
++        source = 'R1 "Members pay less than others."'
++    '''
++    cfg = _project(tmp_path, rules=rules, known=None)
++    store_request(tmp_path, b'Members pay less than others.\n', identifier='R1')
++    _commit(tmp_path)
++
++    def unexpected(*args, **kwargs):
++        pytest.fail('a rule list should not scan tests or read past runs')
++
++    monkeypatch.setattr(cli.cache, 'read', unexpected)
++    monkeypatch.setattr(cli.cache, 'read_runs', unexpected)
++    assert cli.show(cfg, 'rules') == 0
++    assert capsys.readouterr().out.splitlines() == [
++        'FlowGuard rules: 3 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems',
++        'rule.three-days: [every task] AI summary: A loan lasts at most three days.',
++        'rule.members: [2 places] AI summary: Members pay less.',
++        'rule.prices: [every task, 1 place] owner R1: "Members pay less than others."',
++        'python -m flowguard show rules --full lists sources and checks',
++    ]
++
++
++def test_compact_rules_keep_full_names_and_do_not_cut_or_endorse_quotes(tmp_path, capsys):
++    name = 'renewal-' + 'a' * 220
++    words = 'Allow ' + 'renewal ' * 35 + 'only on request.'
++    cfg = _project(tmp_path, rules=f"""
++        [rule.{name}]
++        text = "{words}"
++        source = 'R2 "{words}"'
++        every_task = true
++
++        [rule.missing]
++        text = "Always allow renewal."
++        source = 'doc SPEC.md "Always allow renewal."'
++    """, known=None)
++    store_request(tmp_path, words.encode(), identifier='R2')
++    _commit(tmp_path)
++    assert cli.show(cfg, 'rules') == 0
++    _, first, second, _ = capsys.readouterr().out.splitlines()
++    assert first == f'rule.{name}: [every task] owner R2 (see --full)'
++    assert second == 'rule.missing: its source does not hold (see --full)'
++    assert cli.show(cfg, 'rules', full=True) == 0
++    full = capsys.readouterr().out
++    assert f'text (the owner\'s words, R2): "{words}"' in full
++    assert 'does not hold: SPEC.md does not contain "Always allow renewal."' in full
++
++
++def test_full_keeps_7_0_fields(tmp_path, capsys):
+     cfg = _project(tmp_path, known=KNOWN + '''
+         [known.unresolved]
+         sites = ["src/fees.py:nothing"]
+@@ -717,7 +773,7 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
+     '''})
+     store_request(tmp_path, b'Members pay less than others.\n', identifier='R1')
+     _commit(tmp_path)
+-    assert cli.show(cfg, 'rules') == 1
++    assert cli.show(cfg, 'rules', full=True) == 1
+     lines = capsys.readouterr().out.splitlines()
+     assert lines == [
+         'FlowGuard rules: 2 in .flowguard/rules.toml, 3 known in .flowguard/known.toml, 1 input problems',
+@@ -748,6 +804,9 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
+         'input known-entry:known.unresolved: .flowguard/known.toml:known.unresolved site src/fees.py:nothing names nothing in '
+         'src/fees.py: name one function, object.method, constant or Model.field of that file -> correct the sites of '
+         '[known.unresolved] in .flowguard/known.toml'], lines
++    assert cli.show(cfg, 'rules') == 1
++    compact = capsys.readouterr().out.splitlines()
++    assert compact[0] == lines[0] and compact[4:] == lines[lines.index('known.scale: act ask, not asked yet'):]
+     assert cli.show(cfg, 'rule.three-days') == 0
+     assert capsys.readouterr().out.splitlines() == lines[1:6]
+     assert cli.show(cfg, 'known.weeks') == 0
+@@ -782,7 +841,7 @@ def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys
+     cfg = _project(tmp_path, rules=rules, known=None)
+     store_request(tmp_path, '订单最多三天内可以接受。'.encode(), identifier='R1')
+     _commit(tmp_path)
+-    assert cli.show(cfg, 'rules') == 0
++    assert cli.show(cfg, 'rules', full=True) == 0
+     uncited = capsys.readouterr().out
+     assert uncited.count('(quote found in R1)') == 2, uncited
+     assert uncited.count('cited by no intent test: nothing checks this rule against code') == 2, uncited
+@@ -1846,7 +1905,13 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+     assert "refuses pytest-xdist with workers before tests run" in no_harm
+     for rule in found.rules.values():
+         assert rule.text.isascii() and sources.catalog_authority(sources.parse(rule.source, strict=True), cfg, None)[0], rule
++    # Never drop a trailing exception or condition just to fit the task brief's width.
+     assert cli.show(cfg, 'rules') == 0
++    compact = [row for row in capsys.readouterr().out.splitlines() if row.startswith('rule.')]
++    assert len(compact) == len(found.rules)
++    for row, rule in zip(compact, found.rules.values(), strict=True):
++        assert row.startswith(f'rule.{rule.id}: ') and row.endswith(rule.text), row
++    assert cli.show(cfg, 'rules', full=True) == 0
+     lines = capsys.readouterr().out.splitlines()
+     assert lines[0] == 'FlowGuard rules: 28 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+     # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
+diff --git a/tests/intent_engine/test_honest_report.py b/tests/intent_engine/test_honest_report.py
+index a71d7db05a43788bd7b8babd75aaa471a9b08228..50919580a038208ddd537a705fc7f91185c02823 100644
+--- a/tests/intent_engine/test_honest_report.py
++++ b/tests/intent_engine/test_honest_report.py
+@@ -1,4 +1,5 @@
+ """The terminal's test facts come from the session that just reported."""
++from contextlib import closing
+ from importlib.util import find_spec
+ import os
+ from pathlib import Path
+@@ -13,6 +14,7 @@ import pytest
+ 
+ from flowguard.intent import cache, signals
+ from flowguard.intent.config import load_config
++from flowguard.structure import build
+ from tests.intent_engine import _cli_fixture as cli
+ from tests.intent_engine.test_last_run import _window
+ from tests.intent_engine.test_plugin import run
+@@ -461,6 +463,9 @@ def test_own_checkout_does_not_classify_its_test_as_a_flowguard_pytest_error(tmp
+             assert Path(flowguard.__file__).resolve().parent == Path(__file__).resolve().parents[1] / 'flowguard'
+             title([object()], baseline=None, kind='HEAD', seconds=0)
+     '''})
++    # Index the entire copied package during setup. The child still runs the real test and classifies its failure.
++    with closing(build(cfg.root, roots=cfg.roots, workers=1)) as graph:
++        assert graph.node('flowguard.intent.signals:title')['file'] == 'flowguard/intent/signals.py'
+     result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'flowguard.intent.plugin'], cwd=tmp_path,
+                             env=dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'), capture_output=True, text=True,
+                             timeout=60)
+diff --git a/tests/intent_engine/test_session_brief.py b/tests/intent_engine/test_session_brief.py
+index 47b108add2713b03a26aaed7b48ce7ebcec0051a..1d9ab75523917792f928e0d9be945772600f85ad 100644
+--- a/tests/intent_engine/test_session_brief.py
++++ b/tests/intent_engine/test_session_brief.py
+@@ -941,7 +941,7 @@ def test_brief_keeps_long_every_task_rule_label(tmp_path):
+     baseline = git(root, 'rev-parse', 'HEAD')
+     [line] = [line for line in cli._brief(cfg, cache.read(cfg), baseline, '', runs=()) if line.startswith('rule.')]
+     assert '... (every task, not in AGENTS.md yet) (AI summary):' in line
+-    assert line.endswith('(python -m flowguard show rules)') and len(line) <= cli.BRIEF_WIDTH
++    assert line.endswith('(python -m flowguard show rules --full)') and len(line) <= cli.BRIEF_WIDTH
+ 
+ 
+ def test_brief_overflow_names_the_right_rules_file(tmp_path, capsys):
+diff --git a/tests/intent_engine/test_sources_strict.py b/tests/intent_engine/test_sources_strict.py
+index 13d77d9ae52211cfc7fa4b07964c952cefdbeba4..50a65ce91f287f63a066160de2c2e4c325dcc967 100644
+--- a/tests/intent_engine/test_sources_strict.py
++++ b/tests/intent_engine/test_sources_strict.py
+@@ -157,7 +157,7 @@ def test_every_reader_of_a_cited_document_decodes_it_as_the_brief_does(tmp_path,
+     assert sources.authority(sources.parse('doc AGENTS.md "Add   numbers exactly."'), cfg, archive) == (
+         True, 'doc AGENTS.md')
+     assert ledger._sentence_problem(cfg, ('AGENTS.md', 'One route per function.'), {}) == ''
+-    assert cli.show(cfg, 'rules') == 0
++    assert cli.show(cfg, 'rules', full=True) == 0
+     assert capsys.readouterr().out.splitlines()[1:4] == [
+         'rule.exact-add:',
+         '    summary (AI wording; the source quote below is from AGENTS.md): add is exact',
+@@ -764,6 +764,8 @@ def test_a_rule_citing_a_request_that_is_no_text_keeps_the_conflict_of_the_other
+     text = capsys.readouterr().out
+     assert cli_fixture.block(text)[1].startswith('red: source rule.three: rules.toml:rule.three R1: .flowguard/requests'), text
+     assert cli_fixture.main(['--root', root, 'show', 'rules'], cwd=root) == 0
++    assert 'rule.three: its source does not hold (see --full)' in capsys.readouterr().out.splitlines()
++    assert cli_fixture.main(['--root', root, 'show', 'rules', '--full'], cwd=root) == 0
+     assert f'    source: R1 "three" (does not hold: {unreadable})' in capsys.readouterr().out.splitlines()
+     ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q', 'tests/test_a.py', '-p',
+                           'no:cacheprovider'], cwd=root, capture_output=True, text=True, timeout=120)
+diff --git a/tests/intent_engine/test_wording.py b/tests/intent_engine/test_wording.py
+index 23c2507aec2c21f06262b3e9b3d70079412d1a21..ffbc89aeec24b936cd6bd5c5759b08b752e3ac4a 100644
+--- a/tests/intent_engine/test_wording.py
++++ b/tests/intent_engine/test_wording.py
+@@ -3,7 +3,7 @@
+ The text of a rule is written by the agent; only its source quotes the owner's words, a document's words or an option
+ the agent offered and the owner picked. `sources.wording` and `sources.quote_label` name them for every line that
+ prints a rule: the brief and `show NAME` (`rule.late-fee: "words"` only for the owner's own words, else
+-`rule.late-fee (AI summary): words`), `show rules` (`summary (AI wording; ...)`) and the `recorded:` item of a rule
++`rule.late-fee (AI summary): words`), `show rules --full` (`summary (AI wording; ...)`) and the `recorded:` item of a rule
+ this task added (`(AI summary of R5; quote verified)`). Fixture rules only, never fg31's."""
+ import os
+ import subprocess
+@@ -88,6 +88,9 @@ def test_owner_text_is_quoted_not_labelled(tmp_path, capsys):
+ def test_picked_source_label(tmp_path, capsys):
+     cfg, _ = _project(tmp_path, ('psp', OPTION, f'R23 picked "{OPTION}"'), ('psp-text', 'Keep the old field for now.',
+                                                                          f'R23 picked "{OPTION}"'))
++    assert cli.show_catalog(cfg, 'rules') == 0
++    assert capsys.readouterr().out.splitlines()[1:3] == [
++        f'rule.psp: AI summary: {OPTION}', 'rule.psp-text: AI summary: Keep the old field for now.']
+     assert cli.show_catalog(cfg, 'rules', full=True) == 0
+     source_lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('    source:')]
+     label = f'owner R23 picked: "{OPTION}" (the agent\'s option, the owner\'s pick)'
+@@ -207,9 +210,14 @@ def test_impossibly_long_name_uses_the_catalog_and_keeps_attribution(tmp_path, c
+     cfg, _ = _project(tmp_path, ('fee-' + 'x' * 220, OWNER, f'R5 "{OWNER}"'),
+                       ('window-' + 'y' * 220, 'Keep the usual fee.', f'R5 "{OWNER}"'))
+     owner, summary = _brief(cfg, capsys)
+-    assert len(owner) <= cli.BRIEF_WIDTH and owner.endswith(': owner R5 (quote: python -m flowguard show rules)')
++    assert len(owner) <= cli.BRIEF_WIDTH and owner.endswith(': owner R5 (quote: python -m flowguard show rules --full)')
+     assert len(summary) <= cli.BRIEF_WIDTH and ' (AI summary): ' in summary
+-    assert summary.endswith(' (python -m flowguard show rules)')
++    assert summary.endswith(' (python -m flowguard show rules --full)')
++    command = owner.partition('quote: python -m flowguard ')[2].removesuffix(')')
++    assert cli.main(['--root', str(tmp_path), *command.split()]) == 0
++    details = capsys.readouterr().out
++    assert f'text (the owner\'s words, R5): "{OWNER}"' in details
++    assert 'Keep the usual fee.' in details
+ 
+ 
+ def test_quote_with_a_unicode_line_separator_links_to_the_whole_words(tmp_path, capsys):
+diff --git a/tests/test_request_git_edges.py b/tests/test_request_git_edges.py
+index 7824b8c6b5e4fe06a1173c331e897b1b00696f95..b0a8700bafab29a3349a6643c4bba33af136858d 100644
+--- a/tests/test_request_git_edges.py
++++ b/tests/test_request_git_edges.py
+@@ -64,7 +64,9 @@ def test_linked_checkouts_reserve_ids_and_show_where_original_words_are(tmp_path
+     _, listed, _ = call(other, capsys, 'req', 'list')
+     assert f'R1-R2' in listed and f'{root}' in listed and 'not committed there' in listed
+     assert str(root) in call(other, capsys)[1]
+-    _, shown, _ = call(other, capsys, 'show', 'rules')
++    _, compact, _ = call(other, capsys, 'show', 'rules')
++    assert 'rule.stock: its source does not hold (see --full)' in compact.splitlines()
++    _, shown, _ = call(other, capsys, 'show', 'rules', '--full')
+     assert f'R1 is stored in {root}' in shown and 'req add' not in shown
+     assert 'same bytes are stored as R1' in call(root, capsys, 'req', 'add', str(root / BODY), '--id', 'R1')[2]
+ 
+@@ -115,7 +117,9 @@ def test_intent_to_add_is_an_unstaged_placeholder_but_a_staged_empty_file_is_an_
+     quote(root)
+     git(root, 'add', '-N', '--', BODY.as_posix(), META.as_posix())
+     assert integrity_problem(root, BODY) is None
+-    _, shown, _ = call(root, capsys, 'show', 'rules')
++    _, compact, _ = call(root, capsys, 'show', 'rules')
++    assert 'rule.stock: AI summary: Keep a stock limit.' in compact.splitlines()
++    _, shown, _ = call(root, capsys, 'show', 'rules', '--full')
+     assert '(quote found in R1)' in shown and 'intent-to-add, not staged' in shown and 'checkout --' not in shown
+     _, listed, _ = call(root, capsys, 'req', 'list')
+     assert 'local first-write receipt only' in listed and 'intent-to-add, not staged' in listed
+@@ -198,7 +202,9 @@ def test_original_at_a_shallow_boundary_is_reported_as_unverifiable(tmp_path, ca
+     git(tmp_path, 'clone', '-q', '--depth', '1', root.as_uri(), str(clone))
+     _, listed, _ = call(clone, capsys, 'req', 'list')
+     assert 'stored, unverifiable here: the history is shallow' in listed
+-    _, rules, _ = call(clone, capsys, 'show', 'rules')
++    _, compact, _ = call(clone, capsys, 'show', 'rules')
++    assert 'rule.stock: AI summary (original unverifiable here): Keep a stock limit.' in compact.splitlines()
++    _, rules, _ = call(clone, capsys, 'show', 'rules', '--full')
+     assert '(quote found in R1; original unverifiable here)' in rules and '(quote found in R1)' not in rules
+ 
+ 
