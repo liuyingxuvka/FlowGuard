@@ -1,0 +1,16 @@
+{
+  "base_commit": "f2310f7b5bce477e3357cc613e7de2ed4b9089cc",
+  "source_head": "f2310f7b5bce477e3357cc613e7de2ed4b9089cc",
+  "source_head_tree": "392842d40d49b8f0cdf6fa6c997f249b32641e1b",
+  "staged_tree": "6db87dc83690fe53d14d4620acc3451fea795d2b",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/19a/orders-baseline.log": "790efec97f1fb8f4c9a3c285ff63ad2596c63c19cc9cf40f5af747504f9488a2",
+    "materials/19a/orders-candidate2.log": "4d8fe09aa4d1238e6ae3aa42f93c2be01c249cc64f87a083bbbc140176b810fd",
+    "materials/19a/review.scope": "05153edd0a3e6fd2de5f9cea5cef2eaff7f8b8eff6c4297c6a70aff43f8edaa4",
+    "materials/19a/review.sha256": "cdb73d67d072514550698a7a930ca4083eb141ea1225918a5ccc22b1008d6d3c",
+    "materials/19a/review.tree": "4dc8686fd5dac51218b3984ea1f71786f6cb2b1edb1b6e94532bc4b2c2058701",
+    "materials/19a/reviewed.receipt": "ceac92e48f9ec7a733f722a2cb01dc2bbaf30a1485282abcea4043db14d67315",
+    "staged.patch": "f219ef08b5a44dd7af1c9135ab56633b9dbce2d1e9fe259512c849db951b3803"
+  }
+}
