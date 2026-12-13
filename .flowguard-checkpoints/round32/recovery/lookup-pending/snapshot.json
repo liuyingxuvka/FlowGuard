@@ -1,0 +1,16 @@
+{
+  "base_commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "source_head": "b1435b68b3d73c5d628768043b357596a838736f",
+  "source_head_tree": "cfc0223a99b8f3a686285654548629ee71fa8349",
+  "staged_tree": "01a9fb92ea4131684628d2c18e37fa622fde5f00",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/acceptance-repeat.py": "355afc6adfeed9dd0b7d1c3ea373df5bc38718500ffc587a20f383ad7d8b2060",
+    "materials/acceptance.scope": "5e2fa9183eb12c834c03dfb5a6522aed9b3c045397c2fbed2e6f3264bcf36070",
+    "materials/acceptance.sha256": "8ab403eb904c4f676017974ed7ed0e4fdf39eb786b412c84a5ae341f55fce49b",
+    "materials/acceptance.tree": "364080ec0ab2667acb7670ea94ea213a2c18428fb8fad834eaece5ac58602139",
+    "materials/held-acceptance.json": "5ce0e48c17ba267ffe5fefce7f6996c869fc4855d4a9da2c23a9097be890e5d2",
+    "materials/probe-acceptance.json": "a6fb4391d141bb382b181bdf281ab42cdf2ad43ee9570b6e6203ad91b929c4f0",
+    "staged.patch": "d5c0d49776c24712ae0200ecd3aa49ada23d563e75366a0b47d46927d3c77270"
+  }
+}
