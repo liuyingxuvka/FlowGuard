@@ -1,0 +1,16 @@
+{
+  "base_commit": "f271254be9df1bedeca937ae7a30f85229a64150",
+  "source_head": "f271254be9df1bedeca937ae7a30f85229a64150",
+  "source_head_tree": "0e5471e37d543b061828b43fec277e51f67dd1c1",
+  "staged_tree": "5b46a186abe1a15fca283044b25db77e1f29a2a0",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/s2/before/summary.txt": "64ab41b6ab34136dc01bb244f07037a2dd4db557fcd17b745668b5fac4225a0e",
+    "materials/s2/gate.scope": "8070a260a4ec3f85034356ef4676619c35173e3a1232bf5ecef7f7ef5122848a",
+    "materials/s2/gate.sha256": "0aa5557603b93a61905ff9a9d8c7e101f2ac1bd1046502883611d79c8250cceb",
+    "materials/s2/gate.tree": "43a51964d487a6a4bf9a1b002dba7349dd02430b5e2b8908bf60926783fdb75a",
+    "materials/s2/v2/probe.py": "6a1ac2ed1cb98ba314f8a4ea743824639595b0f23df05adfba696309e548c8b4",
+    "materials/s2/v2/summary.txt": "de278e08d2b0c7d721d0bdab04ed0fa1510f63129dd34a9385aefe3795ac7a19",
+    "staged.patch": "bc52e466c506cfac5f97fd47e132229b52ffcb9a52b06e4d3302731e7a4ead06"
+  }
+}
