@@ -1,0 +1,15 @@
+{
+  "base_commit": "f271254be9df1bedeca937ae7a30f85229a64150",
+  "source_head": "f271254be9df1bedeca937ae7a30f85229a64150",
+  "source_head_tree": "0e5471e37d543b061828b43fec277e51f67dd1c1",
+  "staged_tree": "1f49c782486f4a360324193b6d9a72b7491b416c",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/s2/final.scope": "8070a260a4ec3f85034356ef4676619c35173e3a1232bf5ecef7f7ef5122848a",
+    "materials/s2/final.sha256": "9f5f5329d6e694e58b4071b7afaf9e6c60d84117386f454934fe388e136593a1",
+    "materials/s2/final.tree": "86abab870ca9047a964035d4cb2e9fdd97142d0d6531b83ccffb248d02b12be7",
+    "materials/s2/finalprobe/summary.txt": "de278e08d2b0c7d721d0bdab04ed0fa1510f63129dd34a9385aefe3795ac7a19",
+    "materials/s2/fit.counts": "9d54175ecbe2147e81c7cb6e1eba9f260e19c09fb39bd960b3ce802967ef56e8",
+    "staged.patch": "2949009dc543700c438892da361d2a80c0e35d3aecd5c61f568429ecc737d39b"
+  }
+}
