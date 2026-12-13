@@ -31,7 +31,7 @@ SEALED_COPY_LIMIT = 256 * 1024
 # Persisted records are owned by one cache. The format marker and meta container belong to each file's schema.
 CACHE_LAYOUT = {
     'map.sqlite': dict(keys={'brief_counts', 'task_backlog_preview', 'build', 'built_at', 'reader_digest', 'reader_parts',
-                            'static_map_findings',
+                            'static_map_findings', 'sealed_jobs',
                             'ledger_handler_facts', 'ledger_evaluation', 'label_groups', 'copy_groups', 'writer_groups'},
                         prefixes=('baseline_facts:', 'known_pin_record:', 'known_pin_sites:'),
                        tables={'root', 'file', 'node', 'edge', 'site', 'key', 'tok', 'post', 'unres', 'gone', 'delta', 'part',
@@ -986,6 +986,32 @@ def _save_map_memo(graph, generation, version, name, record):
                 put_meta(graph.con, name, raw)
     except sqlite3.OperationalError as error:
         print(f'FlowGuard cannot save {name} map reuse data: {error}', file=sys.stderr)
+
+
+@contextmanager
+def sealed_job_memo(cfg):
+    """Reuse only the last batch in an existing map. No map build or transaction while Node runs."""
+    from ..structure import store
+    from ..structure.api import MapHandle
+
+    if cfg is None or not (path := cfg.cache / 'map.sqlite').is_file():
+        yield {}
+        return
+    with closing(MapHandle(cfg.root, path, {})) as graph:
+        if store.format_of(graph.con) != store.FORMAT:
+            yield {}
+            return
+        version = graph.con.execute('PRAGMA data_version').fetchone()[0]
+        graph.stats.update(graph.con.execute("SELECT k,v FROM meta WHERE k='build'"))
+        generation = map_generation(graph)
+        if not generation:
+            yield {}
+            return
+        saved = map_memo(graph, 'sealed_jobs')
+        batch = dict(saved) if isinstance(saved, dict) else {}
+        yield batch
+        if batch != (saved or {}):
+            _save_map_memo(graph, generation, version, 'sealed_jobs', batch)
 
 
 def save_static_map_findings(graph, proof, stages, historical):

@@ -2164,7 +2164,7 @@ def changed_line(name, target, file, line, changes, compared, *, cause=None, why
         least = C.smallest([row['inputs'] for row in rows], points)
         first = next((row for row in rows if row['inputs'] == least), first)
     def said(row):
-        inputs = ', '.join(f'{key}={value_text(decode(value) if decode is not None else value, ecma=ecma)}'
+        inputs = ', '.join(f'{key}={input_text(decode(value) if decode is not None else value, ecma=ecma)}'
                            for key, value in row['inputs'].items())
         return f'({inputs}) {row["keys"] or row["whole"]}'
     for row in rows:
@@ -2202,7 +2202,12 @@ def value_text(value, *, ecma=False):
     return _spelled(value, ecma=ecma)
 
 
-def _spelled(value, *, ecma=False):
+def input_text(value, *, ecma=False):
+    """Give the exact order to reproduce a JS call. Keep the ordinary output comparison order."""
+    return _spelled(value, ecma=True, preserve_order=True) if ecma else value_text(value)
+
+
+def _spelled(value, *, ecma=False, preserve_order=False):
     """A JSON value as `value_text` spells it, a dict of the one key `raises` as data too (only a result is raised)."""
     import json
     from pathlib import PurePosixPath, PureWindowsPath
@@ -2211,7 +2216,7 @@ def _spelled(value, *, ecma=False):
             return f'Date({item["$date"]})'
         if type(item) is dict:
             return '{' + ', '.join(f'{json.dumps(key, ensure_ascii=False)}: {rendering(item[key], nested=True)}'
-                                   for key in sorted(item)) + '}'
+                                   for key in (item if preserve_order else sorted(item))) + '}'
         if type(item) is list:
             return '[' + ', '.join(rendering(value, nested=True) for value in item) + ']'
         if type(item) is tuple:
@@ -2616,21 +2621,22 @@ def copy_partition(rows, same, show, owner=None, total=None, *, words=None, dist
                  for pairs in split)
 
 
-def copy_inputs(recorded, numbers, limit=64):
+def copy_inputs(recorded, numbers, limit=64, *, preserve_order=False):
     """The inputs same-name copies are compared on (design 4.5), at most `limit`, and what that cut left out.
 
     In this order: the recorded inputs; the first recorded input that has a number, with each numeric field set to
     zero and each number the copies use; each recorded input with each of those numbers in each numeric field;
     the neighbours (+1 and -1) of the numeric fields of all of these. Up to half of the inputs are kept for the
     numbers before the recorded inputs are cut, so neither many recorded calls nor a long table pushes the other
-    out. Equal JSON is kept once and a non-finite number never enters; an int and a float stay apart (1 is not 1.0),
+    out. Equal JSON is kept once (preserving object key order when JS can observe it); a non-finite
+    number never enters; an int and a float stay apart (1 is not 1.0),
     and a bool or None is no number. Rows are made one at a time until `limit` are kept. `recorded` and the inputs
     are {field: value}. The cut counts recorded inputs and numbers from the copies that no input tries."""
     import itertools
     import json
     import math
     finite = lambda row: not any(type(value) is float and not math.isfinite(value) for value in row.values())
-    encode = lambda row: json.dumps(row, sort_keys=True, allow_nan=False)
+    encode = lambda row: json.dumps(row, sort_keys=not preserve_order, allow_nan=False)
     numeric = lambda row: [key for key, value in row.items() if type(value) in (int, float)]
     numbers = list({(type(number), number): number for number in numbers
                     if type(number) in (int, float) and math.isfinite(number)}.values())

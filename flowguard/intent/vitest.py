@@ -1734,10 +1734,10 @@ def shifted(point, args):
 
 def _omitted_recording_files(records, tried):
     """Keep actual test files for omitted inputs, using the same JSON identity as the selected inputs."""
-    picked = {json.dumps(args, sort_keys=True) for args in tried}
+    picked = {json.dumps(args) for args in tried}
     sources = {}
     for record in records:
-        key = json.dumps(record['args'], sort_keys=True)
+        key = json.dumps(record['args'])
         if key in picked:
             continue
         files = sources.setdefault(key, set())
@@ -1788,13 +1788,64 @@ def _copy_cut_followup(cfg, package, cut, *, static_reported):
     return details, follow
 
 
-def closed_rows(data, records):
+def _sealed_context(worker):
+    """The runtime that runs the comparison. A launcher on PATH may select a different Node per project."""
+    import os
+    import subprocess
+    from .. import __version__
+
+    executable = shutil.which('node')
+    if not executable:
+        raise FileNotFoundError('node')
+    node = Path(executable).resolve(strict=True)
+    runtime = os.environ.get('FLOWGUARD_VITEST_NODE')
+    if not runtime or node != Path(json.loads(runtime)[0]):
+        # Older adapters and direct calls have no matching runtime identity.
+        runtime = subprocess.check_output([executable, '-p', 'JSON.stringify([process.execPath,process.versions])'],
+                                          encoding='utf-8', timeout=30)
+    info = node.stat()
+    settings = [os.environ.get(name) for name in ('NODE_OPTIONS', 'NODE_ICU_DATA', 'TZ', 'LANG', 'LC_ALL', 'LC_TIME')]
+    context = [__version__, _digest(worker.read_bytes()), runtime, str(node), info.st_dev, info.st_ino,
+               info.st_size, info.st_mtime_ns, info.st_ctime_ns, settings, time.tzname]
+    return executable, _digest(json.dumps(context).encode())
+
+
+def _sealed_outcomes(cfg, jobs):
+    import subprocess
+    from .cache import sealed_job_memo
+
+    if not jobs:
+        return {}, 0
+    worker = ADAPTER / 'sealed.mjs'
+    executable, context = _sealed_context(worker)
+    with sealed_job_memo(cfg) as memo:
+        saved = memo.get('values') if memo.get('context') == context else None
+        if not isinstance(saved, dict) or memo.get('digest') != _digest(json.dumps([context, saved]).encode()):
+            saved = {}
+        outcomes = {key: saved[key] for key in jobs if key in saved}
+        missing = [key for key in jobs if key not in outcomes]
+        if missing:
+            run = subprocess.run([executable, str(worker)], input=json.dumps([jobs[key] for key in missing]),
+                                 capture_output=True, text=True, check=True, timeout=max(30, len(missing) * 0.4))
+            answers = json.loads(run.stdout)
+            if len(answers) != len(missing):
+                raise ValueError('sealed comparison returned the wrong number of results')
+            outcomes.update(zip(missing, answers))
+        if missing or len(outcomes) != len(saved):
+            # A refusal, error or interruption is never proof that a later comparison can be omitted.
+            values = {key: answer for key, answer in outcomes.items() if 'value' in answer}
+            memo.clear()
+            if values:
+                memo.update(context=context, values=values, digest=_digest(json.dumps([context, values]).encode()))
+    return outcomes, len(missing)
+
+
+def closed_rows(data, records, *, cfg=None):
     """Compare source-only functions after the session, using real JSON inputs and copy neighbours. Returns the
     rows, the reasons by point, the reasons of real calls by point (a call the test made that was not recorded or
     could not run; a copy neighbour that gives NaN is none), by same name what the input limit left out
     (`signals.copy_inputs`) with the actual recording files when available, the number of sealed jobs sent to Node,
     and the selected shared inputs for each group."""
-    import subprocess
     from .signals import copy_inputs
     points = {point['id']: point for entry in data['files'].values() for point in entry['points']}
     actual, groups, reasons, real = {}, {}, {}, {}
@@ -1807,16 +1858,6 @@ def closed_rows(data, records):
     for point in points.values():
         if point['anchored']:
             groups.setdefault(point['name'], []).append(point)
-    def unique(values, limit):
-        result, seen = [], set()
-        for args in values:
-            key = json.dumps(args, sort_keys=True)
-            if key not in seen:
-                seen.add(key)
-                result.append(args)
-            if len(result) == limit:
-                break
-        return result
     shared, cuts = {}, {}
     for name, peers in groups.items():
         if len(peers) < 2:
@@ -1824,16 +1865,18 @@ def closed_rows(data, records):
         # The same union as the pytest side, on the positions of the arguments.
         recorded = [record for peer in peers for record in actual.get(peer['id'], ())]
         inputs, cut = copy_inputs([dict(enumerate(record['args'])) for record in recorded],
-                                  [number for peer in peers for number in peer['numbers']], LIMIT)
+                                  [number for peer in peers for number in peer['numbers']], LIMIT, preserve_order=True)
         shared[name] = [[row[index] for index in sorted(row)] for row in inputs]
         if cut['recorded']:
             cut['recording_files'] = _omitted_recording_files(recorded, shared[name])
         cuts[name] = cut
-    actual = {ident: [record['args'] for record in observations] for ident, observations in actual.items()}
-    wanted, jobs, keys = {}, [], {}
+    # JS can observe property order even inside nested arguments. Use the same identity for input
+    # selection, real calls and peer lookups, and keep each point's own calls first.
+    selected = {name: {json.dumps(args): args for args in samples} for name, samples in shared.items()}
+    calls, wanted, jobs, keys = {}, {}, {}, {}
     for ident, point in points.items():
-        wanted[ident] = unique([*actual.get(ident, ()), *shared.get(point['name'], ())], None)
-        called = {json.dumps(args, sort_keys=True) for args in actual.get(ident, ())}
+        calls[ident] = {json.dumps(item['args']): item['args'] for item in actual.get(ident, ())}
+        wanted[ident] = calls[ident] | selected.get(point['name'], {})
         for prior in (False, True):
             source, why = (point['old_source'], point['old_skip']) if prior else (point['source'], point['skip'])
             if why:
@@ -1841,30 +1884,24 @@ def closed_rows(data, records):
                 if not prior or why not in (point['skip'], NO_BASELINE):
                     reasons.setdefault(ident, []).append(('baseline: ' if prior else '') + why)
                 continue
-            for args in wanted[ident]:
+            code = _digest(json.dumps([source, point['call']]).encode())
+            for key, args in wanted[ident].items():
                 if prior and (why := shifted(point, args)):
                     # its baseline takes these arguments as other parameters: never run, so never a changed line
                     reasons.setdefault(ident, []).append(why)
-                    if json.dumps(args, sort_keys=True) in called:
+                    if key in calls[ident]:
                         real.setdefault(ident, set()).add(why)
                     continue
-                key = (ident, prior, json.dumps(args, sort_keys=True))
-                keys[key] = len(jobs)
-                jobs.append(dict(source=source, fn=point['call'], args=args))
-    outcomes = []
-    if jobs:
-        run = subprocess.run(['node', str(ADAPTER / 'sealed.mjs')], input=json.dumps(jobs), capture_output=True,
-                             text=True, check=True, timeout=max(30, len(jobs) * 0.4))
-        outcomes = json.loads(run.stdout)
-        if len(outcomes) != len(jobs):
-            raise ValueError('sealed comparison returned the wrong number of results')
-    recorded = {ident: {json.dumps(args, sort_keys=True) for args in actual.get(ident, ())} for ident in points}
+                identity = _digest((code + key).encode())
+                keys[ident, prior, key] = identity
+                jobs[identity] = dict(source=source, fn=point['call'], args=args)
+    outcomes, sent = _sealed_outcomes(cfg, jobs)
 
-    def outcome(ident, prior, args):
-        index = keys.get((ident, prior, json.dumps(args, sort_keys=True)))
-        if index is None:
+    def outcome(ident, prior, key):
+        identity = keys.get((ident, prior, key))
+        if identity is None:
             return {'$missing': 1}
-        result = outcomes[index]
+        result = outcomes[identity]
         why = result.get('reason')
         if 'error' in result:
             error = result['error']
@@ -1877,27 +1914,25 @@ def closed_rows(data, records):
                 return {'$threw': error}
         if why:
             reasons.setdefault(ident, []).append(('baseline: ' if prior else '') + why)
-            if json.dumps(args, sort_keys=True) in recorded.get(ident, ()):
+            if key in calls[ident]:
                 real.setdefault(ident, set()).add(('baseline: ' if prior else '') + why)
             return {'$missing': 1}
         return result['value']
     rows = {}
     for ident, point in points.items():
-        called = recorded[ident]
         rows[ident] = []
-        for args in wanted[ident]:
-            key = json.dumps(args, sort_keys=True)
-            now = outcome(ident, False, args)
+        for key, args in wanted[ident].items():
+            now = outcome(ident, False, key)
             if isinstance(now, dict) and '$missing' in now:
                 continue
-            old = outcome(ident, True, args)
+            old = outcome(ident, True, key)
             rows[ident].append(dict(
                 **{'in': list(zip(point['params'], args))}, now=now, old=old,
-                actual=key in called, call_key=key,
-                same=any(_same(args, sample) for sample in shared.get(point['name'], ())),
-                copies={copy['id']: outcome(copy['id'], False, args) for copy in point['copies']},
-                old_copies={copy['id']: outcome(copy['id'], True, args) for copy in point['copies']}))
-    return rows, reasons, real, cuts, len(jobs), shared
+                actual=key in calls[ident], call_key=key,
+                same=key in selected.get(point['name'], ()),
+                copies={copy['id']: outcome(copy['id'], False, key) for copy in point['copies']},
+                old_copies={copy['id']: outcome(copy['id'], True, key) for copy in point['copies']}))
+    return rows, reasons, real, cuts, sent, shared
 
 
 def _plain(encoded):
@@ -2010,7 +2045,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         lines.append(signals.unreached(name, ident, point['name'], f'{point["rel"]}:{point["target_line"]}', rules,
                                        selected=partial))
     started = time.perf_counter()
-    rows, reasons_by_point, real_reasons, cuts, jobs, shared = closed_rows(data, records)
+    rows, reasons_by_point, real_reasons, cuts, jobs, shared = closed_rows(data, records, cfg=cfg)
     sealed_seconds = time.perf_counter() - started
     calls = {}
     for record in records:
@@ -2073,7 +2108,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                 skipped(subject, shown, function=ident, places=(where,))
             continue
         actual_rows = [row for row in collected if row['actual']]
-        raised = {json.dumps(record['args'], sort_keys=True) for record in calls.get(ident, ()) if record.get('raised')}
+        raised = {json.dumps(record['args']) for record in calls.get(ident, ()) if record.get('raised')}
         def replayed_error(row):
             return (isinstance(row['old'], dict) and '$threw' in row['old'] and _same(row['old'], row['now'])
                     and row['call_key'] not in raised)
@@ -2124,7 +2159,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             for record in calls.get(target, ()):
                 if 'args' not in record:
                     continue
-                key = json.dumps(record['args'], sort_keys=True)
+                key = json.dumps(record['args'])
                 files = recorded_inputs.setdefault(key, set())
                 file = record.get('test_file')
                 if isinstance(file, str) and file.isprintable():
@@ -2142,7 +2177,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             apart |= {frozenset((places[one], places[other])) for one in group for other in group
                       if any(params[one][index] != params[other][index]
                              for index in range(min(len(row['in']), len(params[one]), len(params[other]))))}
-            inputs = ', '.join(f'{key}={_shown(item)}' for key, item in row['in'])
+            inputs = ', '.join(f'{key}={signals.input_text(_plain(item), ecma=True)}' for key, item in row['in'])
             old = [(target, answer) for target, answer in [(ident, row['old']), *row['old_copies'].items()]
                    if points[target]['old_skip'] not in (ABSENT, NO_BASELINE)]
             answers = [(places[ident], row['now'])]
@@ -2203,7 +2238,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         if (compared_keys and name not in named and name not in unplanned_groups
                 and not recording_stopped.intersection(group)
                 and not cuts[name]['recorded'] and not cuts[name]['numbers']
-                and compared_keys == {json.dumps(args, sort_keys=True) for args in shared[name]}
+                and compared_keys == {json.dumps(args) for args in shared[name]}
                 and all(new and reason == 'baseline: ' + ABSENT
                         for target in group for reason in reasons_by_point.get(target, ()))):
             summary = signals.copy_recording_summary(name, len(compared_keys), rejected)

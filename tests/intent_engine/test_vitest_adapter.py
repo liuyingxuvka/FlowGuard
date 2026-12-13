@@ -5323,13 +5323,135 @@ def test_vitest_names_the_actual_test_file_for_a_capped_same_group(vitest_home):
     assert 'RARE' not in text, text
     code, full = _flowguard(root, 'show', '--last', '--full')
     assert code == 0 and 'recorded by Vitest file selectors: src/rare.test.ts' in full, full
-    assert 'RARE' not in full and '(642 jobs)' in full, full
+    # Four unchanged copies share their baselines. The edited copy runs twice. One extra real input.
+    assert 'RARE' not in full and f'({(4 + 2) * 64 + 1} jobs)' in full, full
 
     code, text = run('src/rare.test.ts', 'flowguard.static.test.mjs')
     assert code == 1 and re.search(r'Tests +2 passed \(2\)', text), text
     assert "red: same SAMPLE_LIMIT: on key='RARE'" in '\n'.join(_block(text)), text
     code, text = run('src/probe.test.ts', 'flowguard.static.test.mjs')
     assert code == 0 and 'comparison unfinished' not in text, text
+
+
+def _sealed_sample(root):
+    from contextlib import closing
+    from flowguard.intent.config import load_config
+    from flowguard.structure import build
+
+    _commit(root, {'src/card.ts': 'export function first(input) { return Object.keys(input)[0]; }'})
+    cfg = load_config(root)
+    with closing(build(root, roots=cfg.roots)):
+        pass
+    source = 'function first(input) { return Object.keys(input)[0]; } function last(input) { return Object.keys(input).pop(); }'
+    points = [dict(id=name, name=name, params=['input'], old_params=['input'], anchored=False, copies=[],
+                   source=source, old_source=source, skip='', old_skip='', call='first') for name in ('a', 'b', 'c')]
+    records = [dict(id='a', args=[dict(x=1, y=2)]), dict(id='b', args=[dict(y=2, x=1)]),
+               dict(id='c', args=[dict(x=1, y=2)])]
+    return cfg, dict(files={'src/card.ts': dict(points=points)}), records, points
+
+
+def test_sealed_jobs_compare_both_observable_orders_against_each_copy(tmp_path):
+    source = '// flowguard: same CARD\nexport function first(input) { return Object.keys(input)[0]; }\n'
+    _commit(tmp_path, {'src/a.ts': source, 'src/b.ts': source})
+    a, b = ('typescript/src/' + name + '.ts:first' for name in 'ab')
+    calls = [dict(id=a, args=[dict(x=1, y=2)], result='x'), dict(id=b, args=[dict(y=2, x=1)], result='y')]
+    result, lines = _judged(tmp_path, calls)
+    assert result['agreed'] == {'CARD'} and not _copies(result) and result['jobs'] == 2, lines
+    # Repeating both orders at one site must still catch a change that affects only the second input.
+    (tmp_path / 'src/b.ts').write_text(source.replace('Object.keys(input)[0]', '"x"'))
+    for expected in (2, 0):
+        result, lines = _judged(tmp_path, [calls[0], dict(calls[1], id=a)])
+        assert result['jobs'] == expected and not result['agreed']
+        red, = [line.text for line in lines if line.kind == 'red']
+        assert red == ('same CARD: on input={"y": 2, "x": 1}: src/a.ts:first returns '
+                       "'y', src/b.ts:first returns 'x'"), red
+    result, lines = _judged(tmp_path, [dict(calls[1], result='x')])
+    changed, = [line.text for line in lines if line.kind == 'changed']
+    assert '(input={"y": 2, "x": 1})' in changed, changed
+
+
+def test_closed_rows_equal_with_and_without_memo(tmp_path, monkeypatch):
+    import flowguard
+    from flowguard.intent import vitest
+
+    cfg, data, records, points = _sealed_sample(tmp_path)
+    worker = tmp_path / 'sealed.mjs'
+    shutil.copy(vitest.ADAPTER / worker.name, worker)
+    monkeypatch.setattr(vitest, 'ADAPTER', tmp_path)
+    original = subprocess.run
+    batches = []
+
+    def count(command, **kwargs):
+        if command[-1] == str(worker):
+            batches.append(json.loads(kwargs['input']))
+        return original(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', count)
+
+    def run(count, project=cfg):
+        batches.clear()
+        rows, reasons, real, cuts, jobs, shared = vitest.closed_rows(data, records, cfg=project)
+        assert [len(batch) for batch in batches] == ([count] if count else [])
+        assert jobs == count
+        return rows, reasons, real, cuts, shared
+
+    # Six requests, two ordered inputs. Sorting the keys of a nested object would lose the second result.
+    expected = run(2, None)
+    assert [rows[0]['now'] for rows in expected[0].values()] == ['x', 'y', 'x']
+    assert run(2) == run(0) == expected
+    points[2]['call'] = 'last'
+    assert run(1) == run(0) == run(3, None)
+    records[2]['args'] = [dict(x=1, z=3)]
+    points[0]['source'] = 'function first(input) { return 0; }'
+    changed = run(2)
+    assert changed == run(0) == run(4, None)
+    assert (changed[0]['a'][0]['now'], changed[0]['a'][0]['old'], changed[0]['c'][0]['now']) == (0, 'x', 'z')
+    worker.write_bytes(worker.read_bytes() + b'\n// evaluator revision\n')
+    assert run(4) == run(0) == changed
+    monkeypatch.setattr(flowguard, '__version__', 'different')
+    assert run(4) == run(0) == changed
+    monkeypatch.setenv('TZ', 'Etc/GMT+5' if os.environ.get('TZ') != 'Etc/GMT+5' else 'UTC')
+    assert run(4) == run(0) == changed
+
+
+def test_sealed_memo_expires_when_a_launcher_changes_node_version(tmp_path, monkeypatch):
+    from flowguard.intent import vitest
+
+    cfg, data, records, _ = _sealed_sample(tmp_path)
+    monkeypatch.delenv('FLOWGUARD_VITEST_NODE', raising=False)
+    real = subprocess.check_output
+    version = '20.19.0'
+
+    def launched(command, **options):
+        if command[1:2] == ['-p']:
+            return json.dumps([shutil.which('node'), dict(node=version)])
+        return real(command, **options)
+
+    monkeypatch.setattr(subprocess, 'check_output', launched)
+    for version, expected in [('20.19.0', 2), ('20.19.0', 0), ('22.16.0', 2), ('22.16.0', 0)]:
+        assert vitest.closed_rows(data, records, cfg=cfg)[4] == expected
+
+
+def test_sealed_memo_never_confirms_incomplete_jobs(tmp_path, monkeypatch):
+    from flowguard.intent import vitest
+
+    cfg, data, records, _ = _sealed_sample(tmp_path)
+    with monkeypatch.context() as patch:
+        original = subprocess.run
+
+        def incomplete(command, **options):
+            if command[-1] != str(vitest.ADAPTER / 'sealed.mjs'):
+                return original(command, **options)
+            return subprocess.CompletedProcess(command, 0, '[{"reason":"interrupted"},{"value":"y"}]')
+
+        patch.setattr(subprocess, 'run', incomplete)
+        rows, reasons, real, _, jobs, _ = vitest.closed_rows(data, records, cfg=cfg)
+        assert jobs == 2 and rows['a'] == rows['c'] == []
+        assert reasons == {'a': ['interrupted'], 'c': ['interrupted']}
+        assert real == {'a': {'interrupted'}, 'c': {'interrupted'}}
+    rows, reasons, real, _, jobs, _ = vitest.closed_rows(data, records, cfg=cfg)
+    assert jobs == 1 and not reasons and not real
+    assert [items[0]['now'] for items in rows.values()] == ['x', 'y', 'x']
 
 
 def test_omitted_vitest_recordings_only_suggest_existing_files_in_the_same_package(tmp_path, monkeypatch):
@@ -5390,7 +5512,8 @@ def test_recorded_inputs_alone_over_the_cap_still_leave_every_constant_a_place_i
         'compared on 64 inputs; 3 recorded inputs left out',
         'recording test file unavailable for 3 omitted inputs',
     ), lines
-    assert result['jobs'] == 518
+    # Three unchanged copies reuse their baselines, plus an edited pair and three extra real inputs.
+    assert result['jobs'] == (3 + 2) * 64 + 3
 
 
 @pytest.mark.parametrize('prefix,expression,name', [

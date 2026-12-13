@@ -205,7 +205,8 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 在 `show rules` 与 `show rule.<id>` 中，`(quote found in R1)` 表示引文已核对存在，被引用的 intent 测试列出上次 pytest 记录，无测试引用的规则显示 `cited by no intent test: nothing checks this rule against code`。
 
-`.flowguard/cache/map.sqlite` 存可随时重建的源码与 Git 事实，删掉即可腾空间；`.flowguard/cache/task.sqlite` 保留任务基线、上次运行与意图结果。删除整个 `.flowguard/cache` 也会清掉 `ledger-init.json`，未提交旧账在提交或重新初始化前将显示为未核实。
+`.flowguard/cache/map.sqlite` 存可重建的源码与 Git 事实，以及 Vitest 重放成功的返回值。返回值可能包含原始测试输入。请勿分享这份缓存，随时可删掉它腾空间。
+`.flowguard/cache/task.sqlite` 保留任务基线、上次运行与意图结果。删除整个 `.flowguard/cache` 也会清掉 `ledger-init.json`，未提交旧账在提交或重新初始化前将显示为未核实。
 
 </details>
 

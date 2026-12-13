@@ -208,7 +208,8 @@ Cite picks as `R2 picked "Keep one version"` and typed replies as `R2 "words"`. 
 
 In `show rules` and `show rule.<id>`, `(quote found in R1)` verifies the archive quotation, cited intent tests show their last pytest receipt, and unbacked rules say `cited by no intent test: nothing checks this rule against code`.
 
-`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and can be deleted anytime to free disk space; `.flowguard/cache/task.sqlite` keeps the task start, last runs, and intent results. Deleting all of `.flowguard/cache` also removes `ledger-init.json` until the ledger is committed or re-initialized.
+`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Results can include test inputs returned by your code. Keep this cache private. Delete it anytime to free disk space.
+The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and intent results. Deleting all of `.flowguard/cache` also removes `ledger-init.json` until the ledger is committed or re-initialized.
 
 </details>
 

@@ -423,7 +423,7 @@ def test_vitest_measures_preparation_recording_sealed_work_and_static_checks(vit
     assert code == 0, text
     commit_vitest(root, message='flowguard init')
     _write(root, {'adjust.ts': '// flowguard: same ADJUST\nexport function adjust(n: number) { return n + 2; }\n'})
-    for _ in range(2):
+    for expected_jobs in (2, 0):
         code, text = _vitest(root, vitest_home)
         assert code == 0, text
         block = vitest_block(text)
@@ -431,5 +431,5 @@ def test_vitest_measures_preparation_recording_sealed_work_and_static_checks(vit
         shown, time_line, jobs = _timing(root, 'vitest', block,
             ['prepare', 'hooks', 'recording', 'sealed compare', 'static', 'verification', 'agreement coverage',
              cache.BASELINE_METADATA_PHASE, 'report'])
-        assert jobs == {'sealed compare': 2}, shown
+        assert jobs == {'sealed compare': expected_jobs}, shown
         assert 'for 1 changed agreement function in 1 file' in time_line and 'slowest observations: adjust.ts:adjust' in shown, shown

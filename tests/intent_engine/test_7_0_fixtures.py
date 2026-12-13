@@ -287,7 +287,10 @@ def test_counting_child_counts_a_vitest_run(vitest_home, tmp_path):
     reference_projects.build('vitest', root)
     found, run = count_runs.count(sys.executable, root, 'vitest', 'run', out=tmp_path / 'counts.json')
     assert found['exit'] == 0, run.stdout + run.stderr
-    assert found['counted_processes'] == 2 and found['stdin_bytes'] > 0 and found['sealed_jobs'] > 0
+    assert found['counted_processes'] == 2 and found['stdin_bytes'] > 0 and found['sealed_jobs'] == 24
+    repeated, run = count_runs.count(sys.executable, root, 'vitest', 'run', out=tmp_path / 'unchanged.json')
+    assert repeated['exit'] == 0, run.stdout + run.stderr
+    assert repeated['counted_processes'] == 2 and repeated['sealed_jobs'] == 0
     assert found['files']['cache']['.flowguard/cache/vitest/obs-*/obs-*.jsonl'] >= 1
     assert not [name for name in found['files']['cache'] if re.search(r'obs-[0-9]|/tmp[a-z0-9_]{8}$', name)]
     assert found['git_processes'] == sum(found['git_commands'].values()) >= 1

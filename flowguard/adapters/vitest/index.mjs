@@ -122,6 +122,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
     config() {
       process.env.FLOWGUARD_VITEST_PLAN = planFile;
       process.env.FLOWGUARD_VITEST_PYTHON = JSON.stringify(python);
+      process.env.FLOWGUARD_VITEST_NODE = JSON.stringify([process.execPath, process.versions]);
       process.env.FLOWGUARD_VITEST_ROOT = root;
       process.env.FLOWGUARD_VITEST_PREPARE_SECONDS = String(preparation);
       return { test: { globalSetup: [GLOBAL_SETUP], provide } };
