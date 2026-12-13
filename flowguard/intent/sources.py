@@ -957,6 +957,22 @@ class Wording:
         rid = ' ' + self.source.rids[0] if include_id else ''
         return f'stored quote{rid}; {ORIGINAL_UNVERIFIED}' if self.unverified else f'owner{rid}'
 
+    def compact(self, width):
+        """Show scope and wording on one line, keeping the full rule ID. Never shorten a quotation or present a broken source as authority."""
+        marks = ['every task'] if self.rule.every_task else []
+        if count := len(set(self.rule.sites)):
+            marks.append(f'{count} place' if count == 1 else f'{count} places')
+        head = f'rule.{self.rule.id}: ' + (f'[{", ".join(marks)}] ' if marks else '')
+        if self.holds is False:
+            return head + SOURCE_FAILS + ' (see --full)'
+        text = self.rule.text
+        if self.request_quote:
+            label = head + self.quote_notice()
+            whole = f'{label}: "{text}"'
+            return whole if len(whole) <= width and len(whole.splitlines()) == 1 else label + ' (see --full)'
+        label = head + AI_SUMMARY + (f' ({ORIGINAL_UNVERIFIED})' if self.unverified else '')
+        return label + ': ' + ' '.join(text.splitlines())
+
     def shown(self):
         """`show rules`'s line of the text, above the source line that quotes the words: `text (the owner's words,
         R5): "words"`, or `summary (AI wording; ...): words` saying whose the quote below is: the owner's, the agent's

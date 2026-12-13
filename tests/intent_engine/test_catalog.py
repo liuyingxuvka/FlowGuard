@@ -13,6 +13,7 @@ from flowguard.intent.config import load_config
 from flowguard.intent.signals import deliver
 from flowguard.map.requests import store_request
 from flowguard.structure import build
+from tests.intent_engine.test_catalog_sites import rule_sites
 from tests.intent_engine.test_plugin import run as run_pytest
 
 
@@ -701,7 +702,62 @@ def test_repairing_an_invalid_baseline_catalog_does_not_assert_an_addition(tmp_p
         ([] if bad_file else ['recorded:rule.extension']) + ['loosened:known.value'])
 
 
-def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_then_known_then_input(tmp_path, capsys):
+def test_compact_show_rules_marks_every_task_and_sites(tmp_path, capsys, rule_sites, monkeypatch):
+    rules = RULES.replace('[rule.three-days]', '[rule.three-days]\nevery_task = true')
+    rules += '''
+        sites = ["src/fees.py:fee", "src/fees.py:Shop.buy", "src/fees.py:fee"]
+
+        [rule.prices]
+        every_task = true
+        sites = ["src/fees.py:fee"]
+        text = "Members pay less than others."
+        source = 'R1 "Members pay less than others."'
+    '''
+    cfg = _project(tmp_path, rules=rules, known=None)
+    store_request(tmp_path, b'Members pay less than others.\n', identifier='R1')
+    _commit(tmp_path)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('a rule list should not scan tests or read past runs')
+
+    monkeypatch.setattr(cli.cache, 'read', unexpected)
+    monkeypatch.setattr(cli.cache, 'read_runs', unexpected)
+    assert cli.show(cfg, 'rules') == 0
+    assert capsys.readouterr().out.splitlines() == [
+        'FlowGuard rules: 3 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems',
+        'rule.three-days: [every task] AI summary: A loan lasts at most three days.',
+        'rule.members: [2 places] AI summary: Members pay less.',
+        'rule.prices: [every task, 1 place] owner R1: "Members pay less than others."',
+        'python -m flowguard show rules --full lists sources and checks',
+    ]
+
+
+def test_compact_rules_keep_full_names_and_do_not_cut_or_endorse_quotes(tmp_path, capsys):
+    name = 'renewal-' + 'a' * 220
+    words = 'Allow ' + 'renewal ' * 35 + 'only on request.'
+    cfg = _project(tmp_path, rules=f"""
+        [rule.{name}]
+        text = "{words}"
+        source = 'R2 "{words}"'
+        every_task = true
+
+        [rule.missing]
+        text = "Always allow renewal."
+        source = 'doc SPEC.md "Always allow renewal."'
+    """, known=None)
+    store_request(tmp_path, words.encode(), identifier='R2')
+    _commit(tmp_path)
+    assert cli.show(cfg, 'rules') == 0
+    _, first, second, _ = capsys.readouterr().out.splitlines()
+    assert first == f'rule.{name}: [every task] owner R2 (see --full)'
+    assert second == 'rule.missing: its source does not hold (see --full)'
+    assert cli.show(cfg, 'rules', full=True) == 0
+    full = capsys.readouterr().out
+    assert f'text (the owner\'s words, R2): "{words}"' in full
+    assert 'does not hold: SPEC.md does not contain "Always allow renewal."' in full
+
+
+def test_full_keeps_7_0_fields(tmp_path, capsys):
     cfg = _project(tmp_path, known=KNOWN + '''
         [known.unresolved]
         sites = ["src/fees.py:nothing"]
@@ -717,7 +773,7 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
     '''})
     store_request(tmp_path, b'Members pay less than others.\n', identifier='R1')
     _commit(tmp_path)
-    assert cli.show(cfg, 'rules') == 1
+    assert cli.show(cfg, 'rules', full=True) == 1
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
         'FlowGuard rules: 2 in .flowguard/rules.toml, 3 known in .flowguard/known.toml, 1 input problems',
@@ -748,6 +804,9 @@ def test_show_rules_lists_each_rule_its_source_and_the_intent_rules_citing_it_th
         'input known-entry:known.unresolved: .flowguard/known.toml:known.unresolved site src/fees.py:nothing names nothing in '
         'src/fees.py: name one function, object.method, constant or Model.field of that file -> correct the sites of '
         '[known.unresolved] in .flowguard/known.toml'], lines
+    assert cli.show(cfg, 'rules') == 1
+    compact = capsys.readouterr().out.splitlines()
+    assert compact[0] == lines[0] and compact[4:] == lines[lines.index('known.scale: act ask, not asked yet'):]
     assert cli.show(cfg, 'rule.three-days') == 0
     assert capsys.readouterr().out.splitlines() == lines[1:6]
     assert cli.show(cfg, 'known.weeks') == 0
@@ -782,7 +841,7 @@ def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys
     cfg = _project(tmp_path, rules=rules, known=None)
     store_request(tmp_path, '订单最多三天内可以接受。'.encode(), identifier='R1')
     _commit(tmp_path)
-    assert cli.show(cfg, 'rules') == 0
+    assert cli.show(cfg, 'rules', full=True) == 0
     uncited = capsys.readouterr().out
     assert uncited.count('(quote found in R1)') == 2, uncited
     assert uncited.count('cited by no intent test: nothing checks this rule against code') == 2, uncited
@@ -1846,7 +1905,13 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
     assert "refuses pytest-xdist with workers before tests run" in no_harm
     for rule in found.rules.values():
         assert rule.text.isascii() and sources.catalog_authority(sources.parse(rule.source, strict=True), cfg, None)[0], rule
+    # Never drop a trailing exception or condition just to fit the task brief's width.
     assert cli.show(cfg, 'rules') == 0
+    compact = [row for row in capsys.readouterr().out.splitlines() if row.startswith('rule.')]
+    assert len(compact) == len(found.rules)
+    for row, rule in zip(compact, found.rules.values(), strict=True):
+        assert row.startswith(f'rule.{rule.id}: ') and row.endswith(rule.text), row
+    assert cli.show(cfg, 'rules', full=True) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == 'FlowGuard rules: 28 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
     # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)

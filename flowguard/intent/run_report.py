@@ -50,7 +50,7 @@ def _rule_line(said, more=0, tail='', *, pointer=False, every_task=False, tentat
     name = f'rule.{said.rule.id}'
     delivery = ' (every task, not in AGENTS.md yet)' if every_task else ' (may apply)' if tentative else ''
     command = f'python -m flowguard show {name}'
-    catalog = 'python -m flowguard show rules'
+    catalog = 'python -m flowguard show rules --full'
     available = BRIEF_WIDTH - len(_brief_suffix(more, tail))
     show = f' ({command})' if pointer else ''
     if said.holds is False and (tentative or not pointer and said.source.rids):

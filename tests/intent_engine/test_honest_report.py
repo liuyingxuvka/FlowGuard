@@ -1,4 +1,5 @@
 """The terminal's test facts come from the session that just reported."""
+from contextlib import closing
 from importlib.util import find_spec
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 
 from flowguard.intent import cache, signals
 from flowguard.intent.config import load_config
+from flowguard.structure import build
 from tests.intent_engine import _cli_fixture as cli
 from tests.intent_engine.test_last_run import _window
 from tests.intent_engine.test_plugin import run
@@ -461,6 +463,9 @@ def test_own_checkout_does_not_classify_its_test_as_a_flowguard_pytest_error(tmp
             assert Path(flowguard.__file__).resolve().parent == Path(__file__).resolve().parents[1] / 'flowguard'
             title([object()], baseline=None, kind='HEAD', seconds=0)
     '''})
+    # Index the entire copied package during setup. The child still runs the real test and classifies its failure.
+    with closing(build(cfg.root, roots=cfg.roots, workers=1)) as graph:
+        assert graph.node('flowguard.intent.signals:title')['file'] == 'flowguard/intent/signals.py'
     result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'flowguard.intent.plugin'], cwd=tmp_path,
                             env=dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'), capture_output=True, text=True,
                             timeout=60)

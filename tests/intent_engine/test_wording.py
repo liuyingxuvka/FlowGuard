@@ -3,7 +3,7 @@
 The text of a rule is written by the agent; only its source quotes the owner's words, a document's words or an option
 the agent offered and the owner picked. `sources.wording` and `sources.quote_label` name them for every line that
 prints a rule: the brief and `show NAME` (`rule.late-fee: "words"` only for the owner's own words, else
-`rule.late-fee (AI summary): words`), `show rules` (`summary (AI wording; ...)`) and the `recorded:` item of a rule
+`rule.late-fee (AI summary): words`), `show rules --full` (`summary (AI wording; ...)`) and the `recorded:` item of a rule
 this task added (`(AI summary of R5; quote verified)`). Fixture rules only, never fg31's."""
 import os
 import subprocess
@@ -88,6 +88,9 @@ def test_owner_text_is_quoted_not_labelled(tmp_path, capsys):
 def test_picked_source_label(tmp_path, capsys):
     cfg, _ = _project(tmp_path, ('psp', OPTION, f'R23 picked "{OPTION}"'), ('psp-text', 'Keep the old field for now.',
                                                                          f'R23 picked "{OPTION}"'))
+    assert cli.show_catalog(cfg, 'rules') == 0
+    assert capsys.readouterr().out.splitlines()[1:3] == [
+        f'rule.psp: AI summary: {OPTION}', 'rule.psp-text: AI summary: Keep the old field for now.']
     assert cli.show_catalog(cfg, 'rules', full=True) == 0
     source_lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('    source:')]
     label = f'owner R23 picked: "{OPTION}" (the agent\'s option, the owner\'s pick)'
@@ -207,9 +210,14 @@ def test_impossibly_long_name_uses_the_catalog_and_keeps_attribution(tmp_path, c
     cfg, _ = _project(tmp_path, ('fee-' + 'x' * 220, OWNER, f'R5 "{OWNER}"'),
                       ('window-' + 'y' * 220, 'Keep the usual fee.', f'R5 "{OWNER}"'))
     owner, summary = _brief(cfg, capsys)
-    assert len(owner) <= cli.BRIEF_WIDTH and owner.endswith(': owner R5 (quote: python -m flowguard show rules)')
+    assert len(owner) <= cli.BRIEF_WIDTH and owner.endswith(': owner R5 (quote: python -m flowguard show rules --full)')
     assert len(summary) <= cli.BRIEF_WIDTH and ' (AI summary): ' in summary
-    assert summary.endswith(' (python -m flowguard show rules)')
+    assert summary.endswith(' (python -m flowguard show rules --full)')
+    command = owner.partition('quote: python -m flowguard ')[2].removesuffix(')')
+    assert cli.main(['--root', str(tmp_path), *command.split()]) == 0
+    details = capsys.readouterr().out
+    assert f'text (the owner\'s words, R5): "{OWNER}"' in details
+    assert 'Keep the usual fee.' in details
 
 
 def test_quote_with_a_unicode_line_separator_links_to_the_whole_words(tmp_path, capsys):

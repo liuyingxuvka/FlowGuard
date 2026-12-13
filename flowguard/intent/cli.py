@@ -816,10 +816,9 @@ def _literal_rows(item, full):
 
 
 def show_catalog(cfg, query, full=False, *, found=None):
-    """`show rules`: every rule of .flowguard/rules.toml (its text, its source and whether it holds now, the intent
-    declarations that cite it), every entry of .flowguard/known.toml (act, why, ask, fix, its sites resolved on the
-    map, its finding and what the last run said of it, its source), then the input problems of both files; `show
-    rule.<id>` and `show known.<id>` one entry. Exit 1 when an input problem is listed (or the entry is missing)."""
+    """List rules and their scope, known entries and input problems. `--full` includes each rule's source and
+    citing checks. `show rule.<id>` and `show known.<id>` explain one entry. Exit 1 when an input problem is
+    listed or the entry is missing."""
     from .differences import display
     from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive, wording
     if found is None:
@@ -838,8 +837,8 @@ def show_catalog(cfg, query, full=False, *, found=None):
                 pins = known_pins(cfg, graph, (entry,))
     sites = {entry.id: entry for entry in resolved}
     problems = [*found.issues, *unresolved]
-    archive, data, runs = shared_archive(cfg.root), cache.read(cfg), cache.read_runs(cfg)
-    cited = citing(data['summary']['rules'])
+    compact = query == 'rules' and not full
+    archive = shared_archive(cfg.root)
     rules = [rule for rule in found.rules.values() if query == 'rules' or table == 'rule' and rule.id == wanted]
     entries = [entry for entry in found.known.values() if query == 'rules' or table == 'known' and entry.id == wanted]
     if query != 'rules':     # the entry's own problem, and its file's (an entry of an invalid file is not read)
@@ -848,11 +847,18 @@ def show_catalog(cfg, query, full=False, *, found=None):
     archive.read([source.rids[0] for source in cited_words if source.kind in ('request', 'picked')])  # one listing
     lines = [f'FlowGuard rules: {len(found.rules)} in {RULES}, {len(found.known)} known in {KNOWN}, '
              f'{len(problems)} input problems'] if query == 'rules' else []
+    if rules and not compact:
+        data = cache.read(cfg)
+        cited = citing(data['summary']['rules'])
     for rule in rules:
         source = parse(rule.source, strict=True)
         valid, reason = catalog_authority(source, cfg, archive)
+        said = wording(rule, source, valid, archive)
+        if compact:
+            lines.append(said.compact(BRIEF_WIDTH))
+            continue
         lines.append(f'rule.{rule.id}:')
-        lines.append('    ' + wording(rule, source, valid, archive).shown())
+        lines.append('    ' + said.shown())
         lines.extend(_source_lines(source, valid, reason, archive, label_quote=True))
         declarations = cited.get(rule.id, ())
         if not declarations:
@@ -865,6 +871,9 @@ def show_catalog(cfg, query, full=False, *, found=None):
             lines.append('      ' + _catalog_result(data, item))
             if rows := _literal_rows(item, full):
                 lines.append('      ' + rows)
+    if compact and rules:
+        lines.append('python -m flowguard show rules --full lists sources and checks')
+    runs = cache.read_runs(cfg) if any(item.finding and item.act != 'reviewed' for item in entries) else {}
     for entry in entries:
         act = (f'ask, asked on {entry.asked}' if entry.asked else 'ask, not asked yet') if entry.act == 'ask' else entry.act
         lines.append(f'known.{entry.id}: act {act}')

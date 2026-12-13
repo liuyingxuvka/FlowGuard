@@ -157,7 +157,7 @@ def test_every_reader_of_a_cited_document_decodes_it_as_the_brief_does(tmp_path,
     assert sources.authority(sources.parse('doc AGENTS.md "Add   numbers exactly."'), cfg, archive) == (
         True, 'doc AGENTS.md')
     assert ledger._sentence_problem(cfg, ('AGENTS.md', 'One route per function.'), {}) == ''
-    assert cli.show(cfg, 'rules') == 0
+    assert cli.show(cfg, 'rules', full=True) == 0
     assert capsys.readouterr().out.splitlines()[1:4] == [
         'rule.exact-add:',
         '    summary (AI wording; the source quote below is from AGENTS.md): add is exact',
@@ -764,6 +764,8 @@ def test_a_rule_citing_a_request_that_is_no_text_keeps_the_conflict_of_the_other
     text = capsys.readouterr().out
     assert cli_fixture.block(text)[1].startswith('red: source rule.three: rules.toml:rule.three R1: .flowguard/requests'), text
     assert cli_fixture.main(['--root', root, 'show', 'rules'], cwd=root) == 0
+    assert 'rule.three: its source does not hold (see --full)' in capsys.readouterr().out.splitlines()
+    assert cli_fixture.main(['--root', root, 'show', 'rules', '--full'], cwd=root) == 0
     assert f'    source: R1 "three" (does not hold: {unreadable})' in capsys.readouterr().out.splitlines()
     ran = subprocess.run([sys.executable, '-c', bootstrap, cli_fixture.SOURCE, '-q', 'tests/test_a.py', '-p',
                           'no:cacheprovider'], cwd=root, capture_output=True, text=True, timeout=120)

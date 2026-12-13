@@ -64,7 +64,9 @@ def test_linked_checkouts_reserve_ids_and_show_where_original_words_are(tmp_path
     _, listed, _ = call(other, capsys, 'req', 'list')
     assert f'R1-R2' in listed and f'{root}' in listed and 'not committed there' in listed
     assert str(root) in call(other, capsys)[1]
-    _, shown, _ = call(other, capsys, 'show', 'rules')
+    _, compact, _ = call(other, capsys, 'show', 'rules')
+    assert 'rule.stock: its source does not hold (see --full)' in compact.splitlines()
+    _, shown, _ = call(other, capsys, 'show', 'rules', '--full')
     assert f'R1 is stored in {root}' in shown and 'req add' not in shown
     assert 'same bytes are stored as R1' in call(root, capsys, 'req', 'add', str(root / BODY), '--id', 'R1')[2]
 
@@ -115,7 +117,9 @@ def test_intent_to_add_is_an_unstaged_placeholder_but_a_staged_empty_file_is_an_
     quote(root)
     git(root, 'add', '-N', '--', BODY.as_posix(), META.as_posix())
     assert integrity_problem(root, BODY) is None
-    _, shown, _ = call(root, capsys, 'show', 'rules')
+    _, compact, _ = call(root, capsys, 'show', 'rules')
+    assert 'rule.stock: AI summary: Keep a stock limit.' in compact.splitlines()
+    _, shown, _ = call(root, capsys, 'show', 'rules', '--full')
     assert '(quote found in R1)' in shown and 'intent-to-add, not staged' in shown and 'checkout --' not in shown
     _, listed, _ = call(root, capsys, 'req', 'list')
     assert 'local first-write receipt only' in listed and 'intent-to-add, not staged' in listed
@@ -198,7 +202,9 @@ def test_original_at_a_shallow_boundary_is_reported_as_unverifiable(tmp_path, ca
     git(tmp_path, 'clone', '-q', '--depth', '1', root.as_uri(), str(clone))
     _, listed, _ = call(clone, capsys, 'req', 'list')
     assert 'stored, unverifiable here: the history is shallow' in listed
-    _, rules, _ = call(clone, capsys, 'show', 'rules')
+    _, compact, _ = call(clone, capsys, 'show', 'rules')
+    assert 'rule.stock: AI summary (original unverifiable here): Keep a stock limit.' in compact.splitlines()
+    _, rules, _ = call(clone, capsys, 'show', 'rules', '--full')
     assert '(quote found in R1; original unverifiable here)' in rules and '(quote found in R1)' not in rules
 
 

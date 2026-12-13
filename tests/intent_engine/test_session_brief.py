@@ -941,7 +941,7 @@ def test_brief_keeps_long_every_task_rule_label(tmp_path):
     baseline = git(root, 'rev-parse', 'HEAD')
     [line] = [line for line in cli._brief(cfg, cache.read(cfg), baseline, '', runs=()) if line.startswith('rule.')]
     assert '... (every task, not in AGENTS.md yet) (AI summary):' in line
-    assert line.endswith('(python -m flowguard show rules)') and len(line) <= cli.BRIEF_WIDTH
+    assert line.endswith('(python -m flowguard show rules --full)') and len(line) <= cli.BRIEF_WIDTH
 
 
 def test_brief_overflow_names_the_right_rules_file(tmp_path, capsys):
