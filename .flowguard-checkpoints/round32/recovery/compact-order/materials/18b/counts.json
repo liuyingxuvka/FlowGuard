@@ -1,0 +1,28 @@
+{
+  "catalog.original": {
+    "bytes": 17178,
+    "lines": 141,
+    "ids": 28,
+    "sha256": "21355a60ecba9fefca039661a9edde788778cd8047a0649e679ac672fb60472c"
+  },
+  "catalog.short": {
+    "bytes": 5098,
+    "lines": 30,
+    "ids": 28,
+    "sha256": "dd15b6af7194a0acf5b73f71ce21f13a906dcbc03f25cdbda801ac24c42717fc",
+    "missing_tail": 17
+  },
+  "catalog.summary": {
+    "bytes": 6258,
+    "lines": 30,
+    "ids": 28,
+    "sha256": "47f3df190142f9584f1a223b99f720d70a1bf34824cde81388684ab6dd9f470c",
+    "missing_tail": 0
+  },
+  "catalog.all2": {
+    "bytes": 17178,
+    "lines": 141,
+    "ids": 28,
+    "sha256": "21355a60ecba9fefca039661a9edde788778cd8047a0649e679ac672fb60472c"
+  }
+}
