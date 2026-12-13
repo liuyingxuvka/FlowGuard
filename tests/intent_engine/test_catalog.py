@@ -1809,8 +1809,8 @@ def test_a_known_entry_s_bare_id_is_that_entry_and_words_find_the_entries_sharin
     # an entry that shares a word is the first word match, after the line that says they only share a word
     phrase = shown('percent scale')
     assert phrase[:2] == ['show percent scale', NOTICE]
-    assert phrase[2].startswith('not on the map:')
-    assert phrase[3:5] == ['word matches: the 2 lines below only share a word with percent scale', ASKED]
+    assert not any(line.startswith('not on the map:') for line in phrase)
+    assert phrase[2:4] == ['word matches: the 2 lines below only share a word with percent scale', ASKED]
     # After the exact matches: here the intent rule that decides 'iso weeks in a year'.
     lines = shown('ISO weeks in a year')
     assert lines[:3] == ['show ISO weeks in a year', NOTICE, RULE + ' A year has 53 ISO weeks when its '

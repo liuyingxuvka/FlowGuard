@@ -990,6 +990,57 @@ class Wording:
         return f'rule.{self.rule.id} added ({whose}; {state})'
 
 
+_COMMON_WORDS = frozenset("""
+    about add all also and another any are both but can could did does each either every few for from had has have
+    how into its let like make many more much neither not now one only other our out please several should some
+    such than that the their them then there these they this those use was were what whatever when where which
+    while whoever whose why will with would you your tell may must
+""".split() + '是的 可以 需要 请问 修改 如何 帮我'.split())
+
+
+def _catalog_terms(text):
+    """Distinct words and adjacent Han pairs. Never form pairs across punctuation or word boundaries."""
+    terms = set()
+    for han, word in re.findall(r'([一-鿿]+)|([^\W_一-鿿]+)', text.casefold()):
+        if han:
+            terms.update(han[i:i+2] for i in range(len(han) - 1) if han[i:i+2] not in _COMMON_WORDS)
+        elif len(word) > 2 and word not in _COMMON_WORDS:
+            terms.add(word[:-1] if len(word) > 3 and word.endswith('s') and not word.endswith('ss') else word)
+    return terms
+
+
+def catalog_matches(rules, text, cfg):
+    """Tentative rule suggestions. Never search uncited requests or combine weak hits across sources.
+
+    Require two distinct shared terms and at least two thirds of the strongest overlap. Declaration
+    order breaks ties. A match says nothing about approval, validity, or whether the task violates a rule.
+    """
+    terms = _catalog_terms(text)
+    if len(terms) < 2:
+        return []
+    scored = []
+    for rule in rules:
+        quote = parse(rule.source, strict=True).quote
+        score = len(terms & _catalog_terms(rule.text))
+        if quote and quote != rule.text:
+            score = max(score, len(terms & _catalog_terms(quote)))
+        if score >= 2:
+            scored.append((score, rule))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    # A missing citation can be worth repairing but must never outrank or hide a current decision.
+    checked = rule_wordings((rule for _, rule in scored), cfg, brief=True, documents=True)
+    matches, broken = [], []
+    best = 0
+    for (score, _), said in zip(scored, checked, strict=True):
+        if said.holds is False:
+            broken.append(said)
+        else:
+            best = best or score
+            if 3 * score >= 2 * best:
+                matches.append(said)
+    return matches + broken
+
+
 def _quotes_owner(rule, source):
     return source.kind == 'request' and rule.text == source.quote
 
@@ -1002,22 +1053,22 @@ def wording(rule, source, holds, archive):
     return Wording(rule, source, _quotes_owner(rule, source) and bool(holds), holds, bool(row and row['unverified']))
 
 
-def rule_wordings(rules, cfg, *, brief=False):
-    """Attribute rule text. In the brief, also verify owner citations against a freshly read archive."""
+def rule_wordings(rules, cfg, *, brief=False, documents=False):
+    """Attribute rule text. Verify all owner citations in the brief, and also documents for text lookup."""
     entries = [(rule, parse(rule.source, strict=True)) for rule in rules]
-    checks = {source.text: source for rule, source in entries if _quotes_owner(rule, source) or brief and source.rids}
+    checks = {source.text: source for rule, source in entries if _quotes_owner(rule, source) or brief and source.rids or documents and source.kind == 'doc'}
     verified = {}
     if checks:
         archive = Archive(cfg.root) if brief else shared_archive(cfg.root)
-        archive.read([source.rids[0] for source in checks.values()])
+        archive.read([source.rids[0] for source in checks.values() if source.rids])
         for text, source in checks.items():
             holds, _ = catalog_authority(source, cfg, archive)
-            row = archive.row(source.rids[0])
+            row = archive.row(source.rids[0]) if source.rids else None
             unverified = bool(row and row['unverified'] and (holds or brief))
             verified[text] = holds, unverified
     for rule, source in entries:
         exact = _quotes_owner(rule, source)
-        holds, unverified = verified.get(source.text, (None, False)) if exact or brief else (None, False)
+        holds, unverified = verified.get(source.text, (None, False)) if exact or brief or documents else (None, False)
         yield Wording(rule, source, exact and bool(holds), holds, unverified)
 
 

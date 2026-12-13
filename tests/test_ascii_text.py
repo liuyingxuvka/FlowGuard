@@ -13,6 +13,9 @@ PACKAGE = Path(__file__).resolve().parents[1] / 'flowguard'
 # (file below flowguard/, literal): why it is not FlowGuard's own text
 EXCEPTIONS = {
     ('intent/cli.py', '﻿'): 'the byte-order mark a project file may start with, read and written back as it is',
+    ('intent/cli.py', r'\s|[，。！？、；：“”‘’「」,;()（）`]|[.?!]$'): 'identifies Chinese punctuation while reading a free-text task query',
+    ('intent/sources.py', '是的 可以 需要 请问 修改 如何 帮我'): 'ignores common Chinese words when matching a task against rules',
+    ('intent/sources.py', r'([一-鿿]+)|([^\W_一-鿿]+)'): 'separates runs of Han characters from other query words',
     ('intent/engine.py', '⁣flowguard'): "an invisible separator that makes a probe string apart from the project's own "
                                              'values, never a message',
     ('intent/ledger.py', '旧账'): 'the old fallback ledger marker read from existing files and Git history',

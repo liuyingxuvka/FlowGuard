@@ -20,8 +20,8 @@ import typing
 from flowguard import __version__
 from flowguard.map.common import ClosedOutputPipe, MapError, command_steps, document_text, git_files, git_read_scope, timed_step
 from flowguard.map.records import NO_ORIGINAL_FACT
-from flowguard.map.requests import (owner_word, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines, retire_request,
-                                    store_choice, store_request)
+from flowguard.map.requests import (REQUEST_ID, owner_word, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines,
+                                    retire_request, store_choice, store_request)
 from flowguard.structure import build
 from flowguard.structure.query import may_share, tokens
 from flowguard.structure.store import RemovedConfigKey
@@ -815,14 +815,15 @@ def _literal_rows(item, full):
     return 'rows: ' + ', '.join(rows[:3]) + f' (+{len(rows) - 3})'
 
 
-def show_catalog(cfg, query, full=False):
+def show_catalog(cfg, query, full=False, *, found=None):
     """`show rules`: every rule of .flowguard/rules.toml (its text, its source and whether it holds now, the intent
     declarations that cite it), every entry of .flowguard/known.toml (act, why, ask, fix, its sites resolved on the
     map, its finding and what the last run said of it, its source), then the input problems of both files; `show
     rule.<id>` and `show known.<id>` one entry. Exit 1 when an input problem is listed (or the entry is missing)."""
     from .differences import display
     from .sources import KNOWN, RULES, catalog, catalog_authority, catalog_sites, citing, parse, shared_archive, wording
-    found = catalog(cfg)
+    if found is None:
+        found = catalog(cfg)
     table, _, wanted = query.partition('.')
     entry = found.known.get(wanted) if table == 'known' else None
     if entry is not None and entry.act == 'reviewed':
@@ -986,7 +987,7 @@ def _governing_rule_lines(cfg, found, governed):
         yield f'{name} governs this{count}: {quote}'
 
 
-def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(), symbol=None, also=(), full=False,
+def _concerning(cfg, data, graph, index, query, *, found, path, node=None, anchored=(), symbol=None, also=(), full=False,
                 hidden=None, described=(), site=None):
     """The first lines of `show NAME` and `show PATH` (`path` is the query's file or folder when it names one, else
     None; `node` the map node of a site query `path:symbol`, `symbol` the symbol of one that names no node, compared
@@ -1033,7 +1034,7 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
     from flowguard.map.common import is_test_file
     from .owners import agreement_heads, field_spellings, model_known
     from .signals import family_of
-    from .sources import RULE_FORM, catalog, parse, rule_wordings
+    from .sources import RULE_FORM, parse, rule_wordings
     candidate = node or (graph.node(graph.canonical(query) or query) if ':' in query else None)
     located = node if site else candidate
     node = candidate
@@ -1086,7 +1087,6 @@ def _concerning(cfg, data, graph, index, query, *, path, node=None, anchored=(),
         declared = graph.con.execute("SELECT file FROM node WHERE kind = 'const' AND qual = ?", (name,)).fetchall()
         texts, after = ([name] if any(not is_test_file(file) for (file,) in declared) else []), r'(?![\w$]|\.[\w$])'
     token = re.compile('|'.join(r'(?<![\w$./-])' + re.escape(text) + after for text in texts)) if texts and bare else None
-    found = catalog(cfg)
     by_site, by_text, through = [], [], {}
     for entry in found.known.values():
         sites = {site: site_names(site, every) for site in entry.sites}
@@ -1330,8 +1330,8 @@ def _described_places(graph, query, name, *, site, target, file):
     node = target or graph.node(graph.canonical(query) or query)
     rows = graph.con.execute("SELECT id, file, qual, kind, raw FROM node WHERE id = ? AND kind IN ('function', 'method', 'const')",
                              (node['id'],)).fetchall() if node else graph.con.execute(
-        "SELECT id, file, qual, kind, raw FROM node WHERE (short = ? OR short LIKE ?) AND kind IN ('function', 'method', 'const')",
-        (query.rpartition('.')[2], query.rpartition('.')[2] + '@%')).fetchall()     # `save@12`: a name used twice
+        "SELECT id, file, qual, kind, raw FROM node WHERE (short = ? OR instr(short, ?) = 1) AND kind IN ('function', 'method', 'const')",
+        (query.rpartition('.')[2], query.rpartition('.')[2] + '@')).fetchall()     # `save@12`: a name used twice
     found = []
     for ident, path, qual, kind, raw in rows:      # a constant is declared by its qual
         names = {qual, qual if kind == 'const' else _declared_name(path, qual, store.unpack(raw) if raw else {})}
@@ -1546,13 +1546,26 @@ def _map_knows(graph, name, written=None):
     return bool(graph.writes(name) if written is None else written) or bool(zod_bounds(graph, name))
 
 
+def _fits_path(root, query):
+    """A free-text query may exceed a filename or path limit before the map ever sees it."""
+    parts = query.replace('\\', '/').split('/')
+    if os.name == 'nt':
+        return all(len(part.encode('utf-16-le', 'surrogatepass')) <= 510 for part in parts)
+    path = os.fsencode(root / query)
+    if len(path) <= 255:
+        return True
+    limit = os.pathconf(root, 'PC_NAME_MAX')
+    total = os.pathconf(root, 'PC_PATH_MAX')
+    return (total < 0 or len(path) < total) and (limit < 0 or all(len(os.fsencode(part)) <= limit for part in parts))
+
+
 def _repository_path(cfg, query):
     """The query as a path of the repository when it names a file or a folder there, normalized (`./app/` is `app`,
     `.\\app` too), else None: a file at the repository's root (`fees.py`) is a PATH query as well."""
     path = posixpath.normpath(query.replace('\\', '/'))
     if path.startswith(('/', '../')) or path == '..' or re.match(r'[A-Za-z]:', path):
         return None
-    return path if (cfg.root / path).is_dir() or (cfg.root / path).is_file() else None
+    return path if _fits_path(cfg.root, path) and ((cfg.root / path).is_dir() or (cfg.root / path).is_file()) else None
 
 
 def _held_methods(graph, name):
@@ -1571,7 +1584,7 @@ def _held_methods(graph, name):
     held = set()
     for ident, qual, raw in graph.con.execute(
             "SELECT id, qual, raw FROM node WHERE kind IN ('function', 'method') AND (short = ? COLLATE NOCASE "
-            "OR short LIKE ? OR qual LIKE '%<anonymous@%')", (method, method + '@%')):
+            "OR instr(lower(short), ?) = 1 OR qual LIKE '%<anonymous@%')", (method, method + '@')):
         data = store.unpack(raw) if raw else {}
         own = data.get('holder') or (qual.rpartition('.')[0] if '.' in qual else '')
         spelled = data.get('member') or data.get('name') or qual.rpartition('.')[2]
@@ -1620,6 +1633,8 @@ def _show_finding(cfg, query):
     runs = [run for run in cache.read_runs(cfg) if run['stamp'] is not None]
     lines = [text for run in runs for line in run['lines'] if line['name'] == query for text in _finding_line(line)]
     lines.extend(_known_line(entry) for entry in entries)
+    if not lines and _sentence(query.partition(':')[2]):
+        return None  # No exact finding. The words after the colon can be a task.
     if not lines:
         last = f" ({runs[0]['run']} at {_when(runs[0]['stamp'])})" if runs else ' (no run recorded)'
         lines.append(f'finding {query}: not in the last run{last}; python -m flowguard check --static --all lists every finding')
@@ -1816,6 +1831,11 @@ def _alias_score(name, alias, words):
     return len(words & tokens(short))
 
 
+def _sentence(text):
+    """Explicit phrase separators, including punctuation in unspaced questions."""
+    return re.search(r'\s|[，。！？、；：“”‘’「」,;()（）`]|[.?!]$', text.strip()) is not None
+
+
 def show(cfg, query=None, *, full=False, last=False):
     if last:
         if query:
@@ -1830,11 +1850,15 @@ def show(cfg, query=None, *, full=False, last=False):
         if can_write(path) and path.is_file() and _rules_block(_readable_rules(path)[0]) is not None:
             return _show_init_preview(cfg, query, can_write=can_write)
     from .sources import catalog, catalog_files
+    entries = None
     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
-        return show_catalog(cfg, query, full)      # without a catalog file these names are looked up as before
-    if query:
+        # An invalid but present ID has its own diagnostic. A sentence starting with an ID is still a query.
+        entries = catalog(cfg)
+        if not query.partition('.')[2] or not _sentence(query) or any(issue.subject == query for issue in entries.issues):
+            return show_catalog(cfg, query, full, found=entries)
+    if query and REQUEST_ID.fullmatch(query):
         request = cfg.root / '.flowguard/requests' / (query + '.md')
-        if request.is_file():
+        if _fits_path(cfg.root, request.relative_to(cfg.root).as_posix()) and request.is_file():
             row = owner_word(cfg.root, query)
             if row and not row.get('edited') and not row.get('invalid'):
                 if row.get('retired'):
@@ -1851,9 +1875,11 @@ def show(cfg, query=None, *, full=False, last=False):
             raise ValueError(f'{query}: stored original is not verified')
     if query:
         from .signals import family_of
-        if ':' in query and family_of(query):
-            return _show_finding(cfg, query)
-        if path_notice := _path_notice(cfg, query):
+        if ':' in query and not query.partition(':')[2][:1].isspace() and family_of(query):
+            result = _show_finding(cfg, query)
+            if result is not None:
+                return result
+        if _fits_path(cfg.root, query) and (path_notice := _path_notice(cfg, query)):
             from .differences import display
             display(f'show {query}\n{path_notice}')
             return 0
@@ -1861,8 +1887,10 @@ def show(cfg, query=None, *, full=False, last=False):
     rules = data['summary']['rules']
     if not query:
         raise ValueError('show needs a rule, function, request id or words')
-    if query not in rules and catalog_files(cfg) and query in catalog(cfg).known:
-        return show_catalog(cfg, 'known.' + query, full)        # a known entry's bare id: `show known.<id>`
+    if entries is None:
+        entries = catalog(cfg)
+    if query not in rules and query in entries.known:
+        return show_catalog(cfg, 'known.' + query, full, found=entries)        # a known entry's bare id: `show known.<id>`
     errors = [e for e in data['summary']['errors']
               if (query in rules and e['file'] == rules[query]['file'])
               or query in (cfg.root / e['file']).read_text(encoding='utf-8-sig')]
@@ -1876,7 +1904,7 @@ def show(cfg, query=None, *, full=False, last=False):
         notice = _map_notice(graph)
         if query in rules:          # a rule's or a flow's view begins with what concerns its id and its anchors, its
             anchored = rules[query].get('anchors', ())      # own line and the copies of its anchors (listed below) left out
-            concerning = [line for line in _concerning(cfg, data, graph, index, query, path=None, anchored=set(anchored),
+            concerning = [line for line in _concerning(cfg, data, graph, index, query, found=entries, path=None, anchored=set(anchored),
                                                        also=[name for name in anchored if name != query], full=full)[0]
                           if line != f'rule {query}: {rules[query]["decides"]}']
         if query in rules and rules[query].get('kind') == 'flow':
@@ -1922,10 +1950,20 @@ def show(cfg, query=None, *, full=False, last=False):
         path = _repository_path(cfg, query)
         # A site as known.toml writes it, `path:symbol` with a file of the repository: the symbol's facts, or the node
         # branch for the function it names (one position of that file, as `sources.site_resolver` reads it).
+        from ..structure.readers.registry import language_for
         spot, colon, name = query.rpartition(':')
-        file = _repository_path(cfg, spot) if colon else None
+        # A source locator may name a missing file with spaces. Do not confuse it with a task
+        # starting with a filename followed by a colon and a sentence.
+        location = colon and name and not name[:1].isspace()
+        file = _repository_path(cfg, spot) if location else None
         site = path is None and file is not None and (cfg.root / file).is_file()
         target = _file_view_node(graph, file, name) if site else None
+        # Actual nodes win even with punctuation in their names, such as <anonymous@2,23>.
+        sentence = not target and _sentence(name)
+        locator = bool(location and not sentence and language_for(spot))
+        if sentence:
+            site = False
+            file = None
         if site:
             spot = file
         else:
@@ -1944,7 +1982,7 @@ def show(cfg, query=None, *, full=False, last=False):
         sections = heading_lines(graph, query) if path is None and not site else []
         described = module[1] if module else described_by(graph, *_described_places(graph, query, name, site=site,
                                                                                      target=target, file=spot))
-        concerning, listed, known = _concerning(cfg, data, graph, index, query, path=path, node=target,
+        concerning, listed, known = _concerning(cfg, data, graph, index, query, found=entries, path=path, node=target,
                                                 anchored={query} if anchors else (),
                                                 symbol=name if site and target is None else None, full=full, hidden=hidden,
                                                 described=described, site=f'{file}:{name}' if site else None)
@@ -2060,6 +2098,12 @@ def show(cfg, query=None, *, full=False, last=False):
             field_lines = []  # the writer view already renders class-body defaults as declarations
         words = tokens(name)
         spaced = re.sub(r'[\s_]+', '', name).casefold() if re.search(r'\s', name.strip()) else ''
+        # Unspaced Chinese can be a sentence or a method name. A qualified name or an actual
+        # unresolved call is still a code lookup, even when it shares words with a rule.
+        from .owners import name_only_calls
+        ambiguous = not site and name.isidentifier() and '_' not in name and any(not w.isascii() for w in words)
+        calls = name_only_calls(graph, name) if ambiguous else None
+        prose = not (site or locator) and (_sentence(name) or (ambiguous and not calls))
         read = [*schema, *_constant_lines(graph, name, constants), *field_lines, *declaration_lines(graph, name, file=spot if site else None)]
         if not site and not FIELD_QUERY.fullmatch(name):  # fields or holders found elsewhere belong to bare queries
             read += [*filter(None, [field_models_line(graph, name)]), *holder_lines(graph, name, full=full)]
@@ -2112,9 +2156,9 @@ def show(cfg, query=None, *, full=False, last=False):
             score += 4 * len(words & tokens(rule['decides'] + ' ' + rule.get('doc', '')))
             if score and rid not in listed:        # a rule that concerns the query is listed first already
                 ranked.append((score, f'rule {rid}: {rule["decides"]} {rule.get("doc", "")}'))
-        if re.search(r'\s', name.strip()):        # words: the known entries whose why or ask shares one, after the names
+        if prose and entries.known:        # words: the known entries whose why or ask shares one, after the names
             known_runs = cache.read_runs(cfg)
-            for entry in catalog(cfg).known.values():
+            for entry in entries.known.values():
                 if entry.id not in known and (shared := words & tokens(f'{entry.why} {entry.ask}')):
                     ranked.append((900 + len(shared), _known_line(entry, known_runs)))
         owners = graph.outline(('function', 'method', 'class'))
@@ -2176,7 +2220,7 @@ def show(cfg, query=None, *, full=False, last=False):
             ranked.extend((1000, f'{ident} {path}:{line}') for ident, path, line in declared)
             knows = knows or bool(declared)
         knows = knows or bool(exact) or exact_alias
-        if not knows and not named and not unknown and not sections and not _map_knows(graph, name, written):
+        if not prose and not knows and not named and not unknown and not sections and not _map_knows(graph, name, written):
             unknown = (f'not on the map: no function, class, type, constant, enum, Prisma model or field, '
                        f'or SQL table or column is named {name} (other string literals and resource text are not searched)')
         ranked.sort(key=lambda row: (-row[0], row[1]))
@@ -2184,9 +2228,17 @@ def show(cfg, query=None, *, full=False, last=False):
         exact_lines = [line for score, line in ranked if score >= 1000]
         strings = [] if site else _string_facts(graph, query)
         ordered = [*exact_lines, *views] if schema else [*views, *exact_lines]
-        from .owners import name_only_calls
-        unresolved = [f'call by name: {place}' for place in name_only_calls(graph, name)] if unknown else []
-        head = [*opening, *strings, *([unknown] if unknown else []), *unresolved, *ordered]
+        if unknown and calls is None:
+            calls = name_only_calls(graph, name)
+        unresolved = [f'call by name: {place}' for place in calls] if unknown else []
+        suggestions = []
+        if prose and not (knows or named):
+            from .sources import catalog_matches
+            suggestions = [_rule_line(said, pointer=True, tentative=True)
+                           for said in catalog_matches(entries.rules.values(), query, cfg)]
+        if prose and not (unknown or sections or named or strings or ordered or matches or suggestions):
+            unknown = 'no matching names or rules'
+        head = [*opening, *suggestions, *strings, *([unknown] if unknown else []), *unresolved, *ordered]
         complete = [*head, *([f'word matches: the {_counted(len(matches), "line")} below only share'
                               f'{"s" if len(matches) == 1 else ""} a word with {query}'] if matches else []), *matches]
         from .differences import display          # a structure line carries Chinese text: escape what the console cannot show

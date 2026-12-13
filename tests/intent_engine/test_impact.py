@@ -2769,7 +2769,18 @@ def test_show_says_in_one_line_when_the_map_knows_no_such_name_and_names_the_nea
         'not on the map: Prisma model CapacityCalendarEntry has no field approvedBy')
     for query in ('MAX_IMPORT_ROWS', 'UpdateEmployeeInput', 'booked_hours', 'report_rows'):
         assert not [line for line in _shown_lines(tmp_path, query) if line.startswith('not on the map')], query
-    assert _shown_lines(tmp_path, 'percent hours')[2] == unknown.format('percent hours')
+    lines = _shown_lines(tmp_path, 'percent hours')
+    table = 'frontend/src/components/employee-utilization/UtilizationTable.tsx'
+    conversion = 'backend/src/utils/capacity-conversion.ts'
+    test = 'frontend/tests/unit/UtilizationTable.summary-hours.test.tsx'
+    assert lines[2:] == [
+        'word matches: the 5 lines below only share a word with percent hours',
+        f'tsx/{table}:percentToHours {table}:1',
+        f'typescript/{conversion}:convertHoursToPercent {conversion}:3',
+        f'typescript/{conversion}:convertPercentToHours {conversion}:8',
+        f'tsx/{test}:<anonymous@3,27> {test}:3',
+        f'tsx/{test}:<anonymous@3,27>.<anonymous@4,37> {test}:4',
+    ], lines
 
 
 PT_HOLDERS = {

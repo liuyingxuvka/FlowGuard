@@ -187,3 +187,271 @@ def test_a_file_qualified_constant_does_not_list_a_same_named_foreign_declaratio
     lines = show(root, 'app/limits.ts:LIMIT_MS')
     assert 'const LIMIT_MS = 60 (app/limits.ts:1)' in lines, lines
     assert not any('alternate.ts' in line for line in lines), lines
+
+
+def test_phrase_lookup_keeps_the_difference_between_code_names_and_prose(tmp_path):
+    root = _commit(tmp_path, {
+        'app/display.py': 'class RainGauge:\n    pass\n\ndef 移动风筝(): return True\n',
+        'app/paper stand.py': 'def move_kites(): return 4\n',
+    })
+    assert 'app.display:RainGauge app/display.py:1' in show(root, 'rain gauge')[1]
+    assert 'module app/paper stand.py: 1 file, 1 function' in show(root, 'app/paper stand.py')
+    assert show(root, 'unlistedpinwheel')[1].startswith('not on the map:')
+    assert any('app.display:移动风筝' in line for line in show(root, '移动风筝'))
+    for phrase in ['paper kite stand', '请移动展台旁边的风筝', '请移动展台旁边的风筝。', 'price?', 'price.',
+                   'Would you do that for me and then tell me what you did?']:
+        lines = show(root, phrase)
+        assert not any(line.startswith('not on the map:') or 'may apply' in line for line in lines), lines
+
+
+def test_a_long_task_is_not_a_filename(tmp_path):
+    root = _commit(tmp_path, {'app/catalog.py': 'def title(): return "catalog"\n'})
+    words = 'Please keep each display legible. ' * 12
+    lines = show(root, words)
+    assert not any(line.startswith('not on the map:') for line in lines), lines
+
+
+def test_prose_can_name_a_catalog_entry_or_a_file_without_becoming_an_exact_query(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    root = _commit(tmp_path, {'.flowguard/rules.toml': '', 'app/marked cards.py': 'def serve(): return 1\n'})
+    cfg = load_config(root)
+    assert cli.show(cfg, 'rule.unknown') == 1
+    assert 'rule.unknown is not in' in capsys.readouterr().out
+    assert cli.show(cfg, 'app/marked cards.py:serve') == 0
+    assert 'app/marked cards.py:1' in capsys.readouterr().out
+    for words in ('rule.unknown: update price', 'known.unpaid needs price accounting', 'test: update price',
+                  'app/marked cards.py: update price', '修复UI显示', 'app.' + 'list prices ' * 4200):
+        assert cli.show(cfg, words) == 0
+        view = capsys.readouterr().out
+        assert view.startswith('show ') and 'not on the map:' not in view, view[:140]
+
+
+def test_lookup_preserves_the_diagnostic_of_an_invalid_but_present_id(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    root = _commit(tmp_path, {
+        '.flowguard/rules.toml': '[rule."bad.key"]\ntext = "Keep the original"\n',
+        '.flowguard/known.toml': '[known."space key"]\nwhy = "Unknown"\n',
+    })
+    for query, key in [('rule.bad.key', 'bad.key'), ('known.space key', 'space key')]:
+        assert cli.show(load_config(root), query) == 1
+        assert f"the id '{key}' is letters, digits, - and _" in capsys.readouterr().out
+
+
+def test_unresolved_calls_keep_their_callers_in_any_script(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    root = _commit(tmp_path, {'app/runner.py': '''
+        def issue(shop): return shop.收费_金额(5)
+        def total(shop): return shop.计算总额()
+        def print_it(shop): return shop.régler_prix()
+    '''})
+    cfg = load_config(root)
+    for name, caller in [('计算总额', 'total'), ('收费_金额', 'issue'), ('régler_prix', 'print_it')]:
+        assert cli.show(cfg, name) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[1].startswith('not on the map:'), lines
+        assert f'call by name: app/runner.py:{caller}' in lines
+
+
+def test_missing_qualified_names_are_not_sentences_even_when_a_word_matches(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    cfg = load_config(_commit(tmp_path, {
+        'app/费用.py': 'def issue(): return 2\n',
+        '.flowguard/rules.toml': '',
+    }))
+    for name in ('不存在.py:issue', '发票.税额', '应付_金额'):
+        assert cli.show(cfg, name, full=True) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[1].startswith('not on the map:'), lines
+        if name.endswith(':issue'):
+            assert 'app/费用.py:1' in '\n'.join(lines[2:])
+    for name in ('rule.missing.part', 'known.旧决定'):
+        assert cli.show(cfg, name) == 1
+        assert f'{name} is not in' in capsys.readouterr().out
+
+
+def test_a_quoted_chinese_task_is_not_a_missing_identifier(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    cfg = load_config(_commit(tmp_path, {'app/fees.py': 'def price(): return 2\n'}))
+    assert cli.show(cfg, '调整“收据”颜色') == 0
+    assert 'not on the map:' not in capsys.readouterr().out
+
+
+def test_a_missing_source_locator_can_contain_a_space(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    cfg = load_config(_commit(tmp_path, {
+        'app/费用.py': 'def issue(): return 2\n',
+        'app/收款 记录.py': 'def grab(): return 3\n',
+    }))
+    for name in ('收款 记录.py:issue', 'file name.ts:Router.send', 'file name.ts:Router.$send'):
+        assert cli.show(cfg, name) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[1].startswith('not on the map:'), lines
+    assert cli.show(cfg, 'app/收款 记录.py:grab') == 0
+    assert 'app/收款 记录.py:1' in capsys.readouterr().out
+    for text in ('app/收款 记录.py: 请调整金额', 'alert today:issue', '文件 名.ts:请更新金额？'):
+        assert cli.show(cfg, text) == 0
+        assert 'not on the map:' not in capsys.readouterr().out
+
+
+def test_lookup_orders_synthetic_tasks_without_promoting_similar_but_different_rules(tmp_path, capsys):
+    import json
+    from pathlib import Path
+    from flowguard.intent import cli, sources
+
+    samples = Path(__file__).parent / 'fixtures' / 'rule_lookup.json'
+    for sample in json.loads(samples.read_text(encoding='utf-8')):
+        target = sample['target']
+        entries = []
+        for name, text in sample['rules'].items():
+            quoted = json.dumps(text)
+            source = json.dumps('doc policy.txt ' + quoted)
+            entries.append(f'[rule.{name}]\ntext = {quoted}\nsource = {source}\n')
+        cfg = load_config(_commit(tmp_path / target, {
+            'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["policy.txt"]\n',
+            'policy.txt': '\n'.join(sample['rules'].values()),
+            '.flowguard/rules.toml': '\n'.join(entries),
+            'app/cards.py': 'def make_card(): return 2\n',
+        }))
+        found = sources.catalog(cfg)
+        assert not found.issues and list(found.rules) == list(sample['rules'])
+
+        def lookup(words):
+            assert cli.show(cfg, words, full=True) == 0
+            lines = capsys.readouterr().out.splitlines()
+            proposed = [line for line in lines if 'may apply' in line]
+            assert all('python -m flowguard show rule.' in line and 'AI summary' in line for line in proposed)
+            assert not any(line.startswith('not on the map:') for line in lines)
+            return [line.split()[0] for line in proposed]
+
+        for words in sample['tasks']:
+            ids = lookup(words)
+            assert ids[:1] == ['rule.' + target], (words, ids)
+        for alternative, words in sample['other']:
+            ids = lookup(words)
+            assert ids[:1] == ['rule.' + alternative] and 'rule.' + target not in ids, (words, ids)
+        for words in sample['independent']:
+            assert 'rule.' + target in lookup(words)[:3]
+        # Rewording can lose the subject. Never invent a guarantee for paraphrases.
+        # Only the first three rewrites still name the subject of the rule.
+        for words in sample['rewrite'][:3]:
+            assert 'rule.' + target in lookup(words)[:3]
+        for words in sample['rewrite'][3:]:
+            assert lookup(words) == []
+        assert lookup('Would you do that for me and then tell me what you did?') == []
+        assert lookup('Move the paper kite stand beside the ceramics counter.') == []
+
+
+def test_lookup_keeps_quotation_boundaries_and_never_searches_unquoted_requests(tmp_path, capsys):
+    from flowguard.intent import cli
+    from flowguard.map.requests import store_request
+
+    quote = 'Use apricot glaze for the upper shelf.'
+    root = tmp_path / 'studio'
+    root.mkdir()
+    store_request(root, (quote + ' Reserve the violet cord for another display.').encode(), identifier='R1')
+    cfg = load_config(_commit(root, {
+        'app/items.py': 'def glaze(): return 4\n',
+        '.flowguard/rules.toml': f"""
+            [rule.shelf]
+            text = "Protect the ceramics."
+            source = 'R1 "{quote}"'
+            [rule.coating]
+            text = "{quote}"
+            source = 'R1 "{quote}"'
+        """,
+    }))
+    for full in (False, True):
+        assert cli.show(cfg, 'change the apricot glaze', full=full) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[1].startswith('rule.shelf (may apply) (AI summary)'), lines
+        assert lines[2].startswith(f'rule.coating (may apply): "{quote}"'), lines
+        assert cli.show(cfg, 'check the violet cord', full=full) == 0
+        assert 'may apply' not in capsys.readouterr().out
+    (root / '.flowguard/requests/R1.md').unlink()
+    assert cli.show(cfg, 'change the apricot glaze') == 0
+    broken = capsys.readouterr().out
+    assert 'source R1 does not hold' in broken and quote not in broken
+
+
+def test_lookup_uses_distinct_content_and_one_piece_of_evidence_at_a_time(tmp_path):
+    from flowguard.intent.sources import CatalogRule, catalog_matches
+
+    cfg = load_config(_commit(tmp_path, {
+        'policy.txt': 'Keep the balcony covered.',
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["policy.txt"]\n',
+    }))
+    rule = CatalogRule('air', 'Hang jade curtains.', 'doc policy.txt "Keep the balcony covered."', 1)
+    assert catalog_matches([rule], 'jade jade jade', cfg) == []
+    assert catalog_matches([rule], 'jade balcony', cfg) == []
+    for words in ('hang all the jade curtains', 'please keep the balcony covered'):
+        assert [said.rule for said in catalog_matches([rule], words, cfg)] == [rule]
+
+
+def test_task_words_after_a_location_or_finding_prefix_are_still_looked_up(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    cfg = load_config(_commit(tmp_path, {
+        'app/fees.py': 'def charge(): return 2\n',
+        'policy.txt': 'Charge apricot glaze. 更改发票金额',
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["policy.txt"]\n',
+        '.flowguard/rules.toml': """
+            [rule.price]
+            text = "Charge apricot glaze. 更改发票金额"
+            source = 'doc policy.txt "Charge apricot glaze."'
+        """,
+    }))
+    for text in ('app/fees.py:charge apricot glaze', 'app/fees.py:更改发票金额。', 'test:charge apricot glaze',
+                 '更改发票金额,出错了', '更改发票金额(app/fees.py)', '更改发票金额`charge`'):
+        assert cli.show(cfg, text) == 0
+        assert 'rule.price (may apply)' in capsys.readouterr().out, text
+    for exact in ('app/fees.py:charge', 'test:charge'):
+        assert cli.show(cfg, exact) == 0
+        assert 'may apply' not in capsys.readouterr().out
+
+
+def test_invalid_sources_cannot_suppress_a_weaker_live_match(tmp_path, capsys):
+    from flowguard.intent import cli
+    from flowguard.map.requests import store_request
+
+    root = tmp_path / 'studio'
+    root.mkdir()
+    store_request(root, b'Preserve apricot glaze.', identifier='R1')
+    cfg = load_config(_commit(root, {
+        'app/items.py': 'def glaze(): return 4\n',
+        'policy.txt': 'This policy has changed.',
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["policy.txt"]\n',
+        '.flowguard/rules.toml': """
+            [rule.gone]
+            text = "Apply apricot glaze in summer."
+            source = 'R2 "Apply apricot glaze in summer."'
+            [rule.old]
+            text = "Apply apricot glaze in summer."
+            source = 'doc policy.txt "Apply apricot glaze in summer."'
+            [rule.live]
+            text = "Preserve apricot glaze."
+            source = 'R1 "Preserve apricot glaze."'
+        """,
+    }))
+    assert cli.show(cfg, 'Apply apricot glaze in summer') == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].startswith('rule.live (may apply): "Preserve apricot glaze."'), lines
+    assert 'source R2 does not hold' in lines[2] and 'source policy.txt does not hold' in lines[3]
+    assert not any('may apply' in line or 'Apply apricot' in line for line in lines[2:4])
+
+
+def test_punctuation_in_an_exact_anonymous_location_does_not_open_a_text_search(tmp_path, capsys):
+    from flowguard.intent import cli
+
+    cfg = load_config(_commit(tmp_path, {
+        'app/card.ts': '// prices\nconst s = [1,2,3].map(x=>x*2);\n',
+        'app/unrelated.ts': '// other\nconst s = [1,2,3].map(y=>y*9);\n',
+    }))
+    assert cli.show(cfg, 'app/card.ts:<anonymous@2,23>') == 0
+    out = capsys.readouterr().out
+    assert 'x=>' in out and 'app/card.ts:2' in out and 'unrelated.ts' not in out, out

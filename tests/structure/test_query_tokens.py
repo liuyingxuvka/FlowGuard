@@ -58,8 +58,8 @@ def test_show_finds_camel_case_functions_by_words_and_by_kebab_name(tmp_path, ca
         results[query] = capsys.readouterr().out.splitlines()
     assert 'calendar_tools:countWorkingDays calendar_tools.py:1' in results['countWorkingDays'][1], results
     ranked = results['count working days']
-    assert ranked[0] == 'show count working days' and ranked[1].startswith('not on the map:'), ranked
-    assert ranked[2:] == [
+    assert ranked == [
+        'show count working days',
         'word matches: the 1 line below only shares a word with count working days',
         'calendar_tools:countWorkingDays calendar_tools.py:1',
     ], ranked

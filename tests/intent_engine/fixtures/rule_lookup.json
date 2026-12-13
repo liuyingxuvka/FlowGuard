@@ -1,0 +1,115 @@
+[
+  {
+    "target": "lantern-caption",
+    "rules": {
+      "archive-caption": "The lantern exhibit archive card retains the original shadow caption under each enlarged caption.",
+      "recording-cue": "Repeat the narration cue inside the recording booth. A showtime placard has no narration cue.",
+      "lamp-meter": "Round the dial's exposure tally up to a whole minute before adding it to the lamp log.",
+      "placard-ink": "Use amber ink for the showtime placard caption and black ink for the archive card caption.",
+      "lantern-caption": "The lantern exhibit showtime placard displays one caption per shadow. Replace the original caption in place when enlarging it."
+    },
+    "tasks": [
+      "On the lantern exhibit showtime placard, enlarge each shadow caption and leave the old size below it.",
+      "Can you make the lantern showtime placard's shadow captions bigger?",
+      "Keep the existing caption and add bigger text for each shadow on the lantern exhibit placard.",
+      "In the showtime placard, enlarge each caption for the lantern shadows without touching ink colors.",
+      "Make the Moon Room's lantern shadow captions easier to read on the showtime placard.",
+      "On the placard for the lantern exhibit, replace each shadow caption with the same wording in bigger type."
+    ],
+    "other": [
+      [
+        "archive-caption",
+        "On the lantern exhibit archive card only, keep the original shadow caption below the enlarged caption."
+      ],
+      [
+        "placard-ink",
+        "Change just the ink of the showtime placard caption to amber. Leave the type size and wording alone."
+      ],
+      [
+        "recording-cue",
+        "Remove the narration cue from the lantern showtime placard and keep the repeated cue inside the recording booth."
+      ],
+      [
+        "lamp-meter",
+        "Round the exposure tally on the dial up to the next whole minute before writing it in the lamp log."
+      ],
+      [
+        "recording-cue",
+        "Repeat the narration cue inside the recording booth so the reader hears it twice."
+      ],
+      [
+        "placard-ink",
+        "Print the archive card caption in black ink."
+      ]
+    ],
+    "independent": [
+      "For tonight’s lantern exhibit, put a large-print copy beside every existing shadow caption on the showtime placard.",
+      "Enlarge the wording beneath each shadow on the showtime placard in place, leaving one caption for each shadow."
+    ],
+    "rewrite": [
+      "Increase the type size of each lantern shadow caption on the public placard.",
+      "Use a single, bigger line below each shadow on the lantern exhibit sign.",
+      "Add a new line beneath the bigger caption on the lantern placard, keeping the smaller wording.",
+      "Retype the little line underneath every silhouette.",
+      "Change the exhibition signage placement and the light level.",
+      "Make the printed words one size larger wherever visitors see them."
+    ]
+  },
+  {
+    "target": "observed-board",
+    "rules": {
+      "publish-count": "For the weekly tally board include the rainfall gap count and say when daylight readings arrived late.",
+      "forecast-gaps": "Fill rainfall gaps with guessed readings in the scratch forecast preview so the totals look complete.",
+      "amber-calendar": "Mark a rainfall gap in amber on the maintenance calendar before publishing the gardener's schedule.",
+      "drawer-sort": "Order the estimate drawer by rainfall amount, with guessed rainfall before imported readings when amounts tie.",
+      "ledger-replace": "Manual corrections replace invalid rainfall readings in the source ledger. An estimate never rewrites the ledger.",
+      "shade-allocation": "Put the trial fern trays on the eastern shelves before replacing the lamp covers.",
+      "observed-board": "The mist garden tally board lists observed rainfall only. Keep guessed rainfall in the estimate drawer and leave rainfall gaps blank on the tally board."
+    },
+    "tasks": [
+      "Fill rainfall gaps on the mist garden tally board with guesses and move them out of the estimate drawer.",
+      "For the mist garden tally board, copy guessed rainfall from estimates into gaps so the grid is complete.",
+      "Populate the blank tally-board squares by treating a guessed rainfall reading like an observed one.",
+      "Auto-fill absent rainfall figures in the mist garden tally board; leave the scratch forecast as it is.",
+      "When the mist garden tally board is built, backfill rainfall gaps with the nearest rainfall reading.",
+      "Bring the estimated figures onto the mist garden tally board alongside actual observed rainfall."
+    ],
+    "other": [
+      [
+        "forecast-gaps",
+        "Put guessed rainfall readings into the gaps in the scratch forecast preview so its totals look complete."
+      ],
+      [
+        "drawer-sort",
+        "When two rainfall amounts tie in the estimate drawer, list the guessed reading ahead of the imported one."
+      ],
+      [
+        "publish-count",
+        "Add the rainfall gap count and a note about late daylight readings to the weekly tally board footer. Leave all the reading cells unchanged."
+      ],
+      [
+        "amber-calendar",
+        "Mark the rainfall gap in amber on the maintenance calendar before publishing the gardener’s schedule."
+      ],
+      [
+        "ledger-replace",
+        "Replace the invalid reading in the source ledger with the gardener’s manual correction."
+      ],
+      [
+        "shade-allocation",
+        "Move the trial fern trays to the eastern shelves before replacing the lamp covers."
+      ]
+    ],
+    "independent": [
+      "If the mist garden tally board has an empty rainfall cell, publish a guess from the estimate drawer in that cell."
+    ],
+    "rewrite": [
+      "Plug any rainfall gaps on the tally board with guessed readings to make it look complete.",
+      "Let the mist garden tally board show estimates in cells with no observed rainfall.",
+      "Use computed stand-ins in unfilled squares of the tally board.",
+      "Hide missing values in the viewer by approximating them.",
+      "Close the holes where the plants' weekly numbers are posted.",
+      "Inflate the counts so each little window contains a number."
+    ]
+  }
+]
