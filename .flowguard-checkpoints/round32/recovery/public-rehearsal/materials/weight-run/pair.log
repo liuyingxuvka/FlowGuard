@@ -1,0 +1,5 @@
+brief_fresh [{'raw_capture_bytes': 197, 'raw_slice_bytes': 197, 'bytes': 196, 'lines': 2}, {'raw_capture_bytes': 197, 'raw_slice_bytes': 197, 'bytes': 196, 'lines': 2}]
+clean_demo [{'raw_capture_bytes': 2486, 'raw_slice_bytes': 44, 'bytes': 43, 'lines': 1}, {'raw_capture_bytes': 2774, 'raw_slice_bytes': 76, 'bytes': 75, 'lines': 1}]
+clean_fresh [{'raw_capture_bytes': 66, 'raw_slice_bytes': 66, 'bytes': 65, 'lines': 1}, {'raw_capture_bytes': 66, 'raw_slice_bytes': 66, 'bytes': 65, 'lines': 1}]
+dirty_demo [{'raw_capture_bytes': 2486, 'raw_slice_bytes': 265, 'bytes': 264, 'lines': 2}, {'raw_capture_bytes': 2774, 'raw_slice_bytes': 489, 'bytes': 488, 'lines': 3}]
+init (False, {'setup_paths': ['.flowguard/ci.yml', '.flowguard/pytest-enabled', 'AGENTS.md', 'conftest.py', 'pyproject.toml', 'tests/test_flowguard_intent.py'], 'other_changes': 6, 'agents_growth': {'reference': 2043, 'candidate': 2043}})

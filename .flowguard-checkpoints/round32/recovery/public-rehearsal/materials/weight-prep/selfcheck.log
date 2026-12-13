@@ -1,0 +1,4 @@
+OK identical reference: no delta. Candidate use of the old tree stays blocked (2).
+OK block bytes, line bound, duplicates, stale rule text, oversized skill and CRLF.
+OK CLI additions, spelling re-use, active hidden flags, nested, manual and aliased options.
+OK new configuration key, unreviewed inventory, stale pin, missing, duplicate, reclassified and retired entries.

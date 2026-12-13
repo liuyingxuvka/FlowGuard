@@ -1,0 +1,14 @@
+set -eu
+source "$PWD/env.sh"
+export UV_CACHE_DIR=$WORK/venv-cache UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
+b=$WORK/audit/weight-run/$1
+sha=$(git -C FlowGuard rev-parse --verify "$2^{commit}")
+mkdir "$b"
+git clone --quiet --no-hardlinks --no-checkout "$WORK/FlowGuard" "$b/src"
+git -C "$b/src" checkout --detach --quiet "$sha"
+test "$(git -C "$b/src" rev-parse HEAD)" = "$sha"
+uv venv --python "$WORK/venv/bin/python" "$b/venv" 
+uv pip install --python "$b/venv/bin/python" -e "$b/src[dev,languages]" pytest==9.2.0 pip 
+test -z "$(git -C "$b/src" status --porcelain)"
+"$b/venv/bin/python" -I -B -c 'import flowguard,sys,pathlib; assert pathlib.Path(flowguard.__file__).resolve().is_relative_to(sys.argv[1]); print(flowguard.__version__)' "$b/src"
+printf '%s\n' "$sha" > "$b/source"

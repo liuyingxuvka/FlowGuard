@@ -1,0 +1,23 @@
+{
+  "base_commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "source_head": "b1435b68b3d73c5d628768043b357596a838736f",
+  "source_head_tree": "cfc0223a99b8f3a686285654548629ee71fa8349",
+  "staged_tree": "01a9fb92ea4131684628d2c18e37fa622fde5f00",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/weight-prep/offline-guide.md": "aa7d3dc44e79e0852929ecfa5d9a5700ea121d4c1fbbf053ed738b1c4cef0955",
+    "materials/weight-prep/offline_compare.py": "7359b370393f41c027acd8a6a1770f49a97c055aa9b23d03df5892dfc2cdaab5",
+    "materials/weight-prep/selfcheck.log": "5e203d2ad0d3ae201dd908a0b50c206dc2cd16018055653d84f062ec80d9c44f",
+    "materials/weight-prep/selfcheck_offline.py": "41a07a27521e65a2b880021984c248ddb620ade56f26ac9e748eebef5cf55002",
+    "materials/weight-run/README.md": "1e4c8494429cf705f20b4c45e780a59c05056e990047705aabc3085fc145625a",
+    "materials/weight-run/demo-discovery.json": "9823c338e6ef1d705103647ac028afac2ce19898c4c2e96fa03f82a9e65f9b63",
+    "materials/weight-run/demo-scope.json": "8ba40c258e761a8fedac60237abf562120a87b60d659b17946555678513ddb5a",
+    "materials/weight-run/demo_discovery.py": "4a5ae30410b6324a4d4662596bd5df796660a20c13cc288e07a58ba885a6c8da",
+    "materials/weight-run/demo_scope.py": "fb0a7d2149ff50796dee01cef48540069cad3f2fd8f222cf59b4d4a4abbe06d2",
+    "materials/weight-run/install": "b27c3d45a042749e8397aa6d3820c9774a0e918f7edc4980bf6288a86a0f9607",
+    "materials/weight-run/measure_public.py": "137cdfded27535d9783f2081650b278428ede852b14e94cea573e7d1d728c752",
+    "materials/weight-run/pair.log": "b018ffca72a7dd188cf4eb04ec76c352d2baaae5221c3768243e021285b53e60",
+    "materials/weight-run/pair_public.py": "9d53aca5458463765a94432705239ec6a80e7ed1dc1551955738bc2b74b8cef6",
+    "staged.patch": "d5c0d49776c24712ae0200ecd3aa49ada23d563e75366a0b47d46927d3c77270"
+  }
+}
