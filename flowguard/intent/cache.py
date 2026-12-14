@@ -565,11 +565,16 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None, definition
             for decorator in function.decorator_list:
                 if not isinstance(decorator, ast.Call) or api_call_name(decorator, scopes.get(function, aliases)) != 'rule':
                     continue
-                id_node = decorator.args[0] if decorator.args else next((k.value for k in decorator.keywords if k.arg == 'id'), None)
-                identifier = _literal(id_node)
+                arguments = {}
+                for key, value in zip(('id', 'decides', 'source', 'fields'), decorator.args):
+                    if isinstance(value, ast.Starred):
+                        break  # Later positions depend on how many arguments this expands to.
+                    arguments[key] = value
+                arguments.update((k.arg, k.value) for k in decorator.keywords)
+                identifier = _literal(arguments.get('id'))
                 if not isinstance(identifier, str):
                     continue
-                values = {k.arg: _literal(k.value) for k in decorator.keywords}
+                values = {key: _literal(arguments[key]) for key in ('decides', 'source', 'quote') if key in arguments}
                 if identifier in rules:
                     errors.append(dict(file=relative, line=function.lineno, msg=f'duplicate declaration {identifier}'))
                 names[function.name] = declarations[function] = identifier
@@ -577,8 +582,8 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None, definition
                 rules[identifier] = dict(id=identifier, decides=values.get('decides', ''), source=values.get('source', ''),
                     kind='rule', file=relative, line=function.lineno, quote=values.get('quote'),
                     doc=ast.get_docstring(function) or '', rows=0, retired=0, homes=[], row_records=[],
-                    anchors=anchor_names(next((k.value for k in decorator.keywords if k.arg == 'anchor'), None), bindings))
-                field_node = next((k.value for k in decorator.keywords if k.arg == 'fields'), None)
+                    anchors=anchor_names(arguments.get('anchor'), bindings))
+                field_node = arguments.get('fields')
                 rules[identifier]['fields'] = {_literal(key): ast.unparse(value) for key, value in zip(field_node.keys, field_node.values)} if isinstance(field_node, ast.Dict) else {}
                 rules[identifier]['direct_anchors'] = list(rules[identifier]['anchors'])
                 if definitions:

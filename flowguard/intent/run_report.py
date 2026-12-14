@@ -589,7 +589,7 @@ def _finding_state(runs, entry):
 
 
 def _catalog_result(data, item):
-    """Describe the last pytest attempt using the result's existing stored timestamp."""
+    """Last receipt and whether it needs an input check before reporting success."""
     identifier = item['id']
     prefix = f'{item["file"]}::{identifier}['
     previous = [result for node, result in data['results'].get(identifier, {}).get('items', {}).items()
@@ -598,16 +598,19 @@ def _catalog_result(data, item):
     current = [result for result in previous if latest is not None and result['stamp'] == latest]
     if not current:
         stamp = max((result['stamp'] for result in previous if result['stamp'] is not None), default=latest)
-        return f'not run since {_when(stamp)}' if stamp is not None else 'last run: no result recorded'
-    if any(result['verdict'] == 'red' for result in current):
-        return 'last run: failed'
+        return (f'not run since {_when(stamp)}' if stamp is not None else 'last run: no result recorded'), False
+    if any(result['verdict'] == 'red' or result.get('contract_failure') for result in current):
+        return 'last run: failed', False
     if any(result['verdict'] != 'ok' or result.get('before') or result.get('provisional') for result in current):
-        return 'last run: unverified'
+        return 'last run: unverified', False
+    if item['kind'] == 'flow' and any(result['kind'] == 'flow' for result in current):
+        return 'last run: passed', True
     decision = next((result for result in current if result['kind'] == 'rules'), None)
-    if decision is not None:
-        cells = decision['cells']
-        return f'last run: held on {cells} cell{"s" if cells != 1 else ""}'
-    return 'last run: passed'
+    contract = decision.get('own_contract') if decision else None
+    if not contract or contract['verdict'] != 'ok' or contract.get('provisional'):
+        return 'last run: unverified', False
+    cells = decision['cells']
+    return f'last run: held on {cells} cell{"s" if cells != 1 else ""}', True
 
 
 def _known_line(entry, runs=()):

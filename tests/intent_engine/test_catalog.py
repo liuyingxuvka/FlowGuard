@@ -786,7 +786,7 @@ def test_full_keeps_7_0_fields(tmp_path, capsys):
         "    summary (AI wording; only the source quote below is the owner's): Members pay less.",
         '    source: owner R1: "Members pay less than others." (quote found in R1)',
         '    original: Git first commit',
-        '    cited by no intent test: nothing checks this rule against code',
+        '    no direct intent citation found (ordinary tests may still cover it)',
         'known.scale: act ask, not asked yet',
         '    why: fee reads two scales',
         '    ask: Which scale is stored?',
@@ -844,7 +844,7 @@ def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys
     assert cli.show(cfg, 'rules', full=True) == 0
     uncited = capsys.readouterr().out
     assert uncited.count('(quote found in R1)') == 2, uncited
-    assert uncited.count('cited by no intent test: nothing checks this rule against code') == 2, uncited
+    assert uncited.count('no direct intent citation found (ordinary tests may still cover it)') == 2, uncited
     assert uncited.count("summary (AI wording; only the source quote below is the owner's):") == 2, uncited
     assert 'your summary' not in uncited
 
@@ -894,6 +894,99 @@ def test_catalog_quotes_citations_rows_and_actual_pytest_result(tmp_path, capsys
     assert cli.show(cfg, 'rule.window') == 0
     shown = capsys.readouterr().out
     assert 'not run since ' in shown and 'last run: held' not in shown, shown
+
+    # The ordinary test still accepts the last valid day while the code now also accepts the first invalid day.
+    result = run_pytest(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    code = (tmp_path / 'window.py').read_text()
+    _write(tmp_path, {'window.py': code.replace('<= 3', '<= 4')})
+    for name in ('WINDOW', 'rule.window', 'rules'):
+        assert cli.show(cfg, name, full=True) == 0
+        text = capsys.readouterr().out
+        assert 'cached results are stale or unverified -> run check' in text and 'last run: held' not in text, text
+    result = run_pytest(tmp_path)
+    assert result.returncode == 1 and 'red: rule WINDOW: days=4' in result.stdout, result.stdout + result.stderr
+    assert cli.show(cfg, 'rule.window') == 0
+    assert 'last run: failed' in capsys.readouterr().out
+
+
+def test_rule_view_reads_literal_positional_sources_and_limits_claims_about_dynamic_ones(tmp_path, capsys):
+    cfg = _project(tmp_path, known=None, **{'tests/intent/days.py': '''
+        from flowguard.intent import rule
+        @rule('DAYS', 'duration', 'rule.three-days', {'days': int})
+        def DAYS(days):
+            return days <= 3
+        source = 'rule.members'
+        @rule('MEMBER', decides='price', source=source, fields={'cost': int})
+        def MEMBER(cost):
+            return cost < 5
+        @rule('MORE', *(), 'rule.members', 'rule.three-days', {'days': int})
+        def MORE(days):
+            return days <= 3
+    '''})
+    assert cli.show(cfg, 'rule.three-days') == 0
+    assert 'cited by tests/intent/days.py:3 DAYS' in capsys.readouterr().out
+    assert cli.show(cfg, 'rule.members') == 0
+    member = capsys.readouterr().out
+    assert 'no direct intent citation found' in member and ' MORE' not in member, member
+
+
+def test_rule_view_reads_all_sources_once_and_checks_only_current_successes(tmp_path, capsys, monkeypatch):
+    cfg = _project(tmp_path, known=None)
+    for n in range(1, 4):
+        store_request(tmp_path, f'Members pay less than others. {n}'.encode(), identifier=f'R{n}')
+    _commit(tmp_path)
+    declaration = dict(id='FEE', kind='rule', file='fee.py', line=1, source='rule.members')
+    result = dict(kind='rules', cells=2, verdict='ok', stamp=1, own_contract=dict(complete=True, verdict='ok'))
+    items = {'fee.py::FEE[rules]': result}
+    data = dict(summary=dict(errors=[], rules={'FEE': declaration}), attempt=dict(stamp=1),
+                results={'FEE': dict(items=items)}, deps={})
+    monkeypatch.setattr(cli.cache, 'read', lambda cfg: data)
+    reads, builds, archives = [], [], []
+    shared = sources.shared_archive
+    monkeypatch.setattr(sources, 'shared_archive', lambda root: archives.append(root) or shared(root))
+    real_read, real_build = sources.request_states, cli.build
+    monkeypatch.setattr(sources, 'request_states', lambda root, ids: reads.append(list(ids)) or real_read(root, ids))
+    monkeypatch.setattr(cli, 'build', lambda *a, **kw: builds.append(1) or real_build(*a, **kw))
+    result['contract_failure'] = dict(message='inconsistent')
+    assert cli.show(cfg, 'rule.members') == 0
+    assert 'last run: failed' in capsys.readouterr().out and not builds
+    del result['contract_failure']
+    del items['fee.py::FEE[rules]']
+    items['fee.py::FEE[app.price:cells]'] = dict(kind='cells', verdict='ok', stamp=1)
+    assert cli.show(cfg, 'rule.members') == 0
+    assert 'last run: unverified' in capsys.readouterr().out and not builds
+    items['fee.py::FEE[rules]'] = result
+    assert cli.show(cfg, 'rule.members') == 0
+    assert 'stale or unverified' in capsys.readouterr().out and not builds
+    data['deps']['FEE'] = dict(dependencies={'authority:R2': 'old', 'authority:R3': 'old'}, reasons=[])
+    data['attempt']['stamp'] = 2
+    assert cli.show(cfg, 'rule.members') == 0
+    assert 'not run since' in capsys.readouterr().out and not builds
+    data['attempt']['stamp'] = 1
+    reads.clear()
+    archives.clear()
+    monkeypatch.setattr(sources, '_ARCHIVES', {})
+    assert cli.show(cfg, 'rule.members') == 0
+    assert 'stale or unverified' in capsys.readouterr().out
+    assert len(builds) == 1 and len(reads) == 1 and set(reads[0]) == {'R1', 'R2', 'R3'}, reads
+    assert len(archives) == 1
+
+
+def test_rule_view_separates_unreadable_checks_from_uncited_rules(tmp_path, capsys):
+    cfg = _project(tmp_path, known=None, rules=RULES.replace('[rule.three-days]', '[rule.three-days]\nevery_task = true'))
+    _commit(tmp_path, {'tests/intent/days.py': 'def broken('})
+    assert cli.show(cfg, 'rules') == 0
+    assert 'every task' in capsys.readouterr().out
+    for query in ['rules', 'rule.three-days']:
+        assert cli.show(cfg, query, full=True) == 1
+        lines = capsys.readouterr().out
+        assert 'scope: every task' in lines
+        assert lines.count('red load tests/intent/days.py') == 1 and 'incomplete' in lines
+        assert 'no direct intent citation found' not in lines
+    _write(tmp_path, {'tests/intent/days.py': '# No declaration.\n'})
+    assert cli.show(cfg, 'rule.three-days') == 0
+    assert 'no direct intent citation found (ordinary tests may still cover it)' in capsys.readouterr().out
 
 
 def test_short_plain_request_receipt_says_its_offer_is_not_archived(tmp_path, capsys, monkeypatch):

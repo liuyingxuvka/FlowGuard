@@ -127,7 +127,7 @@ def test_catalog_source_and_evidence_labels_are_explained_in_the_public_guides()
     for path in paths:
         text = path.read_text(encoding='utf-8')
         assert '`(quote found in R1)`' in text, path
-        assert '`cited by no intent test: nothing checks this rule against code`' in text, path
+        assert '`no direct intent citation found (ordinary tests may still cover it)`' in text, path
 
 
 def test_guides_describe_resolved_entries_and_the_owners_questions():

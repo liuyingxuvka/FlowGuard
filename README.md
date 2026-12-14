@@ -206,7 +206,10 @@ FlowGuard preserves bytes and can verify a citation. The person or AI saving the
 When the owner picks an offered option, store both: `python -m flowguard req add reply.md --id R2 --offer options.md --picked "A. Keep one version"`. The reply file holds their answer as it reached you. Store the exact options as agent words in `.flowguard/requests/offers/`. If they picked without typing, add `--selected`. The reply file then holds the response the interface returned for their pick.
 Cite picks as `R2 picked "Keep one version"` and typed replies as `R2 "words"`. A plain `req add` reply shorter than 40 bytes reminds you about `--offer`.
 
-In `show rules` and `show rule.<id>`, `(quote found in R1)` verifies the archive quotation, cited intent tests show their last pytest receipt, and unbacked rules say `cited by no intent test: nothing checks this rule against code`.
+Use `show rule.<id>` or `show rules --full` to see the source and the tests that cite the rule.
+`(quote found in R1)` verifies the quotation. A stale test result needs a fresh run.
+`no direct intent citation found (ordinary tests may still cover it)` leaves ordinary coverage open.
+`show R1 --full` lists direct replacements and the entries that cite R1.
 
 `.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Results can include test inputs returned by your code. Keep this cache private. Delete it anytime to free disk space.
 The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and intent results. Deleting all of `.flowguard/cache` also removes `ledger-init.json` until the ledger is committed or re-initialized.

@@ -203,7 +203,10 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 主人点选时连同选项一并保存：`python -m flowguard req add reply.md --id R2 --offer options.md --picked "A. Keep one version"`。回答文件存收到的主人答复。完整选项以 AI 的话存入 `.flowguard/requests/offers/`。只点选时加 `--selected`，回答文件存界面返回的点选结果。
 出处用 `R2 picked "Keep one version"` 或 `R2 "原话"` 引用。不足 40 字节的普通回复会提示可用 `--offer` 一并存选项。
 
-在 `show rules` 与 `show rule.<id>` 中，`(quote found in R1)` 表示引文已核对存在，被引用的 intent 测试列出上次 pytest 记录，无测试引用的规则显示 `cited by no intent test: nothing checks this rule against code`。
+用 `show rule.<id>` 或 `show rules --full` 查看出处和直接引用规则的测试。
+`(quote found in R1)` 表示引文已核对。测试结果过期时需要重跑。
+`no direct intent citation found (ordinary tests may still cover it)` 表示没找到直接引用这条规矩的专门测试，普通测试仍可能查到。
+用 `show R1 --full` 查看直接替代关系和引用这段原话的条目。
 
 `.flowguard/cache/map.sqlite` 存可重建的源码与 Git 事实，以及 Vitest 重放成功的返回值。返回值可能包含原始测试输入。请勿分享这份缓存，随时可删掉它腾空间。
 `.flowguard/cache/task.sqlite` 保留任务基线、上次运行与意图结果。删除整个 `.flowguard/cache` 也会清掉 `ledger-init.json`，未提交旧账在提交或重新初始化前将显示为未核实。

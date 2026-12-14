@@ -353,8 +353,9 @@ def map_stage_keys(change, context):
 
 
 class Now:
-    def __init__(self, cfg, graph, *, baseline=None):
+    def __init__(self, cfg, graph, *, baseline=None, archive=None):
         self.cfg, self.graph, self.memo = cfg, graph, {}
+        self.archive = archive
         self.sources = {}
         self.source_inputs = {}
         self._baseline = baseline
@@ -412,7 +413,7 @@ class Now:
                 digest = _digest('\n'.join(row[0] for row in self.graph.con.execute('SELECT path FROM file ORDER BY path')))
             elif kind == 'authority':
                 from .sources import shared_archive
-                if not hasattr(self, 'archive'):
+                if self.archive is None:
                     self.archive = shared_archive(self.cfg.root)
                 digest = _digest(repr(self.archive.status(value)))
             elif kind == 'baseline':        # the commit a source was judged with: still the one this run compares with?

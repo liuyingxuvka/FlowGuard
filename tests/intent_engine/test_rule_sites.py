@@ -326,7 +326,8 @@ def test_show_path_symbol_lists_governing_rule(tmp_path, capsys, rule_sites):
     shown = _show_site(root, capsys, 'web/service.ts:LIMIT')
     assert 'rule.constant governs this: owner R1: "Keep it."' in shown
     held = _show_site(root, capsys, 'rule.fee')
-    assert '    nothing executes this rule; an edit of a place it governs prints its words' in held
+    assert '    site app/fees.py:late_fee' in held and '    site web/service.ts:close' in held
+    assert '    no direct intent citation found (an edit of a place it governs prints its words)' in held
     _write(root, {'.flowguard/rules.toml': (root / '.flowguard/rules.toml').read_text().replace('R1 "Keep it."', 'R1 "Missing"')})
     assert 'rule.fee governs this (1 of 2 places): its source does not hold' in _show_site(root, capsys, 'app/fees.py')
 
@@ -364,7 +365,7 @@ def test_governing_site_keeps_executable_citation_without_duplicate_catalog_rule
     ]
     held = _show_site(root, capsys, 'rule.limit')
     assert any('cited by tests/intent/window.py:' in line for line in held)
-    assert not any('nothing executes this rule' in line for line in held)
+    assert not any('no direct intent citation found' in line for line in held)
 
 
 def test_site_removed_is_loosened(tmp_path, capsys, rule_sites):

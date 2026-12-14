@@ -437,13 +437,13 @@ def retire_request(root: Path, identifier: str, *, note: str | None = None) -> d
     return item
 
 
-def _request_problems(root: Path, identifier: str, unverified: list, *, protection=None):
+def _request_problems(root: Path, identifier: str, unverified: list, *, protection=None, sidecar_only=False):
     """(owner text problem, sidecar problem, sidecar, offer problem) of one stored request: the one check map check and
     status use. A choice's offer is checked as its owner text is (original bytes, sidecar digest and size); the offer
     problem is None for every other kind.
 
     A file with no original-byte fact here is added to `unverified`; the owner text is then still checked
-    against its sidecar digest."""
+    against its sidecar digest. Reverse links depend on the sidecar alone, never on a reply or an offer."""
     body = REQUEST_DIR / (identifier + '.md')
     meta = body.with_suffix('.json')
     def problem_of(path):
@@ -457,13 +457,15 @@ def _request_problems(root: Path, identifier: str, unverified: list, *, protecti
         if protection is not None:
             protection[path] = (source, notice, '')
         return problem
-    body_problem = problem_of(body)
+    body_problem = None if sidecar_only else problem_of(body)
     meta_problem = problem_of(meta)
     try:
         item = _metadata(root / meta, identifier)
     except (OSError, ValueError) as error:
         item = None
         meta_problem = meta_problem or str(error)
+    if sidecar_only:
+        return None, meta_problem, item, None
     if item is not None and meta_problem is None and (root / body).is_file():
         raw = read_request_bytes(root, identifier)
         if sha256_bytes(raw) != item['sha256'] or len(raw) != item['bytes']:
@@ -634,11 +636,20 @@ def request_states(root: Path, identifiers) -> dict:
             raw = _readable(meta)
             if raw is None:
                 continue        # without a readable sidecar its row is invalid and supersedes nothing
-            # Only a sidecar that spells an id (even escaped) can list it.
-            named = [identifier for identifier in wanted if identifier.encode() in raw or b'\\u' in raw]
+            # A JSON id is one whole string. Escapes and wide encodings need the regular validator.
+            if b'\\u' in raw or b'\0' in raw:
+                named = wanted
+            elif b'"supersedes"' in raw:
+                named = [identifier for identifier in wanted if b'"' + identifier.encode() + b'"' in raw]
+            else:
+                continue
             if not named:
                 continue
-            supersedes = (rows[other] if other in rows else _owner_row(root, other, {}, {}, common))['supersedes']
+            if other in rows:
+                supersedes = rows[other]['supersedes']
+            else:
+                _, problem, item, _ = _request_problems(root, other, [], sidecar_only=True)
+                supersedes = item.get('supersedes', ()) if not problem and item else ()
             for identifier in named:
                 if identifier in supersedes:
                     rows[identifier]['superseded_by'].append(other)

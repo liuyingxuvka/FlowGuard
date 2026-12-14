@@ -20,8 +20,8 @@ import typing
 from flowguard import __version__
 from flowguard.map.common import ClosedOutputPipe, MapError, command_steps, document_text, git_files, git_read_scope, timed_step
 from flowguard.map.records import NO_ORIGINAL_FACT
-from flowguard.map.requests import (REQUEST_ID, owner_word, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines,
-                                    retire_request, store_choice, store_request)
+from flowguard.map.requests import (REQUEST_ID, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines,
+                                    request_state, retire_request, store_choice, store_request)
 from flowguard.structure import build
 from flowguard.structure.query import may_share, tokens
 from flowguard.structure.store import RemovedConfigKey
@@ -835,6 +835,9 @@ def _literal_rows(item, full):
     return 'rows: ' + ', '.join(rows[:3]) + f' (+{len(rows) - 3})'
 
 
+STALE_RESULTS = 'cached results are stale or unverified -> run check'
+
+
 def show_catalog(cfg, query, full=False, *, found=None):
     """List rules and their scope, known entries and input problems. `--full` includes each rule's source and
     citing checks. `show rule.<id>` and `show known.<id>` explain one entry. Exit 1 when an input problem is
@@ -847,29 +850,53 @@ def show_catalog(cfg, query, full=False, *, found=None):
     entry = found.known.get(wanted) if table == 'known' else None
     if entry is not None and entry.act == 'reviewed':
         return _show_review(cfg, entry.finding, (entry,))
-    resolved, unresolved, pins = [], [], {}
-    if found.known:                     # only a known entry's sites need the map
-        with closing(build(cfg.root, roots=cfg.roots)) as graph:
-            from .owners import Change, baseline
-            resolved, unresolved = catalog_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
-            if entry is not None and entry.act == 'ask':
-                from .history import known_pins
-                pins = known_pins(cfg, graph, (entry,))
-    sites = {entry.id: entry for entry in resolved}
-    problems = [*found.issues, *unresolved]
     compact = query == 'rules' and not full
-    archive = shared_archive(cfg.root)
     rules = [rule for rule in found.rules.values() if query == 'rules' or table == 'rule' and rule.id == wanted]
     entries = [entry for entry in found.known.values() if query == 'rules' or table == 'known' and entry.id == wanted]
-    if query != 'rules':     # the entry's own problem, and its file's (an entry of an invalid file is not read)
-        problems = [issue for issue in problems if issue.subject in (query, RULES if table == 'rule' else KNOWN)]
+    archive = shared_archive(cfg.root)
     cited_words = [parse(item.source, strict=True) for item in [*rules, *entries] if item.source]
-    archive.read([source.rids[0] for source in cited_words if source.kind in ('request', 'picked')])  # one listing
-    lines = [f'FlowGuard rules: {len(found.rules)} in {RULES}, {len(found.known)} known in {KNOWN}, '
-             f'{len(problems)} input problems'] if query == 'rules' else []
+    rids = [source.rids[0] for source in cited_words if source.kind in ('request', 'picked')]
+    checks, errors, cited, pending = {}, [], {}, {}
     if rules and not compact:
         data = cache.read(cfg)
         cited = citing(data['summary']['rules'])
+        errors = data['summary']['errors']
+        for rule in rules:
+            for item in cited.get(rule.id, ()):
+                name = item['id']
+                checks[name], successful = _catalog_result(data, item)
+                if successful:
+                    saved = data['deps'].get(name)
+                    if saved and not saved.get('reasons') and saved.get('dependencies'):
+                        pending[name] = saved
+                        rids.extend(key.partition(':')[2] for key in saved['dependencies'] if key.startswith('authority:'))
+                    else:
+                        checks[name] = STALE_RESULTS
+    archive.read(rids)
+    resolved, unresolved, pins = [], [], {}
+    if found.known or pending:
+        with closing(build(cfg.root, roots=cfg.roots)) as graph:
+            if found.known:
+                from .owners import Change, baseline
+                resolved, unresolved = catalog_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
+                if entry is not None and entry.act == 'ask':
+                    from .history import known_pins
+                    pins = known_pins(cfg, graph, (entry,))
+            if pending:
+                from .deps import Now, stale
+                now = Now(cfg, graph, archive=archive)
+                for name, saved in pending.items():
+                    if stale(saved, now):
+                        checks[name] = STALE_RESULTS
+    sites = {entry.id: entry for entry in resolved}
+    problems = [*found.issues, *unresolved]
+    if query != 'rules':     # the entry's own problem, and its file's (an entry of an invalid file is not read)
+        problems = [issue for issue in problems if issue.subject in (query, RULES if table == 'rule' else KNOWN)]
+    lines = [f'FlowGuard rules: {len(found.rules)} in {RULES}, {len(found.known)} known in {KNOWN}, '
+             f'{len(problems)} input problems'] if query == 'rules' else []
+    if errors:
+        lines.append('intent test links are incomplete')
+        lines.extend(f'red load {error["file"]}:{error["line"]}: {error["msg"]} -> fix the intent file' for error in errors)
     for rule in rules:
         source = parse(rule.source, strict=True)
         valid, reason = catalog_authority(source, cfg, archive)
@@ -880,15 +907,18 @@ def show_catalog(cfg, query, full=False, *, found=None):
         lines.append(f'rule.{rule.id}:')
         lines.append('    ' + said.shown())
         lines.extend(_source_lines(source, valid, reason, archive, label_quote=True))
+        if rule.every_task:
+            lines.append('    scope: every task')
+        lines.extend(f'    site {site}' for site in rule.sites)
         declarations = cited.get(rule.id, ())
-        if not declarations:
+        if not declarations and not errors:
             if rule.sites:
-                lines.append('    nothing executes this rule; an edit of a place it governs prints its words')
+                lines.append('    no direct intent citation found (an edit of a place it governs prints its words)')
             else:
-                lines.append('    cited by no intent test: nothing checks this rule against code')
+                lines.append('    no direct intent citation found (ordinary tests may still cover it)')
         for item in declarations:
             lines.append(f'    cited by {item["file"]}:{item["line"]} {item["id"]}')
-            lines.append('      ' + _catalog_result(data, item))
+            lines.append('      ' + checks[item['id']])
             if rows := _literal_rows(item, full):
                 lines.append('      ' + rows)
     if compact and rules:
@@ -921,7 +951,7 @@ def show_catalog(cfg, query, full=False, *, found=None):
         display('\n'.join(lines))
         return 1
     display('\n'.join(lines))
-    return int(bool(problems))
+    return int(bool(problems or errors))
 
 
 def _named(symbol, query, spellings):
@@ -1632,14 +1662,37 @@ def _stored_text(name, raw):
     return decoded[0]
 
 
+def _request_links(cfg, row, full):
+    """Only explicit links. A later entry can itself be replaced, disputed or retired."""
+    from .sources import catalog, parse
+
+    if later := row['superseded_by']:
+        yield f'{row["id"]} is superseded by {", ".join(later)} -> review replacements and their scope'
+    if full:
+        if earlier := row['supersedes']:
+            yield f'{row["id"]} supersedes {", ".join(earlier)}'
+        found = catalog(cfg)
+        links = [f'{kind}.{item.id}' for kind, table in [('rule', found.rules), ('known', found.known)]
+                 for item in table.values() if item.source and row['id'] in parse(item.source, strict=True).rids]
+        if links:
+            yield 'cited by ' + ', '.join(links)
+        if found.issues:
+            yield 'catalog links may be incomplete -> python -m flowguard show rules'
+
+
 def _choice_view(cfg, identifier, row):
     """`show R106` of a choice: the owner's reply (or that they selected with no words of their own), the options the agent
     offered as the agent's words, and the option text each pick is."""
     def block(name, raw):
         text = _stored_text(name, raw)
         return text if text.endswith(('\n', '\r')) else text + '\n'
-    said = ("the owner selected, with no words of their own:" if row['reply'] == 'selected' else "the owner's reply:")
-    return (f'OWNER {identifier} chose among options the agent offered\n{said}\n'
+    if row['unverified']:
+        title = f'STORED {identifier} (original unverifiable here)'
+        said = 'selection without a typed reply:' if row['reply'] == 'selected' else 'stored reply:'
+    else:
+        title = f'OWNER {identifier} chose among options the agent offered'
+        said = "the owner selected, with no words of their own:" if row['reply'] == 'selected' else "the owner's reply:"
+    return (f'{title}\n{said}\n'
             + block(f'.flowguard/requests/{identifier}.md', read_request_bytes(cfg.root, identifier))
             + f"options the agent offered (the agent's words, not the owner's) {row['offer']}:\n"
             + block(row['offer'], read_offer_bytes(cfg.root, identifier))
@@ -1888,18 +1941,19 @@ def show(cfg, query=None, *, full=False, last=False):
     if query and REQUEST_ID.fullmatch(query):
         request = cfg.root / '.flowguard/requests' / (query + '.md')
         if _fits_path(cfg.root, request.relative_to(cfg.root).as_posix()) and request.is_file():
-            row = owner_word(cfg.root, query)
+            row = request_state(cfg.root, query)
             if row and not row.get('edited') and not row.get('invalid'):
-                if row.get('retired'):
-                    print(f'RETIRED {query}: not the owner\'s words; original bytes remain in the archive.')
-                    return 0
-                if row['retire_note'].startswith('retire record unverified:'):
-                    print(f'{query}: {row["retire_note"]}')
+                if row.get('retired') or row['retire_note'].startswith('retire record unverified:'):
+                    title = (f'RETIRED {query}: not the owner\'s words; original bytes remain in the archive.'
+                             if row['retired'] else f'{query}: {row["retire_note"]}')
+                    print(title, *_request_links(cfg, row, full), sep='\n')
                     return 0
                 if row['kind'] == 'choice':
-                    print(_choice_view(cfg, query, row))
-                    return 0
-                print(f'OWNER {query}\n' + _stored_text(f'.flowguard/requests/{query}.md', request.read_bytes()))
+                    body = _choice_view(cfg, query, row)
+                else:
+                    title = f'STORED {query} (original unverifiable here)' if row['unverified'] else f'OWNER {query}'
+                    body = title + '\n' + _stored_text(f'.flowguard/requests/{query}.md', request.read_bytes())
+                print(*_request_links(cfg, row, full), body, sep='\n')
                 return 0
             raise ValueError(f'{query}: stored original is not verified')
     if query:
@@ -1967,7 +2021,7 @@ def show(cfg, query=None, *, full=False, last=False):
                          item.get('doc', '') + ' ' + item['decides'], full))
             from .deps import Now, stale
             if data['results'].get(query) and (not data['deps'].get(query) or stale(data['deps'][query], Now(cfg, graph))):
-                lines.insert(1, 'cached results are stale or unverified -> run check')
+                lines.insert(1, STALE_RESULTS)
             from .differences import display      # copy pointers carry project names: escape what the console cannot show
             display('\n'.join(line for line in lines if line))
             return int(bool(data['summary']['errors']))
@@ -5105,10 +5159,14 @@ def requests(cfg, options):
         for location in request_checkout_lines(cfg.root):
             print(f'  {location}')
         for item in items:
-            state = ('retired' if item.get('retired') else 'superseded' if item.get('superseded_by') else 'stored')
+            state = 'retired' if item.get('retired') else 'stored'
             if item.get('invalid') or item.get('edited'):
                 state = item.get('invalid') or item.get('edited')
             else:
+                if item['superseded_by']:
+                    state = ('retired, ' if item['retired'] else '') + 'superseded by ' + ', '.join(item['superseded_by'])
+                if item['supersedes']:
+                    state += ' (supersedes ' + ', '.join(item['supersedes']) + ')'
                 if item['retire_note']:
                     state += (' (' + item['retire_note'] + ')' if item['retired'] else '; ' + item['retire_note'])
                 if item['unverified']:

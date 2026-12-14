@@ -197,7 +197,7 @@ A function's node view (`show module:qual`, `show path:function`, and each of th
 A function's view and an anchor's end with the static copy search: its candidates, or the reason it did not run, once (an anchor whose copies are in several languages the map reads no decision sites in names them in one line, `copies not searched: the map reads no decision sites in typescript and tsx code`): `copies not searched: the map reads no decision sites in typescript code` for a TS, TSX or JS function (the map reads decision sites only in Python code, so binding changes nothing there),
 `copies not searched: no readable decision sites -> bind the real decision function` for a Python function without one that no anchor marks, and `copies not searched: no readable decision sites` for one an anchor marks already. When the map knows the name itself (what it read about it, a model or table, a field, a function it names), the names that only share a word with it wait for `--full`; otherwise they follow their `word matches` line, cut to `screen_lines` with the rest.
 The last line counts every line `--full` adds below the last one shown, the `word matches` line included, and says how many of them only share a word when that line is not shown (`... 1049 more lines, 982 of them only share a word with CapacityCalendarEntry.value: python -m flowguard show CapacityCalendarEntry.value --full lists them all`); the last run's lines that their own count line counts are not counted again, unless that line is cut away too.
-Read these instead of a document's table, which may be out of date; `show rules`, `show rule.<id>` and `show known.<id>` list `.flowguard/rules.toml` and `.flowguard/known.toml` with each source's state, the intent rules citing a rule, an entry's sites and what the last run said of its finding. Old observations are labelled historical and become stale after source changes.
+Use `show rules --full`, `show rule.<id>` and `show known.<id>` to inspect `.flowguard/rules.toml` and `.flowguard/known.toml` with each source's state, the intent rules citing a rule, an entry's sites and what the last run said of its finding. Old observations are labelled historical and become stale after source changes.
 
 A function view separates production callers, test callers and module code. A module entry counts call sites and names their line range. `--full` lists each caller and its call lines. JavaScript and TypeScript calls through a unique member of a known object, class, import or lexical `this` count as resolved. The view marks the `this` sites. Separately, a `matched by name only` line can show unresolved dotted calls and their original spellings, locations and number of possible namesakes.
 The default lists up to three examples. These examples do not add graph edges. JSX tags that identify a component appear in `rendered by` and do not enter call trees or operation checks.
@@ -251,7 +251,15 @@ A delegated agent can take a question for the owner to the coordinator. For a co
 
 ## Where rule fields come from
 
-`show rules` and `show rule.<id>` identify the catalog's wording and the checked citation separately. A verified citation can say `(quote found in R1)`, `(quote found in the option R2 picked: the agent's option, the owner's pick)`, or `(sentence found in SPEC.md)`. Each citing intent test has a file, line, and last recorded pytest result. When there is no citation the view says `cited by no intent test: nothing checks this rule against code`.
+`show rules --full` and `show rule.<id>` separate wording, scope and citation.
+Look for `(quote found in R1)`, `(quote found in the option R2 picked)`,
+or `(sentence found in SPEC.md)`. Each citing intent test shows its file, line and last result or a warning
+to recheck stale evidence. An unreadable declaration makes this list incomplete.
+`no direct intent citation found (ordinary tests may still cover it)` leaves ordinary coverage open.
+
+`show R1 --full` lists direct replacements and catalog entries citing R1. Check each replacement's source and scope.
+A copy without evidence of the original shows `STORED`. A retired successor cannot authorize a change.
+Use `--supersedes` only for a whole replacement. If new orders change, retain the earlier citation for old orders.
 A declaration's view and the catalog entry show up to three literal row inputs per declaration. `--full` lists them all. For a plain `req add` reply shorter than 40 bytes, the receipt identifies `--offer` as the way to keep the options with the reply.
 
 A rule runs only Python functions: one bound to a TS/JS function is red (`... is not Python: a rule runs only Python functions`), and TS/JS copies are compared by `same` alone. A rule bound to an anchor (`anchor="NAME"`) reads its fields, in this order:

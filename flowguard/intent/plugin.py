@@ -3565,8 +3565,7 @@ def _verify(session, exitstatus):
         if complete:
             from .deps import Now, record
             fresh = {result['rule'] for result in state.results.values() if result['rule'] is not None}
-            now, found = Now(state.cfg, mapping), {}    # one session's digests for every result
-            now.archive = state.engine.archive
+            now, found = Now(state.cfg, mapping, archive=state.engine.archive), {}
             for rid in fresh:
                 declaration = model.rules.get(rid) or model.flows.get(rid)
                 if _refused(model, declaration):

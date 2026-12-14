@@ -203,10 +203,116 @@ def test_show_without_original_fact_keeps_sidecar_comparison(tmp_path, capsys):
     copied = tmp_path / 'copy'
     shutil.copytree(original, copied, ignore=shutil.ignore_patterns('.git', 'cache'))
     code, output, errors = call(copied, capsys, 'show', 'Rtarget')
-    assert (code, output, errors) == (0, 'OWNER Rtarget\noriginal copied words\r\n\n', '')
+    assert (code, output, errors) == (0, 'STORED Rtarget (original unverifiable here)\noriginal copied words\r\n\n', '')
     (copied / '.flowguard/requests/Rtarget.md').write_bytes(b'changed copied words')
     code, output, errors = call(copied, capsys, 'show', 'Rtarget')
     assert code == 2 and not output and 'stored original is not verified' in errors
+
+
+def test_show_replacement_links_do_not_choose_an_authority_or_revive_retired_words(tmp_path, capsys):
+    from flowguard.map.requests import retire_request, store_request
+
+    store_request(tmp_path, b'Keep exports private.', identifier='R1')
+    store_request(tmp_path, b'Draft text.', identifier='R2', supersedes=['R1'])
+    store_request(tmp_path, b'Ask before sharing.', identifier='R3', supersedes=['R1'])
+    store_request(tmp_path, b'Ask the author.', identifier='R4', supersedes=['R3'])
+    store_request(tmp_path, b'Do not use the draft.', identifier='R5', supersedes=['R2'])
+    retire_request(tmp_path, 'R2')
+    (tmp_path / '.flowguard/rules.toml').write_text(
+        """[rule.export]
+text = "Private exports."
+source = 'R1 "Keep exports private."'
+""")
+    code, old, err = call(tmp_path, capsys, 'show', 'R1')
+    assert (code, err) == (0, '')
+    assert 'superseded by R2, R3' in old and old.endswith('OWNER R1\nKeep exports private.\n')
+    assert 'Draft text.' not in old and 'R4' not in old
+    assert 'RETIRED R2' in call(tmp_path, capsys, 'show', 'R2')[1]
+    retired = call(tmp_path, capsys, 'show', 'R2', '--full')[1]
+    assert 'RETIRED R2' in retired and 'superseded by R5' in retired and 'Draft text.' not in retired
+    copied = tmp_path / 'copy'
+    shutil.copytree(tmp_path / '.flowguard/requests', copied / '.flowguard/requests')
+    uncertain = call(copied, capsys, 'show', 'R2', '--full')[1]
+    assert 'retire record unverified' in uncertain and 'superseded by R5' in uncertain and 'Draft text.' not in uncertain
+    middle = call(tmp_path, capsys, 'show', 'R3', '--full')[1]
+    assert 'supersedes R1' in middle and 'superseded by R4' in middle
+    listed = call(tmp_path, capsys, 'req', 'list')[1]
+    assert 'superseded by R2, R3' in listed and 'supersedes R3' in listed
+    assert 'superseded by R5' in listed
+    for query in ('rule.export', 'rules'):
+        shown = call(tmp_path, capsys, 'show', query, '--full')[1]
+        assert 'R1 is superseded by R2, R3' in shown and 'review replacements and their scope' in shown
+        assert 'update it from' not in shown and 'Draft text.' not in shown
+
+
+def test_request_details_distinguish_shared_origins_from_a_later_partial_change(tmp_path, capsys):
+    from flowguard.map.requests import store_request
+
+    store_request(tmp_path, b'Keep signed terms. Use calendar days.', identifier='R1')
+    store_request(tmp_path, b'New contracts use working days.', identifier='R2')
+    (tmp_path / '.flowguard/rules.toml').write_text("""
+[rule.signed]
+text = "Keep signed terms."
+source = 'R1 "Keep signed terms."'
+[rule.old-days]
+text = "Use calendar days for old contracts."
+source = 'R1 "Use calendar days."'
+[rule.new-days]
+text = "New contracts use working days."
+source = 'R2 "New contracts use working days."'
+""")
+    old = call(tmp_path, capsys, 'show', 'R1', '--full')[1]
+    assert 'cited by rule.signed, rule.old-days' in old and 'rule.new-days' not in old
+    assert 'superseded' not in old and old.endswith('OWNER R1\nKeep signed terms. Use calendar days.\n')
+    new = call(tmp_path, capsys, 'show', 'R2', '--full')[1]
+    assert 'cited by rule.new-days' in new and 'rule.old-days' not in new
+
+
+def test_unverifiable_choice_keeps_attribution_and_offers_separate(tmp_path, capsys):
+    from flowguard.map.requests import store_choice
+
+    source = tmp_path / 'source'
+    source.mkdir()
+    store_choice(source, b'A', b'A. Hold\nB. Ship\n', ['A. Hold'], identifier='R1')
+    copy = tmp_path / 'copy'
+    shutil.copytree(source, copy, ignore=shutil.ignore_patterns('.git', 'cache'))
+    code, text, err = call(copy, capsys, 'show', 'R1', '--full')
+    assert (code, err) == (0, '')
+    assert text.splitlines()[:3] == ['STORED R1 (original unverifiable here)', 'stored reply:', 'A']
+    assert "the agent's words" in text and text.endswith('picked: "A. Hold"\n')
+
+
+@pytest.mark.parametrize('encoding', ['utf-8', 'utf-16', 'utf-32'])
+def test_request_details_respect_json_encodings_and_escaped_links(tmp_path, capsys, encoding):
+    from flowguard.map.requests import store_request
+
+    store_request(tmp_path, b'Use the old terms.', identifier='R1')
+    store_request(tmp_path, b'New terms.', identifier='R2', supersedes=['R1'])
+    sidecar = tmp_path / '.flowguard/requests/R2.json'
+    text = sidecar.read_text().replace('"R1"', r'"\u00521"')
+    sidecar.write_bytes(text.encode(encoding))
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'add', '.flowguard/requests')
+    git(tmp_path, 'commit', '-qm', 'Import records')
+    assert 'R1 is superseded by R2' in call(tmp_path, capsys, 'show', 'R1')[1]
+
+
+def test_reading_an_id_that_occurs_in_another_choice_does_not_read_its_words(tmp_path, capsys, monkeypatch):
+    from flowguard.map import requests
+
+    requests.store_request(tmp_path, b'Original record.', identifier='R1')
+    requests.store_request(tmp_path, b'Older draft.', identifier='R9')
+    requests.store_choice(tmp_path, b'First', b'R1\nR2\n', ['R1'], identifier='R10', supersedes=['R9'])
+    reads = []
+    inspect = requests.inspect_integrity
+
+    def track(root, path):
+        reads.append(path.name)
+        return inspect(root, path)
+
+    monkeypatch.setattr(requests, 'inspect_integrity', track)
+    assert call(tmp_path, capsys, 'show', 'R1') == (0, 'OWNER R1\nOriginal record.\n', '')
+    assert 'R1.md' in reads and 'R10.md' not in reads
 
 
 OFFER = '要怎么处理旧的 PSP 字段？\nA. 先保留一个版本，并在 CHANGELOG 写迁移\nB. 直接删除\n'.encode()

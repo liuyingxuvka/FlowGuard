@@ -113,7 +113,7 @@ def test_a_strict_request_source_holds_only_for_current_stored_exact_words(tmp_p
         False, '"Members pay less than others." is not in R1 -> quote the stored words exactly')
     assert _authority(cfg, 'R9 "x"') == (False, "R9 is not stored -> store the owner's words with python -m flowguard req add - --id R9")
     store_request(tmp_path, b'Members pay half.\n', identifier='R2', supersedes=['R1'])
-    assert _authority(cfg, 'R1 "Members pay\nless than others."') == (False, "R1 is superseded by R2 -> update it from R2's words")
+    assert _authority(cfg, 'R1 "Members pay\nless than others."') == (False, "R1 is superseded by R2 -> review replacements and their scope")
     retire_request(tmp_path, 'R2')
     assert _authority(cfg, 'R2 "Members pay half."') == (False, "R2 was retired as not the owner's words -> quote the owner's own words")
 
@@ -259,7 +259,7 @@ def test_a_supersession_stored_in_this_task_is_new_and_one_stored_before_it_is_n
     found = _source_findings(tmp_path, base)['source:rule.members']
     # D27: the owner's new words, stored in this task, replace the cited ones: red (a sanctioned 0 -> 1).
     assert found.fresh == frozenset({''}) and found.parts[0][2:] == (
-        'R14 is superseded by R15 (stored in this task)', "update it from R15's words"), found.parts
+        'R14 is superseded by R15 (stored in this task)', "review replacements and their scope"), found.parts
     base = _commit(tmp_path, message='R15 stored')
     found = _source_findings(tmp_path, base)['source:rule.members']
     assert found.fresh == frozenset() and found.parts[0][2] == 'R14 is superseded by R15', found.parts
@@ -693,7 +693,7 @@ def test_stored_owner_bytes_that_are_no_text_are_the_problem_of_the_source_that_
     assert sources.source_state(engine, rule, rule.quote) == ('grey', unreadable)
     # Following the step: their words stored again as UTF-8 text supersede R1, and the source names the new record.
     store_request(tmp_path, 'Loans last three däys.\n'.encode(), identifier='R7', supersedes=['R1'])
-    assert _authority(cfg, 'R1 "three"') == (False, "R1 is superseded by R7 -> update it from R7's words")
+    assert _authority(cfg, 'R1 "three"') == (False, "R1 is superseded by R7 -> review replacements and their scope")
     assert _authority(cfg, 'R7 "three däys"') == (True, 'owner R7')
 
 
@@ -1055,7 +1055,7 @@ def test_a_catalog_rule_citing_a_pick_is_a_source_finding_when_the_pick_does_not
         '    source: owner R106 picked: "先保留一个版本" (the agent\'s option, the owner\'s pick) '
         '(quote found in the option R106 picked)',
         '    original: Git first commit',
-        '    cited by no intent test: nothing checks this rule against code']
+        '    no direct intent citation found (ordinary tests may still cover it)']
 
 
 def test_an_intent_rule_citing_a_pick_holds_and_depends_on_the_offer(tmp_path):

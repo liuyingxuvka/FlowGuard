@@ -785,7 +785,7 @@ def _request_problem(cfg, archive, rid, quote, matches, revision, baseline, pick
     if later:
         stored = baseline is not None and revision is None and any(_added(cfg, baseline, other) for other in later)
         return (f'{rid} is superseded by {", ".join(later)}' + (' (stored in this task)' if stored else ''),
-                f"update it from {later[0]}'s words")
+                'review replacements and their scope')
     if raw is None or record is None:
         return f'{rid} was not stored then', store
     choice = record['kind'] == 'choice'
