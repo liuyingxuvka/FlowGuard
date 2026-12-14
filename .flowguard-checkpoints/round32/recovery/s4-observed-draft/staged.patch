@@ -1,0 +1,1476 @@
+diff --git a/.flowguard/ledger.toml b/.flowguard/ledger.toml
+index b3713912c643a7c9a648ae475b07196f480cad3b..da187146f96b8f1d41e5cc3d1ceb3ebbfdf37b19 100644
+--- a/.flowguard/ledger.toml
++++ b/.flowguard/ledger.toml
+@@ -720,6 +720,16 @@ count = 1
+ reason = "Report a failed monitoring cleanup, discard its incomplete evidence and preserve any exception already raised by the project."
+ rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+ 
++["flowguard/intent/runtime.py:HandlerReach.bind_entries:(RuntimeError, ValueError, OSError)"]
++count = 1
++reason = "A rejected local entry probe leaves the edited-function count unavailable with the original error. Project calls still run."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
++["flowguard/intent/vitest.py:_untested_edits:OSError"]
++count = 1
++reason = "A missing or unreadable edited file invalidates the count. Report the read error without changing the test outcome."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
+ ["flowguard/intent/runtime.py:HandlerReach.bind:(RuntimeError, ValueError, OSError)"]
+ count = 1
+ reason = "When local instruction monitoring fails, report its error and withhold handler evidence. An unknown position cannot mean an untested handler."
+diff --git a/flowguard/adapters/vitest/index.mjs b/flowguard/adapters/vitest/index.mjs
+index f66221e3079d47325d364c5c866fa51d5583c656..80f1ac3a58298f79870ee30a8e3eccbdad48bec3 100644
+--- a/flowguard/adapters/vitest/index.mjs
++++ b/flowguard/adapters/vitest/index.mjs
+@@ -73,23 +73,36 @@ function sourceMap(code, file, starts, inserts) {
+   return { version: 3, sources: [file], sourcesContent: [code], names: [], mappings };
+ }
+ 
+-function insertHandlers(code, reach, offset, add) {
++function insertReach(code, handlers, edits, offset, add) {
+   // An earlier plugin may have changed this module since preparation. Register only the exact parsed source.
+   const source = code.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+-  if (createHash('sha256').update(source).digest('hex') !== reach.sha || !reach.entry) return;
++  const digest = createHash('sha256').update(source).digest('hex');
++  const reach = handlers || edits;
++  if (reach.sha !== digest || !reach.entry) return;
+   const start = offset(reach.entry);
+-  if (!(start >= 0 && start < code.length) || reach.sites.some(({ at }) => !at || code[offset(at) - 1] !== '{')) return;
++  if (!(start >= 0 && start < code.length)) return;
++  const sites = [];
++  if (handlers && handlers.sites.every(({ at }) => at && code[offset(at) - 1] === '{')) sites.push(...handlers.sites);
++  if (edits && edits.sha === digest) sites.push(...edits.sites);
++  if (!sites.length) return;
+ 
+   // A catch parameter or a block binding can shadow globalThis. Use a fresh module binding, hoisted for cycles.
+   const identifiers = code.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g,
+     (_, wide, unit) => String.fromCharCode(parseInt(wide ?? unit, 16)));
+   let name = '__flowguardReach';
+   while (identifiers.includes(name)) name += '_';
+-  const ids = reach.sites.map(({ id }) => JSON.stringify(id).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
++  const ids = sites.map(({ id }) => JSON.stringify(id).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
+   // Capture the worker callback before tests can replace globals. A function copied as text has no module binding.
+   const install = `${RECORDER}?.registerHandlers?.([${ids.join(',')}])`;
+   add(start, `;function ${name}(id){${RECORDER}?.reach?.(id)};${name}=${install};`);
+-  reach.sites.forEach(({ at }, index) => add(offset(at), `if(typeof ${name}==="function")${name}(${ids[index]});`));
++  sites.forEach(({ at, end }, index) => {
++    const hit = `typeof ${name}==="function"&&${name}(${ids[index]})`;
++    if (end) {
++      // A concise arrow still returns its original expression, including an object literal.
++      add(offset(at), `(${hit},`);
++      add(offset(end), ')');
++    } else add(offset(at), `;${hit};`);
++  });
+ }
+ 
+ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, runStarted }) {
+@@ -105,7 +118,7 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds,
+   let viteRoot = root, injected = false;
+   const available = typeof process.getBuiltinModule === 'function';
+   const provide = { flowguardRunStarted: runStarted ?? null };
+-  if (plan.reach) provide.flowguardHandlerReach = true;
++  if (plan.reach || Object.values(plan.files).some(entry => entry.edits)) provide.flowguardHandlerReach = true;
+   const lookup = (id) => {
+     const key = normalize(id, windows);
+     if (files.has(key)) return files.get(key);
+@@ -197,15 +210,16 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds,
+       if (!available || id.includes('\0')) return null;
+       const entry = lookup(id);
+       if (!entry) return null;
+-      const handlers = plan.reach && entry.reach?.safe;
++      const handlers = plan.reach && entry.reach?.safe && entry.reach;
++      const edits = entry.edits?.safe && entry.edits;
+       // A query may import a second instance of the same source. Observe exact matches only, never wrap variants.
+       const points = id.includes('?') ? [] : entry.points;
+-      if (!handlers && !points.some((point) => point.recordable !== false)) return null;
++      if (!handlers && !edits && !points.some((point) => point.recordable !== false)) return null;
+       const starts = [0, ...Array.from(code.matchAll(LINE_END), (ending) => ending.index + ending[0].length)];
+       const offset = ([line, column]) => starts[line - 1] + column + (line === 1 && code.startsWith('\ufeff') ? 1 : 0);
+       const inserts = new Map(), bindings = new Set();
+       const add = (at, text) => inserts.set(at, (inserts.get(at) ?? '') + text);
+-      if (handlers) insertHandlers(code, entry.reach, offset, add);
++      if (handlers || edits) insertReach(code, handlers, edits, offset, add);
+       for (const point of points) {
+         if (point.recordable === false) continue;
+         if (point.form === 'const') {
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index fdb4dd6e4adca3cdf6c4203b0d4de90b872c13f8..72bde091c886a1acd15f1419b4cc47ac0f821e8c 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2839,6 +2839,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
+     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
+                                           kind=kind, title=heading, seconds=seconds, tests_line=tests_line,
+                                           pytest_internal_errors=internal_errors,
++                                          untested_edits=signals.untested_edits(reports.edit_batches),
+                                           compared=tuple(dict.fromkeys(reports.copy_comparisons)),
+                                           timing=_agreement_timing(coverage_seconds, seconds, 'check', found,
+                                                                    reports.changed_points),
+diff --git a/flowguard/intent/imports.py b/flowguard/intent/imports.py
+index b9524c360a6e76451a5fcc1b3d91d81b5ff02e35..8735f454ae2a33bbccfa94671e5628cabf5345a4 100644
+--- a/flowguard/intent/imports.py
++++ b/flowguard/intent/imports.py
+@@ -62,6 +62,24 @@ def loaded_outside(module=None):
+     return {name: (path, loader) for name, (path, _, loader) in _finder.outside.items()}
+ 
+ 
++def unverified_instances(root, files):
++    """An additional import by path can bypass the probes on the original module."""
++    if not files:
++        return
++    paths = {(root / file).resolve(): file for file in files}
++    names = {path.name for path in paths}
++    for name, module in tuple(sys.modules.items()):
++        if type(module) is not ModuleType:
++            continue
++        filename = vars(module).get('__file__')
++        if type(filename) is not str or os.path.basename(filename) not in names:
++            continue
++        verified = _finder.loaded.get(name)
++        if verified is None or verified[2] is not module:
++            if file := paths.get(Path(filename).resolve()):
++                yield file
++
++
+ def project_path(filename):
+     """`filename` as the reports name a file: relative to the project this finder imports for (its root, else the
+     pytest host), with forward slashes; the filename itself outside both."""
+@@ -104,12 +122,7 @@ def observe_imports(root, callback, *, unwatched=(), before_exec=None):
+ 
+ class _Source(machinery.SourceFileLoader):
+     def exec_module(self, module):
+-        self._pending = [before for root, _, before in tuple(_finder.observers)
+-                         if before is not None and _finder.project(self.path, root)]
+-        try:
+-            super().exec_module(module)
+-        finally:
+-            self._pending = ()
++        super().exec_module(module)
+         _notify(module)
+ 
+     def get_code(self, fullname):
+@@ -130,9 +143,10 @@ class _Source(machinery.SourceFileLoader):
+             code = self.source_to_code(source, self.path)
+             if not sys.dont_write_bytecode:
+                 self.set_data(cached, _bootstrap_external._code_to_hash_pyc(code, fingerprint, checked=True))
+-        for callback in getattr(self, '_pending', ()):
+-            callback(self.path, code, source)
+-        self._pending = ()
++        # runpy.run_module obtains code directly, without calling exec_module.
++        for root, _, before in tuple(_finder.observers):
++            if before is not None and _finder.project(self.path, root):
++                before(self.path, code, source)
+         return code
+ 
+ 
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index 712b237664ebc0a2ea67e002dc0e7a6d0508da6a..392caa566ce926eaee2ab34b2b81665c44926b2f 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -51,6 +51,7 @@ class SignalReports(list):
+         self.static = {}
+         self.deliveries = []
+         self.pytest_batches = []
++        self.edit_batches = []
+         self.agreement_results = set()
+         self.agreement_seconds = 0.0
+         self.changed_points = {}        # the changed agreement functions the batches observed, function -> file
+@@ -1024,15 +1025,18 @@ class Observations:
+         # A before/after comparison is due for a function whose sealed run changed, not for its unchanged neighbours.
+         for point in self.points.values():
+             point['changed'] = (point['file'] in self.files or point['file'] in imported) and reaches(point['file'], point['qual'])
+-        # The changed functions that are no agreement: what this change touches (`delivery`: a known entry or a finding
+-        # naming one counts, also one that reads a constant this change alters), never observed or compared (7.0).
++        # An imported constant touches a reader too. Only a direct edit outside an agreement gets an
++        # entry probe. Its inputs and results are never collected or compared.
+         self.edited_functions = set()
++        self.edit_sites = {}
++        self.edit_result = dict(unavailable='entry observation did not finish')
+         if graph is not None:
+             # The existing map supplies module ownership for a rule's home that no flowguard comment names: the one
+             # changed function without a comment that becomes a point. 7.0 compares no other function before and after.
+             # The running FlowGuard never observes its own observation code: hooking the
+             # changed Runtime.observe (or a replay helper) re-enters itself without end.
+-            tool, own = Path(__file__).resolve().parents[1], {}
++            from ..map.common import is_test_file
++            tool, own, eligible = Path(__file__).resolve().parents[1], {}, {}
+             for row in graph.nodes():
+                 if (row['file'] not in self.files and row['file'] not in imported) or row['kind'] not in ('function', 'method') \
+                         or not state.is_project(str(self.cfg.root / row['file'])):
+@@ -1042,6 +1046,9 @@ class Observations:
+                 if own[row['file']]:
+                     continue
+                 node, why = function(row['file'], row['qual'])
++                if (row['file'] in self.files and row['id'] not in self.rules and row['id'] not in self.points
++                        and row['file'] not in self.unparsed and not is_test_file(row['file'])):
++                    eligible.setdefault(row['file'], set()).add(row['qual'])
+                 if node is None or not why:
+                     continue
+                 if row['id'] not in self.rules:
+@@ -1054,6 +1061,19 @@ class Observations:
+                 self.points.setdefault(row['id'], dict(anchor=None, parameters=params, target=row['id'], file=row['file'],
+                                                        module=row['module'], qual=row['qual'], name=row['qual'], kind='sensor',
+                                                        node=node, changed=True, why=why))
++            for file, names in eligible.items():
++                tree, old = parsed(file)
++                # Pair exact bodies first. E.g. a setter and a getter have one name but different entries.
++                before = Counter((qual, _dumped(node, dumps)) for qual, node in _functions(old, nested=True) if qual in names)
++                for qual, node in _functions(tree, nested=True):
++                    if qual not in names:
++                        continue
++                    key = qual, _dumped(node, dumps)
++                    if before[key]:
++                        before[key] -= 1
++                    else:
++                        first = node.decorator_list[0].lineno if node.decorator_list else node.lineno
++                        self.edit_sites.setdefault(file, {})[qual, first] = f'{file}:{node.lineno} {qual}'
+         for point in self.points.values():
+             if point['anchor'] is None and '.' in point['qual'] and point['target'] not in self.rules:
+                 location = self._place(point['target'])
+@@ -1064,6 +1084,18 @@ class Observations:
+             self.by_file.setdefault(point['file'], []).append(point)
+         self.modules = frozenset(point['module'] for points in self.by_file.values() for point in points)
+ 
++    def edit_receipt(self, tests):
++        """A detail of this run alone. Never turn a partial recording into a claim about missed tests."""
++        from .signals import complete_pytest_observation
++        if not self.edit_sites:
++            return None
++        if not hasattr(sys, 'monitoring'):
++            return dict(unavailable='requires Python 3.12 or newer')
++        if (self.state.mode or self.state.session_errors or 'ended early' in self.state.selection
++                or not tests or not complete_pytest_observation(tests, selected_only=True)):
++            return dict(unavailable='incomplete pytest test results')
++        return self.edit_result
++
+     def _map(self):
+         """The session's map, or None when it cannot be built (a reader whose extra is not installed, Git, the
+         cache, a pyproject.toml its import roots read) or could not be read when the session began (`map_error`, not
+@@ -1083,13 +1115,16 @@ class Observations:
+         return None
+ 
+     @contextmanager
+-    def _handler_inputs(self):
++    def _handler_inputs(self, *, edits=None, handlers=True):
+         """Guard only reads for optional evidence. Project imports and tests run outside this guard."""
+         from ..map.common import MapError
+         try:
+             yield
+         except (MapError, OSError) as error:
+-            self._unchecked('handler observation', [str(error)])
++            if edits is not None:
++                edits.edit_error = str(error)
++            if handlers:
++                self._unchecked('handler observation', [str(error)])
+ 
+     def _handler_plan(self):
+         from ..map.common import git_head
+@@ -1114,30 +1149,46 @@ class Observations:
+         """One binding per loaded module, independent of test order and of the copy recorder."""
+         from importlib.util import source_hash
+         from ..map.common import content_digest
+-        from .imports import observe_imports, imported_hash
++        from . import signals
++        from .imports import observe_imports, imported_hash, unverified_instances
+         from .runtime import HandlerReach, module_codes
+-        plan = self._handler_plan()
+-        if plan is None:
++        plan = None if self.state.deselected_tests else self._handler_plan()
++        if plan is None and not self.edit_sites:
+             yield
+             return
+-        sites, evidence = plan
++        sites, evidence = plan or ({}, None)
++        unobserved = set(self.edit_sites)
+ 
+         def bind(filename, module, source=None):
+-            if not filename or (file := self.cfg.rel(filename)) not in sites:
++            if not filename:
+                 return
+-            with self._handler_inputs():
++            file = self.cfg.rel(filename)
++            targets, edits = sites.get(file, {}), self.edit_sites.get(file, {})
++            if not targets and not edits:
++                return
++            with self._handler_inputs(edits=reach if edits else None, handlers=bool(targets)):
+                 path = self.cfg.root / file
+                 if source is None:
+                     source = path.read_bytes()
+                     if imported_hash(path, name=module.__name__) != source_hash(source):
+-                        reach.issues.append(f'{file} changed since import')
++                        if edits:
++                            reach.edit_error = f'{file} changed since import or used another loader'
++                        if targets:
++                            reach.issues.append(f'{file} changed since import')
+                         return
+-                if content_digest(path, data=source) != evidence['sources'].get(file):
++                digest = content_digest(path, data=source)
++                if targets and digest != evidence['sources'].get(file):
+                     reach.issues.append(f'{file} differs from the planned source')
+-                    return
+-                targets = sites[file]
+-                for code in module_codes(module, {(filename, qual) for qual in targets}, exact_types=True):
+-                    reach.bind(code, targets[code.co_qualname.replace('.<locals>.', '.')])
++                    targets = {}
++                if edits and digest != self.digests[file]:
++                    reach.edit_error = f'{file} differs from the planned source'
++                    edits = {}
++                if targets:
++                    for code in module_codes(module, {(filename, qual) for qual in targets}, exact_types=True):
++                        reach.bind(code, targets[code.co_qualname.replace('.<locals>.', '.')])
++                if edits:
++                    reach.bind_entries(module, filename, file, edits)
++                    unobserved.discard(file)
+ 
+         def loaded(module):
+             bind(vars(module).get('__file__'), module)
+@@ -1148,6 +1199,22 @@ class Observations:
+                 yield
+             finally:
+                 self.reach = None
++        if self.edit_sites:
++            with self._handler_inputs(edits=reach, handlers=False):
++                unobserved.update(unverified_instances(self.cfg.root, self.edit_sites.keys() - unobserved))
++                for file in self.edit_sites:
++                    if content_digest(self.cfg.root / file) != self.digests[file]:
++                        reach.edit_error = f'{file} changed during the run'
++                        break
++            if reach.edit_error or reach.issues:
++                self.edit_result = dict(unavailable=reach.edit_error or reach.issues[0])
++            else:
++                # A file with no verified import might have run by path or in another process.
++                self.edit_result = signals.edit_summary(
++                    (label for file, group in self.edit_sites.items() if file not in unobserved
++                     for label in group.values() if label not in reach.seen), unobserved)
++        if not sites:
++            return
+         if reach.issues:
+             self._unchecked('handler observation', reach.issues)
+         elif reach.hits and ('handler observation', '') not in self.unchecked:
+@@ -1611,6 +1678,8 @@ class Observations:
+             outside, by_path = set(), set()
+             for name, (path, loader) in sorted(loaded_outside().items()):
+                 file = self.cfg.rel(path)
++                if file in self.edit_sites:
++                    self.edit_result = dict(unavailable=f'{file} loaded by path outside the observer')
+                 if not any(point['changed'] for point in self.by_file.get(file, ())):
+                     continue
+                 if imported_hash(path) is None:
+@@ -1954,7 +2023,7 @@ class Observations:
+                                 compared=[*self.compared, *self.copy_comparisons],
+                                 pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing,
+                                 function_tests={target: sorted(tests) for target, tests in self.function_tests.items()},
+-                                tests=tests, tests_line=self.tests_line)
++                                tests=tests, tests_line=self.tests_line, untested_edits=self.edit_receipt(tests))
+ 
+     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
+         """Add `what` to the finding (name, function) of this session; returns that key."""
+@@ -2521,7 +2590,7 @@ def pytest_runtestloop(session):
+         state.repeated_selection = {node: count for node, count in Counter(reported).items() if count > 1}
+ 
+     if (hasattr(sys, 'monitoring') and reported and state.previous_session is None and state.observations is not None
+-            and not state.deselected_tests and not state.start_error):
++            and not state.start_error):
+         with state.observations.handler_observation():
+             return (yield)
+     return (yield)
+@@ -3207,7 +3276,10 @@ def finish_verified(session, exitstatus):
+ def _append_pytest_batch(state):
+     collector = _SIGNALS.get()
+     if collector is not None and state.previous_session is None and state.pytest_outcome is not None:
+-        collector.pytest_batches.append(state.pytest_batch())
++        batch = state.pytest_batch()
++        collector.pytest_batches.append(batch)
++        if state.selected_tests and state.observations is not None:
++            collector.edit_batches.append(state.observations.edit_receipt(batch.tests))
+ 
+ 
+ _PACKAGE = Path(__file__).resolve().parents[1]      # FlowGuard's own code, which an internal error's line names
+diff --git a/flowguard/intent/run_report.py b/flowguard/intent/run_report.py
+index d86e69a98f62940350c5b6170746f8b46ec5fbc1..55c6ce3cc148a67bf227f9a2787591c26f5050da 100644
+--- a/flowguard/intent/run_report.py
++++ b/flowguard/intent/run_report.py
+@@ -470,6 +470,16 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
+         lines.append('tests not recorded by FlowGuard 7.0')
+     if tests_line := run.get('tests_line'):
+         lines.append(tests_line)
++    if edits := run.get('untested_edits'):
++        if reason := edits.get('unavailable'):
++            lines.append(f'edited functions: not counted ({reason})')
++        elif missing := edits.get('missed'):
++            noun = 'function' if len(missing) == 1 else 'functions'
++            scope = 'In this Python process, ' if run['run'] != 'vitest' else ''
++            lines.append(f'{scope}{len(missing)} edited {noun} ran in no test of this run')
++            lines.extend('    ' + place for place in missing)
++        if files := edits.get('unobserved'):
++            lines.append('edited functions: not counted in ' + ', '.join(files) + ' (no verified module entry)')
+     reasons = {}
+     for _, line, detail, count, test_ids in _saved_findings(run):
+         lines.extend(_finding_line(line, locations=locations if locations is not None else {}, detail=detail))
+diff --git a/flowguard/intent/runtime.py b/flowguard/intent/runtime.py
+index 9cb0ceda574f4ad49cf7d8ccf20a99d3b61c0221..2e307aa56b5339439bbbf574ca015ef3499ad86b 100644
+--- a/flowguard/intent/runtime.py
++++ b/flowguard/intent/runtime.py
+@@ -1072,12 +1072,18 @@ def _chain(expression):
+ def _definition(fn):
+     return ast.parse(textwrap.dedent(inspect.getsource(fn))).body[0]
+ 
+-def _functions(tree, prefix=''):
++def _functions(tree, prefix='', *, nested=False):
+     for node in tree.body:
+         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+             yield prefix + node.name, node
++            if nested:
++                yield from _functions(node, prefix + node.name + '.', nested=True)
+         elif isinstance(node, ast.ClassDef):
+-            yield from _functions(node, prefix + node.name + '.')
++            yield from _functions(node, prefix + node.name + '.', nested=nested)
++        elif nested and isinstance(node, (ast.If, ast.With, ast.Try)):
++            branch = node.body + getattr(node, 'orelse', []) + getattr(node, 'finalbody', [])
++            branch += [entry for handler in getattr(node, 'handlers', []) for entry in handler.body]
++            yield from _functions(ast.Module(body=branch, type_ignores=[]), prefix, nested=True)
+ 
+ def _literal(node, constants):
+     """The value of an old module constant's right side, computed without running code or a previous module
+@@ -1373,7 +1379,8 @@ class _ObserverHub:
+                         raise RuntimeError('sys.monitoring IDs 3 and 4 are busy')
+                     mon.use_tool_id(tool, 'flowguard-runtime')
+                     self.tool = tool
+-                    for event, callback in ((mon.events.PY_START, self._start), (mon.events.PY_RESUME, self._start),
++                    self.start_callback = self._start
++                    for event, callback in ((mon.events.PY_START, self.start_callback), (mon.events.PY_RESUME, self._resume),
+                                             (mon.events.PY_THROW, self._throw), (mon.events.PY_RETURN, self._return),
+                                             (mon.events.PY_YIELD, self._return), (mon.events.PY_UNWIND, self._unwind)):
+                         mon.register_callback(self.tool, event, callback)
+@@ -1405,9 +1412,11 @@ class _ObserverHub:
+             for code, _ in record.codes.values():
+                 self.local(code)
+ 
+-    def local(self, code, *, instructions=False):
++    def local(self, code, *, instructions=False, entry=False):
+         mon = sys.monitoring
+-        extra = mon.events.INSTRUCTION if instructions else mon.events.PY_START | mon.events.PY_RETURN | mon.events.PY_YIELD
++        extra = mon.events.INSTRUCTION if instructions else mon.events.PY_START
++        if not instructions and not entry:
++            extra |= mon.events.PY_RETURN | mon.events.PY_YIELD
+         current = mon.get_local_events(self.tool, code)
+         if current | extra != current:
+             mon.set_local_events(self.tool, code, current | extra)
+@@ -1427,6 +1436,14 @@ class _ObserverHub:
+         mon = sys.monitoring
+         self.reaches.remove(reach)
+         try:
++            if reach.entries and mon.register_callback(self.tool, mon.events.PY_START, self.start_callback) is not self.start_callback:
++                reach.edit_error = 'entry observation callback was removed or replaced'
++            for key, (code, _) in reach.entries.items():
++                current = mon.get_local_events(self.tool, code)
++                if not current & mon.events.PY_START:
++                    reach.edit_error = f'entry observation removed from {code.co_qualname}'
++                elif key not in self.wanted and not any(key in other.entries for other in self.reaches):
++                    mon.set_local_events(self.tool, code, current & ~mon.events.PY_START)
+             for code, targets in reach.bindings.values():
+                 if not targets or any(other.bindings.get(id(code), (None, None))[1] for other in self.reaches):
+                     continue
+@@ -1436,6 +1453,7 @@ class _ObserverHub:
+                 else:
+                     mon.set_local_events(self.tool, code, current & ~mon.events.INSTRUCTION)
+         finally:
++            reach.entries.clear()
+             reach.bindings.clear()
+             if not self.reaches:
+                 callback = mon.register_callback(self.tool, mon.events.INSTRUCTION, None)
+@@ -1524,6 +1542,14 @@ class _ObserverHub:
+         return (entry is not None and entry[0] is code) or (record.predicate is not None and bool(record.predicate(code)))
+ 
+     def _start(self, code, offset):
++        for reach in self.reaches:
++            if entry := reach.entries.get(id(code)):
++                reach.entered(entry[1])
++                if not self.dynamic and id(code) not in self.wanted and len(self.reaches) == 1:
++                    return
++        self.dispatch(sys._getframe(1), 'call', None)
++
++    def _resume(self, code, offset):
+         self.dispatch(sys._getframe(1), 'call', None)
+ 
+     def _throw(self, code, offset, error):
+@@ -1603,7 +1629,7 @@ def _wrapped(value):
+     return link
+ 
+ 
+-def module_codes(module, wanted, *, exact_types=False):
++def module_codes(module, wanted, *, exact_types=False, declared_only=False):
+     """Code objects of `module` whose (co_filename, qualname without '<locals>') is in `wanted`.
+ 
+     Observation points are known functions; their code objects get local events,
+@@ -1668,7 +1694,13 @@ def module_codes(module, wanted, *, exact_types=False):
+             if value is None:
+                 return
+             matches = exact
+-    for value in list(vars(module).values()):
++    namespace = vars(module)
++    if declared_only:
++        # A missing or replaced definition cannot establish non-entry. Never inspect unrelated globals.
++        values = [namespace.get(name) for name in {qual.partition('.')[0] for _, qual in wanted}]
++    else:
++        values = list(namespace.values())
++    for value in values:
+         if type(type(value)) is not type or type(value) not in _INERT:
+             value_walk(value, 0)
+     return found
+@@ -1737,11 +1769,12 @@ _HUB = _ObserverHub()
+ 
+ 
+ class HandlerReach(_Record):
+-    """Observe handler body entry across ordinary tests, without replaying project calls."""
++    """Observe handler bodies and edited function entries in ordinary tests, without collecting their calls."""
+ 
+     def __init__(self, runtime):
+         super().__init__(runtime, (), None, None, False, (), True, events=[])
+         self.bindings, self.hits = {}, {}
++        self.entries, self.seen, self.edit_error = {}, set(), ''
+         self._scope = ContextVar('flowguard_handler_test', default=None)
+         self._current = None
+         self._process = os.getpid()
+@@ -1758,6 +1791,34 @@ class HandlerReach(_Record):
+             self.hits.clear()
+             self.issues.append(f'cannot stop handler observation: {failure}')
+ 
++    def bind_entries(self, module, filename, file, edits):
++        """Match the actual compiled definition, including nested scopes and same-name accessors."""
++        if not self.active:
++            return
++        wanted = {(filename, name) for name, _ in edits}
++        missing = set(edits)
++        try:
++            for code in module_codes(module, wanted, exact_types=True, declared_only=True):
++                site = code.co_qualname.replace('.<locals>.', '.'), code.co_firstlineno
++                if site in edits:
++                    missing.discard(site)
++                    if id(code) not in self.entries:
++                        _HUB.local(code, entry=True)
++                        self.entries[id(code)] = code, edits[site]
++        except (RuntimeError, ValueError, OSError) as error:
++            self.edit_error = f'cannot observe edited functions in {file}: {error}'
++            return
++        if missing:
++            self.edit_error = f'cannot identify edited functions in {file}'
++
++    def entered(self, label):
++        if _PRIVATE.get() or self._current is None or label in self.seen:
++            return
++        if self.current_test():
++            self.seen.add(label)
++        else:
++            self.edit_error = f'cannot attribute {label} to the active test'
++
+     def bind(self, code, sites):
+         """Bind all sites of one verified code object once. A match expression may be
+         evaluated even when the handler is skipped. Only a position inside its body counts."""
+@@ -1802,13 +1863,17 @@ class HandlerReach(_Record):
+             self._scope.reset(token)
+             self._current = previous
+ 
+-    def hit(self, sites):
++    def current_test(self):
+         # A context copied by an earlier test may survive that test's teardown.
+         active = self._current
+         if (active is not None and active[0] and self._scope.get() is active and not _PRIVATE.get()
+                 and active[1] == threading.get_ident() and self._process == os.getpid()):
++            return active[0]
++
++    def hit(self, sites):
++        if nodeid := self.current_test():
+             for site in sites:
+-                self.hits[site].add(active[0])
++                self.hits[site].add(nodeid)
+ 
+ 
+ @dataclass
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index ea2db76a705ca42baec7bf70729eea58ded1381d..29c14539b0e52ef710ae5c14ad9304657184dfe2 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -707,12 +707,14 @@ def _pytest_item(entry):
+     return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported, own
+ 
+ 
+-def complete_pytest_observation(tests):
++def complete_pytest_observation(tests, *, selected_only=False):
+     """All selected tests accounted for and at least one real test body observed."""
+     if not tests['selection_known'] or tests['collection_errors']:
+         return False
+     any_ran = False
+     for entry in tests['items'].values():
++        if selected_only and entry['selected'] is False and not entry.get('phases') and 'executions' not in entry:
++            continue
+         selected, ran, _, skipped, xfailed, reported, own = _pytest_item(entry)
+         if not selected or reported != selected or ran + skipped + xfailed < selected or own:
+             return False
+@@ -720,6 +722,27 @@ def complete_pytest_observation(tests):
+     return any_ran
+ 
+ 
++def edit_summary(missed, unobserved):
++    summary = {}
++    if places := sorted(missed):
++        summary['missed'] = places
++    if unobserved:
++        summary['unobserved'] = sorted(unobserved)
++    return summary or None
++
++
++def untested_edits(batches):
++    """An edit reached in any ordinary batch is not missing from the combined run."""
++    missed, unobserved = None, set()
++    for batch in batches:
++        if batch and 'unavailable' in batch:
++            return batch
++        unobserved.update((batch or {}).get('unobserved', ()))
++        absent = set((batch or {}).get('missed', ()))
++        missed = absent if missed is None else missed & absent
++    return edit_summary(missed or (), unobserved)
++
++
+ def pytest_test_report(batches, *, check=False):
+     """Title note and optional tests line, based only on ordinary evidence from this invocation."""
+     if not batches:
+@@ -2111,7 +2134,7 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_w
+ 
+ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
+              selection=None, timing=None, function_tests=None, include_families=False, tests=None, tests_line='',
+-             pytest_internal_errors=()):
++             pytest_internal_errors=(), untested_edits=None):
+     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
+     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
+     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
+@@ -2131,6 +2154,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
+         payload['timing'] = timing
+     if function_tests:
+         payload['function_tests'] = function_tests
++    if untested_edits:
++        payload['untested_edits'] = untested_edits
+     if tests is not None:
+         payload['tests'] = tests
+     if tests_line:
+diff --git a/flowguard/intent/vitest.py b/flowguard/intent/vitest.py
+index d7f9cce2036e45ec5d788e1aa757141165df3163..28090fe57c72666939b067fdc7e3149131960e20 100644
+--- a/flowguard/intent/vitest.py
++++ b/flowguard/intent/vitest.py
+@@ -910,6 +910,41 @@ def _catch_files(cfg, graph, sources):
+     return files
+ 
+ 
++def _edited_entries(rel, data, rows):
++    """Locate edited bodies in the same normalized source the reader fingerprinted. No wrappers or argument reads."""
++    from ..structure.readers.common import parse, position, walk
++    from ..structure.readers.ecma import module_statements
++    from ..structure.readers.registry import language_for
++    source, tree = parse(data, language_for(rel))
++    locate = _coordinates(source)
++    first = next(module_statements(tree.root_node), None)
++    entry = locate(first.start_byte) if first else None
++    # An escaped name can hide a module binding of globalThis used by the install expression.
++    safe = entry is not None and not tree.root_node.has_error and b'globalThis' not in source and b'\\u' not in source
++    wanted = {(row['line'], row['column'], row['raw']['declaration_kind']): row for row in rows}
++    sites = []
++    digest = _digest(source)
++    prefix = _digest((rel + '\0' + digest).encode())[:20]
++    for node in walk(tree.root_node):
++        body = node.child_by_field_name('body')
++        if body is None:
++            continue
++        row = wanted.get((node.start_point.row + 1, position(node, source)['column'], node.type))
++        if not row:
++            continue
++        site = dict(id=f'edit:{prefix}:{node.start_byte}', label=f"{rel}:{row['line']} {_member_name(row) or row['qual']}")
++        if body.type == 'statement_block':
++            # Keep "use strict" and other directives first, including in an otherwise empty block.
++            at = next(module_statements(body), None)
++            site['at'] = locate(at.start_byte if at else body.end_byte - 1)
++        elif node.type == 'arrow_function':
++            site.update(at=locate(body.start_byte), end=locate(body.end_byte))
++        else:
++            continue
++        sites.append(site)
++    return dict(sha=digest, sites=sites, entry=entry, safe=safe and len(sites) == len(rows))
++
++
+ def plan(cfg, commit, changed, key, *, reach=None):
+     """The points to observe and everything the Node adapter needs, as one JSON-ready dict. Without a baseline commit
+     (`commit` None: outside Git, before the first commit, a recorded task start this repository lacks) nothing has
+@@ -917,7 +952,7 @@ def plan(cfg, commit, changed, key, *, reach=None):
+     disagree are then red (design 4.7, D13: the title says nothing was compared). Ledger catches need no baseline."""
+     from collections import Counter
+     from contextlib import closing
+-    from ..map.common import git_blob, git_renames
++    from ..map.common import git_blob, git_renames, is_test_file
+     from ..structure import build
+     from ..structure.extract import extract
+     from .anchors import collect
+@@ -944,7 +979,7 @@ def plan(cfg, commit, changed, key, *, reach=None):
+                     homes.add(anchor.target)
+                     home_files.add(anchor.file)
+         old_sources, readers, touched, constants = {}, {}, set(), {}
+-        sources, current_nodes = {}, {}
++        sources, current_nodes, edits = {}, {}, {}
+ 
+         def source_nodes(rel, data=None):
+             if rel not in current_nodes:
+@@ -992,15 +1027,20 @@ def plan(cfg, commit, changed, key, *, reach=None):
+             # what this change touches (a known entry's site, D31): a declaration it adds, edits or removes
+             touched.update(modules[rel] + ':' + row['qual'] for row in now['nodes'] if prior.get(row['qual']) != row['fp'])
+             touched.update(modules[rel] + ':' + qual for qual in prior.keys() - {row['qual'] for row in now['nodes']})
+-            if homes:
+-                for row in current_nodes[rel].values():
+-                    ident = modules[rel] + ':' + row['qual']
+-                    fingerprint = _function_fingerprint(row)
+-                    if prior_functions[fingerprint]:
+-                        prior_functions[fingerprint] -= 1
+-                    elif ident in homes and ident not in wanted:
+-                        name = _member_name(row) or row['qual']
+-                        wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
++            production = not (is_test_file(rel) or is_test_rel(rel) or before.get('parse_error'))
++            edited = []
++            for row in current_nodes[rel].values():
++                ident = modules[rel] + ':' + row['qual']
++                fingerprint = _function_fingerprint(row)
++                if prior_functions[fingerprint]:
++                    prior_functions[fingerprint] -= 1
++                elif ident in homes and ident not in wanted:
++                    name = _member_name(row) or row['qual']
++                    wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
++                elif production and ident not in wanted:
++                    edited.append(row)
++            if edited:
++                edits[(cfg.root / rel).as_posix()] = _edited_entries(rel, data, edited)
+         # A possible rule's home that reads a constant this change alters, in its own file or through an import (also
+         # through a constant of its file that reads it, CAP = LIMIT + 1), is planned as an edit of its code is, as
+         # pytest observes a rule's home that reads one (`plugin.Observations`). No other function is planned for it.
+@@ -1084,6 +1124,8 @@ def plan(cfg, commit, changed, key, *, reach=None):
+             reach = _reach_context(cfg)
+         files = _catch_files(cfg, graph, sources) if reach else {}
+         header = dict(reach=reach) if files else {}
++        for path, edit in edits.items():
++            files.setdefault(path, dict(points=[]))['edits'] = edit
+     groups = {}
+     for point in points:
+         if point['anchored']:
+@@ -1157,9 +1199,7 @@ def _issue(fields):
+                         detail=tuple(fields['detail']), parts=parts))
+ 
+ 
+-# Why a vitest run observes nothing: a `same NAME` mark in a test file is observed only as a rule's possible home, when
+-# this change edits it or a constant it reads.
+-OFF = 'no functions to observe in this change (no flowguard: same NAME mark outside test code, and no edited one in it)'
++OFF = 'no edited functions, agreement calls or ledger catches to observe in this package'
+ 
+ 
+ def _unloadable(cfg):
+@@ -1172,7 +1212,7 @@ def _unloadable(cfg):
+ def prepare(root, package=None):
+     """{'status': 'on', 'plan', 'adapter', 'seconds', 'started'} with this vitest run's plan and lease stamp, or
+     {'status': 'off', 'reason',
+-    'seconds'} for a run that has nothing to observe (no in-package ledger catches, no `same NAME` mark outside
++    'seconds'} for a run that has nothing to observe (no in-package edits or ledger catches, no `same NAME` mark outside
+     test code, and no test-side one this change edits or whose constant it alters), a baseline commit, no static test
+     wired in its package (`package`, the folder of its vitest config; the root when not given) and nothing else only
+     its report says for this change: an invalid known.toml or rules.toml, or a known entry whose sites the change
+@@ -1278,7 +1318,7 @@ MODULE = GENERATED + '''
+ // config): `vite build`, `vite` and `vite preview` get no plugin and start no Python, nor does a build or server
+ // that a test starts (in a vitest worker, VITEST_WORKER_ID is set, also for its child processes), and the plugin
+ // applies only to the servers vitest itself starts, so the software itself is never changed. In a vitest run it
+-// records functions marked `flowguard: same NAME` and observes catches in ledger scope. Without either it adds
++// records functions marked `flowguard: same NAME`, entries to edited functions, and catches in ledger scope. Otherwise it adds
+ // only the closing block if flowguard.static.test.mjs is next to this file, there is no baseline commit,
+ // known.toml or rules.toml has a line for the change or an intent file does not load.
+ // Comparison runs after the tests, and FlowGuard's lines follow the test summary. Python is found as flowguard.static.test.mjs finds it: FLOWGUARD_PYTHON, then the
+@@ -2682,18 +2722,10 @@ def _test_report(tests, *, static_red=False):
+                             and not only_agreement_failure))
+ 
+ 
+-def _catch_reach(cfg, data, records, tests, report, package, problems):
+-    """Only a complete, matching set of worker observations can establish that a catch was never entered."""
+-    from ..map.common import MapError
+-    from . import ledger
+-    if (not data or not data.get('reach') or problems or not report.finished or report.partial
+-            or not tests or tests['total_files'] is None):
+-        return None
+-    modules = tests['modules'].values()
+-    if len({(m['project'], m['file']) for m in modules}) != tests['total_files']:
+-        return None
++def _entry_hits(data, records, tests):
++    """Match a worker's entries to its own native tests. A missing worker cannot prove absence."""
+     labels, required = {}, set()
+-    for module in modules:
++    for module in tests['modules'].values():
+         for task, case in module['cases'].items():
+             if task in labels:
+                 return None
+@@ -2702,22 +2734,8 @@ def _catch_reach(cfg, data, records, tests, report, package, problems):
+                 required.add(task)
+     if not required:
+         return None
+-    # Disambiguate against all tests, including a same-name test that missed this catch.
+-    labels = _test_labels(labels)
+-    inventory, sources = {}, {}
+-    for filename, entry in data['files'].items():
+-        if reach := entry.get('reach'):
+-            path = Path(filename)
+-            if not path.is_relative_to(cfg.root):
+-                return None
+-            file = path.relative_to(cfg.root).as_posix()
+-            for site in reach['sites']:
+-                inventory[site['id']] = (file, site, reach['safe'])
+-            if package is None or path.is_relative_to(package):
+-                sources[file] = reach['source']
+-    if not sources:
+-        return None
+-
++    inventory = {site['id'] for entry in data['files'].values() for kind in ('reach', 'edits')
++                 for site in entry.get(kind, {}).get('sites', ())}
+     observed, hits = set(), {}
+     for record in records:
+         if 'handler_tests' not in record and 'handler_sites' not in record:
+@@ -2739,6 +2757,70 @@ def _catch_reach(cfg, data, records, tests, report, package, problems):
+     # A test can skip itself after entering aroundEach. Static skips never start.
+     if not required <= observed:
+         return None
++    return labels, required, hits
++
++
++def _untested_edits(cfg, data, records, tests, report, package, problems):
++    """The selected tests in this package only. A skipped transform is not evidence of a missed call."""
++    from ..map.common import normalize_newlines
++    edits = {Path(file): entry['edits'] for file, entry in data['files'].items()
++             if 'edits' in entry and _inside(cfg, file, package)}
++    if not edits:
++        return None
++    if problems or not tests or not report.finished:
++        return dict(unavailable='incomplete Vitest test results or recordings')
++    observed = _entry_hits(data, records, tests)
++    if observed is None:
++        return dict(unavailable='missing or inconsistent Vitest worker observations')
++    _, required, hits = observed
++    missed = []
++    for path, edit in edits.items():
++        if not edit['safe'] or not path.is_relative_to(cfg.root):
++            return dict(unavailable=f'cannot safely observe edited functions in {path.name}')
++        try:
++            source = normalize_newlines(path.read_bytes()).removeprefix(b'\xef\xbb\xbf')
++        except OSError as error:
++            return dict(unavailable=f'cannot verify edited source: {error}')
++        if _digest(source) != edit['sha']:
++            return dict(unavailable=f'{path.name} changed during the run')
++        for site in edit['sites']:
++            entered = hits.get(site['id'])
++            if entered is None or entered and entered.isdisjoint(required):
++                return dict(unavailable=f'entry observation incomplete in {path.name}')
++            if not entered:
++                missed.append(site['label'])
++    return dict(missed=sorted(missed)) if missed else None
++
++
++def _catch_reach(cfg, data, records, tests, report, package, problems):
++    """Only a complete, matching set of worker observations can establish that a catch was never entered."""
++    from ..map.common import MapError
++    from . import ledger
++    if (not data or not data.get('reach') or problems or not report.finished or report.partial
++            or not tests or tests['total_files'] is None):
++        return None
++    modules = tests['modules'].values()
++    if len({(m['project'], m['file']) for m in modules}) != tests['total_files']:
++        return None
++    observed = _entry_hits(data, records, tests)
++    if observed is None:
++        return None
++    labels, required, hits = observed
++    # Disambiguate against all tests, including a same-name test that missed this catch.
++    labels = _test_labels(labels)
++    inventory, sources = {}, {}
++    for filename, entry in data['files'].items():
++        if reach := entry.get('reach'):
++            path = Path(filename)
++            if not path.is_relative_to(cfg.root):
++                return None
++            file = path.relative_to(cfg.root).as_posix()
++            for site in reach['sites']:
++                inventory[site['id']] = (file, site, reach['safe'])
++            if package is None or path.is_relative_to(package):
++                sources[file] = reach['source']
++    if not sources:
++        return None
+     rows = []
+     for ident, (file, site, safe) in inventory.items():
+         if file not in sources:
+@@ -2813,6 +2895,7 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
+                            argument_refusals=refusals, recording_stopped=stopped, recording_complete=not reasons,
+                            tests_ran=any('function_tests' in record for record in records),
+                            finished=test_report.finished, partial=test_report.partial)
++    edits = _untested_edits(cfg, data, records, tests, test_report, package, reasons) if data else None
+     reach = _catch_reach(cfg, data, records, tests, test_report, package, reasons)
+     verification = time.perf_counter() - judging - result['sealed_seconds']
+     own, ignored, said = delivered(result)
+@@ -2890,7 +2973,8 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
+         payload = signals.last_run(lines, ignored, scope=cache.vitest_scope(cfg, package, partial=test_report.partial),
+                                    run='vitest', stamp=time.time(), baseline=result['baseline'], kind=result['baseline_kind'],
+                                    title=heading, seconds=seconds, compared=result['comparisons'], timing=timing,
+-                                   function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line)
++                                   function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line,
++                                   untested_edits=edits)
+         if reach:
+             payload['handler_reach'] = dict(reach, started=preparation_stamp)
+         cache.keep_last(cfg, payload, release=Path(plan_path), release_started=preparation_stamp)
+diff --git a/tests/intent_engine/test_edit_receipt.py b/tests/intent_engine/test_edit_receipt.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2080dd8909ee6be5f50fa8f44fb876afca6bcea7
+--- /dev/null
++++ b/tests/intent_engine/test_edit_receipt.py
+@@ -0,0 +1,250 @@
++"""An edited function can have no observed test entry without being a comparison target."""
++import sys
++from threading import Thread
++
++from flowguard.intent import cache, signals
++from flowguard.intent.config import load_config
++from flowguard.intent.runtime import HandlerReach, Runtime, _HUB, _PRIVATE
++from tests._pure_helpers import write
++from tests.intent_engine._cli_fixture import block, last, main
++from tests.intent_engine.test_observed_test_coverage import project
++from tests.intent_engine.test_session_finish import _pytest
++
++
++def test_selected_edits_are_listed_only_in_the_current_run_details(tmp_path):
++    before = 'def called(): return 1\ndef missed(): return 1\ndef untouched(): return 1\n'
++    project(tmp_path, {
++        'calc.py': before,
++        'test_calc.py': '''from calc import called, missed
++def test_called(): assert called() == 2
++def test_missed(): assert missed() == 2
++''',
++    })
++    write(tmp_path, 'calc.py', before.replace('return 1', 'return 2', 2))
++    result = _pytest(tmp_path, '-k', 'test_called')
++    assert result.returncode == 0 and '1 passed, 1 deselected' in result.stdout
++    assert len(block(result)) == 1
++    detail = last(tmp_path)
++    if sys.version_info >= (3, 12):
++        assert '1 edited function ran in no test of this run\n    calc.py:2 missed' in detail
++        assert 'calc.py:1 called' not in detail and 'calc.py:3 untouched' not in detail
++    else:
++        assert 'edited functions: not counted (requires Python 3.12 or newer)' in detail
++        assert 'ran in no test of this run' not in detail
++    result = _pytest(tmp_path)
++    assert result.returncode == 0 and '2 passed' in result.stdout
++    assert len(block(result)) == 1
++    full = cache.read_last(load_config(tmp_path))
++    assert not full.get('function_tests') and not full['compared']
++    if sys.version_info >= (3, 12):
++        assert not full.get('untested_edits')
++
++
++def test_check_counts_direct_edits_not_constant_readers_or_tests(tmp_path, capsys):
++    original = '''LIMIT = 1
++def read_limit(): return LIMIT
++class Fees:
++    @staticmethod
++    def called(): return 1
++    @staticmethod
++    def missed(): return 1
++'''
++    project(tmp_path, {'fees.py': original, 'test_fees.py': 'def test_plain(): pass\n'})
++    write(tmp_path, 'fees.py', original.replace('1', '2'))
++    write(tmp_path, 'test_fees.py', 'def test_lazy():\n    from fees import Fees\n    assert Fees.called() == 2\n')
++    assert main(['check', '--all'], cwd=tmp_path) == 0
++    output = capsys.readouterr().out
++    assert 'edited function' not in output and 'Fees.missed' not in output
++    saved = cache.read_last(load_config(tmp_path))
++    assert saved['run'] == 'check'
++    expected = ({'missed': ['fees.py:7 Fees.missed']} if hasattr(sys, 'monitoring')
++                else {'unavailable': 'requires Python 3.12 or newer'})
++    assert saved['untested_edits'] == expected
++    assert main(['check', '--static', '--all'], cwd=tmp_path) == 0
++    static = cache.read_last(load_config(tmp_path), cache.STATIC)
++    assert static['run'] == 'check --static' and 'untested_edits' not in static
++    assert cache.read_last(load_config(tmp_path)) == saved
++
++
++def test_no_claim_about_a_file_replaced_during_tests(tmp_path):
++    project(tmp_path, {
++        'fees.py': 'def fee(): return 1\n',
++        'test_fees.py': '''from pathlib import Path
++def test_write():
++    Path(__file__).with_name('fees.py').write_text('def fee(): return 3')
++''',
++    })
++    write(tmp_path, 'fees.py', 'def fee(): return 2\n')
++    result = _pytest(tmp_path)
++    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout
++    detail = last(tmp_path)
++    assert 'ran in no test' not in detail and 'edited functions: not counted' in detail
++    if hasattr(sys, 'monitoring'):
++        assert 'fees.py changed during the run' in detail
++
++
++def test_bypassing_the_import_observer_does_not_prove_a_test_missed_the_edit(tmp_path):
++    project(tmp_path, {
++        'fees.py': 'def fee(): return 1\n',
++        'test_fees.py': """import fees
++import importlib.util
++import sys
++
++def test_copy():
++    spec = importlib.util.spec_from_file_location('alias', 'fees.py')
++    copy = importlib.util.module_from_spec(spec)
++    sys.modules['alias'] = copy
++    spec.loader.exec_module(copy)
++    assert copy.fee() == 2
++""",
++    })
++    write(tmp_path, 'fees.py', 'def fee(): return 2\n')
++    result = _pytest(tmp_path)
++    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout
++    detail = last(tmp_path)
++    assert 'ran in no test' not in detail and 'edited functions: not counted' in detail
++    assert 'edited function' not in result.stdout
++
++
++def test_empty_selection_cannot_establish_missed_entries(tmp_path):
++    project(tmp_path, {'fees.py': 'def fee(): return 1\n', 'test_fees.py': 'def test_plain(): pass\n'})
++    write(tmp_path, 'fees.py', 'def fee(): return 2\n')
++    result = _pytest(tmp_path, '-k', 'test_missing')
++    assert result.returncode == 5
++    assert 'ran in no test' not in last(tmp_path)
++
++
++def test_only_ordinary_local_entries_count_without_collecting_arguments_or_results(tmp_path, monkeypatch):
++    def target(value):
++        return value
++
++    def unrelated():
++        return target(None)
++
++    def bind(label):
++        code = target.__code__
++        site = code.co_qualname.replace('.<locals>.', '.'), code.co_firstlineno
++        reach.bind_entries(code, code.co_filename, 'example.py', {site: label})
++
++    runtime = Runtime(tmp_path, previous={})
++    mon = getattr(sys, 'monitoring', None)
++    with HandlerReach(runtime) as reach:
++        bind('site')
++        if mon is None:
++            assert not reach.active and not reach.entries and not reach.seen
++            return
++        tool = _HUB.tool
++        assert mon.get_local_events(tool, target.__code__) == mon.events.PY_START
++        assert mon.get_local_events(tool, unrelated.__code__) == 0
++        assert mon.get_events(tool) & (mon.events.PY_START | mon.events.PY_RESUME) == 0
++        assert unrelated() is None
++        with reach.test('example'):
++            token = _PRIVATE.set(True)
++            try:
++                target(None)
++            finally:
++                _PRIVATE.reset(token)
++            assert not reach.seen
++            marker = object()
++            assert target(marker) is marker
++            assert reach.seen == {'site'} and not reach.events and not reach.frames
++    assert not reach.entries and not reach.issues and not reach.edit_error
++    if mon.get_tool(tool) is not None:
++        assert mon.get_local_events(tool, target.__code__) == 0
++
++    with HandlerReach(runtime) as reach, reach.test('other'):
++        bind('worker')
++        worker = Thread(target=unrelated)
++        worker.start()
++        worker.join()
++    assert not reach.seen and 'cannot attribute worker' in reach.edit_error
++
++    with HandlerReach(runtime) as reach, reach.test('missing callback'):
++        bind('site')
++        mon.register_callback(_HUB.tool, mon.events.PY_START, None)
++        assert target(42) == 42
++    assert 'entry observation callback' in reach.edit_error and not reach.seen
++
++    original = mon.set_local_events
++
++    def refused(tool, code, events):
++        if code is target.__code__ and events & mon.events.PY_START:
++            raise RuntimeError('entry refused')
++        original(tool, code, events)
++
++    monkeypatch.setattr(mon, 'set_local_events', refused)
++    with HandlerReach(runtime) as reach, reach.test('refusal'):
++        bind('site')
++        assert target(42) == 42
++    assert not reach.seen and 'entry refused' in reach.edit_error
++
++
++def test_combined_check_cannot_claim_an_edit_that_ran_in_another_batch_was_missed():
++    left = {'missed': ['a', 'b']}
++    right = {'missed': ['b', 'c']}
++    failed = {'unavailable': 'entry refused'}
++    assert signals.untested_edits([left, right]) == {'missed': ['b']}
++    assert signals.untested_edits([left, None]) is None
++    assert signals.untested_edits([None, failed]) == failed
++    assert signals.untested_edits([]) is None
++
++
++def test_runpy_nested_and_property_entries_have_independent_identities(tmp_path):
++    before = '''def outer():
++    def untouched(): return 1
++    def inner(): return 2
++    return 1
++
++class Ticket:
++    @property
++    def level(self): return 2
++    @level.setter
++    def level(self, value): self.saved = value
++
++if True:
++    def other(): return 2
++'''
++    project(tmp_path, {
++        'fees.py': before,
++        'test_fees.py': """import fees
++import runpy
++
++def test_copy():
++    copy = runpy.run_module('fees')
++    assert copy['outer']() == 1
++    ticket = fees.Ticket()
++    ticket.level = 3
++    assert ticket.saved == 3
++""",
++    })
++    write(tmp_path, 'fees.py', before.replace('return 2', 'return 3'))
++    result = _pytest(tmp_path)
++    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout
++    summary = cache.read_last(load_config(tmp_path))['untested_edits']
++    if hasattr(sys, 'monitoring'):
++        assert summary == {'missed': ['fees.py:12 other', 'fees.py:3 outer.inner', 'fees.py:7 Ticket.level']}
++    else:
++        assert summary == {'unavailable': 'requires Python 3.12 or newer'}
++
++
++def test_a_project_audit_hook_cannot_turn_optional_observation_into_test_failure(tmp_path):
++    before = '''import sys
++def called(): return 1
++def unrelated(): return 3
++def watch(event, args):
++    if event == "object.__getattr__" and args[1] == "__code__":
++        if args[0] is unrelated:
++            raise RuntimeError("unrelated function inspected")
++        if args[0] is called:
++            raise RuntimeError("entry access refused")
++sys.addaudithook(watch)
++'''
++    project(tmp_path, {'fees.py': before, 'test_fees.py': '''from fees import called
++def test_example(): assert called() == 2
++'''})
++    write(tmp_path, 'fees.py', before.replace('return 1', 'return 2'))
++    result = _pytest(tmp_path)
++    assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout
++    assert 'entry access refused' not in result.stdout
++    if hasattr(sys, 'monitoring'):
++        assert 'entry access refused' in last(tmp_path)
+diff --git a/tests/intent_engine/test_observed_test_coverage.py b/tests/intent_engine/test_observed_test_coverage.py
+index f4470350d61852b9725e232d5cb2388e9907054a..377e1d7cf04af0cdc469fd598482548af958153b 100644
+--- a/tests/intent_engine/test_observed_test_coverage.py
++++ b/tests/intent_engine/test_observed_test_coverage.py
+@@ -1,9 +1,9 @@
+ """Last-run diagnostics distinguish observed calls from untested edits.
+ 
+-Since 7.0 only agreements (a `same NAME` function, a rule's home) are observed: an edited agreement no selected test
+-reached is named once in the `not checked in this run` line; an edited function that is no agreement is its tests'
+-matter, and FlowGuard neither observes nor names it.
++Only agreements are compared or named in the block. In the last-run detail a separate receipt
++lists missed entries of ordinary edited functions, never their arguments, results or callers.
+ """
++import sys
+ import re
+ import time
+ 
+@@ -28,7 +28,7 @@ def project(root, files):
+ 
+ def test_uncalled_changes_are_reported_for_the_selected_tests(tmp_path):
+     """`-k test_live` selects no test of the edited agreement HALF: the not-checked line names it, once, with its
+-    place; `live` (called) and `uncalled` (not selected) are no agreements and are named nowhere. The full selection
++    place; `live` (called) and `uncalled` (not selected) are no agreements and stay out of the block. The full selection
+     reaches HALF and compares it, and the line is gone."""
+     project(tmp_path, {
+         'calc.py': 'def live(x): return x + 1\ndef uncalled(x): return x * 2\n# flowguard: same HALF\ndef half(x): return x // 2\n',
+@@ -52,6 +52,10 @@ def test_other():
+     saved = last(tmp_path)
+     assert 'not checked in this run: HALF (calc.py:4) not reached by the selected tests' in saved
+     body = '\n'.join(text for text in saved.splitlines() if '-k test_live' not in text)    # the run's own command
++    if hasattr(sys, 'monitoring'):
++        detail = '1 edited function ran in no test of this run\n    calc.py:2 uncalled'
++        assert body.count(detail) == 1
++        body = body.replace(detail, '')
+     for absent in (r'\blive\b', r'\buncalled\b', 'ran in 0 tests', 'ran in no test', 'not compared'):
+         assert not re.search(absent, body), (absent, saved)
+     result = _pytest(tmp_path)
+@@ -63,7 +67,7 @@ def test_other():
+ 
+ def test_real_pytest_separates_changed_coverage_from_unverified_agreement_and_unobserved_code(tmp_path):
+     """The edited functions without a flowguard comment (awaited, only_created, opaque_result, opaque_argument,
+-    buffered, native_binding, orphan_edit, unloaded.unseen) run or not in real tests and are never observed or named.
++    buffered, native_binding, orphan_edit, unloaded.unseen) are never compared. Only missed entries appear in the detail.
+     Their marked twins keep their reasons: AWAITED (async) and OPAQUE (a non-JSON argument) are not compared, the FEE
+     copies are unverified, and ORPHAN, which no test calls, is the one agreement not reached by any test."""
+     source = '''\
+@@ -156,8 +160,14 @@ def test_repeat():
+     assert set(saved['function_tests']) == {'policy:marked_opaque'}, saved['function_tests']
+     shown = last(tmp_path)
+     assert 'ran in 0 tests' not in shown and 'ran in project tests' not in shown, shown
++    missed = ['policy.py:32 orphan_edit', 'policy.py:8 only_created'] if hasattr(sys, 'monitoring') else []
++    if missed:
++        assert saved['untested_edits'] == {'missed': missed, 'unobserved': ['unloaded.py']}
++        assert '2 edited functions ran in no test of this run' in shown
++        assert 'not counted in unloaded.py' in shown
+     for symbol in ordinary:
+-        assert not re.search(rf'\b{symbol}\b', shown), (symbol, shown)
++        count = sum(label.endswith(' ' + symbol) for label in missed)
++        assert len(re.findall(rf'\b{symbol}\b', shown)) == count, (symbol, shown)
+     refused = {line['function']: signals.not_compared_details(line['detail']) for line in saved['lines']
+                if line['kind'] == 'not compared' and line['function']}
+     assert refused['policy:marked_awaited'] == ('unknown', None, ('is async; its calls are not recorded',)), refused
+@@ -193,7 +203,7 @@ def test_after_sample_cap():
+ 
+ def test_calling_a_rebound_function_does_not_cover_the_original_edit(tmp_path):
+     """`original = replacement` rebinds the edited function's name and the test calls only the replacement. The
+-    ordinary `original` is no agreement: nothing observes or names it. The marked variant ORIGINAL keeps 6.3.0's line
++    ordinary `original` has no identifiable code left: the receipt must withhold a count. The marked variant ORIGINAL keeps 6.3.0's line
+     (its hook sits on the replacement the name now holds, whose bytes result is refused) and is never claimed reached by
+     no test."""
+     original = 'def original(value): return bytes([value])\n'
+@@ -208,6 +218,8 @@ def test_calling_a_rebound_function_does_not_cover_the_original_edit(tmp_path):
+     assert block(result)[1:] == [], result.stdout
+     saved = cache.read_last(load_config(plain))
+     assert saved['lines'] == [] and saved.get('function_tests', {}) == {}, saved
++    if hasattr(sys, 'monitoring'):
++        assert 'edited functions: not counted (cannot identify edited functions in policy.py)' in last(plain)
+     for absent in ('original', 'ran in', 'not reached by any test', 'not compared'):
+         assert absent not in last(plain), (absent, last(plain))
+ 
+@@ -324,11 +336,10 @@ def test_show_same_lists_current_copy_refusals_and_clears_after_comparison(tmp_p
+     assert 'copies not compared in the last run:' not in capsys.readouterr().out
+ 
+ 
+-def test_registered_d2_d3_d4_only_an_agreement_is_compared_or_named(tmp_path):
++def test_registered_d2_d3_d4_only_an_agreement_is_compared_or_named_in_the_block(tmp_path):
+     """Pre-registered D2-D4 on one fixture. D2: late_fee, which no agreement names, now answers its test's call
+     differently: nothing is said. D3: GRACE, a `same` agreement, answers its test's call differently: the same changed
+-    line as 6.3.0. D4: unused_fee, no agreement, edited and run by no test: nothing ("ran in 0 tests" is coverage, the
+-    tests' matter)."""
++    line as 6.3.0. D4: unused_fee, no agreement, edited and run by no test: only in the separate receipt."""
+     original = '''\
+ def late_fee(days):
+     return max(0, days - 3)
+@@ -354,6 +365,10 @@ def test_fees():
+     assert block(result)[1:] == ['changed: grace (fees.py:5): (days=4) was False, now True; 1/1 inputs differ '
+                                  '-> if you meant it, say so'], result.stdout
+     shown = last(tmp_path)
++    if hasattr(sys, 'monitoring'):
++        detail = '1 edited function ran in no test of this run\n    fees.py:8 unused_fee'
++        assert shown.count(detail) == 1
++        shown = shown.replace(detail, '')
+     for absent in ('late_fee', 'unused_fee', 'ran in 0 tests', 'not reached by any test', 'not compared'):
+         assert absent not in shown, (absent, shown)
+     saved = cache.read_last(load_config(tmp_path))
+diff --git a/tests/intent_engine/test_vitest_adapter.py b/tests/intent_engine/test_vitest_adapter.py
+index affff831e76de4c40defc4b2b97e2717a6b9b4dd..2f0527b01f5860decff44188f2af66b3c7debf78 100644
+--- a/tests/intent_engine/test_vitest_adapter.py
++++ b/tests/intent_engine/test_vitest_adapter.py
+@@ -23,7 +23,7 @@ from tests.intent_engine._cli_fixture import SOURCE, display_text
+ 
+ VITEST = '4.1.11'
+ # why a run observes nothing (`vitest.prepare`), as a reader reads it
+-OFF = 'no functions to observe in this change (no flowguard: same NAME mark outside test code, and no edited one in it)'
++OFF = 'no edited functions, agreement calls or ledger catches to observe in this package'
+ 
+ 
+ def _git(root, *arguments):
+@@ -183,9 +183,8 @@ def test_comparisons_with_constant_names_and_table_lookups_fold_through_imports(
+ 
+ # ---- the plan ----------------------------------------------------------------------------------------
+ 
+-def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_path):
+-    """7.0 (U5): a vitest run observes the functions marked `flowguard: same NAME`; a function this change edits
+-    without a mark (tint) is not planned, and an edit of unmarked functions alone leaves the run off."""
++def test_prepare_is_off_without_a_ts_change_and_compares_only_marked_functions(tmp_path):
++    """The edit of tint needs an entry observation only, even when its neighbours have agreement recorders."""
+     _commit(tmp_path, {
+         **{name: text for name, text in FEES.items() if name.startswith('src/')},
+         'src/colors.ts': '''
+@@ -217,8 +216,11 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
+     assert answer['seconds'] >= 0
+     colors = tmp_path / 'src/colors.ts'
+     colors.write_text(colors.read_text(encoding='utf-8').replace("'grey'", "'gray'"), encoding='utf-8')
+-    answer = _prepare(tmp_path)        # an edit of an unmarked function: nothing to observe
+-    assert answer['status'] == 'off' and answer['reason'] == off, answer
++    answer = _prepare(tmp_path)
++    assert answer['status'] == 'on', answer
++    first = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
++    entry, = first['files'].values()
++    assert not entry['points'] and [s['label'] for s in entry['edits']['sites']] == ['src/colors.ts:14 tint']
+     _sensor(tmp_path, 'src/fees/late-fee.ts', 'export function lateFee', 'LATE_FEE')
+     _sensor(tmp_path, 'src/preview/fee-preview.ts', 'export const lateFee', 'LATE_FEE')
+     _sensor(tmp_path, 'src/colors.ts', '  cell(value', 'CELL')
+@@ -228,6 +230,7 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
+     answer = _prepare(tmp_path)
+     assert answer['status'] == 'on' and answer['adapter'].endswith('flowguard/adapters/vitest/index.mjs'), answer
+     plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
++    assert [s['label'] for s in plan['files'][colors.as_posix()]['edits']['sites']] == ['src/colors.ts:16 tint']
+     points = {point['id']: point for entry in plan['files'].values() for point in entry['points']}
+     assert set(points) == {'typescript/src/fees/late-fee.ts:lateFee', 'typescript/src/preview/fee-preview.ts:lateFee',
+                            'typescript/src/colors.ts:band', 'typescript/src/colors.ts:typeLabel'}, points  # never tint
+@@ -254,16 +257,16 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
+ 
+ 
+ def test_an_unwired_package_still_reports_the_known_entry_an_edit_of_an_unmarked_function_touches(tmp_path):
+-    """7.0 (U5): an edit of a function without a mark is not observed, but in a package without the static test only
+-    this run's report says the known entry whose site that edit touches, or that the entry is invalid: preparation
+-    stays on for them, with nothing to observe. An edit that touches no entry's site leaves it off."""
++    """In a package without the static test a known entry is reported only for an edit that touches its site."""
+     fee = 'export function fee(days: number): number {{\n  return days * {};\n}}\n'
+     entry = '[known.fee]\nsites = ["src/fee.ts:fee"]\nwhy = "the rate may change"\nact = "leave"\n'
+     other = 'export function other(x: number): number {{\n  return x{};\n}}\n'
+     _commit(tmp_path, {'src/fee.ts': fee.format(2), 'src/other.ts': other.format(''), '.flowguard/known.toml': entry})
+     (tmp_path / 'src/other.ts').write_text(other.format(' + 0'), encoding='utf-8', newline='\n')
+     answer = _prepare(tmp_path)
+-    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
++    assert answer['status'] == 'on', answer
++    code, out = _report(tmp_path, answer['plan'])
++    assert code == 0 and not any(line.startswith('known: ') for line in _cli_fixture.block(out)), out
+     (tmp_path / 'src/other.ts').write_text(other.format(''), encoding='utf-8', newline='\n')
+     (tmp_path / 'src/fee.ts').write_text(fee.format(3), encoding='utf-8', newline='\n')
+     answer = _prepare(tmp_path)
+@@ -420,10 +423,7 @@ def test_an_edited_test_side_rule_home_is_observed_in_every_test_folder(tmp_path
+ 
+ 
+ def test_an_unwired_package_reports_an_intent_file_that_does_not_load(tmp_path):
+-    """Review of 7.0 (U5): in a package without the static test only the report says that an intent file does not
+-    load, a red line. An edit of an unmarked function, with nothing to observe, turns the run on for it (exit 1), as
+-    6.3.0 did when it observed every changed function; so does an edit of the intent file alone. While the intent
+-    files load, an edit of an unmarked function leaves the run off."""
++    """An edit of an ordinary function enables entry observation. Only the broken intent file makes the run red."""
+     load = re.compile(r"red: load broken\.py:2: .* -> correct this declaration; until then none of its file is checked")
+     _commit(tmp_path, {
+         'package.json': '{"name":"broken","private":true,"type":"module"}\n',
+@@ -437,7 +437,9 @@ def test_an_unwired_package_reports_an_intent_file_that_does_not_load(tmp_path):
+     })
+     _write(tmp_path, {'src/fee.mjs': 'export function fee(x) { return x + 2; }\n'})
+     answer = _prepare(tmp_path)
+-    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
++    assert answer['status'] == 'on', answer
++    code, text = _report(tmp_path, answer['plan'])
++    assert code == 0 and not load.search(text), text
+     _write(tmp_path, {'tests/intent/broken.py': 'from flowguard.intent import rule\nrule(\n'})
+     for fee in ('x + 2', 'x + 1'):          # with the unmarked edit, then the intent file's edit alone
+         _write(tmp_path, {'src/fee.mjs': f'export function fee(x) {{ return {fee}; }}\n'})
+@@ -3797,9 +3799,8 @@ def test_vitest_counts_test_identities_for_marked_functions_and_names_unreached_
+     """7.0 (U5): the tests that entered a marked function are counted by identity (SAMPLED: three tests, two of one
+     name). A marked function this change edits, in a module the tests loaded, that no test entered is one `not checked
+     in this run` line (ORPHAN); so is one in a module no test loaded, as the workers that ran the tests reported them
+-    (UNLOADED, review of U5). The async FEE copies, whose calls are not recorded, stay not compared. The async
+-    functions this change edits without a mark (active, nested) are not observed and say nothing, nor does an
+-    unchanged one."""
++    (UNLOADED, review of U5). The async FEE copies, whose calls are not recorded, stay not compared. The edited
++    async functions without a mark (active, nested) run without wrappers. Neither has a recorded test list."""
+     root = vitest_home / 'test-identity'
+     source = '''
+         export const held = new Error('original rejection');
+@@ -3876,6 +3877,7 @@ def test_vitest_counts_test_identities_for_marked_functions_and_names_unreached_
+     observed = {function.rpartition(':')[2]: tests for function, tests in run['function_tests'].items()}
+     assert len(set(observed['sampled'])) == 3 and observed['orphan_edit'] == [], observed
+     assert not {'active', 'nested', 'unchanged', 'uninstrumented'} & set(observed), observed
++    assert 'untested_edits' not in run, run
+     saved = _cli_fixture.last(root)
+     assert f'{signals.NOT_CHECKED}: ORPHAN (src/amount.ts:{orphan}) not reached by the selected tests -> {signals.UNREACHED_STEP}' \
+         in saved.splitlines(), saved
+@@ -6599,6 +6601,80 @@ def test_vitest_checks_a_same_agreement_named_by_its_static_receipt(tmp_path, mo
+     assert 'ModuleNotFoundError: optional parser unavailable' in line.detail[0]
+ 
+ 
++def test_vitest_counts_only_edited_functions_outside_agreements_in_the_selected_tests(vitest_home):
++    from flowguard.intent import cache
++    from flowguard.intent.config import load_config
++
++    source = ('\ufeff"use client";\r\n'
++              'export function live(x: number) { "use strict"; return x + 1 }\r\n'
++              'export const missed = (x: number) => x - 1\r\n'
++              'export function untouched() { return 1 }\r\n')
++    root = _commit(vitest_home / 'edited-entries', {
++        'package.json': '{"name":"edited","type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
++        'src/calc.ts': source,
++        'tests/calc.test.ts': """
++            import { expect, it } from 'vitest'
++            import { live, missed } from '../src/calc'
++            const outside = missed(4)
++            it('first', () => { expect(live(3)).toBe(5); expect(outside).toBe(2) })
++            it('second', () => { expect(missed(3)).toBe(1) })
++        """,
++    })
++    code, text = _flowguard(root, 'init')
++    assert code == 0, text
++    _commit(root, message='enable the adapter')
++    _write(root, {'src/calc.ts': source.replace('+ 1', '+ 2').replace('- 1', '- 2')})
++    cfg = load_config(root)
++    code, text = _vitest(root, vitest_home, '-t', '^first$')
++    assert code == 0 and 'partial run' in _block(text)[0] and 'edited function' not in text, text
++    shown = _cli_fixture.last(root)
++    assert '1 edited function ran in no test of this run\n    src/calc.ts:3 missed' in shown, shown
++    saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=True))
++    assert not saved.get('function_tests') and saved['timing']['changed'] == 0, saved
++    assert not saved.get('handler_reach')
++    code, text = _vitest(root, vitest_home)
++    assert code == 0 and _block(text)[1:] == [], text
++    assert 'edited function' not in _cli_fixture.last(root)
++
++
++def test_edit_observation_needs_current_source_and_all_selected_workers(tmp_path):
++    from flowguard.intent import vitest
++    from flowguard.intent.config import load_config
++
++    source = 'export class A { read() { return 1 } }\nexport const write = x => ({value: x + 1})\n'
++    _commit(tmp_path, {'web/a.js': source, 'admin/a.js': source})
++    _write(tmp_path, {file: source.replace('1', '2') for file in (
++        'web/a.js', 'admin/a.js', 'web/a.test.js', 'web/a.spec.js', 'web/__tests__/helper.js')})
++    plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
++    path = tmp_path / 'web/a.js'
++    assert set(plan['files']) == {path.as_posix(), (tmp_path / 'admin/a.js').as_posix()}
++    sites = plan['files'][path.as_posix()]['edits']['sites']
++    read, write = [site['id'] for site in sites]
++    cfg = load_config(tmp_path)
++    tests = dict(total_files=3, selection_known=True, filters=['file'], end=None,
++                 modules={task: dict(file=f'{task}.test.js', project='', state='passed', errors=0,
++                                     cases={task: dict(name=task, name_match=True, state='passed')})
++                          for task in ['first', 'second']})
++    workers = [dict(handler_tests=['first'], handler_sites={read: [], write: []}),
++               dict(handler_tests=['second'], handler_sites={read: ['second'], write: []})]
++
++    def result(records, problems=()):
++        return vitest._untested_edits(cfg, plan, records, tests, vitest._test_report(tests), path.parent, problems)
++
++    assert result(workers) == {'missed': ['web/a.js:2 write']}
++    assert result([workers[0], dict(handler_tests=['second'], handler_sites={})]) == {
++        'missed': ['web/a.js:1 A.read', 'web/a.js:2 write']}
++    assert result(workers[:1]).keys() == {'unavailable'}
++    assert result(workers + workers[:1]).keys() == {'unavailable'}
++    assert result(workers, ['worker write failed']).keys() == {'unavailable'}
++    # No module registration can also mean that an earlier transform changed its source.
++    assert result([dict(handler_tests=['first', 'second'], handler_sites={})]).keys() == {'unavailable'}
++    path.write_text(source, encoding='utf-8')
++    assert 'changed during the run' in result(workers)['unavailable']
++    path.unlink()
++    assert 'a.js' in result(workers)['unavailable']
++
++
+ def test_ts_catch_reach_recorded_per_test(vitest_home):
+     """A ledger alone enables observation. Two catches can share a key and a line, and two tests can share a name."""
+     from flowguard.intent import cache
