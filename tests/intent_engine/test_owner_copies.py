@@ -1646,6 +1646,97 @@ COPY_UNRELATED_TYPESCRIPT = """export function discoveredTotal(source: Record<st
 """
 
 
+@pytest.mark.parametrize('suffix', ['py', 'ts'])
+def test_similar_code_elsewhere_is_a_show_only_lead(tmp_path, suffix):
+    from tests.intent_engine.test_static_check import _flowguard
+
+    def body(name, limit):
+        if suffix == 'py':
+            return COPY_TOTAL_PYTHON.format(limit=limit).replace('def total(', f'def {name}(')
+        return COPY_TOTAL_TYPESCRIPT.format(name=name, limit=limit)
+
+    root = _project(tmp_path, {
+        f'billing.{suffix}': body('invoiceTotal', 10) + body('localTotal', 10),
+        f'export.{suffix}': body('csvTotal', 10).replace('let subtotal', '// note\n' * 40 + 'let subtotal'),
+        f'preview.{suffix}': body('estimate', 15),
+        f'other.{suffix}': body('invoiceTotal', 10),
+        f'tests/test_copy.{suffix}': body('testCopy', 10),
+        'tags.ts': COPY_UNRELATED_TYPESCRIPT,
+    })
+    for query in ('invoiceTotal', f'billing.{suffix}:invoiceTotal'):
+        code, out = _flowguard(root, 'show', query)
+        assert code == 0, out
+        leads = [line for line in out.splitlines() if line.startswith('similar code elsewhere')]
+        assert leads and leads[0] == (f'similar code elsewhere (structure only): csvTotal (export.{suffix}:1), '
+                                      f'estimate (preview.{suffix}:1)'), out
+        if suffix == 'ts' and ':' in query:
+            assert 'copies not searched by decision site: the map reads no decision sites in typescript code' in out
+    code, out = _flowguard(root, 'check', '--static', '--all')
+    assert code == 0 and 'similar code elsewhere' not in out, out
+
+
+@pytest.mark.parametrize(('declaration', 'method'), [('const desk =', 'desk.charge'), ('default', 'desk.ts:charge')])
+def test_similar_code_elsewhere_excludes_object_methods_in_both_directions(tmp_path, declaration, method):
+    from tests.intent_engine.test_static_check import _flowguard
+
+    body = COPY_TOTAL_TYPESCRIPT.format(name='due', limit=10)
+    root = _project(tmp_path, {
+        'export.ts': body,
+        'desk.ts': 'export ' + declaration + ' {\n' + body.replace('export function due', 'charge') + '};\n',
+    })
+    for name, place in ((method, 'desk.ts:2'), ('export.ts:due', 'export.ts:1')):
+        code, out = _flowguard(root, 'show', name)
+        assert code == 0 and place in out and 'similar code elsewhere' not in out, out
+
+
+def test_similar_code_elsewhere_skips_short_idioms_and_already_listed_sites(tmp_path):
+    from tests.intent_engine.test_static_check import _flowguard
+
+    body = COPY_TOTAL_PYTHON.format(limit=134679).replace('round(subtotal, 2)', 'round(subtotal, 7)')
+    root = _project(tmp_path, {
+        'billing.py': body + 'def normalize(value): return value.strip().lower()\n',
+        'job.py': body.replace('def total', 'def computed') + 'def canonical(value): return value.strip().lower()\n',
+    })
+    code, out = _flowguard(root, 'show', 'billing:normalize')
+    assert code == 0 and 'similar code elsewhere' not in out, out
+    code, out = _flowguard(root, 'show', 'billing:total')
+    assert code == 0 and 'same decision sites' in out and 'similar code elsewhere' not in out, out
+
+
+def test_similar_code_elsewhere_displays_non_ascii_paths_on_a_strict_console(tmp_path):
+    from contextlib import redirect_stdout
+    from io import BytesIO, TextIOWrapper
+    from flowguard.intent import cli
+    from flowguard.intent.config import load_config
+
+    body = COPY_TOTAL_PYTHON.format(limit=10)
+    root = _project(tmp_path, {'billing.py': body, '\u7ed3\u7b97.py': body.replace('def total', 'def csvTotal')})
+    with TextIOWrapper(BytesIO(), encoding='ascii', write_through=True) as stream, redirect_stdout(stream):
+        assert cli.show(load_config(root), 'billing:total') == 0
+        assert r'csvTotal (\u7ed3\u7b97.py:1)' in stream.buffer.getvalue().decode('ascii')
+
+
+def test_similar_code_elsewhere_limits_examples_and_excludes_marked_functions(tmp_path):
+    from tests.intent_engine.test_static_check import _flowguard
+
+    body = COPY_TOTAL_PYTHON.format(limit=100)
+    root = _project(tmp_path, {
+        'billing.py': body,
+        'agreed.py': '# flowguard: same DUE ref\n' + body.replace('total', 'due'),
+        'receipt.py': '# flowguard: same DUE\n' + body.replace('total', 'receipt'),
+        **{f'job{i}.py': body.replace('def total', f'def export{i}') for i in range(4)},
+    })
+    for options in ((), ('--full',)):
+        code, out = _flowguard(root, 'show', 'billing:total', *options)
+        assert code == 0, out
+        lead, = [line for line in out.splitlines() if line.startswith('similar code elsewhere')]
+        assert 'agreed.py' not in lead and 'receipt.py' not in lead
+        assert lead.count('export') == (4 if options else 3)
+        assert ('and 1 more' in lead and '--full' in lead) == (not options)
+    code, out = _flowguard(root, 'show', 'agreed.py:due')
+    assert code == 0 and 'similar code elsewhere' not in out, out
+
+
 # Written by v7.0.0 `known add --act reviewed` on this fixture, including its original proof.
 COPY_REVIEW_7_0 = """[known.copies-retainedtotal]
 sites = ["b_amounts.ts:retainedTotal", "c_amounts.ts:retainedTotal"]

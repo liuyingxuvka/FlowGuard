@@ -1437,6 +1437,22 @@ def _reference_lines(graph, ident, tests, *, full, again):
     return lines
 
 
+def _node_candidates(graph, index, node, found, *, full, again):
+    from .health import similar_elsewhere
+    lines = []
+    leads = similar_elsewhere(graph, index, node, found['candidates'])
+    if leads:
+        shown = leads if full else leads[:NODE_NAMES]
+        line = 'similar code elsewhere (structure only): ' + ', '.join(shown)
+        if len(shown) < len(leads):
+            line += (f' and {len(leads) - len(shown)} more '
+                     f'(python -m flowguard show {_spelled(again)} --full names them all)')
+        lines.append(line)
+    if reason := found.get('reason'):
+        lines.append(reason.replace('copies not searched:', 'copies not searched by decision site:') if leads else reason)
+    return lines + _candidate_lines(found, full, 'candidate ')
+
+
 def _node_lines(graph, node, header, *, full, again, writes=None, callers=None):
     """The node view of one map function, method or class (`show module:qual`, `show path:symbol`, and each of the
     few functions an exact name names): `header file:line`, its signature, its doc when it has one, then the fields
@@ -2164,10 +2180,8 @@ def show(cfg, query=None, *, full=False, last=False):
                 return 0
             found = graph.search_homes(node['id'], k=None,
                                        bound=any(anchor.target == node['id'] for anchor in index.entries))
-            if not found['searched']:
-                print(found['reason'])
-            if candidates := _candidate_lines(found, full, 'candidate '):
-                print('\n'.join(candidates))
+            if candidates := _node_candidates(graph, index, node, found, full=full, again=query):
+                display('\n'.join(candidates))
             return 0
         if site and not graph.con.execute('SELECT 1 FROM file WHERE path = ?', (spot,)).fetchone():
             display('\n'.join([*opening, f'{spot} is excluded from the map: no mapped file at that path']))
@@ -2274,10 +2288,10 @@ def show(cfg, query=None, *, full=False, last=False):
             writes, callers = (graph.writes(), graph.resolved_calls()[1]) if exact else (None, None)
             from ..structure.homes import ranked as rank_homes, review_homes
             for _, ident in exact:
-                views += _node_lines(graph, graph.node(ident), ident, full=full, again=ident, writes=writes, callers=callers)
-                if not site:
-                    candidates = rank_homes(candidate for _, candidate in review_homes(graph.con, ident))
-                    views += _candidate_lines(dict(candidates=candidates), full, 'candidate ')
+                node = graph.node(ident)
+                views += _node_lines(graph, node, ident, full=full, again=ident, writes=writes, callers=callers)
+                candidates = [] if site else rank_homes(candidate for _, candidate in review_homes(graph.con, ident))
+                views += _node_candidates(graph, index, node, dict(candidates=candidates), full=full, again=ident)
         else:
             ranked.extend((score, f'{ident} {owners[ident]["file"]}:{owners[ident]["line"]}') for score, ident in exact)
         if len(exact) > 1:

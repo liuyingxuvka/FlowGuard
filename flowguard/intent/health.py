@@ -25,7 +25,8 @@ BOOKKEEPING = {'id', 'createdat', 'updatedat', 'created_at', 'updated_at', 'crea
 WRITER_FILES = 3             # files writing one field without an owner before it is an issue
 # R99, R101: a change that adds a writer is told so once; which functions should write the field is a design matter.
 WRITER_STEP = "which functions should write it may be the owner's decision; name it in your report"
-SIMILAR_COPY = 0.8           # shape similarity of two same-name functions that makes them copies
+SIMILAR_COPY = 0.8           # shape similarity for copy discovery and explicit lookups
+UNNAMED_FEATURES = 16       # a larger minimum without the evidence of a shared name
 COPY_PEER_PHASE = 'copy peer impact'
 CREATING = ('create', 'createMany', 'createManyAndReturn', 'upsert:create', 'upsert:update', 'update', 'updateMany',
             'updateManyAndReturn', 'sql:insert', 'sql:update')   # code that makes or keeps rows of a table
@@ -933,17 +934,56 @@ def delete_rules(change):
     return found
 
 
-# ---- same-name functions whose bodies differ ------------------------------------------------------
+# ---- module-level copies --------------------------------------------------------------------------
+
+_MODULE_FUNCTIONS = (
+    " FROM node n JOIN file f ON f.path = n.file "
+    "WHERE n.kind = 'function' AND f.is_test = 0 AND n.qual NOT LIKE '%.%' AND n.qual NOT LIKE '<%'")
+
+
+def similar_elsewhere(graph, index, node, candidates):
+    """Only for a requested node view. Without a shared name, require twice the usual eight distinct
+    shape features: a short idiom is weak evidence. Compare bodies independently of the declaration
+    size, which includes comments in TypeScript. Keep any stronger decision-site matches in their view.
+    Read only the map. A resemblance neither creates an agreement nor says which behavior is correct."""
+    from flowguard.structure.store import shape_list, unpack
+    from .owners import _similarity
+    registered = {anchor.target for anchor in index.entries if anchor.kind == 'sensor'}
+    if node['kind'] != 'function' or node['id'] in registered or is_test_file(node['file']):
+        return []
+
+    def member(raw):
+        # Object methods have simple names in the JS/TS map. A default export has no named holder.
+        facts = unpack(raw)
+        return facts.get('holder') or facts.get('declaration_kind') == 'method_definition'
+
+    here = graph.con.execute('SELECT n.shape, n.raw' + _MODULE_FUNCTIONS + ' AND n.id = ?', (node['id'],)).fetchone()
+    if not here or member(here[1]):
+        return []
+    shape = set(shape_list(here[0]))
+    if len(shape) < UNNAMED_FEATURES:
+        return []
+    registered.update(candidate['id'] for candidate in candidates)
+    query = 'SELECT n.id, n.file, n.qual, n.line, n.shape, n.raw' + _MODULE_FUNCTIONS + ' AND n.file != ? AND n.qual != ?'
+    matches = []
+    for ident, file, qual, line, blob, raw in graph.con.execute(query, (node['file'], node['qual'])):
+        if ident in registered or is_test_file(file):
+            continue
+        other = set(shape_list(blob))
+        if (len(other) >= UNNAMED_FEATURES and (share := _similarity(shape, other)) >= SIMILAR_COPY
+                and not member(raw)):
+            matches.append((-share, file, line, qual))
+    return [f'{qual} ({file}:{line})' for _, file, line, qual in sorted(matches)]
+
 
 def _module_functions(change, *, before=False):
     """The module-level production functions `copies` compares, in path and line order: (id, file, qual,
     fp, line, shape). `before` reads each file this change edits from its baseline bytes, as the code stood
     at the task's start; a file the change adds has none then, and one it deletes is left out (its functions are
     no one's copy any more)."""
-    rows = [row for row in change.graph.con.execute(
-        "SELECT n.id, n.file, n.qual, n.fp, n.line, n.shape FROM node n JOIN file f ON f.path = n.file "
-        "WHERE n.kind = 'function' AND f.is_test = 0 AND n.qual NOT LIKE '%.%' AND n.qual NOT LIKE '<%'")
-        if not (before and row[1] in change.files)]
+    query = 'SELECT n.id, n.file, n.qual, n.fp, n.line, n.shape' + _MODULE_FUNCTIONS
+    rows = [row for row in change.graph.con.execute(query)
+            if not (before and row[1] in change.files)]
     if before:
         moved = {new: old for old, new in change.renamed().items()}
         edited = sorted(file for (file,) in change.graph.con.execute('SELECT path FROM file WHERE is_test = 0')
