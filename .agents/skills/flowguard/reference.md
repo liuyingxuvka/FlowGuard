@@ -314,6 +314,16 @@ Every reader of the baseline's pyproject.toml judges only the keys it reads: ano
 
 ## Documents, generated files and data files
 
+List the Markdown files describing the current code for the owner. Only with their approval put
+`<!-- flowguard: reference -->` on line one of each chosen file. Leave history and examples alone.
+Use `show guide.md` or `check --static --all` for possible differences. The brief counts them.
+Look for a `Field` such as `Bin.state` in a pipe table with `Range`, `Values` or `ON DELETE`,
+or a line like “`bins.fill_rate` range 0–2”. Checks use explicit declarations, including SQL bounds,
+Prisma relations and exported TypeScript value sets. Missing project paths (relative Markdown links
+or backticked project paths) and declarations removed during this task can also appear.
+These clues cannot establish live database state or intended behaviour. Confirm the decision with
+the owner before changing code to fit the text. Correct stale text when the code is intended.
+
 `<!-- flowguard: about path:symbol -->` (or a path alone) above a Markdown text ties it to code: a change that edits the site and not the text names the text with an `impact` line, in pytest as in `check --static`.
 The path may be any file of the repository, a data file or a checked-in generated one too, which cannot hold a marker itself: list the generated files in a Markdown text, each line under markers for the function that produces it and for each file it is made from (markers stacked above one line all describe that line), with the command that regenerates it, and a data file such as `src/app/resources/model.json` under a marker for itself and one for the function that reads it.
 A change to that file names the line; nothing else follows from it, since the map records no file a function reads. A file the map leaves out (`build/`, `dist/`, `[tool.flowguard] exclude`) is never this change.

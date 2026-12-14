@@ -545,6 +545,9 @@ def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=N
     if refresh and not preview_needed and (cfg.root / sources.KNOWN).is_file():
         parsed_catalog = sources.catalog(cfg)
         preview_needed = any(entry.act == 'reviewed' for entry in parsed_catalog.known.values())
+    if refresh and not preview_needed:
+        from .docs import documents
+        preview_needed = bool(documents(cfg.root, references=True, first=True))
     if preview_needed:
         parsed_catalog = None  # The brief reads live records after checking or reusing the preview.
         held = cache.reuse_task_preview(cfg, baseline, lambda con: _task_preview_proof(cfg, baseline, con), scope)
@@ -1219,7 +1222,7 @@ def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=N
         return []
     methods = _held_methods(graph, name) if held else set()
     found = list({(line['kind'], line['text'], line['step']): line for run in runs for line in run['lines']
-                  if not line['name'].startswith('known.')
+                  if not line['name'].startswith(('known.', 'docs:reference:'))
                   and (line['function'] in methods or any(site_names(place) for place in line['places']))}.values())
     shown = found if full else found[:FINDINGS_SHOWN]
     lines = [f'{line["kind"]} (last run): {line["text"]}' + (f' -> {line["step"]}' if line['step'] else '') for line in shown]
@@ -2003,7 +2006,7 @@ def show(cfg, query=None, *, full=False, last=False):
         hidden = []         # the number of last-run lines `concerning` leaves out without --full
         from .docs import described_by, heading_lines, module_lines
         # A module's view and the texts that describe it (R98); a function's, method's or constant's texts (5.0 gate).
-        module = module_lines(graph, path + '/' if (cfg.root / path).is_dir() else path, full=full) \
+        module = module_lines(graph, path + '/' if (cfg.root / path).is_dir() else path, full=full, cfg=cfg) \
             if path is not None else None
         sections = heading_lines(graph, query) if path is None and not site else []
         described = module[1] if module else described_by(graph, *_described_places(graph, query, name, site=site,

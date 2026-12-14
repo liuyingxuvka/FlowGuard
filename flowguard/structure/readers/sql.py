@@ -329,6 +329,9 @@ def statements(text: str) -> list[dict]:
                 elif head == 'drop' and len(words) > 1 and words[1].lower() == 'column':
                     names = re.sub(r'^\s*drop\s+column\s+(?:if\s+exists\s+)?', '', part, flags=re.I)
                     row['drop'] += [unquote(n) for n in re.findall(NAME, names)[:1]]
+                elif head == 'drop':
+                    # A constraint name alone does not tell us which column it used to guard.
+                    row['unresolved_drop'] = True
                 elif head == 'rename' and len(words) > 1 and words[1].lower() == 'column':
                     found = re.match(rf'\s*rename\s+column\s+({NAME})\s+to\s+({NAME})', part, re.I)
                     if found:
@@ -447,6 +450,7 @@ def extract(root, rel, data, module, is_test):
             changes.append(dict(verb='copy', table=row['table'], schema=row['schema'], line=line, add=[], drop=[], checks=[]))
         elif row['verb'] in ('alter', 'drop'):
             changes.append(dict(verb=row['verb'], table=row['table'], schema=row['schema'], line=line,
+                                **({'unresolved_drop': True} if row.get('unresolved_drop') else {}),
                                 add=columns, drop=row['drop'], **({'rename': row['rename']} if 'rename' in row else {}),
                                 retype=[dict(name=c['name'], line=line_of(text, c['offset']), type=c['type'])
                                         for c in row['retype']],
@@ -490,7 +494,7 @@ def named(schema) -> dict:
 MIGRATION = re.compile(r'^(?P<folder>(?:.*/)?migrations)/[^/]+/migration\.sql$', re.I)
 
 
-def describe(schemas) -> list[dict]:
+def describe(schemas, *, reference=False) -> list[dict]:
     """SQL descriptions of tables: each .sql file alone, except Prisma `migrations/<name>/migration.sql`
     files, which are applied in folder order as one description. A table counts only once a
     CREATE TABLE in the description defines it (a CREATE TABLE ... AS SELECT with columns None: they are not
@@ -545,6 +549,18 @@ def describe(schemas) -> list[dict]:
                 if key in tables:                   # a later CHECK on a column replaces an earlier one
                     tables[key]['checks'].update((c['column'].casefold(), dict(c, file=schema['file']))
                                                  for c in item.get('checks', ()))
+                    if reference:
+                        # A reference may cite only explicit checks still attributable to this table.
+                        # An ALTER can remove a named constraint without naming its column.
+                        rules = tables[key].setdefault('reference_checks', [])
+                        if verb == 'alter' and 'rename' not in item:
+                            if (item['add'] or item['drop']) and not item.get('unresolved_drop'):
+                                dropped = {name.casefold() for name in item['drop']}
+                                rules[:] = [c for c in rules if c['column'].casefold() not in dropped]
+                            else:
+                                rules.clear()
+                        rules.extend(dict(c, file=schema['file']) for kind in ('checks', 'ranges')
+                                     for c in item.get(kind, ()))
                 if verb == 'alter' and 'rename' in item and key in tables:
                     tables[item['rename'].casefold()] = dict(tables.pop(key), name=item['rename'])
         # A CREATE TABLE whose table is not spelled may create any table: such a description lacks no table.

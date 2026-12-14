@@ -1292,6 +1292,8 @@ def _health_position(places, names, identifier):
 
 
 def _health_advisory_id(line, names):
+    if line.name.startswith('docs:reference:'):
+        return _said(line, names, cap=False)
     place = _health_position(line.places, names, line.name)
     label = REVIEW_EXPIRED + ': ' if review_expiry(line) else ''
     return f'{line.kind}: {label}{line.name}' + (f' @{place}' if place else '')
@@ -1643,7 +1645,7 @@ def _said(line, names, *, cap=True):
     said = _shorten(f'{line.kind}: {text}' + (f' -> {step[:len(step) - len(written)]}' if step else ''),
                     line.places, names) + written
     # Keep both the evidence and the decision text for an obsolete entry or a removed same registration.
-    if not cap or line.kind == 'known fixed?' or line.name.startswith('loosened:same:'):
+    if not cap or line.kind == 'known fixed?' or line.name.startswith(('loosened:same:', 'docs:reference:')):
         return said
     return _cap(said, [names.get(path, path) for path in map(_path_of, line.places) if path],
                 [_shorten(place, (place,), names) for place in line.places if place])

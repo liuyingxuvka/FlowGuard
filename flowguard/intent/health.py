@@ -2059,6 +2059,9 @@ def brief_content(cfg, *, include_structure=True):
         if count:
             note = f'{count} -> python -m flowguard check --static --all lists the reviews'
             record = f'{record}; {note}' if record else note
+    if references := data.get('references'):
+        note = f'{references} reference {"discrepancy" if references == 1 else "discrepancies"} (last check): check --static --all'
+        record = f'{record}; {note}' if record else note
     return lines, record
 
 
@@ -2071,4 +2074,6 @@ def assess(found):
     from .signals import ignore_covers
     found.summary = summary([issue for issue in found.issues if not ignore_covers(issue, found.known)],
                             found.stats['stale_regions'], found.stats['unwritable_regions'])
+    if found.stats.get('references'):
+        found.summary['references'] = found.stats['references']
     return found

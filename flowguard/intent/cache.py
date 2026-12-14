@@ -954,7 +954,7 @@ def reuse_task_preview(cfg, baseline, prove, scope):
             return None
         latest = json.loads(rows[STRUCTURE]) if STRUCTURE in rows else {}
         context[2] = baseline
-        if latest.get('backlog_context') != context:
+        if latest.get('backlog_context') != context or latest.get('references') != summary.get('references'):
             opened.close()
             con = opened.enter_context(closing(store.connect(path)))
             with con:

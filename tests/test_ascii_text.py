@@ -14,6 +14,15 @@ PACKAGE = Path(__file__).resolve().parents[1] / 'flowguard'
 EXCEPTIONS = {
     ('intent/cli.py', '﻿'): 'the byte-order mark a project file may start with, read and written back as it is',
     ('intent/cli.py', r'\s|[，。！？、；：“”‘’「」,;()（）`]|[.?!]$'): 'identifies Chinese punctuation while reading a free-text task query',
+    **{('intent/docs.py', heading): 'recognizes a Chinese column heading in a project reference table'
+       for heading in ('表', '模型', '字段', '列', '取值范围', '范围', '可选值', '取值', '删除行为')},
+    ('intent/docs.py', r')\s*(?:\.\.|[-–—~]|to|至)\s*('):
+        'recognizes the separators between numeric bounds in a project document',
+    ('intent/docs.py', r'\s*[,，/|、]\s*'):
+        'separates listed field values in a project reference document',
+    ('intent/docs.py', r'\s*(?:[-*] )?`(\w+(?:\.\w+)?)`\s*[:：]?\s*(.+?)\.?\s*'):
+        'matches an optional colon after a field in a project document',
+    ('intent/docs.py', ' :：='): 'strips a separator before a field value in a project document',
     ('intent/sources.py', '是的 可以 需要 请问 修改 如何 帮我'): 'ignores common Chinese words when matching a task against rules',
     ('intent/sources.py', r'([一-鿿]+)|([^\W_一-鿿]+)'): 'separates runs of Han characters from other query words',
     ('intent/engine.py', '⁣flowguard'): "an invisible separator that makes a probe string apart from the project's own "

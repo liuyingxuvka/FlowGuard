@@ -29,7 +29,7 @@ import stat
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from flowguard.map.common import document_text, git_blob, git_common_directory, git_files, git_run, is_test_file
+from flowguard.map.common import TEXT_BOMS, document_text, git_blob, git_common_directory, git_files, git_run, is_test_file
 
 MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
 HEADING = re.compile(r'(#{1,6})\s')
@@ -452,18 +452,28 @@ def document(name, data):
     return (decoded[0].replace('\r\n', '\n').replace('\r', '\n'), '') if decoded else ('', problem)
 
 
-def documents(root, *, eligible=None):
+def documents(root, *, eligible=None, references=False, first=False):
     """The Markdown files of the project (`map.common.git_files`: in Git tracked or not, Git's ignore rules applied;
     outside Git the map's own folder walk) that hold a marker, as `document` reads them; one whose bytes are no UTF-8
     or UTF-16 text is listed when its bytes spell a marker, so that its reader reports why it cannot be read."""
     found = []
     for name in sorted(name for name in git_files(root) if name.endswith('.md') and (eligible is None or eligible(name))):
         path = root / name
-        if path.resolve().is_relative_to(root) and path.is_file():
-            data = path.read_bytes()
+        if path.is_file() and path.resolve().is_relative_to(root):
+            if references:
+                with path.open('rb') as source:
+                    prefix = source.read(max(map(len, _REFERENCE_PREFIXES)))
+                    if not prefix.startswith(_REFERENCE_PREFIXES):
+                        continue
+                    data = prefix + source.read()
+            else:
+                data = path.read_bytes()
             text, problem = document(name, data)
-            if 'flowguard:' in text or problem and b'flowguard:' in data:
+            marked = 'flowguard:' in text or problem and b'flowguard:' in data
+            if marked and (not references or _reference(text)):
                 found.append(name)
+                if first:
+                    break
     return found
 
 
@@ -500,6 +510,250 @@ def markers(text, *, document=''):
     return found
 
 
+# Reference notes are deliberately opt-in. The source location is evidence of a declaration,
+# never a live database query or proof that the project should implement a sentence.
+REFERENCE = '<!-- flowguard: reference -->'
+_REFERENCE_PREFIXES = (REFERENCE.encode(), *(bom + REFERENCE.encode(encoding) for bom, encoding in TEXT_BOMS))
+REFERENCE_STEP = ("do not change the code to match this text without the owner's yes; "
+                  "correct the text when the code is the intended state")
+_FIELD = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?')
+_NUMBER = r'-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)'
+_INTERVAL = re.compile(rf'({_NUMBER})\s*(?:\.\.|[-–—~]|to|至)\s*({_NUMBER})')
+_BRACKETS = re.compile(rf'([\[(])\s*({_NUMBER})\s*,\s*({_NUMBER})\s*([\])])')
+_ACTIONS = ('Cascade', 'SetNull', 'Restrict', 'NoAction', 'SetDefault')
+_HEADINGS = {'field': 'field', 'column': 'field', '字段': 'field', '列': 'field',
+             'table': 'table', '表': 'table', 'model': 'table', '模型': 'table',
+             'range': 'range', '范围': 'range', '取值范围': 'range',
+             'values': 'values', 'allowed values': 'values', '可选值': 'values', '取值': 'values',
+             'on delete': 'ON DELETE', 'ondelete': 'ON DELETE', '删除行为': 'ON DELETE'}
+
+
+def _reference(text):
+    return text.startswith(REFERENCE) and text.partition('\n')[0].rstrip() == REFERENCE
+
+
+def _reference_declarations(graph):
+    """One index for all opted-in files. Conflicting declarations give no single answer."""
+    from ..structure.readers import prisma, sql
+
+    schemas = [s for s in graph.schemas() if not is_test_file(s['file']) and not graph.archived(s['file'])]
+    active = graph.prisma_schemas_in_use() - graph.prisma_schemas_guessed()
+    facts, short, aliases = {}, {}, {}
+
+    def add(kind, key, value, where):
+        if kind == 'values' and not all(isinstance(v, str) and re.fullmatch(r'[-\w]+', v) for v in value):
+            return
+        facts.setdefault((kind, key), {})[value] = where
+
+    for schema in prisma.schema_folders(schemas):
+        if schema['errors'] or not active.issuperset(schema['files']):
+            continue
+        enums = {}
+        for item in schema['enums']:
+            if members := item.get('review_members'):
+                names, codes = (tuple(sorted(group)) for group in zip(*members))
+                enums[item['name']] = names, codes
+                add('values', item['name'], names, f'{item["file"]}:{item["line"]}')
+        models = {model['name'] for model in schema['models']}
+        for model in schema['models']:
+            file, name, table = model['file'], model['name'], model['table']
+            fields = {f['name']: f for f in model['fields']}
+            declared = f'{file}:{model["line"]}'
+            columns = frozenset(f['column'] for f in fields.values() if prisma.is_column(f, models))
+            if name != table:
+                add('columns', name, frozenset(fields), declared)
+            add('columns', table, columns if name != table else columns.union(fields), declared)
+            for field, row in fields.items():
+                where = f'{file}:{row["line"]}'
+                key, column = f'{name}.{field}', f'{table}.{row["column"]}'
+                aliases.setdefault(key, set()).add(column)
+                if row['type'] in enums:
+                    names, codes = enums[row['type']]
+                    if names != codes:
+                        add('values', key, names, where)
+                    add('values', column, codes, where)
+                if row.get('on_delete'):
+                    for child in [field, *(row.get('relation') or {}).get('fields', ())]:
+                        if child in fields:
+                            add('ON DELETE', f'{table}.{fields[child]["column"]}', row['on_delete'], where)
+    for description in sql.describe(schemas, reference=True):
+        if description['partial']:
+            continue
+        for table in description['tables'].values():
+            if table['columns'] is None:
+                continue
+            name = table['name']
+            add('columns', name, frozenset(table['columns'].values()), f'{table["file"]}:{table["line"]}')
+            for rule in table['reference_checks']:
+                if not (column := table['columns'].get(rule['column'].casefold())):
+                    continue
+                field, where = f'{name}.{column}', f'{rule["file"]}:{rule["line"]}'
+                if 'values' in rule:
+                    add('values', field, tuple(sorted(rule['values'])), where)
+                elif 'low' in rule and 'high' in rule:
+                    add('range', field, (rule['low'], rule['high'], rule['low_inclusive'], rule['high_inclusive']), where)
+    for row in graph.declarations():
+        if (not is_test_file(row['file']) and not graph.archived(row['file'])
+                and all(isinstance(v, str) for v in row['values'])):
+            add('values', row['name'], tuple(sorted(row['values'])), f'{row["file"]}:{row["line"]}')
+    for (kind, table), answers in facts.items():
+        if kind == 'columns':
+            for field in set().union(*answers):
+                key = f'{table}.{field}'
+                short.setdefault(field, set()).add(key)
+    return facts, short, aliases
+
+
+def _reference_difference(change, field, kind, written):
+    from decimal import Decimal
+    facts, short, aliases = change.held('reference declarations', lambda: _reference_declarations(change.graph))
+    if kind == 'columns':
+        table, dot, column = field.partition('.')
+        if not dot:
+            return ''
+        field = table
+    else:
+        if (kind, field) not in facts and len(short.get(field, ())) == 1:
+            field, = short[field]
+        if field in aliases:
+            if len(aliases[field]) != 1:
+                return ''
+            column, = aliases[field]
+            if kind != 'values' or (kind, field) not in facts:
+                field = column
+    answers = facts.get((kind, field), {})
+    if len(answers) != 1:
+        return ''
+    (value, where), = answers.items()
+    if kind == 'columns':
+        if column.casefold() in {item.casefold() for item in value}:
+            return ''
+        return f'column not listed at {where}'
+    if kind == 'range':
+        if match := _INTERVAL.fullmatch(written):
+            low, high = match.groups()
+            left = right = True
+        elif match := _BRACKETS.fullmatch(written):
+            low, high, left, right = match[2], match[3], match[1] == '[', match[4] == ']'
+        else:
+            return ''
+        a, b, inclusive, closed = value
+        if (Decimal(a), Decimal(b), inclusive, closed) == (Decimal(low), Decimal(high), left, right):
+            return ''
+        actual = f'{"[" if inclusive else "("}{a}, {b}{"]" if closed else ")"}'
+    elif kind == 'values':
+        members = re.split(r'\s*[,，/|、]\s*', written)
+        if len(members) < 2 or not all(re.fullmatch(r'[-\w]+', item) for item in members):
+            return ''
+        if set(members) == set(value):
+            return ''
+        actual = ', '.join(value)
+    else:
+        action = written.replace(' ', '').casefold()
+        if action not in {word.casefold() for word in _ACTIONS} or action == value.casefold():
+            return ''
+        actual = value
+    return f'{kind} {written}, declaration {actual} at {where}'
+
+
+def _removed_reference_names(change):
+    """Require a former declaration and no remaining declaration with this spelling."""
+    files = change.baseline_paths() if change.baseline else ()
+    if not files:
+        return set()
+    graph = change.graph
+    if graph.con.execute("SELECT 1 FROM file WHERE parse_error != '' LIMIT 1").fetchone():
+        return set()
+    lost = set()
+    for file in files:
+        if not is_test_file(file) and not graph.archived(file):
+            for node in change.old_part(file, 'nodes') or ():
+                lost.update((node['qual'], node['qual'].rpartition('.')[2]))
+    if lost:
+        for qual, short in graph.con.execute("SELECT qual,short FROM node WHERE kind NOT IN ('module','missing')"):
+            lost.difference_update((qual, short))
+        for _, _, data in graph._kinds('assignments.fields', 'assignments.member_dispatch', 'exports'):
+            lost.difference_update(field.rpartition(':')[2] for field in data.get('assignments.fields', ()) if field)
+            lost.difference_update(data.get('assignments.member_dispatch', {}).get('declarations', ()))
+            lost.difference_update(data.get('exports', ()))
+    return lost
+
+
+def _reference_claims(line, headers):
+    """Accept labelled Markdown table columns and simple inline field declarations only."""
+    if headers:
+        cells = [c.strip().replace('`', '') for c in line.strip().strip('|').split('|')]
+        if len(cells) == len(headers):
+            row = dict(zip(headers, cells))
+            field = row.get('field', '')
+            if row.get('table'):
+                field = row['table'] + '.' + field
+            if _FIELD.fullmatch(field):
+                yield field, 'columns', ''
+                for kind in ('range', 'values', 'ON DELETE'):
+                    if row.get(kind):
+                        yield field, kind, row[kind]
+        return
+    if m := re.fullmatch(r'\s*(?:[-*] )?`(\w+(?:\.\w+)?)`\s*[:：]?\s*(.+?)\.?\s*', line):
+        tail = m[2].replace('`', '')
+        for heading, kind in _HEADINGS.items():
+            if kind not in ('field', 'table') and tail.casefold().startswith(heading):
+                yield m[1], kind, tail[len(heading):].lstrip(' :：=')
+                return
+        if _INTERVAL.fullmatch(tail) or _BRACKETS.fullmatch(tail):
+            yield m[1], 'range', tail
+
+
+def _reference_path(change, value, relative_to):
+    """Consult the project inventory. Never stat or follow the path supplied by the text."""
+    from ..map.inventory import list_files
+    from ..structure import store
+
+    if not re.fullmatch(r'(?:[\w.-]+/)*[\w.-]+\.\w+', value) or '..' in value.split('/'):
+        return False
+    path = (PurePosixPath(relative_to).parent / value).as_posix()
+    root = change.graph.root
+    patterns = change.held('reference exclusions', lambda: store.ignored(root))
+    if store.matches_any(path, patterns):
+        return False
+    return path not in change.held('reference files', lambda: set(list_files(root)))
+
+
+def _reference_notes(change, name, text):
+    """Line-numbered differences for explicit reference documents, shared by show and the inventory."""
+    if not _reference(text):
+        return
+    document_name = _markup_document(change.graph.root, name, text)
+    visible, _ = _markup(text, document_name)
+    excluded = {i for _, _, _, start, end, _ in regions(text, document=document_name)
+                for i in range(start, end if end is not None else len(visible))}
+    headers = ()
+    sample_free = '\n'.join(raw if visible[i] is not None and i not in excluded else ''
+                            for i, raw in enumerate(_outside_fences(text)))
+    lines = re.sub(r'<!--.*?(?:-->|\Z)', lambda m: '\n' * m[0].count('\n'), sample_free, flags=re.S).split('\n')
+    for i, raw in enumerate(lines):
+        if raw.startswith(('    ', '\t')) or raw.lstrip().startswith('>'):
+            headers = ()
+            continue
+        line = raw.strip()
+        if not line.startswith('|'):
+            headers = ()
+        elif i+1 < len(lines) and re.fullmatch(r'\s*\|(?:\s*:?-+:?\s*\|)+\s*', lines[i+1]):
+            headers = [_HEADINGS.get(c.strip().casefold()) for c in line.strip('|').split('|')]
+            continue
+        for field, kind, written in _reference_claims(line, headers):
+            if difference := _reference_difference(change, field, kind, written):
+                yield i+1, f'{field}: {difference}'
+        for match in re.finditer(r'`([^`]+)`|\[[^\]]*\]\(([^)]+)\)', line):
+            value = match[1] or match[2].partition('#')[0]
+            if match[2] or '/' in value:
+                if _reference_path(change, value, name if match[2] else ''):
+                    yield i+1, f'{value} missing from the project file list'
+            elif match[1] and _FIELD.fullmatch(symbol := value.removesuffix('()')):
+                if symbol in change.held('removed reference names', lambda: _removed_reference_names(change)):
+                    yield i+1, f'{symbol} declaration removed since the task start'
+
+
 def findings(change, touched, *, everything=False):
     """The document findings for `owners.static_findings`: an `impact` line per `about` marker whose site this change
     edits (its node is in `touched`, or `Change.edited` sees a comment inside it) while the text it describes stays as
@@ -514,17 +768,23 @@ def findings(change, touched, *, everything=False):
     from .signals import Line
     from .sources import _input, catalog, site_resolver, working_catalog
     found = Findings(stats=dict(stale_regions=0, unwritable_regions=0))
-    if not change.baseline:
-        return found
     graph, resolve, linked = change.graph, None, None       # both read once, when a marker needs them
     neighbours = []
     saw_agents = False
-    for name in documents(graph.root):
+    for name in documents(graph.root, references=not change.baseline):
         agents = os.path.normcase(name) == os.path.normcase('AGENTS.md')
         saw_agents |= agents
-        old = graph._baseline_bytes(change.baseline, name)
+        old = graph._baseline_bytes(change.baseline, name) if change.baseline else None
         then = document(name, old)[0] if old is not None else None
         now, unread = document(name, (graph.root / name).read_bytes())
+        for number, (line, detail) in enumerate(_reference_notes(change, name, now)):
+            found.stats['references'] = found.stats.get('references', 0) + 1
+            if everything:
+                place = f'{name}:{line}'
+                found.lines.append(Line('impact', f'docs:reference:{place}:{number}', '', f'{place} reference: {detail}',
+                                        REFERENCE_STEP, (place,), ()))
+        if not change.baseline:
+            continue
         if unread:
             if everything or name in change.files:
                 found.lines.append(Line('impact', f'docs:{name}', '', unread, 'save it as UTF-8 for its markers to be read',
@@ -600,7 +860,7 @@ def findings(change, touched, *, everything=False):
                         if line == held.blocked_listing else 'python -m flowguard docs rewrites it')
                 found.lines.append(Line('impact', f'docs:{place}', '', f'{place} generate {kind} {argument} is out of date',
                                         step, (place,), ()))
-    if not saw_agents and (everything or any(rule.every_task for found_catalog in
+    if change.baseline and not saw_agents and (everything or any(rule.every_task for found_catalog in
                                             (working_catalog(change), catalog(change.cfg, change.baseline))
                                             for rule in found_catalog.rules.values())):
         _owner_region_outside_documents(found, change, everything=everything)
@@ -868,7 +1128,7 @@ def described_by(graph, places, models=()):
     return list(dict.fromkeys(f'described by {name}:{line} ({what})' for name, line, what in lines)) + unread
 
 
-def module_lines(graph, site, *, full=False):
+def module_lines(graph, site, *, full=False, cfg=None):
     """`show PATH` of an existing file or folder (R98), as (its first line, the texts that describe it, the rest):
     `described by DOC:LINE (about SITE)` for each marker whose file or folder site covers a file of it, with the site it
     names, and `described by DOC:LINE (generate KIND path)` for each generated region that lists the functions or
@@ -883,7 +1143,7 @@ def module_lines(graph, site, *, full=False):
     is no source file (`pyproject.toml`); a folder without a file the map reads has none, with the number of Markdown
     documents under it. The repository's root folder `./` holds every mapped file; no about marker names it."""
     if site.endswith('.md'):
-        return [f'document {site}'], [], document_lines(graph, site, full=full)
+        return [f'document {site}'], [], document_lines(graph, site, full=full, cfg=cfg)
     if site.endswith('/'):          # the repository's root folder `./` holds every mapped file
         files = module_files(graph, site) if site != './' else {path for (path,) in graph.con.execute('SELECT path FROM file')}
         if not files:
@@ -970,7 +1230,7 @@ def _unbound_names(graph, text, marked, generated_regions):
     return [name for name in mentions if name in known and name not in tied]
 
 
-def document_lines(graph, name, *, full=False):
+def document_lines(graph, name, *, full=False, cfg=None):
     """`show DOC` of a Markdown document (5.0 gate: Planning Tool's `show docs/FUNCTION_INVENTORY.md` printed only its
     first line): each about marker, `DOC:LINE describes SITE` (`, which names nothing: ...` when its site names nothing,
     read as `findings` reads it), then each generated region, `DOC:LINE generate KIND ARG` with whether it is up to date
@@ -984,6 +1244,13 @@ def document_lines(graph, name, *, full=False):
     if problem:
         return [f'{problem}; its about markers are not read']
     lines, resolve = [], None
+    if _reference(text):
+        from .config import load_config
+        from .owners import Change, baseline
+        cfg = cfg or load_config(graph.root)
+        change = Change(cfg, graph, baseline(cfg))
+        lines.extend(f'{name}:{line} reference: {detail} -> {REFERENCE_STEP}'
+                     for line, detail in _reference_notes(change, name, text))
     subject = _markup_document(graph.root, name, text)
     marked = markers(text, document=subject)
     for site, line, span in marked:
