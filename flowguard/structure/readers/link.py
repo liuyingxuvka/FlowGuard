@@ -1,4 +1,5 @@
 """Link file facts once into the existing graph; uncertain dispatch is an explicit edge."""
+import ntpath
 import posixpath
 from .context import typescript_paths
 
@@ -8,7 +9,25 @@ def resolve_module(root, files, spelling, importer, *, typescript_configs=None):
     return _module_resolution(root, files, spelling, importer, typescript_configs=typescript_configs)[0]
 
 
-def _module_resolution(root, files, spelling, importer, *, typescript_configs=None):
+_INDEX = ('.ts', '.tsx', '.js', '.jsx')
+_EXTENSIONS = (*_INDEX, '.mts', '.cts', '.mjs', '.cjs')
+
+
+def lookup_keys(path):
+    """Inverse of the local module options. One stored key per normalized base, not per extension."""
+    yield 'missing:./' + path
+    stem, dot, suffix = path.rpartition('.')
+    ext = dot + suffix
+    if ext in _EXTENSIONS:
+        yield 'missing:./' + stem
+        if ext in _INDEX and posixpath.basename(stem) == 'index':
+            yield 'missing:./' + (posixpath.dirname(stem) or '.')
+        if ext in ('.ts', '.tsx'):
+            yield 'missing:./' + stem + '.js'
+            yield 'missing:./' + stem + '.jsx'
+
+
+def _module_resolution(root, files, spelling, importer, *, typescript_configs=None, lookups=None):
     bases, reason = [], ''
     if spelling.startswith('.'):
         bases.append(posixpath.normpath(posixpath.join(posixpath.dirname(importer), spelling)))
@@ -19,25 +38,33 @@ def _module_resolution(root, files, spelling, importer, *, typescript_configs=No
             before, star, after = pattern.partition('*')
             if spelling == pattern or star and spelling.startswith(before) and spelling.endswith(after):
                 middle = spelling[len(before):len(spelling)-len(after) if after else None] if star else ''
-                bases.append(posixpath.normpath(posixpath.join(base, target.replace('*', middle))))
+                expanded = target.replace('*', middle)
+                if not ntpath.splitdrive(expanded)[0] and not expanded.startswith('/') and '\\' not in expanded:
+                    bases.append(posixpath.normpath(posixpath.join(base, expanded)))
     hits = set()
-    for base in bases:
-        if base.startswith('../') or base == '..':
-            continue
-        options = [base, *(base + ext for ext in ('.ts','.tsx','.js','.jsx','.mts','.cts','.mjs','.cjs')),
-                   *(posixpath.join(base,'index'+ext) for ext in ('.ts','.tsx','.js','.jsx'))]
+    local = {base for base in bases if base != '..' and not base.startswith('../') and '\\' not in base}
+    for base in local:
+        if lookups is not None:
+            lookups.add('missing:./' + base)
+        folder = '' if base == '.' else base
+        options = [base, *(base + ext for ext in _EXTENSIONS),
+                   *(posixpath.join(folder, 'index' + ext) for ext in _INDEX)]
         if base.endswith(('.js','.jsx')):
             stem = base.rsplit('.',1)[0]
             options += [stem+'.ts', stem+'.tsx']
         hits.update(path for path in options if path in files)
-    return (next(iter(hits)) if len(hits) == 1 else None), reason
+    missing = 'missing:./' + next(iter(local)) if not hits and len(local) == 1 else None
+    return (next(iter(hits)) if len(hits) == 1 else None), reason, missing
 
 
 def link(con, lk, file, data):
     from ..store import _tid
     from ..query import tokens
     module = lk.primary[file]
-    files = set(lk.primary)
+    files = lk.primary
+    # Keep every lookup made for this file, through re-exports too. A missing or ambiguous
+    # target can become unique, and a currently unique one can acquire a second match.
+    lookups = set()
     configs = getattr(lk, 'typescript_configs', None)
     rows = con.execute('SELECT id,qual,kind,raw FROM node WHERE file=?', (file,)).fetchall()
     from ..store import unpack
@@ -49,7 +76,7 @@ def link(con, lk, file, data):
     edges = []
 
     def resolve(spelling, importer):
-        return resolve_module(lk.root, files, spelling, importer, typescript_configs=configs)
+        return _module_resolution(lk.root, files, spelling, importer, typescript_configs=configs, lookups=lookups)[0]
 
     def exported(path, name, seen=frozenset()):
         if (path,name) in seen:
@@ -94,10 +121,10 @@ def link(con, lk, file, data):
         item['reason'] = item['source_reason']
         item['resolved'] = None
         item.pop('resolved_name', None)
-        target, detail = (None, '')
+        target, detail, missing = None, '', None
         if item['module'] and not item.get('reason'):
-            target, detail = _module_resolution(lk.root, files, item['module'], file,
-                                                typescript_configs=configs)
+            target, detail, missing = _module_resolution(lk.root, files, item['module'], file,
+                                                         typescript_configs=configs, lookups=lookups)
         if target:
             item['resolved'] = lk.primary[target]
             if item['kind'] in ('import', 'reexport') and item.get('name') not in ('', '*'):
@@ -107,7 +134,10 @@ def link(con, lk, file, data):
             if item.get('alias') and item['kind'] == 'import':
                 imports[item['alias']] = (target,item.get('name',''))
         else:
-            dst, prov = f'unknown-import:{file}:{item["line"]}:{item.get("column",1)}', 'unknown'
+            if missing:
+                con.execute("INSERT OR IGNORE INTO node(id, kind, sig, build) VALUES(?, 'missing', ?, 0)",
+                            (missing, 'missing local module ' + missing.removeprefix('missing:')))
+            dst, prov = missing or f'unknown-import:{file}:{item["line"]}:{item.get("column",1)}', 'unknown'
             if not item.get('reason'):
                 item['reason'] = detail or 'literal dependency is external, ambiguous or outside mapped roots'
         edges.append((module,dst,'imports-'+item['kind'],prov,file,item['line']))
@@ -180,5 +210,5 @@ def link(con, lk, file, data):
         for token in tokens(qual):
             con.execute('INSERT OR IGNORE INTO post VALUES(?,(SELECT nid FROM node WHERE id=?))',(_tid(con,lk.tids,token),ident))
     from ..store import save_facts, save_imports
-    save_facts(con, file, data)
+    save_facts(con, file, data, lookups=lookups)
     save_imports(con, file, module, data)

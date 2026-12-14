@@ -39,6 +39,7 @@ from .paths import project_files
 from .readers.registry import ECMA, language_for, module_name, OTHER_SOURCE, retired_source
 
 FORMAT = "flowguard-map-6"
+PART_PATH_INDEX = 'CREATE INDEX IF NOT EXISTS part_path ON part(path)'
 FILE_MODULE_INDEX = 'CREATE INDEX IF NOT EXISTS file_module ON file(module)'
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
@@ -132,7 +133,7 @@ def named_import_aliases(con, target, names):
     return ((file, alias) for file, _, _, alias in sorted(rows, key=lambda row: row[:3]))
 
 
-def save_facts(con, path: str, facts: dict) -> None:
+def save_facts(con, path: str, facts: dict, *, lookups=()) -> None:
     """A file's stored facts: the whole record in `file.data`, and each kind once more in `part`.
 
     A query that needs one or two kinds of every file (languages, anchors, writes) reads those parts
@@ -148,6 +149,10 @@ def save_facts(con, path: str, facts: dict) -> None:
     con.execute("UPDATE file SET data=? WHERE path=?", (pack(facts), path))
     con.execute("DELETE FROM part WHERE path=?", (path,))
     rows = [(kind, path, pack(value)) for kind, value in facts.items()]
+    if lookups:
+        # The existing (kind, path) index also serves as the reverse index of local module probes.
+        present = pack(True)
+        rows.extend((lookup, path, present) for lookup in sorted(lookups))
     if isinstance(facts.get("facts"), dict) and "imports" in facts["facts"]:
         rows.append(("facts.imports", path, pack(facts["facts"]["imports"])))
     language = facts.get("language", "python")
@@ -244,18 +249,23 @@ def _ready(con):
         name for (name,) in con.execute('SELECT name FROM sqlite_master')}
 
 
-def _ensure_access_paths(con):
+def _ensure_access_paths(con, *, ecma):
     """Add optional access paths to a compatible map without discarding the stored graph."""
     def paths():
         return {name for (name,) in con.execute("SELECT name FROM sqlite_master WHERE name IN "
-                                                "('file_module', 'import_declaration', 'import_declaration_target')")}
+                                                "('file_module', 'part_path', 'import_declaration', 'import_declaration_target')")}
 
-    if len(paths()) == 3:
+    required = {'file_module', 'import_declaration', 'import_declaration_target'}
+    if ecma:
+        required.add('part_path')
+    if required <= paths():
         return
     with con:
         begin_write(con)
         before = paths()
         con.execute(FILE_MODULE_INDEX)
+        if ecma:
+            con.execute(PART_PATH_INDEX)
         for sql in IMPORT_SCHEMA.split(';'):
             if sql.strip():
                 con.execute(sql)
@@ -497,10 +507,12 @@ def _reader_manifest(root, paths):
     typescript = TypeScriptConfigs(root)
     directories = {posixpath.dirname(path): path for path in paths if language_for(path) in ECMA}
     resolution = {}
-    for directory, path in directories.items():
+    for path in directories.values():
         selected = typescript.inputs(path)
         if selected['path']:
-            resolution[directory] = selected
+            # The nearest config for a surviving directory is fixed by the set of selected paths.
+            # Adding another directory under the same config changes no existing resolution.
+            resolution[selected['path']] = selected['digest']
     manifest = {
         'source': {language: _reader_identity((FORMAT, code, contexts[language])) for language, code in readers.items()},
         'link': _reader_identity((FORMAT, link, resolution)),
@@ -831,8 +843,6 @@ def build(root, db_path=None, *, roots=None, force=False, workers=None, _retired
         ready, clock = {}, dict(start=t0, phase='plan build')
         stats, previous_format = None, None
         if _ready(con):
-            clock['phase'] = 'index existing module names and import declarations'
-            _ensure_access_paths(con)
             clock['phase'] = 'plan build'
             stats = _prepare(con, root, roots, force, workers, memo, ready, clock)
         if stats is None:
@@ -999,6 +1009,10 @@ def _prepare(con, root, roots, force, workers, memo, ready, clock):
     these files already, else None."""
     sampled = {}
     disk = _files(root, sampled=sampled)
+    clock['phase'] = 'index existing module names and import declarations'
+    memo['ecma_index'] = any(lang in disk['readers']['source'] for lang in ECMA)
+    _ensure_access_paths(con, ecma=memo['ecma_index'])
+    clock['phase'] = 'plan build'
     with con:
         con.execute('BEGIN')                          # one view of the map to plan against, released before the parse
         plan = _plan(con, root, disk, roots, force, memo)
@@ -1216,6 +1230,9 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
     put_meta(con, 'site_history_build', str((int(previous_history_build[0]) if previous_history_build else 0) + 1),
              database='task')
     touched = redo | removed
+    ecma = any(lang in disk['readers']['source'] for lang in ECMA)
+    if ecma and not memo.get('ecma_index'):
+        con.execute(PART_PATH_INDEX)  # a rebuilt schema or the first foreign source appeared under the lock
     snapshot = {row[0]: row for row in _select_in(
         con, "SELECT id, fp, kind, shape, file, sig, short FROM node WHERE file IN ({bindings})",
         sorted(touched), clock=clock, phase=f'snapshot of {len(touched)} files')}
@@ -1258,10 +1275,12 @@ def _build(con, root, roots, force, workers, memo, ready, clock):
         con.execute("DELETE FROM part WHERE path=?", (f,))
     new_modules = {ns[0][0] for f in redo for ns in [file_names[f]]}
     added_names = new_modules - old_modules
-    if added_names or removed:
-        # Previously missing literal foreign imports may now bind a new file.
-        # Re-link cached facts; do not reparse unchanged source or guess a target.
-        relink |= {path for path in py if language_for(path) != 'python'}
+    if affected and ecma and not relink_all:
+        from .readers.link import lookup_keys
+        relink.update(path for (path,) in _select_in(
+            con, "SELECT DISTINCT path FROM part WHERE kind IN ({bindings})",
+            sorted({key for file in affected for key in lookup_keys(file)}), clock=clock,
+            phase='local import and re-export lookups'))
     relink |= {f for (f,) in _select_in(
         con, "SELECT DISTINCT file FROM edge WHERE dst IN ({bindings})",
         sorted(f"missing:{name}" for name in added_names), clock=clock,
