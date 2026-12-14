@@ -1,0 +1,4 @@
+module_definitions 1975 directed 6 pairs 3
+_cached_history (flowguard/map/records.py:285) _session_fact (flowguard/intent/anchors.py:1000)
+_known_pin_cached (flowguard/intent/history.py:384) _plan_leases (flowguard/intent/cache.py:1233)
+constant_like (flowguard/structure/features.py:339) named_constant_node (flowguard/structure/extract.py:473)
