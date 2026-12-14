@@ -1,0 +1,16 @@
+{
+  "base_commit": "34fad5d10d7baf5c166285200f89c611fdc5e7af",
+  "source_head": "34fad5d10d7baf5c166285200f89c611fdc5e7af",
+  "source_head_tree": "845e859506db8a2d90d6af90963b5555da4e85bd",
+  "staged_tree": "cf94ad52798bae4b2f3fb851cd04652f14dd0a8c",
+  "sha256": {
+    "materials/u20/done.scope": "0d1d352583d878beffdd8b812f532c11abd74d42926e75fe135c52afab6c7d27",
+    "materials/u20/done.sha256": "db56dc2369b6b10a4e013b30c466f936ca7089b150017eeee07feda5a41a0445",
+    "materials/u20/done.tree": "366d09e6a438c41755264d754de33d7fac0dc66f15380be2e52e84a762337e4d",
+    "materials/u20/gate-scope.receipt": "fe8ed25da90524bef3a4ec33e94fe75f2d9d32c5cbfa0de239edba7150764fdc",
+    "materials/u20/gate.jobexit": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/u20/review-after.receipt": "e85688502d231ac76822f159c3547190ab672a0a324c342aa7ca7bde6f84d744",
+    "materials/u20/review-case.receipt": "1e181b5511cf62b51f0826546b8c4df2b50cbe90642eff29d8d295d1243dae44",
+    "recover-index.py": "5d2586bcfe27323f15d7d6dd88c7920d28f7302d1664eff64eb9fe74160545f6"
+  }
+}
