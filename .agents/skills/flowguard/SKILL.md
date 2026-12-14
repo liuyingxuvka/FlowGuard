@@ -44,7 +44,7 @@ description: Give a coding AI a read-only project check and guard agreements in 
 
 Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. Run ordinary tests and read the end block.
 Without tests, run `python -m flowguard check --static` and report untested behavior. Fix new broken agreements.
-For `+N more` or details, use `python -m flowguard show --last`. Explain changes and who decides.
+For cut output, `+N more` or details, use `python -m flowguard show --last`. Explain changes and who decides.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
 Follow up on named unverified agreements, unchecked ledger files and agreements `not checked in this run`.

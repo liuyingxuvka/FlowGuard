@@ -115,6 +115,8 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
     prompt = (SKILL / 'agents/openai.yaml').read_text(encoding='utf-8')
     assert backlog in prompt and 'python -m flowguard show' in prompt
     assert 'ordinary tests' in prompt and 'Do not model the development task' in prompt
+    assert 'cut output' in text and 'python -m flowguard show --last' in text
+    assert 'cut' in prompt and 'python -m flowguard show --last' in prompt
     for instructions in (text, prompt, guide.read_text(encoding='utf-8')):
         assert 'new-task -' in instructions and 'verbatim' in instructions and 'UTF-8' in instructions
         assert '7.0' in instructions and 'new-task`' in instructions

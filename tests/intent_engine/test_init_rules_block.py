@@ -87,6 +87,7 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
     rules = [line for line in result.splitlines() if line[:1].isdigit()]
     assert [line[:3] for line in rules] == [f'{number}. ' for number in range(1, 8)], rules
     assert len(result.splitlines()) == 10 and result.isascii(), result
+    assert len(result.encode()) <= 2042
     # How a task starts: new-task records the baseline and prints the brief, which is read before any change.
     assert rules[0] == "1. Pipe each task verbatim to `python -m flowguard new-task -`. Read its brief before editing."
     assert rules[2] == ("3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed "
@@ -102,11 +103,11 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
     assert rules[4] == ("5. `changed` means a function with an agreement (a `flowguard: same NAME` mark or a rule's home) "
                         "returned a different result for the input shown. Fix it or explain the intended change. "
                         "`impact`, `not compared` and `not checked in this run` do not fail tests. Before handing over, "
-                        "run the relevant tests or inspect the code for each named unverified agreement, unchecked ledger "
-                        "file, and agreement a `not checked in this run` line names: nothing verified it in this run."), rules[4]
+                        "test or inspect each agreement or ledger file the last two kinds name: nothing verified it."), rules[4]
     assert not any(words in result for words in ('ran in 0 tests', 'ran in project tests', 'changed function')), result
-    # rule 2 reads as 6.3 wrote it; rules 3 and 6 carry the 7.0 report and regression-test sentences (asserted here)
-    assert rules[1] == ("2. Run the project's tests. FlowGuard prints last; its first line counts each kind. "
+    # A clipped console can hide the entire block after a completed run.
+    assert rules[1] == ("2. Run the project's tests. FlowGuard prints last; when the output was cut, "
+                        "read it with `python -m flowguard show --last`. "
                         "`python -m flowguard show NAME` explains any name."), rules[1]
     assert not any(word in rule for rule in rules for word in ('ask owner', 'Tell the owner', 'tell the owner', 'Never ')), rules
     assert rules[5] == ('6. When you find two places that must agree, mark each with `flowguard: same NAME` in the '

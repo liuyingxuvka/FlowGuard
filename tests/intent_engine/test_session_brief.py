@@ -866,7 +866,7 @@ def test_brief_layout_crowded_every_producer_fires(tmp_path, monkeypatch):
         'structure three',
         'structure four',
         f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it; rule 1 differs, rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs; '
+        'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs; '
         '+3 more: 2 known (python -m flowguard show rules), 1 last-run fact (python -m flowguard show --last)',
     ]
 
@@ -1316,13 +1316,13 @@ def test_the_brief_says_when_a_rules_block_differs_from_this_version_s_and_init_
     (root / 'AGENTS.md').write_text(agents, encoding='utf-8')
     (root / 'CLAUDE.md').write_text('@AGENTS.md\n', encoding='utf-8')
     assert brief()[1:] == [f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-                           'python -m flowguard init rewrites it; rule 1 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
+                           'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
                            'rule 6 differs, rule 7 differs']
     # A block in CLAUDE.md too, and one written without the markers (WorldGuard's layout), CRLF as written on Windows.
     (root / 'CLAUDE.md').write_bytes(('@AGENTS.md\n\n' + RULES_43.split('\n', 1)[1].rsplit('<!--', 1)[0]
                                       + '\n## Other\n').replace('\n', '\r\n').encode())
     assert brief()[1:] == [f'AGENTS.md and CLAUDE.md hold FlowGuard rules blocks that differ from the one FlowGuard '
-                           f'{VERSION} writes: python -m flowguard init rewrites them; rule 1 differs, rule 3 differs, rule 4 differs, '
+                           f'{VERSION} writes: python -m flowguard init rewrites them; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, '
                            'rule 5 differs, rule 6 differs, rule 7 differs']
     assert cli.init(cfg) == 0
     capsys.readouterr()
@@ -1353,7 +1353,7 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     assert cli.screen(cfg) == 0
     assert capsys.readouterr().out.splitlines()[1:] == [
         f'CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it; rule 1 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
+        'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
         'rule 6 differs, rule 7 differs']
     assert cli.init(cfg) == 0
     capsys.readouterr()

@@ -342,6 +342,9 @@ Rerun `python -m flowguard init` to migrate a project initialized by an earlier 
 With FlowGuard absent or explicitly disabled, pytest reports that its checks did not run and keeps the ordinary test result.
 A test that imports FlowGuard itself still needs that dependency. Keep the usual plugin-enabled verification for FlowGuard findings.
 
+If output was cut, use `python -m flowguard show --last`. Confirm it describes this run. An older
+result cannot tell you how an interrupted or unrecorded run ended.
+
 Read the FlowGuard block after the tests. Its first line counts each kind and FlowGuard's own time, and names what the run compared with; a pytest session that ended before its selected tests had all run says so there (`0 red; run ended early (exit 3): 2 of 3 selected tests ran, the rest not checked; 0.1 s`). Each further line is `kind: what -> step`:
 
 - `red`

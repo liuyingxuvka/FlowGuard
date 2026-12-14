@@ -6,7 +6,8 @@ interface:
     before installing, inspect a temporary project copy, and explain real findings
     before asking to enable checks. In an enabled project pipe the task verbatim as UTF-8
     to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief, then run the project's
-    ordinary tests and read the FlowGuard block. A red line means your change broke a
+    ordinary tests and read the FlowGuard block. If output was cut, check
+    `python -m flowguard show --last`. A red line means your change broke a
     recorded agreement: fix the code. `before` and `known` were there before your task:
     after `->` each says what is known and who decides; you choose when to raise an
     open question with the owner. Inspect agreements with

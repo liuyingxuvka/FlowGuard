@@ -936,3 +936,37 @@ def test_damaged_package_cannot_hide_other_catch_observations(tmp_path):
         assert '(admin): unknown; invalid handler observation row' in text
         assert '(web): 1 reached, 1 not reached' in text
         assert '1 skipped or excluded' in text and 'matching sources only' in text
+
+
+def test_recover_a_hidden_verdict_using_only_the_installed_project_instruction(tmp_path, capsys):
+    from tests.intent_engine.test_default_runtime_signals import _project, _run
+
+    policy = _project(tmp_path, '''
+        # flowguard: same WINDOW ref
+        def quote(days: int) -> bool:
+            return days <= 3
+        # flowguard: same WINDOW
+        def export(days: int) -> bool:
+            return days <= 3
+    ''', '''
+        from policy import quote, export
+        def test_boundary():
+            assert not quote(4) and export(1)
+    ''')
+    assert cli.init(load_config(tmp_path)) == 0
+    instruction = next(line for line in (tmp_path / 'AGENTS.md').read_text(encoding='utf-8').splitlines()
+                       if line.startswith('2. '))
+    start, boundary = policy.read_text(encoding='utf-8').rsplit('<= 3', 1)
+    policy.write_text(start + '<= 4' + boundary, encoding='utf-8')
+    run = _run(tmp_path)
+    assert run.returncode == 1 and 'red: same WINDOW' in run.stdout, run.stdout + run.stderr
+    title = _cli_fixture.block(run)[0]
+    visible = run.stdout.splitlines()[0]
+    assert title not in visible and 'red: same WINDOW' not in visible
+    command = re.search(r'when the output was cut, read it with `python -m flowguard ([^`]+)`', instruction)
+    assert command, instruction
+    capsys.readouterr()
+    assert _cli_fixture.main(command[1].split(), cwd=tmp_path) == 0
+    shown = capsys.readouterr().out
+    assert title in shown.splitlines(), shown
+    assert 'red: same WINDOW' in shown and 'days=4' in shown, shown
