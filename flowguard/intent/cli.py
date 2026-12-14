@@ -2839,6 +2839,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
     cache.keep_last(cfg, signals.last_run(lines, ignored, scope=cache.REPO, run='check', stamp=started, baseline=baseline,
                                           kind=kind, title=heading, seconds=seconds, tests_line=tests_line,
                                           pytest_internal_errors=internal_errors,
+                                          untested_edits=signals.untested_edits(reports.edit_batches),
                                           compared=tuple(dict.fromkeys(reports.copy_comparisons)),
                                           timing=_agreement_timing(coverage_seconds, seconds, 'check', found,
                                                                    reports.changed_points),

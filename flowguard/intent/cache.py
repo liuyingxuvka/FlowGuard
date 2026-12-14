@@ -1175,7 +1175,7 @@ def save_last(con, payload):
         if full and payload['stamp'] <= full['stamp']:
             return
         payload = dict(payload, started=started, waits=pending['waits'])
-    put_meta(con, _last_key(scope), json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    put_meta(con, _last_key(scope), json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
     if scope == REPO and started is not None:
         if payload['run'] == 'pytest' and started == payload['stamp']:
             con.execute('DELETE FROM meta WHERE k = ?', (_last_key(PARTIAL),))

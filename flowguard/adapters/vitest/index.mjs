@@ -73,23 +73,39 @@ function sourceMap(code, file, starts, inserts) {
   return { version: 3, sources: [file], sourcesContent: [code], names: [], mappings };
 }
 
-function insertHandlers(code, reach, offset, add) {
+function insertReach(code, handlers, edits, offset, add, reporter) {
   // An earlier plugin may have changed this module since preparation. Register only the exact parsed source.
   const source = code.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
-  if (createHash('sha256').update(source).digest('hex') !== reach.sha || !reach.entry) return;
+  const digest = createHash('sha256').update(source).digest('hex');
+  // Another instance (for example ?variant) may also have registered the same file.
+  // Its empty observation cannot stand for this instance.
+  if (edits && edits.sha !== digest && reporter?.tests) reporter.tests.edit_variant = true;
+  const reach = handlers || edits;
+  if (reach.sha !== digest || !reach.entry) return;
   const start = offset(reach.entry);
-  if (!(start >= 0 && start < code.length) || reach.sites.some(({ at }) => !at || code[offset(at) - 1] !== '{')) return;
+  if (!(start >= 0 && start < code.length)) return;
+  const sites = [];
+  if (handlers && handlers.sites.every(({ at }) => at && code[offset(at) - 1] === '{')) sites.push(...handlers.sites);
+  if (edits && edits.sha === digest) sites.push(...edits.sites);
+  if (!sites.length) return;
 
   // A catch parameter or a block binding can shadow globalThis. Use a fresh module binding, hoisted for cycles.
   const identifiers = code.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g,
     (_, wide, unit) => String.fromCharCode(parseInt(wide ?? unit, 16)));
   let name = '__flowguardReach';
   while (identifiers.includes(name)) name += '_';
-  const ids = reach.sites.map(({ id }) => JSON.stringify(id).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
+  const ids = sites.map(({ id }) => JSON.stringify(id).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
   // Capture the worker callback before tests can replace globals. A function copied as text has no module binding.
   const install = `${RECORDER}?.registerHandlers?.([${ids.join(',')}])`;
   add(start, `;function ${name}(id){${RECORDER}?.reach?.(id)};${name}=${install};`);
-  reach.sites.forEach(({ at }, index) => add(offset(at), `if(typeof ${name}==="function")${name}(${ids[index]});`));
+  sites.forEach(({ at, end }, index) => {
+    const hit = `typeof ${name}==="function"&&${name}(${ids[index]})`;
+    if (end) {
+      // A concise arrow still returns its original expression, including an object literal.
+      add(offset(at), `(${hit},`);
+      add(offset(end), ')');
+    } else add(offset(at), `;${hit};`);
+  });
 }
 
 export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, runStarted }) {
@@ -102,10 +118,10 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
   const files = new Map(Object.entries(plan.files).map(([file, entry]) => [normalize(file, windows), { file, ...entry }]));
   const own = new Set([RUNTIME, GLOBAL_SETUP].map((file) => normalize(file, windows)));
   const runtimePath = normalize(RUNTIME, windows);
-  let viteRoot = root, injected = false;
+  let viteRoot = root, injected = false, reporter;
   const available = typeof process.getBuiltinModule === 'function';
   const provide = { flowguardRunStarted: runStarted ?? null };
-  if (plan.reach) provide.flowguardHandlerReach = true;
+  if (plan.reach || Object.values(plan.files).some(entry => entry.edits)) provide.flowguardHandlerReach = true;
   const lookup = (id) => {
     const key = normalize(id, windows);
     if (files.has(key)) return files.get(key);
@@ -144,10 +160,12 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
     },
     // Vitest 4.1 caches transforms on disk: the plan and runtime location belong to that key
     configureVitest(context) {
-      registerRootReporter(context.vitest);
+      reporter = registerRootReporter(context.vitest);
       context.experimental_defineCacheKeyGenerator?.(({ id }) => {
         const entry = lookup(id);
         if (!entry) return '';
+        // A disk cache hit would bypass the check for a transformed second instance in this run.
+        if (entry.edits?.safe) return false;
         const key = [entry, plan.key, RUNTIME, available];
         if (entry.points.some((point) => point.anchored)) key.push('record same-group test files');
         return digest(key);
@@ -197,15 +215,16 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
       if (!available || id.includes('\0')) return null;
       const entry = lookup(id);
       if (!entry) return null;
-      const handlers = plan.reach && entry.reach?.safe;
+      const handlers = plan.reach && entry.reach?.safe && entry.reach;
+      const edits = entry.edits?.safe && entry.edits;
       // A query may import a second instance of the same source. Observe exact matches only, never wrap variants.
       const points = id.includes('?') ? [] : entry.points;
-      if (!handlers && !points.some((point) => point.recordable !== false)) return null;
+      if (!handlers && !edits && !points.some((point) => point.recordable !== false)) return null;
       const starts = [0, ...Array.from(code.matchAll(LINE_END), (ending) => ending.index + ending[0].length)];
       const offset = ([line, column]) => starts[line - 1] + column + (line === 1 && code.startsWith('\ufeff') ? 1 : 0);
       const inserts = new Map(), bindings = new Set();
       const add = (at, text) => inserts.set(at, (inserts.get(at) ?? '') + text);
-      if (handlers) insertHandlers(code, entry.reach, offset, add);
+      if (handlers || edits) insertReach(code, handlers, edits, offset, add, reporter);
       for (const point of points) {
         if (point.recordable === false) continue;
         if (point.form === 'const') {
@@ -225,14 +244,16 @@ export function flowguardPlugin({ plan: planFile, python, root, prepareSeconds, 
         add(offset(point.insert), `;if (${WORKER}) ${install};`);
       }
       if (!inserts.size) return null;
-      let edited = code;
-      for (const at of [...bindings].sort((a, b) => b - a)) {
-        edited = edited.slice(0, at) + 'let  ' + edited.slice(at + 5);
+      const parts = [];
+      let from = 0;
+      const offsets = new Set([...bindings, ...inserts.keys()]);
+      for (const at of [...offsets].sort((a, b) => a - b)) {
+        parts.push(code.slice(from, at), inserts.get(at) ?? '');
+        if (bindings.has(at)) parts.push('let  ');
+        from = at + (bindings.has(at) ? 5 : 0);
       }
-      for (const [at, text] of [...inserts].sort((a, b) => b[0] - a[0])) {
-        edited = edited.slice(0, at) + text + edited.slice(at);
-      }
-      return { code: edited, map: sourceMap(code, id, starts, inserts) };
+      parts.push(code.slice(from));
+      return { code: parts.join(''), map: sourceMap(code, id, starts, inserts) };
     },
   };
 }

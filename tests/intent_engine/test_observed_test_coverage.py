@@ -1,10 +1,10 @@
 """Last-run diagnostics distinguish observed calls from untested edits.
 
-Since 7.0 only agreements (a `same NAME` function, a rule's home) are observed: an edited agreement no selected test
-reached is named once in the `not checked in this run` line; an edited function that is no agreement is its tests'
-matter, and FlowGuard neither observes nor names it.
+Only agreements are compared or named in the block. In the last-run detail a separate receipt
+lists missed entries of ordinary edited functions, never their arguments, results or callers.
 """
 import re
+import sys
 import time
 
 import pytest
@@ -28,7 +28,7 @@ def project(root, files):
 
 def test_uncalled_changes_are_reported_for_the_selected_tests(tmp_path):
     """`-k test_live` selects no test of the edited agreement HALF: the not-checked line names it, once, with its
-    place; `live` (called) and `uncalled` (not selected) are no agreements and are named nowhere. The full selection
+    place; `live` (called) and `uncalled` (not selected) are no agreements and stay out of the block. The full selection
     reaches HALF and compares it, and the line is gone."""
     project(tmp_path, {
         'calc.py': 'def live(x): return x + 1\ndef uncalled(x): return x * 2\n# flowguard: same HALF\ndef half(x): return x // 2\n',
@@ -52,6 +52,10 @@ def test_other():
     saved = last(tmp_path)
     assert 'not checked in this run: HALF (calc.py:4) not reached by the selected tests' in saved
     body = '\n'.join(text for text in saved.splitlines() if '-k test_live' not in text)    # the run's own command
+    if hasattr(sys, 'monitoring'):
+        detail = '1 edited function ran in no test of this run\n    calc.py:2 uncalled'
+        assert body.count(detail) == 1
+        body = body.replace(detail, '')
     for absent in (r'\blive\b', r'\buncalled\b', 'ran in 0 tests', 'ran in no test', 'not compared'):
         assert not re.search(absent, body), (absent, saved)
     result = _pytest(tmp_path)
@@ -63,7 +67,7 @@ def test_other():
 
 def test_real_pytest_separates_changed_coverage_from_unverified_agreement_and_unobserved_code(tmp_path):
     """The edited functions without a flowguard comment (awaited, only_created, opaque_result, opaque_argument,
-    buffered, native_binding, orphan_edit, unloaded.unseen) run or not in real tests and are never observed or named.
+    buffered, native_binding, orphan_edit, unloaded.unseen) are never compared. Only missed entries appear in the detail.
     Their marked twins keep their reasons: AWAITED (async) and OPAQUE (a non-JSON argument) are not compared, the FEE
     copies are unverified, and ORPHAN, which no test calls, is the one agreement not reached by any test."""
     source = '''\
@@ -156,8 +160,14 @@ def test_repeat():
     assert set(saved['function_tests']) == {'policy:marked_opaque'}, saved['function_tests']
     shown = last(tmp_path)
     assert 'ran in 0 tests' not in shown and 'ran in project tests' not in shown, shown
+    missed = ['policy.py:8 only_created', 'policy.py:32 orphan_edit'] if hasattr(sys, 'monitoring') else []
+    if missed:
+        assert saved['untested_edits'] == {'missed': missed, 'unobserved': ['unloaded.py']}
+        assert '2 edited functions ran in no test of this run' in shown
+        assert 'not counted in unloaded.py' in shown
     for symbol in ordinary:
-        assert not re.search(rf'\b{symbol}\b', shown), (symbol, shown)
+        count = sum(label.endswith(' ' + symbol) for label in missed)
+        assert len(re.findall(rf'\b{symbol}\b', shown)) == count, (symbol, shown)
     refused = {line['function']: signals.not_compared_details(line['detail']) for line in saved['lines']
                if line['kind'] == 'not compared' and line['function']}
     assert refused['policy:marked_awaited'] == ('unknown', None, ('is async; its calls are not recorded',)), refused
@@ -193,7 +203,7 @@ def test_after_sample_cap():
 
 def test_calling_a_rebound_function_does_not_cover_the_original_edit(tmp_path):
     """`original = replacement` rebinds the edited function's name and the test calls only the replacement. The
-    ordinary `original` is no agreement: nothing observes or names it. The marked variant ORIGINAL keeps 6.3.0's line
+    ordinary `original` has no identifiable code left: the receipt must withhold a count. The marked variant ORIGINAL keeps 6.3.0's line
     (its hook sits on the replacement the name now holds, whose bytes result is refused) and is never claimed reached by
     no test."""
     original = 'def original(value): return bytes([value])\n'
@@ -208,6 +218,8 @@ def test_calling_a_rebound_function_does_not_cover_the_original_edit(tmp_path):
     assert block(result)[1:] == [], result.stdout
     saved = cache.read_last(load_config(plain))
     assert saved['lines'] == [] and saved.get('function_tests', {}) == {}, saved
+    if hasattr(sys, 'monitoring'):
+        assert 'edited functions: not counted (cannot identify edited functions in policy.py)' in last(plain)
     for absent in ('original', 'ran in', 'not reached by any test', 'not compared'):
         assert absent not in last(plain), (absent, last(plain))
 
@@ -324,11 +336,10 @@ def test_show_same_lists_current_copy_refusals_and_clears_after_comparison(tmp_p
     assert 'copies not compared in the last run:' not in capsys.readouterr().out
 
 
-def test_registered_d2_d3_d4_only_an_agreement_is_compared_or_named(tmp_path):
+def test_registered_d2_d3_d4_only_an_agreement_is_compared_or_named_in_the_block(tmp_path):
     """Pre-registered D2-D4 on one fixture. D2: late_fee, which no agreement names, now answers its test's call
     differently: nothing is said. D3: GRACE, a `same` agreement, answers its test's call differently: the same changed
-    line as 6.3.0. D4: unused_fee, no agreement, edited and run by no test: nothing ("ran in 0 tests" is coverage, the
-    tests' matter)."""
+    line as 6.3.0. D4: unused_fee, no agreement, edited and run by no test: only in the separate receipt."""
     original = '''\
 def late_fee(days):
     return max(0, days - 3)
@@ -354,6 +365,10 @@ def test_fees():
     assert block(result)[1:] == ['changed: grace (fees.py:5): (days=4) was False, now True; 1/1 inputs differ '
                                  '-> if you meant it, say so'], result.stdout
     shown = last(tmp_path)
+    if hasattr(sys, 'monitoring'):
+        detail = '1 edited function ran in no test of this run\n    fees.py:8 unused_fee'
+        assert shown.count(detail) == 1
+        shown = shown.replace(detail, '')
     for absent in ('late_fee', 'unused_fee', 'ran in 0 tests', 'not reached by any test', 'not compared'):
         assert absent not in shown, (absent, shown)
     saved = cache.read_last(load_config(tmp_path))

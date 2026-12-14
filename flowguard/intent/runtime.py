@@ -1072,12 +1072,18 @@ def _chain(expression):
 def _definition(fn):
     return ast.parse(textwrap.dedent(inspect.getsource(fn))).body[0]
 
-def _functions(tree, prefix=''):
+def _functions(tree, prefix='', *, nested=False):
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             yield prefix + node.name, node
+            if nested:
+                yield from _functions(node, prefix + node.name + '.', nested=True)
         elif isinstance(node, ast.ClassDef):
-            yield from _functions(node, prefix + node.name + '.')
+            yield from _functions(node, prefix + node.name + '.', nested=nested)
+        elif nested and isinstance(node, (ast.If, ast.With, ast.Try)):
+            branch = node.body + getattr(node, 'orelse', []) + getattr(node, 'finalbody', [])
+            branch += [entry for handler in getattr(node, 'handlers', []) for entry in handler.body]
+            yield from _functions(ast.Module(body=branch, type_ignores=[]), prefix, nested=True)
 
 def _literal(node, constants):
     """The value of an old module constant's right side, computed without running code or a previous module
@@ -1373,7 +1379,8 @@ class _ObserverHub:
                         raise RuntimeError('sys.monitoring IDs 3 and 4 are busy')
                     mon.use_tool_id(tool, 'flowguard-runtime')
                     self.tool = tool
-                    for event, callback in ((mon.events.PY_START, self._start), (mon.events.PY_RESUME, self._start),
+                    self.start_callback = self._start
+                    for event, callback in ((mon.events.PY_START, self.start_callback), (mon.events.PY_RESUME, self._resume),
                                             (mon.events.PY_THROW, self._throw), (mon.events.PY_RETURN, self._return),
                                             (mon.events.PY_YIELD, self._return), (mon.events.PY_UNWIND, self._unwind)):
                         mon.register_callback(self.tool, event, callback)
@@ -1405,9 +1412,11 @@ class _ObserverHub:
             for code, _ in record.codes.values():
                 self.local(code)
 
-    def local(self, code, *, instructions=False):
+    def local(self, code, *, instructions=False, entry=False):
         mon = sys.monitoring
-        extra = mon.events.INSTRUCTION if instructions else mon.events.PY_START | mon.events.PY_RETURN | mon.events.PY_YIELD
+        extra = mon.events.INSTRUCTION if instructions else mon.events.PY_START
+        if not instructions and not entry:
+            extra |= mon.events.PY_RETURN | mon.events.PY_YIELD
         current = mon.get_local_events(self.tool, code)
         if current | extra != current:
             mon.set_local_events(self.tool, code, current | extra)
@@ -1427,6 +1436,14 @@ class _ObserverHub:
         mon = sys.monitoring
         self.reaches.remove(reach)
         try:
+            if reach.entries and mon.register_callback(self.tool, mon.events.PY_START, self.start_callback) is not self.start_callback:
+                reach.edit_error = 'entry observation callback was removed or replaced'
+            for key, (code, _) in reach.entries.items():
+                current = mon.get_local_events(self.tool, code)
+                if not current & mon.events.PY_START:
+                    reach.edit_error = f'entry observation removed from {code.co_qualname}'
+                elif key not in self.wanted and not any(key in other.entries for other in self.reaches):
+                    mon.set_local_events(self.tool, code, current & ~mon.events.PY_START)
             for code, targets in reach.bindings.values():
                 if not targets or any(other.bindings.get(id(code), (None, None))[1] for other in self.reaches):
                     continue
@@ -1436,6 +1453,7 @@ class _ObserverHub:
                 else:
                     mon.set_local_events(self.tool, code, current & ~mon.events.INSTRUCTION)
         finally:
+            reach.entries.clear()
             reach.bindings.clear()
             if not self.reaches:
                 callback = mon.register_callback(self.tool, mon.events.INSTRUCTION, None)
@@ -1524,6 +1542,14 @@ class _ObserverHub:
         return (entry is not None and entry[0] is code) or (record.predicate is not None and bool(record.predicate(code)))
 
     def _start(self, code, offset):
+        for reach in self.reaches:
+            if entry := reach.entries.get(id(code)):
+                reach.entered(entry[1])
+                if not self.dynamic and id(code) not in self.wanted and len(self.reaches) == 1:
+                    return
+        self.dispatch(sys._getframe(1), 'call', None)
+
+    def _resume(self, code, offset):
         self.dispatch(sys._getframe(1), 'call', None)
 
     def _throw(self, code, offset, error):
@@ -1603,7 +1629,7 @@ def _wrapped(value):
     return link
 
 
-def module_codes(module, wanted, *, exact_types=False):
+def module_codes(module, wanted, *, exact_types=False, declared_only=False):
     """Code objects of `module` whose (co_filename, qualname without '<locals>') is in `wanted`.
 
     Observation points are known functions; their code objects get local events,
@@ -1668,7 +1694,13 @@ def module_codes(module, wanted, *, exact_types=False):
             if value is None:
                 return
             matches = exact
-    for value in list(vars(module).values()):
+    namespace = vars(module)
+    if declared_only:
+        # A missing or replaced definition cannot establish non-entry. Never inspect unrelated globals.
+        values = [namespace.get(name) for name in {qual.partition('.')[0] for _, qual in wanted}]
+    else:
+        values = list(namespace.values())
+    for value in values:
         if type(type(value)) is not type or type(value) not in _INERT:
             value_walk(value, 0)
     return found
@@ -1737,11 +1769,12 @@ _HUB = _ObserverHub()
 
 
 class HandlerReach(_Record):
-    """Observe handler body entry across ordinary tests, without replaying project calls."""
+    """Observe handler bodies and edited function entries in ordinary tests, without collecting their calls."""
 
     def __init__(self, runtime):
         super().__init__(runtime, (), None, None, False, (), True, events=[])
         self.bindings, self.hits = {}, {}
+        self.entries, self.seen, self.edit_error = {}, set(), ''
         self._scope = ContextVar('flowguard_handler_test', default=None)
         self._current = None
         self._process = os.getpid()
@@ -1757,6 +1790,34 @@ class HandlerReach(_Record):
         except (RuntimeError, ValueError, OSError) as failure:
             self.hits.clear()
             self.issues.append(f'cannot stop handler observation: {failure}')
+
+    def bind_entries(self, module, filename, file, edits):
+        """Match the actual compiled definition, including nested scopes and same-name accessors."""
+        if not self.active:
+            return
+        wanted = {(filename, name) for name, _ in edits}
+        missing = set(edits)
+        try:
+            for code in module_codes(module, wanted, exact_types=True, declared_only=True):
+                site = code.co_qualname.replace('.<locals>.', '.'), code.co_firstlineno
+                if site in edits:
+                    missing.discard(site)
+                    if id(code) not in self.entries:
+                        _HUB.local(code, entry=True)
+                        self.entries[id(code)] = code, edits[site]
+        except (RuntimeError, ValueError, OSError) as error:
+            self.edit_error = f'cannot observe edited functions in {file}: {error}'
+            return
+        if missing:
+            self.edit_error = f'cannot identify edited functions in {file}'
+
+    def entered(self, label):
+        if _PRIVATE.get() or self._current is None or label in self.seen:
+            return
+        if self.current_test():
+            self.seen.add(label)
+        else:
+            self.edit_error = f'cannot attribute {label} to the active test'
 
     def bind(self, code, sites):
         """Bind all sites of one verified code object once. A match expression may be
@@ -1802,13 +1863,17 @@ class HandlerReach(_Record):
             self._scope.reset(token)
             self._current = previous
 
-    def hit(self, sites):
+    def current_test(self):
         # A context copied by an earlier test may survive that test's teardown.
         active = self._current
         if (active is not None and active[0] and self._scope.get() is active and not _PRIVATE.get()
                 and active[1] == threading.get_ident() and self._process == os.getpid()):
+            return active[0]
+
+    def hit(self, sites):
+        if nodeid := self.current_test():
             for site in sites:
-                self.hits[site].add(active[0])
+                self.hits[site].add(nodeid)
 
 
 @dataclass

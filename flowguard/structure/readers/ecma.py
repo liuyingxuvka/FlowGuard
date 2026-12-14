@@ -463,6 +463,63 @@ def _inline_import_type_error(error):
             and [child.type for child in arguments.named_children if child.type not in COMMENTS] == ['string'])
 
 
+def _bound_names(pattern, source):
+    """The names a binding pattern binds (`logger`, `{ logger, a: b = 1 }`, `[x, ...rest]`, a parameter), its
+    types, default values and keys left out."""
+    names, stack = set(), [pattern]
+    while stack:
+        item = stack.pop()
+        if item is None or item.type == 'type_annotation':
+            continue
+        if item.type in ('identifier', 'shorthand_property_identifier_pattern'):
+            names.add(text(item, source))
+            continue
+        skip = [item.child_by_field_name('value') if item.type in ('required_parameter', 'optional_parameter') else None,
+                item.child_by_field_name('right') if item.type in ('assignment_pattern', 'object_assignment_pattern') else None,
+                item.child_by_field_name('key') if item.type == 'pair_pattern' else None]
+        stack.extend(child for child in item.named_children if not any(child == other for other in skip if other is not None))
+    return names
+
+
+def own_nodes(node):
+    stack = list(node.named_children)
+    while stack:
+        item = stack.pop()
+        yield item
+        if item.type not in FUNCTIONS | CLASSES:
+            stack.extend(item.named_children)
+
+
+def module_binds_global_this(program, source):
+    """A module helper sees module bindings, including a var inside a block, but no catch or function locals.
+    Treat an escaped identifier in a binding as a possible spelling of globalThis."""
+    if b'globalThis' not in source and b'\\u' not in source:
+        return False
+    for item in own_nodes(program):
+        if item.type == 'import_specifier':
+            binding = item.child_by_field_name('alias') or item.child_by_field_name('name')
+        elif item.type in ('import_clause', 'namespace_import', 'import_alias', 'import_require_clause'):
+            binding = next((child for child in item.named_children if child.type == 'identifier'), None)
+        elif item.type == 'variable_declarator' and (item.parent.type == 'variable_declaration'
+                or item.parent.parent.type in ('program', 'export_statement')):
+            binding = item.child_by_field_name('name')
+        elif item.type == 'for_in_statement' and text(item.child_by_field_name('kind'), source) == 'var':
+            binding = item.child_by_field_name('left')
+        elif item.type == 'assignment_expression' and item.children[0].type == 'using':
+            binding = item.child_by_field_name('left')
+        elif item.type in ('function_declaration', 'generator_function_declaration', 'class_declaration',
+                           'abstract_class_declaration', 'enum_declaration', 'internal_module', 'module'):
+            binding = item.child_by_field_name('name')
+        else:
+            continue
+        if binding is None:
+            continue
+        names = {text(binding, source)} if binding.type == 'type_identifier' else _bound_names(binding, source)
+        if any(name == 'globalThis' or '\\u' in name for name in names):
+            return True
+    return False
+
+
 def module_statements(program):
     """Module statements after the hashbang and directive prologue, where a recorder can be installed."""
     directive = True
@@ -566,21 +623,7 @@ def extract(root, rel, data, module, is_test):
         return result
 
     def bound_names(pattern):
-        """The names a binding pattern binds (`logger`, `{ logger, a: b = 1 }`, `[x, ...rest]`, a parameter), its
-        types, default values and keys left out."""
-        names, stack = set(), [pattern]
-        while stack:
-            item = stack.pop()
-            if item is None or item.type == 'type_annotation':
-                continue
-            if item.type in ('identifier', 'shorthand_property_identifier_pattern'):
-                names.add(text(item, source))
-                continue
-            skip = [field(item, 'value') if item.type in ('required_parameter', 'optional_parameter') else None,
-                    field(item, 'right') if item.type in ('assignment_pattern', 'object_assignment_pattern') else None,
-                    field(item, 'key') if item.type == 'pair_pattern' else None]
-            stack.extend(child for child in item.named_children if not any(child == other for other in skip if other is not None))
-        return names
+        return _bound_names(pattern, source)
 
     def scoped_names(node):
         """The names a function's own body binds besides its parameters, which hide an outer or imported name of
@@ -751,43 +794,6 @@ def extract(root, rel, data, module, is_test):
                 for case in body.named_children if body else []:
                     leaves |= branch([x for x in case.named_children if x != field(case, 'value')], True)[1]
         return falls, leaves
-
-    def own_nodes(node):
-        stack = list(node.named_children)
-        while stack:
-            item = stack.pop()
-            yield item
-            if item.type not in FUNCTIONS | CLASSES:
-                stack.extend(item.named_children)
-
-    def module_binds_global_this():
-        """A module helper sees module bindings, including a var inside a block, but no catch or function locals.
-        Treat an escaped identifier in a binding as a possible spelling of globalThis."""
-        if b'globalThis' not in source and b'\\u' not in source:
-            return False
-        for item in own_nodes(tree.root_node):
-            if item.type == 'import_specifier':
-                binding = field(item, 'alias') or field(item, 'name')
-            elif item.type in ('import_clause', 'namespace_import', 'import_alias', 'import_require_clause'):
-                binding = next((child for child in item.named_children if child.type == 'identifier'), None)
-            elif item.type == 'variable_declarator' and (item.parent.type == 'variable_declaration'
-                    or item.parent.parent.type in ('program', 'export_statement')):
-                binding = field(item, 'name')
-            elif item.type == 'for_in_statement' and text(field(item, 'kind'), source) == 'var':
-                binding = field(item, 'left')
-            elif item.type == 'assignment_expression' and item.children[0].type == 'using':
-                binding = field(item, 'left')
-            elif item.type in ('function_declaration', 'generator_function_declaration', 'class_declaration',
-                               'abstract_class_declaration', 'enum_declaration', 'internal_module', 'module'):
-                binding = field(item, 'name')
-            else:
-                continue
-            if binding is None:
-                continue
-            names = {text(binding, source)} if binding.type == 'type_identifier' else bound_names(binding)
-            if any(name == 'globalThis' or '\\u' in name for name in names):
-                return True
-        return False
 
     def logged(statement):
         """`console.error(...)`, `logger.warn(...)`, `this.logger.info(...)`: a statement that only logs."""
@@ -2357,7 +2363,7 @@ def extract(root, rel, data, module, is_test):
     catches = [row for row in out['handlers'] if row['non_raising']]
     if catches and not tree.root_node.has_error:
         entry = next(module_statements(tree.root_node), None)
-        hidden = module_binds_global_this()
+        hidden = module_binds_global_this(tree.root_node, source)
         for row in catches:
             row.update(module_byte=entry.start_byte if entry is not None else None, global_this_bound=hidden)
     out['bindings'] = [row for row in out['dependencies'] if row.get('alias') and row['kind'] == 'import']

@@ -796,12 +796,10 @@ def _binding_spelling(data, rel, name):
     return tuple(spelled)
 
 
-def _const_reads(data, rel):
+def _const_reads(source, tree):
     """{name: (tokens, reads)} of each top-level `const NAME = value` (exported too) whose value is no function: the
     tokens of its right side without comments, and the identifiers that right side reads."""
-    from ..structure.readers.common import parse, text, walk
-    from ..structure.readers.registry import language_for
-    source, tree = parse(data, language_for(rel))
+    from ..structure.readers.common import text, walk
     found = {}
     for statement in tree.root_node.named_children:
         inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
@@ -910,6 +908,46 @@ def _catch_files(cfg, graph, sources):
     return files
 
 
+def _edited_entries(rel, source, tree, rows, functions):
+    """Locate edited bodies in the same normalized source the reader fingerprinted. No wrappers or argument reads."""
+    from collections import Counter
+    from ..structure.readers.common import walk
+    from ..structure.readers.ecma import module_binds_global_this, module_statements
+    locate = _coordinates(source)
+    first = next(module_statements(tree.root_node), None)
+    entry = locate(first.start_byte) if first else None
+    safe = entry is not None and not tree.root_node.has_error and not module_binds_global_this(tree.root_node, source)
+    labels = Counter((row['line'], _member_name(row) or row['qual']) for row in functions)
+    ascii_source = source.isascii()
+    wanted = {(row['line'], row['column'], row['raw']['declaration_kind']): row for row in rows}
+    sites = []
+    digest = _digest(source)
+    prefix = _digest((rel + '\0' + digest).encode())[:20]
+    for node in walk(tree.root_node):
+        body = node.child_by_field_name('body')
+        if body is None:
+            continue
+        column = node.start_point.column
+        if not ascii_source and column:
+            column = len(source[node.start_byte - column:node.start_byte].decode())
+        row = wanted.get((node.start_point.row + 1, column + 1, node.type))
+        if not row:
+            continue
+        line, name = row['line'], _member_name(row) or row['qual']
+        place = f"{line}:{row['column']}" if labels[line, name] > 1 else str(line)
+        site = dict(id=f'edit:{prefix}:{node.start_byte}', label=f'{rel}:{place} {name}')
+        if body.type == 'statement_block':
+            # Keep "use strict" and other directives first, including in an otherwise empty block.
+            at = next(module_statements(body), None)
+            site['at'] = locate(at.start_byte if at else body.end_byte - 1)
+        elif node.type == 'arrow_function':
+            site.update(at=locate(body.start_byte), end=locate(body.end_byte))
+        else:
+            continue
+        sites.append(site)
+    return dict(sha=digest, sites=sites, entry=entry, safe=safe and len(sites) == len(rows))
+
+
 def plan(cfg, commit, changed, key, *, reach=None):
     """The points to observe and everything the Node adapter needs, as one JSON-ready dict. Without a baseline commit
     (`commit` None: outside Git, before the first commit, a recorded task start this repository lacks) nothing has
@@ -917,9 +955,11 @@ def plan(cfg, commit, changed, key, *, reach=None):
     disagree are then red (design 4.7, D13: the title says nothing was compared). Ledger catches need no baseline."""
     from collections import Counter
     from contextlib import closing
-    from ..map.common import git_blob, git_renames
+    from ..map.common import git_blob, git_renames, is_test_file
     from ..structure import build
     from ..structure.extract import extract
+    from ..structure.readers.common import parse
+    from ..structure.readers.registry import language_for
     from .anchors import collect
     from .config import is_test_rel
     from .owners import Change, old_parameters
@@ -944,7 +984,7 @@ def plan(cfg, commit, changed, key, *, reach=None):
                     homes.add(anchor.target)
                     home_files.add(anchor.file)
         old_sources, readers, touched, constants = {}, {}, set(), {}
-        sources, current_nodes = {}, {}
+        sources, current_nodes, edits = {}, {}, {}
 
         def source_nodes(rel, data=None):
             if rel not in current_nodes:
@@ -974,9 +1014,12 @@ def plan(cfg, commit, changed, key, *, reach=None):
             data = (cfg.root / rel).read_bytes()
             now = extract(cfg.root, rel, data, modules[rel], False)
             sources[rel] = data
-            current_nodes[rel] = {row['qual']: row for row in now['nodes'] if _function_site(row)}
-            constants[rel] = _const_reads(data, rel)
-            names = _constants_changed(before, now, _const_reads(old, renamed.get(rel, rel)) if old is not None else {}, constants[rel])
+            functions = [row for row in now['nodes'] if _function_site(row)]
+            current_nodes[rel] = {row['qual']: row for row in functions}
+            source, tree = parse(data, language_for(rel))
+            constants[rel] = _const_reads(source, tree)
+            prior_constants = _const_reads(*parse(old, language_for(renamed.get(rel, rel)))) if old is not None else {}
+            names = _constants_changed(before, now, prior_constants, constants[rel])
             if names:               # a planned function of a file reading a changed constant compares its sealed source
                 readers.setdefault(rel, set()).update(names)
                 for file, alias in graph.named_import_aliases(modules[rel], names):
@@ -992,22 +1035,29 @@ def plan(cfg, commit, changed, key, *, reach=None):
             # what this change touches (a known entry's site, D31): a declaration it adds, edits or removes
             touched.update(modules[rel] + ':' + row['qual'] for row in now['nodes'] if prior.get(row['qual']) != row['fp'])
             touched.update(modules[rel] + ':' + qual for qual in prior.keys() - {row['qual'] for row in now['nodes']})
-            if homes:
-                for row in current_nodes[rel].values():
-                    ident = modules[rel] + ':' + row['qual']
-                    fingerprint = _function_fingerprint(row)
-                    if prior_functions[fingerprint]:
-                        prior_functions[fingerprint] -= 1
-                    elif ident in homes and ident not in wanted:
-                        name = _member_name(row) or row['qual']
-                        wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
+            production = not (is_test_file(rel) or is_test_rel(rel) or before.get('parse_error'))
+            edited = []
+            for row in functions:
+                ident = modules[rel] + ':' + row['qual']
+                fingerprint = _function_fingerprint(row)
+                if prior_functions[fingerprint]:
+                    prior_functions[fingerprint] -= 1
+                elif ident in homes and ident not in wanted:
+                    name = _member_name(row) or row['qual']
+                    wanted[ident] = (name, False, rel, row['qual'], 'its code changed')
+                elif production and ident not in wanted:
+                    edited.append(row)
+            if edited:
+                edits[(cfg.root / rel).as_posix()] = _edited_entries(rel, source, tree, edited, functions)
         # A possible rule's home that reads a constant this change alters, in its own file or through an import (also
         # through a constant of its file that reads it, CAP = LIMIT + 1), is planned as an edit of its code is, as
         # pytest observes a rule's home that reads one (`plugin.Observations`). No other function is planned for it.
         for rel in sorted(readers.keys() & home_files):
             if rel not in modules:
                 continue
-            names = _derived(readers[rel], constants[rel] if rel in constants else _const_reads((cfg.root / rel).read_bytes(), rel))
+            if rel not in constants:
+                constants[rel] = _const_reads(*parse((cfg.root / rel).read_bytes(), language_for(rel)))
+            names = _derived(readers[rel], constants[rel])
             lines = (cfg.root / rel).read_text(encoding='utf-8').split('\n')
             spelled = re.compile(r'\b(?:' + '|'.join(map(re.escape, sorted(names))) + r')\b')
             for row in source_nodes(rel).values():
@@ -1041,7 +1091,7 @@ def plan(cfg, commit, changed, key, *, reach=None):
                 continue
             closed, skip = sealed_source(sources[rel], rel, display,
                                          lambda path: (cfg.root / path).read_bytes() if (cfg.root / path).is_file() else None, tables)
-            from ..structure.readers.common import parse, walk, text
+            from ..structure.readers.common import walk, text
             from ..structure.readers.ecma import literal
             code, closed_tree = parse(closed.encode(), 'javascript')
             extra_numbers = []
@@ -1084,6 +1134,8 @@ def plan(cfg, commit, changed, key, *, reach=None):
             reach = _reach_context(cfg)
         files = _catch_files(cfg, graph, sources) if reach else {}
         header = dict(reach=reach) if files else {}
+        for path, edit in edits.items():
+            files.setdefault(path, dict(points=[]))['edits'] = edit
     groups = {}
     for point in points:
         if point['anchored']:
@@ -1157,9 +1209,7 @@ def _issue(fields):
                         detail=tuple(fields['detail']), parts=parts))
 
 
-# Why a vitest run observes nothing: a `same NAME` mark in a test file is observed only as a rule's possible home, when
-# this change edits it or a constant it reads.
-OFF = 'no functions to observe in this change (no flowguard: same NAME mark outside test code, and no edited one in it)'
+OFF = 'no edited functions, agreement calls or ledger catches to observe in this package'
 
 
 def _unloadable(cfg):
@@ -1172,7 +1222,7 @@ def _unloadable(cfg):
 def prepare(root, package=None):
     """{'status': 'on', 'plan', 'adapter', 'seconds', 'started'} with this vitest run's plan and lease stamp, or
     {'status': 'off', 'reason',
-    'seconds'} for a run that has nothing to observe (no in-package ledger catches, no `same NAME` mark outside
+    'seconds'} for a run that has nothing to observe (no in-package edits or ledger catches, no `same NAME` mark outside
     test code, and no test-side one this change edits or whose constant it alters), a baseline commit, no static test
     wired in its package (`package`, the folder of its vitest config; the root when not given) and nothing else only
     its report says for this change: an invalid known.toml or rules.toml, or a known entry whose sites the change
@@ -1278,7 +1328,7 @@ MODULE = GENERATED + '''
 // config): `vite build`, `vite` and `vite preview` get no plugin and start no Python, nor does a build or server
 // that a test starts (in a vitest worker, VITEST_WORKER_ID is set, also for its child processes), and the plugin
 // applies only to the servers vitest itself starts, so the software itself is never changed. In a vitest run it
-// records functions marked `flowguard: same NAME` and observes catches in ledger scope. Without either it adds
+// records functions marked `flowguard: same NAME`, entries to edited functions, and catches in ledger scope. Otherwise it adds
 // only the closing block if flowguard.static.test.mjs is next to this file, there is no baseline commit,
 // known.toml or rules.toml has a line for the change or an intent file does not load.
 // Comparison runs after the tests, and FlowGuard's lines follow the test summary. Python is found as flowguard.static.test.mjs finds it: FLOWGUARD_PYTHON, then the
@@ -2532,8 +2582,9 @@ def _worker_count(value):
 
 def _validate_worker_tests(tests):
     required = {'total_files', 'selection_known', 'filters', 'modules', 'end'}
-    if (not isinstance(tests, dict) or not required <= tests.keys() <= required | {'agreement_failure'}
+    if (not isinstance(tests, dict) or not required <= tests.keys() <= required | {'agreement_failure', 'edit_variant'}
             or ('agreement_failure' in tests and tests['agreement_failure'] is not True)
+            or ('edit_variant' in tests and tests['edit_variant'] is not True)
             or not isinstance(tests['selection_known'], bool)):
         raise ValueError('Vitest test evidence needs total_files, selection_known, filters, modules and end')
     total = tests['total_files']
@@ -2682,18 +2733,10 @@ def _test_report(tests, *, static_red=False):
                             and not only_agreement_failure))
 
 
-def _catch_reach(cfg, data, records, tests, report, package, problems):
-    """Only a complete, matching set of worker observations can establish that a catch was never entered."""
-    from ..map.common import MapError
-    from . import ledger
-    if (not data or not data.get('reach') or problems or not report.finished or report.partial
-            or not tests or tests['total_files'] is None):
-        return None
-    modules = tests['modules'].values()
-    if len({(m['project'], m['file']) for m in modules}) != tests['total_files']:
-        return None
+def _entry_hits(data, records, tests):
+    """Match a worker's entries to its own native tests. A missing worker cannot prove absence."""
     labels, required = {}, set()
-    for module in modules:
+    for module in tests['modules'].values():
         for task, case in module['cases'].items():
             if task in labels:
                 return None
@@ -2702,22 +2745,8 @@ def _catch_reach(cfg, data, records, tests, report, package, problems):
                 required.add(task)
     if not required:
         return None
-    # Disambiguate against all tests, including a same-name test that missed this catch.
-    labels = _test_labels(labels)
-    inventory, sources = {}, {}
-    for filename, entry in data['files'].items():
-        if reach := entry.get('reach'):
-            path = Path(filename)
-            if not path.is_relative_to(cfg.root):
-                return None
-            file = path.relative_to(cfg.root).as_posix()
-            for site in reach['sites']:
-                inventory[site['id']] = (file, site, reach['safe'])
-            if package is None or path.is_relative_to(package):
-                sources[file] = reach['source']
-    if not sources:
-        return None
-
+    inventory = {site['id'] for entry in data['files'].values() for kind in ('reach', 'edits')
+                 for site in entry.get(kind, {}).get('sites', ())}
     observed, hits = set(), {}
     for record in records:
         if 'handler_tests' not in record and 'handler_sites' not in record:
@@ -2738,6 +2767,77 @@ def _catch_reach(cfg, data, records, tests, report, package, problems):
             hits.setdefault(ident, set()).update(entered)
     # A test can skip itself after entering aroundEach. Static skips never start.
     if not required <= observed:
+        return None
+    return labels, required, hits
+
+
+def _untested_edits(cfg, data, records, tests, report, package, problems):
+    """The selected tests in this package only. A skipped transform is not evidence of a missed call."""
+    from ..map.common import normalize_newlines
+    from .signals import edit_summary
+    edits = {Path(file): entry['edits'] for file, entry in data['files'].items()
+             if 'edits' in entry and _inside(cfg, file, package)}
+    if not edits:
+        return None
+    if problems or not tests or not report.finished:
+        return dict(unavailable='incomplete Vitest test results or recordings')
+    if tests.get('edit_variant'):
+        return dict(unavailable='a Vitest transform changed an edited module before observation')
+    if not any(edit['safe'] for edit in edits.values()):
+        return dict(unavailable='no edited module has a safe entry observation point')
+    observed = _entry_hits(data, records, tests)
+    if observed is None:
+        return dict(unavailable='missing or inconsistent Vitest worker observations')
+    _, required, hits = observed
+    missed, unobserved = [], set()
+    for path, edit in edits.items():
+        if not path.is_relative_to(cfg.root):
+            return dict(unavailable=f'cannot safely observe edited functions in {path.name}')
+        rel = path.relative_to(cfg.root).as_posix()
+        if not edit['safe']:
+            unobserved.add(rel)
+            continue
+        try:
+            source = normalize_newlines(path.read_bytes()).removeprefix(b'\xef\xbb\xbf')
+        except OSError as error:
+            return dict(unavailable=f'cannot verify edited source: {error}')
+        if _digest(source) != edit['sha']:
+            return dict(unavailable=f'{path.name} changed during the run')
+        if any(s['id'] not in hits or hits[s['id']] and hits[s['id']].isdisjoint(required) for s in edit['sites']):
+            unobserved.add(rel)
+        else:
+            missed.extend(s['label'] for s in edit['sites'] if not hits[s['id']])
+    return edit_summary(missed, unobserved)
+
+
+def _catch_reach(cfg, data, records, tests, report, package, problems):
+    """Only a complete, matching set of worker observations can establish that a catch was never entered."""
+    from ..map.common import MapError
+    from . import ledger
+    if (not data or not data.get('reach') or problems or not report.finished or report.partial
+            or not tests or tests['total_files'] is None):
+        return None
+    modules = tests['modules'].values()
+    if len({(m['project'], m['file']) for m in modules}) != tests['total_files']:
+        return None
+    observed = _entry_hits(data, records, tests)
+    if observed is None:
+        return None
+    labels, required, hits = observed
+    # Disambiguate against all tests, including a same-name test that missed this catch.
+    labels = _test_labels(labels)
+    inventory, sources = {}, {}
+    for filename, entry in data['files'].items():
+        if reach := entry.get('reach'):
+            path = Path(filename)
+            if not path.is_relative_to(cfg.root):
+                return None
+            file = path.relative_to(cfg.root).as_posix()
+            for site in reach['sites']:
+                inventory[site['id']] = (file, site, reach['safe'])
+            if package is None or path.is_relative_to(package):
+                sources[file] = reach['source']
+    if not sources:
         return None
     rows = []
     for ident, (file, site, safe) in inventory.items():
@@ -2813,6 +2913,7 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
                            argument_refusals=refusals, recording_stopped=stopped, recording_complete=not reasons,
                            tests_ran=any('function_tests' in record for record in records),
                            finished=test_report.finished, partial=test_report.partial)
+    edits = _untested_edits(cfg, data, records, tests, test_report, package, reasons) if data else None
     reach = _catch_reach(cfg, data, records, tests, test_report, package, reasons)
     verification = time.perf_counter() - judging - result['sealed_seconds']
     own, ignored, said = delivered(result)
@@ -2890,7 +2991,8 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
         payload = signals.last_run(lines, ignored, scope=cache.vitest_scope(cfg, package, partial=test_report.partial),
                                    run='vitest', stamp=time.time(), baseline=result['baseline'], kind=result['baseline_kind'],
                                    title=heading, seconds=seconds, compared=result['comparisons'], timing=timing,
-                                   function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line)
+                                   function_tests=result.get('function_tests'), tests=tests, tests_line=tests_line,
+                                   untested_edits=edits)
         if reach:
             payload['handler_reach'] = dict(reach, started=preparation_stamp)
         cache.keep_last(cfg, payload, release=Path(plan_path), release_started=preparation_stamp)

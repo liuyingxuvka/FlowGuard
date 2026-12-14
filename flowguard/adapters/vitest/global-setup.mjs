@@ -180,9 +180,11 @@ class RootReporter {
 export function registerRootReporter(vitest) {
   // Vitest creates its actual reporters after configureVitest. Prepending here also keeps private metadata
   // consumption ahead of native machine reporters.
-  if (!vitest.config.reporters.some(reporter => reporter?.[ROOT_REPORTER])) {
-    vitest.config.reporters.unshift(new RootReporter(vitest));
-  }
+  const existing = vitest.config.reporters.find(reporter => reporter?.[ROOT_REPORTER]);
+  if (existing) return existing;
+  const reporter = new RootReporter(vitest);
+  vitest.config.reporters.unshift(reporter);
+  return reporter;
 }
 
 export async function setup(project) {

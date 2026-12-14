@@ -707,17 +707,44 @@ def _pytest_item(entry):
     return selected, min(ran, reported), min(failed, reported), min(skipped, reported), min(xfailed, reported), reported, own
 
 
-def complete_pytest_observation(tests):
+def complete_pytest_observation(tests, *, selected_only=False):
     """All selected tests accounted for and at least one real test body observed."""
     if not tests['selection_known'] or tests['collection_errors']:
         return False
     any_ran = False
     for entry in tests['items'].values():
+        if selected_only and entry['selected'] is False and not entry.get('phases') and 'executions' not in entry:
+            continue
         selected, ran, _, skipped, xfailed, reported, own = _pytest_item(entry)
         if not selected or reported != selected or ran + skipped + xfailed < selected or own:
             return False
         any_ran |= bool(ran)
     return any_ran
+
+
+def edit_summary(missed, unobserved):
+    def source_order(place):
+        # A file's line 3 comes before line 13, including when a column disambiguates two definitions.
+        return re.sub(r':([0-9]+)(?=[: ])', lambda m: ':' + m[1].zfill(12), place)
+
+    summary = {}
+    if places := sorted(missed, key=source_order):
+        summary['missed'] = places
+    if unobserved:
+        summary['unobserved'] = sorted(unobserved)
+    return summary or None
+
+
+def untested_edits(batches):
+    """An edit reached in any ordinary batch is not missing from the combined run."""
+    missed, unobserved = None, set()
+    for batch in batches:
+        if batch and 'unavailable' in batch:
+            return batch
+        unobserved.update((batch or {}).get('unobserved', ()))
+        absent = set((batch or {}).get('missed', ()))
+        missed = absent if missed is None else missed & absent
+    return edit_summary(missed or (), unobserved)
 
 
 def pytest_test_report(batches, *, check=False):
@@ -2111,7 +2138,7 @@ def run_timing(phases, *, jobs, changed, files, observations, hooked=None, map_w
 
 def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, seconds, compared=(), pytest=None,
              selection=None, timing=None, function_tests=None, include_families=False, tests=None, tests_line='',
-             pytest_internal_errors=()):
+             pytest_internal_errors=(), untested_edits=None):
     """What `cache.save_last` keeps of a run for `show --last` and the brief, in one shape for every run ('pytest',
     'check', 'check --static', 'vitest'): its slot (`cache.REPO`, or `cache.vitest_scope` of its package), the full
     version of the FlowGuard that ran it, its first line and seconds, every line, the ignored count, the unchanged
@@ -2131,6 +2158,8 @@ def last_run(lines, ignored, *, scope, run, stamp, baseline, kind, title, second
         payload['timing'] = timing
     if function_tests:
         payload['function_tests'] = function_tests
+    if untested_edits:
+        payload['untested_edits'] = untested_edits
     if tests is not None:
         payload['tests'] = tests
     if tests_line:

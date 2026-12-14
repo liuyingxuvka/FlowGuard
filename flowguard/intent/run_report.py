@@ -470,6 +470,16 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
         lines.append('tests not recorded by FlowGuard 7.0')
     if tests_line := run.get('tests_line'):
         lines.append(tests_line)
+    if edits := run.get('untested_edits'):
+        if reason := edits.get('unavailable'):
+            lines.append(f'edited functions: not counted ({reason})')
+        elif missing := edits.get('missed'):
+            noun = 'function' if len(missing) == 1 else 'functions'
+            scope = 'In this Python process, ' if run['run'] != 'vitest' else ''
+            lines.append(f'{scope}{len(missing)} edited {noun} ran in no test of this run')
+            lines.extend('    ' + place for place in missing)
+        if files := edits.get('unobserved'):
+            lines.append('edited functions: not counted in ' + ', '.join(files) + ' (no verified module entry)')
     reasons = {}
     for _, line, detail, count, test_ids in _saved_findings(run):
         lines.extend(_finding_line(line, locations=locations if locations is not None else {}, detail=detail))

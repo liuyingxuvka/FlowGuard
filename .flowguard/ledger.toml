@@ -720,6 +720,16 @@ count = 1
 reason = "Report a failed monitoring cleanup, discard its incomplete evidence and preserve any exception already raised by the project."
 rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
 
+["flowguard/intent/runtime.py:HandlerReach.bind_entries:(RuntimeError, ValueError, OSError)"]
+count = 1
+reason = "A rejected local entry probe leaves the edited-function count unavailable with the original error. Project calls still run."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+
+["flowguard/intent/vitest.py:_untested_edits:OSError"]
+count = 1
+reason = "A missing or unreadable edited file invalidates the count. Report the read error without changing the test outcome."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/runtime.py:HandlerReach.bind:(RuntimeError, ValueError, OSError)"]
 count = 1
 reason = "When local instruction monitoring fails, report its error and withhold handler evidence. An unknown position cannot mean an untested handler."

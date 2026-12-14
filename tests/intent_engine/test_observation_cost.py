@@ -363,6 +363,22 @@ pytestmark = pytest.mark.skipif(True, reason="unavailable on this platform")
     assert any(not off for _, _, _, off in _calls(reach_project)) == hasattr(sys, 'monitoring')
 
 
+def test_fetching_code_without_importing_does_not_arm_ledger_sites(reach_project):
+    write(reach_project, 'test_shop.py', TESTS + """
+def test_fetch():
+    import importlib.util
+    import sys
+    code = importlib.util.find_spec('offline').loader.get_code('offline')
+    assert code.co_name == '<module>' and 'offline' not in sys.modules
+""")
+    _calls(reach_project)
+    receipt = handler_reach(load_config(reach_project))
+    if hasattr(sys, 'monitoring'):
+        assert [tests for key, _, tests in receipt['sites'] if key == 'offline.py:missing:TypeError'] == [None]
+    else:
+        assert receipt is None
+
+
 def test_first_import_can_itself_reach_an_exception_handler(reach_project):
     write(reach_project, 'offline.py', '''def missing(x):
     try: return int(x)

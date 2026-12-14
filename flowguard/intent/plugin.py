@@ -51,6 +51,7 @@ class SignalReports(list):
         self.static = {}
         self.deliveries = []
         self.pytest_batches = []
+        self.edit_batches = []
         self.agreement_results = set()
         self.agreement_seconds = 0.0
         self.changed_points = {}        # the changed agreement functions the batches observed, function -> file
@@ -785,6 +786,7 @@ class Observations:
     """Connect loaded source points to the one runtime during ordinary tests."""
     def __init__(self, state):
         import ast
+        from importlib.util import source_hash
         from . import anchors, cache, differences
         from .runtime import (Runtime, _binding_facts, _binding_reads, _changed_constants, _dumped, _functions,
                               _imported_changes, _read_through, _same_binding, changed_reads)
@@ -835,6 +837,7 @@ class Observations:
             self.map_missed.append('the flowguard comments were not read, so no function one names was compared')
         state.model.anchor_index = self.index
         self.renamed = {}       # a moved file's baseline version is at its old path
+        self.import_hashes = {}  # same bytes as digests, compared with the loader without a second read
         self.digests = {}       # {changed file: content_digest of the bytes the session read at its start} (`run_source`)
         self.unhooked = set()   # the points a test could not hook (`_bind_module`), whose grey line already says why
         self.unparsed = {}      # {changed file: why its baseline version does not parse}, each comparison's reason there
@@ -927,6 +930,8 @@ class Observations:
                 self.digests[file] = content_digest(self.cfg.root / file, data=raw)    # its bytes as the session began
                 tree = ast.parse(read_source(self.cfg.root / file, data=raw))
                 if file in self.files:
+                    if hasattr(sys, 'monitoring'):
+                        self.import_hashes[file] = source_hash(raw)
                     path = self.renamed.get(file, file)
                     old = self.runtime._source(path)
                     old_tree, why = _parse_baseline(old) if old else (None, '')
@@ -1024,15 +1029,18 @@ class Observations:
         # A before/after comparison is due for a function whose sealed run changed, not for its unchanged neighbours.
         for point in self.points.values():
             point['changed'] = (point['file'] in self.files or point['file'] in imported) and reaches(point['file'], point['qual'])
-        # The changed functions that are no agreement: what this change touches (`delivery`: a known entry or a finding
-        # naming one counts, also one that reads a constant this change alters), never observed or compared (7.0).
+        # An imported constant touches a reader too. Only a direct edit outside an agreement gets an
+        # entry probe. Its inputs and results are never collected or compared.
         self.edited_functions = set()
+        self.edit_sites = {}
+        self.edit_result = dict(unavailable='entry observation did not finish')
         if graph is not None:
             # The existing map supplies module ownership for a rule's home that no flowguard comment names: the one
             # changed function without a comment that becomes a point. 7.0 compares no other function before and after.
             # The running FlowGuard never observes its own observation code: hooking the
             # changed Runtime.observe (or a replay helper) re-enters itself without end.
-            tool, own = Path(__file__).resolve().parents[1], {}
+            from ..map.common import is_test_file
+            tool, own, eligible = Path(__file__).resolve().parents[1], {}, {}
             for row in graph.nodes():
                 if (row['file'] not in self.files and row['file'] not in imported) or row['kind'] not in ('function', 'method') \
                         or not state.is_project(str(self.cfg.root / row['file'])):
@@ -1042,6 +1050,9 @@ class Observations:
                 if own[row['file']]:
                     continue
                 node, why = function(row['file'], row['qual'])
+                if (row['file'] in self.files and row['id'] not in self.rules and row['id'] not in self.points
+                        and row['file'] not in self.unparsed and not is_test_file(row['file'])):
+                    eligible.setdefault(row['file'], set()).add(row['qual'])
                 if node is None or not why:
                     continue
                 if row['id'] not in self.rules:
@@ -1054,6 +1065,19 @@ class Observations:
                 self.points.setdefault(row['id'], dict(anchor=None, parameters=params, target=row['id'], file=row['file'],
                                                        module=row['module'], qual=row['qual'], name=row['qual'], kind='sensor',
                                                        node=node, changed=True, why=why))
+            for file, names in eligible.items():
+                tree, old = parsed(file)
+                # Pair exact bodies first. E.g. a setter and a getter have one name but different entries.
+                before = Counter((qual, _dumped(node, dumps)) for qual, node in _functions(old, nested=True) if qual in names)
+                for qual, node in _functions(tree, nested=True):
+                    if qual not in names:
+                        continue
+                    key = qual, _dumped(node, dumps)
+                    if before[key]:
+                        before[key] -= 1
+                    else:
+                        first = node.decorator_list[0].lineno if node.decorator_list else node.lineno
+                        self.edit_sites.setdefault(file, {})[qual, first] = f'{file}:{node.lineno} {qual}'
         for point in self.points.values():
             if point['anchor'] is None and '.' in point['qual'] and point['target'] not in self.rules:
                 location = self._place(point['target'])
@@ -1063,6 +1087,18 @@ class Observations:
                 continue
             self.by_file.setdefault(point['file'], []).append(point)
         self.modules = frozenset(point['module'] for points in self.by_file.values() for point in points)
+
+    def edit_receipt(self, tests):
+        """A detail of this run alone. Never turn a partial recording into a claim about missed tests."""
+        from .signals import complete_pytest_observation
+        if not self.edit_sites:
+            return None
+        if not hasattr(sys, 'monitoring'):
+            return dict(unavailable='requires Python 3.12 or newer')
+        if (self.state.mode or self.state.session_errors or 'ended early' in self.state.selection
+                or not tests or not complete_pytest_observation(tests, selected_only=True)):
+            return dict(unavailable='incomplete pytest test results')
+        return self.edit_result
 
     def _map(self):
         """The session's map, or None when it cannot be built (a reader whose extra is not installed, Git, the
@@ -1083,13 +1119,16 @@ class Observations:
         return None
 
     @contextmanager
-    def _handler_inputs(self):
+    def _handler_inputs(self, *, edits=None, handlers=True):
         """Guard only reads for optional evidence. Project imports and tests run outside this guard."""
         from ..map.common import MapError
         try:
             yield
         except (MapError, OSError) as error:
-            self._unchecked('handler observation', [str(error)])
+            if edits is not None:
+                edits.edit_error = str(error)
+            if handlers:
+                self._unchecked('handler observation', [str(error)])
 
     def _handler_plan(self):
         from ..map.common import git_head
@@ -1114,40 +1153,78 @@ class Observations:
         """One binding per loaded module, independent of test order and of the copy recorder."""
         from importlib.util import source_hash
         from ..map.common import content_digest
-        from .imports import observe_imports, imported_hash
+        from . import signals
+        from .imports import current_hash, imported_hash, observe_imports, unverified_instances
         from .runtime import HandlerReach, module_codes
-        plan = self._handler_plan()
-        if plan is None:
+        plan = None if self.state.deselected_tests else self._handler_plan()
+        if plan is None and not self.edit_sites:
             yield
             return
-        sites, evidence = plan
+        sites, evidence = plan or ({}, None)
+        unobserved = set(self.edit_sites)
 
-        def bind(filename, module, source=None):
-            if not filename or (file := self.cfg.rel(filename)) not in sites:
+        def bind(filename, module, source=None, *, direct=False):
+            if not filename:
                 return
-            with self._handler_inputs():
+            file = self.cfg.rel(filename)
+            targets, edits = {} if direct else sites.get(file, {}), self.edit_sites.get(file, {})
+            if not targets and not edits:
+                return
+            with self._handler_inputs(edits=reach if edits else None, handlers=bool(targets)):
                 path = self.cfg.root / file
-                if source is None:
+                fingerprint = imported_hash(path, name=module.__name__) if source is None else source_hash(source)
+                verify_edits = edits and fingerprint != self.import_hashes[file]
+                if source is None and (targets or verify_edits):
                     source = path.read_bytes()
-                    if imported_hash(path, name=module.__name__) != source_hash(source):
-                        reach.issues.append(f'{file} changed since import')
+                    if fingerprint != source_hash(source):
+                        if targets:
+                            reach.issues.append(f'{file} changed since import')
+                        if edits:
+                            reach.edit_error = f'{file} changed since import or used another loader'
                         return
-                if content_digest(path, data=source) != evidence['sources'].get(file):
-                    reach.issues.append(f'{file} differs from the planned source')
-                    return
-                targets = sites[file]
-                for code in module_codes(module, {(filename, qual) for qual in targets}, exact_types=True):
-                    reach.bind(code, targets[code.co_qualname.replace('.<locals>.', '.')])
+                # Compare normalized bytes only on a raw hash mismatch (e.g. a checkout changed CRLF).
+                if targets or verify_edits:
+                    digest = content_digest(path, data=source)
+                    if targets and digest != evidence['sources'].get(file):
+                        reach.issues.append(f'{file} differs from the planned source')
+                        targets = {}
+                    if verify_edits and digest != self.digests[file]:
+                        reach.edit_error = f'{file} differs from the planned source'
+                        edits = {}
+                if targets:
+                    for code in module_codes(module, {(filename, qual) for qual in targets}, exact_types=True):
+                        reach.bind(code, targets[code.co_qualname.replace('.<locals>.', '.')])
+                if edits:
+                    reach.bind_entries(module, filename, file, edits)
+                    unobserved.discard(file)
 
         def loaded(module):
             bind(vars(module).get('__file__'), module)
 
-        with HandlerReach(self.runtime) as reach, observe_imports(self.cfg.root, loaded, before_exec=bind):
+        direct = partial(bind, direct=True) if self.edit_sites else None
+        with HandlerReach(self.runtime) as reach, observe_imports(self.cfg.root, loaded, before_exec=bind, direct_code=direct):
             self.reach = reach
             try:
                 yield
             finally:
                 self.reach = None
+        if self.edit_sites:
+            with self._handler_inputs(edits=reach, handlers=False):
+                unobserved.update(unverified_instances(self.cfg.root, self.edit_sites.keys() - unobserved))
+                for file in self.edit_sites:
+                    path = self.cfg.root / file
+                    if current_hash(path) != self.import_hashes[file] and content_digest(path) != self.digests[file]:
+                        reach.edit_error = f'{file} changed during the run'
+                        break
+            if reach.edit_error or reach.issues:
+                self.edit_result = dict(unavailable=reach.edit_error or reach.issues[0])
+            else:
+                # A file with no verified import might have run by path or in another process.
+                self.edit_result = signals.edit_summary(
+                    (label for file, group in self.edit_sites.items() if file not in unobserved
+                     for label in group.values() if label not in reach.seen), unobserved)
+        if not sites:
+            return
         if reach.issues:
             self._unchecked('handler observation', reach.issues)
         elif reach.hits and ('handler observation', '') not in self.unchecked:
@@ -1611,6 +1688,8 @@ class Observations:
             outside, by_path = set(), set()
             for name, (path, loader) in sorted(loaded_outside().items()):
                 file = self.cfg.rel(path)
+                if file in self.edit_sites:
+                    self.edit_result = dict(unavailable=f'{file} loaded by path outside the observer')
                 if not any(point['changed'] for point in self.by_file.get(file, ())):
                     continue
                 if imported_hash(path) is None:
@@ -1954,7 +2033,7 @@ class Observations:
                                 compared=[*self.compared, *self.copy_comparisons],
                                 pytest=self.state.pytest_outcome, selection=self.state.selection, timing=timing,
                                 function_tests={target: sorted(tests) for target, tests in self.function_tests.items()},
-                                tests=tests, tests_line=self.tests_line)
+                                tests=tests, tests_line=self.tests_line, untested_edits=self.edit_receipt(tests))
 
     def _found(self, family, name, subject, what, step, *, function='', places=(), files=(), detail=()):
         """Add `what` to the finding (name, function) of this session; returns that key."""
@@ -2521,7 +2600,7 @@ def pytest_runtestloop(session):
         state.repeated_selection = {node: count for node, count in Counter(reported).items() if count > 1}
 
     if (hasattr(sys, 'monitoring') and reported and state.previous_session is None and state.observations is not None
-            and not state.deselected_tests and not state.start_error):
+            and not state.start_error):
         with state.observations.handler_observation():
             return (yield)
     return (yield)
@@ -3207,7 +3286,10 @@ def finish_verified(session, exitstatus):
 def _append_pytest_batch(state):
     collector = _SIGNALS.get()
     if collector is not None and state.previous_session is None and state.pytest_outcome is not None:
-        collector.pytest_batches.append(state.pytest_batch())
+        batch = state.pytest_batch()
+        collector.pytest_batches.append(batch)
+        if state.selected_tests and state.observations is not None:
+            collector.edit_batches.append(state.observations.edit_receipt(batch.tests))
 
 
 _PACKAGE = Path(__file__).resolve().parents[1]      # FlowGuard's own code, which an internal error's line names

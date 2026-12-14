@@ -23,7 +23,7 @@ from tests.intent_engine._cli_fixture import SOURCE, display_text
 
 VITEST = '4.1.11'
 # why a run observes nothing (`vitest.prepare`), as a reader reads it
-OFF = 'no functions to observe in this change (no flowguard: same NAME mark outside test code, and no edited one in it)'
+OFF = 'no edited functions, agreement calls or ledger catches to observe in this package'
 
 
 def _git(root, *arguments):
@@ -183,9 +183,8 @@ def test_comparisons_with_constant_names_and_table_lookups_fold_through_imports(
 
 # ---- the plan ----------------------------------------------------------------------------------------
 
-def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_path):
-    """7.0 (U5): a vitest run observes the functions marked `flowguard: same NAME`; a function this change edits
-    without a mark (tint) is not planned, and an edit of unmarked functions alone leaves the run off."""
+def test_prepare_is_off_without_a_ts_change_and_compares_only_marked_functions(tmp_path):
+    """The edit of tint needs an entry observation only, even when its neighbours have agreement recorders."""
     _commit(tmp_path, {
         **{name: text for name, text in FEES.items() if name.startswith('src/')},
         'src/colors.ts': '''
@@ -217,8 +216,11 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
     assert answer['seconds'] >= 0
     colors = tmp_path / 'src/colors.ts'
     colors.write_text(colors.read_text(encoding='utf-8').replace("'grey'", "'gray'"), encoding='utf-8')
-    answer = _prepare(tmp_path)        # an edit of an unmarked function: nothing to observe
-    assert answer['status'] == 'off' and answer['reason'] == off, answer
+    answer = _prepare(tmp_path)
+    assert answer['status'] == 'on', answer
+    first = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    entry, = first['files'].values()
+    assert not entry['points'] and [s['label'] for s in entry['edits']['sites']] == ['src/colors.ts:14 tint']
     _sensor(tmp_path, 'src/fees/late-fee.ts', 'export function lateFee', 'LATE_FEE')
     _sensor(tmp_path, 'src/preview/fee-preview.ts', 'export const lateFee', 'LATE_FEE')
     _sensor(tmp_path, 'src/colors.ts', '  cell(value', 'CELL')
@@ -228,6 +230,7 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
     answer = _prepare(tmp_path)
     assert answer['status'] == 'on' and answer['adapter'].endswith('flowguard/adapters/vitest/index.mjs'), answer
     plan = json.loads(Path(answer['plan']).read_text(encoding='utf-8'))
+    assert [s['label'] for s in plan['files'][colors.as_posix()]['edits']['sites']] == ['src/colors.ts:16 tint']
     points = {point['id']: point for entry in plan['files'].values() for point in entry['points']}
     assert set(points) == {'typescript/src/fees/late-fee.ts:lateFee', 'typescript/src/preview/fee-preview.ts:lateFee',
                            'typescript/src/colors.ts:band', 'typescript/src/colors.ts:typeLabel'}, points  # never tint
@@ -254,16 +257,16 @@ def test_prepare_is_off_without_a_ts_change_and_plans_only_marked_functions(tmp_
 
 
 def test_an_unwired_package_still_reports_the_known_entry_an_edit_of_an_unmarked_function_touches(tmp_path):
-    """7.0 (U5): an edit of a function without a mark is not observed, but in a package without the static test only
-    this run's report says the known entry whose site that edit touches, or that the entry is invalid: preparation
-    stays on for them, with nothing to observe. An edit that touches no entry's site leaves it off."""
+    """In a package without the static test a known entry is reported only for an edit that touches its site."""
     fee = 'export function fee(days: number): number {{\n  return days * {};\n}}\n'
     entry = '[known.fee]\nsites = ["src/fee.ts:fee"]\nwhy = "the rate may change"\nact = "leave"\n'
     other = 'export function other(x: number): number {{\n  return x{};\n}}\n'
     _commit(tmp_path, {'src/fee.ts': fee.format(2), 'src/other.ts': other.format(''), '.flowguard/known.toml': entry})
     (tmp_path / 'src/other.ts').write_text(other.format(' + 0'), encoding='utf-8', newline='\n')
     answer = _prepare(tmp_path)
-    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    assert answer['status'] == 'on', answer
+    code, out = _report(tmp_path, answer['plan'])
+    assert code == 0 and not any(line.startswith('known: ') for line in _cli_fixture.block(out)), out
     (tmp_path / 'src/other.ts').write_text(other.format(''), encoding='utf-8', newline='\n')
     (tmp_path / 'src/fee.ts').write_text(fee.format(3), encoding='utf-8', newline='\n')
     answer = _prepare(tmp_path)
@@ -420,10 +423,7 @@ def test_an_edited_test_side_rule_home_is_observed_in_every_test_folder(tmp_path
 
 
 def test_an_unwired_package_reports_an_intent_file_that_does_not_load(tmp_path):
-    """Review of 7.0 (U5): in a package without the static test only the report says that an intent file does not
-    load, a red line. An edit of an unmarked function, with nothing to observe, turns the run on for it (exit 1), as
-    6.3.0 did when it observed every changed function; so does an edit of the intent file alone. While the intent
-    files load, an edit of an unmarked function leaves the run off."""
+    """An edit of an ordinary function enables entry observation. Only the broken intent file makes the run red."""
     load = re.compile(r"red: load broken\.py:2: .* -> correct this declaration; until then none of its file is checked")
     _commit(tmp_path, {
         'package.json': '{"name":"broken","private":true,"type":"module"}\n',
@@ -437,7 +437,9 @@ def test_an_unwired_package_reports_an_intent_file_that_does_not_load(tmp_path):
     })
     _write(tmp_path, {'src/fee.mjs': 'export function fee(x) { return x + 2; }\n'})
     answer = _prepare(tmp_path)
-    assert answer['status'] == 'off' and answer['reason'] == OFF, answer
+    assert answer['status'] == 'on', answer
+    code, text = _report(tmp_path, answer['plan'])
+    assert code == 0 and not load.search(text), text
     _write(tmp_path, {'tests/intent/broken.py': 'from flowguard.intent import rule\nrule(\n'})
     for fee in ('x + 2', 'x + 1'):          # with the unmarked edit, then the intent file's edit alone
         _write(tmp_path, {'src/fee.mjs': f'export function fee(x) {{ return {fee}; }}\n'})
@@ -3797,9 +3799,8 @@ def test_vitest_counts_test_identities_for_marked_functions_and_names_unreached_
     """7.0 (U5): the tests that entered a marked function are counted by identity (SAMPLED: three tests, two of one
     name). A marked function this change edits, in a module the tests loaded, that no test entered is one `not checked
     in this run` line (ORPHAN); so is one in a module no test loaded, as the workers that ran the tests reported them
-    (UNLOADED, review of U5). The async FEE copies, whose calls are not recorded, stay not compared. The async
-    functions this change edits without a mark (active, nested) are not observed and say nothing, nor does an
-    unchanged one."""
+    (UNLOADED, review of U5). The async FEE copies, whose calls are not recorded, stay not compared. The edited
+    async functions without a mark (active, nested) run without wrappers. Neither has a recorded test list."""
     root = vitest_home / 'test-identity'
     source = '''
         export const held = new Error('original rejection');
@@ -3876,6 +3877,7 @@ def test_vitest_counts_test_identities_for_marked_functions_and_names_unreached_
     observed = {function.rpartition(':')[2]: tests for function, tests in run['function_tests'].items()}
     assert len(set(observed['sampled'])) == 3 and observed['orphan_edit'] == [], observed
     assert not {'active', 'nested', 'unchanged', 'uninstrumented'} & set(observed), observed
+    assert 'untested_edits' not in run, run
     saved = _cli_fixture.last(root)
     assert f'{signals.NOT_CHECKED}: ORPHAN (src/amount.ts:{orphan}) not reached by the selected tests -> {signals.UNREACHED_STEP}' \
         in saved.splitlines(), saved
@@ -3928,8 +3930,8 @@ HELPER = ('// flowguard: same TEST_SIDE\nexport function moved(x) {{ return x + 
 @pytest.mark.parametrize('folder', ['__tests__', 'tests'])
 def test_vitest_observes_agreements_only_and_a_rule_home_without_a_production_comment_as_before(vitest_home, folder):
     """7.0 (U5), D2-D4 and the old valid example of a rule's home. plain (no mark, its result changed, a test calls it)
-    and idle (no mark, changed, never called) are not planned and say nothing. kept, the one function of its same
-    group, changed and called, keeps its changed line (D3). moved has no flowguard comment in the production code:
+    and idle (no mark, changed, never called) are never compared. Only idle appears in the detail. kept, the only
+    function of its same group, keeps its changed line (D3). moved has no flowguard comment in the production code:
     its only mark is a test-side `same TEST_SIDE` that the rule INCREMENT binds as its home; this change edits it and
     a test calls it, and the rule is red on it as in 6.3.0, with the changed line of its edit, whose detail names the
     rule whose home it is. spare, another test-side mark no rule binds, edited and called, says nothing. Review of the
@@ -3977,6 +3979,9 @@ def test_vitest_observes_agreements_only_and_a_rule_home_without_a_production_co
     [slowest] = [line for line in lines if line.startswith('slowest observations: ')]
     assert f'{folder}/helper.mjs:spare ' in slowest, slowest
     said = '\n'.join(line for line in lines if line != slowest)
+    receipt = '1 edited function ran in no test of this run\n    src/plain.ts:2 idle'
+    assert said.count(receipt) == 1 and 'idle' not in text and 'ran in no test' not in text
+    said = said.replace(receipt, '')
     assert 'plain' not in said and 'idle' not in said and 'spare' not in said and 'ran in' not in said, shown
 
 
@@ -6597,6 +6602,134 @@ def test_vitest_checks_a_same_agreement_named_by_its_static_receipt(tmp_path, mo
     line, = _agreement_steps(load_config(root), [candidate])
     assert line.step == 'check the other copies by hand'
     assert 'ModuleNotFoundError: optional parser unavailable' in line.detail[0]
+
+
+def test_vitest_counts_only_edited_functions_outside_agreements_in_the_selected_tests(vitest_home):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    source = ('\ufeff"use client"; const title = globalThis.String("\\u0061");\r\n'
+              'export function live(x: number) { "use strict"; return x + 1 }\r\n'
+              'export const missed = (x: number) => x - 1\r\n'
+              'export function untouched() { return 1 }\r\n')
+    root = _commit(vitest_home / 'edited-entries', {
+        'package.json': '{"name":"edited","type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/calc.ts': source,
+        'tests/calc.test.ts': """
+            import { expect, it } from 'vitest'
+            import { live, missed } from '../src/calc'
+            const outside = missed(4)
+            it('first', () => { expect(live(3)).toBe(5); expect(outside).toBe(2) })
+            it('second', () => { expect(missed(3)).toBe(1) })
+        """,
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    _commit(root, message='enable the adapter')
+    _write(root, {'src/calc.ts': source.replace('+ 1', '+ 2').replace('- 1', '- 2')})
+    cfg = load_config(root)
+    code, text = _vitest(root, vitest_home, '-t', '^first$')
+    assert code == 0 and 'partial run' in _block(text)[0] and 'edited function' not in text, text
+    shown = _cli_fixture.last(root)
+    assert '1 edited function ran in no test of this run\n    src/calc.ts:3 missed' in shown, shown
+    saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=True))
+    assert not saved.get('function_tests') and saved['timing']['changed'] == 0, saved
+    assert not saved.get('handler_reach')
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and _block(text)[1:] == [], text
+    assert 'edited function' not in _cli_fixture.last(root)
+
+
+def test_a_transformed_second_instance_cannot_make_an_edited_function_look_uncalled(vitest_home):
+    from flowguard.intent import cache
+    from flowguard.intent.config import load_config
+
+    source = 'export function fee() {return 1}\nexport function spare() {return 1}\n'
+    root = _commit(vitest_home / 'edited-variants', {
+        'package.json': '{"name":"variants","type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/calc.js': source,
+        'tests/calc.test.js': """
+            import { expect, it } from 'vitest'
+            import { fee as other } from '../src/calc.js'
+            import { fee } from '../src/calc.js?twice'
+            it('variant', () => { expect(typeof other).toBe('function'); expect(fee()).toBe(2) })
+        """,
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0, text
+    config = root / 'vitest.config.mjs'
+    first = r"""test: { experimental: { fsModuleCache: true } }, plugins: [{
+        name: 'earlier', enforce: 'pre',
+        transform(code, id) { if (id.includes('calc.js?twice')) return '// header\n' + code }
+    },"""
+    config.write_text(config.read_text(encoding='utf-8').replace('plugins: [', first), encoding='utf-8')
+    _commit(root, message='load two instances of the same file')
+    _write(root, {'src/calc.js': source.replace('1', '2')})
+    cfg = load_config(root)
+    for selection in ((), ('tests/calc.test.js',)):
+        code, text = _vitest(root, vitest_home, *selection)
+        assert code == 0 and 'edited function' not in text, text
+        saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=bool(selection)))
+        assert saved['tests']['edit_variant'] is True and saved['untested_edits'].keys() == {'unavailable'}
+        shown = _cli_fixture.last(root)
+        assert 'edited functions: not counted (a Vitest transform' in shown and 'ran in no test' not in shown, shown
+
+
+def test_edit_observation_needs_current_source_and_all_selected_workers(tmp_path):
+    from flowguard.intent import vitest
+    from flowguard.intent.config import load_config
+
+    source = 'export class A { read() { return 1 } }\nexport const write = x => ({value: x + 1})\n'
+    _commit(tmp_path, {'web/a.js': source, 'admin/a.js': source})
+    _write(tmp_path, {file: source.replace('1', '2') for file in (
+        'web/a.js', 'admin/a.js', 'web/a.test.js', 'web/a.spec.js', 'web/__tests__/helper.js')})
+    plan = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))
+    path = tmp_path / 'web/a.js'
+    assert set(plan['files']) == {path.as_posix(), (tmp_path / 'admin/a.js').as_posix()}
+    sites = plan['files'][path.as_posix()]['edits']['sites']
+    read, write = [site['id'] for site in sites]
+    cfg = load_config(tmp_path)
+    tests = dict(total_files=3, selection_known=True, filters=['file'], end=None,
+                 modules={task: dict(file=f'{task}.test.js', project='', state='passed', errors=0,
+                                     cases={task: dict(name=task, name_match=True, state='passed')})
+                          for task in ['first', 'second']})
+    workers = [dict(handler_tests=['first'], handler_sites={read: [], write: []}),
+               dict(handler_tests=['second'], handler_sites={read: ['second'], write: []})]
+
+    def result(records, problems=()):
+        return vitest._untested_edits(cfg, plan, records, tests, vitest._test_report(tests), path.parent, problems)
+
+    assert result(workers) == {'missed': ['web/a.js:2 write']}
+    assert result([workers[0], dict(handler_tests=['second'], handler_sites={})]) == {
+        'missed': ['web/a.js:1 A.read', 'web/a.js:2 write']}
+    assert result(workers[:1]).keys() == {'unavailable'}
+    assert result(workers + workers[:1]).keys() == {'unavailable'}
+    assert result(workers, ['worker write failed']).keys() == {'unavailable'}
+    assert result([dict(handler_tests=['first', 'second'], handler_sites={})]) == {'unobserved': ['web/a.js']}
+    # A module no worker registered cannot erase the sites observed in the other module.
+    assert vitest._untested_edits(cfg, plan, workers, tests, vitest._test_report(tests), None, ()) == {
+        'missed': ['web/a.js:2 write'], 'unobserved': ['admin/a.js']}
+    with pytest.raises(ValueError, match='Vitest test evidence'):
+        vitest._validate_worker_tests(dict(tests, edit_variant=1))
+    plan['files'][path.as_posix()]['edits']['safe'] = False
+    assert result(workers).keys() == {'unavailable'}
+    plan['files'][path.as_posix()]['edits']['safe'] = True
+    path.write_text(source, encoding='utf-8')
+    assert 'changed during the run' in result(workers)['unavailable']
+    path.unlink()
+    assert 'a.js' in result(workers)['unavailable']
+
+
+def test_edit_observation_distinguishes_same_line_accessors_and_respects_module_bindings(tmp_path):
+    _commit(tmp_path, {'a.js': '', 'shadow.js': ''})
+    source = '/* 🍐 */ export class A { get n() { return 1 } set n(v) { this.value = v } }'
+    _write(tmp_path, {'a.js': source, 'shadow.js': 'const globalThis = {}; ' + source})
+    files = json.loads(Path(_prepare(tmp_path)['plan']).read_text(encoding='utf-8'))['files']
+    edits = files[(tmp_path / 'a.js').as_posix()]['edits']
+    assert edits['safe']
+    assert [s['label'] for s in edits['sites']] == [
+        f'a.js:1:{source.index(word) + 1} A.n' for word in ('get n', 'set n')]
+    assert not files[(tmp_path / 'shadow.js').as_posix()]['edits']['safe']
 
 
 def test_ts_catch_reach_recorded_per_test(vitest_home):

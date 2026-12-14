@@ -43,6 +43,11 @@ def changed_since_import(name, filename):
     return not path.is_file() or _finder.source_hash(path) != fingerprint
 
 
+def current_hash(path):
+    """The same current-byte check that guards imports, including its racy-timestamp protection."""
+    return _finder.source_hash(path)
+
+
 def imported_hash(path, *, name=None):
     """The util.source_hash of the bytes this finder imported from the file at `path`, or None when it imported no
     module from that file (a file only read, such as a same-name copy compared sealed, or one another loader read).
@@ -62,6 +67,24 @@ def loaded_outside(module=None):
     return {name: (path, loader) for name, (path, _, loader) in _finder.outside.items()}
 
 
+def unverified_instances(root, files):
+    """An additional import by path can bypass the probes on the original module."""
+    if not files:
+        return
+    paths = {(root / file).resolve(): file for file in files}
+    names = {path.name for path in paths}
+    for name, module in tuple(sys.modules.items()):
+        if type(module) is not ModuleType:
+            continue
+        filename = vars(module).get('__file__')
+        if type(filename) is not str or os.path.basename(filename) not in names:
+            continue
+        verified = _finder.loaded.get(name)
+        if verified is None or verified[2] is not module:
+            if file := paths.get(Path(filename).resolve()):
+                yield file
+
+
 def project_path(filename):
     """`filename` as the reports name a file: relative to the project this finder imports for (its root, else the
     pytest host), with forward slashes; the filename itself outside both."""
@@ -73,22 +96,23 @@ def project_path(filename):
 def _notify(module):
     filename = getattr(module, '__file__', None)
     if filename:
-        for root, callback, before in tuple(_finder.observers):
+        for root, callback, before, _ in tuple(_finder.observers):
             if before is None and _finder.project(filename, root):
                 callback(module)
 
 
 @contextmanager
-def observe_imports(root, callback, *, unwatched=(), before_exec=None):
+def observe_imports(root, callback, *, unwatched=(), before_exec=None, direct_code=None):
     """Offer existing imports in loader order and notify after each new verified load.
 
     A before_exec listener instead receives new source modules before their first
-    instruction. Other loaders cannot prove that boundary and stay unobserved.
+    instruction. A separate direct_code listener can bind edited functions for runpy.
+    Fetching code alone is no proof its module ran.
 
     An observer may already know raw filenames that have no points to bind. That only
     filters initial modules: a newly loaded module can also supply runtime event code.
     """
-    observer = (Path(root).resolve(), callback, before_exec)
+    observer = (Path(root).resolve(), callback, before_exec, direct_code)
     _finder.observers.append(observer)
     try:
         for module in _finder.initial_modules(observer[0]):
@@ -104,12 +128,11 @@ def observe_imports(root, callback, *, unwatched=(), before_exec=None):
 
 class _Source(machinery.SourceFileLoader):
     def exec_module(self, module):
-        self._pending = [before for root, _, before in tuple(_finder.observers)
-                         if before is not None and _finder.project(self.path, root)]
+        self._executing = True
         try:
             super().exec_module(module)
         finally:
-            self._pending = ()
+            self._executing = False
         _notify(module)
 
     def get_code(self, fullname):
@@ -130,9 +153,11 @@ class _Source(machinery.SourceFileLoader):
             code = self.source_to_code(source, self.path)
             if not sys.dont_write_bytecode:
                 self.set_data(cached, _bootstrap_external._code_to_hash_pyc(code, fingerprint, checked=True))
-        for callback in getattr(self, '_pending', ()):
-            callback(self.path, code, source)
-        self._pending = ()
+        # runpy.run_module obtains code directly, without calling exec_module.
+        for root, _, before, direct in tuple(_finder.observers):
+            callback = before if getattr(self, '_executing', False) else direct
+            if callback is not None and _finder.project(self.path, root):
+                callback(self.path, code, source)
         return code
 
 
