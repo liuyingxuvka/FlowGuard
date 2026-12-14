@@ -2325,9 +2325,16 @@ def show(cfg, query=None, *, full=False, last=False):
         exact_lines = [line for score, line in ranked if score >= 1000]
         strings = [] if site else _string_facts(graph, query)
         ordered = [*exact_lines, *views] if schema else [*views, *exact_lines]
-        if unknown and calls is None:
-            calls = name_only_calls(graph, name)
+        # A field view can expand 'name' to Model.name. A case-insensitive match is not proof that
+        # the short name used by the caller still exists.
+        if calls is None:
+            calls = name_only_calls(graph, name if site else query)
         unresolved = [f'call by name: {place}' for place in calls] if unknown else []
+        if calls and not site:
+            from .owners import Change, baseline, removed_calls
+            removed = removed_calls(Change(cfg, graph, baseline(cfg)), only=query)
+            if removed.lines:
+                unresolved = [removed.lines[0].text, *(f'call by name: {place}' for place in removed.lines[0].detail)]
         suggestions = []
         if prose and not (knows or named):
             from .sources import catalog_matches

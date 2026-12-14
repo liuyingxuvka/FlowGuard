@@ -151,8 +151,11 @@ def test_capture_path_lookups_and_static_stage_reuse(intent_counts):
         if os.name == 'posix':  # The parent and leaf split is valid only here.
             within_reference('intent', step, found, resolved_calls=0, resolved_misses=0)
         expected = BASELINE['intent'][step]
-        assert (found['map_stages_loaded'], found['map_stages_saved']) == (
-            expected['map_stages_loaded'], expected['map_stages_saved'])
+        # The removed-call lookup moved to explicit queries and --all. The other fourteen stages
+        # must all be reused on the warm run and all computed on the cold run.
+        warm = step == 'pytest warm'
+        assert (expected['map_stages_loaded'], expected['map_stages_saved']) == ((15, 0) if warm else (0, 15))
+        assert (found['map_stages_loaded'], found['map_stages_saved']) == ((14, 0) if warm else (0, 14))
 
 
 def test_rules_catalog_without_sites_does_not_load_map(tmp_path):

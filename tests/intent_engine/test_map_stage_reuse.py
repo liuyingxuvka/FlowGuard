@@ -63,7 +63,10 @@ def _probe(root, monkeypatch):
                 stages = set(calls)
                 assert len(stages) == len(calls)
                 saved = cache.map_memo(graph, 'static_map_findings')
-                assert saved and saved['stages']
+                assert saved and set(saved['stages']) == {
+                    'columns', 'copies', 'declarations', 'delete rules', 'deletes', 'field impact', 'labels',
+                    'literals', 'loosened', 'owner pairs', 'owner writes', 'uncreated', 'values', 'writers',
+                }
             # Use an independent map with the same edit sequence so that its
             # generation number in the standing inventory is comparable too.
             with closing(build(root, workers=1, store_path=root.parent / 'oracle.sqlite')) as graph:

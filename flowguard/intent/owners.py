@@ -1994,8 +1994,8 @@ def name_only_calls(graph, name):
                 'SELECT node, file FROM unres WHERE last = ? ORDER BY file, node', (name,))]
 
 
-def _removed_calls(change):
-    """Facts about remaining name-only calls to deleted or renamed functions."""
+def removed_calls(change, *, only=None):
+    """Remaining name-only calls to deleted or renamed functions, for --all or one explicit lookup."""
     from .signals import Line
     found = Findings()
     if not change.baseline:
@@ -2003,7 +2003,7 @@ def _removed_calls(change):
     removed = {node['qual'].rpartition('.')[2]
                for path in change.baseline_paths() for node in change.old_part(path, 'nodes') or ()
                if node['kind'] in ('function', 'method')}
-    for name in sorted(removed):
+    for name in sorted(removed if only is None else removed & {only}):
         if change.graph.con.execute(
                 "SELECT 1 FROM node WHERE short = ? AND kind IN ('function','method') LIMIT 1", (name,)).fetchone():
             continue
@@ -2778,8 +2778,8 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     """The one assembly of owner and structure findings. Without replay (pytest, `check --static`): owner
     writes and pairs, values outside declared sets, declarations of one name that differ, deletes that leave
     children, missing columns and the open structure problems (`health`). `replay` (`check`) also runs copy
-    discovery and the changed-alone comparison. `everything` (`--all`) compares every look-alike, not only those this
-    change touches. The catalog's findings (`sources.findings`), what the change loosened, the fields it newly
+    discovery and the changed-alone comparison. `everything` (`--all`) also reports calls by a removed name and
+    compares every look-alike. The catalog's findings (`sources.findings`), what the change loosened, the fields it newly
     writes and the documents that describe code it edits (`docs.findings`) join the same list. `old_parameters` names
     the same-name groups whose copies already took their different parameters at the baseline, which every runner's
     finding of such copies reads (`signals.parameters_finding`). The standing inventory is drawn from the static
@@ -2847,7 +2847,8 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
             'writers', lambda: health.writers(change, index, reuse=memo and not everything)))
     with timed_step('map field, call and document impacts'):
         found.extend(stage('field impact', lambda: field_impact(change, index)))
-        found.extend(stage('removed calls', lambda: _removed_calls(change)))
+        if everything:
+            found.extend(removed_calls(change))
         from . import docs               # a document's text that describes code this change edits
         found.extend(docs.findings(change, touched_functions(change), everything=everything))
     with timed_step('map values and declarations'):

@@ -1,11 +1,12 @@
 """Unique moves retain baseline meaning and show where code went."""
 from contextlib import closing
 
+from flowguard.intent import cache
 from flowguard.intent.config import load_config
 from flowguard.intent.health import _module_functions
 from flowguard.intent.owners import Change
 from flowguard.structure import build
-from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _git, _static, _write
+from tests.intent_engine.test_static_check import _block, _commit, _flowguard, _git, _static, _static_details, _write
 
 
 def test_git_rename_retains_baseline_module_function_identity(tmp_path):
@@ -41,18 +42,82 @@ def test_same_copy_can_be_replaced_by_import_of_its_reference(tmp_path):
     assert 'loosened: same TITLE removed from view.py:title' in text
 
 
-def test_unqualified_call_keeps_removed_method_name_visible(tmp_path):
+def test_unqualified_call_keeps_removed_method_name_visible_on_request(tmp_path):
     before = 'class Queue:\n    def make_params(self, number):\n        return number + 1\n'
     _commit(tmp_path, {
         'queue_api.py': before,
         'runner.py': 'def evaluate(queue):\n    return queue.make_params(4)\n',
+        'tests/test_queue.py': 'from queue_api import Queue\n\ndef test_params(): assert Queue().make_params(4) == 5\n',
     })
-    _write(tmp_path, {'queue_api.py': before.replace('make_params', 'make_options')})
-    _, text = _static(tmp_path)
-    assert 'make_params was removed; 1 call by name still uses it: runner.py:evaluate' in text
+    _write(tmp_path, {
+        'queue_api.py': before.replace('make_params', 'make_options'),
+        'tests/test_queue.py': 'from queue_api import Queue\n\ndef test_params(): assert Queue().make_options(4) == 5\n',
+    })
+    fact = 'make_params was removed; 1 call by name still uses it: runner.py:evaluate'
+    cfg = load_config(tmp_path)
+    for options, scope in [(('--static',), cache.STATIC), ((), cache.REPO)]:
+        code, text = _flowguard(tmp_path, 'check', *options)
+        assert code == 0 and fact not in text, text
+        assert all(line['name'] != 'impact:removed-call:make_params' for line in cache.read_last(cfg, scope)['lines'])
     code, view = _flowguard(tmp_path, 'show', 'make_params')
     assert code == 0
-    assert 'not on the map' in view and 'runner.py:evaluate' in view
+    assert 'not on the map' in view and fact in view
+    code, text = _static_details(tmp_path)
+    assert code == 0 and fact in text, text
+    code, text = _flowguard(tmp_path, 'check', '--all')
+    assert code == 0 and fact in text, text
+    code, daily = _static(tmp_path)
+    assert code == 0 and fact not in daily, daily
+    assert all(line['name'] != 'impact:removed-call:make_params' for line in cache.read_last(cfg, cache.STATIC)['lines'])
+
+
+def test_show_distinguishes_an_unknown_call_from_a_removal_and_keeps_all_callers(tmp_path):
+    _commit(tmp_path, {
+        'queue_api.py': 'def make_params(value): return value\n',
+        'runner.py': 'def create(queue): return queue.make_params(4)\n'
+                     'def retry(queue): return queue.make_params(7)\n'
+                     'def another(queue): return queue.get_remote()\n',
+    })
+    (tmp_path / 'queue_api.py').unlink()
+    code, view = _flowguard(tmp_path, 'show', 'make_params', '--full')
+    assert code == 0 and 'make_params was removed; 2 calls by name still use it' in view, view
+    assert view.count('runner.py:create') == view.count('runner.py:retry') == 1, view
+    code, view = _flowguard(tmp_path, 'show', 'get_remote')
+    assert code == 0 and 'call by name: runner.py:another' in view and 'was removed' not in view, view
+
+
+def test_daily_field_impact_still_names_readers_when_a_call_disappears(tmp_path):
+    _commit(tmp_path, {
+        'queue_api.py': 'def make_params(value): return value\n',
+        'runner.py': 'def retry(queue): return queue.make_params(7)\n',
+        'prefs.py': 'class Prefs:\n    limit: int\n    def get(self): return self.limit\n',
+    })
+    (tmp_path / 'queue_api.py').unlink()
+    with (tmp_path / 'prefs.py').open('a', encoding='utf-8') as file:
+        file.write('    def change(self, limit): self.limit = limit\n')
+    code, text = _static(tmp_path)
+    assert code == 0 and 'make_params was removed' not in text, text
+    assert 'Prefs.limit' in text and '1 reader' in text, text
+    daily = cache.read_last(load_config(tmp_path), cache.STATIC)
+    assert all(line['name'] != 'impact:removed-call:make_params' for line in daily['lines'])
+    code, details = _static_details(tmp_path)
+    assert code == 0 and 'make_params was removed' in details and 'Prefs.limit' in details, details
+
+
+def test_field_and_case_insensitive_matches_do_not_hide_a_removed_call(tmp_path):
+    _commit(tmp_path, {
+        'queue_api.py': 'def make_params(value): return value\ndef set_limit(value): return value\n',
+        'runner.py': 'def run(queue): return queue.make_params(4) + queue.set_limit(7)\n',
+        'prefs.py': 'class Prefs:\n    set_limit: int = 0\n',
+    })
+    _write(tmp_path, {'queue_api.py': 'def Make_params(value): return value\n'})
+    for name, retained in (('make_params', 'Make_params'), ('set_limit', 'Prefs.set_limit')):
+        code, view = _flowguard(tmp_path, 'show', name, '--full')
+        assert code == 0 and retained in view, view
+        assert f'{name} was removed; 1 call by name still uses it: runner.py:run' in view, view
+    _write(tmp_path, {'other.py': 'def make_params(value): return value\n'})
+    code, view = _flowguard(tmp_path, 'show', 'make_params', '--full')
+    assert code == 0 and 'other:make_params' in view and 'was removed' not in view, view
 
 
 def test_partly_unseen_spread_keeps_explicit_writes(tmp_path):
