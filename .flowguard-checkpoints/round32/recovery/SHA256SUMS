@@ -1,3 +1,9 @@
+1ebb854b34e9dfc411089f330cfa363011077b0800a21745496d2ac40381b9d3  a1-brief-ranked/materials/a1/verified.probe
+35e040f0815893100397e6ad58556281b99a48d22a318ccd091f6a941dc8abed  a1-brief-ranked/materials/a1/verified.scope
+25037dcfe0f02ee6a5a921b77962dbbcb69b43d1b6e3c4e89e7c939cb360f0e4  a1-brief-ranked/materials/a1/verified.sha256
+083c57db12f8ddda8eff76aee18c52ea91f6b94fa1cc60af9a5afc50f0e47e6f  a1-brief-ranked/materials/a1/verified.tree
+2098cc4f3573460149a6b5bc29e9d701609a8bf6d9c206e157317db10fb4c6ae  a1-brief-ranked/recover-index.py
+c2b1a9e66d56473e607b255c0bb1fb1536214af43fb30d1ceab01a96dfcadb39  a1-brief-ranked/snapshot.json
 1ebb854b34e9dfc411089f330cfa363011077b0800a21745496d2ac40381b9d3  a1-start-recheck/materials/a1/gate.probe
 35e040f0815893100397e6ad58556281b99a48d22a318ccd091f6a941dc8abed  a1-start-recheck/materials/a1/gate.scope
 bea0776916d7813a7308ef7a570e140d7bb07ed7328fc99c0199db0d7086c9af  a1-start-recheck/materials/a1/gate.sha256
