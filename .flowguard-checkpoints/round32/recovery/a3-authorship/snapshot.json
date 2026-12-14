@@ -1,0 +1,15 @@
+{
+  "base_commit": "171f2be5c7eda2429efd0ee92521a84b97fe5943",
+  "source_head": "171f2be5c7eda2429efd0ee92521a84b97fe5943",
+  "source_head_tree": "dd409c7a6560680ada5f5ae77e7365d9961fd59a",
+  "staged_tree": "609064e1de1a5467dd631774586028a39f3caba0",
+  "sha256": {
+    "materials/a3/gate.scope": "3c60dd8d00c8eccd783d4422673391b195aa306aeb367aa9c9cbc672298efc9c",
+    "materials/a3/gate.sha256": "edd3ff1574e3a8000caa504d409b07878b28fe83588c8bf75253d44e3ea67db2",
+    "materials/a3/gate.tree": "212b3ae10f6e50fc8bb633db2488a7fdd9152bc0db0c41accdff131e46c79182",
+    "materials/a3/precise.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/a3/review.py": "891ca41976424ff20232ecf38448f59879fb3f91ae50462a45e88e61b34a48c9",
+    "materials/a3/reviewed.json": "722d0ec1d8dce12bcd52e7345f9dafdf66715db784339234627934edd79b44dd",
+    "recover-index.py": "fd858f694b23957198fce32dd2f3ae70446f1e38b0762148a662130435c38dee"
+  }
+}
