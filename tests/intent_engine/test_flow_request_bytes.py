@@ -197,6 +197,43 @@ def test_scenario_projection_preserves_real_refusal_and_missing_readout_is_grey(
     assert missing['status']=='grey' and missing['observations']==[]
 
 
+def test_historical_refusal_without_the_error_value_is_not_a_different_exception(tmp_path):
+    from dataclasses import replace
+    from flowguard.intent import config, debug
+    from flowguard.intent.flow import relation_observations
+    from flowguard.intent.plugin import observation_payload
+
+    native, case, index, model, rule, _, _ = scenario(tmp_path)
+    directory = tmp_path / 'exists'
+    directory.mkdir()
+    with Capture(tmp_path, index, 'one') as captured:
+        case.request_case(str(directory), True, 'changed words')
+    events = captured.events
+    raised, = [e for e in events if e.anchor == 'RECORD_WRITE' and e.phase == 'raise']
+    assert isinstance(raised.error, native.MapError)
+    live = runtime_check(model, events, index)
+    assert live['checked_relations'] == 1 and live['red'] == [], live
+    saved = observation_payload([vars(event) for event in events])
+    cfg = config.load_config(tmp_path)
+    shown = debug.show_observation(cfg, model.id, index, saved, model=model)
+    assert shown['status'] == 'grey' and not shown['check']['red'], shown
+    assert any('historical value was not recorded' in line and 'MapError' in line for line in shown['lines'])
+    projection = relation_observations(model, debug._events(saved), index, rule.id)
+    assert projection['status'] == 'grey' and not projection['observations'], projection
+    for missing in (None, 'MapError'):
+        incomplete = [replace(e, error=missing) if e is raised else e for e in events]
+        reading = runtime_check(model, incomplete, index)
+        assert reading['verdict'] == 'grey' and any('exception reading unavailable' in r for r in reading['grey'])
+
+    class UnexpectedError(Exception):
+        def __bool__(self):
+            raise AssertionError('observing an exception must not run its truth test')
+
+    unexpected = [replace(e, error=UnexpectedError()) if e is raised else e for e in events]
+    mismatch = debug.show_observation(cfg, model.id, index, unexpected, model=model)
+    assert mismatch['status'] == 'red' and any('actual raised UnexpectedError' in line for line in mismatch['lines'])
+
+
 def test_projection_refuses_orphan_completions_and_source_identity_changes(tmp_path):
     from dataclasses import replace
     from flowguard.intent.flow import relation_observations

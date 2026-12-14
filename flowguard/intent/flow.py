@@ -268,6 +268,18 @@ def _reading_event(read, readings, current=None):
     return candidates[0]
 
 
+def _raised(event):
+    """Only a captured exception can be compared with a declared refusal."""
+    error = event.error
+    if type(error) is _Opaque:
+        raise Unverified(error.reason)
+    if error is None and event.phase != 'raise':
+        return None
+    if not isinstance(error, BaseException):
+        raise Unverified('exception reading unavailable')
+    return Raised(error)
+
+
 def _read(read, readings, current=None):
     if read.node == '$state':
         if current is None or read.field not in current.states:
@@ -279,7 +291,7 @@ def _read(read, readings, current=None):
         if head == 'arg':
             value = event.values
         elif head == 'result': value = event.result
-        elif head == 'error': value = Raised(event.error) if event.error else None
+        elif head == 'error': value = _raised(event)
         elif head == 'state':
             value = event.states
             name = '.'.join(parts)
@@ -459,7 +471,7 @@ def _lower_reading(node, event, engine, contracts, *, model=None, events=(), ind
     if event.site not in set(contract.get('homes', ())) | set(contract.get('footprint', ())):
         raise Unverified(f'{node.name}: actual site {event.site} is outside the verified lower contract')
     inputs = event.values
-    actual = Raised(event.error) if event.phase == 'raise' and event.error else event.result
+    actual = _raised(event) if event.phase == 'raise' else event.result
     if event.phase not in {'return', 'raise'}:
         raise Unverified(f'{node.name}: a lower output needs an observed return or raise, not entry')
     declared = []
