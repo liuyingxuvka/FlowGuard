@@ -536,6 +536,29 @@ def test_a_pytest_block_names_a_file_by_an_end_no_other_file_of_the_repository_h
         'changed: late_fee (pkg/policy.py:2): (days=2) was 4, now 6; 1/1 inputs differ -> if you meant it, say so'], result.stdout
 
 
+@pytest.mark.parametrize('group', [{'needs_review': True}, {}, {'scope': True}])
+@pytest.mark.parametrize('everything', [False, True])
+def test_sealed_execution_reason_stays_short_in_the_end_block(group, everything):
+    reasons = ['baseline: sealed execution failed: detail whose initialization writes -> secret\nnext',
+               'sealed execution timed out (100 ms limit)']
+    line = signals.not_compared('FEE', reasons, places=('billing/cost.ts:3',), **group)
+    [notice] = [row for row in _block([line], everything=everything) if row.startswith('not compared:')]
+    assert 'failed' in notice and 'timed out' in notice and 'FEE' in notice, notice
+    assert 'detail' not in notice and 'secret' not in notice and 'next' not in notice
+    assert signals.not_compared_details(line.detail)[2] == tuple(reasons)
+
+
+def test_sealed_execution_verdict_once_when_compact_and_other_refusals_survive():
+    reason = 'baseline: sealed execution failed: internal detail'
+    first = signals.not_compared('BILL', [reason], needs_review=True)
+    others = [signals.not_compared('COST' + str(i), ['not reached'], needs_review=True) for i in range(23)]
+    notice = _block([first, *others])[1]
+    assert 'BILL' in notice and notice.count('failed') == 1 and '23 more' in notice, notice
+    assert 'baseline' in notice and 'internal' not in notice, notice
+    other = signals.not_compared('PLAN', [reason, 'missing import'], scope=True)
+    assert 'missing import' in _block([other])[1]
+
+
 def test_the_not_compared_line_names_up_to_three_items_and_the_most_common_reasons():
     # A function's line names the function, not the agreement it is marked with (5.1, Planning Tool: `2 functions:
     # PROJECT_SCOPE (scope.py:2) and PROJECT_SCOPE (scope.py:6)`); `show --last` keeps the line's own text.

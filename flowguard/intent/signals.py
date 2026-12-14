@@ -1364,6 +1364,17 @@ def _health_body(groups, shared, optional, *, budget=None):
     return out, omitted, reviewable
 
 
+def sealed_verdict(reason):
+    """What stopped a sealed comparison, without printing error text in the daily block."""
+    text = reason.removeprefix('not compared: ')
+    prefix = 'baseline: ' if text.startswith('baseline: ') else ''
+    if text.startswith(prefix + 'sealed execution failed:'):
+        return prefix + 'failed'
+    if text.startswith(prefix + 'sealed execution timed out ('):
+        return prefix + 'timed out'
+    return ''
+
+
 def _not_compared_block(lines, names, *, everything=False, with_sources=False):
     from .sources import unreadable_reason
 
@@ -1371,6 +1382,14 @@ def _not_compared_block(lines, names, *, everything=False, with_sources=False):
     unreadable_sources, unfinished = [], []
     for line in lines:
         group, _, reasons = not_compared_details(line.detail)
+        if verdicts := {reason: label for reason in reasons if (label := sealed_verdict(reason))}:
+            # Shorten only the rendered copy. Keep the original refusal in the saved receipt.
+            detail = tuple(dict.fromkeys(verdicts.get(item, item) for item in line.detail))
+            line = replace(line, detail=detail)
+            reasons = not_compared_details(detail)[2]
+            if group == 'needs_review' or everything:
+                label = ' / '.join(dict.fromkeys(verdicts.values()))
+                line = replace(line, text=f'{line.text} ({label})')
         if NOT_COMPARED_UNFINISHED in line.detail:
             unfinished.append(replace(line, text=f'{line.text} ({reasons[0]})') if reasons else line)
         elif group == 'needs_review' and (source := unreadable_reason(reasons)):

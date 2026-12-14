@@ -1215,7 +1215,7 @@ rule = { file = "AGENTS.md", text = "One route per function: when a step fails, 
 
 ["flowguard/adapters/vitest/sealed.mjs:run:any"]
 count = 1
-reason = "Reports a copy whose source does not parse with the host compiler's own message, and a failed or timed out isolated VM call as unavailable; it never inspects an exception object of the copy in the host or asserts an answer."
+reason = "Reports the host compiler message, a VM timeout from the thrown value's own data code, or an execution failure with the safely readable message. The host never calls a getter or coerces a thrown object. Unavailable comparisons are never counted as agreement."
 rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
 
 ["flowguard/intent/runtime.py:_scope:(ValueError, TypeError, SyntaxError)"]

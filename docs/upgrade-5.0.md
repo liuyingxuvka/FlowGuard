@@ -440,7 +440,11 @@ These are corrections within the existing contract, separate from the new behavi
 ## Known limits
 
 - A rule in `tests/intent/` runs only Python functions; TS/JS copies are compared by `same` alone. Only inputs the tests used are compared (copies add their numbers and ±1). Functions that read configuration or a database, or call helpers of another file, are not compared sealed.
-- A TS function runs sealed in steps of at most 100 ms, and its `not compared` line does not yet tell a timeout from a failure (`sealed execution failed or timed out`).
+- In 5.0 the sealed TS comparison gave a single failure or timeout message.
+  From 8.0 the summary says `timed out` or `failed`. `show --last` gives the limit (100 ms per step)
+  or the readable error message. A copy that throws an object with its own data property
+  `code: 'ERR_SCRIPT_EXECUTION_TIMEOUT'` during setup also looks like a timeout.
+  Exceptions thrown by the function under comparison remain results when readable.
 - vitest keeps its own cache in FlowGuard's adapter folder (`flowguard/adapters/vitest/node_modules/.vite`), as in 4.3.
 - Whether `changed` catches an unintended change in a real task is not yet measured. `impact` counts the readers of a model, not yet of one field.
 - zod lines read `z.number(` and `z.coerce.number(` chains, also inside `z.optional(`, `z.nullable(`, `z.nullish(`, `z.preprocess(` and a pipe. zod 4's `z.int()`, `z.union(...)` and a shorthand key (`{ fteShare }`) give no line; `.or(...)` and `.catch(...)` on a number chain are not named, so `z.number().min(0).or(z.string())` reads `0 <= fteShare`; a schema object a function returns is `an unnamed object`.

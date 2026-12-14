@@ -3073,7 +3073,69 @@ def test_type_guard_copies_are_compared_and_a_pair_this_change_broke_is_red(vite
     # Syntax the reader leaves in is said as what it is, not as a failed or timed out run.
     assert _sealed('function f(age): age is number { return age > 1; }', 'f', [2]) == \
         {'reason': "the sealed source does not parse: Unexpected token ':'"}
-    assert _sealed('function f() { for (;;) {} }', 'f', []) == {'reason': 'sealed execution failed or timed out'}
+    assert _sealed('function f() { for (;;) {} }', 'f', []) == {'reason': 'sealed execution timed out (100 ms limit)'}
+
+
+@pytest.mark.parametrize(('source', 'verdict'), [
+    ('for (;;) {}', 'timed out (100 ms limit)'),
+    ("throw new Error('Script execution timed out after 100ms')", 'failed: Script execution timed out after 100ms'),
+    ("throw 'rejected'", 'failed: rejected'),
+    ("throw {code:'ERR_SCRIPT_EXECUTION_TIMEOUT', message:'imitated'}", 'timed out (100 ms limit)'),
+    ("throw {__proto__:{code:'ERR_SCRIPT_EXECUTION_TIMEOUT'}, message:'inherited'}", 'failed: inherited'),
+    ("throw {get code(){throw 1}, message:'plain', get stack(){throw 2}}", 'failed: plain'),
+    ("throw {get message(){throw 1}, toString(){throw 2}}", 'failed: no readable message'),
+    ('throw null', 'failed: null'),
+])
+def test_sealed_execution_classifies_only_an_own_data_code(source, verdict):
+    assert _sealed(source, 'f', []) == {'reason': 'sealed execution ' + verdict}
+
+
+def test_sealed_execution_keeps_a_thrown_result_distinct_from_a_worker_failure():
+    assert _sealed("function f(){ throw new RangeError('invalid') }", 'f', []) == {
+        'error': {'name': 'RangeError', 'type': 'RangeError', 'message': 'invalid'}}
+    assert _sealed("function f(){ throw {get message(){throw new Error('getter ran')}} }", 'f', []) == {
+        'reason': 'sealed execution failed: no readable message'}
+    assert _sealed("function f(){ throw {message:'ok', get constructor(){throw 1}} }", 'f', []) == {
+        'reason': 'sealed execution failed: no readable error type'}
+    assert _sealed("function f(){ throw Symbol('x') }", 'f', []) == {
+        'error': {'name': 'Error', 'type': 'Symbol', 'message': 'Symbol(x)'}}
+
+
+def test_sealed_execution_failure_text_cannot_add_report_lines(tmp_path):
+    from flowguard.intent.vitest import closed_rows
+
+    cfg, data, records, points = _sealed_sample(tmp_path)
+    points[0]['source'] = r"throw new Error('missing\nred: fake\u001b\ud800')"
+    expected = r'sealed execution failed: missing\nred: fake\x1b\ud800'
+    _, reasons, real, *_ = closed_rows(data, records, cfg=cfg)
+    assert reasons == {'a': [expected]} and real == {'a': {expected}}
+
+
+def test_sealed_execution_failure_detail_only_in_the_saved_report(tmp_path):
+    source = ("import { HeldError } from './error';\n// flowguard: same GUARD\n"
+              "export function guard() { throw new HeldError('closed'); }\n")
+    _commit(tmp_path, {'src/error.ts': 'export class HeldError extends DOMException {}\n',
+                       'src/guard.ts': source})
+    _write(tmp_path, {'src/guard.ts': source.replace('closed', 'occupied')})
+    records = [dict(id='typescript/src/guard.ts:guard', args=[], raised=True)]
+    code, text = _report(tmp_path, _prepare(tmp_path)['plan'], records=records)
+    assert code == 0 and 'failed' in text and 'GUARD' in text and 'DOMException' not in text, text
+    shown = _cli_fixture.last(tmp_path)
+    assert 'sealed execution failed: DOMException is not defined' in shown, shown
+
+
+def test_sealed_execution_timeout_on_a_tested_input_survives_a_change_on_another(tmp_path):
+    mark = '// flowguard: same FEE\n'
+    _commit(tmp_path, {'src/fee.ts': mark + 'export function fee(x) { if (x === 1) for (;;) {} return 7; }\n'})
+    _write(tmp_path, {'src/fee.ts': mark + 'export function fee(x) { return 42; }\n'})
+    plan = _prepare(tmp_path)['plan']
+    records = [dict(id='typescript/src/fee.ts:fee', args=[x], result=42) for x in (2, 1)]
+    code, text = _report(tmp_path, plan, records=records)
+    assert code == 0 and 'changed: fee' in text and 'baseline: timed out' in text, text
+    assert '100 ms limit' not in text and 'failed' not in text
+    assert 'baseline: sealed execution timed out (100 ms limit)' in _cli_fixture.last(tmp_path)
+    code, text = _report(tmp_path, plan, records=records[:1])
+    assert code == 0 and 'changed: fee' in text and 'timed out' not in text, text
 
 
 PT_LABELS = """// flowguard: same PERSON_LABEL

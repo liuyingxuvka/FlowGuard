@@ -1720,15 +1720,17 @@ def _observations(directory, interrupted=(), *, unreadable=None):
     return records
 
 
+def _visible(text):
+    """Project text cannot start a new line or inject control characters into a report."""
+    return text if text.isprintable() else repr(text)[1:-1]
+
+
 def _test_labels(labels):
     from collections import Counter
 
-    def visible(text):
-        return text if text.isprintable() else repr(text)[1:-1]
-
-    labels = {task: visible(label) for task, label in labels.items()}
+    labels = {task: _visible(label) for task, label in labels.items()}
     copies = Counter(labels.values())
-    return {task: f'{label} [{visible(task)}]' if copies[label] > 1 else label for task, label in labels.items()}
+    return {task: f'{label} [{_visible(task)}]' if copies[label] > 1 else label for task, label in labels.items()}
 
 
 def _observed_details(cfg, records):
@@ -1978,9 +1980,10 @@ def closed_rows(data, records, *, cfg=None):
             else:
                 return {'$threw': error}
         if why:
-            reasons.setdefault(ident, []).append(('baseline: ' if prior else '') + why)
+            reason = ('baseline: ' if prior else '') + _visible(why)
+            reasons.setdefault(ident, []).append(reason)
             if key in calls[ident]:
-                real.setdefault(ident, set()).add(('baseline: ' if prior else '') + why)
+                real.setdefault(ident, set()).add(reason)
             return {'$missing': 1}
         return result['value']
     rows = {}
@@ -2192,6 +2195,10 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                 bound = ', '.join(f'rule {identifier}' for identifier in sorted(homed[ident]))
                 line = dataclasses.replace(line, detail=(*line.detail, f'the home of {bound}: compared because {point["why"]}'))
             lines.append(line)
+            # A change on one input says nothing about a failed replay of another real test call.
+            failures = [why for why in reasons if why in real_reasons.get(ident, ()) and signals.sealed_verdict(why)]
+            if failures:
+                skipped(subject, failures, function=ident, places=(where,))
         elif reasons or {row['label'] for row in compared} != {row['label'] for row in actual_rows}:
             # a replayed case class none of whose inputs could be compared is no evidence that it did not change
             skipped(subject, reasons or ['a case class could not be compared at the baseline'], function=ident, places=(where,))
