@@ -1,0 +1,766 @@
+diff --git a/flowguard/intent/anchors.py b/flowguard/intent/anchors.py
+index b217a00d50aa5d966841ae671b2121f09e7b8531..146e3a3f089117e9274144d32a06357ebf251b4e 100644
+--- a/flowguard/intent/anchors.py
++++ b/flowguard/intent/anchors.py
+@@ -54,6 +54,12 @@ class Index:
+             result.setdefault(anchor.name, []).append(anchor)
+         return {name: tuple(values) for name, values in result.items()}
+ 
++    def diagnostics(self, found):
++        """Supplement Python's execution slice with map-only violations, without adding foreign replay targets."""
++        if not found or not found.comment_issues:
++            return self.issues
++        return tuple(dict.fromkeys((*self.issues, *(issue for issue in found.comment_issues if issue.level == 'red'))))
++
+     def named(self, name, kind=None):
+         return tuple(a for a in self.by_name.get(name, ()) if kind is None or a.kind == kind)
+ 
+@@ -86,20 +92,90 @@ def declaration_sites(model, identifier, declared):
+     return tuple(dict.fromkeys(places)), {anchor.target for anchor in anchors}
+ 
+ 
++def _constant_readers(change, sensors):
++    """A constant-only edit can affect a marked function with an identical body."""
++    from ..structure.readers import ecma
++    from ..structure.readers.common import parse
++    from ..structure.readers.registry import ECMA, language_for
++    from . import vitest
++
++    readers, bindings = set(), {}
++    for ident, kind, _, _, then, now in change.delta(change.files):
++        if kind != 'changed' or then == now:
++            continue
++        node = change.graph.node(ident)
++        if not node or node['kind'] != 'const':
++            continue
++        file = node['file']
++        if language_for(file) in ECMA:
++            bindings.setdefault(file, set()).add(node['qual'])
++        elif file.endswith('.py'):
++            readers.update(change.graph.constant_readers(ident))
++    for file, names in list(bindings.items()):
++        for origin, alias in change.graph.named_import_aliases(change.module(file), names):
++            bindings.setdefault(origin, set()).add(alias)
++    parsed = {}
++    for anchor in sensors:
++        file = anchor.file
++        if file not in bindings:
++            continue
++        if file not in parsed:
++            parsed[file] = parse((change.cfg.root / file).read_bytes(), language_for(file))
++            bindings[file] = vitest._derived(bindings[file], vitest._const_reads(*parsed[file]))
++        node = change.graph.node(anchor.target)
++        if node and ecma.reads_constant(parsed[file], node, bindings[file]):
++            readers.add(anchor.target)
++    return readers
++
++
++def _edited_declarations(change, index):
++    """Changes to existing declarations or the bindings of events their flows actually reference."""
++    from . import cache, signals
++    cfg = change.cfg
++    if not cfg.intent.is_dir():
++        return []
++    paths = {file for file in change.files if file.endswith('.py')}
++    edits = {file for file in paths if (cfg.root / file).is_relative_to(cfg.intent)}
++    events = set()
++    if any(anchor.kind == 'event' for anchor in index.entries):
++        current = {(a.file, a.qual, a.name) for a in index.entries if a.kind == 'event' and a.file in paths}
++        old = {(file, row['qual'], row['name']) for file in paths for row in change.old_anchors(file)
++               if row['kind'] == 'event'}
++        events = {name for _, _, name in old ^ current}
++    if not edits and not events:
++        return []
++    current = cache.scan(cfg, literal_sites=True)['rules']
++    before = {file: raw for file in edits if (raw := change.graph._baseline_bytes(change.baseline, file)) is not None}
++    earlier = cache.scan(cfg, before, literal_sites=True)['rules'] if before else {}
++    notices = []
++    for name, item in current.items():
++        changed = name in earlier and item['definition'] != earlier[name]['definition']
++        if not changed and not events.intersection(item.get('nodes', {}).values()):
++            continue
++        place = f'{item["file"]}:{item["line"]}'
++        family = item['kind']
++        notices.append(signals.Line(signals.NOT_CHECKED, f'{family}:{name}',
++                                    text=f'{family} {name} ({place})', places=(place,)))
++    return notices
++
++
+ def unchecked_agreements(change, index, touched, *, model=None):
+     """Find existing explicit agreements affected by a source edit, without executing their declarations."""
+     from collections import defaultdict
+     from . import signals
+ 
+-    if not change.baseline or not touched:
++    if not change.baseline or not change.files:
+         return []
+-    names = {anchor.name for anchor in index.entries if anchor.kind == 'sensor' and anchor.target in touched
+-             and not is_test_file(anchor.file)}
++    declarations = _edited_declarations(change, index)
++    sensors = [anchor for anchor in index.entries if anchor.kind == 'sensor' and not is_test_file(anchor.file)]
++    readers = _constant_readers(change, sensors) if sensors else set()
++    touched = touched | readers
++    names = {anchor.name for anchor in sensors if anchor.target in touched}
+     if not names:
+-        return []
++        return declarations
+     groups = defaultdict(list)
+-    for anchor in index.entries:
+-        if anchor.kind == 'sensor' and anchor.name in names and not is_test_file(anchor.file):
++    for anchor in sensors:
++        if anchor.name in names:
+             groups[anchor.name].append(anchor)
+     affected = change.baseline_paths()
+     old_members = defaultdict(set)
+@@ -134,6 +210,8 @@ def unchecked_agreements(change, index, touched, *, model=None):
+                                        column=node.get('column'), end_column=node.get('end_column'))
+ 
+     def material(anchor):
++        if anchor.target in readers:
++            return None, None  # comparing function syntax cannot settle a difference in a value it reads
+         old, new = before(anchor), change.graph.node(anchor.target)
+         if not old or not new or old['fp'] == new['fp']:
+             return None
+@@ -168,6 +246,8 @@ def unchecked_agreements(change, index, touched, *, model=None):
+             place = f'{anchor.file}:{anchor.target_line}'
+             findings.append(signals.Line(signals.NOT_CHECKED, f'rule:{identifier}', anchor.target,
+                                          f'rule {identifier} ({place})', places=(place, declaration)))
++    named = {line.name for line in findings}
++    findings.extend(line for line in declarations if line.name not in named)
+     return sorted(findings, key=lambda line: (line.name, line.places, line.function))
+ 
+ 
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index e9ed6308cca0883d679cfeba52cde0f29cfe63a9..1e6c575cc1aac77cb2ce819190da541250ed6d99 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -566,6 +566,9 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
+                 field_node = next((k.value for k in decorator.keywords if k.arg == 'fields'), None)
+                 rules[identifier]['fields'] = {_literal(key): ast.unparse(value) for key, value in zip(field_node.keys, field_node.values)} if isinstance(field_node, ast.Dict) else {}
+                 rules[identifier]['direct_anchors'] = list(rules[identifier]['anchors'])
++                if literal_sites:
++                    # Compare executable declarations without loading the project or recording source in the cache.
++                    rules[identifier]['definition'] = ast.dump(function)
+         if registrations is not None and declarations:
+             registrations(tree, declarations, module)
+         calls = ((node, aliases) for node in ast.walk(tree) if isinstance(node, ast.Call))
+@@ -584,6 +587,8 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
+                 rules[identifier] = dict(id=identifier, decides='flow', source=_literal(keywords.get('source'), ''),
+                     kind='flow', file=relative, line=call.lineno, doc='', rows=0, retired=0,
+                     homes=[], anchors=[], fields={}, row_records=[])
++                if literal_sites:
++                    rules[identifier]['definition'] = ast.dump(call)
+                 flow_calls.append((identifier, names, imported, keywords, bindings, call_aliases))
+             if literal_sites:
+                 continue
+@@ -629,7 +634,10 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
+             elif isinstance(value, ast.Call) and api_call_name(value, aliases) == 'Node':
+                 arguments = {k.arg: expanded(k.value, bindings) for k in value.keywords}
+                 local = _literal(expanded(value.args[0] if value.args else arguments.get('name'), bindings))
+-                target = _literal(expanded(arguments.get('anchor') or (value.args[1] if len(value.args) > 1 else None), bindings)) or local
++                anchor = arguments.get('anchor') or (value.args[1] if len(value.args) > 1 else None)
++                target = _literal(expanded(anchor, bindings), None if not literal_sites else False)
++                if anchor is None or target is None or target == '':
++                    target = local
+                 if isinstance(local, str) and isinstance(target, str):
+                     nodes[local] = target
+                     lower_models.extend(refs(arguments.get('model'), names, imported))
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 72bde091c886a1acd15f1419b4cc47ac0f821e8c..667628ea9e152967d549e627be5691fe05bd85eb 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2373,7 +2373,7 @@ def _step_of(message, step):
+     return what, own or step
+ 
+ 
+-def _index_findings(index, *, old):
++def _index_findings(index, *, old, found=None):
+     """The findings of the flowguard comments, in the words of a pytest session: a malformed comment is red (it
+     disables checks, D4), and a source file that does not parse is not compared, only that file. Copies the comments
+     show to take different parameters are one `same:NAME` finding, old where its name is in `old` (the static
+@@ -2381,7 +2381,7 @@ def _index_findings(index, *, old):
+     (`signals.parameters_finding`)."""
+     from .signals import ascii_text, finding, not_compared, parameters_finding, split_step
+     reds, unparsed, copies = {}, {}, []
+-    for issue in index.issues:
++    for issue in index.diagnostics(found):
+         place = f'{issue.file}:{issue.line}' if issue.line else issue.file
+         if issue.level == 'red' and issue.code == 'parameters':     # copies that take different parameters: one line
+             copies.append(parameters_finding(issue.name, ascii_text(issue.message), issue.step, issue.places,
+@@ -2759,11 +2759,10 @@ def check(cfg, *, everything=False, deep=False, base=None):
+         _check(cfg, everything=everything, deep=deep, base=base, reports=reports, own=own)
+     with ExitStack() as maps:       # the map is read only for a removed 4.2 spelling (`_source_index`)
+         index = _source_index(cfg.root, lambda: maps.enter_context(closing(build(cfg.root, roots=cfg.roots))))
+-    legacy = own.production_legacy
+-    if legacy is None:
+-        legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
++    legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
+     found = _owner_findings(cfg, everything=everything, base=base,
+-                            static=reports.static.get((cfg.root, base, everything)), production_legacy=legacy)
++                            static=reports.static.get((cfg.root, base, everything)), production_legacy=legacy,
++                            direct=own if not reports.pytest_batches else None)
+     found.phase_seconds = Counter(found.phase_seconds)
+     found.phase_seconds.update(own.ledger_phase_seconds)
+     found.phase_seconds.update(reports.ledger_phase_seconds)
+@@ -2777,7 +2776,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
+         own.lines += lines
+         own.ran |= _judged_names(model, data)
+     from .owners import baseline as owner_baseline
+-    issues, lines = _index_findings(index, old=found.old_parameters)
++    issues, lines = _index_findings(index, old=found.old_parameters, found=found)
+     own.issues += issues
+     own.lines += lines
+     # A test batch can compare a group on only some inputs. Full checks still try its source witnesses.
+@@ -2816,6 +2815,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
+         lines, ignored = signals.collect([*deliveries, own.delivery()], found, everything=everything)
+     coverage_started = time.perf_counter()
+     checked = reports.agreement_results | {name for name in own.ran if name.startswith('same:')}
++    checked.update((name, '') for name in own.ran if name.startswith(('rule:', 'flow:')))
+     # A comparison's finding can be printed under a known entry's name.
+     checked.update(issue.name for issue in same_issues if issue.family == 'same')
+     if own.cached_intent is not None:
+@@ -2858,7 +2858,7 @@ def _cached_agreement_results(model, data, candidates):
+ 
+     for line in candidates:
+         family, _, identifier = line.name.partition(':')
+-        if family != 'rule' or identifier not in model.file_of:
++        if family != 'rule' or not line.function or identifier not in model.file_of:
+             continue
+         group = data['results'].get(identifier, {}).get('items', {})
+         names = item_names(identifier, [line.function], deep=model.deep)[1:]
+@@ -2912,7 +2912,8 @@ def _agreement_steps(cfg, candidates):
+                 folder = folder.parent
+         wired, details = configured(folder, language)
+         step = (signals.AGREEMENT_PLUGIN_STEP if wired else
+-                'check the other copies by hand' if line.name.startswith('same:') else 'check this rule by hand')
++                'check the other copies by hand' if line.name.startswith('same:') else
++                'check this flow by hand' if line.name.startswith('flow:') else 'check this rule by hand')
+         yield replace(line, step=step, detail=(*line.detail, *details))
+ 
+ 
+@@ -3067,15 +3068,19 @@ def static_check(cfg, *, everything=False, base=None):
+ 
+ 
+ @timed_step('check map and legacy summary')
+-def _owner_findings(cfg, *, everything=False, base=None, static=None, production_legacy=None):
++def _owner_findings(cfg, *, everything=False, base=None, static=None, production_legacy=None, direct=None):
+     """Owners, copies and static findings of this change; copy discovery runs only here, in check. `everything`
+     (`--all`) adds the before lines of the ledger's open legacy handlers (`_legacy_lines`). Without a baseline
+     (outside Git, before the first commit, a recorded start this repository lacks) nothing is new and the old ledger
+     is check --all's, but an invalid or unresolvable entry of rules.toml or known.toml is red all the same (D4), as
+     in pytest and check --static: these are the only findings then."""
+     from . import anchors, ledger, owners, signals, sources
+-    if not owners.baseline(cfg, base) and not everything:
++    revision = owners.baseline(cfg, base)
++    if not revision and not everything:
+         found = owners.Findings()
++        if direct is not None:
++            direct.ledger(_ledger_result(cfg, revision))
++            production_legacy = direct.production_legacy
+         if sources.catalog_files(cfg):
+             with closing(build(cfg.root, roots=cfg.roots)) as graph:
+                 found.issues = sources.input_findings(cfg, lambda: graph)
+@@ -3088,6 +3093,10 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
+     with closing(build(cfg.root, roots=cfg.roots)) as graph:
+         index = anchors.collect(graph)
+         found = owners.check_findings(cfg, graph, index, base, everything=everything, static=static, coverage=True)
++        if direct is not None:
++            # No batch judged the ledger. A code or policy edit can break it with the ledger file unchanged.
++            direct.ledger(ledger.evaluate(cfg, graph, baseline=revision))
++            production_legacy = direct.production_legacy
+         if everything:
+             found.lines.extend(_legacy_lines(ledger.open_legacy(cfg, graph, structured=True)))
+         if production_legacy is None:
+@@ -3215,7 +3224,7 @@ def _run_check_pytest(command: list, root: Path, output: Path, stream: bool):
+ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=None):
+     """The pytest part of `check`: select the affected rules and tests, run them in one pytest batch (its findings
+     reach `reports`, `plugin.collect_signals`) and record the intent results it ran or reused for the final block.
+-    Add the history of the intent rules, the ledger when no intent item runs, and an
++    Add the history of the intent rules and an
+     unfinished batch; `own.code` is the batch's pytest exit code."""
+     import ast
+     from . import history
+@@ -3228,9 +3237,6 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
+     data = cache.read(cfg, test_inputs=True)
+     retry_incomplete = bool((data.get('attempt') or {}).get('errors'))
+     if not model.declared_items() and not everything and not retry_incomplete:
+-        # No intent item runs, so the ledger the plugin would report is compared here without pytest.
+-        from .owners import baseline as owner_baseline
+-        own.ledger(_ledger_result(cfg, owner_baseline(cfg, base)))
+         own.history(historical)
+         return 0
+     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
+@@ -3317,10 +3323,6 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
+                                              syntax=syntax if syntax != previous_syntax else None)
+     from .owners import baseline as owner_baseline
+     revision = owner_baseline(cfg, base)
+-    if not run:
+-        from .ledger import changed_since
+-        if changed_since(cfg, revision):
+-            own.ledger(_ledger_result(cfg, revision))
+     if revision is not None and executed:
+         old = cache.scan(cfg, history._texts(cfg, revision, cfg.rel(cfg.intent)))['rules']
+         current = data['summary']['rules']
+diff --git a/flowguard/intent/ledger.py b/flowguard/intent/ledger.py
+index 2dd7ba70f4648a7e9b531c8546c0e8d5ce53988b..7c582dbc104671883a850438737a8dbbf3a4aa8e 100644
+--- a/flowguard/intent/ledger.py
++++ b/flowguard/intent/ledger.py
+@@ -732,20 +732,6 @@ def _baseline_ledger(cfg, baseline):
+         return None, f'Cannot read baseline commit {baseline[:12]}: {error}'
+ 
+ 
+-def changed_since(cfg, baseline):
+-    """Check the ledger itself when no pytest batch is needed for this change."""
+-    if not baseline:
+-        return False
+-    before, reason = _baseline_ledger(cfg, baseline)
+-    if reason:
+-        return False
+-    live = path(cfg)
+-    current = live.read_bytes() if live.is_file() else None
+-    if before is None or current is None:
+-        return before != current
+-    return normalize_newlines(before) != normalize_newlines(current)
+-
+-
+ @timed_step('ledger')
+ def absent(cfg, baseline) -> Result:
+     """No ledger now: red for a proven deletion, unverified if the baseline could not be read."""
+diff --git a/flowguard/intent/owners.py b/flowguard/intent/owners.py
+index d51312fa74edaf24bcca5ee5b52d45e94ff4ce7c..dda3ac62643cd7903597ffba45259233b311839e 100644
+--- a/flowguard/intent/owners.py
++++ b/flowguard/intent/owners.py
+@@ -86,6 +86,7 @@ class Findings:
+     copy_source: str | None = None                  # sources of the structural census reused by check
+     touched_functions: frozenset = frozenset()      # what this change edits or adds: a finding's member there is
+     touched_files: frozenset = frozenset()          # touched (`deliver`); files for a file-level member
++    comment_issues: tuple = ()  # diagnostics of the full map, including other files and frontends
+     old_parameters: frozenset = frozenset()         # the same names whose copies took the different parameters they
+                                                     # take now at the baseline (`anchors.parameters_then`)
+     review_entries: list = field(default_factory=list)  # catalog records relevant to current structural reviews
+@@ -111,6 +112,7 @@ class Findings:
+         self.copy_replay.update(other.copy_replay)
+         self.touched_functions |= other.touched_functions
+         self.touched_files |= other.touched_files
++        self.comment_issues += other.comment_issues
+         self.old_parameters |= other.old_parameters
+         for key, value in other.stats.items():
+             self.stats[key] = self.stats.get(key, 0) + value
+@@ -2889,6 +2891,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+     if change.files and copies.issues:
+         found.lines.extend(health.copy_peer_impacts(found.issues, change.touched(), found.known, change.renames_only))
+     found.phase_seconds[health.COPY_PEER_PHASE] = time.perf_counter() - copy_peer_started
++    found.comment_issues = index.issues
+     found.old_parameters = old_parameters(change, index)
+     if coverage:
+         from .anchors import unchecked_agreements
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index e681fa7186abf6b1e972745897961b410e9afe00..c080c13864bfa11449de679909b28c666b55fcfb 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -1756,20 +1756,6 @@ class Observations:
+                 if (failure := result.get('contract_failure')) is not None:
+                     self._rule_red(model.rules[result['rule']], failure['message'], detail=failure['detail'])
+             self._judged_names()
+-        syntax = []             # files that cannot be parsed: only they are unverified
+-        for issue in self.index.issues:
+-            if issue.level == 'red' and issue.code == 'parameters':
+-                continue        # copies that take different parameters: one line, judged with the map checks below
+-            elif issue.level == 'red':
+-                place = f'{issue.file}:{issue.line}' if issue.line else issue.file
+-                what, step = signals.split_step(signals.ascii_text(issue.message))
+-                self._found('input', f'comment:{place}:{issue.code}', f'comment {place}', what,
+-                            step or 'correct this flowguard comment', places=(place,), files=(issue.file,))
+-            elif issue.code == 'source-syntax':
+-                syntax.append(f'{issue.file}' + (f':{issue.line}' if issue.line else '')
+-                              + ': cannot be parsed, only this file is unverified: ' + issue.message)
+-                self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
+-                                places=(issue.file,), scope=True)
+         found, inventory, expired = None, (), ()
+         collector = _SIGNALS.get()
+         if collector is None:
+@@ -1779,7 +1765,9 @@ class Observations:
+         from ..map.common import MapError
+         if self.map_error is None:      # else the map could not be built when the session began (`_map`)
+             try:
+-                if self.changed or self.mapped or self.configured or set(sources.CATALOG_FILES) & self.touched:
++                if (self.changed or self.mapped or self.configured or set(sources.CATALOG_FILES) & self.touched
++                        or self.touched.intersection(model.files)
++                        or any(a.kind == 'event' and a.file in self.touched for a in self.index.entries)):
+                     # The map checks need no replay: owner writes and pairs, values, the catalog, structure problems.
+                     from . import anchors, owners
+                     graph = self.state.get_map()   # the map's index also holds the TS/JS owners (check --static reads it)
+@@ -1819,13 +1807,22 @@ class Observations:
+             except MapError as error:
+                 self.map_error = str(error)
+                 found = None
+-        # Copies the comments show to take different parameters: one line, old where they took these parameters at
+-        # the task start, as check --static judges it (`_parameters_then`)
+-        old = self._parameters_then()
+-        for issue in self.index.issues:
++        old = found.old_parameters if found is not None else self._parameters_then()
++        syntax = []             # files that cannot be parsed: only they are unverified
++        for issue in self.index.diagnostics(found):
+             if issue.level == 'red' and issue.code == 'parameters':
+                 self.issues.append(signals.parameters_finding(issue.name, signals.ascii_text(issue.message), issue.step,
+                                                               issue.places, old=issue.name in old, detail=issue.detail))
++            elif issue.level == 'red':
++                place = f'{issue.file}:{issue.line}' if issue.line else issue.file
++                what, step = signals.split_step(signals.ascii_text(issue.message))
++                self._found('input', f'comment:{place}:{issue.code}', f'comment {place}', what,
++                            step or 'correct this flowguard comment', places=(place,), files=(issue.file,))
++            elif issue.code == 'source-syntax':
++                syntax.append(f'{issue.file}' + (f':{issue.line}' if issue.line else '')
++                              + ': cannot be parsed, only this file is unverified: ' + issue.message)
++                self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
++                                places=(issue.file,), scope=True)
+         for error in model.errors:
+             place = f'{error["file"]}:{error["line"]}'
+             what, step = signals.load_step(error['msg'])
+@@ -1942,6 +1939,7 @@ class Observations:
+         # an agreement this run's tests did not reach keeps the one line that says so (`_unreached`), which also names the
+         # rules whose home it is (`signals.unchecked_agreements`)
+         checked = self.agreement_results | self.partly_ran | {name for name in self.ran if name.startswith('same:')}
++        checked.update((name, '') for name in self.ran if name.startswith(('rule:', 'flow:')))
+         for result in self.state.results.values():
+             if result.get('target') and signals.verified_rule_home(result):
+                 checked.add((f'rule:{result.get("rule")}', result['target']))
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index 700dea8b0727f6d7042ada022d189796c49cac07..3f8b6f883774c8044222ae454a0e7e0d17c5753d 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -2069,15 +2069,18 @@ def unchecked_agreements(candidates, lines, *, checked=()):
+     named = {line.function for line in lines if line.kind == NOT_CHECKED and line.function
+              and not line.name.startswith('pair:')}
+     for line in lines:
+-        if line.kind in ('red', 'before') and line.name.startswith(('rule:', 'same:')):
++        if line.kind in ('red', 'before') and line.name.startswith(('rule:', 'same:', 'flow:')):
+             checked.add(line.name)
+         elif line.kind == 'not compared' and not _untouched(line):
+             subject = line.text.partition(' (')[0].partition('[')[0]
+-            if subject.startswith('rule '):
++            if subject.startswith('flow '):
++                checked.add('flow:' + subject.removeprefix('flow '))
++            elif subject.startswith('rule '):
+                 checked.add('rule:' + subject.removeprefix('rule '))
+             elif not line.function and not subject.startswith('same '):
+                 # a declaration the run could not judge is named by its rule id alone (`Observations._unchecked_declaration`)
+                 checked.add('rule:' + subject)
++                checked.add('flow:' + subject)
+             if line.function:
+                 checked.add(('same:' + subject.removeprefix('same '), line.function))
+             else:
+diff --git a/flowguard/intent/vitest.py b/flowguard/intent/vitest.py
+index 19a575451b895e04bb15f88d96f6f6b08faacf66..bae58370a2eae29c3972b2a6c645fa2e3efbce1b 100644
+--- a/flowguard/intent/vitest.py
++++ b/flowguard/intent/vitest.py
+@@ -2934,15 +2934,21 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
+                 own.append(backlog)
+             static_verdicts = []
+         else:
+-            unchecked = [line for line in static['lines'] if line.kind == signals.NOT_CHECKED]
+-            static_verdicts = [line for line in static['lines'] if line.kind != signals.NOT_CHECKED]
++            # Only runtime comparisons belong to a package. Structural uncertainties retain their own next step.
++            unchecked, static_verdicts = [], []
++            for line in static['lines']:
++                if line.kind == signals.NOT_CHECKED and line.name.startswith(('same:', 'rule:', 'flow:')):
++                    unchecked.append(line)
++                else:
++                    static_verdicts.append(line)
+             static_phases = {phase['name']: phase['seconds'] for phase in (static.get('timing') or {}).get('phases', ())
+                              if phase['name'] != 'static'}
+     started_coverage = time.perf_counter()
+     if unchecked:
+         # a function this run already says no test reached keeps that one line (`judge`, `signals.unchecked_agreements`),
+         # which names its rules
+-        candidates = [line for line in unchecked if _inside(cfg, signals._path_of(line.places[0]), package)]
++        candidates = [line for line in unchecked
++                      if not line.function or _inside(cfg, signals._path_of(line.places[0]), package)]
+         checked = {f'same:{name}' for name in result['agreed']} | set(result.get('checked_rules', ()))
+         from .cli import _agreement_steps
+         own.extend(_agreement_steps(cfg, signals.unchecked_agreements(
+diff --git a/flowguard/structure/readers/ecma.py b/flowguard/structure/readers/ecma.py
+index d52f057fcb5cc68ffbcadd1dde6941909e69940d..e47627593d6eb402cb3c74c566342ab3a43425b0 100644
+--- a/flowguard/structure/readers/ecma.py
++++ b/flowguard/structure/readers/ecma.py
+@@ -2402,6 +2402,23 @@ def ecma_coverage_keys(parsed, line, end_line, *, column=None, end_column=None):
+     return exact, _coverage_syntax(function, source, positions) if positions else None
+ 
+ 
++def reads_constant(parsed, node, names):
++    """A use of a changed module binding in this function, excluding comments, property names and locals."""
++    source, tree = parsed
++    function = _coverage_function(source, tree.root_node, node['line'], node['end_line'],
++                                  node.get('column'), node.get('end_column'))
++    if function is None or tree.root_node.has_error:
++        return False
++    local = _bound_names(function.child_by_field_name('parameters') or function.child_by_field_name('parameter'), source)
++    reads = set()
++    for part in own_nodes(function):
++        if part.type == 'variable_declarator':
++            local.update(_bound_names(part.child_by_field_name('name'), source))
++        elif part.type in ('identifier', 'shorthand_property_identifier'):
++            reads.add(text(part, source))
++    return bool((reads - local) & names)
++
++
+ def _coverage_function(source, root, line, end_line, column, end_column):
+     selected = None
+     pending = [root]
+diff --git a/tests/intent_engine/test_contract_matrix.py b/tests/intent_engine/test_contract_matrix.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d8a5e43c7798f26a749785582112a44be6309a5
+--- /dev/null
++++ b/tests/intent_engine/test_contract_matrix.py
+@@ -0,0 +1,251 @@
++"""A failure of the named contract or an explicit refusal, never another contract's failure."""
++import pytest
++
++from tests.intent_engine import _cli_fixture as cli
++from tests.intent_engine.test_last_run import _window
++from tests.intent_engine.test_static_check import _commit, _flowguard, _pytest, _write
++from tests.intent_engine.test_vitest_adapter import VITEST, _block, _vitest
++
++
++RUNNERS = ('static', 'pytest', 'check', 'vitest')
++MISSED = 'not checked in this run: '
++
++
++def _run(root, runner, capsys):
++    if runner == 'vitest':
++        package = root / 'web' if (root / 'web/package.json').exists() else root
++        code, text = _vitest(package, root.parent, '--maxWorkers=1')
++        return code, _block(text)
++    if runner in ('pytest', 'partial'):
++        code, text = _pytest(root, *(['tests/test_calc.py'] if runner == 'partial' else []))
++    else:
++        code = cli.main(['check', *(['--static'] if runner == 'static' else [])], cwd=root)
++        text = capsys.readouterr().out
++    return code, cli.block(text)
++
++
++def _expect(outcome, *, errors=(), unchecked=()):
++    code, lines = outcome
++    assert code == int(bool(errors)), lines
++    red = [line for line in lines if line.startswith('red: ')]
++    assert len(red) == len(errors), lines
++    for label in errors:
++        assert sum(label in line for line in red) == 1, lines
++    notices = [line for line in lines if line.startswith(MISSED)]
++    assert bool(notices) == bool(unchecked), lines
++    for label in unchecked:
++        assert label in notices[0], lines
++    return lines
++
++
++def test_only_the_source_of_an_unrelated_handler_changes_after_a_warm_check(tmp_path, capsys, monkeypatch):
++    _window(tmp_path, days=3)
++    file = 'src/app/other.py'
++    source = 'def parse(x):\n    return int(x)\n'
++    _commit(tmp_path, {'.flowguard/ledger.toml': '', file: source})
++    batches = cli.calls(monkeypatch)
++    _expect(_run(tmp_path, 'check', capsys))
++    assert len(batches) == 1
++    _write(tmp_path, {file: 'def parse(x):\n    try:\n        return int(x)\n    except ValueError:\n        return 0\n'})
++    _expect(_run(tmp_path, 'check', capsys), errors=('other.py:4 except ValueError',))
++    _write(tmp_path, {file: source})
++    _expect(_run(tmp_path, 'check', capsys))
++    assert len(batches) == 1  # no rerun of unrelated tests to obtain these verdicts
++
++
++def _project(root, files, *, package=''):
++    _commit(root, {
++        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["policy.txt"]\n',
++        'policy.txt': 'More than three. Store before shipping.\n',
++        'tests/test_calc.py': 'def test_plain(): assert True\n',
++        package + 'package.json': '{"type":"module","name":"matrix","private":true,"scripts":{"test":"vitest run"},'
++                                  '"devDependencies":{"vitest":"' + VITEST + '"}}',
++        package + 'tests/web.test.ts': 'import {it, expect} from "vitest"; it("plain",()=>expect(1).toBe(1));\n',
++        **files,
++    })
++    for args in (['init'], ['ledger', 'init']):
++        code, text = _flowguard(root, *args)
++        assert code == 0, text
++    _commit(root)
++    code, text = _flowguard(root, 'new-task')
++    assert code == 0, text
++
++
++ACCOUNT = '''
++    # flowguard: states Account.phase = open | closed
++    # flowguard: writers Account.state Account.mark
++    class Account:
++        phase = 'open'
++        state = 'new'
++        def mark(self):
++            self.state = 'saved'
++'''
++SALE = '''// flowguard: together Sale.amount Sale.reason
++export class Sale {
++    amount = 0;
++    reason = '';
++    apply(a, b) { this.amount = 2; this.reason = 'sale'; }
++}
++'''
++OPS = '# flowguard: same OPS\nCODES = ("a", "b")\n# flowguard: same OPS\nCOPY = ("a", "b")\n'
++TAX = '''const STEP = 2;
++// flowguard: same TAX ref
++export function tax(x: number) { return x * 2; }
++
++// flowguard: same TAX
++export function preview(x: number) { return x * STEP; }
++'''
++
++
++@pytest.mark.parametrize('runner', RUNNERS)
++def test_cross_file_contracts_with_no_intent_module(vitest_home, tmp_path, runner, capsys):
++    root = vitest_home / tmp_path.name
++    write = 'from account import Account\ndef save(item: Account):\n    item.phase = "closed"\n'
++    _project(root, {'account.py': ACCOUNT, 'save.py': write, 'order.ts': SALE, 'ops.py': OPS, 'web.ts': TAX,
++                    'tests/web.test.ts': '''import {it, expect} from "vitest";
++                        import {preview} from "../web";
++                        it("works", () => expect(preview(4, 0)).toBe(8));
++                    '''})
++    _expect(_run(root, runner, capsys))
++    _write(root, {'save.py': write.replace('closed', 'bad') + '    item.state = "saved"\n',
++                  'order.ts': SALE.replace("this.reason = 'sale';", ''),
++                  'ops.py': OPS.replace('COPY = ("a"', 'COPY = ("c"'),
++                  'web.ts': TAX.replace('preview(x: number)', 'preview(x: number, tax: number)')})
++    _expect(_run(root, runner, capsys), errors=('code writes Account.phase', 'writers Account.state:',
++                                               'together Sale.amount:', 'same OPS:', 'same TAX:'))
++    _write(root, {'account.py': ACCOUNT.split('        def mark')[0], 'save.py': write, 'ops.py': OPS, 'order.ts': SALE,
++                  'web.ts': TAX.replace('same TAX\n', 'same TAX ref\n')})
++    _expect(_run(root, runner, capsys), errors=('Account.mark to one declared function', 'web.ts:2:', 'web.ts:5:'))
++
++
++@pytest.mark.parametrize('folder', ['', 'web/'])
++def test_static_pair_uncertainty_keeps_its_step_even_outside_the_vitest_package(vitest_home, tmp_path, capsys, folder):
++    root = vitest_home / tmp_path.name
++    _project(root, {'order.ts': SALE}, package=folder)
++    _write(root, {'order.ts': SALE.replace('this.amount', 'if (a) this.amount').replace('this.reason', 'if (b) this.reason')})
++    for mode in ('static', 'vitest'):
++        _expect(_run(root, mode, capsys), unchecked=('together Sale.amount and Sale.reason',
++                                                   'check whether both writes run together'))
++
++
++FEE = '''RATE = 2
++# flowguard: same FEE ref
++def amount(days: int) -> int:
++    return days * 2
++
++# flowguard: same FEE
++def export(days: int) -> int:
++    return days * RATE
++'''
++
++
++@pytest.mark.parametrize('runner', RUNNERS)
++def test_runtime_copy_disagreement_including_changes_to_the_factor_only(vitest_home, tmp_path, capsys, runner):
++    root = vitest_home / tmp_path.name
++    _project(root, {
++        'calc.py': FEE, 'web.ts': TAX,
++        'tests/test_calc.py': 'from calc import amount\ndef test_fee(): assert amount(4) == 8\n',
++        'tests/web.test.ts': '''import {it, expect} from "vitest";
++            import {tax} from "../web";
++            it("tax", () => expect(tax(4)).toBe(8));
++        ''',
++    })
++    _expect(_run(root, runner, capsys))
++    for left, right in [('days * RATE', 'x * STEP'), ('RATE = 2', 'STEP = 2')]:
++        _write(root, {'calc.py': FEE.replace(left, left.rsplit(' ', 1)[0] + ' 3'),
++                      'web.ts': TAX.replace(right, right.rsplit(' ', 1)[0] + ' 3')})
++        errors, unchecked = {
++            'static': ((), ('same FEE', 'same TAX')),
++            'pytest': (('same FEE:',), ('same TAX',)),
++            'check': (('same FEE:',), ('same TAX',)),
++            'vitest': (('same TAX:',), ('same FEE',)),
++        }[runner]
++        lines = _expect(_run(root, runner, capsys), errors=errors, unchecked=unchecked)
++        for name in errors:
++            assert not any(line.startswith(MISSED) and name[:-1] in line for line in lines)
++
++
++RULE = """
++    from flowguard.intent import rule
++
++    @rule('OVER_LIMIT', decides='more than three', fields={'x': int}, anchor='LIMIT',
++          source='doc policy.txt "More than three."')
++    def OVER_LIMIT(x):
++        return x > 3
++"""
++FLOW = """
++    from flowguard.intent import flow, Node
++    ORDER = flow("STORE_THEN_SHIP", source='doc policy.txt "Store before shipping."',
++                 nodes=[Node("stored", "STORED", start=True), Node("shipped", "SHIPPED", end=True)],
++                 edges=[("stored", "shipped")])
++"""
++EVENTS = '''
++    class Doc:
++        def __init__(self):
++            self.state = "draft"
++
++    # flowguard: event STORED
++    def store(doc: Doc):
++        doc.state = "stored"
++
++    # flowguard: event SHIPPED
++    def ship(doc: Doc):
++        doc.state = "shipped"
++'''
++
++
++@pytest.mark.parametrize('runner', (*RUNNERS, 'partial'))
++def test_edited_declarations_and_rebound_flow_events(vitest_home, tmp_path, runner, capsys):
++    root = vitest_home / tmp_path.name
++    declarations = 'tests/intent/limits.py'
++    _project(root, {declarations: RULE + FLOW, 'docs_mod.py': EVENTS,
++                    'calc.py': '# flowguard: same LIMIT\ndef over(x: int) -> bool:\n    return x > 3\n',
++                    'tests/test_docs.py': '''
++                        from docs_mod import Doc, store, ship
++
++                        def test_cycle():
++                            doc = Doc()
++                            store(doc)
++                            ship(doc)
++                            assert doc.state
++                    '''})
++    _expect(_run(root, runner, capsys))
++    reversed_flow = (FLOW.replace('"STORED", start', '"STORED", end').replace('"SHIPPED", end', '"SHIPPED", start')
++                     .replace('[("stored", "shipped")]', '[("shipped", "stored")]'))
++    reversed_events = EVENTS.replace('event STORED', 'event TEMP').replace(
++        'event SHIPPED', 'event STORED').replace('event TEMP', 'event SHIPPED')
++    for source, events, names in [
++        (RULE.replace('x > 3', 'x > 4') + reversed_flow, EVENTS, ('rule OVER_LIMIT', 'flow STORE_THEN_SHIP')),
++        (RULE + FLOW, reversed_events, ('flow STORE_THEN_SHIP',)),
++    ]:
++        _write(root, {declarations: source, 'docs_mod.py': events})
++        if runner in ('pytest', 'check'):
++            _expect(_run(root, runner, capsys), errors=names)
++        else:
++            lines = _expect(_run(root, runner, capsys), unchecked=names)
++            if events == reversed_events:
++                assert not any('OVER_LIMIT' in line for line in lines)
++
++
++def test_static_ignores_unrelated_bindings_and_declaration_layout_without_importing(tmp_path, capsys):
++    # A new binding and a reference inside a string belong to neither copy's calculation.
++    text = TAX.replace('return x * STEP;', 'const STEP = 2; return x * STEP;')
++    other = FEE.replace('days * RATE', 'days * 2  # uses no RATE')
++    intent = 'tests/intent/example.py'
++    source = 'raise RuntimeError("do not import this file")\n'
++    _commit(tmp_path, {'calc.py': other, 'web.ts': text, 'docs_mod.py': EVENTS, intent: RULE})
++    _write(tmp_path, {'calc.py': other.replace('RATE = 2', 'RATE = 3'), 'web.ts': text.replace('STEP = 2', 'STEP = 3', 1),
++                      'docs_mod.py': EVENTS.replace('event STORED', 'event NEW_NAME'),
++                      intent: source + '\n' + RULE.replace('\n    ', '\n')})
++    _expect(_run(tmp_path, 'static', capsys))
++    _write(tmp_path, {intent: source + '\n' + RULE.replace('\n    ', '\n').replace('x > 3', 'x > 4')})
++    _expect(_run(tmp_path, 'static', capsys), unchecked=('rule OVER_LIMIT', 'check this rule by hand'))
++
++
++def test_static_follows_marked_functions_reading_an_imported_constant(tmp_path, capsys):
++    _commit(tmp_path, {
++        'rates.py': 'RATE = 2\n', 'calc.py': FEE.replace('RATE = 2', 'from rates import RATE'),
++        'rates.ts': 'export const RATE = 2;\n', 'web.ts': TAX.replace('const STEP = 2;', "import {RATE as STEP} from './rates';"),
++    })
++    _write(tmp_path, {'rates.py': 'RATE = 3\n', 'rates.ts': 'export const RATE = 3;\n'})
++    _expect(_run(tmp_path, 'static', capsys), unchecked=('same FEE (calc.py:7)', 'same TAX (web.ts:6)'))
