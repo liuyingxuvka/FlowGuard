@@ -90,6 +90,13 @@ class MapHandle:
         self._queried = set()
         return self.stats
 
+    def _begin_static(self, archives):
+        """A retained handle may see a new archive policy or a replacement Git tree."""
+        if 'archives' in self._derived and self._derived['archives'] != archive_patterns(archives):
+            self._derived.clear()
+        else:
+            self._derived.pop('baseline_objects', None)
+
     def close(self) -> None:
         self.con.close()
 
@@ -174,11 +181,20 @@ class MapHandle:
             return node
         module, sep, qual = ident.partition(':')
         relative = module.replace('.', '/')
-        for root in (record['path'] for record in self.roots()):
+        # A writer scan can encounter the same absent type through many receivers.
+        # Keep the exact root order and first matching file, including a missing member.
+        if classes is not None and 'receiver_paths' not in self._derived:
+            self._derived['receiver_paths'] = self.roots(), dict(self.con.execute('SELECT path,module FROM file'))
+        roots, modules = self._derived['receiver_paths'] if classes is not None else (self.roots(), None)
+        for root in (record['path'] for record in roots):
             for path in (posixpath.join(root, relative + '.py'), posixpath.join(root, relative, '__init__.py')):
-                row = self.con.execute('SELECT module FROM file WHERE path = ?', (path,)).fetchone()
-                if row:
-                    return self._binding_node(row[0] + sep + qual, classes)
+                if modules is not None:
+                    if path in modules:
+                        return self._binding_node(modules[path] + sep + qual, classes)
+                else:
+                    row = self.con.execute('SELECT module FROM file WHERE path = ?', (path,)).fetchone()
+                    if row:
+                        return self._binding_node(row[0] + sep + qual, classes)
         return None
 
     def _binding_node(self, ident, classes):
@@ -872,7 +888,7 @@ class MapHandle:
             held[blob] = git_run(self.root, 'cat-file', 'blob', blob).stdout
         return held[blob]
 
-    def _baseline_facts(self, revision, path, module, is_test=False):
+    def _baseline_facts(self, revision, path, module, is_test=False, *, repair_parts=False):
         """Rebuildable source facts, shared by every baseline query of this map.
 
         Git's immutable blob and the map reader/context signature own the key;
@@ -900,6 +916,13 @@ class MapHandle:
             else:
                 decoded = store.unpack(row[0])
             decoded['nodes']  # Required fact record; a broken cache is not an absent source file.
+            if repair_parts and row is not None and not self._read_only:
+                # Upgrade a legacy record or repair a lost part. A new record
+                # already wrote all its parts in the same transaction above.
+                active = self.con.in_transaction
+                self._put_parts(key, decoded)
+                if not active:
+                    self.con.commit()
             facts[key] = decoded
         return facts[key]
 
@@ -921,6 +944,7 @@ class MapHandle:
                 if language not in historical:
                     historical[language] = store.source_reader_digest(self.root, language)
                 reader = historical[language]
+        blob = self._derived.get('baseline_replacements', {}).get(blob, blob)
         identity = json.dumps([blob, reader, path, module, bool(is_test)], separators=(',', ':'))
         return f'baseline_facts:{self._baseline_revision(revision)}:' + sha256_bytes(identity.encode())
 
@@ -944,13 +968,7 @@ class MapHandle:
             elif kinds is not None and kind not in store.unpack(kinds[0]):
                 value = None                           # the record has no such kind
             else:
-                # A record kept before its parts were: they are written once, in one commit.
-                facts = self._baseline_facts(revision, path, module, is_test)
-                if not self._read_only:
-                    active = self.con.in_transaction
-                    self._put_parts(key, facts)
-                    if not active:
-                        self.con.commit()
+                facts = self._baseline_facts(revision, path, module, is_test, repair_parts=True)
                 value = facts.get(kind)
             parts[(key, kind)] = value
         return parts[(key, kind)]
@@ -2664,9 +2682,9 @@ class MapHandle:
         """The paths the working tree changes against git `since` (Git's diff, untracked files too) that this map reads
         or lists (`store.mapped`): a path its ignore patterns, `[tool.flowguard] exclude` among them, leave out, or a
         source inside an environment, is no change of the map's, and its baseline version is never read."""
-        out = git_run(self.root, "diff", "--name-only", "--relative", since, "--").stdout.decode().split("\n")
-        out += git_run(self.root, "ls-files", "--others", "--exclude-standard").stdout.decode().split("\n")
-        return store.mapped(self.root, sorted({f for f in out if f}))
+        tracked = git_run(self.root, 'diff', '--name-only', '-z', '--relative', since, '--').stdout
+        added = git_run(self.root, 'ls-files', '-z', '--others', '--exclude-standard').stdout
+        return store.mapped(self.root, sorted({os.fsdecode(f) for f in (tracked + added).split(b'\0') if f}))
 
     def _delta_against(self, since: str, files: list[str]) -> list[tuple]:
         rows = []

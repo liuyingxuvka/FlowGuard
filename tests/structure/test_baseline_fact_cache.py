@@ -241,3 +241,18 @@ def test_a_few_kinds_of_baseline_records_give_what_the_whole_records_give(tmp_pa
         graph.con.execute("DELETE FROM meta WHERE k LIKE 'baseline_facts:%:writes'")
         graph.con.commit()
         assert {path: Change(load_config(root), graph, 'HEAD').old_record(path, kinds) for path in paths} == expected
+
+
+def test_first_part_request_writes_each_baseline_record_once(tmp_path, monkeypatch):
+    root = project(tmp_path)
+    with closing(build(root)) as graph:
+        saved = []
+        put = graph._put_parts
+
+        def count(key, facts):
+            saved.append(key)
+            put(key, facts)
+
+        monkeypatch.setattr(graph, '_put_parts', count)
+        assert graph._baseline_part('HEAD', 'app.py', 'app', 'nodes')
+        assert len(saved) == 1

@@ -1014,9 +1014,10 @@ def sealed_job_memo(cfg):
             _save_map_memo(graph, generation, version, 'sealed_jobs', batch)
 
 
-def save_static_map_findings(graph, proof, stages, historical):
+def save_static_map_findings(graph, proof, stages, historical, dependencies):
     _save_map_memo(graph, proof['generation'], proof['version'], 'static_map_findings',
-                   dict(evidence=proof['key'], stages=stages, historical=historical))
+                   dict(evidence=proof['key'], context=proof['context'], stages=stages,
+                        historical=historical, dependencies=dependencies))
 
 
 def save_ledger_handler_facts(graph, generation, version, evidence, data):

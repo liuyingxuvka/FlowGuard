@@ -680,7 +680,15 @@ def git_blob_batches(root, requests, *, verify_allowed=(0, 1, 128)):
     """
     listed = {revision: _git_listed_blobs(root, revision, paths, verify_allowed)
               for revision, paths in requests.items()}
-    unique = dict.fromkeys(found for objects in listed.values() for found in objects.values() if found is not None)
+    blobs = git_blob_objects(root, (oid for objects in listed.values() for oid in objects.values() if oid is not None))
+    return {revision: {relative: blobs.get(found) for relative, found in objects.items()
+                       if found is None or found in blobs}
+            for revision, objects in listed.items()}
+
+
+def git_blob_objects(root, objects):
+    """Read the distinct blob ids from a tree listing through the same batched Git view."""
+    unique = dict.fromkeys(objects)
     blobs = {}
     view = _git_reads(root) if unique else None
     if view is not None:
@@ -703,9 +711,7 @@ def git_blob_batches(root, requests, *, verify_allowed=(0, 1, 128)):
                 if header[1] == b"blob":
                     blobs[found] = output[position:position + size]
                 position += size + 1
-    return {revision: {relative: blobs.get(found) for relative, found in objects.items()
-                       if found is None or found in blobs}
-            for revision, objects in listed.items()}
+    return blobs
 
 
 def git_renames(root, revision: str) -> dict[str, str]:

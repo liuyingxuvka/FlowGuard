@@ -2150,7 +2150,8 @@ def field_impact(change, index):
             readers, read = readers_of[model, table], model
             counted = f', {_counted(len(readers), "reader")} of {model}'
         if open_writers is None:
-            open_writers = {issue.name for issue in writers(change, index).issues}
+            reported = change.held('open writers', lambda: writers(change, index))
+            open_writers = {issue.name for issue in reported.issues}
         counted = _counted(len(writers_of[field]), 'writer') + counted if grouped else _counted(len(others), 'other writer') + counted
         if f'writers:{field}' in open_writers:
             writer_count, separator, reader_count = counted.partition(', ')
@@ -2683,14 +2684,15 @@ def _static_map_proof(change, index):
     except (OSError, MapError):
         # A proof read is optional. The ordinary check reads and reports the inputs it actually needs.
         return None
-    identity = (generation, deps.Now(change.cfg, graph)('engine:'), change.baseline, sorted(tree.items()), current,
-                sorted(change.baseline_paths()), sorted(change.renamed().items()),
-                sorted((file, sha256_bytes(raw)) for file, raw in disk['blobs'].items()), disk['files'],
-                sha256_bytes(config_bytes) if config_bytes is not None else None, graph.capabilities(),
-                tuple(map(repr, index.entries)), tuple(map(repr, index.issues)), tuple(sorted(change.review_families)))
+    context = deps.digest((generation[0], generation[2], deps.Now(change.cfg, graph)('engine:'), change.baseline,
+                           sorted(tree.items()), disk['files'], sha256_bytes(config_bytes) if config_bytes is not None else None,
+                           graph.capabilities(), tuple(map(repr, index.entries)), tuple(map(repr, index.issues)),
+                           tuple(sorted(change.review_families))))
+    identity = (generation[1], context, current, sorted(change.baseline_paths()), sorted(change.renamed().items()),
+                sorted((file, sha256_bytes(raw)) for file, raw in disk['blobs'].items()))
     if version != graph.con.execute('PRAGMA data_version').fetchone()[0]:
         return None
-    return dict(generation=generation, version=version, key=deps.digest(identity))
+    return dict(generation=generation, version=version, key=deps.digest(identity), context=context)
 
 
 def _collected_history(change):
@@ -2708,26 +2710,38 @@ def _collected_history(change):
     return None
 
 
-def _historical_proof(change, paths):
+def _historical_proof(change, paths, *, prime=False):
     from hashlib import sha1, sha256
-    from ..map.common import MapError, git_blobs, sha256_bytes
+    from ..map.common import MapError, git_blob_objects, git_blobs, sha256_bytes
     if not paths:
         return {}
+    tree = change.graph._baseline_tree(change.baseline)
     try:
-        blobs = git_blobs(change.cfg.root, change.baseline, paths)
+        if prime:
+            objects = git_blob_objects(change.cfg.root, (tree[path] for path in paths if path in tree))
+            blobs = {path: objects.get(tree.get(path)) for path in paths}
+        else:
+            blobs = git_blobs(change.cfg.root, change.baseline, paths)
     except MapError:
         return None
-    tree = change.graph._baseline_tree(change.baseline)
     evidence = {}
     for path in sorted(paths):
         raw, oid = blobs.get(path), tree.get(path)
         if raw is None or oid is None:
             return None
         algorithm = sha1 if len(oid) == 40 else sha256
-        if algorithm(f'blob {len(raw)}\0'.encode() + raw, usedforsecurity=False).hexdigest() != oid:
-            return None             # Git replacements can otherwise serve new bytes under the same name.
+        actual = algorithm(f'blob {len(raw)}\0'.encode() + raw, usedforsecurity=False).hexdigest()
+        if prime:
+            change.graph._derived.setdefault('baseline_bytes', {})[oid] = raw
+            change.graph._derived.get('baseline_replacements', {}).pop(oid, None)
+        if actual != oid:
+            # Replacement refs change the bytes under the old object id. The ordinary
+            # computation must not read or overwrite facts under the original key.
+            if prime:
+                change.graph._derived.setdefault('baseline_replacements', {})[oid] = actual
+            continue
         evidence[path] = sha256_bytes(raw)
-    return evidence
+    return evidence if len(evidence) == len(paths) else None
 
 
 def _saved_map_stage(found):
@@ -2770,6 +2784,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     findings so an ordinary run and a full review cover the same historical scope without replay."""
     from . import cache, health, sources
     from .signals import family_of
+    graph._begin_static(cfg.archives)
     change = Change(cfg, graph, baseline(cfg, base))
     added_families = health.REVIEW_FAMILIES - health.LEGACY_REVIEW_FAMILIES
     if everything:
@@ -2782,14 +2797,29 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     with timed_step('static proof'):
         proof = _static_map_proof(change, index) if memo and not everything else None
         saved = cache.map_memo(graph, 'static_map_findings') if proof is not None else None
-        if saved and (saved['evidence'] != proof['key'] or _historical_proof(change, saved['historical']) != saved['historical']
-                      or graph.con.execute('PRAGMA data_version').fetchone()[0] != proof['version']):
+        if saved and saved.get('context') != proof['context']:
             saved = None
+        previous = saved['historical'] if saved else {}
+        paths = set(previous)
+        if change.baseline and change.baseline != ':':
+            paths.update(change.baseline_paths() & graph._baseline_tree(change.baseline).keys())
+        verified = _historical_proof(change, paths, prime=True)
+        if verified is None:
+            proof = saved = None
+        elif saved and (any(verified[path] != value for path, value in previous.items())
+                        or graph.con.execute('PRAGMA data_version').fetchone()[0] != proof['version']):
+            saved = None
+        exact = saved is not None and saved['evidence'] == proof['key']
+        keys = {}
+        if proof is not None and not exact:
+            from .deps import map_stage_keys
+            keys = map_stage_keys(change, proof['context'])
     stages = {}
 
     def stage(name, compute):
-        if saved is not None:
-            return _loaded_map_stage(saved['stages'][name])
+        if exact or (saved and name in keys and keys[name] == saved.get('dependencies', {}).get(name)):
+            stages[name] = saved['stages'][name]
+            return _loaded_map_stage(stages[name])
         result = compute()
         if proof is not None:
             stages[name] = _saved_map_stage(result)
@@ -2809,6 +2839,10 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     if everything:
         with timed_step('map copies'):
             found.lines.extend(site_copy_lines(graph))
+    with timed_step('map writers and creation'):
+        # Impact details use the same cohort as the later writers section.
+        writers = change.held('open writers', lambda: stage(
+            'writers', lambda: health.writers(change, index, reuse=memo and not everything)))
     with timed_step('map field, call and document impacts'):
         found.extend(stage('field impact', lambda: field_impact(change, index)))
         found.extend(stage('removed calls', lambda: _removed_calls(change)))
@@ -2826,7 +2860,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
         found.extend(stage('deletes', lambda: health.deletes(change))).extend(stage('columns', lambda: health.columns(change)))
         found.extend(stage('delete rules', lambda: health.delete_rules(change)))
     with timed_step('map writers and creation'):
-        found.extend(copies).extend(stage('writers', lambda: health.writers(change, index, reuse=memo and not everything)))
+        found.extend(copies).extend(writers)
         found.extend(stage('uncreated', lambda: health.uncreated(change)))
     with timed_step('map labels'):
         found.extend(stage('labels', lambda: health.labels(change, reuse=memo and not everything)))
@@ -2861,11 +2895,13 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
         started = time.perf_counter()
         found.unchecked = unchecked_agreements(change, index, found.touched_functions, model=coverage_model)
         found.coverage_seconds = time.perf_counter() - started
-    if proof is not None and saved is None:
+    if proof is not None and not exact:
         with timed_step('static proof'):
             historical = _collected_history(change)
             if historical is not None and _static_map_proof(change, index) == proof:
-                cache.save_static_map_findings(graph, proof, stages, historical)
+                if saved:
+                    historical.update(saved['historical'])
+                cache.save_static_map_findings(graph, proof, stages, historical, keys)
     return found
 
 

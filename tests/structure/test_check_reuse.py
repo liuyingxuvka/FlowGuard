@@ -175,3 +175,25 @@ def test_pair_writes_by_target_are_the_rows_writes_target_selects(tmp_path):
         assert any(row['how'] == 'name' for row in found('Order.status'))      # found by its field alone
         assert found('Nope.status') == [row for row in rows if row['field'] == 'status' and row['how'] == 'name'
                                         and row['model'] is None]
+
+
+def test_receiver_search_reuses_the_root_order_for_unmapped_types(tmp_path):
+    project = tmp_path / 'project'
+    (project / 'lib').mkdir(parents=True)
+    (project / 'lib' / 'model.py').write_text('class Item: pass\n')
+    (project / 'view.py').write_text('from lib.model import Item\n')
+    with closing(build(project, roots=['lib', '.'], workers=1)) as graph:
+        expected = graph.canonical('lib.model:Item')
+        assert expected == 'model:Item'
+        statements = []
+        graph.con.set_trace_callback(statements.append)
+        types = graph._receiver_types([])
+        assert types.resolve('lib.model:Item') == expected
+        for index in range(10):
+            missing = f'optional{index}:Unknown'
+            assert types.resolve(missing) == missing
+        assert sum('FROM root ' in s for s in statements) <= 1
+        assert sum('SELECT module FROM file WHERE path' in s for s in statements) == 0
+        (project / 'lib' / 'optional0.py').write_text('class Unknown: pass\n')
+        graph.refresh()
+        assert graph._receiver_types([]).resolve('lib.optional0:Unknown') == 'optional0:Unknown'

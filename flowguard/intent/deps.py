@@ -267,6 +267,91 @@ def digest(value):
     return _digest(repr(value))
 
 
+def map_stage_keys(change, context):
+    """Source cohorts that can affect each static result. Never reuse by changed file alone.
+
+    Keep whole source identities wherever the reader exposes a relevant fact, including the
+    facts of intermediate modules. For a file outside a cohort its names, import bindings
+    and place in the module search still count. A removed site changes cohort membership.
+    The surrounding proof checks the reader, anchors, configuration and Git view.
+    """
+    from ..map.common import sha256_bytes
+    from ..structure import store
+    from ..structure.api import _python_assignment_target
+    from ..structure.readers.registry import language_for
+
+    graph, paths = change.graph, change.baseline_paths()
+    if change.review_families or change.renamed() or change.files != paths:
+        return {}
+    files = graph.con.execute('SELECT path, module, is_test, parse_error, sha FROM file ORDER BY path').fetchall()
+    # Duplicate modules have first/last-row lookup rules. Do not infer their precedence.
+    if len({module for _, module, *_ in files}) != len(files):
+        return {}
+    sources = {path: (sha, path in paths) for path, _, _, _, sha in files}
+    if not paths <= sources.keys():
+        return {}
+    python = {path for path in sources if language_for(path) == 'python'}
+    writes, declarations = set(), set()
+    bindings = []
+    for ident, kind, path in graph.con.execute('SELECT id, kind, file FROM node ORDER BY id'):
+        if path in python:
+            bindings.append((ident, kind, path))
+            if kind in ('const', 'class'):
+                declarations.add(path)
+                writes.add(path)
+        elif path in sources and kind != 'module':
+            writes.add(path)  # JS/TS positions may be spelled through a holder or member
+    kinds = ('writes', 'assignments.fields', 'assignments.writes', 'field_types', 'collection_fields',
+             'exports', 'dependencies', 'anchors', 'facts.imports', 'literals', 'value_sets', 'schema')
+    imports = []
+    query = (f"SELECT kind,path,data FROM part WHERE kind IN ({','.join('?' for _ in kinds)}) "
+             "AND data NOT IN (?,?) ORDER BY kind,path")
+    for kind, path, data in graph.con.execute(query, (*kinds, store.pack([]), store.pack({}))):
+        if kind in ('facts.imports', 'dependencies'):
+            # An alias can cross a bridge that declares no values or writes of its own.
+            imports.append((kind, path, sha256_bytes(data)))
+            if kind == 'dependencies':
+                writes.add(path)
+        elif kind == 'literals':
+            if path in python:
+                declarations.add(path)
+        elif kind == 'assignments.fields':
+            if path in python and any(_python_assignment_target(name or '') for name in store.unpack(data)):
+                writes.add(path)
+        elif kind != 'assignments.writes' or path not in python:
+            writes.add(path)
+            if kind in ('schema', 'value_sets'):
+                declarations.add(path)
+
+    # Git can reveal a previously hidden change without another edit. Include
+    # removed contributors, even when the current file no longer has such facts.
+    for path in paths - (writes & declarations):
+        old = change.old_record(path, ('nodes', 'schema', 'value_sets', 'anchors', 'writes', 'assignments',
+                                       'exports', 'field_types', 'collection_fields', 'literals', 'dependencies'))
+        definitions = old.get('value_sets') or old.get('schema') or any(
+            node['kind'] in ('class', 'const') for node in old.get('nodes', ()))
+        if definitions or path in python and old.get('literals'):
+            declarations.add(path)
+        if (definitions or any(old.get(k) for k in ('anchors', 'writes', 'exports', 'field_types', 'collection_fields', 'dependencies'))
+                or any(_python_assignment_target(row.get('field') or '') if path in python else row.get('form') == 'member'
+                       for row in old.get('assignments', ()))):
+            writes.add(path)
+
+    shared = digest((context, graph.roots(), [row[:-1] for row in files], imports))
+
+    def inputs(cohort):
+        return [(path, *sources[path]) for path in sorted(cohort)]
+
+    writers = digest((shared, bindings, inputs(writes)))
+    result = {'writers': writers, 'owner writes': writers,
+              'declarations': digest((shared, inputs(declarations)))}
+    # Only share an empty impact across edits. Moves, removals and even a changed
+    # condition on a helper call need the ordinary analysis of the current call graph.
+    if not paths & writes and not change.moves():
+        result['field impact'] = shared
+    return result
+
+
 class Now:
     def __init__(self, cfg, graph, *, baseline=None):
         self.cfg, self.graph, self.memo = cfg, graph, {}
