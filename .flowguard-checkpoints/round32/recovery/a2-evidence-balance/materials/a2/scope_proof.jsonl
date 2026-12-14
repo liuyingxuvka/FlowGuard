@@ -1,0 +1,6 @@
+{"unmarked": 8, "file_bytes": 1048648, "bytes_returned": 480, "reads": [60, 60, 60, 60, 60, 60, 60, 60]}
+{"suffix": "", "expected": 2, "actual": 2}
+{"suffix": "ALTER TABLE bins ADD COLUMN msg TEXT;", "expected": 2, "actual": 2}
+{"suffix": "ALTER TABLE bins DROP COLUMN state;", "expected": 1, "actual": 1}
+{"suffix": "DROP TABLE bins;", "expected": 0, "actual": 0}
+{"suffix": "ALTER TABLE bins DROP CONSTRAINT limits;", "expected": 0, "actual": 0}

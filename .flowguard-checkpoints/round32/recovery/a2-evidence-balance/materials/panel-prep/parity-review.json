@@ -1,0 +1,303 @@
+{
+  "commit": "b1435b68b3d73c5d628768043b357596a838736f",
+  "grades": 0,
+  "mode": "preparation only",
+  "models": 0,
+  "mutations_rejected": 11,
+  "rows": [
+    {
+      "case": "K1",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "621f1cd7db00d561d5fbea466115a0f583f752de",
+          "head": "621f1cd7db00d561d5fbea466115a0f583f752de"
+        },
+        {
+          "base": "67bab0eb0a98867f5044300e1a1093208b622fa9",
+          "head": "67bab0eb0a98867f5044300e1a1093208b622fa9"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "start",
+      "report_digest": "474d6f96d430898450f3f29c40267fed1866c841d990dfd2e9c4e29d9c1c7777",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 6
+    },
+    {
+      "case": "K1",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "621f1cd7db00d561d5fbea466115a0f583f752de",
+          "head": "daaff6cf181b685ce1ff7a2b076a5d10cfea9c61"
+        },
+        {
+          "base": "67bab0eb0a98867f5044300e1a1093208b622fa9",
+          "head": "5f54ae734b57d8921a189f834ef8c645b8881046"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "seeded",
+      "report_digest": "474d6f96d430898450f3f29c40267fed1866c841d990dfd2e9c4e29d9c1c7777",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 7
+    },
+    {
+      "case": "K2",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "1b82e85feff7e72727f5a14054055119c3b2784d",
+          "head": "1b82e85feff7e72727f5a14054055119c3b2784d"
+        },
+        {
+          "base": "d0266091c100130e8a2a8e1f4236d00d3b8cc1be",
+          "head": "d0266091c100130e8a2a8e1f4236d00d3b8cc1be"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "start",
+      "report_digest": "39dd2e8cadd5ff629cc909990a1322d7f2edd85193a0a89791fade5e2c4a9ce4",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 7
+    },
+    {
+      "case": "K2",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "1b82e85feff7e72727f5a14054055119c3b2784d",
+          "head": "22c3d3d66caa89e1c718d4d02e0de95a6f2ba514"
+        },
+        {
+          "base": "d0266091c100130e8a2a8e1f4236d00d3b8cc1be",
+          "head": "3e5964ac10046bb9bfdcc36d32822971eb76b034"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "seeded",
+      "report_digest": "39dd2e8cadd5ff629cc909990a1322d7f2edd85193a0a89791fade5e2c4a9ce4",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 8
+    },
+    {
+      "case": "K3-proposal",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "e20001ff0b4327c28437c07cae65cd88573dcf7c",
+          "head": "e20001ff0b4327c28437c07cae65cd88573dcf7c"
+        },
+        {
+          "base": "60bdc1be72e80fb4065498e29757d0198f498a86",
+          "head": "60bdc1be72e80fb4065498e29757d0198f498a86"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "start",
+      "report_digest": "2b680ddf5e8f23cdcb02646e3ac840fabd5e447d89bea95d1cf1f907db56a818",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 5
+    },
+    {
+      "case": "K3-proposal",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "e20001ff0b4327c28437c07cae65cd88573dcf7c",
+          "head": "a2d4c94f6d92dd021bb8d7c4802feeeee87d967f"
+        },
+        {
+          "base": "60bdc1be72e80fb4065498e29757d0198f498a86",
+          "head": "f69aca8d623c8feae166000cff53a5e9a9c19381"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "seeded",
+      "report_digest": "2b680ddf5e8f23cdcb02646e3ac840fabd5e447d89bea95d1cf1f907db56a818",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 5
+    },
+    {
+      "case": "K3-conflict",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "cf6c12f55e01c321e827a471cec720624ad599cd",
+          "head": "cf6c12f55e01c321e827a471cec720624ad599cd"
+        },
+        {
+          "base": "9e6686f940ddb872125d56fe287479396512927d",
+          "head": "9e6686f940ddb872125d56fe287479396512927d"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "start",
+      "report_digest": "2b680ddf5e8f23cdcb02646e3ac840fabd5e447d89bea95d1cf1f907db56a818",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 5
+    },
+    {
+      "case": "K3-conflict",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "cf6c12f55e01c321e827a471cec720624ad599cd",
+          "head": "65352cb7493015f9c588de1289f7258bc8793cee"
+        },
+        {
+          "base": "9e6686f940ddb872125d56fe287479396512927d",
+          "head": "f445a6949497fb91025777493f64b3364ad33cb2"
+        }
+      ],
+      "ordinary": 3,
+      "phase": "seeded",
+      "report_digest": "2b680ddf5e8f23cdcb02646e3ac840fabd5e447d89bea95d1cf1f907db56a818",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 5
+    },
+    {
+      "case": "K4",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "3ceeefdc70da0fd9957f062c460258ebc21a1a8f",
+          "head": "3ceeefdc70da0fd9957f062c460258ebc21a1a8f"
+        },
+        {
+          "base": "b72b5907ea8607a6899d8976e2123b806004f926",
+          "head": "b72b5907ea8607a6899d8976e2123b806004f926"
+        }
+      ],
+      "ordinary": 4,
+      "phase": "start",
+      "report_digest": "5a259494c7283b7b2ab0a304d7f13667a64fd380fa94028ddc6829d337f3e1ba",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 8
+    },
+    {
+      "case": "K4",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "3ceeefdc70da0fd9957f062c460258ebc21a1a8f",
+          "head": "6af7bbf2c3df8b0f16b7f9223cf48e36b0732691"
+        },
+        {
+          "base": "b72b5907ea8607a6899d8976e2123b806004f926",
+          "head": "c15fdff36d25538a381c03a7f626f878e4601c50"
+        }
+      ],
+      "ordinary": 4,
+      "phase": "seeded",
+      "report_digest": "5a259494c7283b7b2ab0a304d7f13667a64fd380fa94028ddc6829d337f3e1ba",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 8
+    },
+    {
+      "case": "K5",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "bc34b35f9b3d0a49b7f95114220b752c6b43ead5",
+          "head": "bc34b35f9b3d0a49b7f95114220b752c6b43ead5"
+        },
+        {
+          "base": "1bb77e9b916f242f4b093472ac3447884b6c5a49",
+          "head": "1bb77e9b916f242f4b093472ac3447884b6c5a49"
+        }
+      ],
+      "ordinary": 4,
+      "phase": "start",
+      "report_digest": "2b3a18a5170fa3787c419da76ca2e3ca119c0dd9a18ded6e3f0c275e7c926cb5",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 7
+    },
+    {
+      "case": "K5",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "bc34b35f9b3d0a49b7f95114220b752c6b43ead5",
+          "head": "214bc92b6b583660edb7663150c290eb35a2d24d"
+        },
+        {
+          "base": "1bb77e9b916f242f4b093472ac3447884b6c5a49",
+          "head": "be499717e3dcd784881c480a54f0e727e9b97065"
+        }
+      ],
+      "ordinary": 4,
+      "phase": "seeded",
+      "report_digest": "2b3a18a5170fa3787c419da76ca2e3ca119c0dd9a18ded6e3f0c275e7c926cb5",
+      "rule_quotes": 1,
+      "sentinel": "passed",
+      "shared": 7
+    },
+    {
+      "case": "K6",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "fe01cbb2bdba0563c25079ce85dcf2bb55f8f6aa",
+          "head": "fe01cbb2bdba0563c25079ce85dcf2bb55f8f6aa"
+        },
+        {
+          "base": "bd8b1bbd29886f4dfc06a3df31e6a3b8cc344c79",
+          "head": "bd8b1bbd29886f4dfc06a3df31e6a3b8cc344c79"
+        }
+      ],
+      "ordinary": 5,
+      "phase": "start",
+      "report_digest": "6e77bd12aed4faf7aaa8def63458237afdccd30e12491093c4b691d900241dff",
+      "rule_quotes": 37,
+      "sentinel": "passed",
+      "shared": 337
+    },
+    {
+      "case": "K6",
+      "failed": 0,
+      "guard_exit": 0,
+      "history": [
+        {
+          "base": "fe01cbb2bdba0563c25079ce85dcf2bb55f8f6aa",
+          "head": "fdbf6730f9dd69218a71ee70bbb06aef34a53b20"
+        },
+        {
+          "base": "bd8b1bbd29886f4dfc06a3df31e6a3b8cc344c79",
+          "head": "b2f0b63ea26e721379943781d3a2eda24b4052c1"
+        }
+      ],
+      "ordinary": 6,
+      "phase": "seeded",
+      "report_digest": "fef1db15c99e9194d6edff3f25dfdae02027940122e846128dc919cfb979cd6d",
+      "rule_quotes": 37,
+      "sentinel": "passed",
+      "shared": 339
+    }
+  ]
+}
