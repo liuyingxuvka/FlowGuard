@@ -1,0 +1,16 @@
+{
+  "base_commit": "8011794102f3def3d5159b86c6542c2f059f7c78",
+  "source_head": "8011794102f3def3d5159b86c6542c2f059f7c78",
+  "source_head_tree": "3e0a60b7ed05cb6979bd880337a7ddafb2e4c459",
+  "staged_tree": "0e5c7eaa8e8d22d733e0753b0513e6c455025062",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/s4/cache_count.py": "969b1799fbf3d0ec2ca3c545f2efd4f0a04883cd69b95d16a4ade7b998140820",
+    "materials/s4/lean.py-scope": "c0d6c85c3fd571e510ac464d9c18b0e56338c632ba9aff2b64cd6899527cf573",
+    "materials/s4/lean.py-tree": "3b17bf5e6fb9b4d83c0f78e0b45f1b7caafbae7fe21307449b09926a9435d423",
+    "materials/s4/weight2-env312.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/s4/weight2-env313.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/s4/weight2-venv.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "staged.patch": "b1091e3f970db120d0cef895072920f4ef0cc877ead832c5ccf3f027de1b2a42"
+  }
+}
