@@ -1290,6 +1290,39 @@ def _imported_changes(tree, package, changed):
     return names, aliases, names | derived
 
 
+def constant_users(source, file, module, changed):
+    """Follow values through imports and local helpers, respecting each function's actual Python scopes."""
+    import symtable
+
+    try:
+        tree = ast.parse(source, file)
+        stack = [symtable.symtable(source, file, 'exec')]
+    except SyntaxError as error:
+        raise MapError(f'{file}:{error.lineno}: cannot resolve constant readers: {error.msg}') from error
+    tables = {}
+    while stack:
+        scope = stack.pop()
+        stack.extend(scope.get_children())
+        if scope.get_type() == 'function':
+            tables[scope.get_name(), scope.get_lineno()] = scope
+
+    package = module if file.endswith('__init__.py') else module.rpartition('.')[0]
+    _, aliases, imported = _imported_changes(tree, package, changed)
+    values = imported | changed.get(module, set())
+    reads = _binding_reads(tree)
+    functions = dict(_functions(tree))
+    for name, node in functions.items():
+        stack = [tables[node.name, node.lineno]]
+        reads[name] = set()
+        while stack:
+            scope = stack.pop()
+            reads[name].update(s.get_name() for s in scope.get_symbols() if s.is_global() and s.is_referenced())
+            stack.extend(scope.get_children())
+        if aliases and _reads_changed(node, (), {k: v for k, v in aliases.items() if k in reads[name]}, changed):
+            values.add(name)
+    return {name for name in functions if _read_through({name}, reads) & values}
+
+
 def _reads_changed(node, names, aliases, changed):
     """Whether `node` (a function, or the right side of a binding) reads another module's changed constant
     (`changed_reads`)."""

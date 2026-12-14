@@ -839,6 +839,21 @@ def _derived(names, constants):
     return found
 
 
+def constant_users(root, file, names):
+    """Follow the same top-level constants and module helpers as the Vitest plan, without executing them."""
+    from ..structure.readers import ecma
+    from ..structure.readers.common import parse
+    from ..structure.readers.registry import language_for
+
+    source, tree = parse((root / file).read_bytes(), language_for(file))
+    if tree.root_node.has_error:
+        return set()
+    bindings = _const_reads(source, tree)
+    for name, entry in _declarations(source, tree).items():
+        bindings[entry.get('map_qual', name)] = (), ecma.module_reads(entry['node'], source)
+    return _derived(names, bindings)
+
+
 def _constants_changed(before, now, old_constants, new_constants):
     """Names of module constants whose value this change altered: a literal constant or table (`const NAME =
     literal`, `const TABLE = {...}`) whose value changed, another constant whose right side changed, and every
@@ -2934,15 +2949,21 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
                 own.append(backlog)
             static_verdicts = []
         else:
-            unchecked = [line for line in static['lines'] if line.kind == signals.NOT_CHECKED]
-            static_verdicts = [line for line in static['lines'] if line.kind != signals.NOT_CHECKED]
+            # Only runtime comparisons belong to a package. Structural uncertainties retain their own next step.
+            unchecked, static_verdicts = [], []
+            for line in static['lines']:
+                if line.kind == signals.NOT_CHECKED and line.name.startswith(('same:', 'rule:', 'flow:')):
+                    unchecked.append(line)
+                else:
+                    static_verdicts.append(line)
             static_phases = {phase['name']: phase['seconds'] for phase in (static.get('timing') or {}).get('phases', ())
                              if phase['name'] != 'static'}
     started_coverage = time.perf_counter()
     if unchecked:
         # a function this run already says no test reached keeps that one line (`judge`, `signals.unchecked_agreements`),
         # which names its rules
-        candidates = [line for line in unchecked if _inside(cfg, signals._path_of(line.places[0]), package)]
+        candidates = [line for line in unchecked
+                      if not line.function or _inside(cfg, signals._path_of(line.places[0]), package)]
         checked = {f'same:{name}' for name in result['agreed']} | set(result.get('checked_rules', ()))
         from .cli import _agreement_steps
         own.extend(_agreement_steps(cfg, signals.unchecked_agreements(

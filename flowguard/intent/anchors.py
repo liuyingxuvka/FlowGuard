@@ -54,6 +54,12 @@ class Index:
             result.setdefault(anchor.name, []).append(anchor)
         return {name: tuple(values) for name, values in result.items()}
 
+    def diagnostics(self, found):
+        """Supplement Python's execution slice with map-only violations, without adding foreign replay targets."""
+        if not found or not found.comment_issues:
+            return self.issues
+        return tuple(dict.fromkeys((*self.issues, *(issue for issue in found.comment_issues if issue.level == 'red'))))
+
     def named(self, name, kind=None):
         return tuple(a for a in self.by_name.get(name, ()) if kind is None or a.kind == kind)
 
@@ -86,20 +92,93 @@ def declaration_sites(model, identifier, declared):
     return tuple(dict.fromkeys(places)), {anchor.target for anchor in anchors}
 
 
+def _constant_readers(change, sensors):
+    """A constant-only edit can affect a marked function with an identical body."""
+    from ..structure.readers.registry import ECMA, language_for
+
+    python, bindings = {}, {}
+    for ident, kind, _, _, then, now in change.delta(change.files):
+        if kind != 'changed' or then == now:
+            continue
+        node = change.graph.node(ident)
+        if not node or node['kind'] != 'const':
+            continue
+        file = node['file']
+        if language_for(file) in ECMA:
+            bindings.setdefault(file, set()).add(node['qual'])
+        elif file.endswith('.py'):
+            python.setdefault(change.module(file), set()).add(node['qual'])
+    if not (python or bindings):
+        return set()
+    readers = {}
+    files = {anchor.file for anchor in sensors}
+    if python:
+        from . import runtime
+        imports = {row['file'] for row in change.graph.imports(declarations=True)
+                   if row.get('module') in python or f"{row.get('module')}.{row.get('name')}" in python}
+        for file in files:
+            module = change.module(file)
+            if file.endswith('.py') and (module in python or file in imports):
+                readers[file] = runtime.constant_users(read_source(change.cfg.root / file), file, module, python)
+    if bindings:
+        from . import vitest
+        for file, names in list(bindings.items()):
+            for origin, alias in change.graph.named_import_aliases(change.module(file), names):
+                bindings.setdefault(origin, set()).add(alias)
+        for file in files & bindings.keys():
+            readers[file] = vitest.constant_users(change.cfg.root, file, bindings[file])
+    return {a.target for a in sensors if a.qual in readers.get(a.file, ())}
+
+
+def _edited_declarations(change, index):
+    """Changes to existing declarations or the bindings of events their flows actually reference."""
+    from . import cache, signals
+    cfg = change.cfg
+    if not cfg.intent.is_dir():
+        return []
+    paths = {file for file in change.files if file.endswith('.py')}
+    current = {(a.file, a.qual, a.name) for a in index.entries if a.kind == 'event' and a.file in paths}
+    old = {(file, row['qual'], row['name']) for file in paths for row in change.old_anchors(file)
+           if row['kind'] == 'event'}
+    events = {name for _, _, name in old ^ current}
+    edits = {file for file in paths if (cfg.root / file).is_relative_to(cfg.intent)
+             and not Path(file).name.startswith('_') and (cfg.root / file).is_file()}
+    if not edits and not events:
+        return []
+    # A changed event can belong to a flow in an unchanged file. Otherwise read just the edited declarations.
+    now = None if events else {file: (cfg.root / file).read_bytes() for file in edits}
+    current = cache.scan(cfg, now, literal_sites=True, definitions=True)['rules']
+    before = {file: raw for file in edits if (raw := change.graph._baseline_bytes(change.baseline, file)) is not None}
+    earlier = cache.scan(cfg, before, literal_sites=True, definitions=True)['rules'] if before else {}
+    notices = []
+    for name, item in current.items():
+        changed = name in earlier and item['definition'] != earlier[name]['definition']
+        if not changed and not events.intersection(item.get('nodes', {}).values()):
+            continue
+        place = f'{item["file"]}:{item["line"]}'
+        family = item['kind']
+        notices.append(signals.Line(signals.NOT_CHECKED, f'{family}:{name}',
+                                    text=f'{family} {name} ({place})', places=(place,)))
+    return notices
+
+
 def unchecked_agreements(change, index, touched, *, model=None):
     """Find existing explicit agreements affected by a source edit, without executing their declarations."""
     from collections import defaultdict
     from . import signals
 
-    if not change.baseline or not touched:
+    if not change.baseline or not change.files:
         return []
-    names = {anchor.name for anchor in index.entries if anchor.kind == 'sensor' and anchor.target in touched
-             and not is_test_file(anchor.file)}
+    declarations = _edited_declarations(change, index)
+    sensors = [anchor for anchor in index.entries if anchor.kind == 'sensor' and not is_test_file(anchor.file)]
+    readers = _constant_readers(change, sensors) if sensors else set()
+    touched = touched | readers
+    names = {anchor.name for anchor in sensors if anchor.target in touched}
     if not names:
-        return []
+        return declarations
     groups = defaultdict(list)
-    for anchor in index.entries:
-        if anchor.kind == 'sensor' and anchor.name in names and not is_test_file(anchor.file):
+    for anchor in sensors:
+        if anchor.name in names:
             groups[anchor.name].append(anchor)
     affected = change.baseline_paths()
     old_members = defaultdict(set)
@@ -134,6 +213,8 @@ def unchecked_agreements(change, index, touched, *, model=None):
                                        column=node.get('column'), end_column=node.get('end_column'))
 
     def material(anchor):
+        if anchor.target in readers:
+            return None, None  # comparing function syntax cannot settle a difference in a value it reads
         old, new = before(anchor), change.graph.node(anchor.target)
         if not old or not new or old['fp'] == new['fp']:
             return None
@@ -168,6 +249,8 @@ def unchecked_agreements(change, index, touched, *, model=None):
             place = f'{anchor.file}:{anchor.target_line}'
             findings.append(signals.Line(signals.NOT_CHECKED, f'rule:{identifier}', anchor.target,
                                          f'rule {identifier} ({place})', places=(place, declaration)))
+    named = {line.name for line in findings}
+    findings.extend(line for line in declarations if line.name not in named)
     return sorted(findings, key=lambda line: (line.name, line.places, line.function))
 
 

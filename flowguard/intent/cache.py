@@ -505,7 +505,18 @@ def row_arguments(node, aliases, bindings, imports=None, seen=()):
     return [(None, imports, aliases)]
 
 
-def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
+def _definition(node, bindings):
+    """For comparison only. Ignore layout, include referenced values, never execute a declaration."""
+    used, pending = {}, [node]
+    while pending:
+        for part in ast.walk(pending.pop()):
+            if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load) and part.id in bindings and part.id not in used:
+                used[part.id] = ast.dump(bindings[part.id])
+                pending.append(bindings[part.id])
+    return ast.dump(node), used
+
+
+def scan(cfg, texts=None, *, literal_sites=False, registrations=None, definitions=False):
     """Static screen/history facts from text or bytes, or just direct SDK sites with literal bindings."""
     texts = texts if texts is not None else {cfg.rel(p): p.read_bytes() for p in intent_files(cfg)}
     rules, errors, lines = {}, [], 0
@@ -536,8 +547,12 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
             errors.extend(literal_problems(tree, relative))
         aliases = api_aliases(tree)
         scopes = dict(sdk_statement_aliases(tree)) if literal_sites else {}
-        bindings = {} if literal_sites else {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
-                                             for target in node.targets if isinstance(target, ast.Name)}
+        bindings = {} if literal_sites and not definitions else {
+            target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+            for target in node.targets if isinstance(target, ast.Name)}
+        if definitions:
+            bindings.update({node.target.id: node.value for node in tree.body if isinstance(node, ast.AnnAssign)
+                             and isinstance(node.target, ast.Name) and node.value is not None})
         names, declarations = {}, {}
         imported = {}
         module = '.'.join(Path(relative).with_suffix('').parts)
@@ -566,6 +581,8 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
                 field_node = next((k.value for k in decorator.keywords if k.arg == 'fields'), None)
                 rules[identifier]['fields'] = {_literal(key): ast.unparse(value) for key, value in zip(field_node.keys, field_node.values)} if isinstance(field_node, ast.Dict) else {}
                 rules[identifier]['direct_anchors'] = list(rules[identifier]['anchors'])
+                if definitions:
+                    rules[identifier]['definition'] = _definition(function, bindings)
         if registrations is not None and declarations:
             registrations(tree, declarations, module)
         calls = ((node, aliases) for node in ast.walk(tree) if isinstance(node, ast.Call))
@@ -584,6 +601,8 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
                 rules[identifier] = dict(id=identifier, decides='flow', source=_literal(keywords.get('source'), ''),
                     kind='flow', file=relative, line=call.lineno, doc='', rows=0, retired=0,
                     homes=[], anchors=[], fields={}, row_records=[])
+                if definitions:
+                    rules[identifier]['definition'] = _definition(call, bindings)
                 flow_calls.append((identifier, names, imported, keywords, bindings, call_aliases))
             if literal_sites:
                 continue
@@ -629,7 +648,10 @@ def scan(cfg, texts=None, *, literal_sites=False, registrations=None):
             elif isinstance(value, ast.Call) and api_call_name(value, aliases) == 'Node':
                 arguments = {k.arg: expanded(k.value, bindings) for k in value.keywords}
                 local = _literal(expanded(value.args[0] if value.args else arguments.get('name'), bindings))
-                target = _literal(expanded(arguments.get('anchor') or (value.args[1] if len(value.args) > 1 else None), bindings)) or local
+                anchor = arguments.get('anchor') or (value.args[1] if len(value.args) > 1 else None)
+                target = _literal(expanded(anchor, bindings), False if definitions and anchor is not None else None)
+                if target is None or target == '':
+                    target = local
                 if isinstance(local, str) and isinstance(target, str):
                     nodes[local] = target
                     lower_models.extend(refs(arguments.get('model'), names, imported))

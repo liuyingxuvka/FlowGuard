@@ -2046,6 +2046,18 @@ def delivery(issues=(), lines=(), *, touched_functions=(), touched_files=(), ran
                 touched_files=frozenset(touched_files), ran=frozenset(ran))
 
 
+def checked_declarations(model, ran, items):
+    """A selected rule header or empty rows alone cannot discharge an edited declaration."""
+    for name in ran:
+        family, _, identifier = name.partition(':')
+        if family == 'flow':
+            yield name, ''
+        elif family == 'rule' and identifier in model.rules:
+            file = model.file_of[identifier]
+            if all(f'{file}::{item}' in items for item in model.items_of(model.rules[identifier])):
+                yield name, ''
+
+
 def verified_rule_home(result):
     """A green item with no inputs can finish without entering or comparing its home."""
     return result.get('verdict') == 'red' or (
@@ -2069,15 +2081,18 @@ def unchecked_agreements(candidates, lines, *, checked=()):
     named = {line.function for line in lines if line.kind == NOT_CHECKED and line.function
              and not line.name.startswith('pair:')}
     for line in lines:
-        if line.kind in ('red', 'before') and line.name.startswith(('rule:', 'same:')):
+        if line.kind in ('red', 'before') and line.name.startswith(('rule:', 'same:', 'flow:')):
             checked.add(line.name)
         elif line.kind == 'not compared' and not _untouched(line):
             subject = line.text.partition(' (')[0].partition('[')[0]
-            if subject.startswith('rule '):
+            if subject.startswith('flow '):
+                checked.add('flow:' + subject.removeprefix('flow '))
+            elif subject.startswith('rule '):
                 checked.add('rule:' + subject.removeprefix('rule '))
             elif not line.function and not subject.startswith('same '):
                 # a declaration the run could not judge is named by its rule id alone (`Observations._unchecked_declaration`)
                 checked.add('rule:' + subject)
+                checked.add('flow:' + subject)
             if line.function:
                 checked.add(('same:' + subject.removeprefix('same '), line.function))
             else:

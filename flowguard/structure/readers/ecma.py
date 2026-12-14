@@ -2402,6 +2402,30 @@ def ecma_coverage_keys(parsed, line, end_line, *, column=None, end_column=None):
     return exact, _coverage_syntax(function, source, positions) if positions else None
 
 
+def module_reads(function, source):
+    """Names read outside local scopes. Property names and shadowed declarations are not module reads."""
+    local, reads = {}, []
+    for node in walk(function):
+        if node.type in FUNCTIONS:
+            binding = node.child_by_field_name('parameters') or node.child_by_field_name('parameter')
+            scope = node
+        elif node.type == 'catch_clause':
+            binding, scope = node.child_by_field_name('parameter'), node
+        elif node.type == 'variable_declarator':
+            binding = node.child_by_field_name('name')
+            scope = node.parent.parent
+            if node.parent.type == 'variable_declaration':
+                while scope.type not in FUNCTIONS:
+                    scope = scope.parent
+        else:
+            if node.type in ('identifier', 'shorthand_property_identifier') and node != function.child_by_field_name('name'):
+                reads.append((text(node, source), node.start_byte))
+            continue
+        for name in _bound_names(binding, source):
+            local.setdefault(name, []).append((scope.start_byte, scope.end_byte))
+    return {name for name, pos in reads if not any(start <= pos < end for start, end in local.get(name, ()))}
+
+
 def _coverage_function(source, root, line, end_line, column, end_column):
     selected = None
     pending = [root]

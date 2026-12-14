@@ -1756,20 +1756,6 @@ class Observations:
                 if (failure := result.get('contract_failure')) is not None:
                     self._rule_red(model.rules[result['rule']], failure['message'], detail=failure['detail'])
             self._judged_names()
-        syntax = []             # files that cannot be parsed: only they are unverified
-        for issue in self.index.issues:
-            if issue.level == 'red' and issue.code == 'parameters':
-                continue        # copies that take different parameters: one line, judged with the map checks below
-            elif issue.level == 'red':
-                place = f'{issue.file}:{issue.line}' if issue.line else issue.file
-                what, step = signals.split_step(signals.ascii_text(issue.message))
-                self._found('input', f'comment:{place}:{issue.code}', f'comment {place}', what,
-                            step or 'correct this flowguard comment', places=(place,), files=(issue.file,))
-            elif issue.code == 'source-syntax':
-                syntax.append(f'{issue.file}' + (f':{issue.line}' if issue.line else '')
-                              + ': cannot be parsed, only this file is unverified: ' + issue.message)
-                self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
-                                places=(issue.file,), scope=True)
         found, inventory, expired = None, (), ()
         collector = _SIGNALS.get()
         if collector is None:
@@ -1779,7 +1765,9 @@ class Observations:
         from ..map.common import MapError
         if self.map_error is None:      # else the map could not be built when the session began (`_map`)
             try:
-                if self.changed or self.mapped or self.configured or set(sources.CATALOG_FILES) & self.touched:
+                if (self.changed or self.mapped or self.configured or set(sources.CATALOG_FILES) & self.touched
+                        or self.touched.intersection(model.files)
+                        or model.flows and any(file.endswith('.py') for file in self.touched)):
                     # The map checks need no replay: owner writes and pairs, values, the catalog, structure problems.
                     from . import anchors, owners
                     graph = self.state.get_map()   # the map's index also holds the TS/JS owners (check --static reads it)
@@ -1819,13 +1807,22 @@ class Observations:
             except MapError as error:
                 self.map_error = str(error)
                 found = None
-        # Copies the comments show to take different parameters: one line, old where they took these parameters at
-        # the task start, as check --static judges it (`_parameters_then`)
-        old = self._parameters_then()
-        for issue in self.index.issues:
+        old = found.old_parameters if found is not None else self._parameters_then()
+        syntax = []             # files that cannot be parsed: only they are unverified
+        for issue in self.index.diagnostics(found):
             if issue.level == 'red' and issue.code == 'parameters':
                 self.issues.append(signals.parameters_finding(issue.name, signals.ascii_text(issue.message), issue.step,
                                                               issue.places, old=issue.name in old, detail=issue.detail))
+            elif issue.level == 'red':
+                place = f'{issue.file}:{issue.line}' if issue.line else issue.file
+                what, step = signals.split_step(signals.ascii_text(issue.message))
+                self._found('input', f'comment:{place}:{issue.code}', f'comment {place}', what,
+                            step or 'correct this flowguard comment', places=(place,), files=(issue.file,))
+            elif issue.code == 'source-syntax':
+                syntax.append(f'{issue.file}' + (f':{issue.line}' if issue.line else '')
+                              + ': cannot be parsed, only this file is unverified: ' + issue.message)
+                self._unchecked(issue.file, ['cannot be parsed: ' + signals.ascii_text(issue.message)],
+                                places=(issue.file,), scope=True)
         for error in model.errors:
             place = f'{error["file"]}:{error["line"]}'
             what, step = signals.load_step(error['msg'])
@@ -1942,6 +1939,7 @@ class Observations:
         # an agreement this run's tests did not reach keeps the one line that says so (`_unreached`), which also names the
         # rules whose home it is (`signals.unchecked_agreements`)
         checked = self.agreement_results | self.partly_ran | {name for name in self.ran if name.startswith('same:')}
+        checked.update(signals.checked_declarations(self.state.model, self.ran, self.state.results))
         for result in self.state.results.values():
             if result.get('target') and signals.verified_rule_home(result):
                 checked.add((f'rule:{result.get("rule")}', result['target']))

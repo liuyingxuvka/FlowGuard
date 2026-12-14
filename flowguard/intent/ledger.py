@@ -732,20 +732,6 @@ def _baseline_ledger(cfg, baseline):
         return None, f'Cannot read baseline commit {baseline[:12]}: {error}'
 
 
-def changed_since(cfg, baseline):
-    """Check the ledger itself when no pytest batch is needed for this change."""
-    if not baseline:
-        return False
-    before, reason = _baseline_ledger(cfg, baseline)
-    if reason:
-        return False
-    live = path(cfg)
-    current = live.read_bytes() if live.is_file() else None
-    if before is None or current is None:
-        return before != current
-    return normalize_newlines(before) != normalize_newlines(current)
-
-
 @timed_step('ledger')
 def absent(cfg, baseline) -> Result:
     """No ledger now: red for a proven deletion, unverified if the baseline could not be read."""

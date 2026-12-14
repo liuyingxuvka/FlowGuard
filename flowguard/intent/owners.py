@@ -86,6 +86,7 @@ class Findings:
     copy_source: str | None = None                  # sources of the structural census reused by check
     touched_functions: frozenset = frozenset()      # what this change edits or adds: a finding's member there is
     touched_files: frozenset = frozenset()          # touched (`deliver`); files for a file-level member
+    comment_issues: tuple = ()  # diagnostics of the full map, including other files and frontends
     old_parameters: frozenset = frozenset()         # the same names whose copies took the different parameters they
                                                     # take now at the baseline (`anchors.parameters_then`)
     review_entries: list = field(default_factory=list)  # catalog records relevant to current structural reviews
@@ -111,6 +112,7 @@ class Findings:
         self.copy_replay.update(other.copy_replay)
         self.touched_functions |= other.touched_functions
         self.touched_files |= other.touched_files
+        self.comment_issues += other.comment_issues
         self.old_parameters |= other.old_parameters
         for key, value in other.stats.items():
             self.stats[key] = self.stats.get(key, 0) + value
@@ -2889,6 +2891,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
     if change.files and copies.issues:
         found.lines.extend(health.copy_peer_impacts(found.issues, change.touched(), found.known, change.renames_only))
     found.phase_seconds[health.COPY_PEER_PHASE] = time.perf_counter() - copy_peer_started
+    found.comment_issues = index.issues
     found.old_parameters = old_parameters(change, index)
     if coverage:
         from .anchors import unchecked_agreements

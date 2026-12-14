@@ -2373,7 +2373,7 @@ def _step_of(message, step):
     return what, own or step
 
 
-def _index_findings(index, *, old):
+def _index_findings(index, *, old, found=None):
     """The findings of the flowguard comments, in the words of a pytest session: a malformed comment is red (it
     disables checks, D4), and a source file that does not parse is not compared, only that file. Copies the comments
     show to take different parameters are one `same:NAME` finding, old where its name is in `old` (the static
@@ -2381,7 +2381,7 @@ def _index_findings(index, *, old):
     (`signals.parameters_finding`)."""
     from .signals import ascii_text, finding, not_compared, parameters_finding, split_step
     reds, unparsed, copies = {}, {}, []
-    for issue in index.issues:
+    for issue in index.diagnostics(found):
         place = f'{issue.file}:{issue.line}' if issue.line else issue.file
         if issue.level == 'red' and issue.code == 'parameters':     # copies that take different parameters: one line
             copies.append(parameters_finding(issue.name, ascii_text(issue.message), issue.step, issue.places,
@@ -2759,11 +2759,10 @@ def check(cfg, *, everything=False, deep=False, base=None):
         _check(cfg, everything=everything, deep=deep, base=base, reports=reports, own=own)
     with ExitStack() as maps:       # the map is read only for a removed 4.2 spelling (`_source_index`)
         index = _source_index(cfg.root, lambda: maps.enter_context(closing(build(cfg.root, roots=cfg.roots))))
-    legacy = own.production_legacy
-    if legacy is None:
-        legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
+    legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
     found = _owner_findings(cfg, everything=everything, base=base,
-                            static=reports.static.get((cfg.root, base, everything)), production_legacy=legacy)
+                            static=reports.static.get((cfg.root, base, everything)), production_legacy=legacy,
+                            direct=own if not reports.pytest_batches else None)
     found.phase_seconds = Counter(found.phase_seconds)
     found.phase_seconds.update(own.ledger_phase_seconds)
     found.phase_seconds.update(reports.ledger_phase_seconds)
@@ -2777,7 +2776,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
         own.lines += lines
         own.ran |= _judged_names(model, data)
     from .owners import baseline as owner_baseline
-    issues, lines = _index_findings(index, old=found.old_parameters)
+    issues, lines = _index_findings(index, old=found.old_parameters, found=found)
     own.issues += issues
     own.lines += lines
     # A test batch can compare a group on only some inputs. Full checks still try its source witnesses.
@@ -2819,7 +2818,11 @@ def check(cfg, *, everything=False, deep=False, base=None):
     # A comparison's finding can be printed under a known entry's name.
     checked.update(issue.name for issue in same_issues if issue.family == 'same')
     if own.cached_intent is not None:
-        checked.update(_cached_agreement_results(own.cached_intent[0], own.cached_intent[1], found.unchecked))
+        model, data = own.cached_intent
+        checked.update(_cached_agreement_results(model, data, found.unchecked))
+        if any(not line.function for line in found.unchecked):
+            checks = {item for group in data['results'].values() for item in group.get('items', {})}
+            checked.update(signals.checked_declarations(model, own.ran, checks))
     lines.extend(_agreement_steps(cfg, signals.unchecked_agreements(found.unchecked, lines, checked=checked)))
     coverage_seconds = found.coverage_seconds + reports.agreement_seconds + time.perf_counter() - coverage_started
     batch = next((part for part in reports if part.get('baseline')), None)
@@ -2858,7 +2861,7 @@ def _cached_agreement_results(model, data, candidates):
 
     for line in candidates:
         family, _, identifier = line.name.partition(':')
-        if family != 'rule' or identifier not in model.file_of:
+        if family != 'rule' or not line.function or identifier not in model.file_of:
             continue
         group = data['results'].get(identifier, {}).get('items', {})
         names = item_names(identifier, [line.function], deep=model.deep)[1:]
@@ -2912,7 +2915,8 @@ def _agreement_steps(cfg, candidates):
                 folder = folder.parent
         wired, details = configured(folder, language)
         step = (signals.AGREEMENT_PLUGIN_STEP if wired else
-                'check the other copies by hand' if line.name.startswith('same:') else 'check this rule by hand')
+                'check the other copies by hand' if line.name.startswith('same:') else
+                'check this flow by hand' if line.name.startswith('flow:') else 'check this rule by hand')
         yield replace(line, step=step, detail=(*line.detail, *details))
 
 
@@ -3067,15 +3071,19 @@ def static_check(cfg, *, everything=False, base=None):
 
 
 @timed_step('check map and legacy summary')
-def _owner_findings(cfg, *, everything=False, base=None, static=None, production_legacy=None):
+def _owner_findings(cfg, *, everything=False, base=None, static=None, production_legacy=None, direct=None):
     """Owners, copies and static findings of this change; copy discovery runs only here, in check. `everything`
     (`--all`) adds the before lines of the ledger's open legacy handlers (`_legacy_lines`). Without a baseline
     (outside Git, before the first commit, a recorded start this repository lacks) nothing is new and the old ledger
     is check --all's, but an invalid or unresolvable entry of rules.toml or known.toml is red all the same (D4), as
     in pytest and check --static: these are the only findings then."""
     from . import anchors, ledger, owners, signals, sources
-    if not owners.baseline(cfg, base) and not everything:
+    revision = owners.baseline(cfg, base)
+    if not revision and not everything:
         found = owners.Findings()
+        if direct is not None:
+            direct.ledger(_ledger_result(cfg, revision))
+            production_legacy = direct.production_legacy
         if sources.catalog_files(cfg):
             with closing(build(cfg.root, roots=cfg.roots)) as graph:
                 found.issues = sources.input_findings(cfg, lambda: graph)
@@ -3088,6 +3096,10 @@ def _owner_findings(cfg, *, everything=False, base=None, static=None, production
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         index = anchors.collect(graph)
         found = owners.check_findings(cfg, graph, index, base, everything=everything, static=static, coverage=True)
+        if direct is not None:
+            # No batch judged the ledger. A code or policy edit can break it with the ledger file unchanged.
+            direct.ledger(ledger.evaluate(cfg, graph, baseline=revision))
+            production_legacy = direct.production_legacy
         if everything:
             found.lines.extend(_legacy_lines(ledger.open_legacy(cfg, graph, structured=True)))
         if production_legacy is None:
@@ -3215,7 +3227,7 @@ def _run_check_pytest(command: list, root: Path, output: Path, stream: bool):
 def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=None):
     """The pytest part of `check`: select the affected rules and tests, run them in one pytest batch (its findings
     reach `reports`, `plugin.collect_signals`) and record the intent results it ran or reused for the final block.
-    Add the history of the intent rules, the ledger when no intent item runs, and an
+    Add the history of the intent rules and an
     unfinished batch; `own.code` is the batch's pytest exit code."""
     import ast
     from . import history
@@ -3228,9 +3240,6 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     data = cache.read(cfg, test_inputs=True)
     retry_incomplete = bool((data.get('attempt') or {}).get('errors'))
     if not model.declared_items() and not everything and not retry_incomplete:
-        # No intent item runs, so the ledger the plugin would report is compared here without pytest.
-        from .owners import baseline as owner_baseline
-        own.ledger(_ledger_result(cfg, owner_baseline(cfg, base)))
         own.history(historical)
         return 0
     sentinel = cfg.root / 'tests/test_flowguard_intent.py'
@@ -3317,10 +3326,6 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
                                              syntax=syntax if syntax != previous_syntax else None)
     from .owners import baseline as owner_baseline
     revision = owner_baseline(cfg, base)
-    if not run:
-        from .ledger import changed_since
-        if changed_since(cfg, revision):
-            own.ledger(_ledger_result(cfg, revision))
     if revision is not None and executed:
         old = cache.scan(cfg, history._texts(cfg, revision, cfg.rel(cfg.intent)))['rules']
         current = data['summary']['rules']
