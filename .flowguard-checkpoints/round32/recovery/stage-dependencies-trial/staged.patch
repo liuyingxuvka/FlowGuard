@@ -1,0 +1,701 @@
+diff --git a/flowguard/intent/cache.py b/flowguard/intent/cache.py
+index 4766c37bd771edf94f285d6944747e347a019d80..b9a10b738b9a0a969e6d98796e8c19939ff076bc 100644
+--- a/flowguard/intent/cache.py
++++ b/flowguard/intent/cache.py
+@@ -1014,9 +1014,10 @@ def sealed_job_memo(cfg):
+             _save_map_memo(graph, generation, version, 'sealed_jobs', batch)
+ 
+ 
+-def save_static_map_findings(graph, proof, stages, historical):
++def save_static_map_findings(graph, proof, stages, historical, dependencies):
+     _save_map_memo(graph, proof['generation'], proof['version'], 'static_map_findings',
+-                   dict(evidence=proof['key'], stages=stages, historical=historical))
++                   dict(evidence=proof['key'], context=proof['context'], stages=stages,
++                        historical=historical, dependencies=dependencies))
+ 
+ 
+ def save_ledger_handler_facts(graph, generation, version, evidence, data):
+diff --git a/flowguard/intent/deps.py b/flowguard/intent/deps.py
+index 31e02039eb8e18946e1f34a8868f49df28359223..c5d72bcee6e91706df11b57c14c061e2953d77df 100644
+--- a/flowguard/intent/deps.py
++++ b/flowguard/intent/deps.py
+@@ -267,6 +267,91 @@ def digest(value):
+     return _digest(repr(value))
+ 
+ 
++def map_stage_keys(change, context):
++    """Source cohorts that can affect each static result. Never reuse by changed file alone.
++
++    Keep whole source identities wherever the reader exposes a relevant fact, including the
++    facts of intermediate modules. For a file outside a cohort its names, import bindings
++    and place in the module search still count. A removed site changes cohort membership.
++    The surrounding proof checks the reader, anchors, configuration and Git view.
++    """
++    from ..map.common import sha256_bytes
++    from ..structure import store
++    from ..structure.api import _python_assignment_target
++    from ..structure.readers.registry import language_for
++
++    graph, paths = change.graph, change.baseline_paths()
++    if change.review_families or change.renamed() or change.files != paths:
++        return {}
++    files = graph.con.execute('SELECT path, module, is_test, parse_error, sha FROM file ORDER BY path').fetchall()
++    # Duplicate modules have first/last-row lookup rules. Do not infer their precedence.
++    if len({module for _, module, *_ in files}) != len(files):
++        return {}
++    sources = {path: (sha, path in paths) for path, _, _, _, sha in files}
++    if not paths <= sources.keys():
++        return {}
++    python = {path for path in sources if language_for(path) == 'python'}
++    writes, declarations = set(), set()
++    bindings = []
++    for ident, kind, path in graph.con.execute('SELECT id, kind, file FROM node ORDER BY id'):
++        if path in python:
++            bindings.append((ident, kind, path))
++            if kind in ('const', 'class'):
++                declarations.add(path)
++                writes.add(path)
++        elif path in sources and kind != 'module':
++            writes.add(path)  # JS/TS positions may be spelled through a holder or member
++    kinds = ('writes', 'assignments.fields', 'assignments.writes', 'field_types', 'collection_fields',
++             'exports', 'dependencies', 'anchors', 'facts.imports', 'literals', 'value_sets', 'schema')
++    imports = []
++    query = (f"SELECT kind,path,data FROM part WHERE kind IN ({','.join('?' for _ in kinds)}) "
++             "AND data NOT IN (?,?) ORDER BY kind,path")
++    for kind, path, data in graph.con.execute(query, (*kinds, store.pack([]), store.pack({}))):
++        if kind in ('facts.imports', 'dependencies'):
++            # An alias can cross a bridge that declares no values or writes of its own.
++            imports.append((kind, path, sha256_bytes(data)))
++            if kind == 'dependencies':
++                writes.add(path)
++        elif kind == 'literals':
++            if path in python:
++                declarations.add(path)
++        elif kind == 'assignments.fields':
++            if path in python and any(_python_assignment_target(name or '') for name in store.unpack(data)):
++                writes.add(path)
++        elif kind != 'assignments.writes' or path not in python:
++            writes.add(path)
++            if kind in ('schema', 'value_sets'):
++                declarations.add(path)
++
++    # Git can reveal a previously hidden change without another edit. Include
++    # removed contributors, even when the current file no longer has such facts.
++    for path in paths - (writes & declarations):
++        old = change.old_record(path, ('nodes', 'schema', 'value_sets', 'anchors', 'writes', 'assignments',
++                                       'exports', 'field_types', 'collection_fields', 'literals', 'dependencies'))
++        definitions = old.get('value_sets') or old.get('schema') or any(
++            node['kind'] in ('class', 'const') for node in old.get('nodes', ()))
++        if definitions or path in python and old.get('literals'):
++            declarations.add(path)
++        if (definitions or any(old.get(k) for k in ('anchors', 'writes', 'exports', 'field_types', 'collection_fields', 'dependencies'))
++                or any(_python_assignment_target(row.get('field') or '') if path in python else row.get('form') == 'member'
++                       for row in old.get('assignments', ()))):
++            writes.add(path)
++
++    shared = digest((context, graph.roots(), [row[:-1] for row in files], imports))
++
++    def inputs(cohort):
++        return [(path, *sources[path]) for path in sorted(cohort)]
++
++    writers = digest((shared, bindings, inputs(writes)))
++    result = {'writers': writers, 'owner writes': writers,
++              'declarations': digest((shared, inputs(declarations)))}
++    # Only share an empty impact across edits. Moves, removals and even a changed
++    # condition on a helper call need the ordinary analysis of the current call graph.
++    if not paths & writes and not change.moves():
++        result['field impact'] = shared
++    return result
++
++
+ class Now:
+     def __init__(self, cfg, graph, *, baseline=None):
+         self.cfg, self.graph, self.memo = cfg, graph, {}
+diff --git a/flowguard/intent/owners.py b/flowguard/intent/owners.py
+index 0364adee9c4903c13abc8aa02ed79fa857a50edc..d51312fa74edaf24bcca5ee5b52d45e94ff4ce7c 100644
+--- a/flowguard/intent/owners.py
++++ b/flowguard/intent/owners.py
+@@ -2150,7 +2150,8 @@ def field_impact(change, index):
+             readers, read = readers_of[model, table], model
+             counted = f', {_counted(len(readers), "reader")} of {model}'
+         if open_writers is None:
+-            open_writers = {issue.name for issue in writers(change, index).issues}
++            reported = change.held('open writers', lambda: writers(change, index))
++            open_writers = {issue.name for issue in reported.issues}
+         counted = _counted(len(writers_of[field]), 'writer') + counted if grouped else _counted(len(others), 'other writer') + counted
+         if f'writers:{field}' in open_writers:
+             writer_count, separator, reader_count = counted.partition(', ')
+@@ -2683,14 +2684,15 @@ def _static_map_proof(change, index):
+     except (OSError, MapError):
+         # A proof read is optional. The ordinary check reads and reports the inputs it actually needs.
+         return None
+-    identity = (generation, deps.Now(change.cfg, graph)('engine:'), change.baseline, sorted(tree.items()), current,
+-                sorted(change.baseline_paths()), sorted(change.renamed().items()),
+-                sorted((file, sha256_bytes(raw)) for file, raw in disk['blobs'].items()), disk['files'],
+-                sha256_bytes(config_bytes) if config_bytes is not None else None, graph.capabilities(),
+-                tuple(map(repr, index.entries)), tuple(map(repr, index.issues)), tuple(sorted(change.review_families)))
++    context = deps.digest((generation[0], generation[2], deps.Now(change.cfg, graph)('engine:'), change.baseline,
++                           sorted(tree.items()), disk['files'], sha256_bytes(config_bytes) if config_bytes is not None else None,
++                           graph.capabilities(), tuple(map(repr, index.entries)), tuple(map(repr, index.issues)),
++                           tuple(sorted(change.review_families))))
++    identity = (generation[1], context, current, sorted(change.baseline_paths()), sorted(change.renamed().items()),
++                sorted((file, sha256_bytes(raw)) for file, raw in disk['blobs'].items()))
+     if version != graph.con.execute('PRAGMA data_version').fetchone()[0]:
+         return None
+-    return dict(generation=generation, version=version, key=deps.digest(identity))
++    return dict(generation=generation, version=version, key=deps.digest(identity), context=context)
+ 
+ 
+ def _collected_history(change):
+@@ -2708,26 +2710,38 @@ def _collected_history(change):
+     return None
+ 
+ 
+-def _historical_proof(change, paths):
++def _historical_proof(change, paths, *, prime=False):
+     from hashlib import sha1, sha256
+-    from ..map.common import MapError, git_blobs, sha256_bytes
++    from ..map.common import MapError, git_blob_objects, git_blobs, sha256_bytes
+     if not paths:
+         return {}
++    tree = change.graph._baseline_tree(change.baseline)
+     try:
+-        blobs = git_blobs(change.cfg.root, change.baseline, paths)
++        if prime:
++            objects = git_blob_objects(change.cfg.root, (tree[path] for path in paths if path in tree))
++            blobs = {path: objects.get(tree.get(path)) for path in paths}
++        else:
++            blobs = git_blobs(change.cfg.root, change.baseline, paths)
+     except MapError:
+         return None
+-    tree = change.graph._baseline_tree(change.baseline)
+     evidence = {}
+     for path in sorted(paths):
+         raw, oid = blobs.get(path), tree.get(path)
+         if raw is None or oid is None:
+             return None
+         algorithm = sha1 if len(oid) == 40 else sha256
+-        if algorithm(f'blob {len(raw)}\0'.encode() + raw, usedforsecurity=False).hexdigest() != oid:
+-            return None             # Git replacements can otherwise serve new bytes under the same name.
++        actual = algorithm(f'blob {len(raw)}\0'.encode() + raw, usedforsecurity=False).hexdigest()
++        if prime:
++            change.graph._derived.setdefault('baseline_bytes', {})[oid] = raw
++            change.graph._derived.get('baseline_replacements', {}).pop(oid, None)
++        if actual != oid:
++            # Replacement refs change the bytes under the old object id. The ordinary
++            # computation must not read or overwrite facts under the original key.
++            if prime:
++                change.graph._derived.setdefault('baseline_replacements', {})[oid] = actual
++            continue
+         evidence[path] = sha256_bytes(raw)
+-    return evidence
++    return evidence if len(evidence) == len(paths) else None
+ 
+ 
+ def _saved_map_stage(found):
+@@ -2770,6 +2784,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+     findings so an ordinary run and a full review cover the same historical scope without replay."""
+     from . import cache, health, sources
+     from .signals import family_of
++    graph._begin_static(cfg.archives)
+     change = Change(cfg, graph, baseline(cfg, base))
+     added_families = health.REVIEW_FAMILIES - health.LEGACY_REVIEW_FAMILIES
+     if everything:
+@@ -2782,14 +2797,29 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+     with timed_step('static proof'):
+         proof = _static_map_proof(change, index) if memo and not everything else None
+         saved = cache.map_memo(graph, 'static_map_findings') if proof is not None else None
+-        if saved and (saved['evidence'] != proof['key'] or _historical_proof(change, saved['historical']) != saved['historical']
+-                      or graph.con.execute('PRAGMA data_version').fetchone()[0] != proof['version']):
++        if saved and saved.get('context') != proof['context']:
++            saved = None
++        previous = saved['historical'] if saved else {}
++        paths = set(previous)
++        if change.baseline and change.baseline != ':':
++            paths.update(change.baseline_paths() & graph._baseline_tree(change.baseline).keys())
++        verified = _historical_proof(change, paths, prime=True)
++        if verified is None:
++            proof = saved = None
++        elif saved and (any(verified[path] != value for path, value in previous.items())
++                        or graph.con.execute('PRAGMA data_version').fetchone()[0] != proof['version']):
+             saved = None
++        exact = saved is not None and saved['evidence'] == proof['key']
++        keys = {}
++        if proof is not None and not exact:
++            from .deps import map_stage_keys
++            keys = map_stage_keys(change, proof['context'])
+     stages = {}
+ 
+     def stage(name, compute):
+-        if saved is not None:
+-            return _loaded_map_stage(saved['stages'][name])
++        if exact or (saved and name in keys and keys[name] == saved.get('dependencies', {}).get(name)):
++            stages[name] = saved['stages'][name]
++            return _loaded_map_stage(stages[name])
+         result = compute()
+         if proof is not None:
+             stages[name] = _saved_map_stage(result)
+@@ -2809,6 +2839,10 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+     if everything:
+         with timed_step('map copies'):
+             found.lines.extend(site_copy_lines(graph))
++    with timed_step('map writers and creation'):
++        # Impact details use the same cohort as the later writers section.
++        writers = change.held('open writers', lambda: stage(
++            'writers', lambda: health.writers(change, index, reuse=memo and not everything)))
+     with timed_step('map field, call and document impacts'):
+         found.extend(stage('field impact', lambda: field_impact(change, index)))
+         found.extend(stage('removed calls', lambda: _removed_calls(change)))
+@@ -2826,7 +2860,7 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+         found.extend(stage('deletes', lambda: health.deletes(change))).extend(stage('columns', lambda: health.columns(change)))
+         found.extend(stage('delete rules', lambda: health.delete_rules(change)))
+     with timed_step('map writers and creation'):
+-        found.extend(copies).extend(stage('writers', lambda: health.writers(change, index, reuse=memo and not everything)))
++        found.extend(copies).extend(writers)
+         found.extend(stage('uncreated', lambda: health.uncreated(change)))
+     with timed_step('map labels'):
+         found.extend(stage('labels', lambda: health.labels(change, reuse=memo and not everything)))
+@@ -2861,11 +2895,13 @@ def static_findings(cfg, graph, index, base=None, *, everything=False, replay=Fa
+         started = time.perf_counter()
+         found.unchecked = unchecked_agreements(change, index, found.touched_functions, model=coverage_model)
+         found.coverage_seconds = time.perf_counter() - started
+-    if proof is not None and saved is None:
++    if proof is not None and not exact:
+         with timed_step('static proof'):
+             historical = _collected_history(change)
+             if historical is not None and _static_map_proof(change, index) == proof:
+-                cache.save_static_map_findings(graph, proof, stages, historical)
++                if saved:
++                    historical.update(saved['historical'])
++                cache.save_static_map_findings(graph, proof, stages, historical, keys)
+     return found
+ 
+ 
+diff --git a/flowguard/map/common.py b/flowguard/map/common.py
+index 10ecd0e25237de654ba2768f238c43674415b87e..b070283e4df316ae310faa775438ab2203e25035 100644
+--- a/flowguard/map/common.py
++++ b/flowguard/map/common.py
+@@ -680,7 +680,15 @@ def git_blob_batches(root, requests, *, verify_allowed=(0, 1, 128)):
+     """
+     listed = {revision: _git_listed_blobs(root, revision, paths, verify_allowed)
+               for revision, paths in requests.items()}
+-    unique = dict.fromkeys(found for objects in listed.values() for found in objects.values() if found is not None)
++    blobs = git_blob_objects(root, (oid for objects in listed.values() for oid in objects.values() if oid is not None))
++    return {revision: {relative: blobs.get(found) for relative, found in objects.items()
++                       if found is None or found in blobs}
++            for revision, objects in listed.items()}
++
++
++def git_blob_objects(root, objects):
++    """Read the distinct blob ids from a tree listing through the same batched Git view."""
++    unique = dict.fromkeys(objects)
+     blobs = {}
+     view = _git_reads(root) if unique else None
+     if view is not None:
+@@ -703,9 +711,7 @@ def git_blob_batches(root, requests, *, verify_allowed=(0, 1, 128)):
+                 if header[1] == b"blob":
+                     blobs[found] = output[position:position + size]
+                 position += size + 1
+-    return {revision: {relative: blobs.get(found) for relative, found in objects.items()
+-                       if found is None or found in blobs}
+-            for revision, objects in listed.items()}
++    return blobs
+ 
+ 
+ def git_renames(root, revision: str) -> dict[str, str]:
+diff --git a/flowguard/structure/api.py b/flowguard/structure/api.py
+index 25b78eab4cabe2cafe031314b08279325c7b5ca7..e21bcf9fd784fe6d773b3f0873322f61b527146a 100644
+--- a/flowguard/structure/api.py
++++ b/flowguard/structure/api.py
+@@ -90,6 +90,14 @@ class MapHandle:
+         self._queried = set()
+         return self.stats
+ 
++    def _begin_static(self, archives):
++        """A retained handle may see a new archive policy or a replacement Git tree."""
++        if 'archives' in self._derived and self._derived['archives'] != archive_patterns(archives):
++            self._derived.clear()
++        elif 'static_pass' in self._derived:
++            self._derived.pop('baseline_objects', None)
++        self._derived['static_pass'] = True
++
+     def close(self) -> None:
+         self.con.close()
+ 
+@@ -174,11 +182,20 @@ class MapHandle:
+             return node
+         module, sep, qual = ident.partition(':')
+         relative = module.replace('.', '/')
+-        for root in (record['path'] for record in self.roots()):
++        # A writer scan can encounter the same absent type through many receivers.
++        # Keep the exact root order and first matching file, including a missing member.
++        if classes is not None and 'receiver_paths' not in self._derived:
++            self._derived['receiver_paths'] = self.roots(), dict(self.con.execute('SELECT path,module FROM file'))
++        roots, modules = self._derived['receiver_paths'] if classes is not None else (self.roots(), None)
++        for root in (record['path'] for record in roots):
+             for path in (posixpath.join(root, relative + '.py'), posixpath.join(root, relative, '__init__.py')):
+-                row = self.con.execute('SELECT module FROM file WHERE path = ?', (path,)).fetchone()
+-                if row:
+-                    return self._binding_node(row[0] + sep + qual, classes)
++                if modules is not None:
++                    if path in modules:
++                        return self._binding_node(modules[path] + sep + qual, classes)
++                else:
++                    row = self.con.execute('SELECT module FROM file WHERE path = ?', (path,)).fetchone()
++                    if row:
++                        return self._binding_node(row[0] + sep + qual, classes)
+         return None
+ 
+     def _binding_node(self, ident, classes):
+@@ -872,7 +889,7 @@ class MapHandle:
+             held[blob] = git_run(self.root, 'cat-file', 'blob', blob).stdout
+         return held[blob]
+ 
+-    def _baseline_facts(self, revision, path, module, is_test=False):
++    def _baseline_facts(self, revision, path, module, is_test=False, *, repair_parts=False):
+         """Rebuildable source facts, shared by every baseline query of this map.
+ 
+         Git's immutable blob and the map reader/context signature own the key;
+@@ -900,6 +917,13 @@ class MapHandle:
+             else:
+                 decoded = store.unpack(row[0])
+             decoded['nodes']  # Required fact record; a broken cache is not an absent source file.
++            if repair_parts and row is not None and not self._read_only:
++                # Upgrade a legacy record or repair a lost part. A new record
++                # already wrote all its parts in the same transaction above.
++                active = self.con.in_transaction
++                self._put_parts(key, decoded)
++                if not active:
++                    self.con.commit()
+             facts[key] = decoded
+         return facts[key]
+ 
+@@ -921,6 +945,7 @@ class MapHandle:
+                 if language not in historical:
+                     historical[language] = store.source_reader_digest(self.root, language)
+                 reader = historical[language]
++        blob = self._derived.get('baseline_replacements', {}).get(blob, blob)
+         identity = json.dumps([blob, reader, path, module, bool(is_test)], separators=(',', ':'))
+         return f'baseline_facts:{self._baseline_revision(revision)}:' + sha256_bytes(identity.encode())
+ 
+@@ -944,13 +969,7 @@ class MapHandle:
+             elif kinds is not None and kind not in store.unpack(kinds[0]):
+                 value = None                           # the record has no such kind
+             else:
+-                # A record kept before its parts were: they are written once, in one commit.
+-                facts = self._baseline_facts(revision, path, module, is_test)
+-                if not self._read_only:
+-                    active = self.con.in_transaction
+-                    self._put_parts(key, facts)
+-                    if not active:
+-                        self.con.commit()
++                facts = self._baseline_facts(revision, path, module, is_test, repair_parts=True)
+                 value = facts.get(kind)
+             parts[(key, kind)] = value
+         return parts[(key, kind)]
+@@ -2664,9 +2683,9 @@ class MapHandle:
+         """The paths the working tree changes against git `since` (Git's diff, untracked files too) that this map reads
+         or lists (`store.mapped`): a path its ignore patterns, `[tool.flowguard] exclude` among them, leave out, or a
+         source inside an environment, is no change of the map's, and its baseline version is never read."""
+-        out = git_run(self.root, "diff", "--name-only", "--relative", since, "--").stdout.decode().split("\n")
+-        out += git_run(self.root, "ls-files", "--others", "--exclude-standard").stdout.decode().split("\n")
+-        return store.mapped(self.root, sorted({f for f in out if f}))
++        tracked = git_run(self.root, 'diff', '--name-only', '-z', '--relative', since, '--').stdout
++        added = git_run(self.root, 'ls-files', '-z', '--others', '--exclude-standard').stdout
++        return store.mapped(self.root, sorted({os.fsdecode(f) for f in (tracked + added).split(b'\0') if f}))
+ 
+     def _delta_against(self, since: str, files: list[str]) -> list[tuple]:
+         rows = []
+diff --git a/tests/intent_engine/test_map_stage_reuse.py b/tests/intent_engine/test_map_stage_reuse.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7dec6ab6f8ec87ffa6b4c1c56870e422e80f8983
+--- /dev/null
++++ b/tests/intent_engine/test_map_stage_reuse.py
+@@ -0,0 +1,234 @@
++"""A post-edit map may reuse a stage only if the fresh report would be identical."""
++from contextlib import closing, contextmanager
++import json
++
++import pytest
++
++from flowguard.intent import anchors, cache, health, owners, signals
++from flowguard.intent.config import load_config
++from flowguard.structure import build
++
++from tests.intent_engine.test_owner_copies import _git, _project
++
++
++def _sample(root):
++    files = {
++        'data.py': '# flowguard: writers Item.locked lock\nclass Item:\n    value: int\n    locked: bool\n'
++                   '\ndef lock(item: Item):\n    item.locked = True\n',
++        'bridge.py': 'from data import Item\n',
++        'other.py': 'class Item:\n    locked: bool\n',
++        'outsider.py': 'from bridge import Item\n\ndef edit(item: Item):\n    item.locked = False\n',
++        'noise.py': 'def rounded(n):\n    return n + 1\n',
++        'fees.py': 'isolated = 1\n',
++        'tags.py': 'from typing import Literal\nTag = Literal["one", "two"]\n',
++        'other_tags.py': 'from typing import Literal\nTag = Literal["two", "three"]\n',
++    }
++    for i in range(5):
++        files[f'write{i}.py'] = f'from data import Item\n\ndef put(item: Item):\n    item.value = {i}\n'
++    _project(root, files)
++    return files
++
++
++def _report(found):
++    lines, _ = signals.deliver(found.issues, touched_functions=found.touched_functions,
++                               touched_files=found.touched_files, known=found.known, rules=found.rules,
++                               ran=found.ran, extra=found.lines, copy_entry_coverage=found.copy_entry_coverage)
++    return json.dumps([signals.line_data(line, include_family=True) for line in lines],
++                      sort_keys=True, ensure_ascii=False).encode()
++
++
++@contextmanager
++def _probe(root, monkeypatch):
++    calls = []
++    with monkeypatch.context() as patch:
++        def watch(module, name):
++            original = getattr(module, name)
++
++            def record(*args, **kw):
++                calls.append(name)
++                return original(*args, **kw)
++
++            patch.setattr(module, name, record)
++
++        for method in ['owner_writes', 'field_impact', 'declarations_differ']:
++            watch(owners, method)
++        watch(health, 'writers')
++        base = _git(root, 'rev-parse', 'HEAD').strip()
++
++        def check(*, reviewing='', baseline=base):
++            cfg = load_config(root)
++            calls.clear()
++            with closing(build(root, workers=1)) as graph:
++                found = owners.static_findings(cfg, graph, anchors.collect(graph), baseline, reviewing=reviewing)
++                stages = set(calls)
++                assert len(stages) == len(calls)
++                saved = cache.map_memo(graph, 'static_map_findings')
++                assert saved and saved['stages']
++            # Use an independent map with the same edit sequence so that its
++            # generation number in the standing inventory is comparable too.
++            with closing(build(root, workers=1, store_path=root.parent / 'oracle.sqlite')) as graph:
++                calls.clear()
++                fresh = owners.static_findings(cfg, graph, anchors.collect(graph), baseline, memo=False, reviewing=reviewing)
++                assert sorted(calls) == ['declarations_differ', 'field_impact', 'owner_writes', 'writers']
++                assert fresh == found
++                assert _report(found) == _report(fresh)
++            return {issue.name for issue in found.issues}, stages
++        yield check
++
++
++def test_independent_edits_keep_proved_stage_results(tmp_path, monkeypatch):
++    root = tmp_path / 'fixture'
++    root.mkdir()
++    f = _sample(root)
++    with _probe(root, monkeypatch) as check:
++        names, calls = check()
++        assert {'writer:Item.locked', 'writers:Item.value', 'declarations:Tag'} <= names
++        assert len(calls) == 4
++        assert check() == (names, set())
++        for path in ['fees.py', 'noise.py']:
++            (root / path).write_text(f[path].replace('1', '2'))
++            assert check() == (names, set())
++        (root / 'write0.py').write_text('\n' + f['write0.py'])
++        _, calls = check()
++        assert 'writers' in calls and 'declarations_differ' not in calls
++        (root / 'other_tags.py').write_text(f['tags.py'])
++        names, calls = check()
++        assert 'declarations:Tag' not in names and 'declarations_differ' in calls
++        assert 'writers' not in calls and 'owner_writes' not in calls
++        (root / 'bridge.py').write_text('from other import Item\n')
++        assert 'writer:Item.locked' not in check()[0]
++        (root / 'write5.py').write_text(f['write0.py'])
++        check()
++        (root / 'write5.py').unlink()
++        check()
++        for path, text in f.items():
++            (root / path).write_text(text)
++        assert 'writer:Item.locked' in check()[0]
++        check(reviewing='declarations:Tag')
++        check()
++
++
++def test_aliases_follow_a_reexport_even_when_the_bridge_declares_no_values(tmp_path, monkeypatch):
++    root = tmp_path / 'fixture'
++    root.mkdir()
++    files = {
++        'a.ts': "export const SET = ['red', 'tan'] as const;\n",
++        'b.ts': "export const SET = ['blue', 'tan'] as const;\n",
++        'bridge.ts': "import { SET } from './a'; export { SET };\n",
++        'local.ts': "import { SET } from './bridge'; export type Tag = (typeof SET)[number];\n",
++        'other.ts': "export type Tag = 'red' | 'tan';\n",
++    }
++    _project(root, files)
++    with _probe(root, monkeypatch) as check:
++        assert 'declarations:Tag' not in check()[0]
++        (root / 'bridge.ts').write_text(files['bridge.ts'].replace('./a', './b'))
++        assert 'declarations:Tag' in check()[0]
++        (root / 'bridge.ts').write_text(files['bridge.ts'])
++        assert 'declarations:Tag' not in check()[0]
++
++
++def test_revealing_a_removed_writer_without_editing_any_bytes_changes_the_baseline(tmp_path, monkeypatch):
++    root = tmp_path / 'fixture'
++    root.mkdir()
++    f = _sample(root)
++    _git(root, 'update-index', '--assume-unchanged', 'write0.py')
++    (root / 'write0.py').write_text(f['write0.py'].replace('item.value = 0', 'pass'))
++    with _probe(root, monkeypatch) as check:
++        check()
++        _git(root, 'update-index', '--no-assume-unchanged', 'write0.py')
++        names, calls = check()
++        assert 'writers:Item.value' in names and 'writers' in calls
++
++
++@pytest.mark.parametrize('replace_commit', [False, True])
++def test_replacing_a_baseline_cannot_reuse_old_members_or_poison_the_original(tmp_path, replace_commit):
++    root = tmp_path / 'fixture'
++    root.mkdir()
++    f = _sample(root)
++    path = root / 'write0.py'
++    edited = f['write0.py'].replace('item.value = 0', 'pass')
++    path.write_text(edited + '# no field write\n')
++    _git(root, 'add', 'write0.py')
++    if replace_commit:
++        original = _git(root, 'rev-parse', 'HEAD').strip()
++        tree = _git(root, 'write-tree').strip()
++        new = _git(root, '-c', 'user.name=Test', '-c', 'user.email=test.invalid',
++                   'commit-tree', tree, '-m', 'alternate fixture').strip()
++    else:
++        original = _git(root, 'rev-parse', 'HEAD:write0.py').strip()
++        new = _git(root, 'rev-parse', ':write0.py').strip()
++    path.write_text(edited)
++    cfg = load_config(root)
++
++    def check(graph, label, expected):
++        with closing(build(root, workers=1, store_path=tmp_path / (label + '.sqlite'))) as clean:
++            fresh = owners.static_findings(cfg, clean, anchors.collect(clean), 'HEAD', memo=False)
++        assert len(next(i.held_files for i in fresh.issues if i.name == 'writers:Item.value')) == expected
++        for reuse in (True, False):
++            assert owners.static_findings(cfg, graph, anchors.collect(graph), 'HEAD', memo=reuse) == fresh
++
++    with closing(build(root, workers=1)) as graph:
++        check(graph, 'initial', 5)
++        _git(root, 'replace', original, new)
++        check(graph, 'replaced', 4)
++        _git(root, 'replace', '-d', original)
++        check(graph, 'restored', 5)
++
++
++def test_quoted_paths_retain_the_sql_statement_touched_by_the_change(tmp_path, monkeypatch):
++    root = tmp_path / 'fixture'
++    root.mkdir()
++    table = "CREATE TABLE items (id TEXT, kind TEXT CHECK (kind IN ('A', 'B')));\n"
++    _project(root, {
++        'schema.prisma': 'enum Kind {\n  A\n  B\n  C\n}\nmodel Item {\n  id String @id\n  kind Kind\n  @@map("items")\n}\n',
++        '列.sql': table,
++    })
++    (root / '列.sql').write_text(table.replace("'B'", "'F'"), encoding='utf-8')
++    cfg = load_config(root)
++    with _probe(root, monkeypatch) as check:
++        for enabled in ('true', 'false'):
++            _git(root, 'config', 'core.quotePath', enabled)
++            assert 'declarations:Item.kind' in check()[0]
++            with closing(build(root, workers=1)) as graph:
++                assert '列.sql' in owners.Change(cfg, graph, 'HEAD').files
++
++
++def test_revealing_a_wildcard_reexport_restores_the_previous_receiver_type(tmp_path, monkeypatch):
++    root = tmp_path / 'fixture'
++    root.mkdir()
++    files = {
++        'a.ts': 'export class State { queue: string[] = []; }\n',
++        'b.ts': "export class State { queue: string = ''; }\n",
++        'bridge.ts': "export * from './b';\n",
++    }
++    for i in range(4):
++        files[f'w{i}.ts'] = ("import { State } from './bridge';\n"
++                             f'function put{i}(from: State, value) {{ from.queue.push(value); }}\n')
++    _project(root, files)
++    _git(root, 'update-index', '--assume-unchanged', 'bridge.ts')
++    (root / 'bridge.ts').write_text("export * from './a';\n")
++    with _probe(root, monkeypatch) as check:
++        check()
++        _git(root, 'update-index', '--no-assume-unchanged', 'bridge.ts')
++        names, calls = check()
++        assert 'writers:State.queue' in names and 'writers' in calls
++
++
++def test_archive_scope_cannot_stick_to_a_live_handle_or_the_next_open(tmp_path):
++    root = tmp_path / 'fixture'
++    root.mkdir()
++    _project(root, {
++        'schema.prisma': 'enum Kind {\n  A\n  B\n  C\n}\nmodel Item {\n  id String @id\n  kind Kind\n  @@map("items")\n}\n',
++        'docs/t.sql': "CREATE TABLE items (id TEXT, kind TEXT CHECK (kind IN ('A', 'B')));\n",
++    }, pyproject='[tool.flowguard]\n\n')
++    with closing(build(root, workers=1)) as graph:
++        for i, settings in enumerate(('', 'archives = []', '')):
++            (root / 'pyproject.toml').write_text('[tool.flowguard]\n' + settings + '\n')
++            cfg = load_config(root)
++            with closing(build(root, workers=1, store_path=tmp_path / f'fresh{i}.sqlite')) as clean:
++                fresh = owners.static_findings(cfg, clean, anchors.collect(clean), 'HEAD', memo=False)
++                assert ('declarations:Item.kind' in {issue.name for issue in fresh.issues}) == bool(settings)
++            for reuse in (True, False):
++                assert owners.static_findings(cfg, graph, anchors.collect(graph), 'HEAD', memo=reuse) == fresh
++            with closing(build(root, workers=1)) as reopened:
++                assert owners.static_findings(cfg, reopened, anchors.collect(reopened), 'HEAD') == fresh
+diff --git a/tests/structure/test_baseline_fact_cache.py b/tests/structure/test_baseline_fact_cache.py
+index 6f21007eee241428f9b6b06705252ecbb0020a6e..eb8c3c3b9b3179378ae570c82029ddf19c722eae 100644
+--- a/tests/structure/test_baseline_fact_cache.py
++++ b/tests/structure/test_baseline_fact_cache.py
+@@ -241,3 +241,18 @@ def test_a_few_kinds_of_baseline_records_give_what_the_whole_records_give(tmp_pa
+         graph.con.execute("DELETE FROM meta WHERE k LIKE 'baseline_facts:%:writes'")
+         graph.con.commit()
+         assert {path: Change(load_config(root), graph, 'HEAD').old_record(path, kinds) for path in paths} == expected
++
++
++def test_first_part_request_writes_each_baseline_record_once(tmp_path, monkeypatch):
++    root = project(tmp_path)
++    with closing(build(root)) as graph:
++        saved = []
++        put = graph._put_parts
++
++        def count(key, facts):
++            saved.append(key)
++            put(key, facts)
++
++        monkeypatch.setattr(graph, '_put_parts', count)
++        assert graph._baseline_part('HEAD', 'app.py', 'app', 'nodes')
++        assert len(saved) == 1
+diff --git a/tests/structure/test_check_reuse.py b/tests/structure/test_check_reuse.py
+index 1d4019ca97c39684c8fb9f967a5378a91e9b32bd..f9c6cb1a7303439c40d06dfb21013e3d97acbf77 100644
+--- a/tests/structure/test_check_reuse.py
++++ b/tests/structure/test_check_reuse.py
+@@ -175,3 +175,25 @@ def test_pair_writes_by_target_are_the_rows_writes_target_selects(tmp_path):
+         assert any(row['how'] == 'name' for row in found('Order.status'))      # found by its field alone
+         assert found('Nope.status') == [row for row in rows if row['field'] == 'status' and row['how'] == 'name'
+                                         and row['model'] is None]
++
++
++def test_receiver_search_reuses_the_root_order_for_unmapped_types(tmp_path):
++    project = tmp_path / 'project'
++    (project / 'lib').mkdir(parents=True)
++    (project / 'lib' / 'model.py').write_text('class Item: pass\n')
++    (project / 'view.py').write_text('from lib.model import Item\n')
++    with closing(build(project, roots=['lib', '.'], workers=1)) as graph:
++        expected = graph.canonical('lib.model:Item')
++        assert expected == 'model:Item'
++        statements = []
++        graph.con.set_trace_callback(statements.append)
++        types = graph._receiver_types([])
++        assert types.resolve('lib.model:Item') == expected
++        for index in range(10):
++            missing = f'optional{index}:Unknown'
++            assert types.resolve(missing) == missing
++        assert sum('FROM root ' in s for s in statements) <= 1
++        assert sum('SELECT module FROM file WHERE path' in s for s in statements) == 0
++        (project / 'lib' / 'optional0.py').write_text('class Unknown: pass\n')
++        graph.refresh()
++        assert graph._receiver_types([]).resolve('lib.optional0:Unknown') == 'optional0:Unknown'
