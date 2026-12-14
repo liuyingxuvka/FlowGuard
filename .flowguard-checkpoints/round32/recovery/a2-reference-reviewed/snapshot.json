@@ -1,0 +1,12 @@
+{
+  "base_commit": "20f4bded270e4a5068af262ef437fa8a6fd9932f",
+  "source_head": "20f4bded270e4a5068af262ef437fa8a6fd9932f",
+  "source_head_tree": "b0fa305ae4b2baa2bc7b2156ab5ba5ee6a3c6b7b",
+  "staged_tree": "ce2be93a05b0a3ca0bc67eef23915cf8b89609d1",
+  "sha256": {
+    "materials/a2/gate.scope": "721eb67cfbacc5954ab6ad29fb9f3fe25176200902d574b8940c270fe0cfa304",
+    "materials/a2/gate.sha256": "92dcc5fb57dc719ea67859ccd184c455c0f0a4d556ce4af00e73a88721112c75",
+    "materials/a2/gate.tree": "0bb51b1dfac9578a61b84ccaa7c6fe852ad5dce010c7241cf4e9b11812930f17",
+    "recover-index.py": "d89fec8ff7e10878b23372bf76f4f382ccf34f39293d36beebb8a8dd71ebce4f"
+  }
+}
