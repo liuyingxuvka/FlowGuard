@@ -802,6 +802,51 @@ def test_the_brief_stays_within_eight_lines_with_every_part_present(tmp_path, ca
                         'known.toml: python -m flowguard show rules'), lines
 
 
+def test_task_text_is_optional_private_and_validated_before_moving_the_baseline(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    source = 'doc SPEC.txt "The fourth day stays refused."'
+    rules_toml(root, [('labels', 'Keep printed names.', source), ('shipping', '旧订单保留原有运费。', source)])
+    task = '旧订单\n--root "anything" 运费 64b-draft-only'
+
+    def start(*args, data=b''):
+        result = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'flowguard', 'new-task', *args],
+                                cwd=root, input=data, capture_output=True, timeout=60)
+        assert b'64b-draft-only' not in result.stdout + result.stderr
+        return result.returncode, result.stdout.decode('utf-8'), result.stderr.decode('utf-8')
+
+    head = git(root, 'rev-parse', 'HEAD')
+    code, brief, error = start('-', data=task.encode())
+    assert code == 0 and not error and 'rule.shipping (may apply) (AI summary)' in brief, (brief, error)
+    assert brief.index('rule.shipping') < brief.index('rule.labels') and brief.count('rule.shipping') == 1
+    assert all(b'64b-draft-only' not in p.read_bytes() for p in (root / '.flowguard').rglob('*') if p.is_file())
+    assert not (root / '.flowguard/requests').exists()
+    git(root, 'commit', '-qm', 'next', '--allow-empty')
+    for malformed in ((task,), ('-', task), ('--' + task,)):
+        code, _, error = start(*malformed)
+        assert code == 2 and 'stdin' in error and cache.session_baseline(cfg) == head
+    code, _, error = start('-', data=b'\xff')
+    assert code == 2 and 'utf-8' in error.lower() and cache.session_baseline(cfg) == head
+    code, plain, error = start(data=task.encode())
+    assert code == 0 and not error and cache.session_baseline(cfg) == git(root, 'rev-parse', 'HEAD')
+    assert 'may apply' not in plain and plain.index('rule.labels') < plain.index('rule.shipping')
+
+
+def test_task_text_only_reorders_rule_slots_in_a_full_brief(tmp_path):
+    root, cfg = project(tmp_path, rules=0)
+    source = 'doc SPEC.txt "The fourth day stays refused."'
+    rules_toml(root, [('labels', 'Keep printed names.', source), ('rates', 'Preserve island shipping rates.', source)])
+    _known(root, [('hold', 'ask', 'Which shelf?', ''), ('fee', 'ask', 'Which fee?', '')])
+    (root / 'AGENTS.md').write_text(RULES_43, encoding='utf-8')
+    options = dict(runs=(), structure=('Structure fact',), notices=('Task note',), records='1 review expired')
+    args = (cfg, cache.read(cfg), git(root, 'rev-parse', 'HEAD'), '')
+    plain = cli._brief(*args, **options)
+    assert len(plain) == 8 and plain[2].startswith('rule.labels') and sum('known.' in s for s in plain) == 2
+    assert cli._brief(*args, task='Move the orange tent', **options) == plain
+    matched = cli._brief(*args, task='Change island shipping', **options)
+    assert matched[2].startswith('rule.rates (may apply) (AI summary)') and '+1 more:' in matched[2]
+    assert matched[:2] + matched[3:] == plain[:2] + plain[3:]
+
+
 def test_brief_layout_crowded_every_producer_fires(tmp_path, monkeypatch):
     root, cfg = project(tmp_path, rules=0)
     rules_toml(root, [(f'r{n}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."') for n in range(3)])
@@ -821,7 +866,7 @@ def test_brief_layout_crowded_every_producer_fires(tmp_path, monkeypatch):
         'structure three',
         'structure four',
         f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it; rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs; '
+        'python -m flowguard init rewrites it; rule 1 differs, rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs; '
         '+3 more: 2 known (python -m flowguard show rules), 1 last-run fact (python -m flowguard show --last)',
     ]
 
@@ -960,7 +1005,8 @@ def test_brief_overflow_names_the_right_rules_file(tmp_path, capsys):
     # The named command shows the CLAUDE.md differences before the project-wide preview reports the unreadable file.
     assert cli.main(['--root', str(root), 'show', 'CLAUDE.md']) == 2
     output = capsys.readouterr()
-    assert output.out.startswith('show CLAUDE.md\nrule 3 differs'), output
+    assert output.out.startswith('show CLAUDE.md\nrule 1 differs'), output
+    assert '\nrule 3 differs' in output.out, output
     assert 'AGENTS.md is no UTF-8 or UTF-16 text:' in output.err, output
 
 
@@ -1270,13 +1316,13 @@ def test_the_brief_says_when_a_rules_block_differs_from_this_version_s_and_init_
     (root / 'AGENTS.md').write_text(agents, encoding='utf-8')
     (root / 'CLAUDE.md').write_text('@AGENTS.md\n', encoding='utf-8')
     assert brief()[1:] == [f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-                           'python -m flowguard init rewrites it; rule 3 differs, rule 4 differs, rule 5 differs, '
+                           'python -m flowguard init rewrites it; rule 1 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
                            'rule 6 differs, rule 7 differs']
     # A block in CLAUDE.md too, and one written without the markers (WorldGuard's layout), CRLF as written on Windows.
     (root / 'CLAUDE.md').write_bytes(('@AGENTS.md\n\n' + RULES_43.split('\n', 1)[1].rsplit('<!--', 1)[0]
                                       + '\n## Other\n').replace('\n', '\r\n').encode())
     assert brief()[1:] == [f'AGENTS.md and CLAUDE.md hold FlowGuard rules blocks that differ from the one FlowGuard '
-                           f'{VERSION} writes: python -m flowguard init rewrites them; rule 3 differs, rule 4 differs, '
+                           f'{VERSION} writes: python -m flowguard init rewrites them; rule 1 differs, rule 3 differs, rule 4 differs, '
                            'rule 5 differs, rule 6 differs, rule 7 differs']
     assert cli.init(cfg) == 0
     capsys.readouterr()
@@ -1307,7 +1353,7 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     assert cli.screen(cfg) == 0
     assert capsys.readouterr().out.splitlines()[1:] == [
         f'CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it; rule 3 differs, rule 4 differs, rule 5 differs, '
+        'python -m flowguard init rewrites it; rule 1 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
         'rule 6 differs, rule 7 differs']
     assert cli.init(cfg) == 0
     capsys.readouterr()

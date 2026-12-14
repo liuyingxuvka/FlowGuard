@@ -115,6 +115,9 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
     prompt = (SKILL / 'agents/openai.yaml').read_text(encoding='utf-8')
     assert backlog in prompt and 'python -m flowguard show' in prompt
     assert 'ordinary tests' in prompt and 'Do not model the development task' in prompt
+    for instructions in (text, prompt, guide.read_text(encoding='utf-8')):
+        assert 'new-task -' in instructions and 'verbatim' in instructions and 'UTF-8' in instructions
+        assert '7.0' in instructions and 'new-task`' in instructions
 
 
 def test_catalog_source_and_evidence_labels_are_explained_in_the_public_guides():
@@ -492,7 +495,16 @@ def test_documented_commands_use_the_real_current_parser(tmp_path, monkeypatch, 
                 assert finished.value.code == 0
                 assert capsys.readouterr().out == f'{__version__}\n'
                 continue
-            code = cli.main(argv)
+            if argv[2:] == ['new-task', '-']:
+                task = 'Keep both rates.\n核对旧单。'
+                received = []
+                with monkeypatch.context() as patch:
+                    patch.setattr(sys, 'stdin', io.TextIOWrapper(io.BytesIO(task.encode('utf-8')), encoding='utf-8'))
+                    patch.setattr(cli, 'screen', lambda cfg, **kwargs: received.append(kwargs) or 0)
+                    code = cli.main(argv)
+                assert received == [dict(new_task=True, task=task)]
+            else:
+                code = cli.main(argv)
             errors = capsys.readouterr().err
             key = (path.relative_to(ROOT).as_posix(), command.strip())
             if key in REMOVED_IN_5:

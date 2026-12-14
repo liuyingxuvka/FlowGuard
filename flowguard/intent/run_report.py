@@ -53,7 +53,7 @@ def _rule_line(said, more=0, tail='', *, pointer=False, every_task=False, tentat
     catalog = 'python -m flowguard show rules --full'
     available = BRIEF_WIDTH - len(_brief_suffix(more, tail))
     show = f' ({command})' if pointer else ''
-    if said.holds is False and (tentative or not pointer and said.source.rids):
+    if said.holds is False and (tentative or not pointer):
         delivery = ''
         from .sources import ORIGINAL_UNVERIFIED
         status = f'; {ORIGINAL_UNVERIFIED}' if said.unverified else ' does not hold'

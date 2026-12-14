@@ -88,8 +88,7 @@ def test_rule_one_starts_each_task_with_new_task_and_the_block_holds_the_seven_r
     assert [line[:3] for line in rules] == [f'{number}. ' for number in range(1, 8)], rules
     assert len(result.splitlines()) == 10 and result.isascii(), result
     # How a task starts: new-task records the baseline and prints the brief, which is read before any change.
-    assert rules[0] == ("1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) "
-                        "before you change code."), rules[0]
+    assert rules[0] == "1. Pipe each task verbatim to `python -m flowguard new-task -`. Read its brief before editing."
     assert rules[2] == ("3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed "
                         "flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, "
                         "which is the owner's decision. Include every `loosened` and `recorded:` line in your report "

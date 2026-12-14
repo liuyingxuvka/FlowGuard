@@ -54,7 +54,7 @@ def test_flowguard_intent(request):
 
 PROJECT_RULES = '''<!-- flowguard:start -->
 ## FlowGuard rules for the project agent
-1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.
+1. Pipe each task verbatim to `python -m flowguard new-task -`. Read its brief before editing.
 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.
 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.
 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.
@@ -186,10 +186,11 @@ def brief_layout(*, head, rules, instructions, records, facts, known, budget=BRI
 
 
 def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices=(),
-           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None, parsed_catalog=None):
+           past_ledger=None, current_ledger=None, budget=BRIEF_LINES, compare_questions=None, parsed_catalog=None,
+           task=''):
     """Describe the baseline, recorded rules, open matters, current instructions and last results in eight lines."""
     from . import docs
-    from .sources import catalog, rule_wordings
+    from .sources import catalog, catalog_matches, rule_wordings
     version = '.'.join(__version__.split('.')[:2])
     first = f'FlowGuard {version} brief, baseline {baseline[:12] if baseline else "none (no Git commit)"}'
     if baseline:
@@ -246,10 +247,11 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
         instructions.append((NO_RULES_BLOCK, 'python -m flowguard show AGENTS.md'))
 
     delivered_rules = ()
+    wordings = tuple(rule_wordings(found.rules.values(), cfg, brief=True)) if budget > 1 else ()
     agents = instruction_files['AGENTS.md']
     if agents is None or agents[0] is not None:
         owner = docs.read_owner_region('' if agents is None else agents[0][0])
-        notice, delivered_rules = docs.owner_instruction(cfg, found.rules.values(), owner)
+        notice, delivered_rules = docs.owner_instruction(cfg, found.rules.values(), owner, wordings=wordings)
         if notice:
             message, step = notice
             instructions.insert(0, (f'{docs.OWNER_INSTRUCTIONS}: {message} -> {step}',
@@ -258,18 +260,32 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
         if notice := _claude_import_notice(cfg, instruction_files['CLAUDE.md']):
             instructions.append((notice, 'python -m flowguard show AGENTS.md'))
 
-    wordings = list(rule_wordings(found.rules.values(), cfg, brief=True)) if budget > 1 else []
-    visible_rules = [said for said in wordings if not said.rule.every_task or said.rule.id not in delivered_rules
-                     or said.holds is False]
-    visible_rules.sort(key=lambda said: 0 if said.rule.every_task else 1 if said.holds is False and not said.unverified else 2)
+    priority, broken, ordinary = [], [], []
+    for said in wordings:
+        if said.rule.every_task:
+            if said.rule.id not in delivered_rules or said.holds is False:
+                priority.append(said)
+        elif said.source.rids and said.holds is False and not said.unverified:
+            broken.append(said)
+        else:
+            ordinary.append(said)
     invalid = sum(issue.name.startswith('rules-entry:') for issue in found.issues)
     rule_count = len(found.rules) + invalid
     invalid_note = f' ({invalid} invalid)' if invalid else ''
-    slots = brief_layout(head=len(head), rules=len(visible_rules) or bool(rule_count), instructions=len(instructions),
+    visible_rules = priority + broken
+    slots = brief_layout(head=len(head), rules=len(visible_rules) + len(ordinary) or bool(rule_count), instructions=len(instructions),
                          records=bool(records), facts=len(facts), known=len(waiting), budget=budget)
     rule_slots = slots['rules']
+    # Never let a match take a slot from a warning or from another section of the brief.
+    tentative = set()
+    if task and len(visible_rules) < rule_slots:
+        matched = catalog_matches((said.rule for said in ordinary), task, cfg, brief_wordings=ordinary)
+        tentative = {said.rule.id for said in matched}
+        visible_rules.extend(matched)
+    visible_rules.extend(said for said in ordinary if said.rule.id not in tentative)
     shown = [_rule_line(said, rule_count - rule_slots if index == rule_slots - 1 else 0,
-                        invalid_note if index == rule_slots - 1 else '', every_task=said.rule.every_task)
+                        invalid_note if index == rule_slots - 1 else '', every_task=said.rule.every_task,
+                        tentative=said.rule.id in tentative)
              for index, said in enumerate(visible_rules[:rule_slots])]
     if rule_slots and not shown:
         shown = [f'{rule_count} owner rules: python -m flowguard show rules{invalid_note}']
@@ -547,7 +563,7 @@ def _task_backlog(cfg, baseline, *, refresh, scope, keep_graph, ledger_recheck=N
     return _baseline_risk_line(inventory, legacy, example), 'backlog' in summary, False, parsed_catalog
 
 
-def screen(cfg, *, new_task=False):
+def screen(cfg, *, new_task=False, task=''):
     """The brief. It keeps the task baseline while HEAD descends from it, and on a detached HEAD moves or records
     none; `new_task` (`new-task`) starts the next task at HEAD, a detached one too."""
     from .health import brief_content
@@ -596,7 +612,8 @@ def screen(cfg, *, new_task=False):
             lines = _brief(cfg, data, baseline, note, runs=runs, structure=(*risks, *structure), records=records,
                            notices=notices, past_ledger=past_ledger,
                            current_ledger=ledger_recheck[0] if ledger_recheck else None,
-                           compare_questions=changed_questions if new_task else None, parsed_catalog=parsed_catalog)
+                           compare_questions=changed_questions if new_task else None, parsed_catalog=parsed_catalog,
+                           task=task)
         from .differences import display
         display('\n'.join(lines))
     if vacuum:
@@ -5097,7 +5114,8 @@ def main(argv=None):
     check_parser.add_argument('--leads', action=_RemovedOption, nargs=0, what='check --leads',
                               replacement='python -m flowguard show --last')
     add_parser('init')
-    add_parser('new-task')
+    add_parser('new-task').add_argument('task', nargs='?', metavar='-',
+                                        help='Read the task verbatim from UTF-8 stdin to order rules in this brief only')
     add_parser('docs')
     known_parser = add_parser('known')
     known_operations = known_parser.add_subparsers(dest='operation', required=True)
@@ -5139,7 +5157,13 @@ def main(argv=None):
         if argv and argv[0] in EARLIER_COMMANDS:
             _, release, replacement = EARLIER_COMMANDS[argv[0]]
             raise Removed(argv[0], replacement, release)
-        options = parser.parse_args(argv)
+        if argv[:1] == ['new-task']:
+            # Do not echo task text accidentally passed as an argument in the parser's error.
+            options, extra = parser.parse_known_args(argv)
+            if extra or options.task not in (None, '-'):
+                parser.error('new-task: pass - and send the UTF-8 task on stdin')
+        else:
+            options = parser.parse_args(argv)
         command = 'check --static' if options.command == 'check' and options.static else options.command
         with command_steps(command):
             with timed_step('configuration'):
@@ -5164,8 +5188,9 @@ def main(argv=None):
             if options.command == 'req':
                 return requests(cfg, options)
             if options.command == 'new-task':
+                task = _input_bytes(options.task).decode('utf-8') if options.task else ''
                 with git_read_scope(cfg.root):
-                    return screen(cfg, new_task=True)
+                    return screen(cfg, new_task=True, task=task)
             return screen(cfg)
     except ClosedOutputPipe:
         raise               # The command entry exits quietly when the consumer closes stdout.

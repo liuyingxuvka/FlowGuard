@@ -1025,7 +1025,7 @@ def _catalog_terms(text):
     return terms
 
 
-def catalog_matches(rules, text, cfg):
+def catalog_matches(rules, text, cfg, *, brief_wordings=()):
     """Tentative rule suggestions. Never search uncited requests or combine weak hits across sources.
 
     Require two distinct shared terms and at least two thirds of the strongest overlap. Declaration
@@ -1044,10 +1044,14 @@ def catalog_matches(rules, text, cfg):
             scored.append((score, rule))
     scored.sort(key=lambda pair: pair[0], reverse=True)
     # A missing citation can be worth repairing but must never outrank or hide a current decision.
-    checked = rule_wordings((rule for _, rule in scored), cfg, brief=True, documents=True)
+    # The brief already verified request citations. Only look up documents with matching terms.
+    checked = {said.rule.id: said for said in brief_wordings if said.holds is not None}
+    remaining = (rule for _, rule in scored if rule.id not in checked)
+    checked.update((said.rule.id, said) for said in rule_wordings(remaining, cfg, brief=True, documents=True))
     matches, broken = [], []
     best = 0
-    for (score, _), said in zip(scored, checked, strict=True):
+    for score, rule in scored:
+        said = checked[rule.id]
         if said.holds is False:
             broken.append(said)
         else:
@@ -1072,7 +1076,8 @@ def wording(rule, source, holds, archive):
 def rule_wordings(rules, cfg, *, brief=False, documents=False):
     """Attribute rule text. Verify all owner citations in the brief, and also documents for text lookup."""
     entries = [(rule, parse(rule.source, strict=True)) for rule in rules]
-    checks = {source.text: source for rule, source in entries if _quotes_owner(rule, source) or brief and source.rids or documents and source.kind == 'doc'}
+    checks = {source.text: source for rule, source in entries if _quotes_owner(rule, source)
+              or brief and (source.rids or rule.every_task) or documents and source.kind == 'doc'}
     verified = {}
     if checks:
         archive = Archive(cfg.root) if brief else shared_archive(cfg.root)

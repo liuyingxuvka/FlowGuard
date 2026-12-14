@@ -170,15 +170,15 @@ def _markup(text, document):
     return lines, plain
 
 
-def owner_region(cfg, rules=None, *, newline='\n'):
+def owner_region(cfg, rules=None, *, newline='\n', wordings=()):
     """The generated AGENTS.md owner region and its rule count, in catalog order. Empty when no rule applies to every
     task. Give each summary its complete source quotation where that source holds, without calling an unverifiable
     stored quote the owner's words. Escape quoted line breaks so each rule occupies one physical line."""
-    rows = [line[0] for line in _owner_rows(cfg, rules)]
+    rows = [line[0] for line in _owner_rows(cfg, rules, wordings=wordings)]
     return (newline.join([OWNER_START, OWNER_HEADER, *rows, OWNER_END, '']), len(rows)) if rows else ('', 0)
 
 
-def _owner_rows(cfg, rules, *, revision=None):
+def _owner_rows(cfg, rules, *, revision=None, wordings=()):
     """Exact renderer rows. Recovery at a revision allows either archive label for its known stored quotation."""
     import json
     from . import sources
@@ -186,7 +186,9 @@ def _owner_rows(cfg, rules, *, revision=None):
     if rules is None:
         rules = sources.catalog(cfg, revision).rules.values()
     entries = [(rule, sources.parse(rule.source, strict=True)) for rule in rules if rule.every_task]
-    requests = [source.rids[0] for _, source in entries if source.rids]
+    # The brief has already checked the same live citations, including those shared with task matches.
+    checked = {said.rule.id: said for said in wordings}
+    requests = [source.rids[0] for rule, source in entries if source.rids and rule.id not in checked]
     archive = sources.shared_archive(cfg.root) if requests else None
     if archive is not None:
         archive.read(requests)
@@ -196,8 +198,12 @@ def _owner_rows(cfg, rules, *, revision=None):
         if source.kind == 'doc' and not can_check_docs:
             yield ()
             continue
-        holds, _ = sources.catalog_authority(source, cfg, archive, revision=revision)
-        said = sources.wording(rule, source, holds, archive)
+        if rule.id in checked:
+            said = checked[rule.id]
+            holds = said.holds
+        else:
+            holds, _ = sources.catalog_authority(source, cfg, archive, revision=revision)
+            said = sources.wording(rule, source, holds, archive)
         quote = json.dumps(source.quote, ensure_ascii=False)[1:-1]
         label = sources.quote_label(replace(source, quote=quote), holds)
         labels = (label,)
@@ -229,13 +235,13 @@ def read_owner_region(text):
     return OwnerRegion(body, problem[1] if problem else '', problem[0] if problem else start, listing)
 
 
-def owner_instruction(cfg, rules, held):
+def owner_instruction(cfg, rules, held, *, wordings=()):
     """The region's (advisory, delivered rule ids). Each complete matching row delivers its own rule."""
     if held.problem:
         return (f'AGENTS.md:{held.line}: {held.problem}',
                 'correct the owner region in AGENTS.md before running python -m flowguard docs'), ()
     rules = [rule for rule in rules if rule.every_task]
-    expected, _ = owner_region(cfg, rules)
+    expected, _ = owner_region(cfg, rules, wordings=wordings)
     live_rows = set(held.text.splitlines()[1:-1])
     delivered = {rule.id for rule, row in zip(rules, expected.splitlines()[2:-1]) if row in live_rows}
     if expected != held.text:

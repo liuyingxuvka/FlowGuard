@@ -320,6 +320,7 @@ def test_lookup_orders_synthetic_tasks_without_promoting_similar_but_different_r
         }))
         found = sources.catalog(cfg)
         assert not found.issues and list(found.rules) == list(sample['rules'])
+        data = cache.read(cfg)
 
         def lookup(words):
             assert cli.show(cfg, words, full=True) == 0
@@ -327,7 +328,12 @@ def test_lookup_orders_synthetic_tasks_without_promoting_similar_but_different_r
             proposed = [line for line in lines if 'may apply' in line]
             assert all('python -m flowguard show rule.' in line and 'AI summary' in line for line in proposed)
             assert not any(line.startswith('not on the map:') for line in lines)
-            return [line.split()[0] for line in proposed]
+            names = [line.split()[0] for line in proposed]
+            brief = cli._brief(cfg, data, '', '', runs=(), task=words, parsed_catalog=found)
+            rules = [line for line in brief if line.startswith('rule.')]
+            assert [line.split()[0] for line in rules if 'may apply' in line] == names[:len(rules)]
+            assert len(rules) == min(len(found.rules), cli.BRIEF_RULES)
+            return names
 
         for words in sample['tasks']:
             ids = lookup(words)

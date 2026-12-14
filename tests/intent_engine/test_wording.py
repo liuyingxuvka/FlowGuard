@@ -270,6 +270,54 @@ def test_the_brief_checks_distinct_owner_sources_once_for_quotes_and_summaries(t
 
 
 
+def test_task_text_reuses_owner_sources_and_checks_only_matching_documents(tmp_path, capsys, monkeypatch):
+    source = f'R5 "{OWNER}"'
+    cfg, _ = _project(tmp_path, ('elsewhere', 'Sign luggage cards.', 'doc docs/x.md "Label every case."'),
+                      ('late-fee', OWNER, source), ('window', 'Late fees start later.', source),
+                      ('rate', DOC, f'doc docs/x.md "{DOC}"'))
+    judged = []
+    authority = sources.catalog_authority
+
+    def counted(item, *args, **kwargs):
+        judged.append(item.text)
+        return authority(item, *args, **kwargs)
+    monkeypatch.setattr(sources, 'catalog_authority', counted)
+    assert cli.screen(cfg, new_task=True, task='late day costs') == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('rule.')]
+    assert lines[0] == f'rule.late-fee (may apply): "{OWNER}"'
+    assert lines[2] == f'rule.rate (may apply) (AI summary): {DOC}'
+    assert judged == [source, f'doc docs/x.md "{DOC}"']
+    assert cli.screen(cfg, new_task=True, task='Sign luggage cards') == 0
+    text = capsys.readouterr().out
+    assert 'rule.elsewhere (source docs/x.md does not hold)' in text and 'Sign luggage cards' not in text
+
+
+def test_task_text_never_promotes_an_invalid_standing_instruction_or_rechecks_a_shared_source(
+        tmp_path, capsys, monkeypatch):
+    source = 'doc docs/x.md "Apply the default price."'
+    cfg, _ = _project(tmp_path, ('standing', 'Apply the default price.', source),
+                      ('special', 'Apply the default price in April.', source),
+                      ('valid', OWNER, f'R5 "{OWNER}"'))
+    path = tmp_path / '.flowguard/rules.toml'
+    path.write_text(path.read_text(encoding='utf-8').replace('[rule.standing]', '[rule.standing]\nevery_task = true'),
+                    encoding='utf-8')
+    judged = []
+    authority = sources.catalog_authority
+
+    def counted(item, *args, **kwargs):
+        judged.append(item.text)
+        return authority(item, *args, **kwargs)
+
+    monkeypatch.setattr(sources, 'catalog_authority', counted)
+    assert cli.screen(cfg, new_task=True, task='Apply the default price or late day costs') == 0
+    text = capsys.readouterr().out
+    lines = [line for line in text.splitlines() if line.startswith('rule.')]
+    assert lines[0].startswith('rule.standing (source docs/x.md does not hold)')
+    assert lines[1] == f'rule.valid (may apply): "{OWNER}"'
+    assert lines[2].startswith('rule.special (source docs/x.md does not hold)')
+    assert 'Apply the default price' not in text and sorted(judged) == sorted([source, f'R5 "{OWNER}"'])
+
+
 def test_broken_source_precedes_normal_rules_in_the_bounded_brief(tmp_path, capsys):
     source = f'R5 "{OWNER}"'
     normal = [(identifier, 'Retain ordinary instructions.', source) for identifier in ('a', 'b', 'c', 'd')]
@@ -292,6 +340,10 @@ def test_broken_source_precedes_normal_rules_in_the_bounded_brief(tmp_path, caps
     assert [line.split(' ', 1)[0] for line in lines[2:]] == ['rule.a', 'rule.b']
     assert '+2 more: python -m flowguard show rules' in lines[-1]
     assert rule_text not in text and 'Inputs changed without a new request.' not in text
+
+    assert cli.screen(cfg, new_task=True, task='Retain ordinary instructions.') == 0
+    again = [line for line in capsys.readouterr().out.splitlines() if line.startswith('rule.')]
+    assert again[:2] == lines[:2] and again[2].startswith('rule.a (may apply)')
 
     owner.write_bytes(original)
     restored = _brief(cfg, capsys)

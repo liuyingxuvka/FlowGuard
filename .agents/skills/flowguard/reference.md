@@ -87,7 +87,18 @@ Failure to read or save optional reuse data is reported separately from the veri
 The current documents and archives are still checked, and live copy comparisons still follow their own input checks.
 `check --static --all` computes the full result without reusing these static results.
 
-Start with `new-task`, run ordinary tests and inspect a finding with `show "what it decides"`. Agents that work at the same time use one git worktree each (`git worktree add ../task-b`, then `new-task` there): each worktree has its own `.flowguard/cache`, task baseline and change set, which the agents of one working tree share, so one agent's `new-task` moves every agent's baseline and each agent's uncommitted edits are part of the others' change.
+On 7.0 use `python -m flowguard new-task` alone. Upgrade the project's pinned version before refreshing
+instructions with `init`. With 8.0, send the task verbatim as UTF-8 to `python -m flowguard new-task -`
+on standard input. Pass it as data. Never interpolate the text into a shell command.
+If you cannot safely pass the task, use `new-task` alone. Read the brief before editing.
+The optional input only orders existing rule slots in this brief. FlowGuard does not store the task.
+`may apply` means the task shares words with a rule or its cited excerpt. Check the source before acting.
+Different wording can miss a rule. Use `show rules` for the complete list.
+
+Run ordinary tests and inspect a finding with `show "what it decides"`.
+Agents working concurrently use one Git worktree each (`git worktree add ../task-b`, then `new-task` there).
+Each worktree has its own `.flowguard/cache`, task baseline and change set. Agents in one tree share all three.
+One agent's `new-task` moves every agent's baseline and their uncommitted edits are part of each other's change.
 `show Model.field`, `show CONSTANT`, `show EnumName` or `show LABELS_TABLE`, after the known.toml entries, rules and agreements that concern it, says how the schemas, SQL files and source declare it, before every other line (a zod line matches an object key by its name, names its schema object (the field's own first, each schema object belonging to the longest model name its camel-case words hold, `lendingAssignmentCreateSchema` to LendingAssignment; the others after a line that says they match
 by the name only) and is given only to a key whose own chain is a `z.number(` or `z.coerce.number(` schema, also inside `z.optional(`, `z.nullable(`, `z.nullish(`, `z.preprocess(` or a pipe (a pipe into a schema it cannot read keeps the key's bounds and is named, not read); every check of its constant's chain and its own counts, the stricter of two comparable bounds of a side and both when one is a name; a refine on it, or on its object naming the key, is named, not read; a field the known model
 lacks gets a `not on the map` line instead; a const line comes from a JS/TS module constant only, an object whose values are all literals too (a negative number is one), and one whose value is a call gives its declaration cut to its first call with a zod object's key lines (`const batchAssignSchema = z.object(...) (file:line)`), while another module constant whose value is no literal gets neither a const line nor a `not on the map` line; `table.column` answers with the Prisma field `@@map` and

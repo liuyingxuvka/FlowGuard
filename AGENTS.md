@@ -5,7 +5,7 @@ Ordinary edits do not need an intent model or a separate task record.
 
 <!-- flowguard:start -->
 ## FlowGuard rules for the project agent
-1. Start each task with `python -m flowguard new-task`; read its brief (owner rules, open items) before you change code.
+1. Pipe each task verbatim to `python -m flowguard new-task -`. Read its brief before editing.
 2. Run the project's tests. FlowGuard prints last; its first line counts each kind. `python -m flowguard show NAME` explains any name.
 3. `red` means your change broke a recorded agreement: fix the code. An `except=`, a removed flowguard comment or a `.flowguard/known.toml` edit that clears it loosens the agreement, which is the owner's decision. Include every `loosened` and `recorded:` line in your report to the owner.
 4. `known` and `before` were there before your task; after `->` each line says what is known and who decides. `standing backlog` is non-blocking. Work on unrelated historical files only when the owner asks for that cleanup. You choose when to raise an open question with the owner.
