@@ -1,0 +1,13 @@
+{
+  "base_commit": "2c85cdf5b6f986b3ff314bbd02c53eb22a66b2f6",
+  "source_head": "2c85cdf5b6f986b3ff314bbd02c53eb22a66b2f6",
+  "source_head_tree": "e9d907b73a6ed280b09c58b806190f6922612736",
+  "staged_tree": "845e859506db8a2d90d6af90963b5555da4e85bd",
+  "sha256": {
+    "materials/u23/done.scope": "c3dcf65e29a03a4308a1df78b27f4ca57d58fefb8ed9ea622d564b2805eb18b9",
+    "materials/u23/done.sha256": "baf72f52f615a1539a3f9f19ad0d6f466f0782812ba3cdf07558685b7a202ea9",
+    "materials/u23/done.tree": "51ef73918450df711e5ae098c2a80ae15f8571f9880f55f092829a510c7d113b",
+    "materials/u23/memo.receipt": "566373278bc2f05b6e1979698bc5ce229548fb27b1ebdb1012cf4582bcaa01b7",
+    "recover-index.py": "00bd9cba58f32ad27752c606a8e8d8081cd4d7e160c0d590044b443c4c70a8da"
+  }
+}

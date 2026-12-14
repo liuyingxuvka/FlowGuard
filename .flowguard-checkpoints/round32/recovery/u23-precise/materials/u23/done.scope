@@ -1,0 +1,1 @@
+tests/intent_engine/test_move_continuity.py tests/intent_engine/test_impact.py tests/intent_engine/test_show_exact_facts.py tests/intent_engine/test_static_check.py tests/intent_engine/test_document_navigation.py tests/intent_engine/test_contract_matrix.py tests/intent_engine/test_not_heavier.py tests/test_ascii_text.py tests/intent_engine/test_map_stage_reuse.py
