@@ -5017,6 +5017,46 @@ def _input_name(name):
     return 'stdin' if name == '-' else name
 
 
+def _request_looks_structured(text):
+    """A heading, table row, or three inline spans outside code samples."""
+    from .docs import HEADING, _outside_fences
+
+    spans = 0
+    widths = []
+    for raw in [*_outside_fences(text), '']:
+        line = '' if raw.startswith(('    ', '\t')) else raw.strip()
+        if HEADING.match(line):
+            return True
+        if '|' in line:
+            cells = [cell.strip() for cell in line.strip('|').split('|')]
+            if len(cells) >= 2 and (line.startswith('|') and line.endswith('|')
+                                    or all(re.fullmatch(r':?-+:?', cell) for cell in cells)):
+                return True
+        if line:
+            widths.extend(len(m[0]) for m in re.finditer(r'`+', line) if not m.start() or line[m.start() - 1] != '\\')
+        elif widths:
+            # Pair whole backtick runs inside a paragraph. Never retry each suffix of an unmatched run.
+            remaining, opened = Counter(widths), 0
+            for width in widths:
+                remaining[width] -= 1
+                if opened == width:
+                    spans += 1
+                    if spans == 3:
+                        return True
+                    opened = 0
+                elif not opened and remaining[width]:
+                    opened = width
+            widths.clear()
+    return False
+
+
+def _request_format_warning(item, raw):
+    """Formatting is a reason to check attribution. It does not establish authorship."""
+    if item.get('reply') != 'selected' and _request_looks_structured(_stored_text(item['id'], raw)):
+        print(f'warning: verify the author of {item["id"]} before citing it. '
+              "A forwarded AI draft can have this formatting. Only store the owner's own words.")
+
+
 def requests(cfg, options):
     if options.operation == 'add' and options.offer is None and (options.picked or options.selected):
         raise MapError('choice_offer_missing: --picked and --selected record the owner\'s pick among options you '
@@ -5028,13 +5068,15 @@ def requests(cfg, options):
         if options.offer == '-' and options.file == '-':
             raise MapError('choice_offer_stdin: the reply and the offer cannot both come from stdin; pass the offer '
                            'as a file')
-        item = store_choice(cfg.root, _input_bytes(options.file), _input_bytes(options.offer), options.picked,
+        raw = _input_bytes(options.file)
+        item = store_choice(cfg.root, raw, _input_bytes(options.offer), options.picked,
                             identifier=options.identifier, selected=options.selected, supersedes=options.supersedes,
                             name=_input_name(options.file), offer_name=_input_name(options.offer))
         # A selected answer is what the interface returned for their pick, no reply of their own.
         reply = 'the answer selected' if item['reply'] == 'selected' else "the owner's reply"
         print(f'stored {item["id"]} (choice: {reply} {item["bytes"]} bytes, the agent\'s options '
               f'{item["offer"]["bytes"]} bytes, {len(item["picked"])} picked; sha {item["sha256"][:12]})')
+        _request_format_warning(item, raw)
         from .differences import display
         display(f'if this choice sets a continuing rule, add it to .flowguard/rules.toml: [rule.<id>] text = "..." '
                 f'source = \'{item["id"]} picked "<words of the picked option>"\''
@@ -5044,6 +5086,7 @@ def requests(cfg, options):
         item = store_request(cfg.root, raw, identifier=options.identifier, supersedes=options.supersedes,
                              name=_input_name(options.file))
         print(f'stored {item["id"]} ({item["kind"]}, sha {item["sha256"][:12]}, {item["bytes"]} bytes)')
+        _request_format_warning(item, raw)
         if item['bytes'] < 40:
             print(f'{item["id"]} holds {item["bytes"]} bytes; without --offer the archive does not keep the options '
                   'it answers (req add REPLY --offer FILE --picked TEXT stores them)')

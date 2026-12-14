@@ -556,3 +556,60 @@ def test_a_request_stored_by_5_0_1_loads_lists_and_shows_unchanged(tmp_path, cap
     assert (root / '.flowguard/requests/R74.json').read_bytes() == sidecar
     cfg = load_config(root)
     assert sources.catalog_authority(sources.parse('R74 "用英文去做"', strict=True), cfg, None) == (True, 'owner R74')
+
+
+@pytest.mark.parametrize(('body', 'encoding', 'expected'), [
+    ('Introduction\r\n## 费用建议\r\n请审核。', 'utf-16', True),
+    ('| column | meaning |\r\n', 'utf-8-sig', True),
+    ('Name | Role\n--- | :---:\nUser | Reader', 'utf-8', True),
+    ('Keep `one` and `two`\nplus ``a`b``.', 'utf-8', True),
+    ('Keep `one` and `two`\nplus `third\nitem`.', 'utf-8', True),
+    ('## Draft\n| task | result |\n`one` `two` `three`', 'utf-8', True),
+    ('Use #52 and keep `one` and `two`. A | B', 'utf-8', False),
+    ('Keep `one` and `two`, then ``bad`.', 'utf-8', False),
+    ('||||||', 'utf-8', False),
+    ('    # sample code\n    | a | b |\n    `one` `two` `three`', 'utf-8', False),
+    ('A long ordinary sentence that mentions neither a decision nor a choice.', 'utf-8', False),
+    ('~~~\n# sample\n| cell | data |\n`x` `y` `z`\n~~~\n', 'utf-8', False),
+])
+def test_request_format_warning_is_once_and_never_changes_the_record(tmp_path, capsys, body, encoding, expected):
+    root = _project(tmp_path / 'project')
+    path = tmp_path / 'reply.md'
+    raw = body.encode(encoding)
+    path.write_bytes(raw)
+    args = ('req', 'add', str(path), '--id', 'R7')
+    code, out, err = _call(root, capsys, *args)
+    assert code == 0 and not err and 'stored R7' in out, (out, err)
+    assert out.count('verify the author of R7') == int(expected), out
+    if expected:
+        assert 'forwarded AI draft' in out and 'before citing' in out
+        assert '费用建议' not in out
+    record = root / '.flowguard/requests/R7.md'
+    assert record.read_bytes() == raw
+    assert json.loads(record.with_suffix('.json').read_bytes())['sha256'] == hashlib.sha256(raw).hexdigest()
+    code, out, err = _call(root, capsys, *args)
+    assert code == 2 and 'request_exists' in err and 'verify the author' not in out + err
+
+
+@pytest.mark.parametrize(('reply', 'selected', 'expected'), [
+    ('Keep the limit', False, False),
+    ('## Reply\nKeep the limit', False, True),
+    ('## Keep the limit', True, False),
+])
+def test_request_format_warning_only_scans_typed_words(tmp_path, capsys, monkeypatch, reply, selected, expected):
+    import io
+    import sys
+
+    root = _project(tmp_path / 'project')
+    path = tmp_path / 'offer.md'
+    path.write_bytes(b'## Keep the limit\r\n## Raise the limit\r\n')
+    args = ['req', 'add', '-', '--id', 'R8', '--offer', str(path), '--picked', '## Keep the limit']
+    if selected:
+        args.append('--selected')
+    with io.TextIOWrapper(io.BytesIO(reply.encode()), encoding='utf-8') as stream:
+        monkeypatch.setattr(sys, 'stdin', stream)
+        code, out, err = _call(root, capsys, *args)
+    assert code == 0 and not err, (out, err)
+    assert out.count('verify the author of R8') == int(expected), out
+    assert (root / '.flowguard/requests/R8.md').read_bytes() == reply.encode()
+    assert (root / '.flowguard/requests/offers/R8.md').read_bytes() == path.read_bytes()

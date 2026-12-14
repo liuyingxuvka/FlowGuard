@@ -274,6 +274,9 @@ The owner is the person who sets the requirement. `source='owner R1: ...'` cites
 
 `show rules` and `show rule.<id>` can report `(quote found in R1)` when the archived text contains the quotation. The citing intent tests and their last recorded pytest results are listed separately. A rule without a citation says `cited by no intent test: nothing checks this rule against code`. The view shows up to three literal row inputs per declaration, or all of them with `--full`.
 A plain `req add` reply shorter than 40 bytes gets a receipt explaining that `--offer` stores the options with it.
+A heading, table row or three inline code spans prompt one reminder to check who wrote the message.
+Formatting cannot identify an author. The reminder leaves the stored bytes and exit status alone.
+Offered options and a selection without typed words do not trigger it.
 
 When the owner picks one of the options the agent offered, the pick is their original choice and is stored too, without making the options their words: `python -m flowguard req add reply.md --id R2 --offer options.md --picked "A. Keep one version"`.
 The reply file holds their answer as it reached the agent (`A`, `the first one`); the options file holds the question and options exactly as the agent showed them; each `--picked` is the whole text of one option they picked, as the options file spells it, and must occur there exactly once (compared after CRLF and CR become LF; repeat it for a multi-select). `--selected` says they picked without typing: the reply is then what the interface returned.
