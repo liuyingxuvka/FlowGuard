@@ -1,0 +1,18 @@
+{
+  "base_commit": "34fad5d10d7baf5c166285200f89c611fdc5e7af",
+  "source_head": "34fad5d10d7baf5c166285200f89c611fdc5e7af",
+  "source_head_tree": "845e859506db8a2d90d6af90963b5555da4e85bd",
+  "staged_tree": "3a6cd662cb47e1f715edbdccbd3103fbd594a345",
+  "sha256": {
+    "materials/u20/gate.scope": "0d1d352583d878beffdd8b812f532c11abd74d42926e75fe135c52afab6c7d27",
+    "materials/u20/gate.sha256": "455aeb88b0c344bb82d5794f8da09801c5428de103a1d7af7929c4f86ecf90a6",
+    "materials/u20/gate.tree": "96a8c535dcc09e24fdf648b8ce266269fd9ab3e54a7fb2cc9fe10ebb15ddcfa5",
+    "materials/u20/short2.receipt": "559366c0f256dc857424656bbe391525a7c419796949f04b8229af2af393f9de",
+    "materials/u23/done-check.receipt": "2e028c0665798f019a7a63a497cc3255ad8d13515666068dce218f219c3c55c6",
+    "materials/u23/done-ledger.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/u23/done-scope.receipt": "566373278bc2f05b6e1979698bc5ce229548fb27b1ebdb1012cf4582bcaa01b7",
+    "materials/u23/done.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/u23/done.outer": "22e872c564384ceec9530b49c67fd431e28ef2843d2a540ae706a874754f310a",
+    "recover-index.py": "5bd37cf4980b50332d369f628207607dc81bd3cb752b26d4e16b371f4a41e7fd"
+  }
+}
