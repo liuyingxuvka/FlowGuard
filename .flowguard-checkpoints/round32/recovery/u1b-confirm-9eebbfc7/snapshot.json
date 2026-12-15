@@ -1,0 +1,18 @@
+{
+  "base_commit": "f20536aa91921ba8c1752c7eaed489a2521e8d3e",
+  "source_head": "f20536aa91921ba8c1752c7eaed489a2521e8d3e",
+  "source_head_tree": "d375285da08a857f5e42eb542fabae76464199da",
+  "staged_tree": "9eebbfc7ba57ef34c0c5abead2aeed7732c0c828",
+  "sha256": {
+    "materials/authcheck/parity.receipt": "d9ecc1ae23552ccdd40cbe8eee702c31788b5f391736a758bbc7ca7ea9072130",
+    "materials/authcheck/selfcheck.receipt": "b1b6f72fe06db16493b0a7e43d82b8c8138543a72bd2408b6ea1d78ec436de1c",
+    "materials/authcheck/start.receipt": "ceac92e48f9ec7a733f722a2cb01dc2bbaf30a1485282abcea4043db14d67315",
+    "materials/panel-transport/test_offline.py": "4ca989bd9a0da39613ab226a1f6675182e5c60d03eddccf6cef2d1c801a21a1f",
+    "materials/panel-transport/transport.py": "bd9cf92f2054bc64181697ddde76ce9fd5ac296a1751c6d364ee3b8b5ccc00ee",
+    "materials/u1b/gate-scope.receipt": "cab02ac9d0eb7c0bc262fe6ffea5df81e7a958ddcbc1ac7d8f292e09f75be8d4",
+    "materials/u1b/mixedgreen.receipt": "ceac92e48f9ec7a733f722a2cb01dc2bbaf30a1485282abcea4043db14d67315",
+    "materials/u1b/mixedred.receipt": "c925497ff43eaf8cebbbfafaeb84b599aa0bf7b7f4ac044d8f6a8a21529d33f7",
+    "materials/u1b/reading.receipt": "529631e293fc7f3cfd5a99d35efcd5ad207550239369b4c2c6481955e3ada046",
+    "recover-index.py": "4289634eafa256918db8fcdc9ddd15feb94f027391777677b3c18528d54b7b51"
+  }
+}
