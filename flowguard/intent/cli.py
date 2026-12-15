@@ -707,6 +707,7 @@ def _test_link_target(graph, index, entries, query):
 
 
 def _source_pointers(index, references, graph, *, full=False):
+    from ..structure.readers.registry import ECMA, language_for
     anchors = _anchor_targets(index, references, graph)
     lines = []
     for anchor in anchors:
@@ -723,6 +724,13 @@ def _source_pointers(index, references, graph, *, full=False):
             lines.append('navigation unknown: ' + reference)
         elif not _anchor_targets(index, [reference], graph):
             lines.append(f'anchor {reference}: not found in the current source index')
+    # Rules and the anchors they name can share a name. Keep both views of a group consistent.
+    for name in dict.fromkeys(a.name for a in anchors if a.kind == 'sensor' and a.name in references):
+        copies = [a for a in index.named(name, 'sensor') if a.qual and a.source_role == 'production']
+        if (len({a.target for a in copies if a.file.endswith('.py')}) >= 2
+                or len({a.target for a in copies if language_for(a.file) in ECMA}) >= 2):
+            lines.append(f'same {name}: comparison does not vary string lengths or nested numbers '
+                         'in recorded inputs. If relevant, test just below, at and above the limit against the rule.')
     lines.extend(f'input problem at {place}: calibrated_by {problem}' for place, problem in _calibration_inputs(graph, anchors))
     names = {a.name for a in anchors}
     issues = [i for i in index.issues if i.name in names] + [i for a in anchors for i in a.issues]
@@ -1097,6 +1105,8 @@ def _governing_rule_lines(cfg, found, governed):
         quote = _rule_site_quote(wording(rule, source, holds, archive), name).exact
         count = f' ({here} of {total} places)' if total > 1 else ''
         yield f'{name} governs this{count}: {quote}'
+        if not holds and source.rids and (row := archive.row(source.rids[0])):
+            yield from _request_links(cfg, row, full=False)
         for selector in found.test_links.get(rule.id, ()):
             yield f'test link {selector} (name only)'
 

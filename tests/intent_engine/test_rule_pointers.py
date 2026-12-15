@@ -245,9 +245,15 @@ def test_historical_guidance_does_not_override_the_current_decision(tmp_path, ca
     store_request(root, b'Apply the new rule.', identifier='R2', supersedes=['R1'])
     shown = _show(root, capsys, 'app.py:available')
     assert 'rule.sample governs this: its source does not hold' in shown, shown
+    assert 'R1 is superseded by R2 -> review replacements and their scope' in shown, shown
     assert 'Keep it.' not in shown and 'keep to these words' not in shown, shown
     assert 'rule.sample' in shown and 'show --last' in shown
     assert 'Keep it.' in _show(root, capsys, '--last')
+    store_request(root, b'Apply a different change.', identifier='R3', supersedes=['R1'])
+    for query in ('app.py', 'available', 'app.py:available'):
+        shown = _show(root, capsys, query)
+        assert shown.count('R1 is superseded by R2, R3 -> review replacements and their scope') == 1, shown
+        assert 'Apply the new rule.' not in shown and 'Apply a different change.' not in shown, shown
 
 
 def test_compact_scope_is_current_on_first_lookup_and_after_removal(tmp_path, capsys):
