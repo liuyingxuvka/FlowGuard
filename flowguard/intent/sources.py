@@ -2034,7 +2034,7 @@ def findings(cfg, graph, change, *, everything=False):
     if baseline and (present or any(_bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
         then = catalog(cfg, baseline)
         started = perf_counter()
-        found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now, archive=archive))
+        found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now, archive=archive, graph=graph))
         found.phase_seconds[RECORD_CHANGES] = perf_counter() - started
     elif baseline:
         found.lines.extend(request_changes(cfg, baseline))
@@ -2076,7 +2076,7 @@ def findings(cfg, graph, change, *, everything=False):
     return found
 
 
-def loosened(old, new, *, cfg, baseline=None, archive=None):
+def loosened(old, new, *, cfg, baseline=None, archive=None, graph=None):
     """Catalog changes since the baseline, keeping a known removal's finding for the complete delivery.
 
     A new rule records an agreement. It has its own line, which says whose words its text is and whether its source
@@ -2087,6 +2087,33 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
     invalid = {issue.name for issue in new.issues}
     baseline_invalid = {issue.name for issue in old.issues}
     lines = []
+    size = None
+    alternative = None
+
+    def placement(rule):
+        nonlocal size, alternative
+        if rule.every_task:
+            if size is None:
+                from .docs import owner_region_size
+                size = owner_region_size(cfg, new.rules.values())
+            return size
+        if rule.sites:
+            return ''
+        if alternative is None:
+            from flowguard.structure.readers.registry import ECMA, SUFFIXES
+            if graph is not None:
+                languages = graph.capabilities().get('languages', {})
+                ecma = any(key in languages for key in ECMA)
+            else:
+                # Standalone ledger: look up project paths once, only for a rule needing guidance.
+                from flowguard.map.inventory import list_files
+                from flowguard.structure.store import mapped
+                extensions = tuple(ext for ext, lang in SUFFIXES.items() if lang in ECMA)
+                ecma = bool(mapped(cfg.root, list_files(cfg.root, suffixes=extensions)))
+            alternative = ', or a same copy reached by Vitest' if ecma else ''
+        return (f'flowguard: rule {rule.id} on its smallest edited functions{alternative}, '
+                'every_task only for all tasks')
+
     def add(identifier, file, text, *, detail=(), finding=''):
         values = ('loosened', f'loosened:{identifier}', '', text, LOOSENED_STEP, (f'{file}:{identifier}',), detail)
         lines.append(KnownRemoval(*values, finding) if finding else Line(*values))
@@ -2119,6 +2146,8 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
                                       f'{subject} now governs {site}', places=(site,)))
             if entry.source != current.source:
                 revised = f'{subject} changed source' + (f' and {scope}' if scope else '')
+                if scope and current.every_task:
+                    revised += f' ({placement(current)})'
                 add(subject, RULES, revised, detail=(f'source: {entry.source} -> {current.source}',))
             elif scope and not current.every_task:
                 revised = f'{subject} {scope}' + (' (text also changed)' if entry.text != current.text else '')
@@ -2128,10 +2157,10 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
                 origin = src.rids[0] if src.rids else src.path
                 lines.append(Line('impact', f'rules:{subject}', '', f'rules: {subject} text changed since task start '
                                   f'(source {origin} unchanged' + (f', {scope}' if scope else '') + ')',
-                                  places=(f'{RULES}:{subject}',)))
+                                  step='' if entry.every_task else placement(current), places=(f'{RULES}:{subject}',)))
             elif scope:
                 lines.append(Line('recorded', f'recorded:{subject}', '', f'{subject} {scope}',
-                                  places=(f'{RULES}:{subject}',)))
+                                  step=placement(current), places=(f'{RULES}:{subject}',)))
         if f'rules-file:{RULES}' not in baseline_invalid:
             additions = [(entry, parse(entry.source, strict=True)) for identifier, entry in new.rules.items()
                          if identifier not in old.rules and f'rules-entry:rule.{identifier}' not in baseline_invalid]
@@ -2144,7 +2173,7 @@ def loosened(old, new, *, cfg, baseline=None, archive=None):
                 subject = f'rule.{entry.id}'
                 valid, _ = catalog_authority(source, cfg, archive, baseline=baseline)
                 said = wording(entry, source, valid, archive)
-                lines.append(Line('recorded', f'recorded:{subject}', '', said.added(),
+                lines.append(Line('recorded', f'recorded:{subject}', '', said.added(), step=placement(entry),
                                   places=(f'{RULES}:{subject}',), detail=(f'source: {entry.source}',)))
     if f'known-file:{KNOWN}' not in invalid:
         for identifier, entry in old.known.items():
@@ -2189,7 +2218,7 @@ def request_changes(cfg, baseline):
                  places=((REQUEST_DIR / (rid + '.json')).as_posix(),)) for rid in added_requests(cfg.root, baseline)]
 
 
-def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None):
+def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None, graph=None):
     """Catalog changes and newly stored requests against a known baseline, using the caller's snapshots when available."""
     if not baseline:
         return []
@@ -2202,7 +2231,7 @@ def catalog_changes(cfg, baseline, *, before=None, current=None, archive=None):
     if current is None:
         current = catalog(cfg)
 
-    return [*loosened(before, current, cfg=cfg, baseline=baseline, archive=archive), *stored]
+    return [*loosened(before, current, cfg=cfg, baseline=baseline, archive=archive, graph=graph), *stored]
 
 
 def recorded_reviews(cfg, baseline, entries, matched):
@@ -2221,7 +2250,7 @@ def recorded_reviews(cfg, baseline, entries, matched):
 
 def catalog_loosened(cfg, change):
     """Catalog changes for callers that already hold the source comparison."""
-    return catalog_changes(cfg, change.baseline)
+    return catalog_changes(cfg, change.baseline, graph=change.graph)
 
 
 def citing(declarations):

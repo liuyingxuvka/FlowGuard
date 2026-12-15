@@ -178,6 +178,21 @@ def owner_region(cfg, rules=None, *, newline='\n', wordings=()):
     return (newline.join([OWNER_START, OWNER_HEADER, *rows, OWNER_END, '']), len(rows)) if rows else ('', 0)
 
 
+def owner_region_size(cfg, rules):
+    """Size of the generated block alone, with the document's line endings and encoding when writable."""
+    from .owners import _counted
+    path = cfg.root / 'AGENTS.md'
+    text, encoding, note = '', 'utf-8', ''
+    if path.is_file():
+        decoded = document_text(path.name, path.read_bytes())[0] if write_guard(cfg.root)(path) else None
+        if decoded is None:
+            note = ' (UTF-8, LF preview)'
+        else:
+            text, _, encoding = decoded
+    region, count = owner_region(cfg, rules, newline=line_ending(text))
+    return f'every-task block: {_counted(count, "rule")}, {len(region.encode(encoding))} bytes{note}'
+
+
 def _owner_rows(cfg, rules, *, revision=None, wordings=()):
     """Exact renderer rows. Recovery at a revision allows either archive label for its known stored quotation."""
     import json

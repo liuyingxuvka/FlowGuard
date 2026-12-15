@@ -970,7 +970,7 @@ def _compact_kind(kind, sections, names, snapshot, *, details=MORE, step_reporte
                 body = evidence
                 if not comparison_action and step in _COMPARISON_ACTIONS:
                     comparison_action = step
-            elif kind == NOT_CHECKED and step in steps:
+            elif step in steps and (kind == NOT_CHECKED or step.startswith('every-task block: ')):
                 body = evidence
             steps.add(step)
         paths = {path for line in findings for place in line.places if (path := _path_of(place))}
@@ -1081,7 +1081,10 @@ def _compact_detail(prefix, body, size, paths, places):
     if not arrow:
         evidence = body
     if _width(evidence, paths) <= size:
-        for action in (step, step.partition('; ')[0]):
+        # Keep a complete pointer even when its alternatives only fit in the full report.
+        actions = ((step, step.partition(', ')[0], step.rpartition(' on ')[0])
+                   if step.startswith('flowguard: rule ') else (step, step.partition('; ')[0]))
+        for action in actions:
             if action and _width(evidence + arrow + action, paths) <= size:
                 return evidence + arrow + action
         return evidence

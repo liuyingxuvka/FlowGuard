@@ -385,6 +385,22 @@ def test_site_removed_is_loosened(tmp_path, capsys, rule_sites):
     assert all('loosening an agreement is the owner\'s decision' in line['step'] for line in loosening)
 
 
+def test_rule_with_a_home_needs_no_instruction_to_add_a_home(tmp_path, capsys, rule_sites):
+    root = _project(tmp_path, {})
+    _rule(root, 'fee', ['app/fees.py:late_fee'], 'R1 "Keep it."')
+    _, saved = _static(root, capsys)
+    added, = [item for item in saved if item['name'] == 'recorded:rule.fee']
+    assert not added['step']
+    _commit(root, 'keep the rule with its site')
+    assert cli.main(['--root', str(root), 'new-task']) == 0
+    capsys.readouterr()
+    path = root / '.flowguard/rules.toml'
+    path.write_text(path.read_text(encoding='utf-8').replace('The AI summary.', 'Keep the charge.'), encoding='utf-8')
+    _, saved = _static(root, capsys)
+    changed, = [item for item in saved if item['name'] == 'rules:rule.fee']
+    assert not changed['step']
+
+
 def test_site_added_is_recorded(tmp_path, capsys, rule_sites):
     stays, first, second = 'app/fees.py:late_fee', 'web/service.ts:close', 'app/fees.py:GRACE_DAYS'
     root = _project(tmp_path, {'fee': [stays]})

@@ -558,6 +558,52 @@ def _lines(cfg, old, new):
     return [(line.kind, line.name, line.text, line.step) for line in _loosened(cfg, old, new)]
 
 
+@pytest.mark.parametrize('extension', ['py', 'ts', 'js'])
+def test_recorded_placement_keeps_the_pointer_in_short_reports(tmp_path, capsys, extension):
+    cfg = _project(tmp_path, rules=None, known=None, **({} if extension == 'py' else {
+        f'fees.{extension}': 'export function fee(days) { return days * 2; }\n'}))
+    _commit(tmp_path)
+    first = RULES.split('[rule.members]')[0]
+    rules = first + first.replace('three-days', 'another')
+    _write(tmp_path, {'.flowguard/rules.toml': rules})
+    for kind, verb in [('recorded', 'added'), ('impact', 'text changed')]:
+        assert cli.static_check(cfg, base='HEAD') == 0
+        report = capsys.readouterr().out
+        changes = [line for line in report.splitlines() if line.startswith(kind + ': ')]
+        assert len(changes) == 1 and len(changes[0]) <= 200, report
+        assert f'rule.three-days {verb}' in changes[0] and 'flowguard: rule three-days' in changes[0], report
+        assert 'show --last' in changes[0], report
+        assert cli.show_last(cfg, full=True) == 0
+        detail = capsys.readouterr().out
+        for name in ('three-days', 'another'):
+            assert f'flowguard: rule {name} on its smallest edited functions' in detail, detail
+        assert ('same copy reached by Vitest' in detail) == (extension != 'py'), detail
+        if kind == 'recorded':
+            _commit(tmp_path, message='keep both rules')
+            _write(tmp_path, {'.flowguard/rules.toml': rules.replace('A loan lasts', 'A rental lasts')})
+
+
+@pytest.mark.parametrize('extension, padding', [('py', 0), ('ts', 0), ('js', 0), ('py', 64)])
+@pytest.mark.parametrize('ledger', [True, False])
+def test_ledger_placement_keeps_the_rule_name_and_project_language(tmp_path, capsys, extension, padding, ledger):
+    spec = 's' * padding + 'SPEC.md'
+    cfg = _project(tmp_path, rules=None, known=None, **{
+        'pyproject.toml': f'[tool.flowguard]\nauthority_docs = ["{spec}"]\n',
+        spec: 'At most three days.\n',
+        **({} if extension == 'py' else {f'fees.{extension}': 'export const fee = 2;\n'})})
+    if ledger:
+        assert cli.ledger(cfg, 'init') == 0
+        capsys.readouterr()
+    _commit(tmp_path)
+    first = RULES.split('[rule.members]')[0].replace('three-days', 'on').replace('SPEC.md', spec)
+    _write(tmp_path, {'.flowguard/rules.toml': first})
+    assert cli.ledger(cfg, 'check') == 0
+    report = capsys.readouterr().out
+    record, = [line for line in report.splitlines() if line.startswith('recorded: ')]
+    assert 'rule.on added' in record and ' -> flowguard: rule on' in record and len(record) <= 200, record
+    assert ('same copy reached by Vitest' in record) == (extension != 'py'), record
+
+
 def test_what_a_change_loosens_in_the_catalog(tmp_path):
     cfg = _project(tmp_path, known=KNOWN + '''
         [known.gone]
@@ -590,7 +636,8 @@ def test_what_a_change_loosens_in_the_catalog(tmp_path):
     '''})
     assert _lines(cfg, old, sources.catalog(cfg)) == [
         ('loosened', 'loosened:rule.three-days', 'rule.three-days removed from .flowguard/rules.toml', step),
-        ('impact', 'rules:rule.members', 'rules: rule.members text changed since task start (source R1 unchanged)', ''),
+        ('impact', 'rules:rule.members', 'rules: rule.members text changed since task start (source R1 unchanged)',
+         'flowguard: rule members on its smallest edited functions, every_task only for all tasks'),
         ('loosened', 'loosened:known.weeks', 'known.weeks changed (why)', step),
         ('loosened', 'loosened:known.gone', 'known.gone removed from .flowguard/known.toml', step),
         ('loosened', 'loosened:known.deferred', 'known.deferred added with act = "leave"', step)]
@@ -660,12 +707,14 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
     lines = [line for line in output.splitlines() if line.startswith(('loosened: ', 'recorded: '))]
     assert lines == [
         'loosened: known.legacy added with act = "leave" -> ' + signals.LOOSENED_STEP,
-        'recorded: rule.three-days added (AI summary of SPEC.md; quote verified) | request archive entry R9 added',
+        'recorded: rule.three-days added (AI summary of SPEC.md; quote verified) | request archive entry R9 added'
+        ' -> flowguard: rule three-days on its smallest edited functions, every_task only for all tasks',
     ], output
     assert 'known.fees' not in output, output
     assert cli.show_last(cfg, full=True) == 0
     shown = capsys.readouterr().out
-    assert 'recorded: rule.three-days added (AI summary of SPEC.md; quote verified)' in shown, shown
+    assert ('recorded: rule.three-days added (AI summary of SPEC.md; quote verified)'
+            ' -> flowguard: rule three-days on its smallest edited functions, every_task only for all tasks') in shown, shown
     assert 'recorded: request archive entry R9 added' in shown, shown
     assert 'source: doc SPEC.md "At most three days."' in shown, shown
     assert 'loosened: known.legacy added with act = "leave"' in shown, shown

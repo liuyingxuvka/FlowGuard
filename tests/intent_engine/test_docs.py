@@ -34,6 +34,34 @@ def _owner_rules(*rules, every_task=True):
                    for identifier, text, source in rules)
 
 
+@pytest.mark.parametrize('bom,encoding,ending', [(b'', 'utf-8', '\n'), (codecs.BOM_UTF16_LE, 'utf-16-le', '\r\n')])
+def test_new_every_task_rules_report_the_size_of_the_generated_region(tmp_path, bom, encoding, ending):
+    _commit(tmp_path, {
+        'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/*.md"]\n',
+        'docs/team.md': 'Keep receipts.\nReview charges.\n',
+        'AGENTS.md': 'Project notes.\n',
+    })
+    notes = tmp_path / 'AGENTS.md'
+    original = bom + ('Project notes.' + ending).encode(encoding)
+    notes.write_bytes(original)
+    rules = _owner_rules(('keep', 'Keep receipts.', 'doc docs/team.md "Keep receipts."'),
+                         ('review', '复核费用。', 'doc docs/team.md "Review charges."'))
+    _write(tmp_path, {'.flowguard/rules.toml': rules})
+    status, output = _static(tmp_path)
+    assert status == 0 and notes.read_bytes() == original, output
+    records = [line for line, _ in _last(tmp_path, 'recorded: rule.')]
+    code, rendered = _flowguard(tmp_path, 'docs')
+    assert code == 0, rendered
+    text = notes.read_bytes()[len(bom):].decode(encoding)
+    region = text[text.index(OWNER_START):text.index(OWNER_END) + len(OWNER_END)] + ending
+    size = f'every-task block: 2 rules, {len(region.encode(encoding))} bytes'
+    assert sum(row.startswith('- ') for row in region.splitlines()) == 2
+    assert len([line for line in output.splitlines() if line.startswith('recorded:')]) == 1
+    assert size in output and 'smallest edited' not in output, output
+    assert 'rule.keep added' in output and 'rule.review added' in output and output.count(size) == 1, output
+    assert len(records) == 2 and all(size in line for line in records), records
+
+
 def test_owner_region_header_marks_ai_wording(tmp_path):
     _commit(tmp_path, {
         'pyproject.toml': '[tool.flowguard]\nauthority_docs = ["docs/*.md"]\n',

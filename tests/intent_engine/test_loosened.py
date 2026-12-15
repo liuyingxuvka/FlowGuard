@@ -443,6 +443,9 @@ def test_every_task_flip_is_reported_once_in_the_same_catalog_sink(tmp_path, bef
         changes = [line for line in report.splitlines() if line.startswith(('recorded:', 'loosened:', 'impact:'))
                    and 'rule.fees' in line]
         assert len(changes) == 1 and expected in changes[0], report
+        if after:
+            assert 'every-task block: 1 rule, ' in changes[0] and ' bytes' in changes[0], report
+        assert 'smallest edited functions' not in changes[0]
 
 
 def test_archive_notice_does_not_certify_an_invalid_pair(tmp_path):
