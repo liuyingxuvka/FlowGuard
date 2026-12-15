@@ -1,0 +1,15 @@
+{
+  "base_commit": "b8a68a8e4423f0a388790889b77484b23eaf4744",
+  "source_head": "b8a68a8e4423f0a388790889b77484b23eaf4744",
+  "source_head_tree": "8625f2a3af0a78740f2e9ce0105c5a8f0c36b621",
+  "staged_tree": "fb93259bc43a1ceac1577e25bd42260b98a71e42",
+  "sha256": {
+    "materials/r5/abc.receipt": "33931be98e3abfaa3878f0b42dd1b078bcc494f5500958552c73405479c0ce3f",
+    "materials/r5/extra.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/r5/move.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/r5/next.receipt": "ceac92e48f9ec7a733f722a2cb01dc2bbaf30a1485282abcea4043db14d67315",
+    "materials/r5/red2.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/r5/second-move.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "recover-index.py": "41d93c9e69ecb56a563cf828e0429dc58eaecfcd9f50398b8c9dc682258f7a6d"
+  }
+}
