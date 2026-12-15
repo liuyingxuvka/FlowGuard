@@ -1,0 +1,31 @@
+{
+  "base_commit": "a3af5be6c0b4c46c1a6f3fe2f2c3139ca9ac7550",
+  "source_head": "a3af5be6c0b4c46c1a6f3fe2f2c3139ca9ac7550",
+  "source_head_tree": "9eebbfc7ba57ef34c0c5abead2aeed7732c0c828",
+  "staged_tree": "1bcf895b50cfcf7ac57a54581cb645f59b083976",
+  "sha256": {
+    "materials/authcheck/k6probe5.receipt": "3da3e63eea4870f884a9827f45d5f5bdebf414843b92f41a8f653c6300765143",
+    "materials/boundary/check_observer.py": "d95ec537af078202a024599e4cb825356dcf9941d62a89e48e795f32584eb6a0",
+    "materials/boundary/meter1-new.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/boundary/meter1-old.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/boundary/monitor/capture.py": "e96e0b4e26351e9de967a619343733b54159ca2383a237b31aa59f8b7b9e714b",
+    "materials/boundary/monitor/count_b.py": "b30e44efed35c6d980f8773dc2818ed322a4222811acf055ef5af029101f29af",
+    "materials/boundary/monitor/sitecustomize.py": "e8fb7aad218a7e452165c2b1f41883494cb40a20d57474b274d264f33c3dd8b5",
+    "materials/boundary/propose.py": "a784ed071a8f339fafc5afb6db6e4255a75a37e9c8d93dc80d8e0846f59b3ba9",
+    "materials/boundary/propose1.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/boundary/test_propose.py": "350c0f25c6f97555903263734f2e39617cb08916298d08d601ec6e238cf54e86",
+    "materials/continuity/affected-final-mirror.receipt": "f8920d91af46010be76ba51930b8d2a9c19a347216d82a56cd9379c85da98f42",
+    "materials/continuity/exact.sha256": "c91991615eaa43f1fcc8a71757ed3b2680b1373ef742832e28ba83d2854f4d62",
+    "materials/continuity/exact.tree": "0541d490a3e7f8d183f86edd6abd20f2cb89ec335421312b51c490cec289ad11",
+    "materials/fieldwalk/controls-ab-0.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/fieldwalk/read-a-0.receipt": "52e3c6c9ec4d90ef8dc478d7d663c4b9de9d6941d9bc1387313456dccce6ed76",
+    "materials/fieldwalk/read-b-0.receipt": "f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae",
+    "materials/fieldwalk/u1b-roundtrip-b.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/panel-v3/solo-draft.md": "db253cfa54dec07b26a7897fedfbb0a14dd7be8e949a73eacce0af74d9a6f5c1",
+    "materials/u1b/gate2-check.receipt": "18005cc96fed5831f45d2bbcee20aa7cefdb52b2f216ff045b35337666432e93",
+    "materials/u1b/gate2.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/u1b/gate2.outer": "204226aa3d5d873d3270a312393cb1601103e0f29bbb17e335fbad1b15e1fbe1",
+    "materials/u1b/gate2.scope": "caa4812f0b586c420f88e5dd93f2cade808236a15d77916628cf10e50da742ac",
+    "recover-index.py": "ff32fa9c5cb6694b78f14e672fe9e3ab2b889aad5bfaf67fd62b4c49af81f3c9"
+  }
+}
