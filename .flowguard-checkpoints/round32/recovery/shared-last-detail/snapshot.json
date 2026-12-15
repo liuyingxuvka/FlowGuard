@@ -1,0 +1,20 @@
+{
+  "base_commit": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head_tree": "7725d1d513aab7ac6bf1b1023a80a3e846cf9a3c",
+  "staged_tree": "d4cd0fb03bf0f2319a496f674ad24e56d7ed6986",
+  "sha256": {
+    "materials/shared/align-first-env313.receipt": "6d5914db2675a4277169d7c84049f5489b293629c152e70c9e895bf647603153",
+    "materials/shared/align-newest-env312.receipt": "e3059b9b8fff70643ac6be5e881bbb000d3008a57c0ea7c437e9eef57f0b6e59",
+    "materials/shared/align-newest-env313.receipt": "e3059b9b8fff70643ac6be5e881bbb000d3008a57c0ea7c437e9eef57f0b6e59",
+    "materials/shared/align-newest-venv.receipt": "e3059b9b8fff70643ac6be5e881bbb000d3008a57c0ea7c437e9eef57f0b6e59",
+    "materials/shared/align-second-env313.receipt": "45871082400a3e26fa0b3b3a0bde4a815d9d3fb8b82c11031c2930de1b5ff4db",
+    "materials/shared/align-updated-env312.receipt": "b82dde5afb02d296593b20ebeba117ff4d09a8be0226dde259a3575609059ef0",
+    "materials/shared/align-updated-env313.receipt": "b82dde5afb02d296593b20ebeba117ff4d09a8be0226dde259a3575609059ef0",
+    "materials/shared/align-updated-venv.receipt": "b82dde5afb02d296593b20ebeba117ff4d09a8be0226dde259a3575609059ef0",
+    "materials/shared/edit-detail.patch": "47a15b0b8b47e532fb7627d07f9862d75a37f0b40c5027cb00437ac8ff0ff5ba",
+    "materials/shared/edit-detail.target": "2e8af9c2fe87cc85f58f3ec819d0c66ddaa786d107350c23305fe735e27c8859",
+    "materials/shared/gate.tree": "15183b2fe0ffd483fc530a47f7788f021798cd6732b1b793072905b899a55371",
+    "recover-index.py": "513c73e9d7bbf767bff4bdd33e7ef412e76d7ca61b9722703869e281ba60f311"
+  }
+}
