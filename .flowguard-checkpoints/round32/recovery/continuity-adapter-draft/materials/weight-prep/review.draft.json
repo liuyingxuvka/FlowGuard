@@ -1,0 +1,237 @@
+{
+  "status": "source-only independent review, no gate decision",
+  "reviewed_complete": false,
+  "reference": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "candidate": "a3af5be6c0b4c46c1a6f3fe2f2c3139ca9ac7550",
+  "prior_sha256": {
+    "cli_80.draft.json": "a90b11324e02b0b276d1cff0c89ea72611c62ca94cb7150679c369fcd5c5222b",
+    "forms_80.draft.json": "a0b83cdde47073c151026d9573f16530f04fbf030a51cde480cd567a17bd572d",
+    "diff.draft.json": "7609eb0ddf0a9e3f0de6d02b02fc9b72971c011f56370f19a6dee02143013921",
+    "forms_70.draft.json": "f05d480801d1569e9275ba084493551ba1a00499c677065ccf8bf8d17509e820"
+  },
+  "inherited": {
+    "reference": {
+      "forms-only": 51,
+      "forms-and-controls": 75,
+      "excluded": 11,
+      "citations": 7,
+      "controls": 24
+    },
+    "candidate": {
+      "forms-only": 52,
+      "forms-and-controls": 72,
+      "excluded": 19,
+      "citations": 7,
+      "controls": 20
+    },
+    "delta": {
+      "forms-only": 1,
+      "forms-and-controls": -3,
+      "excluded": 8,
+      "citations": 0,
+      "controls": -4
+    }
+  },
+  "independent": {
+    "reference": {
+      "forms-only": 52,
+      "forms-and-controls": 76,
+      "excluded": 11,
+      "citations": 8,
+      "controls": 24
+    },
+    "candidate": {
+      "forms-only": 53,
+      "forms-and-controls": 73,
+      "excluded": 19,
+      "citations": 8,
+      "controls": 20
+    },
+    "delta": {
+      "forms-only": 1,
+      "forms-and-controls": -3,
+      "excluded": 8,
+      "citations": 0,
+      "controls": -4
+    }
+  },
+  "cli_counts": {
+    "reference": {
+      "commands": 8,
+      "operations": 6,
+      "visible-scoped": 20,
+      "visible-distinct": 19,
+      "public-scoped": 21,
+      "public-distinct": 20,
+      "accepted-scoped": 22,
+      "accepted-distinct": 21
+    },
+    "candidate": {
+      "commands": 8,
+      "operations": 6,
+      "visible-scoped": 19,
+      "visible-distinct": 18,
+      "public-scoped": 20,
+      "public-distinct": 19,
+      "accepted-scoped": 21,
+      "accepted-distinct": 20
+    }
+  },
+  "same_revision_on_both_sides": {
+    "source.document": [
+      "source.document.sdk",
+      "source.document.catalog"
+    ],
+    "archive.request": "req add FILE [--id ID]"
+  },
+  "form_changes": [
+    {
+      "item": "catalog.rule.every-task",
+      "reference": null,
+      "candidate": "within_form_controls"
+    },
+    {
+      "item": "comment.rule.function",
+      "reference": null,
+      "candidate": "forms"
+    },
+    {
+      "item": "comment.rule.test",
+      "reference": null,
+      "candidate": "forms"
+    },
+    {
+      "item": "config.check_lines",
+      "reference": "forms",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "markdown.reference",
+      "reference": null,
+      "candidate": "forms"
+    },
+    {
+      "item": "sdk.rule.confirmed",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.overrides",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.supersedes",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.total",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.uses",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.states",
+      "reference": "forms",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "setup.owner-region",
+      "reference": null,
+      "candidate": "read_only_or_out_of_scope"
+    }
+  ],
+  "reviewed_source_lines": {
+    "reference": {
+      "flowguard/intent/cli.py": {
+        "operation": 4661,
+        "file": 4662,
+        "optional_id": 4663,
+        "store_request": 4566,
+        "store_choice": 4553
+      },
+      "flowguard/map/requests.py": {
+        "automatic_id": 134,
+        "id_digest": 137,
+        "fold": 730,
+        "elision": 732,
+        "exact": 751
+      },
+      "flowguard/intent/sources.py": {
+        "document_pattern": 38,
+        "strict": 50,
+        "strict_parse": 107,
+        "split": 122,
+        "sdk": 127,
+        "rule": 481,
+        "known": 548,
+        "validator": 492,
+        "match": 746,
+        "legacy": 739
+      },
+      "tests/test_requests.py": {
+        "omitted_id": 159
+      },
+      "tests/intent_engine/test_sources_strict.py": {
+        "document": 121,
+        "parsed": 67
+      }
+    },
+    "candidate": {
+      "flowguard/intent/cli.py": {
+        "operation": 5317,
+        "file": 5318,
+        "optional_id": 5319,
+        "store_request": 5215,
+        "store_choice": 5201
+      },
+      "flowguard/map/requests.py": {
+        "automatic_id": 134,
+        "id_digest": 137,
+        "fold": 731,
+        "elision": 733,
+        "exact": 752
+      },
+      "flowguard/intent/sources.py": {
+        "document_pattern": 41,
+        "strict": 53,
+        "strict_parse": 110,
+        "split": 125,
+        "sdk": 130,
+        "rule": 580,
+        "known": 651,
+        "validator": 593,
+        "match": 870,
+        "legacy": 863
+      },
+      "tests/test_requests.py": {
+        "omitted_id": 159
+      },
+      "tests/intent_engine/test_sources_strict.py": {
+        "document": 121,
+        "parsed": 67
+      }
+    }
+  },
+  "source_sha256": {
+    "reference": {
+      "flowguard/intent/cli.py": "658763fce8d5d036071a51eaec8d6583003f80ce94b36a13104373b521aa35e7",
+      "flowguard/map/requests.py": "0a2e2189ab01f1669a66dc7c4db46588db15aca9129963384da83327e669074a",
+      "flowguard/intent/sources.py": "e9815b4c123aed2bb6a4d1235ef8d5dbbb580da11f2383fad50fcdebaa006bfd",
+      "tests/test_requests.py": "5f3e0177b7795ba268cebf47ce45ef89f953a5639b8974e7d0fde4b838f90866",
+      "tests/intent_engine/test_sources_strict.py": "7df2f0c48ef20bee596d76ef6fb55d0830fdbd353a6235051a587750c54cce6f"
+    },
+    "candidate": {
+      "flowguard/intent/cli.py": "b1382e1571327a203cac8e4512ea9caab1ff8ac312233425195615b53534bfd7",
+      "flowguard/map/requests.py": "a83d457477c030b8144ee08c993d5e2399513a29ee120771ffb449158ca55e20",
+      "flowguard/intent/sources.py": "b408dd6d150a9374fbee94da321a086210057c6b678e1976b3bb78b2512928f9",
+      "tests/test_requests.py": "e980834fdb90188a28b94110ced4890925c7bed3816bdaf0764cc590dd2d7e7e",
+      "tests/intent_engine/test_sources_strict.py": "586eccd3e652184e985dd408d409804390b05fa2218bdc0dad7e250dcbcf0ec0"
+    }
+  }
+}

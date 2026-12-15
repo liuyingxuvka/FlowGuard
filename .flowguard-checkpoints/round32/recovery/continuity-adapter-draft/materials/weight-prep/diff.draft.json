@@ -1,0 +1,1095 @@
+{
+  "status": "draft, static source inspection only, completeness review outstanding",
+  "reviewed_complete": false,
+  "reference": "1978ef770b86001ab427941ea8888c304fefbe3d",
+  "candidate": "a3af5be6c0b4c46c1a6f3fe2f2c3139ca9ac7550",
+  "input_sha256": {
+    "cli_70.draft.json": "22862a06911519533d9bc489d05e6d79687a2854816cc1600bd7ca1f8cca3660",
+    "forms_70.draft.json": "f05d480801d1569e9275ba084493551ba1a00499c677065ccf8bf8d17509e820"
+  },
+  "cli_counts": {
+    "reference": {
+      "commands": 8,
+      "operations": 6,
+      "visible-scoped": 20,
+      "visible-distinct": 19,
+      "public-scoped": 21,
+      "public-distinct": 20,
+      "accepted-scoped": 22,
+      "accepted-distinct": 21
+    },
+    "candidate": {
+      "commands": 8,
+      "operations": 6,
+      "visible-scoped": 19,
+      "visible-distinct": 18,
+      "public-scoped": 20,
+      "public-distinct": 19,
+      "accepted-scoped": 21,
+      "accepted-distinct": 20
+    }
+  },
+  "command_changes": {},
+  "operations_changed": false,
+  "parser_changes": [
+    {
+      "item": "check --deep",
+      "reference": "visible_options",
+      "candidate": "refusal_only_options"
+    },
+    {
+      "item": "new-task task",
+      "reference": null,
+      "candidate": "positionals"
+    }
+  ],
+  "adapter_review": "pytest still parses --flowguard-deep but rejects it in configuration",
+  "form_counts": {
+    "reference": {
+      "forms-only": 51,
+      "forms-and-controls": 75,
+      "excluded": 11
+    },
+    "candidate": {
+      "forms-only": 52,
+      "forms-and-controls": 72,
+      "excluded": 19
+    }
+  },
+  "form_changes": [
+    {
+      "item": "catalog.rule.every-task",
+      "reference": null,
+      "candidate": "within_form_controls"
+    },
+    {
+      "item": "comment.rule.function",
+      "reference": null,
+      "candidate": "forms"
+    },
+    {
+      "item": "comment.rule.test",
+      "reference": null,
+      "candidate": "forms"
+    },
+    {
+      "item": "config.check_lines",
+      "reference": "forms",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "markdown.reference",
+      "reference": null,
+      "candidate": "forms"
+    },
+    {
+      "item": "sdk.rule.confirmed",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.overrides",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.supersedes",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.total",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.rule.uses",
+      "reference": "within_form_controls",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "sdk.states",
+      "reference": "forms",
+      "candidate": "read_only_or_out_of_scope"
+    },
+    {
+      "item": "setup.owner-region",
+      "reference": null,
+      "candidate": "read_only_or_out_of_scope"
+    }
+  ],
+  "changed_within_same_group": [
+    "comment.observed.calibrated-by",
+    "sdk.rule.equivalent"
+  ],
+  "extracted_facts": {
+    "reference": {
+      "configuration": {
+        "roots": "an array of strings",
+        "intent": "a string",
+        "exclude": "an array of strings",
+        "authority_docs": "an array of strings",
+        "screen_lines": "an integer",
+        "check_lines": "an integer",
+        "skip_policy": "a string",
+        "propagate": "an array of strings",
+        "archives": "an array of strings",
+        "ledger.paths": "an array of nonempty strings",
+        "ledger.exclude": "an array of nonempty strings"
+      },
+      "sdk": [
+        "D",
+        "IntentError",
+        "Refused",
+        "row",
+        "rule",
+        "states",
+        "flow",
+        "Node",
+        "Read",
+        "Relation"
+      ],
+      "api_exports": [
+        "rule",
+        "row",
+        "states",
+        "flow",
+        "Node",
+        "Read",
+        "Relation",
+        "Refused",
+        "IntentError",
+        "D",
+        "date",
+        "datetime",
+        "timedelta"
+      ],
+      "rule_parameters": [
+        "id",
+        "decides",
+        "source",
+        "fields",
+        "overrides",
+        "supersedes",
+        "total",
+        "uses",
+        "confirmed",
+        "equivalent",
+        "quote",
+        "anchor"
+      ],
+      "keyword_only": [],
+      "extras": [],
+      "catalog_required": [
+        "text",
+        "source"
+      ],
+      "catalog_optional": [],
+      "known_actions": [
+        "leave",
+        "ask",
+        "fix",
+        "ignore",
+        "reviewed"
+      ],
+      "known_fields": [
+        "sites",
+        "why",
+        "act",
+        "ask",
+        "asked",
+        "fix",
+        "source",
+        "finding",
+        "evidence",
+        "reviewed_at",
+        "fingerprint"
+      ],
+      "ledger_fields": [
+        "count",
+        "reason",
+        "rule"
+      ],
+      "ledger_review": "reviewed",
+      "ledger_legacy": "(LEGACY_RULE, '旧账')",
+      "generate": [
+        "fields",
+        "values",
+        "functions",
+        "constants"
+      ],
+      "archive": {
+        "KINDS": [
+          "adoption",
+          "choice",
+          "glossary",
+          "request"
+        ],
+        "REPLIES": [
+          "selected",
+          "typed"
+        ],
+        "CHOICE_FIELDS": [
+          "offer",
+          "picked",
+          "reply"
+        ],
+        "RETIRE_FIELDS": [
+          "id",
+          "kind",
+          "not_owner",
+          "request_sha256",
+          "retired"
+        ]
+      },
+      "extensions": {
+        ".py": "python",
+        ".js": "javascript",
+        ".jsx": "javascript",
+        ".mjs": "javascript",
+        ".cjs": "javascript",
+        ".ts": "typescript",
+        ".mts": "typescript",
+        ".cts": "typescript",
+        ".tsx": "tsx",
+        ".c": "c",
+        ".h": "c",
+        ".cpp": "cpp",
+        ".cc": "cpp",
+        ".cxx": "cpp",
+        ".hpp": "cpp",
+        ".hh": "cpp",
+        ".hxx": "cpp",
+        ".cs": "csharp",
+        ".prisma": "prisma",
+        ".sql": "sql"
+      },
+      "comment_tokens_including_retired": [
+        "sensor",
+        "states",
+        "event",
+        "owner",
+        "same",
+        "together",
+        "writers"
+      ]
+    },
+    "candidate": {
+      "configuration": {
+        "roots": "an array of strings",
+        "intent": "a string",
+        "exclude": "an array of strings",
+        "authority_docs": "an array of strings",
+        "screen_lines": "an integer",
+        "skip_policy": "a string",
+        "propagate": "an array of strings",
+        "archives": "an array of strings",
+        "ledger.paths": "an array of nonempty strings",
+        "ledger.exclude": "an array of nonempty strings"
+      },
+      "sdk": [
+        "D",
+        "IntentError",
+        "Refused",
+        "row",
+        "rule",
+        "flow",
+        "Node",
+        "Read",
+        "Relation"
+      ],
+      "api_exports": [
+        "rule",
+        "row",
+        "flow",
+        "Node",
+        "Read",
+        "Relation",
+        "Refused",
+        "IntentError",
+        "D",
+        "date",
+        "datetime",
+        "timedelta"
+      ],
+      "rule_parameters": [
+        "id",
+        "decides",
+        "source",
+        "fields",
+        "equivalent",
+        "quote",
+        "anchor"
+      ],
+      "keyword_only": [
+        "equivalent",
+        "quote",
+        "anchor"
+      ],
+      "extras": [
+        "legacy",
+        "options"
+      ],
+      "catalog_required": [
+        "text",
+        "source"
+      ],
+      "catalog_optional": [
+        "every_task"
+      ],
+      "known_actions": [
+        "leave",
+        "ask",
+        "fix",
+        "ignore",
+        "reviewed"
+      ],
+      "known_fields": [
+        "sites",
+        "why",
+        "act",
+        "ask",
+        "asked",
+        "fix",
+        "source",
+        "finding",
+        "evidence",
+        "reviewed_at",
+        "fingerprint"
+      ],
+      "ledger_fields": [
+        "count",
+        "reason",
+        "rule"
+      ],
+      "ledger_review": "reviewed",
+      "ledger_legacy": "(LEGACY_RULE, '旧账')",
+      "generate": [
+        "fields",
+        "values",
+        "functions",
+        "constants"
+      ],
+      "archive": {
+        "KINDS": [
+          "adoption",
+          "choice",
+          "glossary",
+          "request"
+        ],
+        "REPLIES": [
+          "selected",
+          "typed"
+        ],
+        "CHOICE_FIELDS": [
+          "offer",
+          "picked",
+          "reply"
+        ],
+        "RETIRE_FIELDS": [
+          "id",
+          "kind",
+          "not_owner",
+          "request_sha256",
+          "retired"
+        ]
+      },
+      "extensions": {
+        ".py": "python",
+        ".js": "javascript",
+        ".jsx": "javascript",
+        ".mjs": "javascript",
+        ".cjs": "javascript",
+        ".ts": "typescript",
+        ".mts": "typescript",
+        ".cts": "typescript",
+        ".tsx": "tsx",
+        ".prisma": "prisma",
+        ".sql": "sql"
+      },
+      "comment_tokens_including_retired": [
+        "sensor",
+        "states",
+        "event",
+        "owner",
+        "same",
+        "together",
+        "writers",
+        "rule"
+      ]
+    }
+  },
+  "owner_definition_lines": {
+    "reference": {
+      "config.roots": {
+        "load_config": 77
+      },
+      "config.intent": {
+        "load_config": 77
+      },
+      "config.exclude": {
+        "load_config": 77
+      },
+      "config.authority_docs": {
+        "load_config": 77
+      },
+      "config.screen_lines": {
+        "load_config": 77
+      },
+      "config.check_lines": {
+        "load_config": 77
+      },
+      "config.skip_policy": {
+        "load_config": 77
+      },
+      "config.propagate": {
+        "load_config": 77
+      },
+      "config.archives": {
+        "load_config": 77
+      },
+      "config.ledger.paths": {
+        "load_config": 77
+      },
+      "config.ledger.exclude": {
+        "load_config": 77
+      },
+      "comment.same.function": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.same.reference": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.same.literal": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.writers": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.together": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.states": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.event": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "markdown.about": {
+        "markers": 95,
+        "regions": 592,
+        "generated": 614
+      },
+      "markdown.generate.fields": {
+        "markers": 95,
+        "regions": 592,
+        "generated": 614
+      },
+      "markdown.generate.values": {
+        "markers": 95,
+        "regions": 592,
+        "generated": 614
+      },
+      "markdown.generate.functions": {
+        "markers": 95,
+        "regions": 592,
+        "generated": 614
+      },
+      "markdown.generate.constants": {
+        "markers": 95,
+        "regions": 592,
+        "generated": 614
+      },
+      "sdk.rule": {
+        "rule": 213
+      },
+      "sdk.row": {
+        "row": 108,
+        "Rule.rows": 187
+      },
+      "sdk.refused": {
+        "Refused": 68
+      },
+      "sdk.states": {
+        "states": 246
+      },
+      "sdk.flow": {
+        "flow": 222
+      },
+      "sdk.flow.node": {
+        "Node": 23
+      },
+      "sdk.flow.read": {
+        "Read": 42
+      },
+      "sdk.flow.relation": {
+        "Relation": 61
+      },
+      "source.catalog-ref": {
+        "parse": 98
+      },
+      "source.exact-request": {
+        "parse": 98
+      },
+      "source.picked": {
+        "parse": 98
+      },
+      "source.document": {
+        "parse": 98
+      },
+      "source.legacy-owner": {
+        "parse": 98
+      },
+      "source.assumed": {
+        "parse": 98
+      },
+      "source.lesson": {
+        "parse": 98
+      },
+      "catalog.rule": {
+        "_rule_entry": 473
+      },
+      "catalog.known.leave": {
+        "_known_entry": 499,
+        "add_known": 1359
+      },
+      "catalog.known.ask": {
+        "_known_entry": 499,
+        "add_known": 1359
+      },
+      "catalog.known.fix": {
+        "_known_entry": 499,
+        "add_known": 1359
+      },
+      "catalog.known.ignore": {
+        "_known_entry": 499,
+        "add_known": 1359
+      },
+      "catalog.known.reviewed": {
+        "_known_entry": 499,
+        "add_known": 1359
+      },
+      "ledger.listed": {
+        "parse": 490,
+        "evaluate": 902
+      },
+      "ledger.legacy-reviewed": {
+        "parse": 490,
+        "evaluate": 902
+      },
+      "archive.request": {
+        "store_request": 31
+      },
+      "archive.typed-choice": {
+        "store_choice": 51
+      },
+      "archive.selected-choice": {
+        "store_choice": 51
+      },
+      "archive.supersession": {
+        "store_request": 31,
+        "store_choice": 51
+      },
+      "archive.retirement": {
+        "retire_request": 421
+      },
+      "comment.same.inputs-context": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.same.parameter-alias": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.same.output": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.same.projection": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.same.fields": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.observed.calibrated-by": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.together.operation": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.together.partner-literal": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "comment.together.exception": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "sdk.rule.overrides": {
+        "rule": 213
+      },
+      "sdk.rule.supersedes": {
+        "rule": 213
+      },
+      "sdk.rule.total": {
+        "rule": 213
+      },
+      "sdk.rule.uses": {
+        "rule": 213
+      },
+      "sdk.rule.confirmed": {
+        "rule": 213
+      },
+      "sdk.rule.equivalent": {
+        "rule": 213
+      },
+      "sdk.rule.quote": {
+        "rule": 213
+      },
+      "sdk.rule.anchor": {
+        "rule": 213
+      },
+      "sdk.row.retired": {
+        "row": 108,
+        "Rule.live_rows": 200
+      },
+      "catalog.known-site-symbol": {
+        "_known_entry": 499
+      },
+      "catalog.known-site-document": {
+        "_known_entry": 499
+      },
+      "catalog.known-finding": {
+        "_known_entry": 499
+      },
+      "catalog.known-fix-text": {
+        "_known_entry": 499
+      },
+      "catalog.known-asked": {
+        "_known_entry": 499
+      },
+      "catalog.known-source": {
+        "_known_entry": 499
+      },
+      "source.sensor-owner": {
+        "source_facts": 592,
+        "foreign_owners": 839
+      },
+      "sdk.removed-5": {
+        "REMOVED": 35
+      },
+      "ledger.old-sections": {
+        "REMOVED_SECTIONS": 69
+      },
+      "ledger.legacy-seed": {
+        "parse": 490,
+        "evaluate": 902
+      },
+      "known.review-proof": {
+        "_new_review": 1487
+      },
+      "archive.raw": {},
+      "docs.generated-body": {
+        "rewrite": 732
+      },
+      "setup.integration": {
+        "init": 4354
+      },
+      "cache": {},
+      "native.settings": {
+        "config_roots": 50
+      },
+      "sdk.value-helper": {}
+    },
+    "candidate": {
+      "config.roots": {
+        "load_config": 76
+      },
+      "config.intent": {
+        "load_config": 76
+      },
+      "config.exclude": {
+        "load_config": 76
+      },
+      "config.authority_docs": {
+        "load_config": 76
+      },
+      "config.screen_lines": {
+        "load_config": 76
+      },
+      "config.skip_policy": {
+        "load_config": 76
+      },
+      "config.propagate": {
+        "load_config": 76
+      },
+      "config.archives": {
+        "load_config": 76
+      },
+      "config.ledger.paths": {
+        "load_config": 76
+      },
+      "config.ledger.exclude": {
+        "load_config": 76
+      },
+      "comment.same.function": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.same.reference": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.same.literal": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.writers": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.together": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.states": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.event": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "markdown.about": {
+        "markers": 503,
+        "regions": 1309,
+        "generated": 1352
+      },
+      "markdown.generate.fields": {
+        "markers": 503,
+        "regions": 1309,
+        "generated": 1352
+      },
+      "markdown.generate.values": {
+        "markers": 503,
+        "regions": 1309,
+        "generated": 1352
+      },
+      "markdown.generate.functions": {
+        "markers": 503,
+        "regions": 1309,
+        "generated": 1352
+      },
+      "markdown.generate.constants": {
+        "markers": 503,
+        "regions": 1309,
+        "generated": 1352
+      },
+      "sdk.rule": {
+        "rule": 237
+      },
+      "sdk.row": {
+        "row": 140,
+        "Rule.rows": 211
+      },
+      "sdk.refused": {
+        "Refused": 100
+      },
+      "sdk.flow": {
+        "flow": 251
+      },
+      "sdk.flow.node": {
+        "Node": 24
+      },
+      "sdk.flow.read": {
+        "Read": 43
+      },
+      "sdk.flow.relation": {
+        "Relation": 62
+      },
+      "source.catalog-ref": {
+        "parse": 101
+      },
+      "source.exact-request": {
+        "parse": 101
+      },
+      "source.picked": {
+        "parse": 101
+      },
+      "source.document": {
+        "parse": 101
+      },
+      "source.legacy-owner": {
+        "parse": 101
+      },
+      "source.assumed": {
+        "parse": 101
+      },
+      "source.lesson": {
+        "parse": 101
+      },
+      "catalog.rule": {
+        "_rule_entry": 570
+      },
+      "catalog.known.leave": {
+        "_known_entry": 600,
+        "add_known": 2437
+      },
+      "catalog.known.ask": {
+        "_known_entry": 600,
+        "add_known": 2437
+      },
+      "catalog.known.fix": {
+        "_known_entry": 600,
+        "add_known": 2437
+      },
+      "catalog.known.ignore": {
+        "_known_entry": 600,
+        "add_known": 2437
+      },
+      "catalog.known.reviewed": {
+        "_known_entry": 600,
+        "add_known": 2437
+      },
+      "ledger.listed": {
+        "parse": 618,
+        "evaluate": 1003
+      },
+      "ledger.legacy-reviewed": {
+        "parse": 618,
+        "evaluate": 1003
+      },
+      "archive.request": {
+        "store_request": 31
+      },
+      "archive.typed-choice": {
+        "store_choice": 51
+      },
+      "archive.selected-choice": {
+        "store_choice": 51
+      },
+      "archive.supersession": {
+        "store_request": 31,
+        "store_choice": 51
+      },
+      "archive.retirement": {
+        "retire_request": 411
+      },
+      "comment.rule.function": {
+        "_linked": 1940,
+        "linked_catalog": 1981
+      },
+      "comment.rule.test": {
+        "_linked": 1940,
+        "_test_name": 1909
+      },
+      "markdown.reference": {
+        "_reference": 546,
+        "_reference_notes": 737
+      },
+      "comment.same.inputs-context": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.same.parameter-alias": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.same.output": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.same.projection": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.same.fields": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.observed.calibrated-by": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.together.operation": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.together.partner-literal": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "comment.together.exception": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "sdk.rule.equivalent": {
+        "rule": 237
+      },
+      "sdk.rule.quote": {
+        "rule": 237
+      },
+      "sdk.rule.anchor": {
+        "rule": 237
+      },
+      "sdk.row.retired": {
+        "row": 140,
+        "Rule.live_rows": 224
+      },
+      "catalog.known-site-symbol": {
+        "_known_entry": 600
+      },
+      "catalog.known-site-document": {
+        "_known_entry": 600
+      },
+      "catalog.known-finding": {
+        "_known_entry": 600
+      },
+      "catalog.known-fix-text": {
+        "_known_entry": 600
+      },
+      "catalog.known-asked": {
+        "_known_entry": 600
+      },
+      "catalog.known-source": {
+        "_known_entry": 600
+      },
+      "catalog.rule.every-task": {
+        "_rule_entry": 570
+      },
+      "source.sensor-owner": {
+        "source_facts": 729,
+        "foreign_owners": 992
+      },
+      "sdk.removed-5": {
+        "REMOVED": 58
+      },
+      "ledger.old-sections": {
+        "REMOVED_SECTIONS": 69
+      },
+      "ledger.legacy-seed": {
+        "parse": 618,
+        "evaluate": 1003
+      },
+      "known.review-proof": {
+        "_new_review": 2570
+      },
+      "archive.raw": {},
+      "docs.generated-body": {
+        "rewrite": 1471
+      },
+      "setup.integration": {
+        "init": 4916
+      },
+      "cache": {},
+      "native.settings": {
+        "config_roots": 50
+      },
+      "sdk.value-helper": {},
+      "config.check_lines": {
+        "project_config": 412
+      },
+      "sdk.states": {
+        "REMOVED": 58
+      },
+      "sdk.rule.overrides": {
+        "_RETIRED_RULE_OPTIONS": 35
+      },
+      "sdk.rule.supersedes": {
+        "_RETIRED_RULE_OPTIONS": 35
+      },
+      "sdk.rule.total": {
+        "_RETIRED_RULE_OPTIONS": 35
+      },
+      "sdk.rule.uses": {
+        "_RETIRED_RULE_OPTIONS": 35
+      },
+      "sdk.rule.confirmed": {
+        "_RETIRED_RULE_OPTIONS": 35
+      },
+      "setup.owner-region": {
+        "owner_region": 173,
+        "replace_owner_region": 366
+      }
+    }
+  },
+  "public_input_sha256": {
+    "reference": {
+      "flowguard/intent/cli.py": "658763fce8d5d036071a51eaec8d6583003f80ce94b36a13104373b521aa35e7",
+      "pyproject.toml": "fc7212f6b62e47f887186f5e2cf149d5f4124490abb64eafd03fd8873dea4b1d",
+      "flowguard/__main__.py": "980f9ad508d3fd96d9f9d4ba4ec27563fb3a3c568a46c041c6014bd436166390",
+      "flowguard/intent/plugin.py": "392e0b536e35f39d473df1d292a7cc467ed20d06f53e0db6c038bf04156d0255",
+      "flowguard/intent/vitest.py": "a0d568dcc8488fa41e068b9ec7052da55ecc7cb0fe0ff4109ae924b47ff52a65",
+      "flowguard/structure/store.py": "b27e0aa55bb07ca679567edbbb27de061d7d653826510584dccb5b56c0035334",
+      "flowguard/intent/config.py": "284f4b1e9a91f5a8ea13dbd00ce1b15149772b1b0ac7879bb518eebde9a9b101",
+      "flowguard/intent/api.py": "75fa815e8b561665a8239bdaf82152c7cce13a735b7539ffbd684faa6b35c796",
+      "flowguard/intent/sources.py": "e9815b4c123aed2bb6a4d1235ef8d5dbbb580da11f2383fad50fcdebaa006bfd",
+      "flowguard/intent/__init__.py": "09eec78eed411af3f0d37770281f16d7c83da08c62377c90704982cd636d924f",
+      "flowguard/intent/ledger.py": "6326194f26ee5f5739ff6d4fe18fdbc02f19bef4db504685006f7d3103ff5bad",
+      "flowguard/intent/docs.py": "81680974868146f47bf22663fc3c20570383e3533d95577bdc187d989a2055fa",
+      "flowguard/map/requests.py": "0a2e2189ab01f1669a66dc7c4db46588db15aca9129963384da83327e669074a",
+      "flowguard/structure/readers/registry.py": "a283fe242899d62f5a335a36655bd6bdb58fc2d793c0c3dddab64ca3ec4b3151",
+      "flowguard/intent/anchor_syntax.py": "01f2291c98f47e38ca0bc8e85a706c3b0cd4964f8b6d46e0a92f38a3f4f456cb",
+      "tests/intent_engine/test_excluded_files.py": "ce27bf12c000e23bd58f9207e521a907c3dae9f063eb4ebdcf8b892f4a5b0f19",
+      "tests/intent_engine/test_ledger.py": "76c718a4c5e52cfdbf4d7e33fea9ab92f2045fbb841b9eb7c4fecd34605beae2",
+      "tests/intent_engine/test_anchors.py": "c7bb90b4392877321bdf6e0f2f1b425f5f7f494bb157a0184a61e46a8561e494",
+      "tests/intent_engine/test_docs.py": "fe4c8ca828618b363210a6a2a2b69dc6e346d2ef667aa85ff988a467c0b616e1",
+      "tests/intent_engine/test_engine.py": "3cfbedc0d867829b515c33b7cf26168cb1017ba1fac096f5cffb6a1a79671034",
+      "tests/intent_engine/test_flow_model.py": "59e468a029a34ca6f437895412b204636f868a0bb4a1689c5fe28e8eebb1e2fe",
+      "flowguard/intent/flow.py": "81df9e4239611c05628773b604a921cf090e466c2c7368719ac5e297109b62e2",
+      "tests/intent_engine/test_flow_lower_projection.py": "eb0268572322ad90a038ba7254ef1af66ce667a556751f0e32963721c718dbca",
+      "tests/intent_engine/test_sources_strict.py": "7df2f0c48ef20bee596d76ef6fb55d0830fdbd353a6235051a587750c54cce6f",
+      "tests/intent_engine/test_catalog.py": "f13dc33618189e264353adcaf3cef2cba3b7aabfa7a788209140f3f8d804f021",
+      "tests/test_owner_archive.py": "ba00cfeb7aa020f599dfca14f993772b85f2144f6f768743095e9d50508c07cf",
+      "flowguard/intent/cache.py": "87bc337a2e6156fecce2bad450c816764eaa17386477665c8cf3dd1c2909753e",
+      "flowguard/structure/roots.py": "92a2663c189d1131b7e584935ef8470a81f5529a6f7526c3da440e1c42164d4b"
+    },
+    "candidate": {
+      "flowguard/intent/cli.py": "b1382e1571327a203cac8e4512ea9caab1ff8ac312233425195615b53534bfd7",
+      "pyproject.toml": "00725d3a7d2cce89e5693d80faa4711f2cff401400a7cee799d874c53c5b6f74",
+      "flowguard/__main__.py": "980f9ad508d3fd96d9f9d4ba4ec27563fb3a3c568a46c041c6014bd436166390",
+      "flowguard/intent/plugin.py": "f0189cc1daaf344766591a39a3aee8ec72bd3f69f596462316bbe55988538e27",
+      "flowguard/intent/vitest.py": "9a9cc15b2a7abe1497391db4a59a6fcf8f265a7ab604f392976bee941cb9f807",
+      "flowguard/structure/store.py": "4c74a8d1d2060f050104be02f2f1c5a2e13919300b8daf68afe07afd9747b3ee",
+      "flowguard/intent/config.py": "cc0d74c1d2e228122877a64b04dc2edf2de0729dbfb6b35f0333854ef47c46d1",
+      "flowguard/intent/api.py": "3335a4da5aae3a5804b0b414a0f01a5043644985dbb3cb08533f26819cf15b36",
+      "flowguard/intent/sources.py": "b408dd6d150a9374fbee94da321a086210057c6b678e1976b3bb78b2512928f9",
+      "flowguard/intent/__init__.py": "7f495b348911a3a5ed7ed71575d7814c32306f2758835dd25ae26ddaa77a104a",
+      "flowguard/intent/ledger.py": "0caf16af0802d22e3688e3c594b5a7bbc310c6b35459dd5043a59c2e6779468c",
+      "flowguard/intent/docs.py": "3e6115c99cab58c17eb20a30eac0b3eb97dc1795cc770e109510a4a88fd385e0",
+      "flowguard/map/requests.py": "a83d457477c030b8144ee08c993d5e2399513a29ee120771ffb449158ca55e20",
+      "flowguard/structure/readers/registry.py": "ee3137898fdf132163c5643b17f730ab8098a19668022186a5b0dfedf5da74da",
+      "flowguard/intent/anchor_syntax.py": "43c9f70942739a8abb4b133636794d405aa70e5e81a83ba301c944e78826faa6",
+      "flowguard/structure/readers/ecma.py": "d4ee7a589311397ba853a3cda3091e4e9e2167c4ef4f2d505b9e23f0997d0154",
+      "tests/intent_engine/test_excluded_files.py": "686fedf4570afca343ab2b8e1d92be3311af93f1a150a95b9a5fa6bbad82d95c",
+      "tests/intent_engine/test_ledger.py": "dcd0170cadd6fd20976124d79db59242f85ca7fc2d3825a63a44cce629466e69",
+      "tests/intent_engine/test_anchors.py": "c7bb90b4392877321bdf6e0f2f1b425f5f7f494bb157a0184a61e46a8561e494",
+      "tests/intent_engine/test_docs.py": "f50a09b512c39ae8bad0be6561bda0d5adb193ce671b751c02ec1d2299503b81",
+      "tests/intent_engine/test_engine.py": "e03f23eee7856102d8063626d26e6b678ceb882dfb5037a595e2d7efe0ba3c94",
+      "tests/intent_engine/test_flow_model.py": "41c89766014f93de08fb75fcd815a3c9e228118066c642eff325e67a1162ea2f",
+      "flowguard/intent/flow.py": "d9f3e9e663be64a95e19fec5ef261b7f82eccc4de5fae2bfe3320ff7c7facbaf",
+      "tests/intent_engine/test_flow_lower_projection.py": "046d735b83c071b6d251477758c6d99182eeca6c4b1f873ee4a010dccece01ae",
+      "tests/intent_engine/test_sources_strict.py": "586eccd3e652184e985dd408d409804390b05fa2218bdc0dad7e250dcbcf0ec0",
+      "tests/intent_engine/test_catalog.py": "daf53fd5dc6785fd4c55eced149e862934c25823787a2b6082a01cefa12bb878",
+      "tests/test_owner_archive.py": "62f25d63a6bae72aed79a04ca04855ea38884225f5c7b6dd35115b9475def431",
+      "tests/intent_engine/test_rule_pointers.py": "b6e9643cf353dd5b54bb54b4c448e0bc0f7c940bfdfced6433e0e0e9612859df",
+      "tests/intent_engine/test_reference_docs.py": "06455ffc5aa5c9c81ac735f6d0c32b0a901dab522be5d85a69775a2ac07763ec",
+      "tests/intent_engine/test_named_tests.py": "0f1cd5cd3cc9f114b203a3ff0c477d9da19d8dc83fcb7fb8f68b5bbd8b232995",
+      "tests/intent_engine/test_retired_bindings.py": "a06b6a014e78322cf57672d89c5d1dae2d064dbb7c33cbe2b88a35b00b45e418",
+      "tests/intent_engine/test_saved_keys_80.py": "c6d24b2c54cac9953c8d58bb771532457585b0d0c56b480b0b5c4382ad130934",
+      "flowguard/intent/cache.py": "d97ac29f98313d0cab304aa2e86b3791d6d949a93abcbc1c2cfae2d4b5c3711e",
+      "flowguard/structure/roots.py": "92a2663c189d1131b7e584935ef8470a81f5529a6f7526c3da440e1c42164d4b"
+    }
+  }
+}

@@ -1,0 +1,277 @@
+{
+  "source": "a3af5be6c0b4c46c1a6f3fe2f2c3139ca9ac7550",
+  "status": "draft, static source inspection only, completeness review outstanding",
+  "entry_points": [
+    "python -m flowguard",
+    "flowguard"
+  ],
+  "bare_entry_behavior": "brief without new-task",
+  "command_names": [
+    "show",
+    "check",
+    "init",
+    "new-task",
+    "ledger",
+    "req",
+    "docs",
+    "known"
+  ],
+  "operations": [
+    {
+      "scope": "known",
+      "name": "add",
+      "line": 5302
+    },
+    {
+      "scope": "ledger",
+      "name": "init",
+      "line": 5313
+    },
+    {
+      "scope": "ledger",
+      "name": "check",
+      "line": 5314
+    },
+    {
+      "scope": "req",
+      "name": "add",
+      "line": 5317
+    },
+    {
+      "scope": "req",
+      "name": "list",
+      "line": 5329
+    },
+    {
+      "scope": "req",
+      "name": "retire",
+      "line": 5330
+    }
+  ],
+  "positionals": [
+    {
+      "scope": "show",
+      "spelling": "query",
+      "line": 5278
+    },
+    {
+      "scope": "new-task",
+      "spelling": "task",
+      "line": 5297
+    },
+    {
+      "scope": "known add",
+      "spelling": "finding",
+      "line": 5303
+    },
+    {
+      "scope": "req add",
+      "spelling": "file",
+      "line": 5318
+    },
+    {
+      "scope": "req retire",
+      "spelling": "identifier",
+      "line": 5331
+    }
+  ],
+  "visible_options": [
+    {
+      "scope": "",
+      "spelling": "--version",
+      "line": 5273
+    },
+    {
+      "scope": "show",
+      "spelling": "--full",
+      "line": 5282
+    },
+    {
+      "scope": "show",
+      "spelling": "--last",
+      "line": 5283
+    },
+    {
+      "scope": "check",
+      "spelling": "--all",
+      "line": 5285
+    },
+    {
+      "scope": "check",
+      "spelling": "--base",
+      "line": 5290
+    },
+    {
+      "scope": "check",
+      "spelling": "--static",
+      "line": 5292
+    },
+    {
+      "scope": "known add",
+      "spelling": "--act",
+      "line": 5305
+    },
+    {
+      "scope": "known add",
+      "spelling": "--why",
+      "line": 5306
+    },
+    {
+      "scope": "known add",
+      "spelling": "--evidence",
+      "line": 5307
+    },
+    {
+      "scope": "known add",
+      "spelling": "--ask",
+      "line": 5308
+    },
+    {
+      "scope": "known add",
+      "spelling": "--id",
+      "line": 5309
+    },
+    {
+      "scope": "known add",
+      "spelling": "--site",
+      "line": 5310
+    },
+    {
+      "scope": "req add",
+      "spelling": "--id",
+      "line": 5319
+    },
+    {
+      "scope": "req add",
+      "spelling": "--supersedes",
+      "line": 5322
+    },
+    {
+      "scope": "req add",
+      "spelling": "--offer",
+      "line": 5323
+    },
+    {
+      "scope": "req add",
+      "spelling": "--picked",
+      "line": 5325
+    },
+    {
+      "scope": "req add",
+      "spelling": "--selected",
+      "line": 5327
+    },
+    {
+      "scope": "req retire",
+      "spelling": "--not-owner",
+      "line": 5332
+    },
+    {
+      "scope": "req retire",
+      "spelling": "--note",
+      "line": 5333
+    }
+  ],
+  "manually_parsed_public_options": [
+    {
+      "scope": "",
+      "spelling": "--root",
+      "line": 5266,
+      "takes": "project directory"
+    }
+  ],
+  "compatibility_only_options": [
+    {
+      "scope": "req add",
+      "spelling": "--kind",
+      "line": 5320,
+      "accepted_value": "request",
+      "removed_values": [
+        "glossary",
+        "adoption"
+      ]
+    }
+  ],
+  "refusal_only_options": [
+    {
+      "scope": "show",
+      "spelling": "--draft",
+      "line": 5280
+    },
+    {
+      "scope": "show",
+      "spelling": "--gaps",
+      "line": 5281
+    },
+    {
+      "scope": "check",
+      "spelling": "--deep",
+      "line": 5286
+    },
+    {
+      "scope": "check",
+      "spelling": "--since",
+      "line": 5288
+    },
+    {
+      "scope": "check",
+      "spelling": "--leads",
+      "line": 5294
+    }
+  ],
+  "refusal_only_commands": [
+    "anchor",
+    "model",
+    "try",
+    "watch",
+    "compare",
+    "read",
+    "change",
+    "map",
+    "target",
+    "template",
+    "release",
+    "status",
+    "where",
+    "decide",
+    "draft"
+  ],
+  "counts": {
+    "top_level_commands": 8,
+    "operation_spellings_by_scope": 6,
+    "distinct_visible_argparse_options_excluding_help": 18,
+    "visible_argparse_options_by_scope_excluding_help": 19,
+    "distinct_public_options_including_manually_parsed": 19,
+    "public_options_by_scope_including_manually_parsed": 20,
+    "distinct_recognized_options_including_hidden_noop": 20
+  },
+  "separate_tool_surfaces": {
+    "pytest_plugin": [
+      "--flowguard-base",
+      "--flowguard-deep",
+      "--flowguard-complete",
+      "--flowguard-rules",
+      "--flowguard-record-tests"
+    ],
+    "vitest_adapter_operations": [
+      "prepare",
+      "report"
+    ],
+    "vitest_adapter_options": [
+      "--root",
+      "--plan",
+      "--observations",
+      "--package",
+      "--in-test",
+      "--worker-verdict"
+    ],
+    "argparse_help": [
+      "-h",
+      "--help"
+    ]
+  },
+  "reviewed_complete": false,
+  "pytest_refusal_only": [
+    "--flowguard-deep"
+  ]
+}
