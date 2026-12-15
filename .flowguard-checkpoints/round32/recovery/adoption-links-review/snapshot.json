@@ -1,0 +1,18 @@
+{
+  "base_commit": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head_tree": "9010ecda14a639ae15512f59bf854bda2681f721",
+  "staged_tree": "a48f2705b0b9bc26d45610d818fabbad41331ad4",
+  "sha256": {
+    "materials/adopt/adopt-v1.backup": "e4b492eb7e2d496a42e5fa6410df2a44abd2e2f15c06c8061f7364e72c988c05",
+    "materials/adopt/adopt-v1.tree": "b22034bb2412b2f215e70b4c3248996150f55944ef9c526078541bddf5806110",
+    "materials/adopt/pre-one.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/adopt/pre-red.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/adopt/pre-view.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/adopt/review-note.md": "57c41a2ef0d99f131be7958d0ce92f5a35a5495018e681f052a9cd810174e90f",
+    "materials/returns/reviewed.tree": "9bf008d4b8fa8717d9d21a58e9cb80ff3b60be732bb37da43a979b10dad167f5",
+    "materials/webroute/observation-v2.patch": "32c0b8bd8fd718b1a0eecd285a412a59eeec9ad8e27b232b11df007a37842ae5",
+    "materials/webroute/reviewed.tree": "1d0800c71d6b0b70bf54bd632735e436c15644e680a79f365a2de3e58870241a",
+    "recover-index.py": "850072e41f03ec406465753b053499cffceb9a400a620403bdb0deb69deebee3"
+  }
+}

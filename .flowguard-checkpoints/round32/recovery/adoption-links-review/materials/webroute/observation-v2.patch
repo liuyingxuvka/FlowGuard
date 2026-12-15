@@ -1,0 +1,15 @@
+diff --git a/tests/intent_engine/test_vitest_adapter.py b/tests/intent_engine/test_vitest_adapter.py
+--- a/tests/intent_engine/test_vitest_adapter.py
++++ b/tests/intent_engine/test_vitest_adapter.py
+@@ -2514 +2514,10 @@
+-    assert 'service.double' not in changed + not_compared and 'service.double' not in shown, shown
++    # An observed method may appear in the recorder diagnostics even when its result stayed the same.
++    from flowguard.intent.config import load_config
++    run = report_slot(load_config(root), 'vitest:.')
++    assert run and run['run'] == 'vitest'
++    assert 'service.double' not in json.dumps(run['lines']), run['lines']
++    slowest, = [line for line in shown.splitlines() if line.startswith('slowest observations: ')]
++    assert slowest == 'slowest observations: ' + ', '.join(
++        f'{site} {seconds:.3f} s' for site, seconds in run['timing']['observations'])
++    findings = '\n'.join(line for line in shown.splitlines() if line != slowest)
++    assert 'service.double' not in changed + not_compared and 'service.double' not in findings, shown

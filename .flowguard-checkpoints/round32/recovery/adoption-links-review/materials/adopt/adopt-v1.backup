@@ -1,0 +1,114 @@
+diff --git a/.flowguard/rules.toml b/.flowguard/rules.toml
+index fe8ef02f..9130eafe 100644
+--- a/.flowguard/rules.toml
++++ b/.flowguard/rules.toml
+@@ -20,0 +21 @@ source = 'R74 "这个技能本身你用英文去做没问题吧"'
++every_task = true
+@@ -104,0 +106 @@ source = 'R20261208-b679 "到底什么东西 AI 自己检查不到、检查不
++every_task = true
+@@ -114,0 +117,10 @@ source = 'R20261208-50cc "即使它最后的功能是比较窄的，并不是说
++
++[rule.no-timing]
++text = "Do not time FlowGuard runs."
++source = 'R20261209-99a2 "完全别计时了"'
++every_task = true
++
++[rule.keep-main]
++text = "The goal is to keep only the main branch: merge what belongs there and remove branches no longer needed."
++source = 'R110 "我们最终的目标是只留一下主分支一直"'
++every_task = true
+diff --git a/AGENTS.md b/AGENTS.md
+index 8ff6e891..11c597b1 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -5,0 +6,7 @@ Ordinary edits do not need an intent model or a separate task record.
++<!-- flowguard:owner-start -->
++FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, one marked doc comes from that document.
++- Communicate with the owner in Chinese. (rule.chinese-conversation; owner R58: "你用中文跟我交流，怎么刚才又给我写了一大堆英文？")
++- Explain things to the owner in plain everyday Chinese they understand: short sentences, what was done, what comes next and what it means for them, without internal ids, file names, code terms or English jargon unless the owner asks for them. (rule.plain-words; owner R20261208-bc24: "能不能用我听得懂的话说？")
++- Do not time FlowGuard runs. (rule.no-timing; owner R20261209-99a2: "完全别计时了")
++- The goal is to keep only the main branch: merge what belongs there and remove branches no longer needed. (rule.keep-main; owner R110: "我们最终的目标是只留一下主分支一直")
++<!-- flowguard:owner-end -->
+@@ -36,2 +42,0 @@ Ordinary edits do not need an intent model or a separate task record.
+-- Talk to the owner in plain everyday Chinese: short sentences, what was done, what comes next and what it
+-  means for them; no internal ids, file names, code terms or English jargon unless asked (rule.plain-words).
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index 1f4790d8..89acf767 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -3238,0 +3239 @@ def _junit_session(session, state):
++# flowguard: rule session-finish-error
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index 2f4b2fb2..7a255a6a 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -571,0 +572 @@ def review_expiry_count(count):
++# flowguard: rule standing-backlog
+@@ -634,0 +636 @@ def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
++# flowguard: rule standing-backlog
+diff --git a/tests/intent_engine/test_catalog.py b/tests/intent_engine/test_catalog.py
+index 0728576b..7d6361ac 100644
+--- a/tests/intent_engine/test_catalog.py
++++ b/tests/intent_engine/test_catalog.py
+@@ -2038 +2038,2 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+-                                                        'release-7-1-without-asking', 'narrow-but-irreplaceable']
++                                                        'release-7-1-without-asking', 'narrow-but-irreplaceable',
++                                                        'no-timing', 'keep-main']
+@@ -2043 +2044 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+-        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc',
++        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc', 'R20261209-99a2', 'R110',
+@@ -2044,0 +2046,6 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
++    universal = [rule for rule in found.rules.values() if rule.every_task]
++    assert [rule.id for rule in universal] == ['chinese-conversation', 'plain-words', 'no-timing', 'keep-main']
++    for rule in universal:
++        source = sources.parse(rule.source, strict=True)
++        request, = source.rids
++        assert source.quote and source.quote.encode('utf-8') in (root / '.flowguard/requests' / f'{request}.md').read_bytes()
+@@ -2058 +2065 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+-    assert lines[0] == 'FlowGuard rules: 28 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
++    assert lines[0] == 'FlowGuard rules: 30 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+@@ -2060,2 +2067,2 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+-    assert sum(line.startswith('rule.') for line in lines) == 28
+-    assert sum('(quote found in R' in line for line in lines) == 24
++    assert sum(line.startswith('rule.') for line in lines) == 30
++    assert sum('(quote found in R' in line for line in lines) == 26
+@@ -2066,0 +2074,21 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
++    # These are navigation links. The test names alone do not show which assertions ran.
++    sections = {}
++    for line in lines[1:]:
++        if line.startswith('rule.'):
++            section = sections[line[5:-1]] = []
++        elif sections:
++            section.append(line.strip())
++    assert [key for key, rows in sections.items() if 'scope: every task' in rows] == [r.id for r in universal]
++    assert 'site flowguard/intent/plugin.py:finish_verified' in sections['session-finish-error']
++    assert ('test link tests/intent_engine/test_session_finish.py::'
++            'test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary (name only)'
++            in sections['session-finish-error'])
++    backlog = sections['standing-backlog']
++    for name in ('standing_backlog', '_standing_line'):
++        assert f'site flowguard/intent/signals.py:{name}' in backlog
++    for name in ('fresh_and_warm_checks_count_the_same_standing_backlog',
++                 'a_new_red_and_standing_backlog_share_the_same_run',
++                 'backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed',
++                 'vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filtered'):
++        assert f'test link tests/intent_engine/test_standing_backlog.py::test_{name} (name only)' in backlog
++
+diff --git a/tests/intent_engine/test_session_finish.py b/tests/intent_engine/test_session_finish.py
+index 39b117d7..c522cbac 100644
+--- a/tests/intent_engine/test_session_finish.py
++++ b/tests/intent_engine/test_session_finish.py
+@@ -289,0 +290 @@ plugin.Observations.report = broken
++# flowguard: rule session-finish-error
+diff --git a/tests/intent_engine/test_standing_backlog.py b/tests/intent_engine/test_standing_backlog.py
+index 63265355..d3a97b14 100644
+--- a/tests/intent_engine/test_standing_backlog.py
++++ b/tests/intent_engine/test_standing_backlog.py
+@@ -105,0 +106 @@ def _standing(output, *, structure, fallbacks):
++# flowguard: rule standing-backlog
+@@ -119,0 +121 @@ def test_fresh_and_warm_checks_count_the_same_standing_backlog(backlog_project,
++# flowguard: rule standing-backlog
+@@ -164,0 +167 @@ def test_touched_structure_is_listed_once_and_counts_shrink_after_repair_or_revi
++# flowguard: rule standing-backlog
+@@ -447,0 +451 @@ def test_review_append_preserves_the_catalog_when_encoding_fails(backlog_project
++# flowguard: rule standing-backlog
