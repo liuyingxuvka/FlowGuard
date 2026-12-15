@@ -1,16 +1,19 @@
-"""Empty literal-row items do not require implicit probe side effects."""
+"""An empty set of literal rows runs no parent calls and still checks the lower contracts."""
 from tests.intent_engine.test_joint_composition import native, project, source_sessions
 
 
 def test_empty_rows_do_not_invent_or_require_a_verified_parent_call(tmp_path, monkeypatch):
     model, engine = project(tmp_path, coupled=True, nested=True)
-    assert not model.deep
-    def forbidden_probe(*args, **kwargs):
-        raise AssertionError('ordinary empty rows must not start a decision probe')
-    monkeypatch.setattr(engine, 'probe', forbidden_probe)
     rule = model.rules['FIRST']
     home, = rule.homes
     assert not rule.live_rows and set(home.argument_plan['children']) == {'LEFT'}
+    call = engine.call
+
+    def lower_only(binding, *args, **kwargs):
+        assert binding is not home, 'empty rows must not call the parent'
+        return call(binding, *args, **kwargs)
+
+    monkeypatch.setattr(engine, 'call', lower_only)
     with native(engine):
         result = engine.run_home(rule, home, 'rows')
     assert result['verdict'] == 'ok', result

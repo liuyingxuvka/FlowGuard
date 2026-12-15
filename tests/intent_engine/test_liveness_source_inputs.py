@@ -1,14 +1,12 @@
-"""Deep observations retain source-bound points and exact factory provenance."""
+"""Scenario observations retain source-bound tuple inputs and their context."""
 from types import SimpleNamespace
 
 import pytest
 
-from flowguard.intent import anchors, calibration, sites
-from flowguard.intent.cells import Raised
+from flowguard.intent import anchors, calibration
 from flowguard.intent.flow import Flow, Node, Read, Relation
 from tests.intent_engine._source_fixture import source_sessions
 from tests.intent_engine._protocol_controls import bind_scenario
-from tests.intent_engine.test_guard_regressions import make
 
 
 def tuple_case(root, *, explicit_context=False, mapped=True):

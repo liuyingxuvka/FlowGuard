@@ -251,7 +251,7 @@ PYTHON_CI = '''# Merge these steps into the project CI after installing FlowGuar
 - uses: actions/checkout@v5
   with:
     fetch-depth: 0
-- run: python -m flowguard check --all --deep
+- run: python -m flowguard check --all
 '''
 
 
@@ -290,12 +290,11 @@ def test_check_refuses_an_empty_base(tmp_path, capsys):
 
 
 def test_init_writes_a_ci_fragment_that_runs_the_checks_the_project_can_run(tmp_path, capsys):
-    # Round 22 F3: a TS project got `check --all --deep`, which runs pytest (nothing of the project's there), and
-    # in CI compared nothing: a detached checkout's task start is HEAD. Its fragment runs check --static against
-    # where the branch left the default branch.
+    # Round 22 F3: a TS project got the pytest step. It compared nothing in CI because a detached checkout's
+    # task start is HEAD. Its fragment runs check --static against where the branch left the default branch.
     root, cfg = project(tmp_path)
     assert cli.init(cfg) == 0
-    assert (root / '.flowguard/ci.yml').read_text() == PYTHON_CI          # a Python project: as before
+    assert (root / '.flowguard/ci.yml').read_text() == PYTHON_CI
     web = tmp_path / 'web'
     (web / 'src').mkdir(parents=True)
     (web / 'package.json').write_text('{"name": "web", "scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "4.1.11"}}\n')
@@ -383,7 +382,7 @@ def test_init_says_its_ci_step_replaces_the_projects_pytest_step(tmp_path, capsy
     fragment = (root / '.flowguard/ci.yml').read_text(encoding='utf-8')
     assert ("# This step runs the project's whole pytest suite with the FlowGuard plugin; it replaces an existing "
             "python -m pytest step. To keep that step, add python -m flowguard check --static instead.\n") in fragment
-    assert fragment.endswith('- run: python -m flowguard check --all --deep\n')
+    assert fragment.endswith('- run: python -m flowguard check --all\n')
 
 
 def test_new_task_in_a_fresh_repository_leaves_git_status_empty(tmp_path, capsys):

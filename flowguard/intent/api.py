@@ -148,8 +148,7 @@ def row(*args, expect=_MISSING, why=None, retired=None, **inputs) -> Row:
 
 
 def equivalents(value, line: int) -> tuple:
-    """equivalent=("file.py:line", "reason") or a list of them: decision sites whose surviving mutant
-    cannot change any answer of the rule (design 3.6: equivalent mutants need a reason)."""
+    """Validate and retain existing equivalent= pairs for saved rules and row signatures."""
     if not value:
         return ()
     items = [value] if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str) else list(value)

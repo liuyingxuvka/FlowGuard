@@ -200,7 +200,7 @@ def pytest_sessionfinish(session):
     engine = session.config._flowguard_intent.engine
     def refuse(*args, **kwargs):
         raise AssertionError('session summary reexecuted the decision')
-    engine.run_rules = engine.run_home = engine.run_live = engine.witnesses = refuse
+    engine.run_rules = engine.run_home = engine.witnesses = refuse
 ''')
     result = run(sample)
     assert result.returncode == 0, result.stdout + result.stderr

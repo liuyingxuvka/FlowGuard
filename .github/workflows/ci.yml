@@ -72,7 +72,7 @@ jobs:
         run: python .github/scripts/ci_coverage.py identity
 
       - name: Complete unsharded intent and project tests
-        run: python -m flowguard check --all --deep
+        run: python -m flowguard check --all
 
       - name: Verify the frozen source after execution
         run: python .github/scripts/ci_coverage.py identity

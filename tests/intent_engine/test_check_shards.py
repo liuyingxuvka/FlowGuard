@@ -53,23 +53,24 @@ def attempt(root):
     return json.loads(row[0])
 
 
-def test_full_deep_check_finishes_every_parameter_and_intent_item(tmp_path):
+def test_full_check_finishes_every_parameter_and_intent_item(tmp_path):
     root = project(tmp_path)
     (root / 'tests/test_extra.py').write_text('def test_extra(): assert True\n')
-    result = run(root, '--all', '--deep')
+    result = run(root, '--all')
     assert result.returncode == 0, result.stdout + result.stderr
     checked = attempt(root)
     nodes = checked['complete_collection']
-    collected = set(nodes['collected_nodeids'])
-    assert collected == set(nodes['completed_nodeids'])
-    assert {f'tests/test_values.py::test_values[{repeat}-{value}]'
-            for repeat in (0, 1) for value in ('False', 'True')} <= collected
-    assert {'tests/test_values.py::test_legitimate_skip', 'tests/test_extra.py::test_extra',
-            'tests/test_flowguard_intent.py::test_flowguard_intent',
-            'tests/intent/permit.py::PERMIT[rules]'} <= collected
-    assert checked['declared'] == checked['collected'] == checked['selected']
-    assert checked['declared'] >= 4 and checked['deferred'] == 0
-    assert checked['deep'] and checked['sentinel'] == 'ok'
+    expected = {f'tests/test_values.py::test_values[{repeat}-{value}]'
+                for repeat in (0, 1) for value in ('False', 'True')}
+    expected.update({'tests/test_values.py::test_legitimate_skip', 'tests/test_extra.py::test_extra',
+                     'tests/test_flowguard_intent.py::test_flowguard_intent',
+                     'tests/intent/permit.py::PERMIT[rules]',
+                     'tests/intent/permit.py::PERMIT[policy.permit:rows]',
+                     'tests/intent/permit.py::PERMIT[policy.permit:cells]'})
+    assert set(nodes['collected_nodeids']) == set(nodes['completed_nodeids']) == expected
+    assert checked['declared'] == checked['collected'] == checked['selected'] == 3
+    assert checked['deferred'] == 0 and checked['sentinel'] == 'ok'
+    assert 'deep' not in checked
     assert checked['exit'] == 0 and checked['missing'] == checked['errors'] == []
 
 
@@ -95,7 +96,7 @@ def test_a_project_selection_filter_cannot_turn_a_complete_check_green(tmp_path)
     root = project(tmp_path)
     config = root / 'pyproject.toml'
     config.write_text(config.read_text() + 'addopts="-k test_values"\n')
-    result = run(root, '--all', '--deep')
+    result = run(root, '--all')
     assert result.returncode != 0
     assert 'no paths, filters or collection overrides' in result.stdout + result.stderr
 
@@ -106,7 +107,7 @@ def test_a_recursion_override_cannot_hide_an_ordinary_subdirectory(tmp_path):
     (root / 'tests/ordinary_subdir/test_hidden.py').write_text('def test_hidden(): assert False\n')
     config = root / 'pyproject.toml'
     config.write_text(config.read_text() + 'addopts="-o norecursedirs=ordinary_subdir"\n')
-    result = run(root, '--all', '--deep')
+    result = run(root, '--all')
     assert result.returncode != 0
     assert 'no paths, filters or collection overrides' in result.stdout + result.stderr
 
@@ -118,7 +119,7 @@ def test_an_external_collection_hook_cannot_remove_an_ordinary_item(tmp_path):
 def pytest_collection_modifyitems(items):
     items[:] = [item for item in items if item.nodeid != "tests/test_values.py::test_values[1-True]"]
 ''')
-    result = run(root, '--all', '--deep')
+    result = run(root, '--all')
     assert result.returncode != 0
     assert 'another selection changed the full ordinary collection' in result.stdout + result.stderr
 
@@ -126,7 +127,7 @@ def pytest_collection_modifyitems(items):
 def test_partial_ordinary_success_cannot_refresh_or_borrow_a_full_file_baseline(tmp_path):
     from test_plugin import run as ordinary
     root = project(tmp_path)
-    full = run(root, '--all', '--deep')
+    full = run(root, '--all')
     assert full.returncode == 0, full.stdout + full.stderr
     baseline = metadata(root)
     test = root / 'tests/test_values.py'
@@ -135,7 +136,7 @@ def test_partial_ordinary_success_cannot_refresh_or_borrow_a_full_file_baseline(
     partial = ordinary(root, 'tests/test_values.py::test_values[0-False]')
     assert partial.returncode == 0, partial.stdout + partial.stderr
     assert metadata(root) == baseline
-    rerun = run(root, '--all', '--deep')
+    rerun = run(root, '--all')
     assert rerun.returncode != 0, rerun.stdout + rerun.stderr
     assert 'test_values[1-True]' in rerun.stdout and 'FAILED' in rerun.stdout
 
@@ -151,7 +152,7 @@ def test_real_scenario_driver_file_runs_in_the_complete_check(tmp_path):
                             body='answer=app.permit(x)\nassert type(answer) is bool')
     (root / 'policy.py').write_text(code)
     declaration.write_text(intent)
-    result = run(root, '--all', '--deep')
+    result = run(root, '--all')
     assert result.returncode == 0, result.stdout + result.stderr
     nodes = attempt(root)['complete_collection']
     node = 'tests/test_native_permit.py::test_permit'
@@ -177,7 +178,7 @@ def test_scenario_file_collected_through_an_alias_keeps_its_real_selected_path(t
     (root / 'aliased_cases').symlink_to(cases, target_is_directory=True)
     config = root / 'pyproject.toml'
     config.write_text(config.read_text() + 'testpaths=["tests/intent","tests/test_flowguard_intent.py","aliased_cases"]\n')
-    result = run(root, '--all', '--deep')
+    result = run(root, '--all')
     assert result.returncode == 0, result.stdout + result.stderr
     nodes = attempt(root)['complete_collection']
     node = 'aliased_cases/test_native_permit.py::test_permit'
@@ -193,7 +194,7 @@ def test_a_final_source_failure_is_not_hidden_by_successful_pytest(tmp_path):
     return result
 '''
     injected = 'original_check=cli._run_check_pytest;exec(' + repr(after_pytest) + ');cli._run_check_pytest=change_source_after_pytest'
-    result = run(root, '--all', '--deep', inject=injected)
+    result = run(root, '--all', inject=injected)
     assert result.returncode == 1, result.stdout + result.stderr
     assert attempt(root)['exit'] == 0, 'the original pytest succeeded before the source check failed'
     assert "broken.py:1: anchor parameters ['x'] != source ['y']" in result.stdout
@@ -218,7 +219,7 @@ def test_failures_and_unfinished_complete_attempts_are_never_successful(tmp_path
     else:
         statement = 'assert False' if defect == 'ordinary_failure' else "__import__('pytest').exit('unfinished', returncode=0)"
         (root / 'tests/test_a_stop.py').write_text('def test_a_stop():\n    ' + statement + '\n')
-    result = run(root, '--all', '--deep')
+    result = run(root, '--all')
     assert result.returncode != 0, result.stdout + result.stderr
     if defect != 'missing_sentinel':
         checked = attempt(root)

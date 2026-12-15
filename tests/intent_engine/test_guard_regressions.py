@@ -10,20 +10,16 @@ import pytest
 from flowguard.intent.config import load_config
 from flowguard.intent.engine import Engine
 from flowguard.intent.loader import load
-from tests.intent_engine._source_fixture import annotate, scenario, source_engine, source_sessions
+from tests.intent_engine._source_fixture import annotate, source_engine, source_sessions
 
 
-def make(tmp_path, code, intent, helper='', *, scenario_case=None, bindings=None, retired=False):
+def make(tmp_path, code, intent, helper='', *, bindings=None, retired=False):
     root = tmp_path / ('p' + uuid.uuid4().hex)
     root.mkdir()
     name = 'subject_' + uuid.uuid4().hex
     code=textwrap.dedent(code).replace('PKG',name)
     intent=textwrap.dedent(intent).replace('PKG',name)
     (root / 'tests/intent').mkdir(parents=True)
-    if scenario_case:
-        data=dict(scenario_case)
-        data['body']=data['body'].replace('PKG',name)
-        code,intent=scenario(root,name,code,intent,**data)
     for target,(anchor,parameters) in (bindings or {}).items():
         code=annotate(code,target,anchor,parameters)
     (root / (name + '.py')).write_text(code)
@@ -207,73 +203,3 @@ LIMIT.rows(row(days=4,expect=False,why='the real fourth-day correction'))
     assert result['provisional'] is True
     assert result['proven_rows'] == []
     assert result['verdict'] == 'red'
-
-
-def test_more_than_seven_realized_sites_are_all_measured(tmp_path):
-    names = tuple('abcdefgh')
-    parameters = ','.join(names)
-    expression = ' and '.join(names)
-    fields = ','.join(f'{name!r}:bool' for name in names)
-    arguments = ','.join('c.' + name for name in names)
-    row = ','.join(name + '=True' for name in names)
-    code = f'def accept({parameters}): return {expression}\n'
-    intent = f'''
-from flowguard.intent import rule,row
-@rule('ALL_FLAGS',decides='all_flags',fields={{{fields}}},anchor='ALL_FLAGS',source='assumed: every flag is necessary')
-def ALL_FLAGS({parameters}): return {expression}
-ALL_FLAGS.rows(row({row},expect=True,why='all eight required flags are present'))
-'''
-    model, engine = make(tmp_path, code, intent,bindings={'accept':('ALL_FLAGS',{name:'bool'for name in names})})
-    rule = model.rules['ALL_FLAGS']
-    result = engine.run_live(rule, rule.homes[0])
-    assert result['verdict'] == 'ok', result
-    assert result['n'] > 7 and result['k'] == result['n']
-    assert result['mutants'] > 7
-    assert not any('not measured' in reason for reason in result['grey'])
-
-
-
-
-def test_a_call_argument_still_names_the_rule_field(tmp_path):
-    code = '''
-def helper(value): return value
-def accept(exists):
-    if exists:
-        return True
-    return False
-    if helper(exists):
-        return True
-'''
-    intent = '''
-from flowguard.intent import rule,row
-@rule('EXISTING',decides='existence',fields={'exists':bool},source='assumed: the existing state')
-def EXISTING(exists): return exists
-EXISTING.rows(row(exists=True,expect=True,why='the actual state is true'))
-'''
-    model, engine = make(tmp_path, code, intent,scenario_case=dict(rule='EXISTING',target='accept',parameters={'exists':'bool'},source_parameters={'flag':'bool'} if 'def accept(flag)' in code else {'exists':'bool'} if 'def accept(exists)' in code else {'state':'dict'},body="answer=app.accept({'exists':exists})\nassert type(answer) is bool" if 'def accept(state)' in code else 'answer=app.accept(exists)\nassert type(answer) is bool'))
-    rule = model.rules['EXISTING']
-    result = engine.run_live(rule, rule.homes[0])
-    assert result['verdict'] == 'grey', result
-    assert any('unreached site' in reason for reason in result['grey'])
-
-
-def test_a_dictionary_field_still_names_the_rule_field(tmp_path):
-    code = '''
-def accept(state):
-    if state['exists']:
-        return True
-    return False
-    if state['exists']:
-        return True
-'''
-    intent = '''
-from flowguard.intent import rule,row
-@rule('EXISTING',decides='existence',fields={'exists':bool},source='assumed: the existing state')
-def EXISTING(exists): return exists
-EXISTING.rows(row(exists=True,expect=True,why='the actual state is true'))
-'''
-    model, engine = make(tmp_path, code, intent,scenario_case=dict(rule='EXISTING',target='accept',parameters={'exists':'bool'},source_parameters={'flag':'bool'} if 'def accept(flag)' in code else {'exists':'bool'} if 'def accept(exists)' in code else {'state':'dict'},body="answer=app.accept({'exists':exists})\nassert type(answer) is bool" if 'def accept(state)' in code else 'answer=app.accept(exists)\nassert type(answer) is bool'))
-    rule = model.rules['EXISTING']
-    result = engine.run_live(rule, rule.homes[0])
-    assert result['verdict'] == 'grey', result
-    assert any('unreached site' in reason for reason in result['grey'])

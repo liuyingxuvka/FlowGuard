@@ -233,19 +233,19 @@ def test_check_all_fails_a_grey_rule_quoting_the_owner_and_an_unverified_section
     assert any(line.startswith('red: rule LIMIT_RULE: cites original words from the owner (R1)') for line in text.splitlines()), text
 
 
-def test_a_grey_mutation_probe_alone_does_not_make_an_owner_rule_unverified(tmp_path):
-    # --deep adds a `live` mutation item; it cannot call a `fields` anchor directly, yet the rule was checked.
+def test_an_unreadable_field_makes_an_owner_rule_unverified_even_if_rows_passed(tmp_path):
     from flowguard.intent.cli import _owner_rules_unverified
     from flowguard.intent.config import load_config
     cfg = load_config(tmp_path)
     rules = {'LIMIT': dict(source='owner R1: limit', decides='limit')}
     checked = dict(kind='cells', verdict='ok', grey=[])
-    probe = dict(kind='live', verdict='grey', grey=['live mutation needs a directly callable anchor'])
-    data = dict(summary=dict(rules=rules), results=dict(LIMIT=dict(items={'cells': checked, 'live': probe})))
+    rows = dict(kind='rows', verdict='ok', grey=[])
+    data = dict(summary=dict(rules=rules), results=dict(LIMIT=dict(items={'cells': checked, 'rows': rows})))
     assert _owner_rules_unverified(cfg, data) == []
     grey = dict(kind='cells', verdict='grey', grey=['field days could not be read'])
     data['results']['LIMIT']['items']['cells'] = grey
-    assert len(_owner_rules_unverified(cfg, data)) == 1
+    issue, = _owner_rules_unverified(cfg, data)
+    assert 'field days could not be read' in issue.text
 
 
 # The options pytest-xdist 3 sets before any pytest_configure (xdist/plugin.py pytest_cmdline_main and

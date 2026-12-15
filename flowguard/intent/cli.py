@@ -109,14 +109,15 @@ class Removed(ValueError):
 
 
 class _RemovedOption(argparse.Action):
-    """An option 5.0 removed (hidden from --help): naming it, with or without a value, raises `Removed`, whatever
+    """An option a release removed (hidden from --help): naming it, with or without a value, raises `Removed`, whatever
     else the command line holds. `what` may hold `{value}`, the value given."""
-    def __init__(self, option_strings, dest, *, what, replacement, nargs='?', **options):
+    def __init__(self, option_strings, dest, *, what, replacement, release='5.0', nargs='?', **options):
         super().__init__(option_strings, dest, nargs=nargs, help=argparse.SUPPRESS, **options)
-        self.what, self.replacement = what, replacement
+        self.what, self.replacement, self.release = what, replacement, release
 
     def __call__(self, parser, namespace, values, option_string=None):
-        raise Removed(self.what.format(value=values if isinstance(values, str) else '').strip(), self.replacement)
+        raise Removed(self.what.format(value=values if isinstance(values, str) else '').strip(),
+                      self.replacement, self.release)
 
 
 class _KindOption(_RemovedOption):
@@ -695,16 +696,14 @@ def _source_pointers(index, references, graph, *, full=False):
     return anchors, lines
 
 
-def _copy_pointers(graph, index, anchors, homes, results, words, full):
+def _copy_pointers(graph, index, anchors, homes, words, full):
     excluded = set(homes) | {a.target for a in anchors}
     targets = list(dict.fromkeys([*homes, *(a.target for a in anchors
                  if a.source_role == 'production' and a.kind in {'sensor', 'event'})]))
     candidates, lines = {}, []
     for target in targets:
-        live = next((result for result in results if result.get('target') == target and result.get('kind') == 'live'), None)
-        scope = [(site.get('where') or target, site['line'], site['text']) for site in live.get('sites', []) if site.get('realized')] if live else None
         # An anchor's target is bound already: its reason not to search names no binding step (a rule's home keeps it).
-        found = graph.search_homes(target, sites=scope, not_same=excluded, words=words, k=None,
+        found = graph.search_homes(target, not_same=excluded, words=words, k=None,
                                    bound=target in {anchor.target for anchor in anchors})
         if not found['searched']:
             lines.append(found['reason'])
@@ -2033,7 +2032,6 @@ def show(cfg, query=None, *, full=False, last=False):
             if item.get('flows'):lines.append('via flow ' + ', '.join(dict.fromkeys(item['flows'])))
             lines.extend('navigation unknown: ' + value for value in item.get('navigation_unknown', []))
             lines.extend(_copy_pointers(graph, index, anchors, item.get('homes', []),
-                         list(data['results'].get(query, {}).get('items', {}).values()),
                          item.get('doc', '') + ' ' + item['decides'], full))
             from .deps import Now, stale
             if data['results'].get(query) and (not data['deps'].get(query) or stale(data['deps'][query], Now(cfg, graph))):
@@ -2143,7 +2141,7 @@ def show(cfg, query=None, *, full=False, last=False):
                 a.name for a in anchors if a.kind not in AGREEMENT_KINDS}
             if unused:print('info: not referenced by a current model: ' + ', '.join(sorted(unused)))
             from .differences import display
-            if copies := _copy_pointers(graph, index, anchors, [], [], query, full):
+            if copies := _copy_pointers(graph, index, anchors, [], query, full):
                 display('\n'.join(copies))
             return 0
         if module is not None:          # R98: a module's contracts and connections, the texts right after its entries
@@ -2624,9 +2622,8 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
     def values(rid):
         items = data['results'].get(rid, {}).get('items', {})
         return [dict(value, item=item) for item, value in sorted(items.items(), key=lambda pair: order.get(pair[0], len(order)))]
-    def unverified(rid, label, reasons, *, probe=False):
-        # Deep mutation probes are separate from verification of the declaration itself.
-        if probe or rid not in model.rules and rid not in model.flows:
+    def unverified(rid, label, reasons):
+        if rid not in model.rules and rid not in model.flows:
             return not_compared(label, reasons)
         places, bindings = declaration_sites(model, rid, _declared_at(model, rid))
         return replace(not_compared(label, reasons, places=places, needs_review=True),
@@ -2676,8 +2673,7 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
                                         parts=(('', where, reasons[0], BEFORE_STEP),), detail=reasons))
             if value.get('verdict') == 'grey':
                 own.lines.append(unverified(rid, value['item'].partition('::')[2],
-                                            [str(reason) for reason in value.get('grey', ())] or ['unverified'],
-                                            probe=value.get('kind') == 'live'))
+                                            [str(reason) for reason in value.get('grey', ())] or ['unverified']))
     in_scope = test_scope(cfg)
     for test, value in data.get('tests', {}).items():
         file = test.partition('::')[0]
@@ -2831,7 +2827,7 @@ def _uncovered_alone(issues, deliveries, index):
 
 
 @timed_step('check findings and report')
-def check(cfg, *, everything=False, deep=False, base=None):
+def check(cfg, *, everything=False, base=None):
     """Run the one ordinary pytest route; source validation executes no code. The 4.3 block at the end: the findings
     of its pytest batch (`plugin.collect_signals().deliveries`), its own (the intent results, the comments, the
     same-name copies) and the static ones with copy discovery (`_owner_findings`), through one
@@ -2851,7 +2847,7 @@ def check(cfg, *, everything=False, deep=False, base=None):
         start = cache.task_start(cfg, record=True) if base is None else (base, 'base', None)
         own = _Own()
     with timed_step('check preparation and test results'), collect_signals(everything=everything) as reports:
-        _check(cfg, everything=everything, deep=deep, base=base, reports=reports, own=own)
+        _check(cfg, everything=everything, base=base, reports=reports, own=own)
     with ExitStack() as maps:       # the map is read only for a removed 4.2 spelling (`_source_index`)
         index = _source_index(cfg.root, lambda: maps.enter_context(closing(build(cfg.root, roots=cfg.roots))))
     legacy = next((part['production_legacy'] for part in reports if 'production_legacy' in part), None)
@@ -2959,7 +2955,7 @@ def _cached_agreement_results(model, data, candidates):
         if family != 'rule' or not line.function or identifier not in model.file_of:
             continue
         group = data['results'].get(identifier, {}).get('items', {})
-        names = item_names(identifier, [line.function], deep=model.deep)[1:]
+        names = item_names(identifier, [line.function])[1:]
         if any(verified_rule_home(group.get(f'{model.file_of[identifier]}::{name}', {}))
                for name in names):
             yield line.name, line.function
@@ -3319,7 +3315,7 @@ def _run_check_pytest(command: list, root: Path, output: Path, stream: bool):
         _INSERTED_PATHS.update(owned)
 
 
-def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=None):
+def _check(cfg, *, everything=False, base=None, reports=None, own=None):
     """The pytest part of `check`: select the affected rules and tests, run them in one pytest batch (its findings
     reach `reports`, `plugin.collect_signals`) and record the intent results it ran or reused for the final block.
     Add the history of the intent rules and an
@@ -3329,7 +3325,6 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
     from .loader import load
     stream_all = everything
     model = load(cfg)
-    model.deep = deep
     historical, changes = history.check(cfg, base)
     own.lines.extend(changes)
     data = cache.read(cfg, test_inputs=True)
@@ -3343,13 +3338,11 @@ def _check(cfg, *, everything=False, deep=False, base=None, reports=None, own=No
                 places=(cfg.rel(sentinel),))
         return 0
     command = ['-vv' if stream_all else '-q', '-p', 'flowguard.intent.plugin', '--flowguard-record-tests']
-    if deep:
-        command.append('--flowguard-deep')
     if stream_all:
         command += ['-o', 'verbosity_test_cases=2', '--durations=10', '--flowguard-complete']
     if base is not None:
         command.append('--flowguard-base=' + base)
-    initial_baseline = not data.get('collection') or retry_incomplete or deep and not data['collection'].get('deep', False)
+    initial_baseline = not data.get('collection') or retry_incomplete
     everything = everything or initial_baseline
     declared = set(model.declared_items())
     if stream_all:
@@ -3463,11 +3456,7 @@ def _owner_rules_unverified(cfg, data):
     issues = []
     for rid, item in data['summary']['rules'].items():
         result = data['results'].get(rid, {})
-        # The --deep mutation probe (`live`) measures how tightly the tests bind a rule, not whether the rule
-        # was checked: a `fields` anchor cannot be called directly by it, and its rule is still verified.
-        checked = dict(result, items={key: value for key, value in result.get('items', {}).items()
-                                      if value.get('kind') != 'live'})
-        if _rule_colour(item, checked) != 'grey':
+        if _rule_colour(item, result) != 'grey':
             continue
         try:
             source = cited(parse(item.get('source', '')), cfg)     # rule.<id>: the words its rules.toml entry cites
@@ -4641,7 +4630,7 @@ CI_PYTEST = '''# Merge these steps into the project CI after installing FlowGuar
 - uses: actions/checkout@v5
   with:
     fetch-depth: 0
-- run: python -m flowguard check --all --deep
+- run: python -m flowguard check --all
 '''
 CI_STATIC = '''# Merge these steps into the project CI after installing FlowGuard.
 # The base is where this branch left the default branch. If the default branch is not called main, replace main below.
@@ -4960,7 +4949,7 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
             print(f'Edit {name} to adopt the commands shown for a fresh installation.')
             print('\n'.join(delta))
         elif delta:
-            proposal = 'a static check against the default branch merge base' if static else 'the full pytest suite with deep checks'
+            proposal = 'a static check against the default branch merge base' if static else 'the full pytest suite'
             print(f'A fresh CI fragment would run {proposal}. '
                   f'Use python -m flowguard show AGENTS.md to review the command changes before editing {name}.')
     else:
@@ -5229,7 +5218,8 @@ def main(argv=None):
     show_parser.add_argument('--last', action='store_true', help='Every line of the last run, with its details')
     check_parser = add_parser('check')
     check_parser.add_argument('--all', action='store_true')
-    check_parser.add_argument('--deep', action='store_true', help='Run decision probes and mutation-survival checks')
+    check_parser.add_argument('--deep', action=_RemovedOption, nargs=0, what='check --deep', release='8.0',
+                              replacement='check --all runs every check that remains')
     check_parser.add_argument('--since', action=_RemovedOption, what='check --since',
                               replacement='python -m flowguard check --base REV')
     check_parser.add_argument('--base', type=cache.base_commit,
@@ -5296,12 +5286,10 @@ def main(argv=None):
             if options.command == 'show':
                 return show(cfg, options.query, full=options.full, last=options.last)
             if options.command == 'check' and options.static:
-                if options.deep:
-                    raise ValueError('check --static runs no tests: --deep needs the pytest check')
                 with git_read_scope(cfg.root):
                     return static_check(cfg, everything=options.all, base=options.base)
             if options.command == 'check':
-                return check(cfg, everything=options.all, deep=options.deep, base=options.base)
+                return check(cfg, everything=options.all, base=options.base)
             if options.command == 'init':
                 return init(cfg)
             if options.command == 'docs':

@@ -254,7 +254,7 @@ def test_lines_inserted_above_a_function_never_become_its_hook(tmp_path, above):
         with sites.intercepted(area, lambda original, bound: original(*bound.args, **bound.kwargs)):
             pass
     with pytest.raises(sites.NotMutable, match=' no longer holds area at line 5$'):
-        sites.sites_of(area)
+        sites._parse(area)
     assert area.__code__ is code and area.__code__.co_varnames == ('w', 'h')
     assert area(w=1, h=1) == 1
 
@@ -288,7 +288,7 @@ def test_a_decorated_function_still_hooks_from_its_first_decorator(tmp_path):
 
 
 IMPORTED = """
-import os, sys
+import ast, sys
 from pathlib import Path
 from flowguard.intent import sites
 from flowguard.intent.imports import prepare
@@ -300,12 +300,17 @@ hook = lambda original, bound: calls.append(dict(bound.arguments)) or original(*
 with sites.intercepted(area, hook):
     assert area(2, 3) == 6
 assert calls == [{'w': 2, 'h': 3}] and area.__code__ is code
-assert [site.text for site in sites.sites_of(area)] == ['w > 0']
+
+def condition():
+    _, definition = sites._parse(area)
+    return ast.unparse(definition.body[0].value.test)
+
+assert condition() == 'w > 0'
 source = Path('mod.py')
 saved = source.read_text()
 for text in sys.argv[1:]:
     source.write_text(text)       # the same lines and names: only the bytes show it is not the imported text
-    for read in (lambda: sites.intercepted(area, hook).__enter__(), lambda: sites.sites_of(area)):
+    for read in (lambda: sites.intercepted(area, hook).__enter__(), condition):
         try:
             read()
         except sites.NotMutable as error:
@@ -318,7 +323,7 @@ source.write_text(saved.replace('w * h if', 'len("\\\\d") * w * h if'))
 with warnings.catch_warnings(record=True) as caught:      # its text is not read: no warning of a text never imported
     warnings.simplefilter('always')
     try:
-        sites.sites_of(area)
+        condition()
     except sites.NotMutable as error:
         assert str(error) == 'source of mod.py changed on disk after import', error
     else:
@@ -326,7 +331,7 @@ with warnings.catch_warnings(record=True) as caught:      # its text is not read
 assert caught == [], [str(warning.message) for warning in caught]
 source.unlink()
 try:
-    sites.sites_of(area)
+    condition()
 except sites.NotMutable as error:
     assert str(error) == 'source of mod.py changed on disk after import', error
 else:
@@ -339,7 +344,7 @@ for text in sys.argv[1:]:         # saved while the text is read: the read fails
     source.write_text(saved)
     sites._source = saving
     try:
-        sites.sites_of(area)
+        condition()
     except sites.NotMutable as error:
         assert str(error) == 'source of mod.py changed on disk after import', error
     else:
@@ -349,7 +354,7 @@ for text in sys.argv[1:]:         # saved while the text is read: the read fails
 source.write_text(saved)          # the imported bytes again: hooked and read as before
 with sites.intercepted(area, hook):
     assert area(4, 5) == 20
-assert calls[-1] == {'w': 4, 'h': 5} and [site.text for site in sites.sites_of(area)] == ['w > 0']
+assert calls[-1] == {'w': 4, 'h': 5} and condition() == 'w > 0'
 print('ok')
 """
 

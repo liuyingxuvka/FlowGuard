@@ -196,12 +196,10 @@ def test_missing_plugin_counts_direct_anchors_without_executing_intent(tmp_path)
     path.write_text('raise AssertionError("diagnostics must not execute intent")\n'+path.read_text())
     facts=cache.scan(cfg)
     declared,unresolved=cache.declaration_names(cfg,facts)
-    assert len([name for name in declared if name.startswith('GRACE[')])==5
-    assert not any(name.endswith(':live]') for name in declared)
-    declared,unresolved=cache.declaration_names(cfg,facts,deep=True)
-    assert len([name for name in declared if name.startswith('GRACE[')])==7
     assert unresolved==[]
-    assert 'GRACE[app.owner:cells]' in declared and 'GRACE[app.declared_copy:live]' in declared
+    assert sorted(declared) == [
+        'GRACE[app.declared_copy:cells]', 'GRACE[app.declared_copy:rows]',
+        'GRACE[app.owner:cells]', 'GRACE[app.owner:rows]', 'GRACE[rules]']
 
 
 def test_show_never_marks_a_look_alike_of_another_field_or_boundary_as_the_same_decision(tmp_path, capsys):

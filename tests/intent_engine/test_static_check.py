@@ -204,8 +204,6 @@ def test_check_static_reports_only_new_values_outside_a_check_and_lists_old_ones
                    '-> use a declared value'], text
     assert _detail(tmp_path, 'red: values AuditEvent.severity: ') == [
         'declared at CHECK backend/prisma/migrations/20260910120000_align_runtime_storage_contract/migration.sql:9']
-    code, text = _flowguard(tmp_path, 'check', '--static', '--deep')
-    assert code == 2 and 'check --static runs no tests' in text, text
 
 
 def test_the_title_of_check_static_base_names_the_cli_option(tmp_path):

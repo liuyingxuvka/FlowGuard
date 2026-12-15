@@ -79,10 +79,9 @@ def test_audit(): pass
 AUDIT = '''from pathlib import Path
 from types import SimpleNamespace
 from enum import Enum
-import ast
 import pytest
 import policy
-from flowguard.intent import anchors, calibration, sites
+from flowguard.intent import anchors, calibration
 from flowguard.intent.cells import Raised
 from flowguard.intent.flow import Flow, Node, Read, Relation
 from flowguard.intent.runtime import Runtime
@@ -139,17 +138,6 @@ def pytest_runtest_protocol(item, nextitem):
             assert point.status=='ok' and point.value is False,point
             wrong_point=calibration.execute(root,sensor,{'x':'bad'})
             assert wrong_point.status=='red' and wrong_point.value is None,wrong_point
-            original_code=policy.choice.__code__
-            assert policy.choice(3) is True
-            mutant=next(m for m in sites.mutants_of(sites.sites_of(policy.choice),set())
-                        if m.how=='flip' and m.site.text=='x <= 3')
-            code=sites.mutant_code(policy.choice,mutant)
-            with sites.installed(policy.choice,code):
-                native.requested_inputs={'x':3}
-                observed=calibration._observe_scenario_current(root,native,{'x':3})
-                assert observed.status=='ok' and observed.value is False,observed
-                assert policy.choice.__code__ is code
-            assert policy.choice.__code__ is original_code and policy.choice(3) is True
             native.requested_inputs={'x':2}
             with calibration.session(Runtime(root),item.session.items,nextitem=item):
                 unprepared=calibration._observe_scenario_current(root,native,{'x':2})

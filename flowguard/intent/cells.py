@@ -637,11 +637,6 @@ def base_index(vals: list) -> int:
     return 0
 
 
-def base_value(vals: list):
-    """The plain value: None for an Optional field (the absent case), else as base_index."""
-    return None if None in vals else vals[base_index(vals)]
-
-
 def off_base(vals: list, v) -> int:
     """How far v is from the plain value: 0 at the base. An Optional field is plain when absent
     (None); a present value weighs more than any step along the field's own points."""

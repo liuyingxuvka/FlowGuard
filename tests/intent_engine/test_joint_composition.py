@@ -128,11 +128,7 @@ def native(engine):
     from flowguard.intent import calibration
     current = calibration._CURRENT.get()
     if current is None or current.runtime.root != engine.m.cfg.root:
-        deep = engine.m.deep
-        try:
-            source_engine(engine.m)
-        finally:
-            engine.m.deep = deep
+        source_engine(engine.m)
     facts = engine.__dict__.setdefault('_native_test_facts', {})
     with actual_session(engine.m.cfg.root), calibration._execution_session(engine.m.cfg.root, facts=facts):
         for rule in engine.m.rules.values():
@@ -145,8 +141,7 @@ def native(engine):
 def parts(model, engine, identifier):
     rule = model.rules[identifier]
     with native(engine):
-        return [engine.run_rules(rule), *(engine.run_home(rule, rule.homes[0], part) for part in ('rows', 'cells')),
-                engine.run_live(rule, rule.homes[0])]
+        return [engine.run_rules(rule), *(engine.run_home(rule, rule.homes[0], part) for part in ('rows', 'cells'))]
 
 
 @pytest.mark.parametrize('partial', [False, True])
@@ -214,8 +209,8 @@ def test_a_cached_contract_does_not_prove_an_exhaustive_lower_code_range(tmp_pat
         assert any(not cell[field] for cell, _, _ in engine.cases(top, top.homes[0], 'cells'))
         # A completed earlier item can supply only a verdict and the declared outcome domain.
         parts = [{'kind': 'rules', 'verdict': 'ok'}]
-        kinds = ('rows', 'cells', 'live') if model.deep else ('rows', 'cells')
-        parts += [{'kind': kind, 'target': home.target, 'verdict': 'ok'} for home in child.homes for kind in kinds]
+        parts += [{'kind': kind, 'target': home.target, 'verdict': 'ok'}
+                  for home in child.homes for kind in ('rows', 'cells')]
         contract = engine.contract_summary(child, parts=parts)
         assert contract['verdict'] == 'ok' and contract['complete'] and contract['outcomes'] == [['bool', 'True']]
         assert any(not cell[field] for cell, _, _ in engine.cases(top, top.homes[0], 'cells'))

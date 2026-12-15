@@ -119,7 +119,8 @@ def verified(tmp_path, **kwargs):
                 assert calibration._prepare_scenario(model.cfg.root,home)['status']=='ok'
         for rule in model.rules.values():
             home=rule.homes[0]
-            parts=[engine.run_rules(rule),*(dict(engine.run_home(rule,home,part),target=home.target) for part in ('rows','cells')),dict(engine.run_live(rule,home),target=home.target)]
+            parts=[engine.run_rules(rule),*(dict(engine.run_home(rule,home,part),target=home.target)
+                                            for part in ('rows','cells'))]
             assert all(p['verdict']=='ok' for p in parts),parts
             engine.contract_summary(rule.id,parts=parts)
     scenario=importlib.import_module('tests.'+native)

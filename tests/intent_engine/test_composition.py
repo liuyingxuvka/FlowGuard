@@ -120,7 +120,7 @@ def _saved(model, engine, graph):
     for rule in model.rules.values():
         parts = [engine.run_rules(rule)]
         for home in rule.homes:
-            parts += [engine.run_home(rule, home, 'rows'), engine.run_home(rule, home, 'cells'), engine.run_live(rule, home)]
+            parts += [engine.run_home(rule, home, 'rows'), engine.run_home(rule, home, 'cells')]
         assert all(part['verdict'] == 'ok' for part in parts), parts
         results[rule.id] = {'items': {str(index): part for index, part in enumerate(parts)}}
         records[rule.id] = deps.record(model.cfg, model, rule, parts, graph)
@@ -151,9 +151,6 @@ def test_sealed_points_complete_both_lower_contracts_and_the_flow_from_one_recor
     # The scenario test ran once, with ended=0, suspended=False, owed=0, stock=False. Every other point of the
     # finite domains is that recorded call with the point's inputs put in place, evaluated sealed (design 4.5).
     model, engine, _ = project(tmp_path)
-    # The ordinary check, as `flowguard check` runs it: the --deep live item installs mutants, which the one
-    # recorded run never executed, so it is not part of this contract.
-    model.deep = False
     for identifier in ('STANDING', 'CHECKOUT'):
         # A pytest session gives each lower contract its items' actual results (Engine.contract_summary),
         # each with its rule and target as the plugin stores them.
@@ -173,7 +170,6 @@ def test_a_lower_contract_the_sealed_environment_cannot_run_stays_grey_with_its_
     # refusal reads a module value the sealed environment does not have: only the recorded input is compared.
     code = CODE.replace('def refusal(', "MAXIMUM = int('3')\n\ndef refusal(", 1).replace('if ended > 3:', 'if ended > MAXIMUM:')
     model, engine, _ = project(tmp_path, code=code)
-    model.deep = False
     standing = model.rules['STANDING']
     home, = standing.homes
     cells = engine.run_home(standing, home, 'cells')
@@ -199,9 +195,7 @@ def _with_body(tmp_path, body, *, intent=INTENT):
     git(model.cfg.root, 'commit', '-qm', 'Change the scenario test body')
     model = load(load_config(model.cfg.root))
     assert not model.errors, model.errors
-    engine = source_engine(model)
-    model.deep = False
-    return model, engine
+    return model, source_engine(model)
 
 
 def _contract(model, engine, identifier):

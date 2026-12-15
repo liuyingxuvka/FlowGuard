@@ -722,7 +722,7 @@ def relation_observations(model, events, index, rule_id):
 
     This is the single projection used by calibrated scenario bindings. It does
     not run a scenario or verify its expectation. The existing Engine owns the
-    subsequent rows/cells/mutation/joint checks. Multiple outputs stay ambiguous.
+    subsequent checks of rows, cells and joint inputs. Multiple outputs stay ambiguous.
     """
     cases, ignored, grey, info = _group_cases(model,events,index)
     observations = []
@@ -1180,7 +1180,7 @@ class Capture:
     def _callback(self, frame, event, arg):
         key=id(frame)
         if event=='call':
-            from .sites import installed_replacement, controlled_mutation, resolve_loaded, source_caller
+            from .sites import NotMutable, installed_replacement, resolve_loaded, source_caller, unwrap
             qual=frame.f_code.co_qualname.replace('.<locals>.','.')
             candidates=self._sites.get((frame.f_code.co_filename,qual),())
             if not candidates: return None
@@ -1195,14 +1195,15 @@ class Capture:
                 return None
             anchor=selected[0]
             if installed_replacement(frame.f_code):
+                # A replacement can keep the source position. Resolve the owner for diagnostics only.
+                reason = 'installed code body is unverified'
                 try:
-                    verified = controlled_mutation(resolve_loaded(anchor.target), frame.f_code)
-                except (AttributeError, ValueError, TypeError) as error:
-                    self._anchor_issue(anchor, f'installed code body is unverified: {type(error).__name__}: {error}')
-                    return None
-                if not verified:
-                    self._anchor_issue(anchor, 'installed code body is unverified')
-                    return None
+                    if unwrap(resolve_loaded(anchor.target)).__code__ is not frame.f_code:
+                        reason += ': the loaded target has a different code body'
+                except (AttributeError, ValueError, TypeError, NotMutable) as error:
+                    reason += f': {type(error).__name__}: {error}'
+                self._anchor_issue(anchor, reason)
+                return None
             self._counts[anchor.name]+=1;occurrence=self._counts[anchor.name]
             # Keep the existing occurrence identity even for a call outside a
             # test-entry model. Only its unused value/state/event work is pruned.

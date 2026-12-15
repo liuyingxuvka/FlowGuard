@@ -801,45 +801,45 @@ def test_private_metadata_skips_ordinary_predicates_but_preserves_the_real_entry
     assert [(event['anchor'], event['phase']) for event in runtime.events] == [('F', 'call')]
 
 
-def test_mutant_provenance_requires_the_exact_registered_owner_and_active_install(tmp_path):
+def test_installed_code_is_tracked_by_identity_and_only_during_the_scope(tmp_path):
     from flowguard.intent import sites
     m = module(tmp_path, 'def f(x: int):\n    return x <= 3\ndef g(x: int):\n    return x <= 3\n')
-    mutant = next(m for m in sites.mutants_of(sites.sites_of(m.f), set()) if m.how == 'flip')
-    code = sites.mutant_code(m.f, mutant)
-    duplicate = sites.mutant_code(m.f, mutant)
+    first, second = m.f.__code__, m.g.__code__
+    code, duplicate = first.replace(), first.replace()
     assert code is not duplicate and code == duplicate
     with sites.installed(m.f, duplicate):
-        assert sites.controlled_mutation(m.f, duplicate)
-    assert not sites.controlled_mutation(m.f, code)
+        assert sites.installed_replacement(duplicate)
+        assert not sites.installed_replacement(code)
+        assert sites.installed_origin(m.f) is first
+        assert sites.installed_origin(m.g) is None
+    assert not sites.installed_replacement(duplicate)
     with sites.installed(m.g, code):
-        assert not sites.controlled_mutation(m.g, code)
-        assert not sites.controlled_mutation(m.f, code)
-    with sites.installed(m.f, code):
-        assert sites.controlled_mutation(m.f, code)
-        assert not sites.controlled_mutation(m.g, code)
-    assert not sites.controlled_mutation(m.f, code)
-    original = m.f.__code__
+        assert sites.installed_origin(m.g) is second
+        assert sites.installed_origin(m.f) is None
+        assert sites.installed_replacement(code)
+    assert m.g.__code__ is second and not sites.installed_replacement(code)
     try:
         m.f.__code__ = code
-        assert not sites.controlled_mutation(m.f, code)
+        assert sites.installed_origin(m.f) is None and not sites.installed_replacement(code)
     finally:
-        m.f.__code__ = original
+        m.f.__code__ = first
 
 
-def test_mutant_provenance_does_not_retain_a_function_or_its_source_context(tmp_path):
+def test_a_finished_installation_does_not_retain_a_function_or_its_source_context(tmp_path):
     import gc
     import weakref
     from flowguard.intent import sites
-    m = module(tmp_path, 'def f(x: int):\n    return x <= 3\n', name='r19_weak_mutant')
+    m = module(tmp_path, 'def f(x: int):\n    return x <= 3\n', name='r19_weak_install')
     function = m.f
-    mutant = next(m for m in sites.mutants_of(sites.sites_of(function), set()) if m.how == 'flip')
-    code = sites.mutant_code(function, mutant)
+    code = function.__code__.replace()
     reference = weakref.ref(function)
+    with sites.installed(function, code):
+        assert sites.installed_replacement(code)
     sys.modules.pop(m.__name__)
     del function, m
     gc.collect()
     assert reference() is None
-    assert not sites.controlled_mutation(lambda: None, code)
+    assert not sites.installed_replacement(code)
 
 
 def test_equal_code_from_distinct_source_files_keeps_labels_and_transport_identity(tmp_path):

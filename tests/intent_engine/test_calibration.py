@@ -330,7 +330,7 @@ def limit(x: int) -> bool:
     bind_anchor(tmp_path, anchor)
     module = importlib.import_module('policy')
     def changed(function): function.body = [ast.Return(ast.Constant(False))]
-    code = sites._recompile(module.limit, ast.NodeTransformer(), lambda: True, changed)
+    code = sites._recompile(module.limit, changed)
     original = module.limit.__code__
     with sites.installed(module.limit, code):
         result = calibration.execute(tmp_path, anchor, {'x': 2})

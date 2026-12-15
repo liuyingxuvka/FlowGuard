@@ -55,7 +55,6 @@ flow('IO',source='assumed: actual native IO observation',nodes=[Node('case','CAS
     model = load(root=tmp_path)
     assert not model.errors, model.errors
     engine = source_engine(model)
-    model.deep = False  # Exercise the ordinary rows contract; no decision probes.
     rule=model.rules['LIMIT']
     assert len(rule.homes)==1 and hasattr(rule.homes[0],'scenario')
     target=importlib.import_module(module).limit

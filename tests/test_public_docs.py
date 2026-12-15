@@ -682,7 +682,7 @@ def test_each_supported_ci_platform_runs_the_full_pytest_route():
     plan = re.findall(r'- os: ([^\s]+)\s+python: "([^"]+)"', text)
     assert len(plan) == 3 and set(plan) == {
         ('ubuntu-latest', '3.11'), ('ubuntu-latest', '3.13'), ('windows-latest', '3.12')}
-    assert 'run: python -m flowguard check --all --deep' in text
+    assert 'run: python -m flowguard check --all' in text and '--deep' not in text
     assert all(step in text for step in ('Verify the active virtual environment before installation',
            'Verify the frozen source before execution', 'Complete unsharded intent and project tests',
            'Verify the frozen source after execution'))

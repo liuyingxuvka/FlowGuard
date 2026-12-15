@@ -304,12 +304,11 @@ class Session:
                 self.model = load(self.cfg, pytest_loader=importer)
                 self.phase_seconds['map'] += self.model.map_seconds
                 self.map_work.update(self.model.map_work)
-                self.model.deep = self.config.getoption('--flowguard-deep', default=False)
                 self.engine = Engine(self.model)
         return self.model
 
     def prepare_declaration(self, declaration):
-        """Calibrate only a selected contract, before its probe installs code."""
+        """Prepare calibration only for the selected contract."""
         from .calibration import _prepare, _prepare_scenario, probe_context
         from .flow import _registered_flow, _flow_export, Unverified
         model = self.get_model()
@@ -2213,10 +2212,11 @@ class Observations:
 
 
 def pytest_addoption(parser):
+    from argparse import SUPPRESS
     from .cache import base_commit
     group = parser.getgroup('flowguard')
     group.addoption('--flowguard-base', default=None, type=base_commit, help='Compare with this baseline commit')
-    group.addoption('--flowguard-deep', action='store_true', help='Include explicit decision probes and mutation-survival checks')
+    group.addoption('--flowguard-deep', action='store_true', help=SUPPRESS)
     group.addoption('--flowguard-complete', action='store_true', help='Require the complete ordinary collection without filters')
     group.addoption('--flowguard-rules', default=None, help='Run these changed rules; other fully collected rules are deferred to the cache')
     group.addoption('--flowguard-record-tests', action='store_true', help='Record the ordinary tests actually selected by check')
@@ -2307,6 +2307,8 @@ def _session(config):
 
 
 def pytest_configure(config):
+    if config.getoption('--flowguard-deep', default=False):
+        raise pytest.UsageError('--flowguard-deep was removed in 8.0 -> python -m flowguard check --all')
     # pytest.mark.rule was removed in 5.0: the name stays registered only so that a test using it gets the removal's
     # red line (`pytest_collection_modifyitems`), not pytest's unknown-marker warning or error
     config.addinivalue_line('markers', 'rule(ID): removed in 5.0; a test marked so is a red line of the FlowGuard block')
@@ -2476,7 +2478,7 @@ class IntentItem(pytest.Item):
                 result = engine.run_rules(rule)
             else:
                 home = next(h for h in rule.homes if h.target == self.target)
-                result = engine.run_live(rule, home) if self.kind == 'live' else engine.run_home(rule, home, self.kind)
+                result = engine.run_home(rule, home, self.kind)
         return result
 
     def repr_failure(self, excinfo):
@@ -2678,10 +2680,8 @@ def pytest_internalerror(excrepr, excinfo):
 def _missing(state, declared):
     missing = (declared - state.collected) | (declared - state.selected - state.deferred)
     if state.deferred:
-        from .cache import task_reader
-        with task_reader(state.cfg.cache / 'task.sqlite') as connection:
-            cached = {row[0] for row in connection.execute('SELECT item FROM result')} if connection is not None else set()
-        missing |= state.deferred - cached
+        from .cache import reusable_items
+        missing |= state.deferred - reusable_items(state.cfg)
     return sorted(missing)
 
 
@@ -3548,7 +3548,7 @@ def _verify(session, exitstatus):
                 return                          # This is the cache that already refused the session.
         attempt = dict(declared=len(declared), collected=len(state.collected), selected=len(state.selected),
                        deferred=len(state.deferred), missing=missing, sentinel=state.sentinel, exit=int(exitstatus),
-                       errors=state.session_errors, stamp=state.started, deep=model.deep,
+                       errors=state.session_errors, stamp=state.started,
                        unverified=sorted(item for item, result in state.results.items() if result.get('verdict') == 'grey'))
         if state.complete_collection is not None:
             attempt['complete_collection'] = dict(collected_nodeids=sorted(state.complete_collection),
@@ -3560,7 +3560,8 @@ def _verify(session, exitstatus):
         if not (available_cache or state.events or map_error or mapping is not None):
             return
         complete = (native is None and not state.no_test and mapping is not None and not missing
-                    and state.sentinel == 'ok' and not state.session_errors)
+                    and state.sentinel == 'ok' and not state.session_errors
+                    and state.selected <= state.results.keys())
         records = {}
         if complete:
             from .deps import Now, record

@@ -135,7 +135,7 @@ def workflow_steps():
 
 def test_repository_workflow_runs_the_complete_check_without_shards_or_filters():
     steps = workflow_steps()
-    assert steps['Complete unsharded intent and project tests'].strip() == 'run: python -m flowguard check --all --deep'
+    assert steps['Complete unsharded intent and project tests'].strip() == 'run: python -m flowguard check --all'
     for name in ('Verify the frozen source before execution', 'Verify the frozen source after execution'):
         assert steps[name].strip() == 'run: python .github/scripts/ci_coverage.py identity'
     assert 'ref: ${{ github.sha }}' in steps['Checkout the triggering source and its history']

@@ -313,7 +313,30 @@ def test_real_probe_plugin_does_not_write_ordinary_cache_or_project_map(tmp_path
     assert not (tmp_path / '.flowguard' / 'cache').exists(), list((tmp_path / '.flowguard').rglob('*'))
 
 
-def test_same_sdk_mutant_is_applied_after_real_collection_and_restored(tmp_path):
+def _return_false(function):
+    function.body = [ast.Return(ast.Constant(False))]
+
+
+def test_recorded_scenario_cannot_supply_a_result_while_its_code_is_replaced(tmp_path):
+    binding = scenario(tmp_path)
+    bind_scenario(tmp_path, binding)
+    choice = importlib.import_module('policy').choice
+    original = choice.__code__
+    binding.requested_inputs = {'x': 3}
+    before = calibration._observe_scenario_current(tmp_path, binding, {'x': 3})
+    assert before.status == 'ok' and before.value is True and choice(3) is True, before
+    code = sites._recompile(choice, _return_false)
+    with sites.installed(choice, code):
+        observed = calibration._observe_scenario_current(tmp_path, binding, {'x': 3})
+        assert observed.status == 'grey' and observed.value is None, observed
+        assert observed.reasons == ("the scenario was recorded before code instrumentation; its outcome is not the instrumented code's",)
+        assert choice.__code__ is code and choice(3) is False
+    assert choice.__code__ is original and choice(3) is True
+    after = calibration._observe_scenario_current(tmp_path, binding, {'x': 3})
+    assert after.status == 'ok' and after.value is True, after
+
+
+def test_sdk_code_installed_after_real_collection_is_distinguished_and_restored(tmp_path):
     # Observe this SDK's actual loader in this process. A second copied SDK and
     # a private interpreter are retired; no package is installed or replaced.
     import tempfile
@@ -345,12 +368,10 @@ def test_case(expression: str):
             actual_targets=(target.target,), targets=(target.target,loader.is_literal.__module__+':is_literal'))
         scope, item = bind_scenario(root,binding)
         assert loader.is_literal(ast.Constant(1)) is True
-        mutant=next(m for m in sites.mutants_of(sites.sites_of(loader.is_literal),set())
-                    if m.how=='negate' and m.site.text=='isinstance(node, ast.Constant)')
-        code=sites.mutant_code(loader.is_literal,mutant)
+        code=sites._recompile(loader.is_literal,_return_false)
         original=loader.is_literal.__code__
         with sites.installed(loader.is_literal,code):
-            # The scenario was recorded before the mutant existed: its outcome is never reported as the mutant's.
+            assert loader.is_literal(ast.Constant(1)) is False
             actual=calibration._observe_scenario_current(root,binding,{'expression':'1'})
             assert actual.status=='grey' and actual.value is None,actual.reasons
             assert actual.reasons==("the scenario was recorded before code instrumentation; its outcome is not the instrumented code's",)
@@ -394,7 +415,7 @@ def test_native_plugin_and_calibration_share_one_verified_source_owner(tmp_path)
     assert item.config is scope.items[0].config
 
 
-def test_super_method_mutant_keeps_the_actual_anchor_code_identity(tmp_path):
+def test_installed_super_method_keeps_the_actual_anchor_code_identity(tmp_path):
     binding = scenario(tmp_path)
     (tmp_path/'policy.py').write_text('''class Base:
     def offset(self): return 0
@@ -408,12 +429,15 @@ class Policy(Base):
     binding.anchor_index,binding.scenario,binding.anchor = index,index.named('CASE')[0],index.named('choice')[0]
     binding.actual_targets=binding.targets=(binding.anchor.target,)
     bind_scenario(tmp_path,binding)
-    fn=importlib.import_module('policy').Policy.choice
-    mutant=next(m for m in sites.mutants_of(sites.sites_of(fn),set()) if m.how=='flip')
-    code=sites.mutant_code(fn,mutant);original=fn.__code__
+    policy = importlib.import_module('policy').Policy()
+    fn = type(policy).choice
+    original = fn.__code__
+    assert policy.choice(2) is True
+    code = original.replace(co_consts=tuple(1 if value == 3 else value for value in original.co_consts))
     with sites.installed(fn,code):
+        assert policy.choice(2) is False
         actual=calibration._observe_scenario_current(tmp_path,binding,{'x':2})
         assert actual.status=='grey' and actual.value is None,actual.reasons
         assert 'before code instrumentation' in actual.reasons[0]
         assert fn.__code__ is code and code.co_qualname==fn.__qualname__
-    assert fn.__code__ is original
+    assert fn.__code__ is original and policy.choice(2) is True

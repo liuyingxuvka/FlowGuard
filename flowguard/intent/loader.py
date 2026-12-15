@@ -215,18 +215,17 @@ def _removed_names(tree, aliases):
     return [(line, name) for line, _, name in sorted(found)]
 
 
-def item_names(identifier, homes=(), kind='rule', *, deep=False):
+def item_names(identifier, homes=(), kind='rule'):
     """The one pytest item naming scheme, also used by static failure diagnostics."""
     if kind != 'rule':
         return [f'{identifier}[{kind}]']
     return ([f'{identifier}[rules]']
-            + [f'{identifier}[{target.replace(":", ".")}:{part}]' for target in homes for part in (('rows', 'cells', 'live') if deep else ('rows', 'cells'))])
+            + [f'{identifier}[{target.replace(":", ".")}:{part}]' for target in homes for part in ('rows', 'cells')])
 
 
 class Model:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.deep = False
         self.rules, self.flows = {}, {}
         self.anchor_index = None
         self.map_seconds = 0.0          # the build that loads the anchors, if this model needed one
@@ -250,7 +249,7 @@ class Model:
         return self.key(key)
 
     def items_of(self, rule):
-        return item_names(rule.id, [h.target for h in rule.homes], deep=self.deep)
+        return item_names(rule.id, [h.target for h in rule.homes])
 
     def declared_items(self):
         result = [f'{rel}::load' for rel in self.files if any(e['file'] == rel for e in self.errors)]
@@ -268,7 +267,7 @@ def _error_line(error, path):
 class ScenarioBinding(api._AnchorBinding):
     """A test's logical inputs and a fixed real reading, never a call adapter.
 
-    The production anchor remains the liveness/footprint target. The scenario
+    The production anchor remains the footprint target. The scenario
     anchor identifies the ordinary test function whose arguments the existing
     execution backend may change. The Flow owns every data projection.
     """

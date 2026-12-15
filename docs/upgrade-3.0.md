@@ -28,7 +28,7 @@ This result sets the narrow default; it does not establish general productivity 
 
 ## 3.x diagnosis (retired in 4.0)
 
-The 3.x `--diagnose` option recorded timed stages and activated anchor events separately from ordinary checks. That recorder and its JSONL outputs are retired in 4.0. Complete checks still stream original pytest output, and current CI explicitly uses `check --all --deep`.
+The 3.x `--diagnose` option recorded timed stages and activated anchor events separately from ordinary checks. That recorder and its JSONL outputs are retired in 4.0. Complete checks still stream original pytest output, and current CI runs `check --all`.
 
 The 3.x built-in `CHECK_PIPELINE` graph and nested-session timing identities are also retired. Current optional `show`/`watch` views use the same ordinary anchor runtime and historical SQLite entry. Historical logs do not prove the current source. Finite-model checks, observed paths and reading relations remain separate findings; arbitrary concurrent processes sharing a project cache are outside that guarantee.
 

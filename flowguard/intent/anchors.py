@@ -1008,7 +1008,7 @@ def _session_fact(key, compute):
 
 
 def observe(root, anchor, values):
-    """One entry: verified session preserves real mutant/probe function objects."""
+    """Reuse the verified session for this project or ask the calibration worker to observe it."""
     if _SESSION.get() == Path(root).resolve():
         return _observe_current(root, anchor, values)
     from .calibration import execute

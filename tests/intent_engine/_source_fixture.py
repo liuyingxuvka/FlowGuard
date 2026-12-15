@@ -59,8 +59,8 @@ def native(root, module, target, name, parameters, *, call=None, body=None):
     (Path(root)/file).write_text(text)
     return file+'::'+test
 
-# Direct Engine controls use the same scoped in-process backend as the pytest
-# plugin, so Footprint and mutants observe the actual call rather than a child.
+# Direct Engine controls use the pytest plugin's scoped in-process backend
+# so Footprint observes the actual call.
 from contextlib import ExitStack
 from contextvars import ContextVar
 import sys
@@ -197,7 +197,6 @@ def _source_engine(model):
                 _prepare_scenario(model.cfg.root,binding)
             elif binding.anchor and binding.anchor.calibrated_by:
                 _prepare(model.cfg.root,binding.anchor)
-    model.deep=True
     return Engine(model)
 
 

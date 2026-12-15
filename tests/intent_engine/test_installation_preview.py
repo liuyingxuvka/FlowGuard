@@ -191,26 +191,43 @@ def test_init_preserves_the_existing_ci_command_and_previews_runner_changes(tmp_
     assert '  .flowguard/ci.yml' not in preview.splitlines(), preview
     assert 'Kept existing .flowguard/ci.yml' in preview, preview
     assert '-    base=$(git merge-base HEAD origin/trunk)' in preview, preview
-    expected = '+- run: python -m flowguard check --all --deep' if auxiliary_python else \
+    expected = '+- run: python -m flowguard check --all' if auxiliary_python else \
         '+    base=$(git merge-base HEAD "origin/${GITHUB_BASE_REF:-main}")'
-    assert expected in preview, preview
+    assert expected in preview.splitlines(), preview
 
     status, output = _flowguard(tmp_path, 'init')
     assert status == 0 and path.read_bytes() == scoped, output
     assert 'Kept existing .flowguard/ci.yml.' in output.splitlines(), output
     assert ('Initialized intent sentinel, pytest plugin. AGENTS.md contains seven instructions for the coding AI.'
             in output.splitlines()), output
-    proposal = 'the full pytest suite with deep checks' if auxiliary_python else \
+    proposal = 'the full pytest suite' if auxiliary_python else \
         'a static check against the default branch merge base'
     assert f'A fresh CI fragment would run {proposal}.' in output, output
     assert 'Use python -m flowguard show AGENTS.md to review the command changes before editing .flowguard/ci.yml.' in output
 
     # A maintainer can explicitly choose their own runner or scope by editing the fragment.
-    pytest_choice = b'- run: python -m flowguard check --all --deep\r\n# Reviewed by the maintainer.\r\n'
+    pytest_choice = b'- run: python -m flowguard check --all\r\n# Reviewed by the maintainer.\r\n'
     path.write_bytes(pytest_choice)
     status, output = _flowguard(tmp_path, 'init')
     assert status == 0 and path.read_bytes() == pytest_choice, output
     assert ('A fresh CI fragment would run' in output) is not auxiliary_python, output
+
+
+def test_init_previews_the_7_x_ci_command_change_and_preserves_the_reviewed_fragment(tmp_path):
+    _commit(tmp_path, {'tests/test_export.py': 'def test_export(): assert True\n'})
+    path = tmp_path / '.flowguard/ci.yml'
+    path.parent.mkdir()
+    original = b'- run: python -m flowguard check --all --deep\r\n# Reviewed by the maintainer.\r\n'
+    path.write_bytes(original)
+    before = _snapshot(tmp_path)
+    status, preview = _flowguard(tmp_path, 'show', 'AGENTS.md')
+    assert status == 0 and _snapshot(tmp_path) == before, preview
+    assert '-- run: python -m flowguard check --all --deep' in preview.splitlines(), preview
+    assert '+- run: python -m flowguard check --all' in preview.splitlines(), preview
+    status, output = _flowguard(tmp_path, 'init')
+    assert status == 0 and path.read_bytes() == original, output
+    assert 'Kept existing .flowguard/ci.yml.' in output.splitlines(), output
+    assert 'A fresh CI fragment would run the full pytest suite.' in output, output
 
 
 def test_first_init_names_baseline_risks_and_ledger_init_records_them(tmp_path, capsys, monkeypatch):

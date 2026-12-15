@@ -746,7 +746,7 @@ def retired_declaration_inputs(cfg, source_bytes=None):
     return findings
 
 
-def declaration_names(cfg, summary, *, deep=False):
+def declaration_names(cfg, summary):
     """Known failure-diagnostic items, without executing intent or application code.
 
     Scenario bindings require the loader's argument plan. Report that boundary
@@ -769,7 +769,7 @@ def declaration_names(cfg, summary, *, deep=False):
             targets.extend(anchor.target for anchor in found)
             if not found:
                 targets.append(name)
-        declared.extend(item_names(identifier, dict.fromkeys(targets), kind=rule['kind'], deep=deep))
+        declared.extend(item_names(identifier, dict.fromkeys(targets), kind=rule['kind']))
         if rule.get('flows'):
             unresolved.append(identifier)
     return declared, unresolved
@@ -830,6 +830,24 @@ def handler_reach(cfg):
             raise MapCacheError(path, 'handler observation could not be read', error) from error
 
 
+def _retired_collection(receipt):
+    # A 7.x partial recheck could keep results from a probe even when it last wrote deep=False.
+    return 'deep' in (receipt or {})
+
+
+def reusable_items(cfg):
+    """Read names and their collection together before deferring any intent checks."""
+    with task_reader(cfg.cache / 'task.sqlite') as con:
+        if con is None:
+            return set()
+        con.execute('BEGIN')
+        row = con.execute("SELECT v FROM meta WHERE k='intent_collection'").fetchone()
+        receipt = json.loads(row[0]) if row else None
+        if not isinstance(receipt, dict) or receipt.get('sentinel') != 'ok' or _retired_collection(receipt):
+            return set()
+        return {item for item, in con.execute('SELECT item FROM result')}
+
+
 def read(cfg: Config, *, test_inputs=False):
     """One SQLite source; a latest failed attempt stays separate from the last full collection."""
     from ..structure.store import unpack
@@ -855,8 +873,13 @@ def read(cfg: Config, *, test_inputs=False):
                 output[key] = decode(metadata[name])
         output['test_deps'] = {file: dict(group=group, unknown=bool(unknown))
                                for file, group, unknown in con.execute('SELECT * FROM test_dependency')}
-        for nodeid, rid, verdict, payload, stamp in con.execute('SELECT item,rule,verdict,payload,stamp FROM result'):
-            output['results'].setdefault(rid, {'items': {}})['items'][nodeid] = dict(json.loads(payload), stamp=stamp)
+        if _retired_collection(output['collection']):
+            # A pre-8.0 probe collection has a different set of items and evidence.
+            # Keep the task baseline, ordinary test readings and historical report.
+            output.update(collection=None, deps={})
+        else:
+            for nodeid, rid, verdict, payload, stamp in con.execute('SELECT item,rule,verdict,payload,stamp FROM result'):
+                output['results'].setdefault(rid, {'items': {}})['items'][nodeid] = dict(json.loads(payload), stamp=stamp)
         output['tests'] = {r[0]: dict(zip(('outcome', 'kind', 'reason', 'phase', 'seconds', 'stamp'), r[1:]))
                            for r in con.execute('SELECT * FROM reading')}
         # Keep raw readings for audit, but an obsolete function/parameter from a

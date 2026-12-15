@@ -8,7 +8,7 @@
 | --- | --- |
 | A grey intent item was reported as PASSED | It is its own outcome: `U` with `-q`, `UNVERIFIED` with `-v`, `N unverified` in the summary. The exit status is unchanged. With `--junitxml` it carries the property `flowguard_outcome=unverified`. |
 | A change that made an observed point grey went unnoticed | With a baseline commit, a point the baseline code still observes but the new code cannot is a lost observation and fails the run. Restore the observation at the named line, or list the anchor or rule under `[unverified]` in `.flowguard/ledger.toml` with a reason of at least eight words. Without a baseline (CI) nothing is lost. |
-| `check --all` passed grey rules | A grey rule, flow or one-line template whose source quotes the owner's words fails `check --all` unless `[unverified]` lists it. The `--deep` mutation item alone does not make a rule grey. |
+| `check --all` passed grey rules | A grey rule, flow or one-line template whose source quotes the owner's words fails `check --all` unless `[unverified]` lists it. The former `--deep` mutation item did not affect that verdict. 8.0 removed it. |
 | pytest-xdist workers dropped session reds | FlowGuard stops with a usage error under `-n N` (N > 0) before any test runs; run without `-n` or with `-n 0`. |
 | Replays needed a static proof of no side effects | A runtime guard refuses file, process, network, thread and sqlite writes before they happen; the static check only stops explicit writes. More calls replay, so some former greys become green or red. Uncopyable or unseen arguments stay grey with their reason. |
 | Weak copy candidates in `show` | Removed. Look-alikes come from structure and behavior and are labelled `look-alike`. |

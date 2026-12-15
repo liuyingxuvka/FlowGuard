@@ -10,7 +10,6 @@ from flowguard.intent.api import Refused
 from flowguard.intent.cells import same
 from flowguard.intent.engine import Engine
 from flowguard.intent.loader import ScenarioBinding, load
-from flowguard.intent import probe
 
 
 def project(tmp_path, *, refused=False, branches=False, repeated=False):
@@ -140,24 +139,6 @@ def test_red_source_observation_is_not_downgraded_to_a_grey_lower_contract(tmp_p
         lambda *_: Observation('red', reasons=('actual source changed',)), raising=False)
     result = engine.run_home(model.rules['LIMIT'], binding, 'rows')
     assert result['verdict'] == 'red' and 'actual source changed' in result['red'], result
-
-
-def test_unobserved_mutants_do_not_count_as_killed(tmp_path, monkeypatch):
-    model, engine, _ = project(tmp_path)
-    rule = model.rules['LIMIT']
-    binding, = rule.homes
-    fn = engine.home_sites(binding.target)[0]
-    original = fn.__code__
-    def fails_only_while_mutated(root, actual_binding, values):
-        if fn.__code__ is not original and probe.CASE is None:
-            raise ValueError('driver failed before the mutant produced an actual reading')
-        return Observation('ok', value=fn(values['days']))
-    monkeypatch.setattr(calibration, '_observe_scenario_current', fails_only_while_mutated, raising=False)
-    result = engine.run_live(rule, binding)
-    assert result['verdict'] == 'grey' and result['n'] > 0 and result['k'] == 0, result
-    mutants = [mutation for site in result['sites'] for mutation in site['mutants']]
-    assert mutants and all(mutation['killed'] is None for mutation in mutants)
-    assert any('not measured' in reason for reason in result['grey'])
 
 
 def joint_project(tmp_path, children=2, *, coupled=False):

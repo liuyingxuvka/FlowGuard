@@ -48,15 +48,28 @@ def test_cache_read_closes_real_connection_on_return_and_decode_error(tmp_path, 
 
 
 @pytest.mark.parametrize('malformed', [False, True])
-def test_deferred_read_closes_real_connection_on_return_and_query_error(tmp_path, monkeypatch, malformed):
+@pytest.mark.parametrize('collection', ['current', 'absent', '7.x', 'null', 'empty', 'list', 'incomplete'])
+def test_deferred_read_closes_real_connection_on_return_and_query_error(tmp_path, monkeypatch, malformed, collection):
     cfg = load_config(tmp_path)
     with cache.task_writer(cfg) as connection:
+        if collection != 'absent':
+            receipt = dict(declared=1, collected=1, selected=1, deferred=0, missing=[], sentinel='ok')
+            if collection == '7.x':
+                receipt['deep'] = False
+            elif collection == 'incomplete':
+                receipt['sentinel'] = 'missing'
+            else:
+                receipt = {'null': None, 'empty': {}, 'list': []}.get(collection, receipt)
+            plugin._meta(connection, 'intent_collection', receipt)
         connection.execute('DROP TABLE result')
         connection.execute('CREATE TABLE result(other TEXT)' if malformed else 'CREATE TABLE result(item TEXT)')
         connection.execute('INSERT INTO result VALUES (?)', ('kept',))
     opened = capture_connections(monkeypatch)
     state = SimpleNamespace(cfg=cfg, collected={'kept', 'missing'}, selected=set(), deferred={'kept', 'missing'})
-    if malformed:
+    if collection != 'current':
+        # The row alone cannot vouch for a deferred check, even if the table is readable.
+        assert plugin._missing(state, {'kept', 'missing'}) == ['kept', 'missing']
+    elif malformed:
         with pytest.raises(MapCacheError, match='no such column: item'):
             plugin._missing(state, {'kept', 'missing'})
     else:

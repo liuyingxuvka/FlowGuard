@@ -58,3 +58,29 @@ C, C++ and C# support was removed in 8.0 -> keep the agreement in a supported la
 A file of these types without an explicit agreement is outside the map and produces no finding on its own.
 The `languages` extra supplies JavaScript and TypeScript grammars. Projects that need the retired readers can pin
 FlowGuard to 7.x. The readers can be restored later from the [7.0.0 source](https://github.com/liuyingxuvka/FlowGuard/tree/v7.0.0/flowguard/structure/readers).
+
+## Replace deep checks with explicit regression cases
+
+Replace `python -m flowguard check --all --deep` in your CI steps with `python -m flowguard check --all`.
+Remove `--flowguard-deep` from pytest options. Review any customized CI fragment yourself. Running
+`init` preserves a customized fragment, so check the workflow that actually runs your tests.
+
+8.0 still compares rules, recorded examples and the boundaries it can read directly. It no longer
+rewrites decisions in memory to see which tests would fail. It can miss an exception in a helper.
+For example, a rule rejects every late request. A helper that admits day 91 can pass the ordinary
+comparison when the caller just delegates to it. The 7.x deep check found this case in the example.
+Keep any such discoveries as explicit tests. For a rule named `LIMIT` whose documented limit is three
+days, put this next to its existing rows, using the project's own decision as the reference.
+
+```python
+LIMIT.rows(row(days=91, expect=False, why="no exception after the limit"))
+```
+
+Alternatively, call the real entry point in an ordinary test and assert the expected rejection.
+A known case checks that input only. Unknown boundaries can remain unverified. A saved `equivalent=`
+declaration still parses, but there is no mutation check for it to affect.
+
+Rules with the same `decides=` key still report conflicting answers. The old probe's question about
+two different keys sharing a decision site is gone. When two rules decide the same question, give
+them the same key. Run the full suite once after upgrading to replace the old collection. The task
+baseline and the last run's report remain available.

@@ -259,7 +259,7 @@ the removed mechanism and the design section. Every assertion of such a test tha
 - `tests/intent_engine/test_liveness_source_inputs.py::test_real_probe_factory_is_observed_but_equal_unregistered_code_is_not`
   - **Removed mechanism.** a code mutant or probe observed by running the calibrated or scenario test again (`--deep` survival through a test)
   - **Design.** 4.5: record real calls, never re-run a test; 8: no protection for side-effect reruns
-  - **Still covered by.** `test_scenario_execution.py::test_super_method_mutant_keeps_the_actual_anchor_code_identity` (a mutant installed after the ordinary run is never reported from the recorded outcome)
+  - **Still covered by.** `test_scenario_execution.py::test_installed_super_method_keeps_the_actual_anchor_code_identity` (an installed replacement cannot inherit the outcome recorded before installation)
 
 - `tests/intent_engine/test_composition.py::test_parent_uses_only_outcomes_but_its_home_runs_lower_code`
   - **Removed mechanism.** a scenario rule evaluated at inputs its test did not run with, by running the scenario test again with other fixture values (rows, cells, joint witnesses and lower contracts through it)
@@ -289,7 +289,7 @@ the removed mechanism and the design section. Every assertion of such a test tha
 - `tests/intent_engine/test_engine.py::test_a_zero_argument_super_closure_is_mutable`
   - **Removed mechanism.** a code mutant or probe observed by running the calibrated or scenario test again (`--deep` survival through a test)
   - **Design.** 4.5: record real calls, never re-run a test; 8: no protection for side-effect reruns
-  - **Still covered by.** `test_scenario_execution.py::test_super_method_mutant_keeps_the_actual_anchor_code_identity` (a mutant installed after the ordinary run is never reported from the recorded outcome)
+  - **Still covered by.** `test_scenario_execution.py::test_installed_super_method_keeps_the_actual_anchor_code_identity` (an installed replacement cannot inherit the outcome recorded before installation)
 
 - `tests/intent_engine/test_flow_hierarchy.py::test_unobserved_child_edge_stays_grey_at_parent`
   - **Removed mechanism.** a scenario rule evaluated at inputs its test did not run with, by running the scenario test again with other fixture values (rows, cells, joint witnesses and lower contracts through it)
@@ -409,12 +409,12 @@ the removed mechanism and the design section. Every assertion of such a test tha
 - `tests/intent_engine/test_guard_regressions.py::test_a_field_named_boolean_site_cannot_disappear_from_liveness`
   - **Removed mechanism.** a code mutant or probe observed by running the calibrated or scenario test again (`--deep` survival through a test)
   - **Design.** 4.5: record real calls, never re-run a test; 8: no protection for side-effect reruns
-  - **Still covered by.** `test_scenario_execution.py::test_super_method_mutant_keeps_the_actual_anchor_code_identity` (a mutant installed after the ordinary run is never reported from the recorded outcome)
+  - **Still covered by.** `test_scenario_execution.py::test_installed_super_method_keeps_the_actual_anchor_code_identity` (an installed replacement cannot inherit the outcome recorded before installation)
 
 - `tests/intent_engine/test_guard_regressions.py::test_a_callable_name_is_not_a_rule_field`
   - **Removed mechanism.** a code mutant or probe observed by running the calibrated or scenario test again (`--deep` survival through a test)
   - **Design.** 4.5: record real calls, never re-run a test; 8: no protection for side-effect reruns
-  - **Still covered by.** `test_scenario_execution.py::test_super_method_mutant_keeps_the_actual_anchor_code_identity` (a mutant installed after the ordinary run is never reported from the recorded outcome)
+  - **Still covered by.** `test_scenario_execution.py::test_installed_super_method_keeps_the_actual_anchor_code_identity` (an installed replacement cannot inherit the outcome recorded before installation)
 
 - `tests/intent_engine/test_joint_composition.py::test_independent_lower_outcomes_still_work_together`
   - **Removed mechanism.** a scenario rule evaluated at inputs its test did not run with, by running the scenario test again with other fixture values (rows, cells, joint witnesses and lower contracts through it)

@@ -182,7 +182,7 @@ def test_a_replaced_function_cannot_claim_the_unchanged_source_reading(tmp_path)
     original = module.value
     def change_body(function):
         function.body = [ast.Return(ast.Constant(37))]
-    code = _recompile(original, ast.NodeTransformer(), lambda: True, change_body)
+    code = _recompile(original, change_body)
     assert (code.co_filename, code.co_firstlineno, code.co_qualname) == (
         original.__code__.co_filename, original.__code__.co_firstlineno, original.__code__.co_qualname)
     with installed(original, code):
@@ -196,7 +196,8 @@ def test_a_replaced_function_cannot_claim_the_unchanged_source_reading(tmp_path)
     assert capture.issues or any('source' in reason or 'installed' in reason for reason in result['grey'])
 
 
-def test_an_unreadable_replacement_reports_the_original_source_lookup_error(tmp_path, monkeypatch):
+@pytest.mark.parametrize('error', ('AttributeError', 'NotMutable'))
+def test_an_unreadable_replacement_reports_the_original_source_lookup_error(tmp_path, monkeypatch, error):
     from flowguard.intent import sites
 
     index, module = program(tmp_path, '# flowguard: event VALUE\ndef value(): return 3\n')
@@ -205,14 +206,15 @@ def test_an_unreadable_replacement_reports_the_original_source_lookup_error(tmp_
         function.body = [ast.Return(ast.Constant(37))]
 
     def missing_runtime_target(_target):
-        raise AttributeError('runtime owner disappeared during lookup')
+        cls = AttributeError if error == 'AttributeError' else sites.NotMutable
+        raise cls('runtime owner disappeared during lookup')
 
-    code = _recompile(module.value, ast.NodeTransformer(), lambda: True, replacement)
+    code = _recompile(module.value, replacement)
     monkeypatch.setattr(sites, 'resolve_loaded', missing_runtime_target)
     with installed(module.value, code), Capture(tmp_path, index, 'replaced') as capture:
         assert module.value() == 37
     assert not capture.events
-    assert any('AttributeError: runtime owner disappeared during lookup' in issue for issue in capture.issues)
+    assert any(f'{error}: runtime owner disappeared during lookup' in issue for issue in capture.issues)
 
 
 def test_anchor_source_removed_during_its_read_is_unverified(tmp_path, monkeypatch):

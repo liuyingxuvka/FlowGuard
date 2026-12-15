@@ -1,6 +1,6 @@
-"""What the tool computes on intent (design 3.2, 3.3, 3.6): rule against rule, rule against code,
-the guards and liveness. Each `run_*` returns a JSON-ready result with a verdict (red,
-grey, ok) and at most a few lines; pytest items (flowguard.plugin) call them, nothing else runs them.
+"""Compare rules with each other and with real code at their declared anchors.
+
+Each pytest item returns a JSON-ready result with a verdict (red, grey, ok).
 """
 from __future__ import annotations
 
@@ -14,15 +14,12 @@ import textwrap
 import time
 import tokenize
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from . import probe as P
 from . import sites as S
-from .cells import (Kind, Raised, base_value, build_space, coerce, read_predicate, same, show, show_cell, show_value,
-                    smallest)
+from .cells import Raised, build_space, read_predicate, same, show, show_cell, show_value, smallest
 from .config import project_code
 from .api import Refused, _AnchorBinding
 from .imports import changed_since_import
@@ -68,38 +65,6 @@ def eval_rule(r, cell):
                              cell=cell, rule_id=r.id) from e
 
 
-@dataclass
-class SiteUse:
-    """One decision site of a home or of a project function it calls, as the rule's probe saw it."""
-    target: str                 # module:Qual.name of the function holding the site
-    fn: object                  # that function (unwrapped)
-    site: S.Site
-    own: bool                   # the home's own site (not a callee's)
-    reached: bool = False       # it ran on some probe cell
-    touched: bool = False       # its outcome differs between probe cells
-    track: tuple | None = None  # (field, offset): its compared value carries this field
-    link: tuple | None = None   # (field, field): it compares two fields with each other
-    boundary: bool = False      # it flips exactly where the decision flips
-    named: set = field(default_factory=set)   # rule fields its text names (home sites only)
-
-    @property
-    def key(self) -> tuple:
-        return (self.target, self.site.key)
-
-
-def _named(site: S.Site, kinds: dict) -> set:
-    parts = site.names | {p for n in site.names for p in n.split("_") if p}
-    return {f for f in kinds if f in parts}
-
-
-def _shift(v, off, kind: Kind):
-    """A code constant compared with `field + off`, moved onto the field itself."""
-    if not off or not (isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)):
-        return v
-    moved = Decimal(str(v)) - off
-    return int(moved) if kind.name == "int" else float(moved) if kind.name == "float" else moved
-
-
 def _ckey(c: dict) -> tuple:
     return tuple(sorted((k, type(v).__name__, repr(v)) for k, v in c.items()))
 
@@ -142,14 +107,8 @@ def _project_value(v, is_project) -> bool:
     return bool(getattr(mod, "__file__", None)) and is_project(mod.__file__)
 
 
-def _at(file: str, line: int, where: str) -> bool:
-    """A site at file:line matches equivalent="path.py:line" when the path is the file or its tail."""
-    path, _, ln = where.rpartition(":")
-    return int(ln) == line and (file == path or file.endswith("/" + path.lstrip("./")))
-
-
 class Engine:
-    """Per-run caches over one Model: spaces per key, resolved homes, probes, results per item."""
+    """Per-run caches over one Model: spaces per key, resolved homes, results per item."""
 
     def __init__(self, model):
         self.m = model
@@ -160,18 +119,13 @@ class Engine:
         self._rr_info: dict = {}
         self._readings: dict = {}
         self._code_reasons: dict = {}
-        self._axes: dict = {}
         self._copies: dict = {}
         root, flowguarddir = str(model.cfg.root) + os.sep, str(Path(__file__).resolve().parent) + os.sep
         self.test_side = lambda f: f.startswith(root) and f.endswith(".py") and not f.startswith(flowguarddir) and \
             "site-packages" not in f and not self.is_project(f)
         self._code_space: dict = {}
         self._sites: dict = {}
-        self._site_errors: dict = {}
         self._cases: dict = {}
-        self._home_runs: dict = {}
-        self._pcells: dict = {}
-        self._probes: dict = {}
         self.results: dict = {}
         self._witnesses, self._contracts = {}, {}
         self._used_witnesses = {}
@@ -187,14 +141,6 @@ class Engine:
         self.parameters_then = None
         # The working tree's intent declarations as the static scan reads them, once (`_declared_then`).
         self._declared_now = None
-
-    def child_nodes(self, home):
-        nodes = set()
-        for identifier in self._used_witnesses.get((home.rule.id, home.target), ()):
-            contract = self.contract_summary(identifier)
-            nodes.update(contract['homes'])
-            nodes.update(contract['footprint'])
-        return nodes
 
     def provisional(self, declaration):
         if declaration.id in self._provisional:
@@ -228,7 +174,7 @@ class Engine:
         candidates = [dict(row.inputs) for row in child.live_rows] + space[0]
         homes = []
         for home in child.homes:
-            fn, _, gone = self.home_sites(home.target)
+            fn, gone = self.home_sites(home.target)
             if gone or not isinstance(home, _AnchorBinding):
                 raise WitnessUnavailable(f'{child.id} needs source bindings reaching each real function')
             code = getattr(S.unwrap(fn), '__code__', None)
@@ -313,8 +259,6 @@ class Engine:
                 parts = [self.run_rules(child)]
                 for home in child.homes:
                     parts.extend(self.run_home(child, home, part) for part in ('rows', 'cells'))
-                    if self.m.deep:
-                        parts.append(self.run_live(child, home))
             try:
                 outcomes = {}
                 for cell in self.rr_space(child.decides)[0]:
@@ -327,7 +271,7 @@ class Engine:
                 return self.failed_contract(child, error, parts=parts)
             reasons = []
             if checked:
-                required = {('rules', None)} | {(part, h.target) for h in child.homes for part in (('rows', 'cells', 'live') if self.m.deep else ('rows', 'cells'))}
+                required = {('rules', None)} | {(part, h.target) for h in child.homes for part in ('rows', 'cells')}
                 if not required <= {(p['kind'], p.get('target')) for p in parts}:
                     reasons.append('not all declared contract items ran')
             else:
@@ -397,21 +341,16 @@ class Engine:
         return self._rr_space[key]
 
     def home_sites(self, target: str):
-        """(callable, its decision sites, why it is gone or None)."""
+        """The resolved callable and the reason it is unavailable, if any."""
         if target not in self._sites:
             try:
                 fn = S.resolve(target)
             except (ImportError, AttributeError) as e:   # a gone anchor: red on the screen with its reason
                 shadowed = self._home_origin(target, e)
                 reason = f'{type(e).__name__}: {e}'
-                self._sites[target] = (None, [], reason + (f'; {shadowed}' if shadowed else ''))
-                return self._sites[target]
-            try:
-                found = S.sites_of(fn)
-            except (OSError, TypeError, S.NotMutable) as error:
-                self._site_errors[target] = f'{target}: decision sites unavailable: {type(error).__name__}: {error}'
-                found = []
-            self._sites[target] = (fn, found, None)
+                self._sites[target] = (None, reason + (f'; {shadowed}' if shadowed else ''))
+            else:
+                self._sites[target] = (fn, None)
         return self._sites[target]
 
     def _home_origin(self, target, error):
@@ -433,9 +372,7 @@ class Engine:
                 f'{anchor.file} {module}' + (f' through {origin}' if origin else ''))
 
     def code_space(self, key: str):
-        """Cells for rule against code (design 3.1): the key's constants and planes plus the constants of
-        the sites the rules' probes reached, each on the field it was seen to carry. A moved code
-        constant that is on no field keeps the space from being exhaustive."""
+        """Combine the rule boundaries with those read from each bound function."""
         if key not in self._code_space:
             self.rr_space(key)
             info = self._rr_info[key]
@@ -446,49 +383,19 @@ class Engine:
             reasons = list(info["reasons"])
             for r in self.m.key(key):
                 for h in r.homes:
-                    if not self.m.deep:
-                        fn, _, gone = self.home_sites(h.target)
-                        if gone:
-                            continue  # The home item reports the missing target.
-                        try:
-                            reading = read_predicate(S.unwrap(fn), kinds)
-                        except (OSError, TypeError, ValueError, SyntaxError) as error:
-                            reasons.append(f'{h.target}: code boundaries unavailable; run check --deep '
-                                           f'({type(error).__name__}: {error})')
-                            continue
-                        for name, values in reading.consts.items():
-                            consts[name].extend(values)
-                        links.update(reading.links)
-                        planes.extend(reading.planes)
-                        reasons.extend(f'{h.target}: {reason}' for reason in reading.reasons)
+                    fn, gone = self.home_sites(h.target)
+                    if gone:
+                        continue  # The home item reports the missing target.
+                    try:
+                        reading = read_predicate(S.unwrap(fn), kinds)
+                    except (OSError, TypeError, ValueError, SyntaxError) as error:
+                        reasons.append(f'{h.target}: code boundaries unavailable ({type(error).__name__}: {error})')
                         continue
-                    pr = self.probe(r, h) or {}
-                    reasons.extend(reason for reason in pr.get('unmeasured', []) if reason not in reasons)
-                    child_nodes = self.child_nodes(h)
-                    for u in pr.get("uses", []):
-                        if not u.own and u.target in child_nodes:
-                            continue
-                        if u.link:
-                            links.add(frozenset(u.link))
-                        vals = [v for v in S.site_constants(u.site) if not S.covered_constant(v)]
-                        if not vals:
-                            continue
-                        if u.track:
-                            f, off = u.track
-                            consts[f] += [_shift(coerce(v, kinds[f]), off, kinds[f]) for v in vals]
-                        elif u.named:
-                            for f in u.named:
-                                consts[f] += [coerce(v, kinds[f]) for v in vals]
-                        elif u.touched:   # moved by the rule's cells, but on no single field: every field of its kind
-                            for f, k in kinds.items():
-                                if S.compatible(u.site.const, k):
-                                    consts[f] += [coerce(v, k) for v in vals]
-                            if any(S.orderable(v) for v in vals):
-                                file = self.m.cfg.rel(u.fn.__code__.co_filename)
-                                why = f"code constant {show(vals[0])} at {file}:{u.site.line} ({u.site.text[:40]}) " \
-                                      "is on no field"
-                                if why not in reasons:
-                                    reasons.append(why)
+                    for name, values in reading.consts.items():
+                        consts[name].extend(values)
+                    links.update(reading.links)
+                    planes.extend(reading.planes)
+                    reasons.extend(f'{h.target}: {reason}' for reason in reading.reasons)
             sp = build_space(kinds, consts, planes, links, reasons, info["hints"], seed="code:" + key)
             self._code_space[key] = (sp.cells, sp.label, sp.pts)
             self._code_reasons[key] = sp.reasons
@@ -958,7 +865,7 @@ class Engine:
                 try:
                     observed = _observe_scenario_current(self.m.cfg.root, requested, values)
                 except ValueError as error:
-                    # Projection failures do not supply a business outcome or mutation evidence.
+                    # Projection failures do not supply a business outcome.
                     reason = f'scenario backend did not provide an observation: {type(error).__name__}: {error}'
                     raise ObservationUnavailable('grey', (reason,)) from error
                 if observed.status != 'ok':
@@ -984,12 +891,10 @@ class Engine:
         raise TypeError('a source anchor or Flow scenario binding is required; rebuild the original test')
 
     @contextmanager
-    def _binding_footprint(self, home, *, probe=False):
+    def _binding_footprint(self, home):
         """Keep every declared business root, without recording its test driver."""
         if not hasattr(home, 'scenario'):
-            fn = self.home_sites(home.target)[0]
-            code = getattr(S.unwrap(fn), '__code__', None) if fn is not None else None
-            with Footprint(self.is_project, inside=S.code_key(code) if probe and code else None) as footprint:
+            with Footprint(self.is_project) as footprint:
                 yield footprint
             return
         keys = set()
@@ -1081,7 +986,7 @@ class Engine:
         errors, judged = self.anchor_errors(rule, home)
         if errors or judged.get('anchor_before') or judged.get('unread'):
             return self._anchor_result(part, errors, judged)
-        fn, sites, gone = self.home_sites(home.target)
+        fn, gone = self.home_sites(home.target)
         if gone:
             return dict(kind=part, verdict="red", red=[f"home gone: {home.target} ({gone})"], grey=[], info=[])
         if isinstance(home, _AnchorBinding) and home.anchor is not None and home.anchor.fields:
@@ -1095,7 +1000,7 @@ class Engine:
             own = e.rule_id in (None, rule.id)
             return dict(kind=part, verdict='red' if own else 'grey', red=[str(e)] if own else [],
                         grey=[] if own else [f'shared decision is unverified: {e}'], info=[])
-        bad, runs, witness_errors, inadequate = [], [], set(), []
+        bad, witness_errors, inadequate = [], set(), []
         observation_errors = set()
         children = getattr(home, 'argument_plan', {}).get('children', {})
         parent_calls = 0
@@ -1106,7 +1011,6 @@ class Engine:
                     for indices in self._witness_variants(home, cell):
                         got = self.call(home, cell, fn, indices)
                         parent_calls += 1
-                        runs.append((cell, exp, indices, same(exp, got)))
                         if isinstance(got, Raised) and isinstance(got.error, WitnessUnavailable):
                             (observation_errors if getattr(got.error, 'status', '') == 'red' else witness_errors).add(str(got.error))
                             continue
@@ -1120,7 +1024,6 @@ class Engine:
                     witness_errors.add(str(error))
                 if failure:
                     bad.append(failure)
-        self._home_runs[(rule.id, home.target, part)] = runs
         base = S.unwrap(fn)
         code = getattr(base, "__code__", None)   # a C function or slot wrapper has no code to enter
         entered = code is not None and S.code_key(code) in fp.keys()
@@ -1162,7 +1065,7 @@ class Engine:
                 if cases and identifier not in self._used_witnesses.get((rule.id, home.target), ()):
                     res['grey'].append(f'{identifier}: the Flow relation supplied no verified witness')
                 if contract['verdict'] != 'ok':
-                    res['grey'].append(f'{identifier} lower contract is {contract["verdict"]} -> fix its source, homes or liveness before reusing it')
+                    res['grey'].append(f'{identifier} lower contract is {contract["verdict"]} -> fix its source or homes before reusing it')
             if res['grey'] and res['verdict'] == 'ok':
                 res['verdict'] = 'grey'
             res['provisional'] = any(contract.get('provisional') for contract in res['contracts'].values())
@@ -1225,343 +1128,3 @@ class Engine:
         return dict(kind=part, verdict='red' if red else 'grey' if grey else 'ok', red=red, grey=grey, info=info,
                     n=cases, bad=len(bad), entered=bool(calls), label=f'{checked} calls', tests=tests,
                     footprint=[home.target], files=files, call_details=details)
-
-    # ------------------------------------------------------------ probes (design 3.1 constants, 3.6 realized sites)
-
-    def probe_cells(self, rule):
-        """(cells, lines): lines through the base cell and the rule's rows; along a line one field
-        takes each of its points. Numeric lines are in point order; other fields give pairs."""
-        if rule.id in self._pcells:
-            return self._pcells[rule.id]
-        pts = self.rr_space(rule.decides)[2]
-        names = sorted(pts)
-        base = {n: base_value(pts[n]) for n in names}
-        bases = [base] + list(self.rr_space(rule.decides)[0]) + [dict(base, **r.inputs) for r in rule.live_rows]
-        seen, uniq = set(), []
-        for b in bases:
-            if _ckey(b) not in seen:
-                seen.add(_ckey(b))
-                uniq.append(b)
-        cells, index, lines, first, axes = [], {}, [], set(), []
-
-        def at(c):
-            k = _ckey(c)
-            if k not in index:
-                index[k] = len(cells)
-                cells.append(c)
-            return index[k]
-        for nb, b in enumerate(uniq):
-            first |= {i for i in [at(b)] if i is not None}
-            for n in names:
-                ids = [i for i in (at(dict(b, **{n: v})) for v in pts[n]) if i is not None]
-                if nb == 0:
-                    first |= set(ids)
-                    axes.append((n, ids))
-                ordered = self.kinds(rule.decides)[n].name not in ("bool", "enum", "str")
-                lines += [ids] if ordered else [list(p) for p in itertools.combinations(ids, 2)]
-        # `first`: the lines through the base cell and every base cell, enough to find what the home calls
-        self._pcells[rule.id] = (cells, lines, sorted(first))
-        self._axes[rule.id] = axes
-        return self._pcells[rule.id]
-
-    def probe(self, rule, home) -> dict | None:
-        """Run the rule's probe cells through the home, then again with the home and the project
-        functions it entered instrumented (sites.probe_code): what every site did (flowguard.probe)."""
-        k = (rule.id, home.target)
-        if k in self._probes:
-            return self._probes[k]
-        fn, sites, gone = self.home_sites(home.target)
-        base = S.unwrap(fn) if fn is not None else None
-        if gone or getattr(base, "__code__", None) is None:
-            self._probes[k] = None
-            return None
-        base_cells, base_lines, _ = self.probe_cells(rule)
-        limits = self._scenario_bool_limits(home)
-        bounded = {i for i, cell in enumerate(base_cells)
-                   if all(cell[field] is value for field, value in limits.items())} if limits else set()
-        samples, witness_lines, unmeasured = [], [], []
-        for i, cell in enumerate(base_cells):
-            group = []
-            if bounded and i not in bounded:
-                witness_lines.append(group)
-                continue
-            try:
-                for indices in self._witness_variants(home, cell):
-                    group.append(len(samples))
-                    samples.append((cell, indices))
-            except WitnessUnavailable as error:
-                # Let the ordinary home call preserve the unavailable-witness reason.
-                unmeasured.append(f'{home.target}: lower witness could not be measured: {error}')
-                group.append(len(samples))
-                samples.append((cell, {}))
-            witness_lines.append(group)
-        cells = [cell for cell, _ in samples]
-        if bounded:
-            # A decision-site boundary still needs two measured neighbors from the original line.
-            lines = [[witness_lines[a][0], witness_lines[b][0]] for line in base_lines
-                     for a, b in zip(line, line[1:]) if witness_lines[a] and witness_lines[b]]
-        else:
-            lines = [[witness_lines[i][0] for i in line] for line in base_lines]
-        answers = []
-        for c in cells:
-            try:
-                e = self.effective(rule, c)
-            except PredicateError as error:
-                unmeasured.append(f'{home.target}: decision probe not checked: {error}')
-                e = None
-            answers.append(None if e is CONFLICT else e)
-        actuals = []
-        with self._binding_footprint(home, probe=True) as fp:
-            for cell, indices in samples:
-                actuals.append(self.call(home, cell, fn, indices))
-        funcs, roots = [], set()
-        for target in getattr(home, 'targets', (home.target,)):
-            obj, own_sites, missing = self.home_sites(target)
-            obj = S.unwrap(obj) if obj is not None else None
-            if missing or getattr(obj, '__code__', None) is None:
-                unmeasured.append(f'{target}: a declared measurement root could not be probed')
-                continue
-            key = S.code_key(obj.__code__)
-            if key in roots:
-                continue
-            roots.add(key)
-            if target in self._site_errors:
-                unmeasured.append(self._site_errors[target])
-                continue
-            funcs.append((target, obj, own_sites, True))
-        for f, line, q in sorted(fp.entered):
-            if (f, line) in roots or "<" in q :
-                continue
-            target = self.qual((f, line, q))
-            try:
-                obj = S.unwrap(S.resolve(target))
-                if S.code_key(obj.__code__) != (f, line):
-                    continue
-                fs = S.sites_of(obj)
-            except (ImportError, AttributeError, OSError, TypeError, SyntaxError, S.NotMutable) as error:
-                unmeasured.append(f'{target}: callee decision sites unavailable: {type(error).__name__}: {error}')
-                continue
-            if fs:
-                funcs.append((target, obj, fs, False))
-        codes = []
-        for fi, (target, obj, fs, own) in enumerate(funcs):
-            try:
-                codes.append(S.probe_code(obj, fi, fs, home=own))
-            except (S.NotMutable, SyntaxError, OSError, TypeError, NameError) as error:
-                unmeasured.append(f'{target}: cannot compile decision probe: {type(error).__name__}: {error}')
-                codes.append(None)
-        P.start()
-        try:
-            with ExitStack() as stack:
-                for (_, obj, _, _), code in zip(funcs, codes):
-                    if code is not None:
-                        stack.enter_context(S.installed(obj, code))
-                for i, (c, indices) in enumerate(samples):
-                    P.CASE = i
-                    self.call(home, c, fn, indices)
-        finally:
-            rec = P.take()
-        kinds = self.kinds(rule.decides)
-        joint = bool(getattr(home, 'argument_plan', {}).get('children'))
-        uses = []
-        for fi, (target, obj, fs, own) in enumerate(funcs):
-            for si, s in enumerate(fs):
-                per = rec.get((fi, si), {})
-                u = SiteUse(target, obj, s, own, reached=bool(per), touched=P.touched(per),
-                            boundary=(P.boundary(per, lines, answers, outcome_eq) or
-                                      joint and P.boundary(per, witness_lines, actuals, outcome_eq)),
-                            named=_named(s, kinds))
-                if s.kind in ("cmp", "in") and per:
-                    left, right = P.tracks(per, 1, cells, kinds), P.tracks(per, 2, cells, kinds)
-                    if left and right and left[0] != right[0]:
-                        u.link = (left[0], right[0])
-                    elif s.has_const:
-                        u.track = left if s.const_side == "right" else right
-                uses.append(u)
-        self._probes[k] = dict(uses=uses, entered={self.qual(e) for e in fp.entered} | {home.target},
-                               mutable={t: c is not None for (t, _, _, _), c in zip(funcs, codes)}, n=len(cells),
-                               answers=answers, unmeasured=list(dict.fromkeys(unmeasured)))
-        return self._probes[k]
-
-    def realized(self, rule, home) -> list[SiteUse]:
-        """Sites reached by rule fields, or following a rule/output boundary.
-
-        Joint lower witnesses can expose an output boundary hidden by the upper
-        fields; those actual changes belong to this contract too.
-        """
-        pr = self.probe(rule, home)
-        if pr is None:
-            return []
-        if not pr["mutable"].get(home.target):   # the home cannot be instrumented (a closure): read its sites statically
-            return [u for u in pr["uses"] if u.own and u.named]
-        child_nodes = self.child_nodes(home)
-        return [u for u in pr["uses"] if (u.own or u.target not in child_nodes) and (u.boundary or
-                (u.own and u.reached and (u.named or (u.track and u.site.has_const))))]
-
-    # ------------------------------------------------------------ liveness
-
-    def run_live(self, rule, home) -> dict:
-        t0 = time.perf_counter()
-        errors, judged = self.anchor_errors(rule, home)
-        if errors or judged.get('anchor_before') or judged.get('unread'):
-            return self._anchor_result('live', errors, judged, k=0, n=0)
-        if isinstance(home, _AnchorBinding) and home.anchor is not None and home.anchor.fields:
-            return dict(kind='live', verdict='grey', red=[], info=[], k=0, n=0, sites=[], mutants=0,
-                        grey=[f'{home.short}: fields-anchor rules are checked at test-reached calls; surviving-mutation checks require directly callable anchors'])
-        fn, sites, gone = self.home_sites(home.target)
-        if gone:
-            return dict(kind="live", verdict="red", red=[f"home gone: {home.target}"], grey=[], info=[], k=0, n=0)
-        base = S.unwrap(fn)
-        if getattr(base, "__code__", None) is None:
-            return dict(kind="live", verdict="grey", red=[], grey=[f"not mutable: {home.target} has no Python code"],
-                        info=[], k=0, n=0, sites=[], mutants=0)
-        real = self.realized(rule, home)
-        pr = self.probe(rule, home) or {"uses": [], "mutable": {}}
-        # the rule's own items only (its homes whose probe entered the function): no credit from other rules
-        suites: dict = {}
-
-        def suite(target):
-            if target not in suites:
-                suites[target] = []
-                for h in rule.homes:
-                    hp = self.probe(rule, h)
-                    if h.target != target and not (hp and target in hp["entered"]):
-                        continue
-                    hfn = self.home_sites(h.target)[0]
-                    for part in ("rows", "cells"):
-                        try:
-                            cs = self.cases(rule, h, part)
-                        except PredicateError:
-                            continue
-                        runs = self._home_runs.get((rule.id, h.target, part))
-                        if runs is None:
-                            runs = []
-                            for cell, expected, _ in cs:
-                                try:
-                                    for indices in self._witness_variants(h, cell):
-                                        runs.append((cell, expected, indices,
-                                                     same(expected, self.call(h, cell, hfn, indices))))
-                                except WitnessUnavailable:
-                                    pass  # The home/contract item reports incomplete lower inputs.
-                            self._home_runs[(rule.id, h.target, part)] = runs
-                        suites[target].append((h, hfn, runs))
-            return suites[target]
-        per_site: dict = {}
-        muts = 0
-        for target, group in itertools.groupby(sorted(real, key=lambda u: (not u.own, u.target)), key=lambda u: u.target):
-            group = list(group)
-            obj = group[0].fn
-            runs = suite(target)   # the unmutated outcomes, before any mutant is installed
-            for mu in S.mutants_of([u.site for u in group], {u.site.key for u in group}):
-                muts += 1
-                entry = dict(label=mu.label, killed=None, why="", mutable=False)
-                try:
-                    code = S.mutant_code(obj, mu)
-                except (S.NotMutable, SyntaxError, OSError, TypeError, NameError) as e:
-                    entry["why"] = f"not mutable: {e}"
-                else:
-                    entry['mutable'] = True
-                    with S.installed(obj, code):
-                        unavailable, checked_any = [], False
-                        for h, hfn, checked in runs:
-                            for c, expected, indices, ok in checked:
-                                if not ok:
-                                    continue
-                                got = self.call(h, c, hfn, indices)
-                                if isinstance(got, Raised) and isinstance(got.error, WitnessUnavailable):
-                                    unavailable.append(str(got.error))
-                                    continue
-                                checked_any = True
-                                if not same(expected, got):
-                                    entry['killed'] = True
-                                    break
-                            if entry['killed']:
-                                break
-                        if entry['killed'] is not True:
-                            entry['killed'] = None if unavailable or not checked_any else False
-                            if entry['killed'] is None:
-                                entry['why'] = ('observation unavailable: ' + '; '.join(dict.fromkeys(unavailable))
-                                                if unavailable else 'no passing baseline input was measured')
-                per_site.setdefault((target, mu.site.key), []).append(entry)
-        rows, k, n, grey, info = [], 0, 0, list(pr.get('unmeasured', [])), []
-        realized_keys = {u.key for u in real}
-        listed = [u for u in pr["uses"] if u.own or u.named or u.key in realized_keys] or \
-            [SiteUse(home.target, base, s, True) for s in sites]
-        declared = [(w, why, "rule") for w, why in rule.equivalent] + [(w, why, "home") for w, why in home.equivalent]
-        used = set()
-        for u in listed:
-            ms = per_site.get(u.key)
-            is_real = u.key in realized_keys
-            live = None if not ms else any(m["killed"] for m in ms)
-            mutable = bool(ms) and any(m.get('mutable', m['killed'] is not None) for m in ms)
-            where = "" if u.own else u.target
-            file = self.m.cfg.rel(u.fn.__code__.co_filename)
-            eq = next(((w, why) for w, why, _ in declared if _at(file, u.site.line, w)), None)
-            if eq:
-                used.add(eq[0])
-            rows.append(dict(line=u.site.line, text=u.site.text, realized=is_real, live=live, mutable=mutable,
-                             where=where, mutants=ms or [], equivalent=eq[1] if eq and not live else None))
-            if not is_real:
-                continue
-            if eq and not live:   # design 3.6: an equivalent mutant needs a reason; with one it blocks nothing
-                info.append(f"equivalent: {file}:{u.site.line} {u.site.text[:40]} ({eq[1]})")
-                continue
-            if eq and live:
-                info.append(f"{file}:{u.site.line} is declared equivalent but a mutant is killed there: "
-                            "the equivalent= entry can go")
-            n += 1
-            if live:
-                k += 1
-            elif ms and not mutable:
-                grey.append(f"not mutable: {u.target.replace(':', '.')} L{u.site.line} {u.site.text} "
-                            f"({ms[0]['why'][13:]})")
-            elif ms:
-                survivors = [m for m in ms if m['killed'] is False]
-                unknown = [m for m in ms if m['killed'] is None and m.get('mutable')]
-                if survivors:
-                    grey.append(f"not live: no item fails when {survivors[0]['label']} ({file}:{u.site.line})")
-                if unknown:
-                    grey.append(f"not measured: {unknown[0]['label']} ({file}:{u.site.line}): {unknown[0]['why']}")
-            elif not pr["mutable"].get(u.target, True):
-                grey.append(f"not mutable: {u.target.replace(':', '.')} L{u.site.line} {u.site.text}")
-            else:
-                grey.append(f"not measured: {u.target.replace(':', '.')} L{u.site.line} {u.site.text} "
-                            "(no applicable mutant)")
-        for w, why, scope in declared:
-            if w not in used and (scope == "home" or home is rule.homes[0]):
-                info.append(f"equivalent={w!r} names no decision site of {home.target} or what it calls")
-        if not real:
-            grey.append('nothing to require: 0 realized decision sites -> bind the real decision or declare why equivalent')
-            callees = len({u.target for u in pr["uses"] if not u.own})
-            info.append(f"no decision site turns on {rule.id}'s cells in {home.target} or the {callees} functions "
-                        "with sites it calls: liveness has nothing to require")
-        for u in listed:
-            if u.named and not u.reached and not any(_at(self.m.cfg.rel(u.fn.__code__.co_filename), u.site.line, w) for w, _, _ in declared):
-                grey.append(f'unreached site {self.m.cfg.rel(u.fn.__code__.co_filename)}:{u.site.line} {u.site.text} -> add a reaching row or equivalent reason')
-        grey += self.two_names(rule, home, realized_keys, info)
-        res = dict(kind="live", verdict="grey" if grey else "ok", red=[], grey=grey, info=info, k=k, n=n,
-                   sites=rows, mutants=muts, seconds=round(time.perf_counter() - t0, 4))
-        self.results[(rule.id, home.target, "live")] = res
-        return res
-
-    def two_names(self, rule, home, mine: set, info: list) -> list[str]:
-        """Design 3.2 grouping by computation: a rule of another key homed at the same function that
-        realizes one of this rule's sites may be the same decision under a second name. Two rules
-        that only share the function (two decisions in one function) are not grouped."""
-        out = []
-        for q in self.m.rules.values():
-            if q.decides == rule.decides or not any(h.target == home.target for h in q.homes):
-                continue
-            qh = next(h for h in q.homes if h.target == home.target)
-            if (q.id in getattr(home, 'argument_plan', {}).get('children', ())
-                    or rule.id in getattr(qh, 'argument_plan', {}).get('children', ())):
-                continue
-            shared = sorted({u.key for u in self.realized(q, qh)} & mine)
-            if shared:
-                u = next(x for x in self.probe(rule, home)["uses"] if x.key == shared[0])
-                out.append(f"one decision under two names? {rule.id} / {q.id} both turn on "
-                           f"{u.target.replace(':', '.')} L{u.site.line} {u.site.text[:40]} "
-                           "(merge the keys)")
-            else:
-                info.append(f"{rule.id} and {q.id} share {home.target} but turn on different sites")
-        return out
