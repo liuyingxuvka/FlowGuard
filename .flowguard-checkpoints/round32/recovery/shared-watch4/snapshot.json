@@ -1,0 +1,22 @@
+{
+  "base_commit": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head_tree": "7725d1d513aab7ac6bf1b1023a80a3e846cf9a3c",
+  "staged_tree": "d4cd0fb03bf0f2319a496f674ad24e56d7ed6986",
+  "sha256": {
+    "materials/r3/current-check.receipt": "e6334eddb296b2d1990ecf519137cedc9c7fa745da36687838576b051de29553",
+    "materials/r3/current.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/r3/current.outer": "37ffdf47d60c37123c844e15be3977ce41d6b7d2f236ed02e3ea3aa912a26574",
+    "materials/shared/dual.py": "97edf8d01c447baf497eb82cf0492bc7e3a0966183b1d47ad7d9b6a66e803ca5",
+    "materials/shared/ready.scope": "1227aea49dfaa937ac0abf8d7b46891423464c8670fcfad99fb8b7a47fbdd4d8",
+    "materials/shared/ready.sha256": "5564273113828f6c9810582794f921126a525ee9b9a990b6518e6ecfba07b225",
+    "materials/shared/ready.tree": "15183b2fe0ffd483fc530a47f7788f021798cd6732b1b793072905b899a55371",
+    "materials/shared/real.py": "89afc675e0050ac8663cd710fde4514926c1e9fc8b3faa9753adf5e6cd112f93",
+    "materials/shared/second/disabled.py": "3b5379f3bc815fa41522892372cedd05190fb096e6ff54ba1e4dd087d4a65877",
+    "materials/shared/second/overlap.py": "500f65f2a62563e5446eb05d25c0c9e5179293bae757248fa345c26beb2a8db8",
+    "materials/shared/second/temporary.py": "787c9e8e22bb695ae64c07f236df02d4143b76555c393974255fd5b514d33731",
+    "materials/shared/second/unrelated.py": "c658f76be12a2f41340d8ec4ab6c360c3cf7d73166ab048ad25b6c001eb90667",
+    "materials/shared/watch3.receipt": "03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8",
+    "recover-index.py": "513c73e9d7bbf767bff4bdd33e7ef412e76d7ca61b9722703869e281ba60f311"
+  }
+}
