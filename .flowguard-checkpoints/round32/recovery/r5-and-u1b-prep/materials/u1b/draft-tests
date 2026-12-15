@@ -1,0 +1,145 @@
+"""Explicit decision links survive handoff, without pretending a test ran or a word match was binding."""
+import pytest
+
+from flowguard.intent import cli
+from tests.intent_engine.test_catalog_sites import _commit, _git, _project, _write
+from tests.intent_engine.test_rule_sites import _find, _static
+
+
+def _entry(name):
+    return f'[rule.{name}]\ntext = "Preserve the boundary."\nsource = \'R1 "Keep it."\'\n'
+
+
+def _tree(root, **files):
+    return _project(root, {}, **{'.flowguard/rules.toml': _entry('7-limit') + _entry('sample'), **files})
+
+
+def _show(root, capsys, name):
+    result = cli.main(['--root', str(root), 'show', name])
+    output = capsys.readouterr().out
+    assert result == 0, output
+    return output
+
+
+def test_bare_pointer_id_and_qualified_id_open_same_decision(tmp_path, capsys):
+    root = _tree(tmp_path, **{'store.py': '# flowguard: rule 7-limit\ndef parcel(): return 1\n'})
+    named = _show(root, capsys, 'rule.7-limit')
+    assert _show(root, capsys, '7-limit') == named
+    assert 'site store.py:parcel' in named and 'Keep it.' in named and 'no direct intent citation' in named
+    for name in ('store.py:parcel', 'parcel', 'store.py'):
+        result = _show(root, capsys, name)
+        assert 'rule.7-limit governs this' in result and 'Keep it.' in result, result
+
+
+def test_deep_edit_in_decorated_method_identifies_the_decisions(tmp_path, capsys):
+    start = ('class Stream:\n'
+             '    # flowguard: rule 7-limit\n'
+             '    # flowguard: rule sample\n'
+             '    @staticmethod\n'
+             '    def emit(records):\n' + '        # A long function body.\n' * 50 +
+             '        return tuple(records)\n')
+    root = _tree(tmp_path, **{'stream.py': start, 'other.py': '# flowguard: rule sample\ndef retained(): return 8\n'})
+    _write(root, {'stream.py': start.replace('long', 'longer')})
+    assert _find(_static(root, capsys)[1]) == []
+    _write(root, {'stream.py': start.replace('tuple(records)', 'list(records)')})
+    for _ in range(2):
+        output, saved = _static(root, capsys)
+        changed = _find(saved)
+        assert sorted(line['name'] for line in changed) == ['rule.7-limit', 'rule.sample'], output
+        assert all(line['places'] == ['stream.py:Stream.emit'] for line in changed)
+        assert '1 of 2 places' in next(line['text'] for line in changed if line['name'] == 'rule.sample')
+        assert 'Keep it.' in output
+        assert 'loosened:' not in output
+
+
+@pytest.mark.parametrize('ext,source,name', [
+    ('ts', 'export function adjust() { return 1; }', 'adjust'),
+    ('tsx', 'export const Card = () => <p>{1}</p>;', 'Card'),
+    ('mjs', 'export const adjust = () => 1;', 'adjust'),
+    ('ts', 'const calc = {\n    // flowguard: rule sample\n    compute() { return 1; }\n};', 'calc.compute'),
+    ('js', 'class Calc {\n    // flowguard: rule sample\n    compute() { return 1; }\n}', 'Calc.compute'),
+])
+def test_real_ecma_links_lead_to_the_declaration(tmp_path, capsys, ext, source, name):
+    file = f'ui/range.{ext}'
+    content = ('// flowguard: rule sample\n' if '//' not in source else '') + source + '\n'
+    root = _tree(tmp_path, **{file: content})
+    site = f'{file}:{name}'
+    assert f'site {site}' in _show(root, capsys, 'sample')
+    assert 'rule.sample governs this' in _show(root, capsys, site)
+    _write(root, {file: content.replace('1', '2')})
+    output, saved = _static(root, capsys)
+    assert [(line['name'], line['places']) for line in _find(saved)] == [('rule.sample', [site])], output
+
+
+def test_literal_text_including_template_lines_is_inert(tmp_path, capsys):
+    root = _tree(tmp_path, **{
+        'web.ts': 'const text = \n' + chr(96) + '\n// flowguard: rule sample\n' + chr(96) + ';\nfunction following() {}\n',
+        'log.py': 'note = """\n# flowguard: rule sample\n"""\ndef following(): pass\n',
+    })
+    assert '    site ' not in _show(root, capsys, 'sample')
+    assert not _find(_static(root, capsys)[1])
+
+
+@pytest.mark.parametrize('marker,following', [
+    ('# flowguard: rule unknown', 'def calc(): pass'),
+    ('# flowguard: rule malformed?', 'def calc(): pass'),
+    ('# flowguard: rule sample', 'SENTINEL = 0\ndef calc(): pass'),
+    ('// flowguard: rule sample', 'const flag = 1;\nfunction calc() {}'),
+    ('// flowguard: rule sample', 'const a = () => 1, b = () => 2;'),
+])
+def test_new_unbound_comment_names_its_own_place(tmp_path, capsys, marker, following):
+    root = _tree(tmp_path)
+    file = 'spot.py' if marker.startswith('#') else 'spot.ts'
+    _write(root, {file: marker + '\n' + following + '\n'})
+    output, lines = _static(root, capsys, exit_code=1)
+    assert f'{file}:1' in output and 'flowguard: rule' in output, output
+    assert all('governs' not in line['text'] for line in lines if line['kind'] == 'recorded')
+    _commit(root)
+    _write(root, {file: '\n' + marker + '\n' + following + '\n'})
+    output, lines = _static(root, capsys)
+    assert any(line['kind'] == 'before' and 'spot.' in str(line) for line in lines), output
+
+
+def test_adding_then_removing_a_link_is_not_an_edit_of_the_decision(tmp_path, capsys):
+    body = 'def collect_items(): return []\n'
+    marker = '# flowguard: rule sample\n'
+    root = _tree(tmp_path, **{'items.py': body})
+    _write(root, {'items.py': marker + body})
+    output, _ = _static(root, capsys)
+    assert 'recorded: rule.sample now governs items.py:collect_items' in output
+    _commit(root)
+    _write(root, {'items.py': marker * 2 + body})
+    output, _ = _static(root, capsys)
+    assert 'loosened:' not in output and 'recorded:' not in output
+    _write(root, {'items.py': body})
+    output, _ = _static(root, capsys)
+    assert 'loosened: rule.sample no longer governs items.py:collect_items' in output
+    assert 'site items.py:' not in _show(root, capsys, 'rule.sample')
+
+
+@pytest.mark.parametrize('mode', ['delete', 'rename', 'exclude'])
+def test_changes_to_the_map_do_not_hide_a_detached_link(tmp_path, capsys, mode):
+    root = _tree(tmp_path, **{'dropped.py': '# flowguard: rule sample\ndef feature(): pass\n'})
+    if mode == 'exclude':
+        _write(root, {'pyproject.toml': '[tool.flowguard]\nexclude = ["dropped.py"]\n'})
+    elif mode == 'delete':
+        _git(root, 'rm', '-q', 'dropped.py')
+    else:
+        _git(root, 'mv', 'dropped.py', 'moved.py')
+    output, _ = _static(root, capsys)
+    assert 'rule.sample no longer governs dropped.py:feature' in output, output
+    if mode == 'rename':
+        assert 'rule.sample now governs moved.py:feature' in output
+
+
+def test_a_test_link_only_names_a_place_to_read(tmp_path, capsys):
+    source = '# flowguard: rule sample\ndef test_interval():\n    assert 1 in range(2)\n'
+    root = _tree(tmp_path, **{'tests/test_model.py': source})
+    shown = _show(root, capsys, 'rule.sample')
+    assert 'tests/test_model.py::test_interval' in shown and 'test link' in shown
+    assert 'site tests/' not in shown and 'no direct intent citation' in shown
+    assert all(word not in shown for word in ('passed', 'failed', 'held on'))
+    _write(root, {'tests/test_model.py': source.replace('range(2)', 'range(3)')})
+    output, saved = _static(root, capsys)
+    assert not _find(saved) and 'loosened:' not in output
+    assert 'rule.sample governs this' not in _show(root, capsys, 'tests/test_model.py:test_interval')
