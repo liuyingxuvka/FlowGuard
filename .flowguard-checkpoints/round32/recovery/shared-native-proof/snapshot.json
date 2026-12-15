@@ -1,0 +1,22 @@
+{
+  "base_commit": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head_tree": "7725d1d513aab7ac6bf1b1023a80a3e846cf9a3c",
+  "staged_tree": "d4cd0fb03bf0f2319a496f674ad24e56d7ed6986",
+  "sha256": {
+    "materials/shared/exception-corrected-env312.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/shared/exception-corrected-env313.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/shared/exception-corrected-venv.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/shared/exception-pristine-env313.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/shared/exception-pristine-venv.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/shared/exception.source": "2112149410427348dd092925b5150c6331172a1f093755b005f4b2d3294cff40",
+    "materials/shared/gate-ledger.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/shared/gate-scope.receipt": "e57314cf074dcc353cf1e5c47edbc36ef84bba6521de9b3dc033e743fa93c709",
+    "materials/shared/gate.scope": "1227aea49dfaa937ac0abf8d7b46891423464c8670fcfad99fb8b7a47fbdd4d8",
+    "materials/shared/gate.sha256": "5564273113828f6c9810582794f921126a525ee9b9a990b6518e6ecfba07b225",
+    "materials/shared/gate.tree": "15183b2fe0ffd483fc530a47f7788f021798cd6732b1b793072905b899a55371",
+    "materials/shared/native-message.patch": "a948dfbd27bdddf9fece3d646c8c5d1449d59f357baed54c5f4b219ec8adb0be",
+    "materials/shared/native-message.target": "e7aa5dbf4a2e54206a7dd2f128297795ddfcbea6d0977fd49608d255bd957a4d",
+    "recover-index.py": "513c73e9d7bbf767bff4bdd33e7ef412e76d7ca61b9722703869e281ba60f311"
+  }
+}
