@@ -201,6 +201,15 @@ def _removed_names(tree, aliases):
         bound = bound_names(nodes)
     found = list(_direct_retirements(tree)) if aliases else []
     for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and not getattr(node, 'level', 0):
+            module = getattr(node, 'module', None)
+            if module == 'flowguard.intent.flow_paths':
+                found.append((node.lineno, node.col_offset, module))
+            else:
+                for alias in node.names:
+                    path = f'{module}.{alias.name}' if module else alias.name
+                    if path in REMOVED and path.startswith('flowguard.intent.'):
+                        found.append((alias.lineno, alias.col_offset, path))
         if isinstance(node, ast.ImportFrom) and node.module in modules:
             found.extend((a.lineno, a.col_offset, a.name) for a in node.names if a.name in REMOVED)
         elif (isinstance(node, ast.Attribute) and node.attr != 'states' and node.attr in REMOVED

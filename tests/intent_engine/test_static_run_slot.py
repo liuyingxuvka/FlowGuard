@@ -1,4 +1,5 @@
 """A standalone static check leaves the last full test run visible."""
+from tests.intent_engine._cli_fixture import report_slot
 from flowguard import __version__
 from flowguard.intent import cache, cli
 from flowguard.intent.config import load_config
@@ -82,8 +83,8 @@ def test_static_only_run_has_the_same_full_view(tmp_path):
     assert status == 0 and '0 red' in checked, checked
     cfg = load_config(tmp_path)
     assert [run['scope'] for run in cache.read_runs(cfg)] == ['static']
-    assert cache.read_last(cfg) is None
-    assert cache.read_last(cfg, 'static')['run'] == 'check --static'
+    assert report_slot(cfg) is None
+    assert report_slot(cfg, 'static')['run'] == 'check --static'
     heading, title, timed, recorded = last(tmp_path).splitlines()
     assert timed.startswith('time: agreement coverage '), timed
     assert recorded.startswith("task start recorded now at HEAD ")

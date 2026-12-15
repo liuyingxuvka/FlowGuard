@@ -56,3 +56,10 @@ _INJECTED_STORE = 'import json\n\n\nclass NoteStore:\n    def __init__(self, pat
 _INJECTED_SERVICE = 'class NoteService:\n    def __init__(self, store):\n        self.store = store\n\n    def add(self, note_id, text):\n        self.store.save(note_id, text)\n\n    def delete(self, note_id):\n        self.store.delete(note_id)\n'
 
 _INJECTED_CLI = 'from notes.service import NoteService\nfrom notes.store import NoteStore\n\n\ndef main():\n    service = NoteService(NoteStore("notes.json"))\n    service.add("a", "first note")\n'
+
+
+def retirement_states(root):
+    from flowguard.map import requests
+    root = root.resolve()
+    with requests.history_scope(), requests.archive_attribute_scope(root, requests._attribute_paths(root)):
+        return requests._retire_states(root)

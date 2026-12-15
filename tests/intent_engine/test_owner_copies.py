@@ -3,6 +3,7 @@
 Each project commits its baseline first; the working-tree edit is what `check` and pytest report.
 The KWP copies come from `tests/fixtures/kwp_rounding` (sources and line numbers in its README).
 """
+from tests.intent_engine._cli_fixture import report_slot
 from pathlib import Path
 import os
 import re
@@ -862,7 +863,7 @@ def test_check_all_retains_both_ages_of_the_same_pair_in_one_comparison(tmp_path
                  'batch.py:export returns 1')]
     assert [s.partition(' -> ')[0] for s in _block(text) if s.startswith(('red: same RATE:', 'before: same RATE '))] == [
         f'{kind}: {message}' for kind, message in expected], text
-    saved = cache.read_last(load_config(tmp_path), cache.REPO)
+    saved = report_slot(load_config(tmp_path), cache.REPO)
     assert [(s['kind'], s['text']) for s in saved['lines'] if s['name'] == 'same:RATE'] == expected
 
 
@@ -895,7 +896,7 @@ def test_check_all_keeps_old_and_new_disagreements_of_the_same_pair(tmp_path):
     assert [line for line in _block(text) if line.startswith(('red: same QUOTE:', 'before: same QUOTE '))] == [
         f'{kind}: {line} -> {step}' for kind, line in expected], text
 
-    receipt = cache.read_last(load_config(tmp_path), cache.REPO)
+    receipt = report_slot(load_config(tmp_path), cache.REPO)
     lines = [line for line in receipt['lines'] if line['name'] == 'same:QUOTE']
     assert [(line['kind'], line['text']) for line in lines] == expected, receipt
     assert all(line['function'] == 'checkout.py:live_quote|exporter.py:export_quote'
@@ -1879,7 +1880,7 @@ def test_new_cluster_on_upgrade_is_before(tmp_path):
             path.write_text(path.read_text(encoding='utf-8').replace('item > 30', 'item > 31'), encoding='utf-8')
         code, output = _check(root, '--static', '--all')
         assert code == 0, output
-        saved = cache.read_last(cfg, cache.STATIC)['lines']
+        saved = report_slot(cfg, cache.STATIC)['lines']
         [line] = [line for line in saved if line['name'].startswith('copies:discoveredTotal@')]
         assert line['kind'] == 'before' and line['places'] == ['b_amounts.ts:discoveredTotal', 'c_amounts.ts:discoveredTotal']
         assert not any(line['kind'] == 'red' for line in saved), output
@@ -1903,14 +1904,14 @@ def test_known_add_with_act_ignore_takes_the_copies_line_of_a_changed_copy_out(t
                                      '-> check whether they need the same edit'), text
     assert before.startswith('before: standing backlog: 1 open structure issue (copy total)'), text
     cfg = load_config(tmp_path)
-    original = cache.read_last(cfg, cache.STATIC)
+    original = report_slot(cfg, cache.STATIC)
     assert [(line['kind'], line['places']) for line in original['lines'] if line['name'] == 'copies:total'] == [
         ('before', ['src/a.ts:total', 'src/b.ts:total'])]
     _known_ignore(tmp_path, 'copies:total', 'the two totals round differently on purpose until the reports merge')
     code, text = static()
     assert code == 0 and _block(text)[1:] == ['loosened: known.copies-total added with act = "ignore" -> name it in your report; '
                                               "loosening an agreement is the owner's decision"], text
-    current = cache.read_last(cfg, cache.STATIC)
+    current = report_slot(cfg, cache.STATIC)
     assert current['stamp'] > original['stamp'] and current['ignored'] > 0
     assert not {'copies:total', 'standing backlog'} & {line['name'] for line in current['lines']}
 
@@ -1993,7 +1994,7 @@ def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path
         'before: declarations AvailabilityStatus at a/contracts.py:4 was broken at task start -> '
         + declaration_step.format('AvailabilityStatus')], text
     cfg = load_config(tmp_path)
-    original = cache.read_last(cfg, cache.REPO)
+    original = report_slot(cfg, cache.REPO)
     (tmp_path / 'b/kinds.py').write_text('from typing import Literal\nKind = Literal["member", "guest", "staff"]\n', encoding='utf-8')
     code, text = _check(tmp_path)
     difference = ("declarations Kind: a/kinds.py:2 declares 'guest' | 'member'; "
@@ -2003,7 +2004,7 @@ def test_two_declarations_of_one_name_with_different_members_are_a_lead(tmp_path
     assert summary == f'impact: {difference} -> these declarations differ in their values', text
     receipt = _cli_fixture.last(tmp_path)
     assert f'impact: {difference} -> {declaration_step.format("Kind")}' in receipt.splitlines(), receipt
-    current = cache.read_last(cfg, cache.REPO)
+    current = report_slot(cfg, cache.REPO)
     assert current['stamp'] > original['stamp']
     assert [(line['kind'], line['text'], line['step']) for line in current['lines'] if line['name'] == 'declarations:Kind'] == [
         ('impact', difference, declaration_step.format('Kind'))]

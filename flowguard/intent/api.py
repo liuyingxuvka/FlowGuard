@@ -51,7 +51,12 @@ def retired_rule_arguments(positional_count, keyword_names):
                  if positional_count > index or name in keyword_names)
 
 
+_STATIC_PATHS = dict.fromkeys(
+    ('flowguard.intent.flow_paths', 'flowguard.intent.flow.static_check', 'check_flow(static=...)'),
+    'exercise the intended routes in tests and check the observed Flow'
+)
 REMOVED = {
+    **_STATIC_PATHS,
     'precedes': _FLOW_ORDER,
     'guarded_by': _FLOW_ORDER,
     'transitions': _NO_STATE_CHANGES,
@@ -72,7 +77,7 @@ REMOVED = {
 def removed(name):
     """The diagnostic shared by the SDK and the loader for a retired name."""
     label = 'states()' if name == 'states' else name
-    version = '8.0' if name == 'states' or name.startswith('rule(..., ') else '5.0'
+    version = '8.0' if name == 'states' or name in _STATIC_PATHS or name.startswith('rule(..., ') else '5.0'
     return f'{label} was removed in {version} -> {REMOVED[name]}'
 
 

@@ -1459,7 +1459,7 @@ class MapHandle:
         """Values JS/TS code gives a typed member: a class field initializer, `this.f = 'v'` in a class, and
         the literal fields of an object written as `const x: T = {...}`, `{...} satisfies T` or `{...} as T`.
         Not database writes: they feed the value gate only; `prisma` marks a `T` the file imports from the
-        Prisma client (`_prisma_client`), also under another local name (`{ Item as Row }`), and an `NS.T`
+        Prisma client (`_client_schema`), also under another local name (`{ Item as Row }`), and an `NS.T`
         whose `NS` is a namespace or named import of the client and `T` a mapped model: a model's type,
         gated by `model`, the imported model's name; `schema` is the schema whose client output the import
         names ('' for `@prisma/client`). A module that re-exports the client's types is not followed.
@@ -1499,16 +1499,8 @@ class MapHandle:
                                                 type_from='' if dot or model else imported.get(space, '')), sets))
         return Rows(rows)
 
-    def _prisma_client(self, file, module):
-        """Does `file` import the Prisma client by this spelling: `@prisma/client`, `.prisma/client`, a
-        `generated/prisma` folder, or the `output` folder of a mapped schema's generator (`generator client
-        { output = "../generated/db" }`, resolved from the schema's folder): by a relative path into it, or,
-        for a folder inside `node_modules` (`../node_modules/@prisma-db-1/client`), by the package name after
-        it from a file under the folder that holds that `node_modules`, as Node resolves a bare import."""
-        return self._client_schema(file, module) is not None
-
     def _client_schema(self, file, module):
-        """The schema whose client `file` imports by this spelling (`_prisma_client`): the schema (a file, or a
+        """The schema whose client `file` imports by this spelling (`_client_schema`): the schema (a file, or a
         schema folder's name, `readers.prisma.schema_folders`) whose generator `output` the import names, also
         one under `generated/prisma`; '' for a client spelling that names no schema (`@prisma/client`,
         `.prisma/client`, another `generated/prisma` folder) and for an output folder several schemas in use

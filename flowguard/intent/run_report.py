@@ -213,7 +213,7 @@ def _slot_label(run):
 
 
 def _ledger_red(line):
-    return line['kind'] == 'red' and line['name'].startswith('ledger:')
+    return line['kind'] == 'red' and line['name'].startswith(('ledger:', 'ledger-section:'))
 
 
 def _past_static_ledger(runs, baseline):

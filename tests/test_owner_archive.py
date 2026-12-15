@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from _pure_helpers import call as _call, git as _git, project as _project
+from _pure_helpers import retirement_states, call as _call, git as _git, project as _project
 
 def _words(root, capsys, *texts):
     for number, text in enumerate(texts, 1):
@@ -37,19 +37,19 @@ def test_retired_text_cannot_be_linked_or_superseded(tmp_path, capsys):
     assert not (root / '.flowguard/requests/R2.md').exists()
 
 def test_an_edited_retire_record_is_an_error(tmp_path, capsys):
-    from flowguard.map.requests import owner_words, retired_requests
+    from flowguard.map.requests import owner_words
     root = _plain(tmp_path)
     _words(root, capsys, 'planner list\n')
     assert _call(root, capsys, 'req', 'retire', 'R1', '--not-owner')[0] == 0
-    assert owner_words(root)['retire_problems'] == {} and set(retired_requests(root)) == {'R1'}
+    assert owner_words(root)['retire_problems'] == {} and set(retirement_states(root)) == {'R1'}
     path = root / '.flowguard/requests/retired/R1.json'
     path.write_bytes(path.read_bytes().replace(b'"not_owner": true', b'"not_owner": false'))
     assert 'edited:' in owner_words(root)['retire_problems']['R1']
-    assert list(retired_requests(root)) == ['R1'] and 'immutable file bytes changed' in retired_requests(root)['R1']
+    assert list(retirement_states(root)) == ['R1'] and 'immutable file bytes changed' in retirement_states(root)['R1'][1]
 
 def test_a_retire_record_in_a_copy_without_git_is_unverifiable_not_edited(tmp_path, capsys):
     import shutil
-    from flowguard.map.requests import owner_words, retired_requests
+    from flowguard.map.requests import owner_words
     root = _plain(tmp_path)
     _words(root, capsys, 'planner list\n')
     _git(root, 'init', '-q')
@@ -62,7 +62,7 @@ def test_a_retire_record_in_a_copy_without_git_is_unverifiable_not_edited(tmp_pa
     shutil.copytree(root, copy, ignore=shutil.ignore_patterns('.git'))
     words = owner_words(copy)
     assert 'cannot be checked here' in words['retire_problems']['R1']
-    assert list(retired_requests(copy)) == ['R1'] and 'cannot be checked here' in retired_requests(copy)['R1']
+    assert list(retirement_states(copy)) == ['R1'] and 'cannot be checked here' in retirement_states(copy)['R1'][1]
     code, _, errors = _call(copy, capsys, 'req', 'add', str(tmp_path / 'owner-1.md'), '--id', 'R2', '--supersedes', 'R1')
     assert code == 2 and 'request_retired: R1' in errors, errors
 
@@ -82,7 +82,7 @@ def _retired_copy_without_git(tmp_path, capsys):
 
 @pytest.mark.parametrize('shape', ['missing', 'directory', pytest.param('link', marks=pytest.mark.skipif(sys.platform == 'win32', reason='symbolic links need extra Windows privileges'))])
 def test_retire_path_damage_is_not_misreported_as_edited(tmp_path, capsys, shape):
-    from flowguard.map.requests import owner_words, retired_requests
+    from flowguard.map.requests import owner_words
     root, _ = _retired_copy_without_git(tmp_path, capsys)
     record = root / '.flowguard/requests/retired/R1.json'
     record.unlink()
@@ -90,7 +90,8 @@ def test_retire_path_damage_is_not_misreported_as_edited(tmp_path, capsys, shape
         record.mkdir()
     elif shape == 'link':
         record.symlink_to(tmp_path / 'absent.json')
-    problem = retired_requests(root)['R1']
+    kind, problem = retirement_states(root)['R1']
+    assert kind == 'missing'
     assert problem.startswith('is missing:') and 'edited' not in problem
     reported = owner_words(root)['retire_problems']['R1']
     assert reported.startswith('is missing:') and 'edited' not in reported
@@ -102,18 +103,19 @@ def test_retire_permission_error_keeps_its_actual_cause(tmp_path, capsys, monkey
     def unreadable(root, identifier):
         raise PermissionError(13, 'Permission denied', str(root / requests.RETIRED_DIR / (identifier + '.json')))
     monkeypatch.setattr(requests, '_retire_record', unreadable)
-    problem = requests.retired_requests(root)['R1']
+    kind, problem = retirement_states(root)['R1']
+    assert kind == 'unreadable'
     assert problem.startswith('cannot be read: ') and 'edited' not in problem
     reported = requests.owner_words(root)['retire_problems']['R1']
     assert reported.startswith('cannot be read:') and 'Permission denied' in reported
 
 
 def test_damaged_retired_sidecar_stays_retired_and_names_the_sidecar(tmp_path, capsys):
-    from flowguard.map.requests import owner_words, retired_requests
+    from flowguard.map.requests import owner_words
     root, _ = _retired_copy_without_git(tmp_path, capsys)
     sidecar = root / '.flowguard/requests/R1.json'
     sidecar.write_bytes(sidecar.read_bytes().replace(b'"kind": "request"', b'"kind": "bogus"'))
-    assert retired_requests(root) == {'R1': None}
+    assert retirement_states(root) == {'R1': (None, None)}
     row = next(row for row in owner_words(root)['rows'] if row['id'] == 'R1')
     assert row['id'] == 'R1' and row['retired'] and row['edited']
     assert 'R1.json' in row['edited'] and 'first_line' not in row      # a row holds no owner words

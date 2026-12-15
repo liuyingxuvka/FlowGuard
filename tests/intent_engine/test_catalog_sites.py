@@ -7,6 +7,7 @@ A rule has no saved `sites` yet: U1b gives them the form experiment E5 picks. Un
 stands in for that reader, test code only: it reads a `sites` list of a `[rule.<id>]` table, at the working tree and
 at a commit alike, into `CatalogRule.sites`. Known entries keep 7.0's names, texts and red in every run, measured
 against FlowGuard 7.0.0's own `known_sites` (archived from its release commit, as `test_saved_keys_80.py` reads it)."""
+from tests.intent_engine._cli_fixture import report_slot
 import io
 import json
 import shutil
@@ -159,7 +160,7 @@ def _rename(root):
 def _check(root, *options):
     """(exit, lines) of `check --static` in `root`: its lines as `show --last` keeps them, (kind, name, text, step)."""
     code = cli.main(['--root', str(root), 'check', '--static', *options])
-    run = cache.read_last(load_config(root), cache.STATIC)
+    run = report_slot(load_config(root), cache.STATIC)
     return code, [(line['kind'], line['name'], line['text'], line['step']) for line in run['lines']]
 
 
@@ -482,7 +483,8 @@ with closing(build(root, roots=cfg.roots)) as graph:
 sys.stdout = open(os.devnull, 'w', encoding='utf-8')
 code = cli.main(['--root', str(root), 'check', '--static'])
 sys.stdout = sys.__stdout__
-lines = [line for line in cache.read_last(cfg, cache.STATIC)['lines'] if line['name'].startswith(('known', 'known-entry:'))]
+[static] = [report for report in cache.read_runs(cfg) if report['scope'] == cache.STATIC]
+lines = [line for line in static['lines'] if line['name'].startswith(('known', 'known-entry:'))]
 print(json.dumps(dict(version=flowguard.__version__, package=os.path.dirname(os.path.abspath(flowguard.__file__)),
                       entries=plain(entries), issues=plain(issues), code=code, lines=lines)))
 '''

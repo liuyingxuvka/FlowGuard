@@ -175,29 +175,26 @@ LIMITS = """## Project-specific limits
 """
 
 
-def test_the_flowguard_0_70_workflow_gives_way_to_the_rules_and_the_project_rules_stay(tmp_path, capsys):
-    (tmp_path / 'web').mkdir()
-    (tmp_path / 'web/package.json').write_text('{"name": "web", "scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "4.1.11"}}\n')
-    result = _init(tmp_path, TEAM + WORKFLOW + LIMITS)
-    out = capsys.readouterr().out
-    engine = TEAM.replace('**0.70.14**', f'**{cli.__version__}**').replace(
-        'flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v0.70.14',
-        f'flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v{cli.__version__}')
-    assert result == engine + cli.PROJECT_RULES + '\n' + LIMITS, result       # in the workflow's place
-    assert 'flowguard read' not in result and 'current-map' not in result and 'map check' not in result
-    assert out.splitlines()[0] == ('Initialized intent sentinel, pytest plugin, CI fragment. '
-                                   'AGENTS.md contains seven instructions for the coding AI.')
-    assert 'AGENTS.md: the FlowGuard 0.70 section "Six-step workflow" is replaced by the project rules block' in out, out
-    assert 'AGENTS.md: the FlowGuard 0.70 section "Owner-authorized current-map exception (2026-10-29)" is replaced' in out, out
-    assert f'AGENTS.md: the FlowGuard version and install line now name {cli.__version__}' in out, out
-    lines = result.splitlines()
-    number = next(index for index, line in enumerate(lines, 1) if 'Do not run `flowguard change`' in line)
-    # A ban names the command and asks for nothing: the line is listed as naming it, to reword, not deleted.
-    assert f'AGENTS.md:{number} names `flowguard change` from FlowGuard 0.70-0.75, which 4.x does not have (' in out, out
-    number = next(index for index, line in enumerate(lines, 1) if 'are preserved 0.70.2 models' in line)
-    assert f'AGENTS.md:{number} ' not in out, out           # it says what the files are and asks for nothing
-    again = _init(tmp_path, result)
-    assert again == result, 'init is idempotent after the replacement'
+@pytest.mark.parametrize('old', [
+    '1. Use   FlowGuard **0.70.14**\n', TEAM.replace('Use FlowGuard **0.70.14**', 'Use Python'),
+    TEAM + WORKFLOW + LIMITS, WORKFLOW, 'Use FlowGuard **0.70.14**\n', 'Use FlowGuard 0.70.2\n',
+    'python -m pip install "flowguard[languages] @ git+https://example.invalid/repo.git@v0.70.9"\n',
+    'flowguard @ git+https://example.invalid/example.git@v0.70.1\n',
+    '## FlowGuard workflow\nRun python -m flowguard read\n',
+    '## FlowGuard workflow\nUse `flowguard read` to avoid duplicate decisions.\n',
+    '## FlowGuard workflow\nRun python -m flowguard read. Do not edit files.\n',
+])
+@pytest.mark.parametrize('args', [('init',), ('show', 'AGENTS.md')])
+def test_retired_workflow_needs_an_intermediate_upgrade_before_any_writes(tmp_path, monkeypatch, capsys, old, args):
+    monkeypatch.chdir(tmp_path)
+    original = b'\xef\xbb\xbf' + old.replace('\n', '\r\n').encode()
+    agents = tmp_path / 'AGENTS.md'
+    agents.write_bytes(original)
+    assert cli.main(list(args)) == 2
+    out = capsys.readouterr()
+    assert all(term in out.err for term in ('AGENTS.md', '0.70', '7.x', 'init')), out
+    assert agents.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [agents]
 
 
 def test_a_sentence_about_0_70_is_not_rewritten_and_the_projects_own_workflow_stays(tmp_path, capsys):
@@ -206,23 +203,26 @@ def test_a_sentence_about_0_70_is_not_rewritten_and_the_projects_own_workflow_st
     # so it is not listed either (round 22 F4).
     said = '- Product tests use TypeScript. FlowGuard 0.70.14\'s native test indexing does not parse TypeScript imports.\n'
     release = '## Release workflow\n\nRun the Makefile target check before tagging; keep the current map tiles.\n\n'
-    result = _init(tmp_path, TEAM + WORKFLOW + release + LIMITS + said)
+    result = _init(tmp_path, release + LIMITS + said)
     out = capsys.readouterr().out
     assert said in result and release in result, result        # not rewritten, not deleted
-    assert f'Use FlowGuard **{cli.__version__}**' in result and 'Six-step workflow' not in result
+    assert cli.PROJECT_RULES in result and LIMITS in result
     number = result.splitlines().index(said.rstrip('\n')) + 1
     assert f'AGENTS.md:{number} ' not in out, out
     assert 'section "Release workflow"' not in out, out
 
 
-def test_only_the_pinned_statement_and_the_install_line_change_and_another_bold_0_70_stays(tmp_path, capsys):
-    archived = '- Reports written by FlowGuard **0.70.14** stay in `docs/archive/` as they are.\n'
-    result = _init(tmp_path, TEAM + WORKFLOW + LIMITS + archived)
-    out = capsys.readouterr().out
-    assert f'Use FlowGuard **{cli.__version__}**' in result and f'FlowGuard.git@v{cli.__version__}"' in result, result
-    assert result.endswith(archived), result                               # byte for byte
-    number = result.splitlines().index(archived.rstrip('\n')) + 1
-    assert f'AGENTS.md:{number} ' not in out, out         # it says what the archive holds and asks for nothing
+def test_history_and_minimum_versions_are_not_upgrade_requests(tmp_path, capsys):
+    archived = '- Reports written by FlowGuard **0.70.14** stay in docs/archive.\n'
+    minimum = 'Requires FlowGuard 0.70.14 or newer.\nUse FlowGuard **0.70.14** or above.\n'
+    example = '~~~md\n## Six-step workflow\nRun python -m flowguard read\nUse FlowGuard 0.70.14\n~~~\n'
+    prohibition = 'Do not run python -m flowguard read.\n'
+    result = _init(tmp_path, '## FlowGuard workflow\n' + prohibition + archived + minimum + example)
+    assert prohibition in result
+    assert archived + minimum + example in result
+    assert result.count(cli.PROJECT_RULES) == 1
+    assert 'AGENTS.md:1 ' not in capsys.readouterr().out
+    assert _init(tmp_path, result) == result
 
 
 # The Planning Tool's AGENTS.md as 4.2's init left it: a note that explains the legacy files, an instruction to no one.

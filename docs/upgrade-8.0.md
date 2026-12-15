@@ -95,3 +95,20 @@ Rules with the same `decides=` key still report conflicting answers. The old pro
 two different keys sharing a decision site is gone. When two rules decide the same question, give
 them the same key. Run the full suite once after upgrading to replace the old collection. The task
 baseline and the last run's report remain available.
+
+## Upgrade older projects before installing 8.0
+
+- If `AGENTS.md` still gives the 0.70 workflow or pins its installer, run `python -m flowguard init` with
+  FlowGuard 7.x. Review the project diff and commit the corrected instructions before upgrading.
+- If a 5.x JavaScript or TypeScript ledger groups member handlers under an enclosing function, run
+  `python -m flowguard ledger check` with FlowGuard 7.x on the original sources. Check each proposed split
+  against the actual handlers and their recorded reasons and reviews. Commit the corrected ledger and rerun
+  that check with 8.0. Previously split entries remain readable. A new handler cannot inherit old permission.
+- Replace imports of `flowguard.intent.flow_paths` (`analyze_paths`, `analyze_root_paths`, `PathReport`),
+  `flow.static_check` and `check_flow(static=...)` by exercising the required routes in ordinary tests.
+  A Flow checks its declared finite model and the paths observed at its anchors. Other routes stay unverified.
+  `python -m flowguard check --static` remains available for source checks.
+- `flowguard.testing` was removed in 4.0. Keep helpers in your own tests. Map consumers can still use
+  `flowguard.structure.build` with an explicit store and roots, its node, function, test, call, import,
+  assignment and handler queries, and `flowguard.structure.query.handler_outcome`. Existing plugin entry
+  points and the generated intent test remain supported.

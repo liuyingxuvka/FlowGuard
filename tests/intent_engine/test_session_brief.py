@@ -1,4 +1,5 @@
 """Task memory stays in existing SQLite; the brief never pretends a cache is fresh."""
+from tests.intent_engine._cli_fixture import report_slot
 from contextlib import closing
 import json
 import math
@@ -573,7 +574,7 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
     prepared = vitest.prepare(root)
     seconds = prepared.pop('seconds')
     assert type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0
-    assert prepared.pop('started') == cache.read_last(cfg, cache.vitest_scope(cfg, None))['started']
+    assert prepared.pop('started') == report_slot(cfg, cache.vitest_scope(cfg, None))['started']
     # vitest says it as the other runs do (D12, D13): its plan names the missing start in the block's title and holds
     # nothing to compare with it
     plan = json.loads(Path(prepared.pop('plan')).read_text(encoding='utf-8'))
@@ -591,7 +592,7 @@ def test_a_recorded_task_start_this_repository_lacks_is_named_and_compares_nothi
 def test_unreported_run_fact(tmp_path):
     root, cfg = _plain(tmp_path)
     assert _run(root, pytest_run=True)[0] == 0
-    complete = cache.read_last(cfg)
+    complete = report_slot(cfg)
     pending = complete['stamp'] + 1
     cache.keep_last(cfg, started=(cache.PARTIAL, pending, 'pytest', 0))
     status, brief = _run(root)
@@ -599,7 +600,7 @@ def test_unreported_run_fact(tmp_path):
     expected = (f'the last pytest run (started {cli._when(pending)}) gave no result: killed or crashed before '
                 "FlowGuard's verdict -> rerun it; python -m flowguard show --last")
     assert brief.splitlines().count(expected) == 1 and len(brief.splitlines()) <= cli.BRIEF_LINES, brief
-    assert cache.read_last(cfg) == complete
+    assert report_slot(cfg) == complete
 
 
 def _fee_copies(tmp_path):
@@ -1210,7 +1211,7 @@ def test_new_task_keeps_the_last_static_ledger_red_distinct_from_current_evidenc
                       '    except ValueError:\n        return text\n', encoding='utf-8')
     assert invoke('check', '--static', '--all') == 1
     assert 'red: ledger: New unregistered fallback: limits.py:' in capsys.readouterr().out
-    original = cache.read_last(cfg, cache.STATIC)
+    original = report_slot(cfg, cache.STATIC)
 
     if current != 'unregistered':
         ledger.write_text(f'["limits.py:display_day:ValueError"]\ncount = 1\n'
@@ -1228,7 +1229,7 @@ def test_new_task_keeps_the_last_static_ledger_red_distinct_from_current_evidenc
     assert '1 red from the previous task are now before' not in brief, brief
     assert re.search(r'last saved check --static at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: 1 ledger red', brief), brief
     assert f'current ledger recheck: {verdict}' in brief, brief
-    assert cache.read_last(cfg, cache.STATIC) == original
+    assert report_slot(cfg, cache.STATIC) == original
     assert invoke('ledger', 'check') == status
     assert verdict in capsys.readouterr().out
 

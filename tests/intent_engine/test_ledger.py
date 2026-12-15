@@ -757,7 +757,7 @@ def test_other_languages_supply_rows_through_the_same_fields(tmp_path):
 
 
 @pytest.mark.parametrize('extension', ['ts', 'js'])
-def test_member_catches_use_member_keys_and_split_a_committed_legacy_entry(tmp_path, extension):
+def test_member_catches_refuse_a_committed_old_group_until_upgraded(tmp_path, extension):
     source = """
         export function ordinary() { try { work(); } catch (error) { return 0; } }
         export const service = {
@@ -788,18 +788,36 @@ def test_member_catches_use_member_keys_and_split_a_committed_legacy_entry(tmp_p
     fields = ('service.remove', 'service.archive', 'team.remove')
     assert set(found) == {f'{file}:{name}:any' for name in ('<module>', 'ordinary', 'rename', *fields)} and not unread, found
     result = evaluate(tmp_path, baseline=head(tmp_path))
-    [red] = result.red
-    assert f'"{file}:<module>:any" counts 3 handlers' in red.text, red
-    assert all(f'{name} ({file}:' in red.text for name in fields), red
-    assert red.fix.count('reviewed = "a temporary service failure is displayed as an empty result"') == 4, red
+    prior = f'{file}:<module>:any'
+    assert result.sections == [prior] and not result.red, result
+    [refusal] = [line for line in ledger.lines(result) if line.startswith('red:')]
+    assert all(term in refusal for term in (prior, '5.x', '7.x', 'ledger check'))
+    assert 'reviewed =' not in refusal and '1 red' in ledger.summary(result)
+    if extension == 'ts':
+        sentinel(tmp_path)
+        # The saved static slot is visible only when newer than the last complete pytest run.
+        for report in (cli(tmp_path, 'ledger', 'check'), pytest_run(tmp_path), cli(tmp_path, 'check', '--static')):
+            assert report.returncode == 1, report.stdout + report.stderr
+            assert all(term in report.stdout for term in (prior, '5.x', '7.x', 'ledger check')), report.stdout
     assert original == (tmp_path / ledger.LEDGER).read_text(encoding='utf-8')
-    assert len(evaluate(tmp_path, baseline=head(tmp_path)).red) == 1
+    assert evaluate(tmp_path, baseline=head(tmp_path)).sections == [prior]
+    for bad_count in ('3', '5', '"bad"'):
+        write(tmp_path, ledger.LEDGER, original.replace('count = 4', f'count = {bad_count}'))
+        invalid = evaluate(tmp_path, baseline=head(tmp_path))
+        assert not invalid.sections and invalid.red, invalid
     migrated = ledger.HEADER
     for function in ('<module>', 'ordinary', 'rename', *fields):
         migrated += '\n' + '\n'.join(ledger._entry_lines(f'{file}:{function}:any', 1, reason=ledger.LEGACY_REASON,
                                                        rule=ledger.LEGACY_RULE)) + '\n'
     write(tmp_path, ledger.LEDGER, migrated)
-    assert not evaluate(tmp_path, baseline=head(tmp_path)).red
+    current = evaluate(tmp_path, baseline=head(tmp_path))
+    assert not current.red and not current.sections
+    if extension == 'ts':
+        git(tmp_path, 'add', ledger.LEDGER)
+        git(tmp_path, 'commit', '-qm', 'review the split member entries')
+        brief = cli(tmp_path, 'new-task')
+        assert brief.returncode == 0, brief.stdout + brief.stderr
+        assert '1 ledger red' in brief.stdout and 'current ledger recheck: 0 red' in brief.stdout, brief.stdout
     write(tmp_path, ledger.LEDGER, migrated.replace(f'["{file}:<module>:any"]\ncount = 1',
                                                     f'["{file}:<module>:any"]\ncount = 4'))
     assert any('Only ledger init may record legacy entries' in line for line in texts(evaluate(tmp_path, baseline=head(tmp_path))))
@@ -851,7 +869,8 @@ def test_named_property_functions_keep_their_earlier_legacy_reference(tmp_path):
     git(tmp_path, 'add', '-A')
     git(tmp_path, 'commit', '-qm', '5.x ledger')
     result = evaluate(tmp_path, baseline=head(tmp_path))
-    assert len(result.red) == 2 and 'service.load' in result.red[0].text and 'Panel.handle' in result.red[1].text, result
+    assert set(result.sections) == {f'{file}:legacyName:any', f'{file}:Panel.original:any'}, result
+    assert not result.red and '2 red' in ledger.summary(result)
     write(tmp_path, ledger.LEDGER, recorded.replace('legacyName', 'service.load').replace('Panel.original', 'Panel.handle'))
     assert not evaluate(tmp_path, baseline=head(tmp_path)).red
 
@@ -1524,3 +1543,63 @@ def test_a_named_suppress_is_listed_as_except_pass_is_and_a_broad_or_untyped_one
         assert texts(evaluate(pemel, head(pemel))) == [
             f'Form cannot be registered: src/pemel/staging.py:5 {caught} (src/pemel/staging.py:cleanup_staging:{caught}): '
             f'{refused}; a ledger entry cannot clear this failure'], caught
+
+
+def test_moving_a_current_handler_to_a_member_is_not_an_old_ledger(tmp_path):
+    file = 'src/operands.ts'
+    handler = 'try { work(); } catch (error) { log(error); }'
+    write(tmp_path, file, handler)
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    git(tmp_path, 'init', '-q')
+    init(tmp_path)
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'register one top-level fallback')
+    write(tmp_path, file, 'export const job = { run: () => { ' + handler + ' } };')
+    result = evaluate(tmp_path, head(tmp_path))
+    assert not result.sections and result.red, result
+    assert any('job.run' in line for line in texts(result)), result
+    # Changing only the spelling cannot transfer an existing legacy allowance.
+    path = tmp_path / ledger.LEDGER
+    original = path.read_text(encoding='utf-8')
+    assert 'src/operands.ts:<module>:any' in original
+    path.write_text(original.replace(':<module>:', ':job.run:'), encoding='utf-8')
+    rebound = evaluate(tmp_path, head(tmp_path))
+    assert not rebound.sections
+    assert any('Only ledger init may record legacy entries' in line for line in texts(rebound)), rebound
+
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'commit an unauthorized legacy rename')
+    inherited = evaluate(tmp_path, head(tmp_path))
+    assert not inherited.red and inherited.before == rebound.red, inherited
+
+
+@pytest.mark.parametrize('original_count', [1, 2])
+def test_a_split_member_cannot_take_the_enclosing_legacy_allowance(tmp_path, original_count):
+    file = 'src/ops.js'
+    clause = 'try { work(); } catch (error) { log(error); }'
+    member = 'export const job = { run: () => { ' + clause + ' } };'
+    write(tmp_path, file, clause + '\n' + member)
+    write(tmp_path, '.gitignore', '.flowguard/cache/\n')
+    git(tmp_path, 'init', '-q')
+
+    def save(*groups):
+        text = ledger.HEADER
+        for name, count in groups:
+            text += '\n' + '\n'.join(ledger._entry_lines(f'{file}:{name}:any', count, reason=ledger.LEGACY_REASON,
+                                                         rule=ledger.LEGACY_RULE)) + '\n'
+        write(tmp_path, ledger.LEDGER, text)
+
+    save(('<module>', original_count))
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-qm', 'older grouping')
+    save(('<module>', 1), ('job.run', 1))
+    split = evaluate(tmp_path, head(tmp_path))
+    assert len(split.red) == (original_count == 1) and not split.sections, split
+    git(tmp_path, 'add', ledger.LEDGER)
+    git(tmp_path, 'commit', '-qm', 'review each member')
+    write(tmp_path, file, member.replace(clause, clause + ' ' + clause))
+    save(('job.run', 2))
+    changed = evaluate(tmp_path, head(tmp_path))
+    assert not changed.sections and len(changed.red) == 1, changed
+    assert 'Legacy count grew' in changed.red[0].text and 'job.run' in changed.red[0].text
+    assert 'records 1' in changed.red[0].text

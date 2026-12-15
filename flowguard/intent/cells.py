@@ -610,11 +610,6 @@ def _merge(combo, names) -> dict:
     return cell
 
 
-def _ckey(r: dict) -> tuple:
-    return tuple((u, repr(sorted(v.items(), key=lambda kv: kv[0])) if isinstance(v, dict) else repr(v))
-                 for u, v in sorted(r.items()))
-
-
 # ---------------------------------------------------------------- enumeration
 
 def enumerate_cells(pts: dict, complete: bool, seed: str = "") -> tuple[list, str, int]:

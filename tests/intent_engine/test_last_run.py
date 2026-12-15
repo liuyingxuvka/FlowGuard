@@ -1,5 +1,6 @@
 """The 4.3 interfaces: the last run's lines in the cache, `show --last`, `show rules` over
 the catalog, the new finding fields and the session's comparison commit on the engine."""
+from tests.intent_engine._cli_fixture import report_slot
 from contextlib import closing
 from dataclasses import asdict
 import json
@@ -25,21 +26,21 @@ from tests.intent_engine.test_static_check import _commit, _git, _static, _write
 
 def test_the_last_run_round_trips_through_the_cache_meta_and_is_none_before_any_run(tmp_path):
     cfg = load_config(tmp_path)
-    assert cache.read_last(cfg) is None                     # no cache at all
+    assert report_slot(cfg) is None                     # no cache at all
     cfg.cache.mkdir(parents=True)
     with cache.task_writer(cfg) as con:
         cache.put_meta(con, 'task_baseline', json.dumps({'commit': '0' * 40}))
-    assert cache.read_last(cfg) is None                     # a cache without the key
+    assert report_slot(cfg) is None                     # a cache without the key
     payload = dict(scope='repo', version='6.1.0', stamp=1.5, run='check --static', baseline='abc', baseline_kind='task',
                    title='FlowGuard 4.2 (since abc)', seconds=0.25, pytest=None,
                    lines=[asdict(Line('red', 'pair:A>B', 'm:f', 'together A: caf\u00e9.py:f writes A', 'also write B',
                                       ('caf\u00e9.py:f',), ('detail',)))], ignored=2, compared=[])
     with cache.task_writer(cfg) as con:
         cache.save_last(con, payload)
-    assert cache.read_last(cfg) == json.loads(json.dumps(payload))
+    assert report_slot(cfg) == json.loads(json.dumps(payload))
     with cache.task_writer(cfg) as con:
         cache.save_last(con, dict(payload, lines=[]))       # the next run replaces it
-    assert cache.read_last(cfg)['lines'] == []
+    assert report_slot(cfg)['lines'] == []
 
 
 def test_7_0_receipt_and_task_db_are_read_without_inventing_tests(tmp_path, capsys):
@@ -48,20 +49,20 @@ def test_7_0_receipt_and_task_db_are_read_without_inventing_tests(tmp_path, caps
     cfg.cache.mkdir(parents=True)
     copyfile(fixtures / 'task_7_0.sqlite', cfg.cache / 'task.sqlite')
     exact = json.loads((fixtures / 'receipt_7_0.json').read_bytes())
-    saved = cache.read_last(cfg)
+    saved = report_slot(cfg)
     assert saved == exact and 'tests' not in saved
     assert cache.saved_pytest_tests(saved) is None
     assert cli.show_last(cfg) == 0
     shown = capsys.readouterr().out.splitlines()
     assert 'tests not recorded by FlowGuard 7.0' in shown
-    assert exact['title'] in shown and cache.read_last(cfg) == exact
+    assert exact['title'] in shown and report_slot(cfg) == exact
 
 
 def test_saved_test_evidence_is_required_only_for_applicable_finished_receipts(tmp_path, capsys):
     cfg = load_config(tmp_path)
     newer = dict(_slot(cache.REPO, 10.0, run='pytest'), version='8.0.0')
     cache.keep_last(cfg, newer)
-    assert cache.read_last(cfg) == newer
+    assert report_slot(cfg) == newer
     with pytest.raises(ValueError, match='saved pytest run by FlowGuard 8.0.0 is missing its test outcomes'):
         cli.show_last(cfg)
     assert not capsys.readouterr().out
@@ -70,7 +71,7 @@ def test_saved_test_evidence_is_required_only_for_applicable_finished_receipts(t
                    items={'tests/test_probe.py::test_setup': dict(selected=None, phases=dict(setup='passed'))})
     written = dict(newer, tests=unknown)
     cache.keep_last(cfg, written)
-    assert cache.saved_pytest_tests(cache.read_last(cfg)) == unknown
+    assert cache.saved_pytest_tests(report_slot(cfg)) == unknown
     assert cli.show_last(cfg) == 0
     assert 'tests not recorded' not in capsys.readouterr().out
     cache.keep_last(cfg, dict(newer, tests=dict(unknown, items='not a table')))
@@ -79,7 +80,7 @@ def test_saved_test_evidence_is_required_only_for_applicable_finished_receipts(t
 
     cache.keep_last(cfg, dict(newer, run='check --static'))
     cache.keep_last(cfg, started=(cache.PARTIAL, 30.0, 'pytest', 0))
-    assert cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL)) is None
+    assert cache.saved_pytest_tests(report_slot(cfg, cache.PARTIAL)) is None
     assert cli.show_last(cfg) == 0
     shown = capsys.readouterr().out
     assert 'did not report' in shown and 'test outcomes' not in shown
@@ -150,7 +151,7 @@ def test_show_last_prints_every_line_and_the_catalog_queries_read_the_catalog_an
     assert 'show --last takes no NAME' in capsys.readouterr().err
     # A run in which no entry ignored anything says nothing of ignoring.
     with cache.task_writer(cfg) as con:
-        cache.save_last(con, dict(cache.read_last(cfg), ignored=0, compared=[]))
+        cache.save_last(con, dict(report_slot(cfg), ignored=0, compared=[]))
     assert cli.main(['--root', root, 'show', '--last']) == 0
     shown = capsys.readouterr().out.splitlines()
     assert shown[1:] == ['pytest: exit 1, 2 failed, 1 error', 'FlowGuard 4.2 (since aaaaaaa): 1 red, 2 not compared; 0.5 s',
@@ -188,7 +189,7 @@ def test_the_leads_only_show_last_kept_are_gone_since_5_0(tmp_path):
                       'view.py': "def title(kind):\n    return 'My organization' if kind else ''\n"})
     code, text = _static(tmp_path)
     assert code == 0 and _cli_fixture.block(text)[1:] == [], text
-    last = cache.read_last(load_config(tmp_path), cache.STATIC)
+    last = report_slot(load_config(tmp_path), cache.STATIC)
     assert sorted(last) == ['baseline', 'baseline_kind', 'compared', 'ignored', 'lines', 'pytest', 'run', 'scope', 'seconds',
                             'stamp', 'timing', 'title', 'version'], last
     shown = _cli_fixture.last(tmp_path).splitlines()
@@ -351,7 +352,7 @@ def test_saved_copy_group_touches_keep_real_values_and_locations_without_the_sto
               ('src/one.py:write',), ('this change edits write',))]
     cfg = load_config(tmp_path)
     cache.keep_last(cfg, _slot('repo', 10.0, lines, run='pytest'))
-    original = cache.read_last(cfg)
+    original = report_slot(cfg)
 
     for flags in ([], ['--full']):
         assert cli.main(['--root', str(tmp_path), 'show', '--last', *flags]) == 0
@@ -361,7 +362,7 @@ def test_saved_copy_group_touches_keep_real_values_and_locations_without_the_sto
         assert '    finding same:BILL' in output and '    this change edits write' in output, output
         assert '    ' + user_text in output and f'same BILL: {left} returns "left | right"' in '\n'.join(output), output
         assert all(f'    at {place}' in output for place in (left, right, spare)), output
-        assert cache.read_last(cfg) == original
+        assert report_slot(cfg) == original
 
 
 RED = ('red', 'same:WEB_LIMIT', 'web/src/a.ts:over', 'same WEB_LIMIT: on x=3: web/src/a.ts:over returns False, web/src/b.ts:enough '
@@ -387,7 +388,7 @@ def test_each_vitest_package_keeps_its_own_last_run_and_another_packages_pass_ne
         cache.save_last(con, _slot('vitest:api', 20.0))
         cache.save_last(con, _slot('repo', 5.0, run='check --static'))
     assert [run['scope'] for run in cache.read_runs(cfg)] == ['vitest:api', 'vitest:web', 'repo']
-    assert cache.read_last(cfg)['run'] == 'check --static' and cache.read_last(cfg, 'vitest:web')['lines'][0]['kind'] == 'red'
+    assert report_slot(cfg)['run'] == 'check --static' and report_slot(cfg, 'vitest:web')['lines'][0]['kind'] == 'red'
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
     at = lambda stamp: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stamp))
     assert capsys.readouterr().out.splitlines() == [
@@ -421,7 +422,7 @@ def test_a_vitest_run_that_never_reported_says_so_above_its_packages_earlier_lin
     cache.keep_last(cfg, _slot('vitest:web', 10.0, [RED]))
     cache.keep_last(cfg, started=('vitest:web', 15.0, 'vitest', len(common.LOCK_WAITS)))
     cache.keep_last(cfg, started=('vitest:api', 12.0, 'vitest', len(common.LOCK_WAITS)))         # api has no earlier run
-    assert 'plan' not in cache.read_last(cfg, 'vitest:web')
+    assert 'plan' not in report_slot(cfg, 'vitest:web')
     assert cli.main(['--root', str(tmp_path), 'show', '--last']) == 0
     at = lambda stamp: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stamp))
     assert capsys.readouterr().out.splitlines() == [
@@ -433,7 +434,7 @@ def test_a_vitest_run_that_never_reported_says_so_above_its_packages_earlier_lin
     assert cli.screen(cfg) == 0      # the package's last reported reds still stand
     assert capsys.readouterr().out.splitlines()[-1] == '1 red in the last run of web/: python -m flowguard show --last'
     cache.keep_last(cfg, _slot('vitest:web', 20.0))           # the next run of web/ reports: the note is gone
-    assert 'started' not in cache.read_last(cfg, 'vitest:web')
+    assert 'started' not in report_slot(cfg, 'vitest:web')
     assert cli.screen(cfg) == 0 and len(capsys.readouterr().out.splitlines()) == 1
 
 
@@ -477,17 +478,17 @@ def test_vitest_reports_clear_only_their_own_start_and_lease_of_a_shared_plan(tm
     assert cache.start_waits(cfg, full, started=30.0) == (('cached-map', 1.0),)
 
     cache.keep_last(cfg, _slot(partial, 40.0), release=plan, release_started=20.0)
-    assert cache.read_last(cfg, full)['started'] == 30.0
-    assert cache.read_last(cfg, full)['lines'][0]['kind'] == 'red'
-    assert cache.read_last(cfg, partial)['stamp'] == 40.0
+    assert report_slot(cfg, full)['started'] == 30.0
+    assert report_slot(cfg, full)['lines'][0]['kind'] == 'red'
+    assert report_slot(cfg, partial)['stamp'] == 40.0
     cache.keep_last(cfg, _slot(full, 41.0), release=plan, release_started=25.0)
-    assert cache.read_last(cfg, full)['started'] == 30.0 and cache.read_last(cfg, partial) is None
+    assert report_slot(cfg, full)['started'] == 30.0 and report_slot(cfg, partial) is None
     with cache.task_reader(cfg.cache / 'task.sqlite') as con:
         assert cache._plan_leases(con) == [[plan.name, 30.0]]
 
     cache.keep_last(cfg, _slot(partial, 42.0), release=plan, release_started=30.0)
-    assert cache.read_last(cfg, full) == _slot(full, 41.0)
-    assert cache.read_last(cfg, partial) == _slot(partial, 42.0)
+    assert report_slot(cfg, full) == _slot(full, 41.0)
+    assert report_slot(cfg, partial) == _slot(partial, 42.0)
     with cache.task_reader(cfg.cache / 'task.sqlite') as con:
         assert cache._plan_leases(con) == []
 
@@ -501,7 +502,7 @@ def test_legacy_vitest_partial_reports_clear_an_unambiguous_start_only_note(tmp_
     cache.keep_last(cfg, started=('vitest:.', 20.0, 'vitest', since), plan=plan)
 
     cache.keep_last(cfg, _slot('vitest-partial:.', 30.0), release=plan)
-    pending = cache.read_last(cfg, 'vitest:.')
+    pending = report_slot(cfg, 'vitest:.')
     assert pending['stamp'] is None and pending['started'] == 20.0
     cache.keep_last(cfg, _slot('vitest-partial:.', 40.0), release=plan)
     assert cache.read_runs(cfg) == [_slot('vitest-partial:.', 40.0)]
@@ -724,7 +725,7 @@ def test_last_run_puts_real_blind_spots_first_and_shows_observed_test_counts(tmp
     assert f'ran in 2 tests: {", ".join(test_ids)}; FlowGuard did not read their assertions' in full
     assert 'ran in 1 test: tests/test_calc.py::test_fee; FlowGuard did not read its assertions' in full
     assert 'ran in 0 tests' in full and '+1' not in full
-    assert cache.read_last(cfg) == saved
+    assert report_slot(cfg) == saved
 
 
 def test_last_run_reads_legacy_evidence_without_treating_missing_test_lists_as_zero(tmp_path, capsys):
@@ -740,7 +741,7 @@ def test_last_run_reads_legacy_evidence_without_treating_missing_test_lists_as_z
     assert shown.index('not compared: uncalled') < shown.index('not compared: unknown') < shown.index('not compared: known')
     assert shown.count('ran in 0 tests') == 1 and shown.count('ran in 1 test') == 1
     assert 'ran in no test of this run' in shown and '::test_invalid' not in shown
-    assert cache.read_last(cfg) == saved
+    assert report_slot(cfg) == saved
 
 
 def test_the_time_line_names_the_change_size_as_each_receipt_counted_it():
@@ -895,8 +896,8 @@ def test_catch_reports_keep_the_last_complete_observation_in_its_package(tmp_pat
     cache.keep_last(cfg, dict(_slot(scope, 10.0), handler_reach=reach), release=plan, release_started=9.0)
     cache.keep_last(cfg, _slot('vitest:admin', 11.0), release=plan, release_started=10.0)
     cache.keep_last(cfg, _slot(scope, 12.0), release=plan, release_started=11.0)
-    assert cache.read_last(cfg, 'vitest:admin').get('handler_reach') is None
-    assert cache.read_last(cfg, scope)['handler_reach'] == reach
+    assert report_slot(cfg, 'vitest:admin').get('handler_reach') is None
+    assert report_slot(cfg, scope)['handler_reach'] == reach
     assert cli.show_last(cfg) == 0
     details = capsys.readouterr().out
     assert 'Vitest handler reach' in details and 'web/app.ts:' in details and 'admin/app.ts:' not in details

@@ -2248,11 +2248,6 @@ def recorded_reviews(cfg, baseline, entries, matched):
             and (entry.finding, entry.sites, entry.fingerprint) not in before]
 
 
-def catalog_loosened(cfg, change):
-    """Catalog changes for callers that already hold the source comparison."""
-    return catalog_changes(cfg, change.baseline, graph=change.graph)
-
-
 def citing(declarations):
     """Group the statically read declarations that cite a catalog rule by that rule's id."""
     found = {}

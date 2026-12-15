@@ -1,4 +1,5 @@
 """A run notices edits to rule sites and carries the source's real words through its report."""
+from tests.intent_engine._cli_fixture import report_slot
 import json
 
 import pytest
@@ -33,7 +34,7 @@ def _static(root, capsys, *, exit_code=0):
     status = cli.main(['--root', str(root), 'check', '--static'])
     output = capsys.readouterr().out
     assert status == exit_code, output
-    return output, cache.read_last(load_config(root), cache.STATIC)['lines']
+    return output, report_slot(load_config(root), cache.STATIC)['lines']
 
 
 def _find(lines):

@@ -7,6 +7,9 @@
 - Fixed missed handler entries when another Python observer shares function events. Conflicting
   observations are marked unavailable. Run mixed global and per-function instruction tracers separately.
 
+- Removed dead, test-only or obsolete migration code. Run FlowGuard 7.x first for the 0.70 project
+  instructions and 5.x grouped member ledgers. Replace the frozen static Flow path helpers with tests
+  exercising the required paths. The ordinary `check --static` command remains available.
 - Removed `check --deep` and pytest's `--flowguard-deep`. Use `python -m flowguard check --all` in CI.
   Turn important cases discovered by the old probes into tests with explicit expected results.
   The new check runs the suite without trying mutations or exploring decisions in callees.

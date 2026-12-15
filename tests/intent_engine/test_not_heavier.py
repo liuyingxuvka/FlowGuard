@@ -1,5 +1,6 @@
 """Count the work of the current daily commands against the pinned FlowGuard 7.0.0 runs."""
 
+from tests.intent_engine._cli_fixture import report_slot
 import json
 import os
 import sys
@@ -87,7 +88,7 @@ def test_request_count_does_not_change_git_process_count(tmp_path):
             (archive / f'{identifier}.md').write_bytes(reference_projects.REQUEST.encode('utf-8'))
 
         found, _ = count(root, directory / 'static.json', 'flowguard', 'check', '--static')
-        receipt = cache.read_last(load_config(root), cache.STATIC)
+        receipt = report_slot(load_config(root), cache.STATIC)
         assert [line['name'] for line in receipt['lines'] if line['kind'] == 'recorded'] == sorted(
             f'recorded:request.R{number}' for number in range(1, size + 1))
         measured.append(found['git_processes'])
@@ -122,7 +123,7 @@ def test_new_task_reads_a_visible_question_within_reference(tmp_path):
 def test_pytest_reads_and_cache_growth_stay_within_reference(intent_counts, intent_workspace):
     cases = ('tests/test_fees.py::test_late_fee', 'tests/test_orders.py::test_accept',
              'tests/test_orders.py::test_preview_accept')
-    tests = cache.saved_pytest_tests(cache.read_last(load_config(intent_workspace / 'project')))
+    tests = cache.saved_pytest_tests(report_slot(load_config(intent_workspace / 'project')))
     phases = dict(setup='passed', call='passed', teardown='passed')
     assert tests['selection_known'] and tests['items'] == {node: dict(selected=True, phases=phases) for node in cases}
     # Each ordinary test contributes its ID, selection, three phases and its share of the JSON field names.

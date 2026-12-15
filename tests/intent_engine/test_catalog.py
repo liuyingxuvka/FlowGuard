@@ -655,10 +655,10 @@ def test_a_static_check_compares_the_catalog_with_the_baseline_s_and_without_a_b
     (tmp_path / '.flowguard/known.toml').unlink()
     (tmp_path / '.flowguard/rules.toml').unlink()
     with closing(build(tmp_path, workers=1)) as graph:
-        moved = sources.catalog_loosened(cfg, owners.Change(cfg, graph, head))
+        moved = sources.catalog_changes(cfg, owners.Change(cfg, graph, head).baseline, graph=graph)
         assert [line.name for line in moved] == ['loosened:rule.three-days', 'loosened:rule.members',
                                                  'loosened:known.scale', 'loosened:known.weeks'], moved
-        assert sources.catalog_loosened(cfg, owners.Change(cfg, graph, None)) == []
+        assert sources.catalog_changes(cfg, owners.Change(cfg, graph, None).baseline, graph=graph) == []
 
 
 @pytest.mark.parametrize('runner', ['static', 'pytest'])
@@ -1110,7 +1110,7 @@ def test_removing_a_known_entry_depends_on_actual_coverage_and_its_act(tmp_path,
         assert ('loosened: known.reset removed' in text) is not can_resolve, text
         if can_resolve:
             with closing(build(tmp_path, workers=1)) as graph:
-                pending = sources.catalog_loosened(cfg, owners.Change(cfg, graph, base))
+                pending = sources.catalog_changes(cfg, owners.Change(cfg, graph, base).baseline, graph=graph)
             limited, _ = signals.deliver([], touched_functions=(), touched_files=(), extra=pending)
             assert [line.kind for line in limited] == ['loosened']
 

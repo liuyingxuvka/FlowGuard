@@ -1,4 +1,5 @@
 """Pytest records what it collected, what it ran, and a start with no verdict."""
+from tests.intent_engine._cli_fixture import report_slot
 from importlib.util import find_spec
 import os
 import subprocess
@@ -66,7 +67,7 @@ def test_test_store_holds_the_reported_ordinary_phases(tmp_path):
     assert guarded.returncode == native.returncode == 1, guarded.stdout + guarded.stderr
     for count in ('2 failed', '1 passed', '1 skipped', '1 xfailed', '1 xpassed', '2 errors'):
         assert count in native.stdout and count in guarded.stdout, (count, native.stdout, guarded.stdout)
-    receipt = cache.read_last(cfg)
+    receipt = report_slot(cfg)
     assert receipt['pytest'] == dict(errors=2, exit=1, failed=2, stopped='')
     passed = dict(setup='passed', call='passed', teardown='passed')
     outcomes = {'test_pass[case:one]': passed,
@@ -89,14 +90,14 @@ def test_test_store_distinguishes_deselection_and_ending_before_a_selected_test(
     result = run(tmp_path, '-k', 'not excluded', '-x')
     assert result.returncode == 1 and '1 failed, 1 deselected' in result.stdout, result.stdout + result.stderr
     first, unrun, excluded = ('tests/test_cases.py::test_' + name for name in ('first', 'never_started', 'excluded'))
-    tests = cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))
+    tests = cache.saved_pytest_tests(report_slot(cfg, cache.PARTIAL))
     assert tests == dict(selection_known=True, collection_errors=[], items={
         first: dict(selected=True, phases=dict(setup='passed', call='failed', teardown='passed')),
         unrun: dict(selected=True, phases={}), excluded: dict(selected=False, phases={}),
     })
     result = run(tmp_path, '-k', 'no_item_matches')
     assert result.returncode == 5, result.stdout + result.stderr
-    assert cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL)) == dict(
+    assert cache.saved_pytest_tests(report_slot(cfg, cache.PARTIAL)) == dict(
         selection_known=True, collection_errors=[],
         items={node: dict(selected=False, phases={}) for node in (first, unrun, excluded)})
 
@@ -111,16 +112,16 @@ def test_only_the_generated_sentinel_is_excluded_from_test_evidence(tmp_path):
     result = run(tmp_path, '-vv')
     assert result.returncode == 0, result.stdout + result.stderr
     assert business + ' PASSED' in result.stdout and sentinel + ' PASSED' in result.stdout, result.stdout
-    complete = cache.read_last(cfg)
+    complete = report_slot(cfg)
     assert cache.saved_pytest_tests(complete)['items'] == {business: dict(
         selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))}
 
     result = run(tmp_path, '-vv', '-k', 'not test_business')
     assert result.returncode == 0 and '1 deselected' in result.stdout, result.stdout + result.stderr
     assert business + ' PASSED' not in result.stdout and sentinel + ' PASSED' in result.stdout, result.stdout
-    assert cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))['items'] == {
+    assert cache.saved_pytest_tests(report_slot(cfg, cache.PARTIAL))['items'] == {
         business: dict(selected=False, phases={})}
-    assert cache.read_last(cfg) == complete
+    assert report_slot(cfg) == complete
 
 
 def test_an_ordinary_test_in_the_reserved_sentinel_path_is_still_recorded(tmp_path):
@@ -130,7 +131,7 @@ def test_an_ordinary_test_in_the_reserved_sentinel_path_is_still_recorded(tmp_pa
     })
     result = run(tmp_path, plugin=False)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
-    receipt = cache.saved_pytest_tests(cache.read_last(cfg))
+    receipt = cache.saved_pytest_tests(report_slot(cfg))
     assert receipt['items'] == {'tests/test_flowguard_intent.py::test_flowguard_intent': dict(
         selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))}
 
@@ -148,7 +149,7 @@ def test_generated_sentinel_stays_excluded_through_an_aliased_root(tmp_path):
     result = run(alias, '-vv', '--rootdir', str(alias), '-c', str(alias / 'pyproject.toml'), str(alias / 'tests'))
     assert result.returncode == 0 and '2 passed' in result.stdout, result.stdout + result.stderr
     assert 'test_flowguard_intent.py::test_flowguard_intent PASSED' in result.stdout, result.stdout
-    receipt = cache.saved_pytest_tests(cache.read_last(cfg))
+    receipt = cache.saved_pytest_tests(report_slot(cfg))
     assert receipt['items'] == {'tests/test_business.py::test_flowguard_intent': dict(
         selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))}
 
@@ -164,12 +165,12 @@ def test_early_stop_before_a_same_name_test_keeps_the_prior_full_receipt(tmp_pat
         'tests/test_business.py': 'def test_flowguard_intent(): pass\n',
     })
     assert run(tmp_path).returncode == 0
-    complete = cache.read_last(cfg)
+    complete = report_slot(cfg)
     result = run(tmp_path, '-x', env=dict(os.environ, FLOWGUARD_FIXTURE_STOP_EARLY='1'))
     assert result.returncode == 1 and '1 failed' in result.stdout and '1 passed' not in result.stdout, result.stdout
-    partial = cache.read_last(cfg, cache.PARTIAL)
+    partial = report_slot(cfg, cache.PARTIAL)
     assert partial is not None and partial['selection'] == ['ended early']
-    assert cache.read_last(cfg) == complete
+    assert report_slot(cfg) == complete
     assert cache.saved_pytest_tests(partial)['items'] == {
         'tests/test_a.py::test_first': dict(selected=True, phases=dict(setup='passed', call='failed', teardown='passed')),
         'tests/test_business.py::test_flowguard_intent': dict(selected=True, phases={}),
@@ -189,7 +190,7 @@ def test_store_keeps_repeated_native_invocations_separate(tmp_path):
     stamp = tmp_path / 'first-execution'
     stamp.touch()
     assert run(tmp_path).returncode == 0
-    complete = cache.read_last(cfg)
+    complete = report_slot(cfg)
     stamp.unlink()
 
     arguments = ('--keep-duplicates', 'tests/test_repeat.py', 'tests/test_repeat.py')
@@ -198,7 +199,7 @@ def test_store_keeps_repeated_native_invocations_separate(tmp_path):
     node = 'tests/test_repeat.py::test_repeat'
     failed = dict(setup='passed', call='failed', teardown='passed')
     passed = dict(failed, call='passed')
-    tests = cache.saved_pytest_tests(cache.read_last(cfg, cache.PARTIAL))
+    tests = cache.saved_pytest_tests(report_slot(cfg, cache.PARTIAL))
     assert tests['items'] == {node: dict(selected=True, selected_count=2, reported_count=2,
                                         executions=[dict(phases=failed), dict(phases=passed)])}
 
@@ -209,8 +210,8 @@ def test_store_keeps_repeated_native_invocations_separate(tmp_path):
     assert 'run ended early (exit 1): 1 of 2 selected tests ran, the rest not checked;' in title, title
     assert tests == ('tests: 1 of 2 selected ran, 1 failed; 1 selected test did not run '
                      '-> run the full suite before reporting the tests as passed'), tests
-    partial = cache.read_last(cfg, cache.PARTIAL)
-    assert partial['selection'] == ['ended early'] and cache.read_last(cfg) == complete
+    partial = report_slot(cfg, cache.PARTIAL)
+    assert partial['selection'] == ['ended early'] and report_slot(cfg) == complete
     tests = cache.saved_pytest_tests(partial)
     assert tests['items'] == {node: dict(selected=True, selected_count=2, reported_count=1, phases=failed)}
 
@@ -250,7 +251,7 @@ def test_native_rerun_is_readable_and_does_not_count_as_a_second_selected_item(t
     })
     result = run(tmp_path)
     assert result.returncode == 0 and '1 passed, 1 rerun' in result.stdout, result.stdout + result.stderr
-    complete = cache.read_last(cfg)
+    complete = report_slot(cfg)
     node = 'tests/test_attempt.py::test_attempt'
     first = dict(setup='passed', call='rerun', teardown='passed')
     passed, failed = dict(first, call='passed'), dict(first, call='failed')
@@ -261,8 +262,8 @@ def test_native_rerun_is_readable_and_does_not_count_as_a_second_selected_item(t
     (tmp_path / 'keep-failing').touch()
     result = run(tmp_path, '-x', '--keep-duplicates', 'tests', 'tests')
     assert result.returncode == 1 and '1 failed, 1 rerun' in result.stdout, result.stdout + result.stderr
-    partial = cache.read_last(cfg, cache.PARTIAL)
-    assert partial['selection'] == ['ended early'] and cache.read_last(cfg) == complete
+    partial = report_slot(cfg, cache.PARTIAL)
+    assert partial['selection'] == ['ended early'] and report_slot(cfg) == complete
     assert cache.saved_pytest_tests(partial)['items'] == {node: dict(
         selected=True, selected_count=2, reported_count=1, executions=[dict(phases=first), dict(phases=failed)])}
 
@@ -284,7 +285,7 @@ def test_store_reads_the_final_report_after_outer_pytest_wrappers(tmp_path):
     })
     result = run(tmp_path)
     assert result.returncode == 1 and 'Native final call failed' in result.stdout, result.stdout + result.stderr
-    tests = cache.saved_pytest_tests(cache.read_last(cfg))
+    tests = cache.saved_pytest_tests(report_slot(cfg))
     assert tests['items'] == {'tests/test_result.py::test_result': dict(
         selected=True, phases=dict(setup='passed', call='failed', teardown='passed'))}
 
@@ -322,7 +323,7 @@ def test_subtest_reports_stay_separate_from_ordinary_test_invocations(tmp_path, 
         result = subprocess.run([sys.executable, '-m', 'pytest', '-p', 'no:terminal', '-p', 'flowguard.intent.plugin'],
                                 cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
     assert result.returncode == 1, result.stdout + result.stderr
-    tests = cache.saved_pytest_tests(cache.read_last(cfg))
+    tests = cache.saved_pytest_tests(report_slot(cfg))
     call = 'passed' if native_subtests and not terminal else 'failed'
     item = dict(selected=True, phases=dict(setup='passed', call=call, teardown='passed'))
     if native_subtests:
@@ -347,7 +348,7 @@ def test_non_running_pytest_modes_keep_the_previous_full_result(tmp_path, mode):
     assert run(tmp_path).returncode == 1
     (tmp_path / 'call-ran').unlink()
     (tmp_path / 'setup-ran').unlink()
-    complete = cache.read_last(cfg)
+    complete = report_slot(cfg)
 
     collected = run(tmp_path, mode)
     assert collected.returncode == 0 and not (tmp_path / 'call-ran').exists(), collected.stdout + collected.stderr
@@ -357,8 +358,8 @@ def test_non_running_pytest_modes_keep_the_previous_full_result(tmp_path, mode):
     assert shown[0].endswith(f' ({mode})'), shown
     assert shown[1] == f'pytest {mode}: exit 0, no test ran', shown
     assert 'pytest: exit 1, 1 failed' in shown and 'did not report' not in '\n'.join(shown), shown
-    assert cache.read_last(cfg) == complete
-    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert report_slot(cfg) == complete
+    partial = report_slot(cfg, cache.PARTIAL)
     assert 'started' not in partial
     test = 'tests/test_value.py::test_value'
     tests = cache.saved_pytest_tests(partial)
@@ -382,8 +383,8 @@ def test_killed_pytest_leaves_one_start_note_above_the_full_result(tmp_path):
     '''})
     assert run(tmp_path, '-k', 'test_fast').returncode == 0
     assert run(tmp_path).returncode == 0
-    complete = cache.read_last(cfg)
-    assert cache.read_last(cfg, cache.PARTIAL) is None
+    complete = report_slot(cfg)
+    assert report_slot(cfg, cache.PARTIAL) is None
     brief = _flowguard(tmp_path)[1]
     environment = dict(os.environ, FLOWGUARD_FIXTURE_WAIT='1',
                        PYTHONPATH=SOURCE + os.pathsep + os.environ.get('PYTHONPATH', ''))
@@ -393,7 +394,7 @@ def test_killed_pytest_leaves_one_start_note_above_the_full_result(tmp_path):
         ready = tmp_path / 'fixture-waiting'
         pending = None
         while proc.poll() is None and time.monotonic() < deadline:
-            pending = cache.read_last(cfg, cache.PARTIAL)
+            pending = report_slot(cfg, cache.PARTIAL)
             if pending is not None and pending.get('started') is not None and ready.is_file():
                 break
             time.sleep(0.02)
@@ -413,11 +414,11 @@ def test_killed_pytest_leaves_one_start_note_above_the_full_result(tmp_path):
     current = _flowguard(tmp_path)[1]
     assert current.splitlines().count(fact) == 1
     assert current.replace(fact + '\n', '') == brief
-    assert cache.read_last(cfg) == complete
+    assert report_slot(cfg) == complete
 
     assert run(tmp_path).returncode == 0
     assert 'did not report' not in last(tmp_path)
-    assert cache.read_last(cfg, cache.PARTIAL) is None
+    assert report_slot(cfg, cache.PARTIAL) is None
     assert _flowguard(tmp_path)[1] == brief
 
 
@@ -428,14 +429,14 @@ def test_older_reports_preserve_a_newer_pytest_start_without_stale_lines(tmp_pat
     cache.keep_last(cfg, started=(cache.PARTIAL, 30.0, 'pytest', 0))
     cache.keep_last(cfg, started=(cache.PARTIAL, 40.0, 'pytest', 0))
     cache.keep_last(cfg, _slot(cache.PARTIAL, 30.0, run='pytest'))
-    pending = cache.read_last(cfg, cache.PARTIAL)
+    pending = report_slot(cfg, cache.PARTIAL)
     assert (pending['started'], pending['stamp']) == (40.0, 30.0)
 
     cache.keep_last(cfg, _slot(cache.REPO, 35.0, run='pytest'))
-    pending = cache.read_last(cfg, cache.PARTIAL)
+    pending = report_slot(cfg, cache.PARTIAL)
     assert (pending['started'], pending['stamp']) == (40.0, None)
     cache.keep_last(cfg, _slot(cache.REPO, 40.0, run='pytest'))
-    assert cache.read_last(cfg, cache.PARTIAL) is None
+    assert report_slot(cfg, cache.PARTIAL) is None
 
 
 def test_setup_only_does_not_evaluate_the_intent_items(tmp_path):
@@ -531,7 +532,7 @@ def test_collection_error_saves_partial_even_when_every_collected_test_runs(tmp_
                              'tests/test_b.py': 'def test_second(): pass\n',
                              'tests/test_flowguard_intent.py': cli.SENTINEL})
     assert run(tmp_path).returncode == 0
-    complete = cache.read_last(cfg)
+    complete = report_slot(cfg)
     earlier_files = cache.read(cfg)['test_collection']
     if final_wrapper:
         _write(tmp_path, {'conftest.py': '''
@@ -550,7 +551,7 @@ def test_collection_error_saves_partial_even_when_every_collected_test_runs(tmp_
     result = run(tmp_path, '--continue-on-collection-errors')
     assert result.returncode == 1 and 'fixture collection failed' in result.stdout, result.stdout + result.stderr
     assert '2 passed, 1 error' in result.stdout, result.stdout
-    partial = cache.read_last(cfg, cache.PARTIAL)
+    partial = report_slot(cfg, cache.PARTIAL)
     test = 'tests/test_a.py::test_first'
     assert partial['selection'] == ['collection failed']
     assert partial['pytest']['exit'] == 1
@@ -559,7 +560,7 @@ def test_collection_error_saves_partial_even_when_every_collected_test_runs(tmp_
     assert cache.saved_pytest_tests(partial) == dict(selection_known=True, collection_errors=['tests/test_b.py'],
         items={test: dict(selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))})
     assert 'started' not in partial and partial['stamp'] > complete['stamp']
-    assert cache.read_last(cfg) == complete and cache.read(cfg)['test_collection'] == earlier_files
+    assert report_slot(cfg) == complete and cache.read(cfg)['test_collection'] == earlier_files
 
 
 def test_unfiltered_empty_collection_can_retire_the_only_test(tmp_path):

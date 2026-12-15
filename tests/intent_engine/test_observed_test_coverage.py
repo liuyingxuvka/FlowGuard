@@ -3,6 +3,7 @@
 Only agreements are compared or named in the block. In the last-run detail a separate receipt
 lists missed entries of ordinary edited functions, never their arguments, results or callers.
 """
+from tests.intent_engine._cli_fixture import report_slot
 import re
 import sys
 import time
@@ -61,7 +62,7 @@ def test_other():
     result = _pytest(tmp_path)
     assert result.returncode == 0 and '2 passed' in result.stdout, result.stdout + result.stderr
     assert block(result)[1:] == ['changed: half (calc.py:4): (x=4) was 2, now 1; 1/1 inputs differ -> if you meant it, say so']
-    saved = cache.read_last(load_config(tmp_path))
+    saved = report_slot(load_config(tmp_path))
     assert saved['function_tests'] == {'calc:half': ['tests/test_calc.py::test_other']}, saved
 
 
@@ -154,7 +155,7 @@ def test_repeat():
                          '-> run or add a test that calls it'], result.stdout
     ordinary = ('awaited', 'only_created', 'opaque_result', 'opaque_argument', 'buffered', 'native_binding',
                 'orphan_edit', 'unseen')
-    saved = cache.read_last(load_config(tmp_path))
+    saved = report_slot(load_config(tmp_path))
     named = {line['function'] for line in saved['lines'] if line['function']}
     assert named == {'policy:marked_awaited', 'policy:marked_opaque', 'policy:marked_orphan'}, saved['lines']
     assert set(saved['function_tests']) == {'policy:marked_opaque'}, saved['function_tests']
@@ -195,7 +196,7 @@ def test_after_sample_cap():
     assert result.returncode == 0 and '2 passed' in result.stdout, result.stdout + result.stderr
     assert 'ran in project tests' not in result.stdout and 'ran in 0 tests' not in result.stdout
     assert 'not reached by any test' not in result.stdout and 'not checked in this run' not in result.stdout, result.stdout
-    saved = cache.read_last(load_config(tmp_path))
+    saved = report_slot(load_config(tmp_path))
     line, = [line for line in saved['lines'] if line['function'] == 'policy:call']
     assert line['kind'] == 'not compared' and signals.not_compared_details(line['detail'])[:2] == ('unknown', None), line
     assert 'tests/test_policy.py::test_first' in saved['function_tests']['policy:call'], saved['function_tests']
@@ -216,7 +217,7 @@ def test_calling_a_rebound_function_does_not_cover_the_original_edit(tmp_path):
     result = _pytest(plain)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
     assert block(result)[1:] == [], result.stdout
-    saved = cache.read_last(load_config(plain))
+    saved = report_slot(load_config(plain))
     assert saved['lines'] == [] and saved.get('function_tests', {}) == {}, saved
     if hasattr(sys, 'monitoring'):
         assert 'edited functions: not counted (cannot identify edited functions in policy.py)' in last(plain)
@@ -230,7 +231,7 @@ def test_calling_a_rebound_function_does_not_cover_the_original_edit(tmp_path):
     assert block(result)[1:] == ['not compared: original (policy.py:2) (result: bytes is not JSON data) -> not a failure'], \
         result.stdout
     assert 'not reached by any test' not in result.stdout and 'ran in project tests' not in result.stdout
-    saved = cache.read_last(load_config(marked))
+    saved = report_slot(load_config(marked))
     line, = saved['lines']
     assert (line['kind'], line['function']) == ('not compared', 'policy:original'), line
     assert signals.not_compared_details(line['detail']) == ('unknown', None, ('result: bytes is not JSON data',))
@@ -371,7 +372,7 @@ def test_fees():
         shown = shown.replace(detail, '')
     for absent in ('late_fee', 'unused_fee', 'ran in 0 tests', 'not reached by any test', 'not compared'):
         assert absent not in shown, (absent, shown)
-    saved = cache.read_last(load_config(tmp_path))
+    saved = report_slot(load_config(tmp_path))
     assert saved['function_tests'] == {'fees:grace': ['tests/test_fees.py::test_fees']}, saved
     assert saved['timing']['changed'] == 1 and saved['timing']['files'] == 1, saved['timing']
 
@@ -399,14 +400,14 @@ def grace(days):
     shown = last(tmp_path).splitlines()
     at = shown.index(line)
     assert shown[at + 1:at + 3] == ['    at fees.py:5', '    finding same:GRACE'], shown
-    saved = cache.read_last(load_config(tmp_path))
+    saved = report_slot(load_config(tmp_path))
     unchecked, = [line for line in saved['lines'] if line['kind'] == signals.NOT_CHECKED]
     assert (unchecked['name'], unchecked['function'], unchecked['places']) == ('same:GRACE', 'fees:grace', ['fees.py:5'])
     assert main(['check', '--all'], cwd=tmp_path) == 0
     output = capsys.readouterr().out
     assert output.splitlines()[-1] == line, output
     # check's receipt counts what its pytest batch observed: GRACE, not late_fee, which this change also edits
-    timing = cache.read_last(load_config(tmp_path))['timing']
+    timing = report_slot(load_config(tmp_path))['timing']
     assert (timing['changed'], timing['files'], timing['counted']) == (1, 1, 'agreements'), timing
     write(tmp_path, 'tests/test_fees.py', test.replace('import late_fee', 'import grace, late_fee')
           + '\ndef test_grace():\n    assert grace(4) in (True, False)\n')
@@ -426,12 +427,12 @@ def test_an_edited_event_is_no_changed_agreement_function_in_the_run_s_size(tmp_
     write(tmp_path, 'steps.py', event.replace('x + 1', 'x + 2'))
     result = _pytest(tmp_path)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
-    timing = cache.read_last(load_config(tmp_path))['timing']
+    timing = report_slot(load_config(tmp_path))['timing']
     assert (timing['changed'], timing['files'], timing['counted']) == (0, 0, 'agreements'), timing
     assert ' for 0 changed agreement functions in 0 files ' in last(tmp_path), last(tmp_path)
     assert main(['check', '--all'], cwd=tmp_path) == 0
     capsys.readouterr()
-    timing = cache.read_last(load_config(tmp_path))['timing']
+    timing = report_slot(load_config(tmp_path))['timing']
     assert (timing['changed'], timing['files'], timing['counted']) == (0, 0, 'agreements'), timing
 
 
@@ -502,7 +503,7 @@ def test_an_edited_agreement_whose_calling_test_never_ran_stays_not_compared(tmp
         result.stdout
     assert 'not reached by any test' not in result.stdout and 'not reached by any test' not in last(tmp_path), \
         last(tmp_path)
-    saved = cache.read_last(load_config(tmp_path), cache.PARTIAL)     # the run ended early
+    saved = report_slot(load_config(tmp_path), cache.PARTIAL)     # the run ended early
     line, *_ = [line for line in saved['lines'] if line['function'] == 'home:' + said[0].partition(' ')[0]]
     assert (line['kind'], line['detail']) == ('not compared', ['its calls were not observable in this run']), line
     result = _pytest(tmp_path)        # the rule's intent items pass beside test_b
@@ -603,7 +604,7 @@ def test_a_rule_home_no_flowguard_comment_names_keeps_its_6_3_lines(tmp_path, ho
     shown = last(tmp_path).splitlines()
     assert shown[shown.index(changed) + 1] == f'    no flowguard comment: compared because {why}', shown
     assert not [text for text in shown if 'ordinary' in text], shown
-    saved = cache.read_last(load_config(tmp_path), cache.PARTIAL)
+    saved = report_slot(load_config(tmp_path), cache.PARTIAL)
     assert saved['function_tests'] == {'home:moved': ['tests/test_real.py::test_real']}, saved
 
     write(tmp_path, 'tests/test_real.py', test.replace('    assert moved(5) in (True, False)\n', ''))

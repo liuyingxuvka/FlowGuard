@@ -179,14 +179,3 @@ def test_source_navigation_retains_the_child_model_reference(tmp_path):
     summary=cache.scan(model.cfg)
     assert summary['rules']['PARENT']['models']==['CHILD']
     assert summary['rules']['CHILD']['models']==[]
-
-
-
-def test_chained_identity_source_calls_stay_unknown(tmp_path):
-    from test_flow_paths import inspect,LEAVES,TARGETS
-    result=inspect(tmp_path,LEAVES+'def entry(): return check() is check() is post()\n',TARGETS)
-    assert result.paths==() and any('Compare expression order is not supported' in reason for reason in result.unknown)
-
-
-
-

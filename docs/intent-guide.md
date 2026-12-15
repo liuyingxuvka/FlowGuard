@@ -312,7 +312,9 @@ and in Python every `return` with a value, `return JSONResponse(...)` included);
 The ledger's `[structure]` and `[unverified]` sections, which 4.3 announced for removal, were removed in 5.0: a ledger that still has one gets one red input line naming it and what replaces it, and what it holds is not read.
 `[structure]` decisions become `known.toml` entries (`python -m flowguard known add NAME --act leave --why TEXT`, or `--act ignore`; see Map checks without tests and structure problems); nothing replaces `[unverified]`: restore the rule's observability so it is checked again.
 
-A JS/TS function used as a property of an object literal bound to `const NAME` is named `NAME.prop`. Class fields use `Class.f`. A method written as `prop() {}` keeps its own name, so two objects in the same file with that shorthand method share a ledger key. The `<module>` key covers top-level code and callbacks outside a named function. For a ledger created by 5.x, use the entries printed in the red migration finding and keep the recorded reasons and reviews.
+A JS/TS function used as a property of an object literal bound to `const NAME` is named `NAME.prop`. Class fields use `Class.f`. A method written as `prop() {}` keeps its own name, so two objects in the same file with that shorthand method share a ledger key. The `<module>` key covers top-level code and callbacks outside a named function. For 5.x entries that still group member handlers, first run
+`python -m flowguard ledger check` with FlowGuard 7.x. Review the proposed entries against the code and retain the
+correct reasons and reviews before upgrading. FlowGuard 8.0 reports the old grouping without generating replacements.
 
 ## Owners and copies
 
@@ -470,9 +472,13 @@ The line `init` prints names what runs the check: `npm test` only when the `test
 `init` accepts an existing `tests/test_flowguard_intent.py` whose syntax tree, docstring included, is the sentinel's of this or an earlier release, so a copy black or ruff reformatted (or the 5.0.1 bytes) passes and is kept as it is; one with other code is refused with `an existing test needs merging with the intent sentinel`. A new `AGENTS.md` starts with the rules block. `init` writes optional pytest registration in the repository root and removes earlier hard registrations.
 The installed pytest entry point prepares verification before project conftest imports.
 When entry-point autoloading is disabled, the generated root conftest still loads FlowGuard before descendant conftests.
-If the root conftest itself imports application code in that mode, use `python -m pytest -p flowguard.intent.plugin` for early verification. It lists test files that import a FlowGuard module this version lacks (0.70's `flowguard.map.facts` bindings) with the `norecursedirs` line that keeps pytest out of their folder, and in an `AGENTS.md` written for FlowGuard 0.70 it replaces the 0.70 workflow sections with the rules block, updates the install line and the pinned statement
-(`Use FlowGuard **0.70.14**`) and then lists, unchanged and numbered as the file it wrote, every line outside the rules block that still names a command of FlowGuard 0.70 to 1.4 with the releases that had it (`flowguard read`, `flowguard change`, `map check`, `target start` up to 0.75; `flowguard release`, `flowguard status`, `flowguard where`, `flowguard decide`, `flowguard draft` up to 1.4; also after `py`, `python3.11` or `python.exe`; a ban names it too), 0.70's test launcher, a 0.70 install
-or a required 0.70 (`requires FlowGuard 0.70.14`, `FlowGuard 0.70.x is required`, `flowguard==0.70.14`), to reword or delete; a line that only explains 0.70 or its legacy files (which files are 0.70's and need no upkeep) is kept and not listed, and so is prose such as "a FlowGuard release alone" or "after each flowguard release": release, where, status, template, decide and draft are commands only after a launcher or in backquotes. `map check` is listed in any case and also in prose.
+If the root conftest itself imports application code in that mode, use `python -m pytest -p flowguard.intent.plugin` for early verification. `init` lists test folders that still import removed modules.
+Keep project helpers such as the former `flowguard.testing` helpers in your own tests. Update obsolete imports
+and continue to exercise the affected behavior.
+For an old 0.70 workflow or pinned installation, run `python -m flowguard init` with FlowGuard 7.x first and
+review the changes to `AGENTS.md`. FlowGuard 8.0 refuses the obsolete workflow before writing project files.
+Historical notes and minimum versions can stay. After updating the rules block, `init` also lists remaining
+old commands by line number. Review the context before editing a warning or prohibition.
 
 Untouched functions are quiet in the ordinary block. A standalone `check --static --all` lists their saved Python runtime refusals for the same baseline and source sites, with `not touched by this change` and the run that reported them. `show --last` keeps the reasons with that runtime record.
 
@@ -601,7 +607,7 @@ Deleting an internal save cannot leave that parent green merely because the expo
 Each exported event needs one declared production start call in the child graph. Its matching return can be the export; nested check/save calls remain steps inside that start. Different invocations retain separate event scopes and share only coverage accounting. Missing or multiple exports, unregistered Flow objects, cycles, unavailable source identities and unobserved model edges remain grey.
 There is no fixed ten-layer depth cap; keep each layer near ten meaningful nodes so it is understandable. A flow's finite model is its graph, each node one state, and it is fully explored without a default fixed state cap; an invariant over a state field stays unverified. A same-named Rule or saved green metadata does not verify a child graph.
 
-Default Flow verdicts cover observed anchor paths and the declared finite model. Unexecuted source routes remain unverified; an observed green does not prove that the source has no other route. Static path analysis is frozen and is not run by the engine; its direct SDK helpers remain available for their narrower explicit source scope.
+Default Flow verdicts cover observed anchor paths and the declared finite model. Unexecuted source routes remain unverified; an observed green does not prove that the source has no other route. The direct static path helpers were removed in 8.0. Exercise each required route in tests.
 
 For a Python function with no comparable reading, the block counts its location once. The first reason can name an argument (`argument request: SimpleNamespace is not JSON data`), a result (`its result is a dataclass (Record), not JSON data`), or a function first defined after the task start. `show --last` retains all recorded reasons and groups their locations. A calibrated test names the exact pytest ID, including any parameter ID, and reports how many times it reached the anchor.
 

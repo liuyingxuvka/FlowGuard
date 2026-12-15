@@ -1,4 +1,5 @@
 """Unique moves retain baseline meaning and show where code went."""
+from tests.intent_engine._cli_fixture import report_slot
 from contextlib import closing
 
 from flowguard.intent import cache
@@ -58,7 +59,7 @@ def test_unqualified_call_keeps_removed_method_name_visible_on_request(tmp_path)
     for options, scope in [(('--static',), cache.STATIC), ((), cache.REPO)]:
         code, text = _flowguard(tmp_path, 'check', *options)
         assert code == 0 and fact not in text, text
-        assert all(line['name'] != 'impact:removed-call:make_params' for line in cache.read_last(cfg, scope)['lines'])
+        assert all(line['name'] != 'impact:removed-call:make_params' for line in report_slot(cfg, scope)['lines'])
     code, view = _flowguard(tmp_path, 'show', 'make_params')
     assert code == 0
     assert 'not on the map' in view and fact in view
@@ -68,7 +69,7 @@ def test_unqualified_call_keeps_removed_method_name_visible_on_request(tmp_path)
     assert code == 0 and fact in text, text
     code, daily = _static(tmp_path)
     assert code == 0 and fact not in daily, daily
-    assert all(line['name'] != 'impact:removed-call:make_params' for line in cache.read_last(cfg, cache.STATIC)['lines'])
+    assert all(line['name'] != 'impact:removed-call:make_params' for line in report_slot(cfg, cache.STATIC)['lines'])
 
 
 def test_show_distinguishes_an_unknown_call_from_a_removal_and_keeps_all_callers(tmp_path):
@@ -98,7 +99,7 @@ def test_daily_field_impact_still_names_readers_when_a_call_disappears(tmp_path)
     code, text = _static(tmp_path)
     assert code == 0 and 'make_params was removed' not in text, text
     assert 'Prefs.limit' in text and '1 reader' in text, text
-    daily = cache.read_last(load_config(tmp_path), cache.STATIC)
+    daily = report_slot(load_config(tmp_path), cache.STATIC)
     assert all(line['name'] != 'impact:removed-call:make_params' for line in daily['lines'])
     code, details = _static_details(tmp_path)
     assert code == 0 and 'make_params was removed' in details and 'Prefs.limit' in details, details

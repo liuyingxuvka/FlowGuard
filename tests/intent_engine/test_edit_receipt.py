@@ -1,4 +1,5 @@
 """An edited function can have no observed test entry without being a comparison target."""
+from tests.intent_engine._cli_fixture import report_slot
 import sys
 from threading import Thread
 
@@ -34,7 +35,7 @@ def test_missed(): assert missed() == 2
     result = _pytest(tmp_path)
     assert result.returncode == 0 and '2 passed' in result.stdout
     assert len(block(result)) == 1
-    full = cache.read_last(load_config(tmp_path))
+    full = report_slot(load_config(tmp_path))
     assert not full.get('function_tests') and not full['compared']
     if sys.version_info >= (3, 12):
         assert not full.get('untested_edits')
@@ -55,15 +56,15 @@ class Fees:
     assert main(['check', '--all'], cwd=tmp_path) == 0
     output = capsys.readouterr().out
     assert 'edited function' not in output and 'Fees.missed' not in output
-    saved = cache.read_last(load_config(tmp_path))
+    saved = report_slot(load_config(tmp_path))
     assert saved['run'] == 'check'
     expected = ({'missed': ['fees.py:7 Fees.missed']} if hasattr(sys, 'monitoring')
                 else {'unavailable': 'requires Python 3.12 or newer'})
     assert saved['untested_edits'] == expected
     assert main(['check', '--static', '--all'], cwd=tmp_path) == 0
-    static = cache.read_last(load_config(tmp_path), cache.STATIC)
+    static = report_slot(load_config(tmp_path), cache.STATIC)
     assert static['run'] == 'check --static' and 'untested_edits' not in static
-    assert cache.read_last(load_config(tmp_path)) == saved
+    assert report_slot(load_config(tmp_path)) == saved
 
 
 def test_no_claim_about_a_file_replaced_during_tests(tmp_path):
@@ -220,7 +221,7 @@ def test_copy():
     write(tmp_path, 'fees.py', before.replace('return 2', 'return 3'))
     result = _pytest(tmp_path)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout
-    summary = cache.read_last(load_config(tmp_path))['untested_edits']
+    summary = report_slot(load_config(tmp_path))['untested_edits']
     if hasattr(sys, 'monitoring'):
         assert summary == {'missed': ['fees.py:3 outer.inner', 'fees.py:8 Ticket.level', 'fees.py:13 other']}
     else:
@@ -266,7 +267,7 @@ def test_fee():
     (tmp_path / 'fees.py').write_bytes(b'def fee(): return 2\ndef spare(): return 2\n')
     result = _pytest(tmp_path)
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout
-    detail = cache.read_last(load_config(tmp_path))['untested_edits']
+    detail = report_slot(load_config(tmp_path))['untested_edits']
     if hasattr(sys, 'monitoring'):
         assert detail == {'missed': ['fees.py:2 spare']}, detail
     else:

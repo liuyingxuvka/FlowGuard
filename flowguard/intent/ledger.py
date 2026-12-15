@@ -183,8 +183,10 @@ class Result:
 
 
 def section_removed(name):
-    """(subject, what, step) of the red input line of a section 5.0 removed (`REMOVED_SECTIONS`): pytest, `check` and
-    `check --static` say it in the block, and `ledger check` in the same words (`red: {subject}: {what} -> {step}`)."""
+    """One input refusal, shared by ledger check, pytest and both check modes."""
+    if name not in REMOVED_SECTIONS:
+        return (LEDGER, f'[{_quote(name)}] uses the 5.x grouping for member handlers',
+                'run python -m flowguard ledger check with FlowGuard 7.x and review the split before upgrading')
     return LEDGER, f'[{name}] was removed in 5.0', REMOVED_SECTIONS[name]
 
 
@@ -747,7 +749,7 @@ def removed(baseline) -> Result:
         (f"""restore it with git checkout {baseline[:12]} -- {LEDGER}, then correct the code or entries identified by red lines; if the ledger is intentionally retired, commit its removal and start a new task with python -m flowguard new-task""",))])
 
 
-def _legacy_reference(cfg, notes):
+def _legacy_reference(cfg, notes, origins):
     """The first committed ledger or, before its first commit, the init receipt."""
     from flowguard.map.records import Unverifiable, first_committed_versions
     try:
@@ -756,11 +758,12 @@ def _legacy_reference(cfg, notes):
         return None, f'the history is shallow; the first commit of {LEDGER} is not known here (fetch-depth 0)'
     if originals:
         reference = {}
-        for _, raw in originals:
+        for commit, raw in originals:
             entries, _, _, _ = parse(raw.decode('utf-8-sig'))
             for key, entry in entries.items():
                 if entry.legacy:
                     reference[key] = max(reference.get(key, 0), entry.count)
+                    origins.setdefault(key, []).append((commit, entry.count))
         commits = ', '.join(commit[:12] for commit, _ in originals)
         if len(originals) > 1:
             count = 'twice' if len(originals) == 2 else f'{len(originals)} times'
@@ -970,36 +973,22 @@ def _member_migrations(graph, found):
     return older
 
 
-def _migration_entries(findings, entries, found, older, overfull):
-    """Split an old entry only where its missing count exactly matches unlisted member handlers."""
-    moved = {}
+def _old_member_groups(result, entries, found, older, excluded, old):
+    """Recognize a complete old grouping. A real move from a current key still needs review."""
+    groups = {}
     for key, prior in older.items():
-        if prior in entries and prior not in overfull and key not in entries:
-            moved.setdefault(prior, {})[key] = found[key]
+        if prior in entries and key not in entries:
+            groups.setdefault(prior, []).append(key)
     covered = set()
-    for prior, replacements in moved.items():
-        original = entries[prior]
-        kept = len(found.get(prior, ()))
-        missing = original.count - kept
-        if missing != sum(map(len, replacements.values())):
+    for prior, members in groups.items():
+        if prior in excluded or any(key in excluded or key not in found for key in members):
             continue
-        handlers = ', '.join(f'{items[0].function} ({_where(items)})' for items in replacements.values())
-        text = (f'{_quote(prior)} counts {missing} handlers that FlowGuard 6.0 lists under the members holding them: '
-                f'{handlers}; 5.x listed a handler of an object property or class field function under the function around it')
-        fixes = []
-        fixups = [(prior, kept), *((key, len(items)) for key, items in replacements.items())]
-        for key, count in fixups:
-            if not count:
-                fixes.append(f'remove {_quote(key)}')
-                continue
-            rule = LEGACY_RULE if original.legacy else dict(zip(('file', 'text'), original.rule))
-            fixes.extend(_entry_lines(key, count, reason=original.reason, rule=rule))
-            if original.reviewed:
-                fixes.append(f'{REVIEWED} = {_quote(original.reviewed)}')
-        if not original.legacy:
-            fixes.append('a reason written for several handlers may not describe each one: reread it')
-        findings.append(Finding(text, tuple(fixes), original.key.partition(':')[0], '6.0 reads these entries for them:'))
-        covered.update((prior, *replacements))
+        count = entries[prior].count
+        if len(old.get(prior, ())) == count:
+            continue
+        if count == len(found.get(prior, ())) + sum(len(found[key]) for key in members):
+            result.sections.append(prior)
+            covered.update((prior, *members))
     return covered
 
 
@@ -1039,7 +1028,8 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
         result.production_legacy = _production_legacy([entry.key for entry in production if not entry.reviewed], found)
         if inventory:
             result.legacy_inventory = _legacy_items(production, found, unread)
-    recorded = cache(lambda: _legacy_reference(cfg, result.notes))
+    origins = {}
+    recorded = cache(lambda: _legacy_reference(cfg, result.notes, origins))
     reference, provenance = recorded() if legacy else ({}, '')
     if reference is None:
         result.grey.append(f'{_counted(len(legacy), "legacy entry", "legacy entries")} '
@@ -1057,7 +1047,7 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
         # In this lane, no old handler, rename or broad owner grant can keep changing the ledger decision.
         # Legacy provenance and every written rule this decision cites are still verified in this run.
         evidence = digest((generation, Path(__file__).read_bytes(), baseline, before_bytes, text,
-                           cfg.ledger_paths, cfg.ledger_exclude, cfg.archives, reference, provenance, result.notes,
+                           cfg.ledger_paths, cfg.ledger_exclude, cfg.archives, reference, provenance, origins, result.notes,
                            found, raisers))
         saved = memo_cache.map_memo(graph, 'ledger_evaluation')
         if saved and saved['evidence'] == evidence and all(
@@ -1088,26 +1078,58 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
     if change is not None and change.baseline and old_invalid is not None and not rationale_problem:
         result.loosened.extend(_recorded_changes(entries, old_entries, old_invalid))
     result.phase_seconds[RECORD_CHANGES] = perf_counter() - started
-    older = _member_migrations(graph, found)
+    # A newly moved catch does not acquire the old enclosing function's allowance.
+    # A real 5.x split already has the member in the original source.
+    older = {key: prior for key, prior in _member_migrations(graph, found).items()
+             if prior not in old or key in old}
 
+    @cache
+    def original_change(commit):
+        return change if change and commit == change.baseline else Change(cfg, graph, commit)
+
+    @cache
+    def original_handlers(commit, file):
+        return _fallback_rows(row for row in original_change(commit).old_part(file, 'handlers') or ()
+                              if row['non_raising'])
+
+    @cache
     def reference_key(key):
-        return key if reference is not None and key in reference else older.get(key, key)
+        if key not in older or reference is not None and key in reference:
+            return key
+        prior = older[key]
+        # Consult the original source only for ambiguous member keys. A top-level
+        # catch does not become a historical member by committing its move.
+        versions = origins.get(prior, ())
+        if versions:
+            for commit, count in versions:
+                original = original_handlers(commit, key.partition(':')[0])
+                if key in original or len(original.get(prior, ())) != count:
+                    return prior
+            return key
+        return prior
 
-    totals, baseline_totals = Counter(), Counter()
+    # An original 5.x group can be split once. After that each registered
+    # member has its own limit, even if the original group total stays flat.
+    def task_key(key):
+        return key if key in old_entries else reference_key(key)
+
+    totals, task_totals, baseline_totals = Counter(), Counter(), Counter()
     for entry in legacy:
         totals[reference_key(entry.key)] += entry.count
+        task_totals[task_key(entry.key)] += entry.count
     for entry in old_entries.values():
         if entry.legacy:
-            baseline_totals[reference_key(entry.key)] += entry.count
+            baseline_totals[entry.key] += entry.count
+    original_baseline = Counter()
+    for key, count in baseline_totals.items():
+        original_baseline[reference_key(key)] += count
     beyond_first = {key for key, count in totals.items() if reference is not None and count > reference.get(key, 0)}
-    # The first ledger vouches for what was once allowed. A readable task baseline also bounds what remains.
-    # This uses the same keys as the first-entry check so a 5.x member split preserves its previous total.
-    beyond_baseline = ({key for key, count in totals.items() if count > baseline_totals[key]}
+    beyond_baseline = ({key for key, count in task_totals.items() if count > baseline_totals[key]}
                        if before_bytes is not None and not old_problems else set())
-    excess = beyond_first | beyond_baseline
-    overfull = {entry.key for entry in legacy if reference_key(entry.key) in excess}
+    overfull = {entry.key for entry in legacy
+                if reference_key(entry.key) in beyond_first or task_key(entry.key) in beyond_baseline}
     complete = {key: items for key, items in found.items() if items[0].file not in unread}
-    split = _migration_entries(result.red, entries, complete, older, overfull)
+    split = _old_member_groups(result, entries, complete, older, overfull | malformed, old)
     paired = _paired_changes(change, {key: entry for key, entry in entries.items()
                                      if key not in split and key.partition(':')[0] not in unread}, old,
                              {key: items for key, items in complete.items() if key not in split}, result)
@@ -1119,14 +1141,17 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
         file = key.partition(':')[0]
         listed = entry.count if entry else 0
         if key in overfull:
-            prior = reference_key(key)
-            if prior not in reported:
-                claimed = totals[prior]
+            group = reference_key(key)
+            historic = original_baseline[group] >= totals[group]
+            original = group in beyond_first and not (historic and task_key(key) in beyond_baseline)
+            prior = group if original else task_key(key)
+            if (original, prior) not in reported:
+                claimed = totals[prior] if original else task_totals[prior]
                 previous = f' (5.x\'s {_quote(prior)} included)' if claimed != listed or prior != key else ''
-                if prior in beyond_first:
+                if original:
                     heading = 'Only ledger init may record legacy entries'
                     authority = f'{provenance} {reference.get(prior, 0)}'
-                    destination = result.before if baseline_totals[prior] >= claimed else result.red
+                    destination = result.before if historic else result.red
                 else:
                     heading = 'Legacy count grew'
                     start = ('the Git index baseline' if change.baseline == ':' else
@@ -1137,7 +1162,7 @@ def evaluate(cfg, graph, *, baseline=None, memo=True, inventory=False) -> Result
                     f'{heading}: {_quote(key)} claims {_counted(claimed, "legacy handler")}{previous}; {authority}',
                     ('legacy entries cannot increase: supply the real reason and rule'
                      + ('' if not items or not items[0].refused else '; this form cannot be registered; fix the code'),), file))
-                reported.add(prior)
+                reported.add((original, prior))
             continue
         if not items:
             if file in unread:

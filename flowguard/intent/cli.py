@@ -1085,7 +1085,7 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
     that name the query as a field or partner, as a writers or except= function, or as the function they mark, one
     named only through the last dotted part of such a function with that function (`(site path:symbol)`); the
     agreements of the names in `anchored` (the query's own, which the anchor or rule view lists whole) are left out.
-    Last the lines of the last run (`cache.read_last`) placed at the query's function (its node, the functions its
+    Last the lines of the last run (`cache.read_runs`) placed at the query's function (its node, the functions its
     name names) or file, one each with its kind, at most FINDINGS_SHOWN without `full` and a count of the others
     (that count is appended to the list `hidden` when one is given); a known line of that run is left out, its entry
     being listed by its own words."""
@@ -1239,7 +1239,7 @@ def _declares(graph, file, symbol):
 
 
 def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=None):
-    """The lines of the last run (`cache.read_last`) placed at the function of a `show` query or at its file, as
+    """The lines of the last run (`cache.read_runs`) placed at the function of a `show` query or at its file, as
     `_concerning` lists them last: `before (last run): together Project.leaderId at backend/src/services/project.
     service.ts:create was broken at task start -> leave it unless your task is about it`. A line is placed there when
     one of its places names the query (`site_names`: the node's file and symbol, the file, a symbol the name names)
@@ -4491,8 +4491,9 @@ def _legacy_bindings(cfg):
                 continue
             missing = sorted({module for module in re.findall(r'^\s*(?:from|import)\s+(flowguard(?:\.\w+)+)',
                                                               path.read_text(encoding='utf-8-sig', errors='replace'), re.M)
-                              if not (package.joinpath(*module.split('.')[1:]).with_suffix('.py').is_file()
-                                      or package.joinpath(*module.split('.')[1:], '__init__.py').is_file())})
+                              if module == 'flowguard.testing' or not (
+                                  package.joinpath(*module.split('.')[1:]).with_suffix('.py').is_file()
+                                  or package.joinpath(*module.split('.')[1:], '__init__.py').is_file())})
             if missing:
                 files_, modules = found.setdefault(Path(relative).parent.as_posix(), ([], set()))
                 files_.append(relative)
@@ -4507,11 +4508,19 @@ def _legacy_binding_lines(cfg, pyproject_text):
     if not found:
         return []
     roots = {cfg.rel(cfg.root / value) for value in _patterns(_pytest_options(cfg), 'testpaths', ['.'])}
-    folders = sorted({folder.rpartition('/')[2] for folder in found if folder not in roots | {'.'}})
     lines = []
+    obsolete = set()
     for folder, (files, modules) in sorted(found.items()):
         lines.append(f'{folder}/ holds {len(files)} test files that import {", ".join(sorted(modules))}, which this '
                      'FlowGuard does not have (bindings of an older FlowGuard): pytest cannot collect them.')
+        if 'flowguard.testing' in modules:
+            lines.append(f'{folder}/ imports flowguard.testing, removed in 4.0. Keep helpers in your own tests.')
+        if 'flowguard.intent.flow_paths' in modules:
+            from .api import removed
+            lines.append(removed('flowguard.intent.flow_paths'))
+        if modules.isdisjoint({'flowguard.testing', 'flowguard.intent.flow_paths'}):
+            obsolete.add(folder)
+    folders = sorted({folder.rpartition('/')[2] for folder in obsolete if folder not in roots | {'.'}})
     if folders:
         current = _patterns(_pytest_options(cfg), 'norecursedirs', NORECURSEDIRS)
         where = _pytest_config(cfg.root, pyproject_text) or 'pyproject.toml [tool.pytest.ini_options]'
@@ -4520,15 +4529,15 @@ def _legacy_binding_lines(cfg, pyproject_text):
         value = json.dumps(wanted) if where.partition(' ')[0].endswith('.toml') else ' '.join(wanted)
         lines.append(f'To keep pytest out of them, set in {where} (pytest\'s list plus the folder; a check refuses '
                      f'--ignore): norecursedirs = {value}')
-    if len(folders) < len(found):
+    if len(folders) < len(obsolete):
         lines.append('Files directly in a test root cannot be left out by folder: move or delete them.')
     return lines
 
 
 # FlowGuard 0.70 wrote its workflow into AGENTS.md (read, map check/confirm, target ..., models); 4.x has none of it.
-LEGACY_SECTION = re.compile(r'^##[ \t]+(?P<title>[^\r\n]*?(?:workflow|current-map exception)[^\r\n]*)\r?\n'
+LEGACY_SECTION = re.compile(r'^##[ \t]+(?:Six-step workflow|FlowGuard workflow|Owner-authorized current-map exception)\b[^\r\n]*\r?\n'
                             r'(?P<body>.*?)(?=^#{1,2}[ \t]|^<!-- flowguard:start -->|\Z)', re.M | re.S | re.I)
-LEGACY_WORDS = re.compile(r'\b0\.70\.\d+|flowguard (?:read|change)\b|\bmap (?:check|confirm)\b|'
+LEGACY_WORDS = re.compile(r'\bflowguard (?:read|change)\b|\bmap (?:check|confirm)\b|'
                           r'\btarget (?:start|add|check|promote)\b|flowguard_unit_runner|current[- ]map', re.I)
 # A line that still names a command of an earlier FlowGuard, which 4.x does not have. The top-level commands and the
 # releases that had them (`ERAS`, of EARLIER_COMMANDS), as the git tags' flowguard/__main__.py gives them: read, change,
@@ -4593,31 +4602,24 @@ def _legacy_instructions(content):
     return lines
 
 
-def _legacy_agents(content, rules, newline, languages):
-    """(content, lines to print) for an AGENTS.md written for FlowGuard 0.70: its workflow sections ("Six-step
-    workflow", the current-map exception) give way to the rules block, in the first one's place; the install
-    line and the pinned version (`Use FlowGuard **0.70.14**`) become this version; the project's own rules
-    stay byte for byte. A sentence about what 0.70 did is not rewritten to claim it of this version: it is
-    kept as it is. `init` lists afterwards, in the file it wrote, each remaining line that still names an earlier
-    command (`_legacy_instructions`). A workflow section is FlowGuard's only when its body
-    names flowguard, so a project's own release or data workflow stays."""
-    removed = []
-    def section(match):
-        if 'flowguard' not in match['body'].lower() or not LEGACY_WORDS.search(match['body']):
-            return match.group(0)
-        _require_owner_outside_rules(content, match.start(), match.end())
-        removed.append(match['title'].strip())
-        return '' if len(removed) > 1 or '<!-- flowguard:start -->' in content else rules + newline
-    content = LEGACY_SECTION.sub(section, content)
-    extra = '[languages]' if languages else ''
-    content, installs = re.subn(r'flowguard(?:\[[\w,]+\])? @ (git\+\S+?)@v0\.70\.\d+',
-                                lambda match: f'flowguard{extra} @ {match[1]}@v{__version__}', content)
-    # Only the pinned statement; any other bold 'FlowGuard **0.70.x**' says what 0.70 was and stays as it is.
-    content, versions = re.subn(r'(\bUse\s+FlowGuard\s+\**)0\.70\.\d+', lambda match: match[1] + __version__, content)
-    lines = [f'AGENTS.md: the FlowGuard 0.70 section "{title}" is replaced by the project rules block' for title in removed]
-    if installs or versions:
-        lines.append(f'AGENTS.md: the FlowGuard version and install line now name {__version__}')
-    return content, lines
+def _check_legacy_instructions(content):
+    """Refuse a pinned workflow before init writes. Ordinary historical text is still advisory."""
+    visible = _rules_outside_fences(content)
+    pinned = re.search(r'(?im)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?Use[ \t]+FlowGuard[ \t]+\**0\.70\.\d+\b'
+                       r'\**(?!\*)(?![ \t]*(?:\+|or[ \t]+(?:later|newer|higher|above)\b))', visible)
+    install_line = r'(?i)\bflowguard(?:\[[\w,]+\])?[ \t]+@[ \t]+git\+\S+?@v0\.70\.\d+\b'
+    install = re.search(install_line, visible)
+    if not install:
+        # The 0.70 template put the mandated installer in a fenced block.
+        install = any(re.search(install_line, content[match.end():].split('\n## ', 1)[0])
+                      for match in re.finditer(r'(?im)^##[ \t]+Engine and database guard[ \t]*\r?$', visible))
+    workflow = any('flowguard' in match['body'].lower()
+                   for match in LEGACY_SECTION.finditer(visible) for line in match['body'].splitlines()
+                   for command in LEGACY_WORDS.finditer(line)
+                   if not re.search(r"\b(?:do not|don't|never|must not|cannot|avoid)\b[^.;]*$", line[:command.start()], re.I))
+    if pinned or install or workflow:
+        raise ValueError('AGENTS.md still uses the FlowGuard 0.70 workflow. Run python -m flowguard init '
+                         'with FlowGuard 7.x and review the changes before upgrading to 8.0.')
 
 
 # The CI fragment init writes. A project pytest has tests of runs everything; one whose tests npm runs (TS/JS) runs the
@@ -4865,7 +4867,7 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
     agents = cfg.root / 'AGENTS.md'
     docs.require_write_path(cfg.root, agents, can_write)
     content, bom, encoding = _readable_rules(agents)
-    owner_bounds = docs.owner_region_bounds(agents.name, content)
+    docs.owner_region_bounds(agents.name, content)
     newline = docs.line_ending(content)
     region, _ = docs.owner_region(cfg, newline=newline)
     claude = cfg.root / 'CLAUDE.md'
@@ -4913,11 +4915,9 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
     packages = npm_packages(cfg.root)
     # Plan both AGENTS.md regions before creating test wiring, caches or directories.
     rules = PROJECT_RULES.replace('\n', newline)
-    original = content
-    content, notes = _legacy_agents(content, rules, newline, bool(packages))
-    if owner_bounds is not None and content != original:
-        _rules_rewritten(original, rules, newline, protect_owner=True)
-    content, held = _rules_rewritten(content, rules, newline, protect_owner=True)
+    rewritten, held = _rules_rewritten(content, rules, newline, protect_owner=True)
+    _check_legacy_instructions(content)
+    content = rewritten
     if not held:
         gap = 0 if not content or content.endswith(newline * 2) else 1 if content.endswith(newline) else 2
         content += newline * gap + rules
@@ -4958,7 +4958,7 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
         planned.append(cfg.rel(agents))
     else:
         agents.write_bytes(bom + content.encode(encoding))
-    notes += _legacy_instructions(content)
+    notes = _legacy_instructions(content)
     if refresh_claude and claude_document is not None:
         decoded, problem = claude_document
         if problem:

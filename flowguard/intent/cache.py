@@ -1423,11 +1423,6 @@ def saved_line_locations(cfg, runs):
     return locations
 
 
-def read_last(cfg, scope=REPO):
-    """The last run of one slot (`read_runs`), None when that slot holds none."""
-    return next((run for run in read_runs(cfg) if run['scope'] == scope), None)
-
-
 _PYTEST_STATUSES = ('passed', 'failed', 'skipped', 'xfailed', 'xpassed', 'rerun')
 
 

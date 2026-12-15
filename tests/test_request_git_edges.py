@@ -8,7 +8,7 @@ from threading import Barrier
 
 import pytest
 
-from _pure_helpers import call, git, project, write
+from _pure_helpers import retirement_states, call, git, project, write
 from flowguard.map.common import MapError
 from flowguard.map.records import integrity_problem
 from flowguard.map.requests import REQUEST_DIR, owner_words, retire_request, store_request, validate_request_links
@@ -209,7 +209,7 @@ def test_original_at_a_shallow_boundary_is_reported_as_unverifiable(tmp_path, ca
 
 
 def test_retirement_unverified_state_reports_the_shallow_provenance_without_authorizing_it(tmp_path):
-    from flowguard.map.requests import request_state, retired_requests
+    from flowguard.map.requests import request_state
 
     root = start(tmp_path / 'project')
     store_request(root, WORDS, identifier='R1')
@@ -219,7 +219,8 @@ def test_retirement_unverified_state_reports_the_shallow_provenance_without_auth
     assert request_state(root, 'R1')['retired']
     clone = tmp_path / 'shallow'
     git(tmp_path, 'clone', '-q', '--depth', '1', root.as_uri(), str(clone))
-    [problem] = retired_requests(clone).values()
+    [(kind, problem)] = retirement_states(clone).values()
+    assert kind == 'unverified'
     assert 'the history is shallow' in problem and 'fetch-depth 0' in problem
     row = request_state(clone, 'R1')
     assert not row['retired'] and 'the history is shallow' in row['retire_note']
@@ -227,7 +228,7 @@ def test_retirement_unverified_state_reports_the_shallow_provenance_without_auth
 
 
 def test_a_retirement_with_a_mismatched_target_retains_the_sidecar_provenance_failure(tmp_path):
-    from flowguard.map.requests import request_state, retired_requests
+    from flowguard.map.requests import request_state
 
     root = start(tmp_path / 'project')
     store_request(root, WORDS, identifier='R1')
@@ -238,7 +239,8 @@ def test_a_retirement_with_a_mismatched_target_retains_the_sidecar_provenance_fa
     for folder, options in (('complete', ()), ('shallow', ('--depth', '2'))):
         clone = tmp_path / folder
         git(tmp_path, 'clone', '-q', *options, root.as_uri(), str(clone))
-        [problem] = retired_requests(clone).values()
+        [(kind, problem)] = retirement_states(clone).values()
+        assert kind == 'edited'
         assert problem.startswith('edited: it names other bytes than R1'), problem
         assert ('the history is shallow' in problem) is bool(options), problem
         row = request_state(clone, 'R1')

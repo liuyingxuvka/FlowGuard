@@ -310,7 +310,9 @@ A separate worktree can hold a draft `.flowguard/ledger.toml` while you run `pyt
 Existing finite flows and their node/read/relation bindings remain supported; their state transitions (`Transition`, `flow(..., transitions=)`) were removed in 5.0. Their path and source identities matter: an attempted call is not a completed effect, an unobserved edge is not a successful path, and separate invocations cannot be joined into one witness. These capabilities are frozen; ordinary setup does not require a new flow model.
 A top-level command of FlowGuard 0.70 to 1.4 exits 2 with the release that removed it and its replacement (`flowguard: read was removed in 1.0 -> python -m flowguard show "words"`), as a command 5.0 removed does.
 
-A JS/TS function used as a property of an object literal bound to `const NAME` is named `NAME.prop`. Class fields use `Class.f`. A method written as `prop() {}` keeps its own name, so two objects in the same file with that shorthand method share a ledger key. The `<module>` key covers top-level code and callbacks outside a named function. For a ledger created by 5.x, use the entries printed in the red migration finding and keep the recorded reasons and reviews.
+A JS/TS function used as a property of an object literal bound to `const NAME` is named `NAME.prop`. Class fields use `Class.f`. A method written as `prop() {}` keeps its own name, so two objects in the same file with that shorthand method share a ledger key. The `<module>` key covers top-level code and callbacks outside a named function. For 5.x entries that still group member handlers, first run
+`python -m flowguard ledger check` with FlowGuard 7.x. Review the proposed entries against the code and retain the
+correct reasons and reviews before upgrading. FlowGuard 8.0 reports the old grouping without generating replacements.
 
 The base installation reads Python, Prisma and SQL. The `languages` extra adds JavaScript and TypeScript readers.
 Use ESM Vitest for replay and Jest for static checks. Unsupported readers and observations remain explicit.

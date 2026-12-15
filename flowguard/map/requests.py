@@ -408,16 +408,6 @@ def _retire_states(root: Path, *, identifiers=None) -> dict:
 
 
 @history_scope()
-def retired_requests(root: Path) -> dict:
-    """Every retire record as written, by request ID, with its integrity problem (None when verified here).
-
-    The problems remain visible independently of whether that record retires the current request."""
-    root = Path(root).resolve()
-    with archive_attribute_scope(root, _attribute_paths(root)):
-        return {identifier: problem for identifier, (_, problem) in _retire_states(root).items()}
-
-
-@history_scope()
 def retire_request(root: Path, identifier: str, *, note: str | None = None) -> dict:
     """Record once that a stored text is not the owner's words; the stored bytes stay as they are."""
     root = Path(root).resolve()

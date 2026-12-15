@@ -117,3 +117,12 @@ def unchecked(root):
         else:
             current = None
     return found
+
+
+def report_slot(cfg, scope=None):
+    """Read the one matching slot, never a newer report from another scope."""
+    from flowguard.intent import cache
+    wanted = cache.REPO if scope is None else scope
+    matches = [run for run in cache.read_runs(cfg) if run['scope'] == wanted]
+    assert len(matches) <= 1
+    return matches[0] if matches else None

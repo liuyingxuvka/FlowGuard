@@ -4,6 +4,7 @@ Design 4.5 and 8: the comparison runs sealed after the tests, so FlowGuard never
 side effect of a test happens exactly as often as without FlowGuard. A calibrated point is the named
 test's recorded JSON call with the requested inputs put in place, evaluated in the sealed environment.
 """
+from tests.intent_engine._cli_fixture import report_slot
 from collections import Counter
 import json
 from pathlib import Path
@@ -181,7 +182,7 @@ def test_the_named_test_is_recorded_after_twenty_inputs_from_earlier_tests(tmp_p
     assert Counter((root / 'runs.log').read_text(encoding='utf-8').split())['tests/test_fees.py::test_fee'] == 1
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
-    tests = cache.saved_pytest_tests(cache.read_last(load_config(root)))
+    tests = cache.saved_pytest_tests(report_slot(load_config(root)))
     assert tests['items']['tests/test_fees.py::test_fee'] == dict(
         selected=True, phases=dict(setup='passed', call='passed', teardown='passed'))
 

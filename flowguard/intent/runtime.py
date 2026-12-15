@@ -17,7 +17,6 @@ import re
 import sys
 import threading
 import time
-import textwrap
 import types
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -35,9 +34,6 @@ _HISTORICAL = ContextVar('flowguard_runtime_historical', default=None)
 _MISSING = object()
 _PERF = time.perf_counter
 _FINITE = math.isfinite
-_SAFE = {bool, int, float, str, tuple, list, dict, set, frozenset, len, abs, min,
-         max, sum, all, any, sorted, round, isinstance, range, enumerate,
-         zip, Decimal, date, datetime, timedelta}
 
 
 def _private_call(function, *args):
@@ -79,9 +75,6 @@ def _raw_value(value):
     if type(value) in (type(None), bool, int, float, str, bytes, Decimal, date, datetime, timedelta):
         return value
     return '<' + type.__getattribute__(type(value), '__name__') + '>'
-
-def _binding(signature, arguments):
-    return inspect.BoundArguments(signature, dict(arguments))
 
 def _simple(value):
     kinds = (type(None), bool, int, float, str, Decimal, date, datetime, timedelta)
@@ -1052,26 +1045,6 @@ def sealed(source, qual, args, kwargs, imports=None, *, prepared=None):
         _PRIVATE.reset(token)
 
 
-def _resolve(expression, env):
-    if isinstance(expression, ast.Name):
-        return env.get(expression.id, vars(builtins).get(expression.id, _MISSING))
-    if isinstance(expression, ast.Constant):
-        return expression.value
-    if isinstance(expression, ast.Attribute):
-        owner = _resolve(expression.value, env)
-        if type(owner) in (types.ModuleType, type, enum.EnumType):
-            return vars(owner).get(expression.attr, _MISSING)
-    return _MISSING
-
-def _chain(expression):
-    """An attribute/subscript chain from a name, without calls (`CACHE`, `settings.LIMITS['a']`)."""
-    while isinstance(expression, (ast.Attribute, ast.Subscript)):
-        expression = expression.value
-    return isinstance(expression, ast.Name)
-
-def _definition(fn):
-    return ast.parse(textwrap.dedent(inspect.getsource(fn))).body[0]
-
 def _functions(tree, prefix='', *, nested=False):
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1111,31 +1084,6 @@ def _literal(node, constants):
             return allowed[part.func.id](*map(value, part.args), **{k.arg: value(k.value) for k in part.keywords}), ''
         return None, 'old constant/default is not an inert expression'
     return value(node)
-
-def _literal_equal(left, right):
-    """Compare inert source data without running a fixture object's operators."""
-    if left is right:
-        return True
-    if type(left) is not type(right):
-        return False
-    if type(left) in (type(None), bool, int, float, str, bytes, Decimal, date, timedelta):
-        return left == right
-    if type(left) is datetime:
-        return left == right if left.tzinfo is None and right.tzinfo is None else None
-    if type(left) in (set, frozenset):
-        inert = (type(None), bool, int, float, str, bytes, Decimal, date, timedelta)
-        return left == right if all(type(v) in inert for v in (*left, *right)) else None
-    if type(left) in (tuple, list):
-        if len(left) != len(right):
-            return False
-        outcomes = [_literal_equal(a, b) for a, b in zip(left, right)]
-    elif type(left) is dict and all(type(k) in (str, int, bool) for k in (*left, *right)):
-        if left.keys() != right.keys():
-            return False
-        outcomes = [_literal_equal(left[k], right[k]) for k in left]
-    else:
-        return None
-    return None if None in outcomes else all(outcomes)
 
 def _binding_facts(tree, *, nodes=False):
     """Top-level binding identity; function bodies have their own fingerprints. A bare annotation (`LIMIT: int`)
@@ -1995,19 +1943,6 @@ class Patch:
     source: str
     dependencies: tuple = ()
 
-    def callable(self):
-        def call(*args, **kwargs):
-            result = sealed(self.source, self.node.name, list(args), kwargs)
-            if result['status'] == 'unavailable':
-                raise Refused(result['reason'])
-            if result['status'] == 'raised':
-                error = result['error']
-                raise getattr(builtins, error['type'], ValueError)(error['message'])
-            return _decoded(result['value'])
-        return call
-
-
-
 class Runtime:
     def __init__(self, root, baseline='HEAD', *, previous=None, proof=None):
         self.root, self.baseline, self.previous = Path(root).resolve(), baseline, previous
@@ -2364,15 +2299,8 @@ class Runtime:
                                prepared=self._interceptions) as original:
             yield original
 
-    @staticmethod
-    def observer_issues():
-        return [issue for record in _HUB.records for issue in record.issues]
-
     def record(self, codes=(), *, predicate=None, callback=None, private=False, ignored=(), entry_only=False, events=None):
         return _Record(self, codes, predicate, callback, private, ignored, entry_only, events)
-
-    def axes(self, function, bound, explicit=None):
-        return {name: list(values) for name, values in (explicit or {}).items()}
 
     def register(self, function):
         fn = sites.unwrap(function)

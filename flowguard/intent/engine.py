@@ -755,7 +755,7 @@ class Engine:
         result = check_flow(model, index, events, rules=self.m.rules, contracts=contracts, engine=self,
                             _context=_context, _scopes=_scopes)
         result['info'].append('scope: observed anchor paths and declared finite model; '
-                              'unexecuted source routes remain unverified (static path proof is frozen)')
+                              'unexecuted source routes remain unverified')
         source, reason = source_state(self, model)
         if source in ('red', 'grey'):
             result[source].append(reason)

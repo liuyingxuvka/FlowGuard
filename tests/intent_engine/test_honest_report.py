@@ -1,4 +1,5 @@
 """The terminal's test facts come from the session that just reported."""
+from tests.intent_engine._cli_fixture import report_slot
 from contextlib import closing
 from importlib.util import find_spec
 import os
@@ -74,7 +75,7 @@ def test_native_internal_error_keeps_its_origin_and_the_pytest_exit(tmp_path, ho
     assert '; run ended early (exit 3); ' in title
     assert TITLE.fullmatch(title).group(1) == str(int(own))
     assert tests == 'tests: no test ran' + ('; ' + FLOWGUARD_FAILURE if own else '') + STEP
-    receipt = cache.read_last(cfg, cache.PARTIAL)
+    receipt = report_slot(cfg, cache.PARTIAL)
     assert receipt['pytest']['exit'] == 3 and not receipt.get('started')
     diagnostic = receipt['pytest']['internal_error']
     assert diagnostic['phase'] == phase and diagnostic['item'] is None
@@ -116,7 +117,7 @@ def test_recorder_internal_error_keeps_the_current_item_and_earlier_complete_run
             pass
     '''})
     assert run(tmp_path).returncode == 0
-    full = cache.read_last(cfg)
+    full = report_slot(cfg)
     _write(tmp_path, {'conftest.py': '''
         from pathlib import Path
         import pytest
@@ -140,8 +141,8 @@ def test_recorder_internal_error_keeps_the_current_item_and_earlier_complete_run
     assert re.fullmatch(r'red: session: FlowGuard internal error in tests/test_solo\.py::test_solo: '
                         + re.escape(error) + r' \(flowguard/intent/runtime\.py:\d+ _record\)', red)
     assert guarded.stdout.index('INTERNALERROR> ' + error) < guarded.stdout.index(title)
-    assert cache.read_last(cfg) == full
-    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert report_slot(cfg) == full
+    partial = report_slot(cfg, cache.PARTIAL)
     assert partial['pytest']['internal_error'] == dict(phase='call', item='tests/test_solo.py::test_solo',
                                                       origin='flowguard')
     evidence = cache.saved_pytest_tests(partial)['items']
@@ -179,7 +180,7 @@ def _scale_project(tmp_path, *, drift):
         ''',
     })
     assert run(tmp_path).returncode == 0
-    full = cache.read_last(cfg)
+    full = report_slot(cfg)
     if drift:
         app = tmp_path / 'app.py'
         app.write_text('return value * 3'.join(app.read_text(encoding='utf-8').rsplit('return value * 2', 1)),
@@ -218,8 +219,8 @@ def test_native_internal_error_preserves_the_comparison_already_reached(tmp_path
     assert 'on value=3' in copy_red and 'returns 6' in copy_red and 'returns 9' in copy_red
     assert guarded.stdout.index('INTERNALERROR> ' + error) < guarded.stdout.index(title)
 
-    assert cache.read_last(cfg) == full
-    partial = cache.read_last(cfg, cache.PARTIAL)
+    assert report_slot(cfg) == full
+    partial = report_slot(cfg, cache.PARTIAL)
     assert partial['baseline'] == full['baseline'] and partial['pytest']['exit'] == 3
     diagnostic = partial['pytest']['internal_error']
     assert diagnostic['phase'] == 'teardown' and diagnostic['item'] == 'tests/test_values.py::test_second'
@@ -260,7 +261,7 @@ def test_early_internal_error_prints_when_the_task_cache_refuses_it(tmp_path, te
     title, tests, red = cli.block(guarded)
     assert '; run ended early (exit 3); ' in title and tests.startswith('tests: no test ran')
     assert red.startswith('red: session: FlowGuard internal error during configuration:')
-    assert cache.read_last(cfg, cache.PARTIAL) is None
+    assert report_slot(cfg, cache.PARTIAL) is None
 
 
 def test_check_renders_one_block_for_an_internal_error_before_sessionfinish(tmp_path, capsys):
@@ -276,7 +277,7 @@ def test_check_renders_one_block_for_an_internal_error_before_sessionfinish(tmp_
     assert '; run ended early (exit 3); ' in title and tests == 'tests: no test ran; ' + FLOWGUARD_FAILURE + STEP
     assert red.startswith('red: session: FlowGuard internal error during session start: AttributeError:')
     assert output.index('INTERNALERROR> AttributeError:') < output.index(title)
-    assert cache.read_last(cfg, cache.PARTIAL) is None
+    assert report_slot(cfg, cache.PARTIAL) is None
     shown = cli.last(tmp_path).splitlines()
     assert shown[shown.index(title) + 1:shown.index(title) + 3] == [tests, red]
 
@@ -298,8 +299,8 @@ def test_check_keeps_the_native_project_traceback_with_its_saved_findings(tmp_pa
     assert output.index('INTERNALERROR> RuntimeError: project teardown hook failed') < output.index(title)
     assert sum(bool(TITLE.fullmatch(row)) for row in output.splitlines()) == 1
 
-    saved = cache.read_last(cfg)
-    assert saved['run'] == 'check' and cache.read_last(cfg, cache.PARTIAL) is None
+    saved = report_slot(cfg)
+    assert saved['run'] == 'check' and report_slot(cfg, cache.PARTIAL) is None
     error, = saved['pytest_internal_errors']
     assert error['phase'] == 'teardown' and error['item'] == 'tests/test_values.py::test_second'
     shown = cli.last(tmp_path).splitlines()
@@ -343,7 +344,7 @@ cli._check = two_batches
     assert 'across 2 pytest batches' in tests
     assert len(reds) == (2 if own else 1)
     assert sum(bool(TITLE.fullmatch(row)) for row in output.splitlines()) == 1
-    saved = cache.read_last(cfg)
+    saved = report_slot(cfg)
     assert bool(saved.get('pytest_internal_errors')) is not own
     shown = cli.last(tmp_path).splitlines()
     assert shown[shown.index(title) + 1] == tests
@@ -400,7 +401,7 @@ def test_collection_failure_does_not_make_up_selection_for_a_broken_file(tmp_pat
     title, line = cli.block(guarded)
     assert '; run ended early (exit 2); ' in title, title
     assert line == 'tests: no test ran; 1 collection error; 1 selected test did not run' + STEP
-    receipt = cache.read_last(cfg, cache.PARTIAL)
+    receipt = report_slot(cfg, cache.PARTIAL)
     assert cache.saved_pytest_tests(receipt) == dict(selection_known=True, collection_errors=['tests/test_broken.py'],
                                                   items={'tests/test_good.py::test_good': dict(selected=True, phases={})})
     shown = cli.last(tmp_path).splitlines()
@@ -439,14 +440,14 @@ def test_pytest_failure_cause_follows_the_innermost_frame(tmp_path, phase, own_e
     cause = '; ' + FLOWGUARD_FAILURE if own_error else ''
     if collection:
         assert line == 'tests: no test ran; 1 collection error' + cause + STEP
-        receipt = cache.read_last(cfg, cache.PARTIAL)
+        receipt = report_slot(cfg, cache.PARTIAL)
         tests = cache.saved_pytest_tests(receipt)
         assert tests['collection_errors'] == [file]
         assert tests.get('flowguard_collection_errors', []) == ([file] if own_error else [])
         assert 'run ended early (exit 2)' in title and receipt['pytest']['errors'] == 1
         node = file
     else:
-        receipt = cache.read_last(cfg)
+        receipt = report_slot(cfg)
         node = file + '::test_case'
         entry = cache.saved_pytest_tests(receipt)['items'][node]
         assert entry['phases'] == dict(setup='passed', call='failed', teardown='passed')
@@ -565,7 +566,7 @@ class Cases(unittest.TestCase):
     title, tests = cli.block(guarded)
     assert ('; 1 test failed; ' in title) == bool(failed)
     assert tests == f'tests: {selected} of {selected} selected ran, {failed} failed; ' + FLOWGUARD_FAILURE
-    saved = cache.saved_pytest_tests(cache.read_last(cfg))['items']
+    saved = cache.saved_pytest_tests(report_slot(cfg))['items']
     phases = dict(setup='passed', call='failed', teardown='passed')
     assert saved['tests/test_subtests.py::Cases::test_subtests'] == dict(
         selected=True, phases=phases, flowguard_errors=['call'])
@@ -601,7 +602,7 @@ def test_subtests(subtests):
     failed = int(project_failure is not None)
     assert ('; 1 test failed; ' in title) == bool(failed)
     assert tests == f'tests: 1 of 1 selected ran, {failed} failed; ' + FLOWGUARD_FAILURE
-    saved = cache.saved_pytest_tests(cache.read_last(cfg))['items']['tests/test_subtests.py::test_subtests']
+    saved = cache.saved_pytest_tests(report_slot(cfg))['items']['tests/test_subtests.py::test_subtests']
     assert saved['subtests'] == ['failed'] * (1 + (project_failure == 'subtest'))
     assert saved['flowguard_subtest_errors'] == [0]
     assert saved['phases']['call'] == ('failed' if terminal or project_failure == 'direct' else 'passed')
@@ -654,7 +655,7 @@ def _check_buffered_parent_retry(tmp_path, project_attempt):
     assert ('; 1 test failed; ' in title) == project_failed
     hint = '' if project_failed else '; ' + FLOWGUARD_FAILURE
     assert tests == f'tests: 1 of 1 selected ran, {int(project_failed)} failed' + hint
-    saved = cache.saved_pytest_tests(cache.read_last(cfg))['items']['tests/test_cases.py::test_case']
+    saved = cache.saved_pytest_tests(report_slot(cfg))['items']['tests/test_cases.py::test_case']
     first = dict(phases=dict(setup='passed', call='rerun', teardown='passed'))
     last = dict(phases=dict(setup='passed', call='failed', teardown='passed'))
     if not project_failed:
@@ -711,7 +712,7 @@ def test_buffered_subtest_retry_counts_only_the_final_attempt(tmp_path, project_
     project_failures = int(project_attempt == 'last')
     assert ('; 1 test failed; ' in title) == bool(project_failures)
     assert tests == f'tests: 1 of 1 selected ran, {project_failures} failed; ' + FLOWGUARD_FAILURE
-    saved = cache.saved_pytest_tests(cache.read_last(cfg))['items']['tests/test_subtests.py::test_subtests']
+    saved = cache.saved_pytest_tests(report_slot(cfg))['items']['tests/test_subtests.py::test_subtests']
     first, last = saved['executions']
     assert first == dict(phases=dict(setup='passed', call='rerun', teardown='passed'),
                          subtests=['failed'] * (1 + (project_attempt == 'first')), flowguard_subtest_errors=[0])
@@ -844,7 +845,7 @@ def test_xfail_without_a_body_keeps_the_native_expected_failure_status(tmp_path,
 def test_check_without_intent_rules_is_one_line(tmp_path, monkeypatch, capsys):
     cfg = _project(tmp_path, {'tests/test_present.py': 'def test_present(): pass\n'})
     assert run(tmp_path).returncode == 0
-    earlier = cache.read_last(cfg)
+    earlier = report_slot(cfg)
     assert cache.saved_pytest_tests(earlier)['items']
     calls = cli.calls(monkeypatch)
     assert cli.check(cfg) == 0

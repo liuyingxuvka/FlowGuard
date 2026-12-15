@@ -3,6 +3,7 @@
 The real runs need node and npm (GitHub runners have both): a session installs vitest into a temporary folder.
 If either is missing or the install fails, the test fails with the reason; nothing is skipped.
 """
+from tests.intent_engine._cli_fixture import report_slot
 import json
 import os
 import re
@@ -3616,7 +3617,7 @@ def test_vitest_bail_from_a_static_agreement_red_keeps_the_early_title_without_a
     assert '; run ended early; ' in block[0] and not any(line.startswith('tests: ') for line in block), block
     assert any(line.startswith('red: comment ') and 'sensor was removed in 5.0' in line for line in block), block
     cfg = load_config(root)
-    saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=True))
+    saved = report_slot(cfg, cache.vitest_scope(cfg, root, partial=True))
     assert saved['tests']['end'] == {'reason': 'interrupted', 'unhandled_errors': 0}, saved
     assert saved['tests']['agreement_failure'] is True
     assert saved['title'] == block[0] and 'tests_line' not in saved
@@ -3664,7 +3665,7 @@ def test_vitest_worker_skips_the_tests_row_when_only_the_static_agreement_fails(
         else:
             _assert_vitest_test_status(block, note='all selected tests were skipped',
                                        row=f'0 passed, 0 failed; 2 skipped -> {signals.RUN_FULL_SUITE}')
-        saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=not project_failure))
+        saved = report_slot(cfg, cache.vitest_scope(cfg, root, partial=not project_failure))
         assert saved['tests']['end'] is None, saved
         assert saved['tests'].get('agreement_failure') is (True if agreement_red else None), saved
         assert saved['title'] == block[0]
@@ -3935,7 +3936,7 @@ def test_vitest_counts_test_identities_for_marked_functions_and_names_unreached_
     from flowguard.intent import cache
     from flowguard.intent.config import load_config
     cfg = load_config(root)
-    run = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=True))
+    run = report_slot(cfg, cache.vitest_scope(cfg, root, partial=True))
     observed = {function.rpartition(':')[2]: tests for function, tests in run['function_tests'].items()}
     assert len(set(observed['sampled'])) == 3 and observed['orphan_edit'] == [], observed
     assert not {'active', 'nested', 'unchanged', 'uninstrumented'} & set(observed), observed
@@ -4639,7 +4640,7 @@ def test_each_package_keeps_its_last_run_and_a_run_killed_before_it_reports_says
     _write(root, {'web/tests/slow.test.ts': "import { it } from 'vitest';\n\n"
                                             "it('slow', async () => { await new Promise((done) => setTimeout(done, 30000)); }, 60000);\n"})
     cfg = load_config(root)
-    reported = cache.read_last(cfg, 'vitest:web')['stamp']
+    reported = report_slot(cfg, 'vitest:web')['stamp']
     # its own process group: the kill reaches vitest's workers too, as an outer timeout ends the whole run
     killed = subprocess.Popen([_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=4'],
                               cwd=root / 'web', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_environment(),
@@ -6490,7 +6491,7 @@ def test_overlapping_real_vitest_runs_compare_each_prepared_source(vitest_home):
             process.communicate(timeout=30)
 
     assert _lease_rows(root) == []
-    last_web = cache.read_last(load_config(root), 'vitest:web')
+    last_web = report_slot(load_config(root), 'vitest:web')
     assert any(line['kind'] == 'changed' and 'now 3' in line['text'] for line in last_web['lines']), last_web
     _edit_addend(root, 'api', 6)
     next_plan = Path(vitest.prepare(root, root / 'api')['plan'])
@@ -6694,7 +6695,7 @@ def test_vitest_counts_only_edited_functions_outside_agreements_in_the_selected_
     assert code == 0 and 'partial run' in _block(text)[0] and 'edited function' not in text, text
     shown = _cli_fixture.last(root)
     assert '1 edited function ran in no test of this run\n    src/calc.ts:3 missed' in shown, shown
-    saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=True))
+    saved = report_slot(cfg, cache.vitest_scope(cfg, root, partial=True))
     assert not saved.get('function_tests') and saved['timing']['changed'] == 0, saved
     assert not saved.get('handler_reach')
     code, text = _vitest(root, vitest_home)
@@ -6731,7 +6732,7 @@ def test_a_transformed_second_instance_cannot_make_an_edited_function_look_uncal
     for selection in ((), ('tests/calc.test.js',)):
         code, text = _vitest(root, vitest_home, *selection)
         assert code == 0 and 'edited function' not in text, text
-        saved = cache.read_last(cfg, cache.vitest_scope(cfg, root, partial=bool(selection)))
+        saved = report_slot(cfg, cache.vitest_scope(cfg, root, partial=bool(selection)))
         assert saved['tests']['edit_variant'] is True and saved['untested_edits'].keys() == {'unavailable'}
         shown = _cli_fixture.last(root)
         assert 'edited functions: not counted (a Vitest transform' in shown and 'ran in no test' not in shown, shown
@@ -6890,7 +6891,7 @@ def test_ts_catch_reach_recorded_per_test(vitest_home):
     _assert_vitest_test_status(_block(text))
     cfg = load_config(root)
     scope = cache.vitest_scope(cfg, root)
-    run = cache.read_last(cfg, scope)
+    run = report_slot(cfg, scope)
     evidence = run['handler_reach']
     rows = {(key, line, column): tests for key, line, column, tests in evidence['sites']}
     assert len(rows) == len(evidence['sites']) == 6, rows
@@ -6920,7 +6921,7 @@ def test_ts_catch_reach_recorded_per_test(vitest_home):
 
     code, text = _vitest(root, vitest_home, '-t', '^normal$')
     assert code == 0 and 'partial run' in _block(text)[0], text
-    assert cache.read_last(cfg, scope)['handler_reach'] == evidence
+    assert report_slot(cfg, scope)['handler_reach'] == evidence
     partial = _cli_fixture.last(root)
     assert partial.count('Vitest handler reach') == 1 and all(s in partial for s in (shared, missed, unloaded)), partial
 

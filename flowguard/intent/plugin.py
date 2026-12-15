@@ -417,34 +417,6 @@ class Session:
         return self.ledger_result
 
 
-def _metadata_value(value):
-    """Hash only exact inert data; unknown objects never run cache-key hooks."""
-    from datetime import date, datetime, timedelta
-    from decimal import Decimal
-    import math
-    kind = type(value)
-    for number, native in enumerate((type(None), bool, int, str, bytes)):
-        if kind is native:
-            return number, value
-    if kind is float:
-        return ('float', value.hex()) if math.isfinite(value) else None
-    if kind is Decimal:
-        return ('decimal', value.as_tuple()) if value.is_finite() else None
-    if kind is datetime:
-        return ('datetime', value.isoformat(), value.fold) if value.tzinfo is None else None
-    if kind is date:
-        return 'date', value.isoformat()
-    if kind is timedelta:
-        return 'timedelta', value.days, value.seconds, value.microseconds
-    if kind is tuple:
-        values = tuple(_metadata_value(item) for item in value)
-        return ('tuple', values) if all(item is not None for item in values) else None
-    for number, constructor in enumerate((bool, int, float, str, bytes, Decimal, date, datetime, timedelta)):
-        if value is constructor:
-            return 'constructor', number
-    return None
-
-
 def _canonical(point, name):
     """The declared name of a source parameter (`ELIGIBLE(days=overdue_days)` reads overdue_days as days)."""
     anchor = point.get('anchor')

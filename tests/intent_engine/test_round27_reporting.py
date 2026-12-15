@@ -1,4 +1,5 @@
 """Round 27 report witnesses at the existing producers and saved-run views."""
+from tests.intent_engine._cli_fixture import report_slot
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -126,7 +127,7 @@ def test_saved_location_falls_back_to_the_mapped_function_definition(tmp_path):
     _commit(tmp_path, {'src/person.ts': 'export function update() { return 1; }\n'})
     assert _static(tmp_path)[0] == 0
     cfg = load_config(tmp_path)
-    run = cache.read_last(cfg, cache.STATIC)
+    run = report_slot(cfg, cache.STATIC)
     line = dict(kind='impact', name='impact:position', function='typescript/src/person.ts:update',
                 text='update emits a position', step='', places=[], detail=[])
     cache.keep_last(cfg, dict(run, lines=[line]))
@@ -140,5 +141,5 @@ def test_saved_location_falls_back_to_the_mapped_function_definition(tmp_path):
     assert '    at src/person.ts:1 update' not in shown, shown
     diagnostic = '.flowguard/cache/map.sqlite: saved report locations could not be read: file is not a database'
     assert sum(line.startswith(diagnostic) for line in shown) == 1, shown
-    assert cache.read_last(cfg, cache.STATIC)['lines'] == [line]
+    assert report_slot(cfg, cache.STATIC)['lines'] == [line]
     assert path.read_bytes() == corrupt

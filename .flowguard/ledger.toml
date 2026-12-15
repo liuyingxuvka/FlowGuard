@@ -1159,11 +1159,6 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "legacy"
 reviewed = "The test checks the explicit empty-input or duplicate-request refusal and verifies the body and sidecar state. A nonempty first request must store exact bytes. The unexpected-failure controls fail on the original MapError text instead of passing early."
 
-["flowguard/intent/flow_paths.py:_Projection.file_source:(OSError, SyntaxError)"]
-count = 1
-reason = "读不了或解析不了的源文件，把它记进 unknown 并写明错误类型；这个文件的路径因此报成未验证，不会当成没有绕过"
-rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
-
 ["flowguard/adapters/vitest/sealed.mjs:run:any"]
 count = 1
 reason = "Reports the host compiler message, a VM timeout from the thrown value's own data code, or an execution failure with the safely readable message. The host never calls a getter or coerces a thrown object. Unavailable comparisons are never counted as agreement."

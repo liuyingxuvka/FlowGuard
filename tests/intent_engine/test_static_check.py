@@ -4,6 +4,7 @@ Each project commits its baseline first; only what the working tree adds is repo
 lists every open structure problem. The Planning Tool fragments come from `tests/fixtures/planning_tool`
 and `tests/fixtures/planning_tool_static` (sources and line ranges in their READMEs).
 """
+from tests.intent_engine._cli_fixture import report_slot
 from contextlib import closing
 import json
 import re
@@ -90,9 +91,9 @@ def _static_details(root, *options):
     from flowguard.map.common import git_files
 
     cfg = _config(root)
-    before = (cache.read_last(cfg, cache.STATIC) or {}).get('stamp')
+    before = (report_slot(cfg, cache.STATIC) or {}).get('stamp')
     code, terminal = _static(root, '--all', *options)
-    run = cache.read_last(cfg, cache.STATIC)
+    run = report_slot(cfg, cache.STATIC)
     assert code in (0, 1) and run and run['stamp'] is not None and run['stamp'] != before, terminal
     lines = [signals.Line(**line) for line in run['lines']]
     return code, signals.render_block(lines, title=run['title'], everything=True, files=git_files(root))
@@ -163,8 +164,8 @@ def _daily_red_receipt(root, text, count):
 
 
 def _names(root):
-    """The finding names of the last run's lines in `root` (`cache.read_last`)."""
-    return [line['name'] for line in cache.read_last(_config(root), cache.STATIC)['lines']]
+    """The finding names of the last run's lines in `root` (`cache.read_runs`)."""
+    return [line['name'] for line in report_slot(_config(root), cache.STATIC)['lines']]
 
 
 def _detail(root, line):
@@ -2631,7 +2632,7 @@ def test_fixed_16_the_declarations_that_differ_are_the_line_of_check_static_and_
     # run killed before its report left these lines as its last run)
     assert [line.kind for line in static_lines(observations)['lines']].count('red') == 2
     assert [line.name for line in static_lines(observations)['lines']].count('standing backlog') == 1
-    kept = cache.read_last(_config(root), cache.STATIC)
+    kept = report_slot(_config(root), cache.STATIC)
     assert kept['run'] == 'check --static' and kept['stamp'] < saved['stamp'], (kept, saved)
     shown = _cli_fixture.last(root).splitlines()
     assert shown[0].startswith(f'FlowGuard {__version__} last run: check --static at ') and shown[1] == kept['title'], shown

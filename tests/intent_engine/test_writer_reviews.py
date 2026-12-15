@@ -1,5 +1,6 @@
 """Historical writer reviews require complete binding evidence and expire when that evidence changes."""
 
+from tests.intent_engine._cli_fixture import report_slot
 from contextlib import closing
 import json
 import shutil
@@ -356,7 +357,7 @@ def test_expired_review_counted_once(recorded_writer_review):
     cfg = load_config(root)
 
     def standing():
-        receipt = cache.read_last(cfg, cache.STATIC)
+        receipt = report_slot(cfg, cache.STATIC)
         [snapshot] = [line for line in receipt['lines'] if line['name'] == 'standing backlog']
         return json.loads(snapshot['detail'][0])
 

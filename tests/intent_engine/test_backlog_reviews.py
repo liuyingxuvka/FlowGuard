@@ -1,5 +1,6 @@
 """A historical structural review closes its finding until its evidence changes."""
 
+from tests.intent_engine._cli_fixture import report_slot
 import json
 import tomllib
 
@@ -119,7 +120,7 @@ def _assert_daily_expiry(root, finding, site, *, expected_status=0):
     status, output = _static(root)
     notice = f'review expired: {finding}'
     assert status == expected_status and output.count(notice) == 1, output
-    report = cache.read_last(load_config(root), cache.STATIC)
+    report = report_slot(load_config(root), cache.STATIC)
     [line] = [line for line in report['lines'] if line['kind'] == 'before' and line['name'] == finding
               and line['text'].startswith(notice)]
     assert site in line['places'], line
@@ -128,7 +129,7 @@ def _assert_daily_expiry(root, finding, site, *, expected_status=0):
 def _snapshot(root):
     status, output = _static(root)
     assert status == 0, output
-    result = cache.read_last(load_config(root), cache.STATIC)
+    result = report_slot(load_config(root), cache.STATIC)
     [line] = [line for line in result['lines'] if line['name'] == 'standing backlog']
     structure, fallback = json.loads(line['detail'][0])
     return {name for name, _ in structure}, fallback

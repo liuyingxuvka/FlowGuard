@@ -1,5 +1,6 @@
 """The last run's measured phases add up to the single total in its terminal block."""
 
+from tests.intent_engine._cli_fixture import report_slot
 from contextlib import closing
 import os
 import json
@@ -181,7 +182,7 @@ def test_managed_task_baseline_metadata_is_timed_only_when_used(tmp_path):
         assert code == 0, text
         shown, timing, _ = _timing(root, 'check --static', _cli_fixture.block(text),
                                   ['agreement coverage', cache.BASELINE_METADATA_PHASE, 'static'])
-        receipt = cache.read_last(cfg, cache.STATIC)
+        receipt = report_slot(cfg, cache.STATIC)
         assert receipt['baseline_kind'] == expected_kind
         metadata, = [phase['seconds'] for phase in receipt['timing']['phases']
                      if phase['name'] == cache.BASELINE_METADATA_PHASE]
@@ -191,7 +192,7 @@ def test_managed_task_baseline_metadata_is_timed_only_when_used(tmp_path):
         result = run(root, *args)
         assert result.returncode == 0, result.stdout + result.stderr
         shown, timing, _ = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(result)), PYTEST_PHASES)
-        receipt = cache.read_last(cfg)
+        receipt = report_slot(cfg)
         assert receipt['baseline_kind'] == expected_kind
         metadata, = [phase['seconds'] for phase in receipt['timing']['phases']
                      if phase['name'] == cache.BASELINE_METADATA_PHASE]
@@ -333,7 +334,7 @@ def test_pytest_attributes_an_old_format_rebuild_to_map_time(tmp_path):
     assert result.returncode == 0 and '1 passed' in result.stdout, result.stdout + result.stderr
     shown, _, _ = _timing(root, 'pytest', _cli_fixture.block(_cli_fixture.display_text(result)), PYTEST_PHASES)
     assert 'previous map cache upgrade:' in shown
-    phases = cache.read_last(cfg)['timing']['phases']
+    phases = report_slot(cfg)['timing']['phases']
     seconds = next(phase['seconds'] for phase in phases if phase['name'] == 'map')
     assert seconds >= 0.3, shown
 
