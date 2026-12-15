@@ -1,0 +1,13 @@
+{
+  "base_commit": "b8a68a8e4423f0a388790889b77484b23eaf4744",
+  "source_head": "b8a68a8e4423f0a388790889b77484b23eaf4744",
+  "source_head_tree": "8625f2a3af0a78740f2e9ce0105c5a8f0c36b621",
+  "staged_tree": "d375285da08a857f5e42eb542fabae76464199da",
+  "sha256": {
+    "materials/r5/edge.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/r5/edge2.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/r5/moves.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/r5/new2.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "recover-index.py": "b7aa8ccb61b3f82718d508494cc43f7e405f66f961a2bea1b01818005744c175"
+  }
+}
