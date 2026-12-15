@@ -1,0 +1,22 @@
+{
+  "base_commit": "b8a68a8e4423f0a388790889b77484b23eaf4744",
+  "source_head": "b8a68a8e4423f0a388790889b77484b23eaf4744",
+  "source_head_tree": "8625f2a3af0a78740f2e9ce0105c5a8f0c36b621",
+  "staged_tree": "d375285da08a857f5e42eb542fabae76464199da",
+  "sha256": {
+    "materials/panel-v2/README.md": "71f94274566749e0c212b8b44723f67815e3f4ec89b2ca1140e248812d942c3b",
+    "materials/panel-v2/channel.py": "4b39518399cf087420bc0158a9d4c35262207f0ff6b7e2aeaac30c801eb33788",
+    "materials/panel-v2/gate.sh": "bf27301b96f95e0ef0ebb66e83a09cfbfdf4df56de0de8a59195189d237c5d92",
+    "materials/panel-v2/panel.py": "62d0f8400f5874b342bac0dab6622d32588e0b164e26fc4b9c61b3305859e94b",
+    "materials/panel-v2/parity.py": "b323da38bb2274210bb631a3ca13fc6ffab542f6be96158356cfe691a0110a5c",
+    "materials/panel-v2/runtime.py": "a3cef7cbf0e3a19a77065c219c8cb0f44940c16e9f0dafbbe1bd9da0a4985a04",
+    "materials/panel-v2/selfcheck.py": "f4d10b11466b9f25b0a674ef69fedc0da75ec3702bf312f31ab22efde9db4802",
+    "materials/panel-v2/test_helpers.py": "fc366e4c31dcc07b1185a1b02f784a8ea8a244945a772d877b9afb9d82696f9a",
+    "materials/u1b/draft-tests": "89da36b18f8a5a6039efe558a5971d1c4f024305968e81037acbefd900831884",
+    "materials/u1b/helpers.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/u1b/links.py": "8cdfa96e08c745d3502274ea8fc4e4621a474ac704731cdafe59817080b09db9",
+    "materials/u1b/nav.py": "8c210119b5d9ed8effa02ae875bd6f47130ba14bd48219f68a0d8c70db76f6c7",
+    "materials/u1b/reader.py": "c43db48b7c10a5622343fff6e72d055de4e0bd1ca7d4174969f3190a3c04c66b",
+    "recover-index.py": "b7aa8ccb61b3f82718d508494cc43f7e405f66f961a2bea1b01818005744c175"
+  }
+}
