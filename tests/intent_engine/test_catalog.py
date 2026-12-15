@@ -576,7 +576,7 @@ def test_recorded_placement_keeps_the_pointer_in_short_reports(tmp_path, capsys,
         assert cli.show_last(cfg, full=True) == 0
         detail = capsys.readouterr().out
         for name in ('three-days', 'another'):
-            assert f'flowguard: rule {name} on its smallest edited functions' in detail, detail
+            assert f'flowguard: rule {name} on smallest governed functions' in detail, detail
         assert ('same copy reached by Vitest' in detail) == (extension != 'py'), detail
         if kind == 'recorded':
             _commit(tmp_path, message='keep both rules')
@@ -637,7 +637,7 @@ def test_what_a_change_loosens_in_the_catalog(tmp_path):
     assert _lines(cfg, old, sources.catalog(cfg)) == [
         ('loosened', 'loosened:rule.three-days', 'rule.three-days removed from .flowguard/rules.toml', step),
         ('impact', 'rules:rule.members', 'rules: rule.members text changed since task start (source R1 unchanged)',
-         'flowguard: rule members on its smallest edited functions, every_task only for all tasks'),
+         'flowguard: rule members on smallest governed functions, every_task only for all tasks'),
         ('loosened', 'loosened:known.weeks', 'known.weeks changed (why)', step),
         ('loosened', 'loosened:known.gone', 'known.gone removed from .flowguard/known.toml', step),
         ('loosened', 'loosened:known.deferred', 'known.deferred added with act = "leave"', step)]
@@ -708,13 +708,13 @@ def test_new_rules_are_recorded_and_new_non_questions_are_loosened(tmp_path, cap
     assert lines == [
         'loosened: known.legacy added with act = "leave" -> ' + signals.LOOSENED_STEP,
         'recorded: rule.three-days added (AI summary of SPEC.md; quote verified) | request archive entry R9 added'
-        ' -> flowguard: rule three-days on its smallest edited functions, every_task only for all tasks',
+        ' -> flowguard: rule three-days on smallest governed functions, every_task only for all tasks',
     ], output
     assert 'known.fees' not in output, output
     assert cli.show_last(cfg, full=True) == 0
     shown = capsys.readouterr().out
     assert ('recorded: rule.three-days added (AI summary of SPEC.md; quote verified)'
-            ' -> flowguard: rule three-days on its smallest edited functions, every_task only for all tasks') in shown, shown
+            ' -> flowguard: rule three-days on smallest governed functions, every_task only for all tasks') in shown, shown
     assert 'recorded: request archive entry R9 added' in shown, shown
     assert 'source: doc SPEC.md "At most three days."' in shown, shown
     assert 'loosened: known.legacy added with act = "leave"' in shown, shown

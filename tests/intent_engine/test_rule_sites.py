@@ -271,7 +271,8 @@ def test_source_failure_is_separate_and_never_quotes_the_summary(tmp_path, capsy
     _rule(root, 'r', ['app/fees.py:late_fee'], 'R1 "Words not stored."')
     _edit_fee(root)
     output, saved = _static(root, capsys, exit_code=1)
-    assert _impact(output) == f'impact: rule.r at fees.py:late_fee: its source does not hold -> {STEP}'
+    assert _impact(output) == ('impact: rule.r at fees.py:late_fee: its source does not hold -> '
+                               'check the source and its scope before relying on this rule')
     assert [(line['kind'], line['name']) for line in saved if line['kind'] == 'red'] == [('red', 'source:rule.r')]
     [line] = _find(saved)
     assert 'Words not stored.' not in line['text'] and 'The AI summary.' not in line['text']
@@ -328,7 +329,7 @@ def test_show_path_symbol_lists_governing_rule(tmp_path, capsys, rule_sites):
     assert 'rule.constant governs this: owner R1: "Keep it."' in shown
     held = _show_site(root, capsys, 'rule.fee')
     assert '    site app/fees.py:late_fee' in held and '    site web/service.ts:close' in held
-    assert '    no direct intent citation found (an edit of a place it governs prints its words)' in held
+    assert '    no direct intent citation found (an edit of governed code names this rule)' in held
     _write(root, {'.flowguard/rules.toml': (root / '.flowguard/rules.toml').read_text().replace('R1 "Keep it."', 'R1 "Missing"')})
     assert 'rule.fee governs this (1 of 2 places): its source does not hold' in _show_site(root, capsys, 'app/fees.py')
 

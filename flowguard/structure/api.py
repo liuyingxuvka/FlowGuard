@@ -269,11 +269,16 @@ class MapHandle:
                                   self.con.execute("SELECT path, parse_error, data FROM file ORDER BY path")]
         return self._syntax_cache
 
+    def _stored_parts(self, *kinds):
+        """Only files with the requested kinds. Reuse the same parts as _kinds."""
+        held = self._derived.setdefault('parts', {})
+        held.update(store.parts(self.con, [kind for kind in dict.fromkeys(kinds) if kind not in held]))
+        return held
+
     def _kinds(self, *kinds):
         """(path, parse error, facts) of every mapped file in path order, like `_files()`, with only these
         kinds of facts: each kind's parts are read and unpacked once per handle and build."""
-        held = self._derived.setdefault('parts', {})
-        held.update(store.parts(self.con, [kind for kind in dict.fromkeys(kinds) if kind not in held]))
+        held = self._stored_parts(*kinds)
         if 'paths' not in self._derived:
             self._derived['paths'] = self.con.execute('SELECT path, parse_error FROM file ORDER BY path').fetchall()
         return [(path, error, {kind: held[kind][path] for kind in kinds if path in held[kind]})
@@ -2670,13 +2675,14 @@ class MapHandle:
                 found[file] = min(found.get(file, distances[module]), distances[module])
         return dict(sorted(found.items(), key=lambda item: (item[1], item[0])))
 
-    def _git_changed(self, since: str) -> list[str]:
+    def _git_changed(self, since: str, *, ignore=None) -> list[str]:
         """The paths the working tree changes against git `since` (Git's diff, untracked files too) that this map reads
         or lists (`store.mapped`): a path its ignore patterns, `[tool.flowguard] exclude` among them, leave out, or a
         source inside an environment, is no change of the map's, and its baseline version is never read."""
         tracked = git_run(self.root, 'diff', '--name-only', '-z', '--relative', since, '--').stdout
         added = git_run(self.root, 'ls-files', '-z', '--others', '--exclude-standard').stdout
-        return store.mapped(self.root, sorted({os.fsdecode(f) for f in (tracked + added).split(b'\0') if f}))
+        paths = sorted({os.fsdecode(f) for f in (tracked + added).split(b'\0') if f})
+        return store.mapped(self.root, paths, ignore)
 
     def _delta_against(self, since: str, files: list[str]) -> list[tuple]:
         rows = []

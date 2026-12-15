@@ -70,11 +70,30 @@ def test_roots(cfg, testpaths=None):
     return paths or [cfg.root]
 
 
-def test_scope(cfg):
+def _root_match(parts, pattern):
+    """Match a relative testpaths glob from the project root, including zero folders for **."""
+    if not pattern:
+        return not parts
+    if pattern[0] == '**':
+        return any(_root_match(parts[i:], pattern[1:]) for i in range(len(parts) + 1))
+    return bool(parts) and fnmatch.fnmatch(parts[0], pattern[0]) and _root_match(parts[1:], pattern[1:])
+
+
+def test_scope(cfg, *, options=None, change=None):
     """pytest's configured default file scope, never production testfile APIs: `testpaths`, `python_files`
     and the folders `norecursedirs` keeps pytest out of (below a testpaths entry, `kept_out`)."""
-    options = _pytest_options(cfg)
-    paths = test_roots(cfg, _patterns(options, 'testpaths', []))
+    options = _pytest_options(cfg) if options is None else options
+    selected = _patterns(options, 'testpaths', [])
+    if change and selected:
+        # A deleted file can still be an earlier test. Use the old roots too.
+        names = {Path(file) for file in change.graph._baseline_files(change.baseline)}
+        names.update(p for file in tuple(names) for p in file.parents)
+        roots = [Path(value) for value in selected]
+        paths = [cfg.root / name for name in names if any(
+            _root_match(name.parts, pattern.parts) if not pattern.is_absolute() else cfg.root / name == pattern
+            for pattern in roots)] or [cfg.root]
+    else:
+        paths = test_roots(cfg, selected)
     patterns = _patterns(options, 'python_files', ['test_*.py', '*_test.py'])
     skipped = _patterns(options, 'norecursedirs', NORECURSEDIRS)
     def recursed(path, base):
@@ -82,7 +101,7 @@ def test_scope(cfg):
             kept_out(folder, skipped) for folder in path.parents if folder != base and folder.is_relative_to(base))
     def contains(relative):
         path = (cfg.root / relative).resolve()
-        return (path.is_relative_to(cfg.root) and path.is_file() and path.suffix == '.py'
+        return (path.is_relative_to(cfg.root) and (change is not None or path.is_file()) and path.suffix == '.py'
                 and any(recursed(path, base) for base in paths)
                 and any(fnmatch.fnmatchcase(path.name, pattern) for pattern in patterns))
     return contains

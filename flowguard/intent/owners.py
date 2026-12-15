@@ -157,7 +157,7 @@ class Change:
         self.cfg, self.graph = cfg, graph
         self.baseline = graph._baseline_revision(baseline) if baseline else None
         self.review_families = frozenset()
-        self.files = set(graph._git_changed(self.baseline)) if self.baseline else set()
+        self.files = set(graph._git_changed(self.baseline, ignore=self._ignore())) if self.baseline else set()
         self._modules = {path: module for path, module in graph.con.execute('SELECT path, module FROM file')}
         self._texts, self._facts, self._delta, self._impact = {}, {}, {}, None
         self._baseline_writes, self._current, self._definitions = {}, {}, None
@@ -389,10 +389,17 @@ class Change:
                     if before != self._ignore():
                         sources = [path for path in self.graph._baseline_files(self.baseline) if language_for(path)]
                         read = mapped(root, sources, before)
+                        self._earlier_ignore = before
                         kept = set(mapped(root, read, self._ignore()))
                         self._newly_excluded = {path: path[:-3].replace('/', '.') if language_for(path) == 'python'
                                                 else module_name(path) for path in read if path not in kept}, ()
         return self._newly_excluded
+
+    def newly_included(self, files):
+        """Current declarations that could not have been in scope under the previous exclude settings."""
+        from flowguard.structure.store import mapped
+        self.newly_excluded()
+        return set(files) - set(mapped(self.graph.root, files, self._earlier_ignore)) if hasattr(self, '_earlier_ignore') else set()
 
     def old_facts(self, file):
         """The map facts the same extractor reads from the file's baseline bytes ({} when it was absent, or when

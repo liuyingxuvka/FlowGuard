@@ -370,6 +370,8 @@ class Catalog:
     issues: list = field(default_factory=list)
     rule_bytes: bytes | None = field(default=None, repr=False, compare=False)
     known_bytes: bytes | None = field(default=None, repr=False, compare=False)
+    test_links: dict = field(default_factory=dict)
+    unknown_links: dict = field(default_factory=dict)
 
 
 def catalog_files(cfg):
@@ -1221,33 +1223,43 @@ def _declarations(path, data, symbol, *, type_aliases=True):
     In Python each assignment to it at the top level, also in an
     `if`, `try` or `with` block there, as the map reads a module's constants. A Python source that does not parse
     raises SyntaxError (the caller asks the map first)."""
-    import ast
     from flowguard.map.common import read_source
     from flowguard.map.inventory import syntax_tree
-    from ..structure.readers.common import fingerprint, parse, text
-    from ..structure.readers.ecma import unwrap
+    from ..structure.readers.common import parse
     from ..structure.readers.registry import language_for
-    found = []
     if language_for(path) != 'python':
         source, tree = parse(data, language_for(path))
-        aliases = []
-        for statement in tree.root_node.named_children:
-            inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
-            if inner is None:
-                continue
-            if type_aliases and inner.type == 'type_alias_declaration':
-                name = inner.child_by_field_name('name')
-                if name is not None and text(name, source) == symbol:
-                    aliases.append('type ' + fingerprint(inner, source))
-            if inner.type not in ('lexical_declaration', 'variable_declaration'):
-                continue
-            for item in inner.named_children:
-                name, value = item.child_by_field_name('name'), unwrap(item.child_by_field_name('value'))
-                if item.type == 'variable_declarator' and name is not None and name.type == 'identifier' \
-                        and text(name, source) == symbol and (value is None or value.type not in FUNCTION_VALUES):
-                    found.append(inner.children[0].type + ' ' + fingerprint(item, source))
-        return found or aliases
-    todo = list(reversed(syntax_tree(read_source(Path(path), data=data)).body))
+        return _ecma_declarations(tree, source, symbol, type_aliases=type_aliases)
+    return _python_declarations(syntax_tree(read_source(Path(path), data=data)), symbol)
+
+
+def _ecma_declarations(tree, source, symbol, *, type_aliases):
+    from ..structure.readers.common import fingerprint, text
+    from ..structure.readers.ecma import unwrap
+    found = []
+    aliases = []
+    for statement in tree.root_node.named_children:
+        inner = statement.child_by_field_name('declaration') if statement.type == 'export_statement' else statement
+        if inner is None:
+            continue
+        if type_aliases and inner.type == 'type_alias_declaration':
+            name = inner.child_by_field_name('name')
+            if name is not None and text(name, source) == symbol:
+                aliases.append('type ' + fingerprint(inner, source))
+        if inner.type not in ('lexical_declaration', 'variable_declaration'):
+            continue
+        for item in inner.named_children:
+            name, value = item.child_by_field_name('name'), unwrap(item.child_by_field_name('value'))
+            if item.type == 'variable_declarator' and name is not None and name.type == 'identifier' \
+                    and text(name, source) == symbol and (value is None or value.type not in FUNCTION_VALUES):
+                found.append(inner.children[0].type + ' ' + fingerprint(item, source))
+    return found or aliases
+
+
+def _python_declarations(tree, symbol):
+    import ast
+    found = []
+    todo = list(reversed(tree.body))
     while todo:
         node = todo.pop()
         if isinstance(node, (ast.If, ast.Try, ast.TryStar, ast.With)):
@@ -1843,7 +1855,155 @@ def _sql_site_parts(tables, symbol, models):
     return found
 
 
-def catalog_sites(graph, entries, change=None, *, semantic_rules=False):
+def _possible_link(raw):
+    """Cheap rejection only. A link always needs a real comment and an unambiguous declaration."""
+    return b'flowguard:' in raw and b'rule' in raw and bool(re.search(r'flowguard:\s*rule\b', raw.decode('utf-8', 'replace')))
+
+
+def may_have_pointers(cfg):
+    """Keep a catalog-only lookup independent of building a map until it encounters a possible marker."""
+    from flowguard.map.inventory import list_files
+    from flowguard.structure.readers.registry import ECMA, SUFFIXES
+    from flowguard.structure.store import mapped
+    suffixes = tuple(ext for ext, language in SUFFIXES.items() if language in ('python', *ECMA))
+    paths = mapped(cfg.root, list_files(cfg.root, suffixes=suffixes))
+    return any(_possible_link((cfg.root / path).read_bytes()) for path in paths)
+
+
+def _previous_pointers(change, current):
+    """Reuse unchanged links. Look at the original bytes for a deletion, exclusion or staged rename."""
+    from flowguard.structure.readers.registry import ECMA, language_for
+    from flowguard.structure.store import _is_test
+    graph = change.graph
+    removed, exclusions = change.newly_excluded()
+    paths = change.baseline_paths()
+    added = change.newly_included(current.keys() | paths)
+    previous = {file: links for file, links in current.items() if file not in added}
+    unknown = {}
+    for file in sorted((paths | removed.keys()) - added):
+        language = language_for(file)
+        if language not in ('python', *ECMA):
+            continue
+        previous.pop(file, None)
+        raw = graph._baseline_bytes(change.baseline, file)
+        if not raw or not _possible_link(raw):
+            continue
+        if file in removed and language in ECMA and not graph.capabilities()['languages'].get(language, {}).get('parsed'):
+            unknown[file] = 'excluded file has a possible link and no active reader'
+            continue
+        module = removed.get(file) or change.module(file)
+        facts = graph._baseline_record(change.baseline, file, module, ('rule_pointers', 'parse_error'), _is_test(file))
+        if facts.get('parse_error'):
+            unknown[file] = 'cannot parse the earlier declaration'
+        elif facts.get('rule_pointers'):
+            previous[file] = facts['rule_pointers']
+    if previous:
+        for file, error in graph.con.execute("SELECT path, parse_error FROM file WHERE parse_error != ''"):
+            if error and file in previous:
+                unknown[file] = 'cannot parse the current declaration'
+    if exclusions:
+        unknown.update(dict.fromkeys(previous, '; '.join(exclusions[0].detail)))
+    return previous, unknown
+
+
+def _test_name(cfg, data, change):
+    """Static file and name patterns only. Selection, parameter IDs and execution belong to pytest."""
+    from .deps import _patterns, test_scope
+    from flowguard.structure.store import project_config, UnreadableConfig
+    keys = ('python_files', 'python_functions', 'python_classes', 'testpaths', 'norecursedirs')
+    types = {'ini_options': 'a table', **{'ini_options.' + key: 'a string or an array' for key in keys}}
+    options = project_config(cfg.root, data=data, section='pytest', keys=types).get('ini_options', {})
+    for key in keys:
+        if not all(isinstance(item, str) and item for item in _patterns(options, key, [])):
+            raise UnreadableConfig(f'pyproject.toml: pytest {key} needs nonempty string patterns')
+    within = test_scope(cfg, options=options, change=change)
+    functions = _patterns(options, 'python_functions', ['test'])
+    classes = _patterns(options, 'python_classes', ['Test'])
+
+    def fits(label, patterns):
+        return any(label.startswith(pattern) or fnmatch.fnmatchcase(label, pattern) for pattern in patterns)
+
+    def name(file, link):
+        parts = link['name'].split('.')
+        if not within(file):
+            return False, ''
+        if ((len(parts) == 1 or len(parts) == 2 and link['method'] and fits(parts[0], classes))
+                and fits(parts[-1], functions)):
+            return True, '::'.join(parts)
+        return True, ''
+    return name
+
+
+NO_TEST_NAME = 'no statically named test at this comment'
+
+
+def _linked(cfg, found, rows, *, change=None):
+    """Return a copy. Only production links participate in location checks or loosening."""
+    from flowguard.structure.store import _is_test, UnreadableConfig
+
+    if not rows:
+        return found, {}
+    sites, tests, broken, unknown = {}, {}, {}, {}
+    python = {file for file in rows if file.endswith('.py')}
+    if python:
+        data = (change.graph._baseline_bytes(change.baseline, 'pyproject.toml') or b'') if change else None
+        try:
+            test_name = _test_name(cfg, data, change)
+        except UnreadableConfig as error:
+            if not change:
+                raise
+            unknown = dict.fromkeys(python, str(error))
+    for file in sorted(rows):
+        for link in rows[file]:
+            identifier, problem, name = link['id'], link['problem'], link['name']
+            if not problem and identifier not in found.rules:
+                problem = 'no current rule with this id'
+            test = link['test']
+            if not problem:
+                if file in unknown:
+                    continue
+                is_test, test = test_name(file, link) if file in python else (False, test)
+                if (_is_test(file) or is_test) and not test:
+                    problem = NO_TEST_NAME
+            if problem:
+                broken.setdefault((file, identifier, name or test, problem), []).append(link['line'])
+            elif test:
+                tests.setdefault(identifier, []).append(f'{file}::{test}')
+            else:
+                sites.setdefault(identifier, set()).add(f'{file}:{name}')
+    rules = dict(found.rules)
+    for identifier, links in sites.items():
+        rule = rules[identifier]
+        rules[identifier] = replace(rule, sites=tuple(dict.fromkeys((*rule.sites, *sorted(links)))))
+    return replace(found, rules=rules, test_links=tests, unknown_links=unknown), broken
+
+
+def linked_catalog(cfg, graph, current, *, change=None, previous=None):
+    """Use the same snapshot for navigation, checks and removals. Never mutate the cached catalogs."""
+    rows = graph._stored_parts('rule_pointers')['rule_pointers']
+    current, broken = _linked(cfg, current, rows)
+    prior, unreadable = {}, set()
+    compare = change is not None and change.baseline and previous is not None
+    if compare and (rows or previous.rules):
+        original, unknown = _previous_pointers(change, rows)
+        unreadable = unknown.keys() - original.keys()
+        previous, prior = _linked(cfg, previous, original, change=change)
+        current = replace(current, unknown_links={**unknown, **previous.unknown_links})
+    issues = list(current.issues)
+    for key, numbers in broken.items():
+        file, identifier, name, problem = key
+        subject = f'rule.{identifier}' if identifier else 'rule'
+        for i, line in enumerate(numbers):
+            place = f'{file}:{line}'
+            # Uncertain scope cannot hide a new typo when the old comments could be read.
+            uncertain = file in unreadable or (problem == NO_TEST_NAME and file in current.unknown_links)
+            new = compare and not uncertain and i >= len(prior.get(key, ()))
+            issues.append(_input(f'rule-site:{subject}:{file}:{line}', subject, place, [f'{place} {problem}'],
+                                 'correct the flowguard: rule ID comment or restore its rule', (file,), fresh=bool(new)))
+    return replace(current, issues=issues), previous
+
+
+def catalog_sites(graph, entries, change=None, *, semantic_rules=False, previous=None):
     """(entries, findings): the entries of known.toml and rules.toml with their sites resolved on the map by one
     resolver (`site_resolver`), and the findings of the sites that name no single function, method, object.method,
     constant or Model.field of their file. A Model.field is a field of a Prisma model of that file, or of a class the
@@ -1898,7 +2058,7 @@ def catalog_sites(graph, entries, change=None, *, semantic_rules=False):
         if rule:
             for site, problem in problems:
                 if then is None and change is not None and change.baseline:
-                    then = catalog(change.cfg, change.baseline).rules
+                    then = (previous or catalog(change.cfg, change.baseline)).rules
                     excluded = change.newly_excluded()[0]
                 before = then.get(entry.id) if then is not None else None
                 caused = problem.endswith(RETIRED_SOURCE_REASON + ' -> ' + RETIRED_SOURCE_STEP) or (
@@ -2025,25 +2185,29 @@ def findings(cfg, graph, change, *, everything=False):
     baseline = change.baseline
     present = catalog_files(cfg)
     now = working_catalog(change) if present else Catalog()
-    then, found = Catalog(), Findings()
+    compare = baseline and (present or any(_bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES))
+    then, found = catalog(cfg, baseline) if compare else Catalog(), Findings()
+    now, then = linked_catalog(cfg, graph, now, change=change, previous=then)
+    for file, reason in now.unknown_links.items():
+        found.lines.append(not_compared(f'rule links in {file}', [reason], places=(file,)))
     archive = shared_archive(cfg.root) if present else None
     words = {(table, entry.id): parse(entry.source, strict=True) for table, entries in (('rule', now.rules), ('known', now.known))
              for entry in entries.values() if entry.source}
     if archive is not None:
         archive.read([source.rids[0] for source in words.values() if source.rids])
-    if baseline and (present or any(_bytes_at(cfg, baseline, name) is not None for name in CATALOG_FILES)):
-        then = catalog(cfg, baseline)
+    if compare:
         started = perf_counter()
         found.lines.extend(catalog_changes(cfg, baseline, before=then, current=now, archive=archive, graph=graph))
         found.phase_seconds[RECORD_CHANGES] = perf_counter() - started
     elif baseline:
         found.lines.extend(request_changes(cfg, baseline))
     if not present:
+        found.issues = list(now.issues)
         return found
     governed = [rule for rule in now.rules.values() if rule.sites]
     if governed and not (everything or _rule_sites_touched(cfg, change, governed)):
         governed = []
-    resolved, unresolved = catalog_sites(graph, [*now.known.values(), *governed], change, semantic_rules=True)
+    resolved, unresolved = catalog_sites(graph, [*now.known.values(), *governed], change, semantic_rules=True, previous=then)
     found.known = [entry for entry in resolved if isinstance(entry, Known)]
     rule_sites = {entry.id: entry for entry in resolved if isinstance(entry, CatalogRule)}
     found.issues = [*now.issues, *unresolved]
@@ -2111,7 +2275,7 @@ def loosened(old, new, *, cfg, baseline=None, archive=None, graph=None):
                 extensions = tuple(ext for ext, lang in SUFFIXES.items() if lang in ECMA)
                 ecma = bool(mapped(cfg.root, list_files(cfg.root, suffixes=extensions)))
             alternative = ', or a same copy reached by Vitest' if ecma else ''
-        return (f'flowguard: rule {rule.id} on its smallest edited functions{alternative}, '
+        return (f'flowguard: rule {rule.id} on smallest governed functions{alternative}, '
                 'every_task only for all tasks')
 
     def add(identifier, file, text, *, detail=(), finding=''):
@@ -2137,11 +2301,11 @@ def loosened(old, new, *, cfg, baseline=None, archive=None, graph=None):
             scope = ('now applies to every task' if current.every_task else 'no longer applies to every task'
                      ) if current.every_task != entry.every_task else ''
             for site in dict.fromkeys(entry.sites):
-                if site not in current.sites:
+                if site not in current.sites and site.rpartition(':')[0] not in new.unknown_links:
                     lines.append(Line('loosened', f'loosened:{subject}:site:{site}', '',
                                       f'{subject} no longer governs {site}', LOOSENED_STEP, (site,)))
             for site in dict.fromkeys(current.sites):
-                if site not in entry.sites:
+                if site not in entry.sites and site.rpartition(':')[0] not in new.unknown_links:
                     lines.append(Line('recorded', f'recorded:{subject}:site:{site}', '',
                                       f'{subject} now governs {site}', places=(site,)))
             if entry.source != current.source:

@@ -226,7 +226,8 @@ def _rule_site_line(said, places):
     counted = f' ({len(places)} of {quote.total} places)' if quote.total > 1 else ''
     multiline = len(quote.exact.splitlines()) != 1
     text = f'{name} at {", ".join(places)}{counted}: ' + (quote.pointer if multiline else quote.exact)
-    line = Line('impact', name, text=text, step=RULE_SITE_STEP, places=places,
+    step = RULE_SITE_STEP if said.holds else 'check the source and its scope before relying on this rule'
+    line = Line('impact', name, text=text, step=step, places=places,
                 detail=(quote.exact,) if multiline else (), rule_site=quote)
     if quote.pointer and not multiline and _fit_rule_site(line, {}, ('',)) is None:
         return replace(line, detail=(quote.pointer,))

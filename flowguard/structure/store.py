@@ -1407,7 +1407,7 @@ def _store_file(con, f, facts, sha, names, is_test, build_no) -> None:
                                   "star", "getattr", "submodules", "doc", "typing", "dirrel",
                                   "handlers", "literal_sets", "assignments", "syntax_calls", "symbol_reads", "value_refs",
                                   "language", "parser", "locations", "dependencies", "exports", "bindings",
-                                  "anchors", "anchor_issues",
+                                  "anchors", "anchor_issues", "rule_pointers",
                                   "writes", "literals", "schema", "field_types", "queries", "value_sets",
                                   "prisma_delete_guards", "prisma_delete_dispatches",
                                   "typed_fields", "typed_writes", "field_reads", "numbers", "compared_names", "const_tables",

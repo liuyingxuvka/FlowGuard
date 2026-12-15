@@ -1646,4 +1646,7 @@ def _extract_python(root: Path, rel: str, data: bytes, module: str, is_test: boo
                 visit(node.body + getattr(node, "orelse", []) + getattr(node, "finalbody", [])
                       + [s for h in getattr(node, "handlers", []) for s in h.body], prefix, cls, False)
     visit(tree.body, "", None, False)
+    if 'rule_pointers' in out:
+        from flowguard.intent.anchor_syntax import check_pointer_names
+        check_pointer_names(out, rel)
     return out

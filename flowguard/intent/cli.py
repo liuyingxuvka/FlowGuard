@@ -672,6 +672,17 @@ def _calibration_inputs(graph, anchors):
                 yield f'{anchor.file}:{anchor.line}', problem
 
 
+def _linked_tests(graph, index, node):
+    """Exact declared links. A stale selector remains visible alongside its diagnostic."""
+    linked = [a for a in index.entries if a.calibrated_by and a.target == node['id']]
+    if not linked:
+        return
+    yield from dict.fromkeys(f'test link at {a.file}:{a.line}: calibrated_by={a.calibrated_by} (name only)'
+                             for a in linked)
+    for place, reason in _calibration_inputs(graph, linked):
+        yield f'input problem at {place}: calibrated_by {reason}'
+
+
 def _source_pointers(index, references, graph, *, full=False):
     anchors = _anchor_targets(index, references, graph)
     lines = []
@@ -873,8 +884,13 @@ def show_catalog(cfg, query, full=False, *, found=None):
                         checks[name] = STALE_RESULTS
     archive.read(rids)
     resolved, unresolved, pins = [], [], {}
-    if found.known or pending:
+    from .sources import may_have_pointers
+    if found.known or pending or rules and may_have_pointers(cfg):
         with closing(build(cfg.root, roots=cfg.roots)) as graph:
+            if rules:
+                from .sources import linked_catalog
+                found, _ = linked_catalog(cfg, graph, found)
+                rules = [found.rules[rule.id] for rule in rules]
             if found.known:
                 from .owners import Change, baseline
                 resolved, unresolved = catalog_sites(graph, found.known.values(), Change(cfg, graph, baseline(cfg)))
@@ -909,10 +925,11 @@ def show_catalog(cfg, query, full=False, *, found=None):
         if rule.every_task:
             lines.append('    scope: every task')
         lines.extend(f'    site {site}' for site in rule.sites)
+        lines.extend(f'    test link {test} (name only)' for test in found.test_links.get(rule.id, ()))
         declarations = cited.get(rule.id, ())
         if not declarations and not errors:
             if rule.sites:
-                lines.append('    no direct intent citation found (an edit of a place it governs prints its words)')
+                lines.append('    no direct intent citation found (an edit of governed code names this rule)')
             else:
                 lines.append('    no direct intent citation found (ordinary tests may still cover it)')
         for item in declarations:
@@ -922,6 +939,8 @@ def show_catalog(cfg, query, full=False, *, found=None):
                 lines.append('      ' + rows)
     if compact and rules:
         lines.append('python -m flowguard show rules --full lists sources and checks')
+        if 'rules' in found.rules:
+            lines.append('also a catalog rule: python -m flowguard show rule.rules')
     runs = cache.read_runs(cfg) if any(item.finding and item.act != 'reviewed' for item in entries) else {}
     for entry in entries:
         act = (f'ask, asked on {entry.asked}' if entry.asked else 'ask, not asked yet') if entry.act == 'ask' else entry.act
@@ -944,7 +963,10 @@ def show_catalog(cfg, query, full=False, *, found=None):
             lines.extend(_source_lines(source, valid, reason, archive))
     for issue in problems:
         _, (place,), what, step = issue.parts[0]
-        lines.append(f'input {issue.name}: {place} {what} -> {step}')
+        if issue.name.startswith('rule-site:') and what.startswith(place + ' '):
+            lines.append(f'input {issue.subject}: {what} -> {step}')
+        else:
+            lines.append(f'input {issue.name}: {place} {what} -> {step}')
     if query != 'rules' and not rules and not entries and not problems:
         lines.append(f'{query} is not in {RULES if table == "rule" else KNOWN}: python -m flowguard show rules lists every entry')
         display('\n'.join(lines))
@@ -993,16 +1015,7 @@ def _structure_line(cfg, issue):
     return f'structure: {issue.text} -> ' + '; '.join(f'known.{entry.id}: {step(entry)}' for entry in naming)
 
 
-def _catalog_site_context(graph, found, path, node, site):
-    """Exact governing rule sites, and catalog sites one proved call away from a displayed file or function."""
-    from .sources import site_navigation, site_neighbors
-    if path is None and node is None and site is None:
-        return {}, {}
-    navigation = site_navigation(graph, found)
-    if not navigation:
-        return {}, {}
-    ident = node['id'] if node else None
-
+def _governed(found, navigation, path, ident, site):
     def direct(place, declarations):
         if path is not None:
             file = place.partition(':')[0]
@@ -1015,6 +1028,20 @@ def _catalog_site_context(graph, found, path, node, site):
             matched = sum(direct(place, declarations) for place, declarations in places.items())
             if matched:
                 governed[name] = matched, len(set(found.rules[name.removeprefix('rule.')].sites))
+    return governed
+
+
+def _catalog_site_context(graph, found, path, node, site):
+    """Exact governing rule sites, and catalog sites one proved call away from a displayed file or function."""
+    from .sources import site_navigation, site_neighbors
+    if path is None and node is None and site is None:
+        return {}, {}
+    navigation = site_navigation(graph, found)
+    if not navigation:
+        return {}, {}
+    ident = node['id'] if node else None
+
+    governed = _governed(found, navigation, path, ident, site)
     if path is not None and (graph.root / path).is_file():
         targets = [row[0] for row in graph.con.execute(
             "SELECT id FROM node WHERE file = ? AND kind IN ('function', 'method')", (path,))]
@@ -1043,6 +1070,8 @@ def _governing_rule_lines(cfg, found, governed):
         quote = _rule_site_quote(wording(rule, source, holds, archive), name).exact
         count = f' ({here} of {total} places)' if total > 1 else ''
         yield f'{name} governs this{count}: {quote}'
+        for selector in found.test_links.get(rule.id, ()):
+            yield f'test link {selector} (name only)'
 
 
 def _concerning(cfg, data, graph, index, query, *, found, path, node=None, anchored=(), symbol=None, also=(), full=False,
@@ -1186,6 +1215,12 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
             if match:
                 cited.add(match[1])
     lines += [f'rule {rid}: {data["summary"]["rules"][rid]["decides"]}' for rid in rules]
+    if located and located['id'] not in anchored:
+        lines.extend(_linked_tests(graph, index, located))
+        if found.test_links:
+            selector = '::'.join((located['file'], *located['qual'].split('.')))
+            lines.extend(f'test link for rule.{key} (name only)' for key, tests in found.test_links.items()
+                         if selector in tests)
     governed, nearby = _catalog_site_context(graph, found, path, located, site)
     lines += list(_governing_rule_lines(cfg, found, governed)) if governed else []
     visible_rules = [rule for rule in found.rules.values()
@@ -1956,6 +1991,8 @@ def show(cfg, query=None, *, full=False, last=False):
     if query and REQUEST_ID.fullmatch(query):
         request = cfg.root / '.flowguard/requests' / (query + '.md')
         if _fits_path(cfg.root, request.relative_to(cfg.root).as_posix()) and request.is_file():
+            if query in catalog(cfg).rules:
+                print(f'also a catalog rule: python -m flowguard show rule.{query}')
             row = request_state(cfg.root, query)
             if row and not row.get('edited') and not row.get('invalid'):
                 if row.get('retired') or row['retire_note'].startswith('retire record unverified:'):
@@ -1987,6 +2024,10 @@ def show(cfg, query=None, *, full=False, last=False):
         raise ValueError('show needs a rule, function, request id or words')
     if entries is None:
         entries = catalog(cfg)
+    if query in entries.rules:
+        if query not in rules and query not in entries.known:
+            return show_catalog(cfg, 'rule.' + query, full, found=entries)
+        print(f'also a catalog rule: python -m flowguard show rule.{query}')
     if query not in rules and query in entries.known:
         return show_catalog(cfg, 'known.' + query, full, found=entries)        # a known entry's bare id: `show known.<id>`
     errors = [e for e in data['summary']['errors']
@@ -1999,6 +2040,8 @@ def show(cfg, query=None, *, full=False, last=False):
     with closing(build(cfg.root, roots=cfg.roots)) as graph:
         from .anchors import collect
         index = collect(graph)
+        from .sources import linked_catalog
+        entries, _ = linked_catalog(cfg, graph, entries)
         notice = _map_notice(graph)
         if query in rules:          # a rule's or a flow's view begins with what concerns its id and its anchors, its
             anchored = rules[query].get('anchors', ())      # own line and the copies of its anchors (listed below) left out
@@ -2185,6 +2228,8 @@ def show(cfg, query=None, *, full=False, last=False):
             display('\n'.join([*opening, f'{spot} is excluded from the map: no mapped file at that path']))
             return 0
         fields = _field_declarations(graph, name) if not site else []
+        # Qualifying a field must not hide a function with the original spelling.
+        function_name = name
         if len(fields) == 1 and '.' not in name:
             name = fields[0]['field'].partition(':')[2]
         if fields and '.' not in name:
@@ -2259,7 +2304,7 @@ def show(cfg, query=None, *, full=False, last=False):
         owners = graph.outline(('function', 'method', 'class'))
         if site:
             owners = {ident: row for ident, row in owners.items() if row['file'] == spot}
-        held = _held_methods(graph, name)
+        held = _held_methods(graph, function_name)
         decided = {}
         for ident, field, identity in graph.con.execute('SELECT node, field, identity FROM site'):
             decided.setdefault(ident, []).append((field or '') + ' ' + (identity or ''))
@@ -2269,7 +2314,7 @@ def show(cfg, query=None, *, full=False, last=False):
             names = {ident.casefold(), item['qual'].casefold(), last.casefold(), re.sub(r'@\d+$', '', last).casefold()}
             # A compound class name also accepts its spaced spelling.
             class_words = item['kind'] == 'class' and bool(spaced) and spaced == last.replace('_', '').casefold()
-            score = 1000 if name.casefold() in names or ident in held or class_words else 0
+            score = 1000 if function_name.casefold() in names or ident in held or class_words else 0
             # Only an owner whose text can hold a query word is split into words (may_share is exact).
             if any(may_share(words, text) for text in decided.get(ident, ())):
                 sites = graph.sites(ident)
@@ -2281,12 +2326,20 @@ def show(cfg, query=None, *, full=False, last=False):
             elif score:
                 ranked.append((score, f'{ident} {item["file"]}:{item["line"]}'))
         exact.sort(key=lambda row: (-row[0], row[1]))
+        links = []
         views = []          # one function or a few: each one's node view, before the word matches
         if len(exact) <= NODE_VIEWS:
             writes, callers = (graph.writes(), graph.resolved_calls()[1]) if exact else (None, None)
             from ..structure.homes import ranked as rank_homes, review_homes
+            from .sources import site_navigation
+            navigation = site_navigation(graph, entries) if exact and not site else {}
             for _, ident in exact:
                 node = graph.node(ident)
+                if not site and node['kind'] in ('function', 'method'):
+                    governed = _governed(entries, navigation, None, ident, None)
+                    for rule in _governing_rule_lines(cfg, entries, governed) if governed else ():
+                        links.append(f'{node["file"]}:{node["qual"]}: {rule}')
+                    links.extend(_linked_tests(graph, index, node))
                 views += _node_lines(graph, node, ident, full=full, again=ident, writes=writes, callers=callers)
                 candidates = [] if site else rank_homes(candidate for _, candidate in review_homes(graph.con, ident))
                 views += _node_candidates(graph, index, node, dict(candidates=candidates), full=full, again=ident)
@@ -2322,7 +2375,7 @@ def show(cfg, query=None, *, full=False, last=False):
         matches = [line for score, line in ranked if score < 1000]
         exact_lines = [line for score, line in ranked if score >= 1000]
         strings = [] if site else _string_facts(graph, query)
-        ordered = [*exact_lines, *views] if schema else [*views, *exact_lines]
+        ordered = [*exact_lines, *views] if schema or function_name != name else [*views, *exact_lines]
         # A field view can expand 'name' to Model.name. A case-insensitive match is not proof that
         # the short name used by the caller still exists.
         if calls is None:
@@ -2340,7 +2393,7 @@ def show(cfg, query=None, *, full=False, last=False):
                            for said in catalog_matches(entries.rules.values(), query, cfg)]
         if prose and not (unknown or sections or named or strings or ordered or matches or suggestions):
             unknown = 'no matching names or rules'
-        head = [*opening, *suggestions, *strings, *([unknown] if unknown else []), *unresolved, *ordered]
+        head = [*opening, *links, *suggestions, *strings, *([unknown] if unknown else []), *unresolved, *ordered]
         complete = [*head, *([f'word matches: the {_counted(len(matches), "line")} below only share'
                               f'{"s" if len(matches) == 1 else ""} a word with {query}'] if matches else []), *matches]
         from .differences import display          # a structure line carries Chinese text: escape what the console cannot show
@@ -5047,10 +5100,22 @@ def ledger(cfg, operation):
     commit, kind = cache.task_baseline(cfg)
     missing = [signals.missing_start(commit)] if kind == 'missing' else []
     baseline = None if missing else commit
-    result = _ledger_result(cfg, baseline)
-    changes = fallbacks.loosened_lines(result) + sources.catalog_changes(cfg, baseline)
+    gaps = []
+    if baseline and sources.catalog_files(cfg):
+        from .owners import Change
+        with closing(build(cfg.root, roots=cfg.roots)) as graph:
+            result = (fallbacks.evaluate(cfg, graph, baseline=baseline) if fallbacks.path(cfg).is_file()
+                      else fallbacks.absent(cfg, baseline))
+            current, old = sources.linked_catalog(cfg, graph, sources.catalog(cfg), change=Change(cfg, graph, baseline),
+                                                  previous=sources.catalog(cfg, baseline))
+            changes = sources.catalog_changes(cfg, baseline, before=old, current=current, graph=graph)
+            gaps = [f'not checked: rule links in {file}: {reason}' for file, reason in current.unknown_links.items()]
+    else:
+        result = _ledger_result(cfg, baseline)
+        changes = sources.catalog_changes(cfg, baseline)
+    changes = fallbacks.loosened_lines(result) + changes
     notices = list(signals.render_record_changes(changes, details='run check --static, then show --last'))
-    unchecked = ['not checked: ' + line for line in result.grey]
+    unchecked = [*gaps, *('not checked: ' + line for line in result.grey)]
     if not result.present and not result.red:
         print('\n'.join([*missing, *unchecked,
                          f'FlowGuard ledger: no {fallbacks.LEDGER}; python -m flowguard ledger init starts one from the current code.',

@@ -828,6 +828,11 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "legacy"
 reviewed = "A raised project call is compared as its original exception object and message under the existing outcome contract. Guard and counter state are restored, and nonordinary interruption still reaches the caller."
 
+["flowguard/intent/sources.py:_linked:UnreadableConfig"]
+count = 1
+reason = "Report the exact unreadable historical pytest configuration for each affected file. Do not assert the change added or removed a rule link without its old role. Current configuration errors propagate."
+rule = { file = "AGENTS.md", text = "One route per function: when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/sources.py:findings:UnreadableConfig"]
 count = 1
 reason = "A catalog source that does not hold now, whose state at the baseline is not known because the baseline's document holds its words but the baseline's pyproject.toml cannot be read for its authority_docs (it does not decode or parse, or that key, its table or tool has another TOML type), is one not compared line with the file's text and what is wrong now, never red nor before: whether this change broke it is not known, as without a baseline, and the other findings still run (R85)."

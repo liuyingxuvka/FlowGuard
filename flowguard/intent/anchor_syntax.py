@@ -109,7 +109,7 @@ class Anchor:
 
 _NAME = r'[^\W\d][\w.-]*'
 # `sensor` and `owner` are the 4.2 spellings 5.0 removed: read only to be red at their line (`_removed`)
-_HEAD = re.compile(r'#\s*flowguard:\s*(sensor|states|event|owner|same|together|writers)\b\s*(.*)')
+_HEAD = re.compile(r'#\s*flowguard:\s*(sensor|states|event|owner|same|together|writers|rule)\b\s*(.*)')
 _FOREIGN_HEAD = re.compile(r'//\s*flowguard:\s*(sensor|owner|same|together|writers)\b\s*(.*)$')
 _QUAL = r'(?:[^\W\d]|\$)[\w$]*(?:\.(?:[^\W\d]|\$)[\w$]*)*'
 _PROJECTION = r'result(?:\[[^\]]*\]|\.[^\W\d]\w*)+'
@@ -697,9 +697,39 @@ def _literal_assignment(node, constructors):
     return target.id, (kind.__name__, *values), ast.unparse(node.value)
 
 
+def rule_pointer(identifier, line, *, name='', test='', reason=''):
+    """One local link, separate from executable anchors and their comparison inputs."""
+    from .sources import CATALOG_ID
+    identifier = identifier.strip()
+    if not re.fullmatch(CATALOG_ID, identifier):
+        reason = 'expected a single rule id'
+    if not name and not test and not reason:
+        reason = 'put the comment on its own line directly above one named function or test'
+    return dict(id=identifier, line=line, name=name, test=test, problem=reason)
+
+
+def check_pointer_names(data, file):
+    """The extractor must map exactly one declaration, including the holder of a JS method."""
+    named = {}
+    for row in data['nodes']:
+        if row['kind'] in ('function', 'method', 'test'):
+            spelling = _declared_name(file, row['qual'], row.get('raw', {}))
+            named.setdefault(spelling, []).append(row)
+    for link in data['rule_pointers']:
+        if link['problem'] or link['test']:
+            continue
+        rows = named.get(link['name'], ())
+        declaration = link.pop('declaration', None)
+        if len(rows) != 1 or declaration is not None and rows[0]['line'] != declaration:
+            link['problem'] = 'the map needs exactly one declaration of ' + link['name']
+        else:
+            link['method'] = bool(rows[0].get('cls'))
+
+
 def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
     """Canonical comment parse, called with the extractor's already parsed AST."""
     definitions, entries, problems = _definitions(tree), [], []
+    pointers = []
     enum_names, annotation = _enum_names(tree), _source_types(tree)
     lines = _lines(text)
     from ..structure.extract import module_bindings
@@ -729,6 +759,18 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
             continue
         spelling, body = match.groups()
         line, column = token.start
+        if spelling == 'rule':
+            targets = following(line, column) if not token.line[:column].strip() else []
+            name = targets[0][0] if len(targets) == 1 else ''
+            link = rule_pointer(body, line, name=name)
+            if name:
+                from .sources import _python_declarations
+                if '.' not in name and _python_declarations(tree, name):
+                    link['problem'] = 'name is also assigned in this module'
+                node = targets[0][1]
+                link['declaration'] = min([node.lineno] + [d.lineno for d in node.decorator_list])
+            pointers.append(link)
+            continue
         if spelling in ('sensor', 'owner'):
             problems.append(_removed(spelling, body, file, module, line, locate, followed=bool(following(line, column))))
             continue
@@ -903,7 +945,10 @@ def source_facts(tree, text, module, file, *, source_digest='', is_test=False):
                            projection=projection or '', fields=fields,
                            returns=ast.unparse(node.returns) if node is not None and node.returns is not None else '')
         entries.append(asdict(entry))
-    return {'anchors': entries, 'anchor_issues': [asdict(p) for p in problems]} if entries or problems else {}
+    facts = {'anchors': entries, 'anchor_issues': [asdict(p) for p in problems]} if entries or problems or pointers else {}
+    if pointers:
+        facts['rule_pointers'] = pointers
+    return facts
 
 
 _DATA_OWNER = re.compile(r'(?P<name>' + _NAME + r')(?:\s+writers=(?P<writers>\S+))?(?:\s+with=(?P<with>\S+))?'

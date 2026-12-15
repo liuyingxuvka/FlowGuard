@@ -533,6 +533,75 @@ def module_statements(program):
         yield statement
 
 
+_RULE_COMMENT = re.compile(r'//\s*flowguard:\s*rule\b\s*(.*)')
+
+
+def _linked_function(target):
+    """Only unwrap a declaration and its single initializer. Never reach into an argument or a later statement."""
+    if target.type == 'export_statement':
+        target = target.child_by_field_name('declaration') or target.child_by_field_name('value')
+    if target and target.type in ('lexical_declaration', 'variable_declaration'):
+        entries = [child for child in target.named_children if child.type == 'variable_declarator']
+        target = entries[0] if len(entries) == 1 else None
+    if target and (target.type in FIELD_KEYS or target.type in ('variable_declarator', 'pair')):
+        target = target.child_by_field_name('value')
+    while target and target.type == 'parenthesized_expression':
+        target = next((c for c in target.named_children if c.type not in COMMENTS), None)
+    return target if target and target.type in FUNCTIONS else None
+
+
+def _rule_pointers(tree, source, file, declarations, test_file):
+    from flowguard.intent.anchor_syntax import _declared_name, rule_pointer
+    for node in walk(tree.root_node):
+        if node.type not in ('comment', 'line_comment'):
+            continue
+        marker = _RULE_COMMENT.fullmatch(text(node, source))
+        if marker is None:
+            continue
+        target = node.next_named_sibling
+        while target and target.type in COMMENTS:
+            target = target.next_named_sibling
+        symbol = test = ''
+        if (target and not source[node.start_byte - node.start_point.column:node.start_byte].strip()
+                and node.parent.type in ('program', 'statement_block', 'class_body', 'object')):
+            function = _linked_function(target)
+            if function and function.id in declarations:
+                row = declarations[function.id]
+                if not row['raw']['name'].startswith('<'):
+                    symbol = _declared_name(file, row['qual'], row['raw'])
+            elif test_file and target.type == 'expression_statement':
+                test = _test_label(target, source)
+        yield rule_pointer(marker[1], node.start_point.row + 1, name=symbol, test=test)
+
+
+def _test_label(statement, source):
+    """Display a static Vitest-style test title as a reading aid. No claim of registration or execution."""
+    def enclosing():
+        current = statement
+        while current:
+            yield current
+            current = current.parent
+    suites = []
+    for current in enclosing():
+        if current.type != 'expression_statement':
+            continue
+        call = current.named_child(0)
+        if not call or call.type != 'call_expression':
+            return ''
+        callee = text(call.child_by_field_name('function'), source)
+        if callee not in (('test', 'it') if not suites else ('describe', 'suite')):
+            return ''
+        args = call.child_by_field_name('arguments')
+        values = [child for child in args.named_children if child.type not in COMMENTS] if args else []
+        if len(values) < 2 or values[1].type not in FUNCTIONS:
+            return ''
+        fixed, value = literal(values[0], source)
+        if not fixed or not isinstance(value, str) or not value or not value.isprintable():
+            return ''
+        suites.append(value)
+    return ' > '.join(reversed(suites))
+
+
 def extract(root, rel, data, module, is_test):
     from .registry import language_for
     from .context import propagate_names
@@ -541,6 +610,7 @@ def extract(root, rel, data, module, is_test):
     out.update(queries=[], value_sets=[], typed_fields=[], typed_writes=[], numbers=[], compared_names=[],
                const_tables=[], table_lookups=[], option_lists=[], type_names=[], module_objects=[], value_refs=[])
     source, tree = parse(data, language)
+    linked = {} if b'flowguard:' in data and b'rule' in data else None
     handed_on = set(propagate_names(root))
     if tree.root_node.has_error:
         broken = tree.root_node
@@ -2153,6 +2223,8 @@ def extract(root, rel, data, module, is_test):
             if not scope and name.startswith('<anonymous') and (registered := registration(node)) is not None:
                 row['raw']['callback'] = registered     # a module-level callback: how its module registers it
             out['nodes'].append(row)
+            if linked is not None and not is_class:
+                linked[node.id] = row
             container = node.parent
             while container and container.type in ('variable_declarator','lexical_declaration','variable_declaration','parenthesized_expression'):
                 container = container.parent
@@ -2380,6 +2452,17 @@ def extract(root, rel, data, module, is_test):
     if b'flowguard:' in data:
         from flowguard.intent.anchor_syntax import foreign_owners
         out.update(foreign_owners(source.decode('utf-8'), module, rel, is_test=is_test, functions=out['nodes']))
+        if linked is not None and not tree.root_node.has_error:
+            pointers = list(_rule_pointers(tree, source, rel, linked, is_test))
+            if pointers:
+                from flowguard.intent.anchor_syntax import check_pointer_names
+                from flowguard.intent.sources import _ecma_declarations
+                for link in pointers:
+                    name = link['name']
+                    if name and '.' not in name and _ecma_declarations(tree, source, name, type_aliases=False):
+                        link['problem'] = 'name is also assigned in this module'
+                out['rule_pointers'] = pointers
+                check_pointer_names(out, rel)
     return out
 
 
