@@ -1,0 +1,26 @@
+empty None stock,parcel,invoice,reward 
+cn1 return return,stock,parcel,invoice return
+cn2 shipping shipping,stock,parcel,invoice shipping
+cn3 credit credit,stock,parcel,invoice credit
+en1 return stock,parcel,invoice,reward 
+en2 shipping stock,parcel,invoice,reward 
+en3 credit stock,parcel,invoice,reward 
+mix1 return return,stock,parcel,invoice return
+mix2 shipping stock,parcel,invoice,reward 
+mix3 credit credit,stock,parcel,invoice credit
+word1 return stock,parcel,invoice,reward 
+word2 shipping stock,parcel,invoice,reward 
+word3 credit stock,parcel,invoice,reward 
+negative1 None return,stock,parcel,invoice return
+negative2 None shipping,stock,parcel,invoice shipping
+negative3 None credit,stock,parcel,invoice credit
+location return stock,parcel,invoice,reward 
+catalog 9 True
+bare 2 False
+full 4 True
+site 5 False
+function 4 False
+changed static []
+changed pytest ['1 failed', '0 red', '1 failed'] False
+paired static []
+paired pytest ['1 passed', '0 red'] False

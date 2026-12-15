@@ -1,0 +1,6 @@
+before ['last run: no result recorded']
+after ['last run: unverified']
+edited ['last run: unverified']
+latest True False
+['red: rule THRESHOLD: amount=100: rule True, code False at shop.py:waived (1 of 5 cells disagree) (+1 more) -> change the code so shop.py:waived follows rule THRESHOLD']
+checked ['last run: failed']

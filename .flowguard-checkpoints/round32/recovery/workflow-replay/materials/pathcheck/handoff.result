@@ -1,0 +1,20 @@
+catalog 9 True False
+full 6 True True
+site 8 True True
+function 7 True True
+clean status 0 row 100 vs 90 False
+initial rule {'returns_rule': True, 'test_name': False, 'no_result': False, 'stale': False, 'checked': False, 'passed': False, 'not_compared': False, 'changed': False}
+initial file {'returns_rule': True, 'test_name': False, 'no_result': False, 'stale': False, 'checked': False, 'passed': False, 'not_compared': False, 'changed': False}
+initial latest {'returns_rule': False, 'test_name': False, 'no_result': False, 'stale': False, 'checked': True, 'passed': False, 'not_compared': True, 'changed': False}
+pending rule {'returns_rule': True, 'test_name': False, 'no_result': False, 'stale': False, 'checked': False, 'passed': False, 'not_compared': False, 'changed': False}
+pending file {'returns_rule': True, 'test_name': False, 'no_result': False, 'stale': False, 'checked': False, 'passed': False, 'not_compared': False, 'changed': False}
+pending latest {'returns_rule': False, 'test_name': False, 'no_result': False, 'stale': False, 'checked': True, 'passed': False, 'not_compared': True, 'changed': False}
+paired status 1 row 100 vs 90 True
+rewrite status 0 row 100 vs 90 False
+received rule {'returns_rule': True, 'test_name': False, 'no_result': True, 'stale': False, 'checked': False, 'passed': False, 'not_compared': False, 'changed': False}
+received file {'returns_rule': True, 'test_name': False, 'no_result': False, 'stale': False, 'checked': False, 'passed': False, 'not_compared': False, 'changed': False}
+received latest {'returns_rule': False, 'test_name': False, 'no_result': False, 'stale': False, 'checked': False, 'passed': False, 'not_compared': False, 'changed': False}
+base HEAD False
+base agreed True
+[]
+["loosened: rule ORIGINAL_PRICE row current=90 original=100: expect 100 (why: 'purchase price survives a price change') -> expect 90 (why: 'purchase price survives a price change') -> name it in your report; ask before changing the owner's decision unless newer owner words replace it"]

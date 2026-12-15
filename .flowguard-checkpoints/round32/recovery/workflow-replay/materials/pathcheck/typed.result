@@ -1,0 +1,12 @@
+catalog 9 True False
+full 6 True True
+site 8 True True
+function 7 True True
+clean pytest ['3 passed', '0 red'] []
+clean static ['0 red'] []
+paired pytest ['2 failed', '2 passed', '1 red'] ['red: rule ORIGINAL_PRICE: current=0 original=1: rule 1, code 0 at shop.py:refund (2 of 4 cells disagree) (+1 more) -> change the code so shop.py:refund follows rule ORIGINAL_PRICE']
+paired static ['0 red'] []
+policy pytest ['2 failed', '2 passed', '1 red'] ['red: rule ORIGINAL_PRICE: self: ORIGINAL_PRICE says 90 on its own row L7 "purchase price survives a price change" (row expects 100) (+1 more) -> correct regression rows or rule ref']
+policy static ['0 red'] []
+answer pytest ['3 passed', '0 red'] ["loosened: rule ORIGINAL_PRICE row current=90 original=100: expect 100 (why: 'purchase price survives a price change') -> expect 90 (why: 'purchase price survives a price change') -"]
+answer static ['0 red'] ["loosened: rule ORIGINAL_PRICE row current=90 original=100: expect 100 (why: 'purchase price survives a price change') -> expect 90 (why: 'purchase price survives a price change') -"]
