@@ -1,0 +1,3 @@
+# Reverse lookup supplement
+
+Codex. Static check in the same authorized numerical copy. Before measuring this path take every B.selectors edge fixed earlier and group by exact printed selector. Independently collect every production calibration target of those selectors, keep unmapped and ambiguous lookups visible. Run “show” with each selector verbatim before and after, compare name-only target sets in full and count how many of the original links return the correct declaration. A name link says nothing about reaching or asserting the rule. No edits to business code, no private strings in aggregates.
