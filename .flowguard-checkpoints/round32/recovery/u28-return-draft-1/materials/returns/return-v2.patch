@@ -1,0 +1,163 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index 8b7f28b3daca29b4e8a0f1ba6e237d5ed9265ff3..90d9c04288b9042a1764b57dfd4369d22b2a029c 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -51 +51 @@ Test or inspect named unverified agreements, unchecked ledger files and items `n
+-TS/JS rules need the Vitest adapter and real synchronous JSON test calls (up to 20 distinct inputs per function).
++TS/JS rules need the Vitest adapter and real synchronous test calls (up to 20 distinct JSON inputs per function, JSON or `undefined` returns).
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index be9de626b50ac06fed517e735996e9f712858e4c..b92d0913d9fdd18b92d14b090c365819b44a59ca 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -178 +178 @@ A new document is provisional evidence. In Python, `# flowguard: same ACCEPT` us
+-For TS/JS, the Vitest adapter checks rules only on real synchronous test calls with JSON data
++For TS/JS, the Vitest adapter checks rules only on real synchronous test calls with JSON inputs and JSON or `undefined` returns
+diff --git a/docs/intent-guide.md b/docs/intent-guide.md
+index faf124b6fd2ecd24acebe7b81491890278680ccb..49669ee31b8d176b095b26b72a6f78fd56704ee6 100644
+--- a/docs/intent-guide.md
++++ b/docs/intent-guide.md
+@@ -273 +273,2 @@ For a TS/JS `same` function, the Vitest adapter checks a rule only against calls
+-to that function. It needs synchronous calls with JSON data and records at most 20 distinct inputs per function.
++to that function. It checks synchronous calls with JSON inputs and JSON or `undefined` returns.
++It records at most 20 distinct inputs per function.
+@@ -506,2 +507,7 @@ Outside Git, before the first commit or with a recorded task start the repositor
+-A wrapped function records the first 20 distinct calls whose arguments and any returned result are JSON data (`null`, booleans, strings, finite numbers, supported Dates, and arrays and plain objects of them; each argument and the result may hold at most 200 arrays and objects, nested at most 7 deep counting the value itself, primitives not counted), with the test that made each, and then passes calls through the same recorder, neither recorded nor counted. A call whose arguments are not JSON data takes none of the 20, and a same copy's such call that returns JSON data is counted, as in pytest (`compared on 5 inputs: agree; 3 calls not recorded (non-JSON arguments)`); where a copy's recording stopped at 20, no count is given and those calls keep their `not compared` items (`only JSON data arguments and results are recorded`). The recorder reads a value through its property descriptors only, so a getter,
+-a proxy, a class instance, a `toJSON`, a symbol key, a hole, `undefined`, `-0` and a key that starts with `$` are not data, and telling so runs no project code; it never runs the function a second time, and an unsupported call is noted once. For a call that throws, the recorder keeps its supported arguments and forwards the original exception. The sealed replay supplies the exception class, name and message. Baseline and copy functions are read from source for the isolated replay.
++A wrapped function records up to 20 distinct inputs per function and which test supplied each.
++A direct `undefined` return (including falling off the end) is different from `null`, the string
++`'undefined'`, and a missing observation. A missing observation is still unverified.
++Arguments and other supported results are JSON data (`null`, booleans, strings, finite numbers, supported Dates, and arrays and plain objects of them; each argument and the result may hold at most 200 arrays and objects, nested at most 7 deep counting the value itself, primitives not counted). Later calls still run but are neither recorded nor counted.
++A call with unsupported arguments takes none of the 20. A copy returning a supported result on such a call
++counts it as in pytest (`compared on 5 inputs: agree; 3 calls not recorded (non-JSON arguments)`); where a copy's recording stopped at 20, no count is given and those calls keep their `not compared` items (`only JSON data arguments and results are recorded`). The recorder reads a value through its property descriptors only, so a getter,
++a proxy, a class instance, a `toJSON`, a symbol key, a hole, an `undefined` argument or nested value, `-0` and a key that starts with `$` are not data, and telling so runs no project code; it never runs the function a second time, and an unsupported call is noted once. For a call that throws, the recorder keeps its supported arguments and forwards the original exception. The sealed replay supplies the exception class, name and message. Baseline and copy functions are read from source for the isolated replay.
+@@ -510 +516 @@ After the tests FlowGuard's own vitest project (vitest 3.2 or later) runs its on
+-Results that are not JSON data, enums, namespaces, decorators, JSX and parameter properties are not compared; the reason names the construct in a few words, never the parser's node type and without a clause every reason would repeat (`not compared: TimeRangeSelector (TimeRangeSelector.tsx:39) (holds a JSX element) -> not a failure`; `is async`, `holds an await`, `holds a yield`, `reads this`; in Python `holds a with statement`, `holds an import`).
++Unsupported results, enums, namespaces, decorators, JSX and parameter properties are not compared; the reason names the construct in a few words, never the parser's node type and without a clause every reason would repeat (`not compared: TimeRangeSelector (TimeRangeSelector.tsx:39) (holds a JSX element) -> not a failure`; `is async`, `holds an await`, `holds a yield`, `reads this`; in Python `holds a with statement`, `holds an import`).
+diff --git a/flowguard/adapters/vitest/runtime.mjs b/flowguard/adapters/vitest/runtime.mjs
+index 6577ac0bb8da76358cf60b94691b29fa813a662e..4edd54462a4f43de9b231b9ee4c45d0e2aeb957c 100644
+--- a/flowguard/adapters/vitest/runtime.mjs
++++ b/flowguard/adapters/vitest/runtime.mjs
+@@ -72,0 +73,2 @@ const NO_DATA = Symbol('no data');
++// Only a top-level return can be undefined. Arguments and nested data keep the JSON contract.
++const UNDEFINED_RETURN = Object.freeze({ __proto__: null, $undefined: true });
+@@ -236 +238,2 @@ export function wrap(point, fn) {
+-      const answer = threw || (encoded === null && !point.sameGroup) ? NO_DATA : data(result);
++      const answer = threw || (encoded === null && !point.sameGroup) ? NO_DATA
++        : result === undefined ? UNDEFINED_RETURN : data(result);
+diff --git a/flowguard/adapters/vitest/sealed.mjs b/flowguard/adapters/vitest/sealed.mjs
+index bd34b623ef45574ef09298272d17509f6dfd2780..b1952a69d90b91565d275c22cb65b8bb63dd8c43 100644
+--- a/flowguard/adapters/vitest/sealed.mjs
++++ b/flowguard/adapters/vitest/sealed.mjs
+@@ -72,0 +73 @@ function run(job) {
++        if (result === undefined) return {value: {__proto__: null, $undefined: true}};
+diff --git a/flowguard/intent/imports.py b/flowguard/intent/imports.py
+index ad79fdac14e2c77e4f42ad5cad1288d0a838597d..dfb5baa4778993eef58f154950fb985e98ea455c 100644
+--- a/flowguard/intent/imports.py
++++ b/flowguard/intent/imports.py
+@@ -373 +373,3 @@ def prepare(root, *, host=False, declaration_config=None):
+-        for name, (path, _, module, owner) in _finder.loaded.items():
++        # Checking a generated conftest may itself import host modules. Inspect the modules
++        # present at entry, as for sys.modules below, without mutating a live iterator.
++        for name, (path, _, module, owner) in tuple(_finder.loaded.items()):
+diff --git a/flowguard/intent/vitest.py b/flowguard/intent/vitest.py
+index 70cbe75ad3e1cb893b7e5856f6a22dfa445c7a52..e258a31978972d58d1d3176fa7e2985e0c18cc3f 100644
+--- a/flowguard/intent/vitest.py
++++ b/flowguard/intent/vitest.py
+@@ -1646,0 +1647,9 @@ def _raised(error):
++class _UndefinedReturn:
++    """A result distinct from null, a string, a thrown exception and a missing observation."""
++    def __repr__(self):
++        return 'undefined'
++
++
++_UNDEFINED_RETURN = _UndefinedReturn()
++
++
+@@ -1648 +1657 @@ def value(encoded):
+-    """A recorded value in Python: numbers, strings, booleans, None (null and undefined), datetimes, lists,
++    """A recorded value in Python: numbers, strings, booleans, None (null or legacy $undef), undefined, datetimes, lists,
+@@ -1655,0 +1665,2 @@ def value(encoded):
++    if len(encoded) == 1 and encoded.get('$undefined') is True:
++        return _UNDEFINED_RETURN
+diff --git a/tests/intent_engine/test_import_freshness.py b/tests/intent_engine/test_import_freshness.py
+index 96bfe9e4bffa5894e667800141e7740d38bf8bde..6dca0f0d80d09125eeaf10a6d02aafd62d7aae3f 100644
+--- a/tests/intent_engine/test_import_freshness.py
++++ b/tests/intent_engine/test_import_freshness.py
+@@ -336,0 +337,3 @@ def test_nested_declarations_ignore_only_the_exact_generated_pytest_adapter(tmp_
++    (host / 'tools').mkdir()
++    (host / 'tools/__init__.py').write_text('')
++    (host / 'tools/adapter_support.py').write_text('LOADED = True\n')
+@@ -352,0 +356,9 @@ assert conftest.OWNER == 'host configuration'
++# In a fresh session checking the generated adapter can itself import another module
++# of the host, as happens when FlowGuard loads its own CLI for the first time.
++import tools
++from flowguard.intent import cli
++original_check = cli._generated_pytest_conftest
++def check_adapter(*args, **kwargs):
++    from tools import adapter_support
++    return original_check(*args, **kwargs)
++cli._generated_pytest_conftest = check_adapter
+@@ -353,0 +366 @@ assert load(temporary).cfg.root == temporary.root
++assert sys.modules['tools.adapter_support'].LOADED
+diff --git a/tests/intent_engine/test_vitest_adapter.py b/tests/intent_engine/test_vitest_adapter.py
+index 9113e51934b171ce8700da1a6d5b4f5f11619c57..fe03919300f3c4a897b59df3c7f2faae52a1b54c 100644
+--- a/tests/intent_engine/test_vitest_adapter.py
++++ b/tests/intent_engine/test_vitest_adapter.py
+@@ -2743 +2743 @@ def test_vitest_same_name_copies_ignore_equal_errors_on_synthetic_inputs(vitest_
+-def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
++def test_vitest_compares_a_null_copy_from_either_side_and_distinguishes_undefined(vitest_home):
+@@ -2782,4 +2782,50 @@ def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncomp
+-    assert code == 0, text
+-    assert [line.partition(' -> ')[0] for line in _block(text)[1:] if 'same NORMALIZED' in line] == [
+-        'not checked in this run: same NORMALIZED (right/normalizer.ts:2)'], text
+-    assert _cli_fixture.unchecked(root)['NORMALIZED (left/normalizer.ts:2)'] == ['only JSON data results are compared']
++    assert code == 1, text
++    [line] = [line for line in _block(text) if line.startswith('red: same NORMALIZED:')]
++    assert 'left/normalizer.ts:normalize returns undefined' in line and 'right/normalizer.ts:normalize returns null' in line, text
++    assert 'only JSON data results are compared' not in _cli_fixture.last(root)
++    _write(root, {
++        'right/normalizer.ts': normalizer.replace("return 'accepted';", 'return;'),
++        'tests/normalize.test.ts': """
++            import { expect, it } from 'vitest';
++            import { normalize } from '../right/normalizer';
++            it('returns no value', () => expect(normalize(true)).toBeUndefined());
++        """,
++    })
++    code, text = _vitest(root, vitest_home)
++    assert code == 0 and 'was \'accepted\', now undefined' in text, text
++    assert not any('same NORMALIZED' in line for line in _block(text)[1:]), text
++
++
++def test_undefined_return_is_distinct_from_null_unsupported_data_and_an_absent_record():
++    from flowguard.intent import vitest
++    empty = {'$undefined': True}
++    for body in ('return;', 'return undefined;', 'if (x) return true;'):
++        assert _sealed('function f(x) { ' + body + ' }', 'f', [False]) == {'value': empty}
++    for data in ('{ $undefined: true }', '[undefined]', '{ answer: undefined }'):
++        assert _sealed('function f() { return ' + data + '; }', 'f', []) == {'reason': 'only JSON data results are compared'}
++    assert _sealed('function f() { return null; }', 'f', []) == {'value': None}
++    assert vitest.value({'$undef': 1}) is None
++    assert vitest.value({'$$undefined': True}) == empty
++    assert vitest.value(empty) not in (None, 'undefined', empty)
++    assert [vitest._shown(answer) for answer in (None, 'undefined', empty)] == ['null', "'undefined'", 'undefined']
++
++
++def test_real_undefined_return_disagrees_with_a_rule_and_a_missing_result_stays_unverified(vitest_home):
++    root = vitest_home / 'no-answer'
++    _commit(root, {
++        'package.json': '{"name":"none","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
++        'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { if (x > 0) return true; }\n',
++        'tests/intent/count.py': POSITIVE_RULE,
++        'tests/count.test.ts': '''
++            import { expect, it } from 'vitest';
++            import { positive } from '../src/count';
++            it('has no result at zero', () => expect(positive(0)).toBeUndefined());
++        ''',
++    })
++    assert _flowguard(root, 'init')[0] == 0
++    _commit(root, message='wire the test')
++    code, text = _vitest(root, vitest_home)
++    assert code == 1 and 'rule POSITIVE: x=0: rule false, code undefined at count.ts:positive' in text, text
++    result, lines = _judged(root, [dict(id='typescript/src/count.ts:positive', args=[0])])
++    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
++    assert 'no recorded result' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
