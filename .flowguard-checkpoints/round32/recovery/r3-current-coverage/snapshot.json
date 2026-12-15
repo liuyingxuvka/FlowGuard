@@ -1,0 +1,19 @@
+{
+  "base_commit": "116b6092b3c08bc4de9765f11f038bbd7d667c6b",
+  "source_head": "116b6092b3c08bc4de9765f11f038bbd7d667c6b",
+  "source_head_tree": "cf94ad52798bae4b2f3fb851cd04652f14dd0a8c",
+  "staged_tree": "7725d1d513aab7ac6bf1b1023a80a3e846cf9a3c",
+  "sha256": {
+    "materials/default-measure/BOUND.md": "e6fe9f730f34bb055a93271a4320c104fcddad2af7f4484d7d8fe19b07a3817c",
+    "materials/default-measure/REPORT.md": "5bf1862bcff27fbbc486a24d6baab1c7a28be0a695cdd7cdbc8ef92014ef8f85",
+    "materials/default-measure/controls.py": "30df38e8e5a5a354855f6cae2c64baa7fab6ada9656bfc4e1bc9a6af48db8a93",
+    "materials/default-measure/measure.py": "ccc069b01efcf3c8f4b9add7ec6e2c1948c73d32a51a73f00c9164e7b6cdf9bd",
+    "materials/default-measure/synthetic.log": "64772b310602a21284913123b4aefbb1aac39a28b467d346d712ed1addeea169",
+    "materials/r3/current-ledger.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/r3/current-scope.receipt": "db61659c380e7f2275f5cf6ad5ec391b2ce0d66cef6dfc9283a42efdbb904ea8",
+    "materials/r3/current.scope": "366036a8c653fcbebfa2f9a8edff0ff88785336ed8ac65d46a4df1005ecdb9ca",
+    "materials/r3/current.sha256": "ee536bdaa1708c644346d96104b26a0627f594e3c7315f4a5332a2e491b2d1ea",
+    "materials/r3/current.tree": "ca6dca54050c4ad487c597534b16676d73a22a59cc8124c4b1af3199f27fb52f",
+    "recover-index.py": "cefc4bdce5803252edbc81e58f6f33e5876d68660cb8d088e7fa1dfa1ee29cbb"
+  }
+}
