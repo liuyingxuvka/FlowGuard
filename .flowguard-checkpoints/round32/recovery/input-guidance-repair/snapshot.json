@@ -1,0 +1,19 @@
+{
+  "base_commit": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head_tree": "9010ecda14a639ae15512f59bf854bda2681f721",
+  "staged_tree": "8f7fa315ac980f41a6c1040b3f49875d57eb9966",
+  "sha256": {
+    "materials/adopt/from-current.backup": "5d8e2b68e3cc80a38215449058416c735434cfc931d406969ab05d13e7840d51",
+    "materials/adopt/safe-next.tree": "46b93a7702b4b24a2c10096c01702b2f6efebdbf7b351617a369739faec0f584",
+    "materials/boundary/duplicate-after.receipt": "f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae",
+    "materials/boundary/duplicate-before.receipt": "45871082400a3e26fa0b3b3a0bde4a815d9d3fb8b82c11031c2930de1b5ff4db",
+    "materials/boundary/gate3.tree": "f972bf1aecad50cca406d38803518d3ea2f2c106f1de135f7b5f2e2645eb5b6e",
+    "materials/boundary/next-restore.md": "9df8e8bedcf42e694cdf41efc9477f21ae6ed102c8df8192092f722fb32450b0",
+    "materials/returns/from-current.backup": "8c5330c44a2f2e0ead1cc9af6ea79e7ba27c3bdb433442937087103f55d69b95",
+    "materials/returns/safe-next.tree": "4f12b3f6081a3ae85ebd8d6e3adcec5db032d5350f40dbbb82110dcb0168ed3e",
+    "materials/webroute/from-current.backup": "55434a29a7c280a5769754b1a58c550ac0c49cfc5bd0a1f2530b942428bdbc0c",
+    "materials/webroute/safe-next.tree": "ef472a18fcb5d1461cce8c86f3c94363f3fdacba0620b17dd7d500748fd6c354",
+    "recover-index.py": "e29f98682b6a0683fd2a567256aba3adb949206335da4cdbbfb4fdf35bd390bc"
+  }
+}
