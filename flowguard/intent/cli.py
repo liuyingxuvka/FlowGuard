@@ -729,7 +729,7 @@ def _source_pointers(index, references, graph, *, full=False):
         copies = [a for a in index.named(name, 'sensor') if a.qual and a.source_role == 'production']
         if (len({a.target for a in copies if a.file.endswith('.py')}) >= 2
                 or len({a.target for a in copies if language_for(a.file) in ECMA}) >= 2):
-            lines.append(f'same {name}: comparison does not vary string lengths or nested numbers '
+            lines.append(f'Input limits for same {name}: comparison does not vary string lengths or nested numbers '
                          'in recorded inputs. If relevant, test just below, at and above the limit against the rule.')
     lines.extend(f'input problem at {place}: calibrated_by {problem}' for place, problem in _calibration_inputs(graph, anchors))
     names = {a.name for a in anchors}

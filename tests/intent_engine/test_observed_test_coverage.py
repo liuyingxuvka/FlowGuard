@@ -325,6 +325,9 @@ def test_only_asking_for_a_copy_group_explains_which_boundaries_to_supply(tmp_pa
             assert f'RULE {name}:' in output and f'same SIZE: {notice}' in output, output
         if name in ('LABEL', 'VIEW', 'SIZE', 'FITS'):
             assert output.count(notice) == 1 and 'below, at and above' in output, output
+            line, = [row for row in output.splitlines() if notice in row]
+            group = 'SIZE' if name == 'FITS' else name
+            assert line.startswith(f'Input limits for same {group}: '), line
         else:
             assert notice not in output, output
 
