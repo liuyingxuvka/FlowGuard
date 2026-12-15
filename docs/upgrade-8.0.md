@@ -1,5 +1,16 @@
 # Upgrade to FlowGuard 8.0
 
+## Running alongside Python tracing tools
+
+On Python 3.12 and 3.13, another tool can suppress the first instruction of an exception handler.
+When FlowGuard detects a conflict or sees the other tool change its observations, it reports
+that reach could not be verified. Rerun separately to establish which tests entered the handler.
+
+Use separate runs for tools that combine global function entry or resume events with instruction
+tracing on individual functions. Python cannot list those local settings on undiscovered functions.
+Enabling global discovery can silence the other tool there, even after the check ends. A tool
+switched on and off between observations may also escape detection.
+
 ## Replace a Python states declaration
 
 Look for imports or calls of `states()` in the project's intent files. Older declarations such as

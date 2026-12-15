@@ -1401,6 +1401,10 @@ class _ObserverHub:
         if not record.entry_only and external is not None and external is not self.trace:
             record.issues.append('another debugger/trace hook is active; observation was not installed')
             return
+        if (hasattr(sys, 'monitoring') and record.predicate is not None and not self.dynamic
+                and self.discovery_conflict(record)):
+            record.issues.append('another tool may lose events; discovery was not installed')
+            return
         self.records.append(record)
         self.index()
         try:
@@ -1445,13 +1449,72 @@ class _ObserverHub:
             for code, _ in record.codes.values():
                 self.local(code)
 
-    def local(self, code, *, instructions=False, entry=False):
+    def discovery_conflict(self, record):
+        """Check globals and known targets before enabling interpreter-wide discovery."""
+        outside, global_events = self.other_events(None)
+        if not outside:
+            return False
+        flags = sys.monitoring.events
+        if global_events & flags.INSTRUCTION:
+            return True
+        # Local masks have no system-wide inventory. Avoid activating discovery over
+        # an unidentified local-only observer or a shared instruction stream.
+        unknown = {tool for tool, mask in outside if not mask}
+        registered = (code for code, _ in record.codes.values())
+        bound = (code for reach in self.reaches for code, _ in reach.bindings.values())
+        for code in itertools.chain(self.codes.values(), registered, bound):
+            observers, events = self.other_events(code)
+            if events & flags.INSTRUCTION and events & (flags.PY_START | flags.PY_RESUME):
+                return True
+            unknown.difference_update(tool for tool, mask in observers if mask)
+        return bool(unknown)
+
+    def other_events(self, code):
+        """CPython combines the other tools' events even when different IDs own each bit."""
         mon = sys.monitoring
-        extra = mon.events.INSTRUCTION if instructions else mon.events.PY_START
-        if not instructions and not entry:
+        flags = mon.events
+        observed = (flags.PY_START | flags.PY_RETURN | flags.PY_YIELD | flags.PY_RESUME
+                    | flags.INSTRUCTION | flags.LINE)
+        found, combined = [], 0
+        for tool in range(6):
+            if tool != self.tool and mon.get_tool(tool) is not None:
+                mask = mon.get_events(tool)
+                if code is not None:
+                    mask |= mon.get_local_events(tool, code)
+                found.append((tool, mask if code is None else mask & observed))
+                combined |= mask
+        return tuple(found), combined & observed
+
+    def local(self, code, *, reach=None, entry=False):
+        mon = sys.monitoring
+        extra = mon.events.INSTRUCTION if reach is not None else mon.events.PY_START
+        if reach is None and not entry:
             extra |= mon.events.PY_RETURN | mon.events.PY_YIELD
         current = mon.get_local_events(self.tool, code)
-        if current | extra != current:
+        if not extra & ~current and reach is None:
+            return
+        others, overlap = self.other_events(code)
+        for observer in self.reaches:
+            observer.check_events(code, others)
+        if reach is not None:
+            if overlap & (mon.events.LINE | mon.events.INSTRUCTION):
+                # A line callback can disable the very first instruction of a handler.
+                raise RuntimeError('another tool is observing lines or instructions')
+            reach.monitors[id(code)] = others
+            if others:
+                extra |= mon.events.PY_START
+        if extra & ~current:
+            if overlap & mon.events.INSTRUCTION and overlap & extra & ~current:
+                for record in self.records:
+                    if (id(code) in record.codes or record.predicate is not None) and not record.issues:
+                        record.issues.append(f'another tool observes instructions in {code.co_qualname}')
+                return
+            if reach is not None and overlap & ~current:
+                # CPython 3.12/3.13 can lose instruction callbacks when the first shared
+                # boundary is added later. Activate the overlap together, then drop only
+                # the temporary bits before running code. Never restart disabled offsets.
+                self.codes[id(code)] = code
+                mon.set_local_events(self.tool, code, current | extra | overlap)
             mon.set_local_events(self.tool, code, current | extra)
         self.codes[id(code)] = code
 
@@ -1478,16 +1541,22 @@ class _ObserverHub:
                 elif key not in self.wanted and not any(key in other.entries for other in self.reaches):
                     mon.set_local_events(self.tool, code, current & ~mon.events.PY_START)
             for code, targets in reach.bindings.values():
+                reach.check_events(code, self.other_events(code)[0])
                 if not targets or any(other.bindings.get(id(code), (None, None))[1] for other in self.reaches):
                     continue
                 current = mon.get_local_events(self.tool, code)
                 if not current & mon.events.INSTRUCTION:
                     reach.issues.append(f'handler observation removed from {code.co_qualname}')
                 else:
-                    mon.set_local_events(self.tool, code, current & ~mon.events.INSTRUCTION)
+                    remove = mon.events.INSTRUCTION
+                    if (reach.monitors.get(id(code)) and id(code) not in self.wanted
+                            and not any(id(code) in other.entries for other in self.reaches)):
+                        remove |= mon.events.PY_START
+                    mon.set_local_events(self.tool, code, current & ~remove)
         finally:
             reach.entries.clear()
             reach.bindings.clear()
+            reach.monitors.clear()
             if not self.reaches:
                 callback = mon.register_callback(self.tool, mon.events.INSTRUCTION, None)
                 if callback is not self.instruction_callback:
@@ -1576,6 +1645,8 @@ class _ObserverHub:
 
     def _start(self, code, offset):
         for reach in self.reaches:
+            if reach.monitors.get(id(code)):
+                reach.check_events(code, self.other_events(code)[0])
             if entry := reach.entries.get(id(code)):
                 reach.entered(entry[1])
                 if not self.dynamic and id(code) not in self.wanted and len(self.reaches) == 1:
@@ -1807,6 +1878,7 @@ class HandlerReach(_Record):
     def __init__(self, runtime):
         super().__init__(runtime, (), None, None, False, (), True, events=[])
         self.bindings, self.hits = {}, {}
+        self.monitors = {}
         self.entries, self.seen, self.edit_error = {}, set(), ''
         self._scope = ContextVar('flowguard_handler_test', default=None)
         self._current = None
@@ -1852,6 +1924,10 @@ class HandlerReach(_Record):
         else:
             self.edit_error = f'cannot attribute {label} to the active test'
 
+    def check_events(self, code, current):
+        if id(code) in self.monitors and self.monitors[id(code)] != current and not self.issues:
+            self.issues.append(f'another tool changed observation of {code.co_qualname}')
+
     def bind(self, code, sites):
         """Bind all sites of one verified code object once. A match expression may be
         evaluated even when the handler is skipped. Only a position inside its body counts."""
@@ -1876,7 +1952,7 @@ class HandlerReach(_Record):
         if not targets:
             return
         try:
-            _HUB.local(code, instructions=True)
+            _HUB.local(code, reach=self)
         except (RuntimeError, ValueError, OSError) as error:
             targets.clear()
             self.issues.append(f'cannot observe handlers in {code.co_qualname}: {error}')

@@ -4,6 +4,9 @@
 
 **Major release.** See the [8.0 upgrade guide](docs/upgrade-8.0.md) for migration.
 
+- Fixed missed handler entries when another Python observer shares function events. Conflicting
+  observations are marked unavailable. Run mixed global and per-function instruction tracers separately.
+
 - Removed `check --deep` and pytest's `--flowguard-deep`. Use `python -m flowguard check --all` in CI.
   Turn important cases discovered by the old probes into tests with explicit expected results.
   The new check runs the suite without trying mutations or exploring decisions in callees.

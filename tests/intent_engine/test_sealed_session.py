@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import textwrap
 
 import pytest
@@ -21,13 +22,35 @@ def _lines(root, kind):
     return [line for line in last(root).splitlines() if line.startswith(kind + ': ')]
 
 
+def _newest(root):
+    shown = last(root).splitlines()
+    starts = [index for index, line in enumerate(shown) if line.startswith('FlowGuard ') and ' last run: ' in line]
+    return shown[starts[0]:starts[1] if len(starts) > 1 else len(shown)]
+
+
+def _check_unbound_edit(root, output, file, run, *, observed=True):
+    """The helper has no agreement. Only the current run's missed-edit list may name it."""
+    assert not re.search(r'\bhelper\b|edited function', _text(output)), _text(output)
+    shown = _newest(root)
+    assert f' last run: {run} at ' in shown[0], shown
+    matches = [i for i, line in enumerate(shown) if re.search(r'\bhelper\b', line)]
+    if not observed or sys.version_info < (3, 12):
+        assert not matches and not any('ran in no test of this run' in line for line in shown), shown
+        if observed:
+            assert 'edited functions: not counted (requires Python 3.12 or newer)' in shown
+        else:
+            assert not any('edited functions:' in line for line in shown)
+    else:
+        [i] = matches
+        assert shown[i - 1:i + 1] == ['In this Python process, 1 edited function ran in no test of this run',
+                                      f'    {file}:10 helper']
+
+
 def _show_findings(root, output, *, kinds=('red', 'before')):
     """Check terminal counts and return the complete findings from the newest saved run."""
     headline, *compact = block(output)
     counts = headline.rsplit('): ', 1)[1].partition(';')[0].split(', ')
-    shown = last(root).splitlines()
-    starts = [index for index, line in enumerate(shown) if line.startswith('FlowGuard ') and ' last run: ' in line]
-    receipt = shown[starts[0]:starts[1] if len(starts) > 1 else len(shown)]
+    receipt = _newest(root)
     for kind in kinds:
         prefix = kind + ': '
         total = sum(line.startswith(prefix) and not line.startswith('before: standing backlog: ') for line in receipt)
@@ -840,18 +863,23 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     def said(lines):
         return [line for line in lines if line.startswith(('red: ', 'before: ', 'known: '))]
 
-    def runs(root, *, compact_hint=None, unnamed=None):
+    def runs(root, *, compact_hint=None, unbound=False):
         """(exit, red, before and known lines) of check --static, pytest and check, in that order."""
         result = _run(root)
         if compact_hint:
             assert any(compact_hint in line for line in block(result)[1:]), _text(result)
-        if unnamed:     # a function no agreement names is never named, by pytest or show --last
-            assert not re.search(rf'\b{unnamed}\b', '\n'.join(block(result)[1:]) + last(root)), _text(result)
+        if unbound:
+            _check_unbound_edit(root, result, 'scope.py', 'pytest')
         kinds = ('red', 'before', 'known')
         pytest_findings = _show_findings(root, result, kinds=kinds)
         static_code, terminal = flowguard(root, 'check', '--static')
+        if unbound:
+            _check_unbound_edit(root, '\n'.join(terminal), 'scope.py', 'check --static', observed=False)
         static_findings = _show_findings(root, '\n'.join(terminal), kinds=kinds)
         code, terminal = flowguard(root, 'check')
+        if unbound:
+            assert any('no project tests run' in line for line in terminal)
+            _check_unbound_edit(root, '\n'.join(terminal), 'scope.py', 'check', observed=False)
         return [(static_code, static_findings), (result.returncode, pytest_findings),
                 (code, _show_findings(root, '\n'.join(terminal), kinds=kinds))]
     _project(tmp_path, 'def other():\n    return 1\n', 'def test_nothing():\n    assert True\n')
@@ -881,7 +909,7 @@ def test_the_comments_red_of_copies_that_take_different_parameters_is_judged_aga
     helper = '\n\ndef helper():\n    return 1\n'
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip() + helper, encoding='utf-8')
     expected = f'{before} -> there at task start; yours to change if your task is about it'
-    assert runs(tmp_path, unnamed='helper') == [(0, [expected])] * 3
+    assert runs(tmp_path, unbound=True) == [(0, [expected])] * 3
     (tmp_path / 'scope.py').write_text(TYPED_SCOPE.lstrip(), encoding='utf-8')
     # a known entry naming it is honoured: --all lists the entry, a run that touches none of the copies says nothing
     assert flowguard(tmp_path, 'known', 'add', 'same:PROJECT_SCOPE', '--act', 'leave', '--why', 'two decisions')[0] == 0
@@ -980,14 +1008,13 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     def historical_gaps(output):
         gap, = [line for line in block(output)[1:] if line.startswith('not compared: ')]
         assert 'SCOPE[policy.can_view:cells] (decisions.py:2)' in gap, gap
-        # the appended helper is no agreement: it is never named
-        shown = last(tmp_path)
-        assert not re.search(r'\bhelper\b', gap + shown), gap + shown
+        _check_unbound_edit(tmp_path, output, 'policy.py', 'check' if isinstance(output, str) else 'pytest')
 
     def flowguard(*arguments, with_gaps=False):
         code = main(['--root', str(tmp_path), *arguments], cwd=tmp_path)
         stdout = capsys.readouterr().out
         if '--all' in arguments:
+            _check_unbound_edit(tmp_path, stdout, 'policy.py', 'check')
             return code, sorted(line for line in stdout.splitlines() if line.startswith(('red: ', 'before: ')))
         if with_gaps:
             historical_gaps(stdout)
@@ -1027,8 +1054,10 @@ def test_a_rule_bound_to_copies_that_take_different_parameters_follows_their_tas
     at = shown.index(f'{rule_before} -> {leave}')
     assert shown[at + 1:at + 3] == ['    ' + step.replace('rule decisions.py', 'rule tests/intent/decisions.py'), detail], shown
     # --all states both signatures in full with the findings' own steps.
-    assert flowguard('check', '--all') == (0, [f'{rule_before} -> {step}',
-        f'{same_before} -> check whether these are copies of one decision, then correct the code or the marks'])
+    full_step = f'{same_before} -> check whether these are copies of one decision, then correct the code or the marks'
+    assert same_block in shown and full_step not in shown
+    assert flowguard('check', '--all') == (0, [f'{rule_before} -> {step}', full_step])
+    assert full_step in _newest(tmp_path)  # the previous incremental check used a different step
     # an edit of the rule's file alone touches the rule's line, not the copies'
     policy.write_text(textwrap.dedent(TYPED_SCOPE).lstrip(), encoding='utf-8')
     rule_file = tmp_path / 'tests/intent/decisions.py'

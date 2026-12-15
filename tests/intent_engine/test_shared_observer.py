@@ -207,6 +207,120 @@ def test_two_named_tests_both_see_reach_and_non_reach_offsets_disable_once(tmp_p
         assert reach.hits == {}
 
 
+@pytest.mark.parametrize('scope', ['global', 'local'])
+@pytest.mark.parametrize('event', ['PY_START', 'PY_RETURN', 'PY_RESUME', 'INSTRUCTION', 'LINE',
+                                   'dynamic', 'late', 'temporary'])
+def test_handler_reach_keeps_the_other_tools_actual_events(tmp_path, scope, event):
+    select, _, sites = _handler_program()
+    code = select.__code__
+    runtime = Runtime(tmp_path, previous={})
+    mon = getattr(sys, 'monitoring', None)
+    if mon is None:
+        with HandlerReach(runtime) as reach, reach.test('ordinary'):
+            reach.bind(code, sites['select'])
+            assert select('first') == 11
+        assert not reach.active and not reach.hits
+        return
+    outside = next(n for n in (1, 2, 0, 5) if mon.get_tool(n) is None)
+    late = event in ('late', 'temporary')
+    flag = mon.events.PY_START if late else mon.events.INSTRUCTION if event == 'dynamic' else getattr(mon.events, event)
+    signals = []
+
+    def watch(target, offset, *args):
+        if target is code:
+            signals.append(offset)
+            if event == 'LINE':
+                return mon.DISABLE
+
+    def arm(mask):
+        if mask and event == 'dynamic':
+            mask |= mon.events.PY_RESUME
+        if scope == 'global':
+            mon.set_events(outside, mask)
+        else:
+            mon.set_local_events(outside, code, mask)
+
+    mon.use_tool_id(outside, 'second observer')
+    try:
+        mon.register_callback(outside, flag, watch)
+        if not late:
+            arm(flag)
+        assert select('first') == 11
+        ordinary = signals[:]
+        if event not in ('PY_RESUME', 'late', 'temporary'):
+            assert ordinary
+        signals.clear()
+        with HandlerReach(runtime) as reach:
+            reach.bind(code, sites['select'])
+            with reach.test('warm'):
+                assert select('first') == 11
+            records = (runtime.record(predicate=lambda c: c is code, callback=lambda *args: True)
+                       if event in ('PY_RESUME', 'dynamic') else runtime.record({code: 'READ'}))
+            with records:
+                if late:
+                    arm(flag)
+                for name in ('first', 'second'):
+                    with reach.test(name):
+                        assert select('first') == 11
+                    if event == 'temporary':
+                        arm(0)
+        assert select('first') == 11
+        if late:
+            assert signals == [0] * (1 if event == 'temporary' else 3)
+        else:
+            assert signals == ([] if event == 'LINE' else ordinary * 4)
+        if event == 'dynamic':
+            assert any('another tool' in issue for issue in runtime.issues)
+        if late or event in ('INSTRUCTION', 'LINE', 'dynamic'):
+            assert not reach.hits and any('another tool' in issue for issue in reach.issues)
+        else:
+            assert not reach.issues and not runtime.issues
+            assert reach.hits == {('DéjàVu', 9): {'warm', 'first', 'second'}, ('KeyError', 10): set()}
+    finally:
+        arm(0)
+        mon.register_callback(outside, flag, None)
+        mon.free_tool_id(outside)
+
+
+def test_instruction_conflict_stays_local_and_preserves_disjoint_reach(tmp_path):
+    select, twin, sites = _handler_program()
+    runtime, other = Runtime(tmp_path, previous={}), Runtime(tmp_path, previous={})
+    mon = getattr(sys, 'monitoring', None)
+    if mon is None:
+        with runtime.record({select.__code__: 'READ'}):
+            assert select('first') == 11
+        assert [event['phase'] for event in runtime.events] == ['call', 'return']
+        return
+    first, second = [n for n in (1, 2, 0, 5) if mon.get_tool(n) is None][:2]
+    seen = []
+    mon.use_tool_id(first, 'instructions')
+    mon.use_tool_id(second, 'boundary')
+    try:
+        mon.register_callback(first, mon.events.INSTRUCTION, lambda c, off: seen.append(off))
+        mon.register_callback(second, mon.events.PY_START, lambda c, off: None)
+        mon.set_local_events(second, twin.__code__, mon.events.PY_START)
+        mon.set_local_events(first, twin.__code__, mon.events.INSTRUCTION)
+        assert twin('1', 'x') == 5
+        expected = seen[:]
+        assert expected
+        with HandlerReach(runtime) as reach, reach.test('named'):
+            reach.bind(select.__code__, sites['select'])
+            with runtime.record({select.__code__: 'READ'}):
+                assert select('first') == 11
+                with other.record({twin.__code__: 'SECOND'}):
+                    assert twin('1', 'x') == 5
+                assert select('first') == 11
+        assert twin('1', 'x') == 5
+        assert seen == expected * 3
+        assert reach.hits[('DéjàVu', 9)] == {'named'} and not reach.issues and not runtime.issues
+        assert any('another tool' in issue for issue in other.issues)
+    finally:
+        for tool, flag in ((first, mon.events.INSTRUCTION), (second, mon.events.PY_START)):
+            mon.set_local_events(tool, twin.__code__, 0)
+            mon.register_callback(tool, flag, None)
+            mon.free_tool_id(tool)
+
+
 def test_handler_reach_ignores_private_stale_thread_and_outside_calls(tmp_path):
     select, _, sites = _handler_program()
     with HandlerReach(Runtime(tmp_path, previous={})) as reach:

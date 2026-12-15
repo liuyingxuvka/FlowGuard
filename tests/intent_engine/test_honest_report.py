@@ -94,6 +94,13 @@ def test_native_internal_error_keeps_its_origin_and_the_pytest_exit(tmp_path, ho
     assert any('Traceback (most recent call last)' in row for row in shown)
 
 
+def _attribute_failure():
+    """The interpreter's exact diagnostic for a failed write, independently of the recorder."""
+    with pytest.raises(AttributeError) as caught:
+        object().unrecorded_arguments = False
+    return f'AttributeError: {caught.value}'
+
+
 def test_recorder_internal_error_keeps_the_current_item_and_earlier_complete_run(tmp_path):
     cfg = _project(tmp_path, {'tests/test_solo.py': '''
         def test_passed():
@@ -123,8 +130,9 @@ def test_recorder_internal_error_keeps_the_current_item_and_earlier_complete_run
     native = _native_internal_run(tmp_path, '-k', 'not filtered', guarded=False)
     guarded = _native_internal_run(tmp_path, '-k', 'not filtered', '--junitxml=run.xml')
     assert guarded.returncode == native.returncode == 3, guarded.stdout
-    error = "AttributeError: 'object' object has no attribute 'unrecorded_arguments'"
-    assert 'INTERNALERROR> ' + error in native.stdout and 'INTERNALERROR> ' + error in guarded.stdout
+    error = _attribute_failure()
+    for output in (native.stdout, guarded.stdout):
+        assert 'INTERNALERROR> ' + error in output.splitlines()
     title, tests, red = cli.block(guarded)
     assert tests == ('tests: 2 of 3 selected ran, 0 failed; 1 selected test did not run; '
                      '1 deselected (-k not filtered) not run; '
@@ -195,9 +203,10 @@ def test_native_internal_error_preserves_the_comparison_already_reached(tmp_path
     native = _native_internal_run(tmp_path, guarded=False)
     guarded = _native_internal_run(tmp_path)
     assert guarded.returncode == native.returncode == 3, guarded.stdout
-    error = "AttributeError: 'object' object has no attribute 'unrecorded_arguments'" if own else \
+    error = _attribute_failure() if own else \
         'RuntimeError: project teardown hook failed'
-    assert 'INTERNALERROR> ' + error in native.stdout and 'INTERNALERROR> ' + error in guarded.stdout
+    for output in (native.stdout, guarded.stdout):
+        assert 'INTERNALERROR> ' + error in output.splitlines()
 
     title, tests, *findings = cli.block(guarded)
     assert f'(since {full["baseline"][:7]}' in title
