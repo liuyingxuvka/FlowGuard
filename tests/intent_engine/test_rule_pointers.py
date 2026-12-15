@@ -162,8 +162,26 @@ def test_exact_selector_is_visible_from_code_and_not_other_functions(tmp_path, c
         shown = _show(root, capsys, query)
         assert 'calibrated_by=tests/test_cases.py::test_cold' in shown and 'name only' in shown, shown
     assert 'test_cold' not in _show(root, capsys, 'core.py:other')
+    reverse = _show(root, capsys, 'tests/test_cases.py::test_cold')
+    assert 'test link for GATE at core.py:accept (name only)' in reverse, reverse
     _write(root, {'tests/test_cases.py': 'def test_another(): pass\n'})
     assert 'input problem' in _show(root, capsys, 'core.py:accept')
+    stale = _show(root, capsys, 'tests/test_cases.py::test_cold')
+    assert 'input problem' in stale and 'test link for GATE at core.py:accept' in stale
+
+
+def test_exact_parameter_links_do_not_mix_test_inputs_or_hand_out_authority(tmp_path, capsys):
+    root = _tree(tmp_path, **{
+        'core.py': '# flowguard: same COLD(n) calibrated_by=tests/test_cases.py::test_limit[cold]\n'
+                   'def low(n): return n < 0\n'
+                   '# flowguard: same HOT(n) calibrated_by=tests/test_cases.py::test_limit[hot]\n'
+                   'def high(n): return n > 0\n',
+        'tests/test_cases.py': 'def test_limit(sample): pass\n',
+    })
+    shown = _show(root, capsys, 'tests/test_cases.py::test_limit[cold]')
+    assert 'test link for COLD at core.py:low (name only)' in shown, shown
+    assert 'test link for HOT' not in shown and 'passed' not in shown
+    assert 'test link for COLD' not in _show(root, capsys, 'tests/test_cases.py::test_limit[other]')
 
 
 def test_ambiguous_name_is_not_a_shared_decision(tmp_path, capsys):
@@ -209,6 +227,27 @@ def test_ordinary_vitest_title_is_a_lookup_hint_only(tmp_path, capsys):
     shown = _show(root, capsys, 'rule.sample')
     assert 'test link web/x.spec.ts::writes > blank input (name only)' in shown, shown
     assert 'site web/' not in shown and 'no direct intent citation' in shown
+    reverse = _show(root, capsys, 'web/x.spec.ts::writes > blank input')
+    assert 'test link for rule.sample (name only)' in reverse, reverse
+    assert all(label not in reverse for label in ('input problem', 'not on the map', 'governs this', 'passed'))
+    other = _show(root, capsys, 'web/x.spec.ts::reads > blank input')
+    assert 'test link for rule.sample' not in other
+
+
+def test_historical_guidance_does_not_override_the_current_decision(tmp_path, capsys):
+    from flowguard.map.requests import store_request
+
+    code = '# flowguard: rule sample\ndef available(): return 3\n'
+    root = _tree(tmp_path, **{'app.py': code})
+    _write(root, {'app.py': code.replace('3', '4')})
+    output, _ = _static(root, capsys)
+    assert 'Keep it.' in output
+    store_request(root, b'Apply the new rule.', identifier='R2', supersedes=['R1'])
+    shown = _show(root, capsys, 'app.py:available')
+    assert 'rule.sample governs this: its source does not hold' in shown, shown
+    assert 'Keep it.' not in shown and 'keep to these words' not in shown, shown
+    assert 'rule.sample' in shown and 'show --last' in shown
+    assert 'Keep it.' in _show(root, capsys, '--last')
 
 
 def test_compact_scope_is_current_on_first_lookup_and_after_removal(tmp_path, capsys):
@@ -341,6 +380,35 @@ def test_governed_function_and_test_name_can_be_followed_both_ways(tmp_path, cap
     reverse = _show(root, capsys, 'tests/test_card.py:TestCard.test_edges')
     assert 'test link for rule.sample' in reverse
     assert 'rule.sample governs this' not in reverse
+    copied = _show(root, capsys, 'tests/test_card.py::TestCard::test_edges')
+    assert 'test link for rule.sample (name only)' in copied, copied
+    assert 'rule.sample governs this' not in copied
+    for wrong in ('tests/test_card.py::Other::test_edges', 'other.py::TestCard::test_edges'):
+        assert 'test link for rule.sample' not in _show(root, capsys, wrong)
+
+
+def test_an_executable_citation_shows_no_superseded_summary_at_the_function(tmp_path, capsys):
+    from flowguard.map.requests import store_request
+
+    root = _tree(tmp_path, **{
+        'window.py': '# flowguard: same WINDOW\ndef available(days): return days <= 3\n',
+        'tests/intent/window.py': '''
+            from flowguard.intent import rule
+
+            @rule('LIMIT', decides='availability', source='rule.sample', fields={'days': int}, anchor='WINDOW')
+            def LIMIT(days):
+                return days <= 3
+        ''',
+    })
+    before = _show(root, capsys, 'window.py:available')
+    assert 'rule.sample (AI summary): Preserve the boundary.' in before, before
+    store_request(root, b'Use the new boundary.', identifier='R2', supersedes=['R1'])
+    for query in ('window.py:available', 'window.py', 'WINDOW'):
+        shown = _show(root, capsys, query)
+        assert 'rule.sample (source R1 does not hold)' in shown, shown
+        assert 'python -m flowguard show rule.sample' in shown
+        assert 'Preserve the boundary.' not in shown
+    assert 'R1 is superseded by R2' in _show(root, capsys, 'rule.sample')
 
 
 def test_function_selector_survives_a_field_with_the_same_spelling(tmp_path, capsys):

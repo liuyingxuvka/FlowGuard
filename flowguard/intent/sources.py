@@ -15,7 +15,7 @@ import tomllib
 from .api import IntentError
 from flowguard.map.requests import (REQUEST_DIR, RETIRED_DIR, added_requests, added_since, exact_quote, offer_path,
                                     quote_matches, read_offer_bytes, read_request_bytes, request_states, requests_elsewhere,
-                                    sidecar_fields)
+                                    RETIRE_UNVERIFIED, sidecar_fields, uncertain_retirement)
 from flowguard.map.common import (content_digest, decode_text, document_text, git_blob, git_common_directory, git_head,
                                   git_run, normalize_newlines, sha256_bytes)
 from flowguard.structure.readers.registry import RETIRED_SOURCE_REASON, RETIRED_SOURCE_STEP, retired_source
@@ -935,6 +935,10 @@ class Wording:
     holds: bool | None = None   # the source holds (`catalog_authority`); None where nobody judged it: the text differs
                                 # from its request's words, which alone decides that it is a summary
     unverified: bool = False   # the stored quote holds, but its original is beyond the available Git history
+    retire_unverified: bool = False  # a possible withdrawal precludes presenting even a stored quote as guidance
+
+    def source_problem(self):
+        return RETIRE_UNVERIFIED if self.retire_unverified else SOURCE_FAILS
 
     def origin(self):
         """Where the source's words come from: `R5`, `the option R23 picked` or `docs/x.md`."""
@@ -966,7 +970,7 @@ class Wording:
             marks.append(f'{count} place' if count == 1 else f'{count} places')
         head = f'rule.{self.rule.id}: ' + (f'[{", ".join(marks)}] ' if marks else '')
         if self.holds is False:
-            return head + SOURCE_FAILS + ' (see --full)'
+            return head + self.source_problem() + ' (see --full)'
         text = self.rule.text
         if self.request_quote:
             label = head + self.quote_notice()
@@ -979,6 +983,8 @@ class Wording:
         """`show rules`'s line of the text, above the source line that quotes the words: `text (the owner's words,
         R5): "words"`, or `summary (AI wording; ...): words` saying whose the quote below is: the owner's, the agent's
         option the owner picked, a document's, or none where the source does not hold."""
+        if self.retire_unverified:
+            return f'{self.origin()}: {RETIRE_UNVERIFIED}'
         if self.request_quote:
             rid = self.source.rids[0]
             whose = f'stored words, {rid}; {ORIGINAL_UNVERIFIED}' if self.unverified else f"the owner's words, {rid}"
@@ -998,6 +1004,8 @@ class Wording:
     def added(self):
         """The `recorded:` item of a rule this task added, its source judged (`holds`): `rule.no-timing added (AI
         summary of R5; quote verified)`, `(... quote does not hold)`, or `(the owner's words from R5; quote verified)`."""
+        if self.retire_unverified:
+            return f'rule.{self.rule.id} added ({self.origin()}; {RETIRE_UNVERIFIED})'
         state = 'quote verified' if self.holds else 'quote does not hold'
         if self.unverified:
             state = f'quote found; {ORIGINAL_UNVERIFIED}'
@@ -1067,12 +1075,15 @@ def _quotes_owner(rule, source):
     return source.kind == 'request' and rule.text == source.quote
 
 
-def wording(rule, source, holds, archive):
+def wording(rule, source, holds, archive, *, brief=False):
     """Classify a rule's text for the brief, show and record notices. Only a text equal to a verified request
     quote is the owner's own wording. A selected option or document quote remains an AI summary even if it matches
     the rule text. The caller passes None when it did not need to verify the source to classify the text."""
-    row = archive.row(source.rids[0]) if holds and source.rids else None
-    return Wording(rule, source, _quotes_owner(rule, source) and bool(holds), holds, bool(row and row['unverified']))
+    row = archive.row(source.rids[0]) if holds is not None and source.rids else None
+    if uncertain_retirement(row):
+        return Wording(rule, source, False, False, retire_unverified=True)
+    unverified = bool(row and row['unverified'] and (holds or brief))
+    return Wording(rule, source, _quotes_owner(rule, source) and bool(holds), holds, unverified)
 
 
 def rule_wordings(rules, cfg, *, brief=False, documents=False):
@@ -1081,18 +1092,15 @@ def rule_wordings(rules, cfg, *, brief=False, documents=False):
     checks = {source.text: source for rule, source in entries if _quotes_owner(rule, source)
               or brief and (source.rids or rule.every_task) or documents and source.kind == 'doc'}
     verified = {}
+    archive = None
     if checks:
         archive = Archive(cfg.root) if brief else shared_archive(cfg.root)
         archive.read([source.rids[0] for source in checks.values() if source.rids])
         for text, source in checks.items():
-            holds, _ = catalog_authority(source, cfg, archive)
-            row = archive.row(source.rids[0]) if source.rids else None
-            unverified = bool(row and row['unverified'] and (holds or brief))
-            verified[text] = holds, unverified
+            verified[text] = catalog_authority(source, cfg, archive)[0]
     for rule, source in entries:
-        exact = _quotes_owner(rule, source)
-        holds, unverified = verified.get(source.text, (None, False)) if exact or brief or documents else (None, False)
-        yield Wording(rule, source, exact and bool(holds), holds, unverified)
+        holds = verified.get(source.text) if _quotes_owner(rule, source) or brief or documents else None
+        yield wording(rule, source, holds, archive, brief=brief)
 
 
 def cited(src, cfg, found=None):

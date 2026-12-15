@@ -209,6 +209,39 @@ def test_show_without_original_fact_keeps_sidecar_comparison(tmp_path, capsys):
     assert code == 2 and not output and 'stored original is not verified' in errors
 
 
+@pytest.mark.parametrize('replaced', [False, True])
+def test_uncertain_retirement_does_not_become_an_instruction_on_another_machine(tmp_path, capsys, replaced):
+    from flowguard.map.requests import retire_request, store_request
+
+    store_request(tmp_path, b'Draft text.', identifier='R2')
+    if replaced:
+        store_request(tmp_path, b'Use different words.', identifier='R3', supersedes=['R2'])
+    retire_request(tmp_path, 'R2')
+    copied = tmp_path / 'copy'
+    shutil.copytree(tmp_path / '.flowguard/requests', copied / '.flowguard/requests')
+    (copied / '.flowguard/rules.toml').write_text(
+        """[rule.export]
+text = "Draft text."
+source = 'R2 "Draft text."'
+""")
+    for command in (('show', 'R2'), ('show', 'rule.export'), ('show', 'rules'), ('show', 'rules', '--full'),
+                    ('new-task',)):
+        status, shown, errors = call(copied, capsys, *command)
+        assert (status, errors) == (0, ''), (command, shown)
+        assert 'retire record unverified' in shown, (command, shown)
+        assert all(label not in shown for label in ('Draft text.', 'RETIRED R2', 'quote found in R2')), shown
+    from flowguard.intent import docs
+    from flowguard.intent.config import load_config
+
+    with (copied / '.flowguard/rules.toml').open('a') as stream:
+        stream.write('every_task = true\n')
+    region, count = docs.owner_region(load_config(copied))
+    assert count == 1 and 'retire record unverified' in region and 'Draft text.' not in region
+    assert ' (rule.export; retire record unverified)' in region
+    if replaced:
+        assert 'superseded by R3' in call(copied, capsys, 'show', 'rule.export')[1]
+
+
 def test_show_replacement_links_do_not_choose_an_authority_or_revive_retired_words(tmp_path, capsys):
     from flowguard.map.requests import retire_request, store_request
 

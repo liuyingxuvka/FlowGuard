@@ -21,7 +21,7 @@ from flowguard import __version__
 from flowguard.map.common import ClosedOutputPipe, MapError, command_steps, document_text, git_files, git_read_scope, timed_step
 from flowguard.map.records import NO_ORIGINAL_FACT
 from flowguard.map.requests import (REQUEST_ID, owner_words, read_offer_bytes, read_request_bytes, request_checkout_lines,
-                                    request_state, retire_request, store_choice, store_request)
+                                    request_state, retire_request, store_choice, store_request, uncertain_retirement)
 from flowguard.structure import build
 from flowguard.structure.query import may_share, tokens
 from flowguard.structure.store import RemovedConfigKey
@@ -683,6 +683,29 @@ def _linked_tests(graph, index, node):
         yield f'input problem at {place}: calibrated_by {reason}'
 
 
+def _test_link_lines(entries, selector):
+    return [f'test link for rule.{key} (name only)' for key, tests in entries.test_links.items() if selector in tests]
+
+
+def _test_link_target(graph, index, entries, query):
+    """Follow a printed selector exactly. A declaration cannot prove collection or an assertion."""
+    from ..structure.readers.registry import language_for
+    from .sources import named_test
+
+    matches = [a for a in index.entries if a.calibrated_by == query]
+    rules = _test_link_lines(entries, query)
+    if not matches and not rules:
+        return None, []
+    lines = list(dict.fromkeys(f'test link for {a.name} at {a.file}:{a.qual} (name only)' for a in matches))
+    if language_for(query.partition('::')[0]) != 'python':
+        return None, lines + rules
+    target, problem = named_test(graph, query)
+    if problem:
+        lines.append(f'input problem at {query}: {problem}')
+        lines.extend(rules)
+    return target, lines
+
+
 def _source_pointers(index, references, graph, *, full=False):
     anchors = _anchor_targets(index, references, graph)
     lines = []
@@ -815,6 +838,10 @@ def _source_lines(source, valid, reason, archive, *, label_quote=False):
     as entered for repair. Verified rule quotes name whose words they are."""
     from .sources import CHOICE_NOTE, quote_label
     row = archive.row(source.rids[0]) if source.kind in ('request', 'picked') else None
+    if uncertain_retirement(row):
+        later = ', '.join(row['superseded_by'])
+        note = f'; superseded by {later}' if later else ''
+        return [f'    source: {row["id"]} ({row["retire_note"]}{note})']
     if not valid:
         verdict = f'(does not hold: {reason})'
     elif row and row['unverified']:
@@ -1219,13 +1246,12 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
         lines.extend(_linked_tests(graph, index, located))
         if found.test_links:
             selector = '::'.join((located['file'], *located['qual'].split('.')))
-            lines.extend(f'test link for rule.{key} (name only)' for key, tests in found.test_links.items()
-                         if selector in tests)
+            lines.extend(_test_link_lines(found, selector))
     governed, nearby = _catalog_site_context(graph, found, path, located, site)
     lines += list(_governing_rule_lines(cfg, found, governed)) if governed else []
     visible_rules = [rule for rule in found.rules.values()
                      if f'rule.{rule.id}' not in governed and (rule.id in cited or quoted(rule.source))]
-    lines += [_rule_line(said, pointer=True) for said in rule_wordings(visible_rules, cfg)]
+    lines += [_rule_line(said, pointer=True) for said in rule_wordings(visible_rules, cfg, brief=True, documents=True)]
     already = {*governed, *(f'rule.{rule.id}' for rule in visible_rules), *(f'known.{entry.id}' for entry in listed)}
     lines += [f'nearby {name}: {"; ".join(edges)} (python -m flowguard show {name})'
               for name, edges in nearby.items() if name not in already]
@@ -1289,7 +1315,13 @@ def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=N
                   if not line['name'].startswith(('known.', 'docs:reference:'))
                   and (line['function'] in methods or any(site_names(place) for place in line['places']))}.values())
     shown = found if full else found[:FINDINGS_SHOWN]
-    lines = [f'{line["kind"]} (last run): {line["text"]}' + (f' -> {line["step"]}' if line['step'] else '') for line in shown]
+    lines = []
+    for line in shown:
+        if line['kind'] == 'impact' and line['name'].startswith('rule.'):
+            # The record can predate a replacement. Keep its instructions with the historical report.
+            lines.append(f'impact (last run): {line["name"]} -> python -m flowguard show --last')
+        else:
+            lines.append(f'{line["kind"]} (last run): {line["text"]}' + (f' -> {line["step"]}' if line['step'] else ''))
     if len(shown) < len(found):
         if hidden is not None:
             hidden.append(len(found) - len(shown))
@@ -1995,7 +2027,7 @@ def show(cfg, query=None, *, full=False, last=False):
                 print(f'also a catalog rule: python -m flowguard show rule.{query}')
             row = request_state(cfg.root, query)
             if row and not row.get('edited') and not row.get('invalid'):
-                if row.get('retired') or row['retire_note'].startswith('retire record unverified:'):
+                if row.get('retired') or uncertain_retirement(row):
                     title = (f'RETIRED {query}: not the owner\'s words; original bytes remain in the archive.'
                              if row['retired'] else f'{query}: {row["retire_note"]}')
                     print(title, *_request_links(cfg, row, full), sep='\n')
@@ -2098,6 +2130,16 @@ def show(cfg, query=None, *, full=False, last=False):
         file = _repository_path(cfg, spot) if location else None
         site = path is None and file is not None and (cfg.root / file).is_file()
         target = _file_view_node(graph, file, name) if site else None
+        # Accept an exact test link as printed, including a method in a test class.
+        test_links = []
+        if path is None and not site and '::' in query:
+            target, test_links = _test_link_target(graph, index, entries, query)
+            if target:
+                file, name, site = target['file'], target['qual'], True
+            elif test_links:
+                from .differences import display
+                display('\n'.join([f'show {query}', *([notice] if notice else []), *test_links]))
+                return 0
         # Actual nodes win even with punctuation in their names, such as <anonymous@2,23>.
         sentence = not target and _sentence(name)
         locator = bool(location and not sentence and language_for(spot))
@@ -2131,7 +2173,7 @@ def show(cfg, query=None, *, full=False, last=False):
         # a site query, a map id and a module or document view began with their node or module line, the Map line in
         # their middle).
         opening = [f'show {query}' + (f' (read as {dotted[1]})' if dotted else ''), *([notice] if notice else []),
-                   *concerning, *sections]
+                   *test_links, *concerning, *sections]
         if anchors:
             display('\n'.join(opening))
             print('\n'.join(pointers))

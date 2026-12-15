@@ -219,6 +219,9 @@ def _owner_rows(cfg, rules, *, revision=None, wordings=()):
         else:
             holds, _ = sources.catalog_authority(source, cfg, archive, revision=revision)
             said = sources.wording(rule, source, holds, archive)
+        if revision is None and said.retire_unverified:
+            yield (f'- Check the source before relying on this rule (rule.{rule.id}; {said.source_problem()})',)
+            continue
         quote = json.dumps(source.quote, ensure_ascii=False)[1:-1]
         label = sources.quote_label(replace(source, quote=quote), holds)
         labels = (label,)

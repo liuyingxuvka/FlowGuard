@@ -6103,7 +6103,7 @@ def test_a_red_rule_citing_an_option_the_owner_did_not_pick_prints_it_as_written
 
 # ---- a vitest preparation that waited for another run's write to the cache (round A of 5.1, PTWF-2) ----------
 
-WAITED = re.compile(r'; waited (\d+) s for \.flowguard/cache/(?:map|task)\.sqlite \(another FlowGuard run was writing it\); [0-9.]+ s$')
+WAITED = re.compile(r'; waited (\d+) s for \.flowguard/cache/(map|task)\.sqlite \(another FlowGuard run was writing it\); [0-9.]+ s$')
 
 
 def _over(package, test):
@@ -6171,42 +6171,63 @@ def test_both_packages_whose_preparations_waited_for_the_cache_say_so_each(tmp_p
     api's first line said it waited (the Planning Tool shape, 3 of 3 rounds with real vitest). Forced here: web prepares
     behind one holder, in a process of its own as vitest starts it, while api builds the plan; then api notes its start
     behind another. Each package's waits are in its own slot of the last runs, and the plan web's run reads stays."""
+    from contextlib import closing
+    import sqlite3
+    import threading
     from flowguard.intent import vitest
     from flowguard.map import common
-    from tests.structure.test_transactions import holding
     root = _two_packages(tmp_path / 'pt')
     assert _flowguard(root, 'check', '--static')[0] == 0
     for package in ('web', 'api'):
         (root / f'{package}/src/limit.ts').write_text(_over(package, '>= 3'), encoding='utf-8', newline='\n')
     monkeypatch.setattr(common, 'CACHE_NOTICE', 0.5)
-    built, prepared, holders = vitest.plan, {}, []
+    built, prepared = vitest.plan, {}
     boot = ('import sys\nfrom flowguard.map import common\ncommon.CACHE_NOTICE = 0.5\n'
             'from flowguard.intent.vitest import main\nraise SystemExit(main(sys.argv[1:]))\n')
     def plan(*args, **kwargs):
         # api builds the plan: web's preparation runs meanwhile, behind a holder
-        holder = holding(root / '.flowguard/cache/map.sqlite', 'IMMEDIATE', 1.5)
-        try:
-            run = subprocess.run([sys.executable, '-c', boot, 'prepare', '--root', str(root), '--package', str(root / 'web')],
-                                 cwd=root, capture_output=True, encoding='utf-8', timeout=120, env=_environment())
-        finally:
-            holder.communicate(timeout=30)
-        assert run.returncode == 0 and 'flowguard: waiting for ' in run.stderr, run.stdout + run.stderr
-        prepared['web'] = json.loads(run.stdout.splitlines()[-1])
+        # Keep the write lock until web actually encounters it. A fixed delay can expire during imports.
+        with closing(sqlite3.connect(root / '.flowguard/cache/map.sqlite')) as holder:
+            holder.execute('BEGIN IMMEDIATE')
+            command = [sys.executable, '-c', boot, 'prepare', '--root', str(root), '--package', str(root / 'web')]
+            with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  encoding='utf-8', env=_environment()) as child:
+                watchdog = threading.Timer(120, child.kill)
+                watchdog.start()
+                try:
+                    notes = []
+                    for line in child.stderr:
+                        notes.append(line)
+                        if line.startswith('flowguard: waiting for ') and 'map.sqlite (' in line:
+                            holder.rollback()
+                            break
+                    stdout, stderr = child.communicate()
+                finally:
+                    watchdog.cancel()
+                    watchdog.join()
+                stderr = ''.join(notes) + stderr
+                assert child.returncode == 0 and 'flowguard: waiting for ' in stderr, stdout + stderr
+        prepared['web'] = json.loads(stdout.splitlines()[-1])
         data = built(*args, **kwargs)
-        holders.append(holding(root / '.flowguard/cache/task.sqlite', 'IMMEDIATE', 1.5))     # what api's start waits for
+        task.execute('BEGIN IMMEDIATE')  # what api's start waits for
         return data
     monkeypatch.setattr(vitest, 'plan', plan)
-    try:
+    task_path = root / '.flowguard/cache/task.sqlite'
+    with closing(sqlite3.connect(task_path, check_same_thread=False)) as task, monkeypatch.context() as wait:
+        announce = common._waiting
+        def release_after_notice(path):
+            announce(path)
+            if path.samefile(task_path):
+                task.rollback()
+        wait.setattr(common, '_waiting', release_after_notice)
         api = vitest.prepare(str(root), str(root / 'api'))
-    finally:
-        for holder in holders:
-            holder.communicate(timeout=30)
     web = prepared['web']
     assert api['status'] == web['status'] == 'on' and api['plan'] == web['plan'] and Path(web['plan']).is_file(), (api, web)
     titles = _titles(root, tmp_path, monkeypatch, capsys, web['plan'], 1)
     for package, title in titles.items():
         found = WAITED.search(title)
         assert found and int(found[1]) <= 2, (package, titles)
+        assert found[2] == {'web': 'map', 'api': 'task'}[package], (package, titles)
 
 
 def test_a_package_whose_preparation_did_not_wait_says_none_when_another_prepares_meanwhile(tmp_path, monkeypatch, capsys):

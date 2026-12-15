@@ -534,12 +534,20 @@ def _receipt_retirement(root, identifier, common, digest):
     return False, ''
 
 
+RETIRE_UNVERIFIED = 'retire record unverified'
+
+
+def uncertain_retirement(row):
+    """The checkout cannot prove whether the archived words were withdrawn."""
+    return bool(row and row.get('retire_note', '').startswith(RETIRE_UNVERIFIED + ':'))
+
+
 def _retirement(root, identifier, retired, common, item):
     kind, problem = retired.get(identifier, ('absent', None))
     if kind in (None, 'edited', 'unreadable'):
         return True, problem or ''
     if kind == 'unverified':
-        return False, 'retire record unverified: ' + problem
+        return False, RETIRE_UNVERIFIED + ': ' + problem
     if kind == 'missing' and common is not None:
         # A committed retirement remains independent of the damaged checkout copy.
         original = first_committed_bytes(root, RETIRED_DIR / (identifier + '.json'))
@@ -694,7 +702,7 @@ def validate_request_links(root: Path, links) -> None:
         if row['retired']:
             raise MapError(f"request_retired: {identifier} was retired as not the owner's words ({retired.as_posix()}); "
                            "quote or link the owner's own words")
-        if row['retire_note'].startswith('retire record unverified:'):
+        if uncertain_retirement(row):
             raise MapError(f"request_retired: {identifier}: {row['retire_note']}")
         for path, code in ((body, 'owner_text_edited'), (meta, 'request_meta_edited')):
             try:

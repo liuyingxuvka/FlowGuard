@@ -203,9 +203,9 @@ def _known_sites(entry, touched_functions, touched_files):
 def _rule_site_quote(said, name):
     source = said.source
     total = len(said.rule.sites)
-    exact = quote_label(source, holds=said.holds)
     if not said.holds:
-        return RuleSiteQuote(total, exact, '')
+        return RuleSiteQuote(total, said.source_problem(), '')
+    exact = quote_label(source)
     path = source.path if source.kind == 'doc' else ''
     if path:
         origin = f'doc {path}'
