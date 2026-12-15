@@ -1,0 +1,13 @@
+{
+  "base_commit": "f20536aa91921ba8c1752c7eaed489a2521e8d3e",
+  "source_head": "f20536aa91921ba8c1752c7eaed489a2521e8d3e",
+  "source_head_tree": "d375285da08a857f5e42eb542fabae76464199da",
+  "staged_tree": "c03c776c25dc0ecda94f8611e7d4b2d2d1d1f435",
+  "sha256": {
+    "materials/u1b/first.receipt": "5480a125351e769927ac4983a782d8db0f0e40ae0734a2c996d58e3111fa4979",
+    "materials/u1b/red-extra.receipt": "4afad0dc637859f239bcca00e6cbbaa929be092d1db935128d1eb1cbb11c9449",
+    "materials/u1b/red.receipt": "7123aaf5365d4b5e9ef2aedd21900b739732b8feaff181491da754cb1f8e0575",
+    "materials/u1b/second.receipt": "3b50f6e60a757df1ce59fe7fa7f23f494d3e624892d2c8982477d2c5e4cde95b",
+    "recover-index.py": "83c092ff9954d81ff15eacd7eec0a0d1d6f1595fc4689df37a960c44c005828d"
+  }
+}
