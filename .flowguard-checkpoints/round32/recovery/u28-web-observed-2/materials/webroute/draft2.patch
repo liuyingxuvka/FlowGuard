@@ -1,0 +1,727 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index a53b52dc3997c54c801097c671667cce6b833e9f..8b7f28b3daca29b4e8a0f1ba6e237d5ed9265ff3 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -21,2 +21,2 @@ description: Give a coding AI a read-only project check and guard agreements in
+-   To pin the source, see the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest).
+-   Use its pinned command or the full source commit in place of the tag.
++   To pin the source, use the [release command](https://github.com/liuyingxuvka/FlowGuard/releases/latest)
++   or replace the tag with the full commit.
+@@ -33,3 +33,3 @@ description: Give a coding AI a read-only project check and guard agreements in
+-   Check named locations in the source as soon as either command finds one. Explain up to three verified
+-   risks in plain language, or what you checked if there are fewer. Same-name and shared-write findings are leads. The copy has
+-   no Git baseline. Static checks cannot prove test coverage. Delete the copy afterward.
++   Inspect named locations as they appear. Explain up to three verified risks in plain language and what you checked.
++   Same-name and shared-write findings are leads. The copy has no Git baseline. Static checks cannot prove
++   test coverage. Delete the copy.
+@@ -50,2 +50,2 @@ Runs without source changes can show a nonblocking standing backlog. Leave unrel
+-Follow up on named unverified agreements, unchecked ledger files and agreements `not checked in this run`.
+-Run the relevant tests or inspect that code. FlowGuard compares agreements; ordinary tests guard the rest.
++Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`.
++TS/JS rules need the Vitest adapter and real synchronous JSON test calls (up to 20 distinct inputs per function).
+@@ -54 +54 @@ Report every `loosened` and `recorded:` line to the owner.
+-Cover one-place bug fixes with ordinary regression tests outside agreements.
++Cover fixes outside agreements with ordinary tests.
+@@ -56,2 +56,2 @@ Cover one-place bug fixes with ordinary regression tests outside agreements.
+-Handle commands for the owner. Do not model the development task. Use `show "what it decides"` before adding
+-a copy. Put independent rules in real test context. Archive only actual owner words. AI handoffs keep their authorship.
++Run commands for the owner. Do not model the development task. Use `show "what it decides"` before adding
++a copy. Put independent rules in real test context. Archive only the owner's words. Credit AI handoffs to AI.
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index e806f0ed3ca3c632ad192c943babf167485580ab..be9de626b50ac06fed517e735996e9f712858e4c 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -177 +177,3 @@ red: same ACCEPT: on days=4: the reference orders.py:accept returns False, order
+-A newly written document is provisional evidence, not independent confirmation. A rule runs only Python functions: bound to a TS/JS function it is red, and TS/JS copies are compared by `same` alone. The shortest comment is `# flowguard: same ACCEPT`; input and context roles are then read from the parameters.
++A new document is provisional evidence. In Python, `# flowguard: same ACCEPT` uses the parameters.
++For TS/JS, the Vitest adapter checks rules only on real synchronous test calls with JSON data
++(at most 20 distinct inputs per function). Pytest points there or asks for a manual check.
+diff --git a/docs/intent-guide.md b/docs/intent-guide.md
+index 032bcb29cf4cfd63953125f27d5ee449283ffad3..faf124b6fd2ecd24acebe7b81491890278680ccb 100644
+--- a/docs/intent-guide.md
++++ b/docs/intent-guide.md
+@@ -101 +101,4 @@ counts, then the callers' names. Where no form fits, as with long names, nothing
+-Grey is not a pass. A grey intent item has its own pytest outcome: `U` with `-q`, `UNVERIFIED` with `-v`, `N unverified` in the summary; the exit status does not change, and no warning, skip or xfail is used. In the block every grey item, and every comparison that was due but could not run sealed, is summed up in one `not compared` line whose reasons `show --last` lists.
++Grey is not a pass. A grey intent item has its own pytest outcome (`U` with `-q`, `UNVERIFIED` with `-v`,
++`N unverified` in the summary). The exit status does not change. A direct TS/JS rule binding appears under
++`not checked in this run` with the route to check it. Other grey items and comparisons that could not run
++sealed share one `not compared` line. See `show --last` for the reasons.
+@@ -103 +106,4 @@ A changed agreement function that can no longer run in the closed environment (a
+-`check --all` fails a grey rule or Flow whose source quotes the owner's words, with the step `restore observability so the rule is checked again`, or the source's own step when a record it cites is no text, and nothing exempts it: the `[unverified]` section of `.flowguard/ledger.toml` that did was removed in 5.0 (see Fallback ledger).
++`check --all` fails a grey rule or Flow that quotes the owner's words. The step is `restore observability so the rule is checked again`
++or the source's own step when a cited record is unreadable. A TS/JS transfer is nonblocking only when every Python
++item passed, including the source, and each remaining item identifies its exact web function. This does not
++establish that Vitest ran. The old `[unverified]` ledger section was removed in 5.0.
+@@ -266 +272,6 @@ A declaration's view and the catalog entry show up to three literal row inputs p
+-A rule runs only Python functions: one bound to a TS/JS function is red (`... is not Python: a rule runs only Python functions`), and TS/JS copies are compared by `same` alone. A rule bound to an anchor (`anchor="NAME"`) reads its fields, in this order:
++For a TS/JS `same` function, the Vitest adapter checks a rule only against calls the project's tests make
++to that function. It needs synchronous calls with JSON data and records at most 20 distinct inputs per function.
++Inputs replayed for a copy comparison do not count. Pytest names the function and where to check it.
++Without the adapter, check it by hand.
++
++A rule bound to a Python anchor (`anchor="NAME"`) reads its fields in this order:
+diff --git a/flowguard/intent/anchors.py b/flowguard/intent/anchors.py
+index 3dfa6b50df98f48a76bab960f3daf218c1f10412..344ca4515aab7c939646c463afe15bf3a9ef97ef 100644
+--- a/flowguard/intent/anchors.py
++++ b/flowguard/intent/anchors.py
+@@ -132,0 +133,18 @@ def _constant_readers(change, sensors):
++def _declaration_changes(cfg, paths, baseline_bytes, *, additions=False, events=frozenset()):
++    """Compare declarations in edited intent files. Only an event edit can affect a flow in another file."""
++    from . import cache
++    edits = {file for file in paths if (cfg.root / file).is_relative_to(cfg.intent)
++             and not Path(file).name.startswith('_') and (cfg.root / file).is_file()}
++    if not edits and not events:
++        return
++    # A changed event can belong to a flow in an unchanged file. Otherwise read just the edited declarations.
++    now = None if events else {file: (cfg.root / file).read_bytes() for file in edits}
++    current = cache.scan(cfg, now, literal_sites=True, definitions=True)['rules']
++    before = {file: raw for file in edits if (raw := baseline_bytes(file)) is not None}
++    earlier = cache.scan(cfg, before, literal_sites=True, definitions=True)['rules'] if before else {}
++    for name, item in current.items():
++        changed = item['definition'] != earlier[name]['definition'] if name in earlier else additions
++        if changed or events.intersection(item.get('nodes', {}).values()):
++            yield name, item
++
++
+@@ -135 +153 @@ def _edited_declarations(change, index):
+-    from . import cache, signals
++    from . import signals
+@@ -144,9 +161,0 @@ def _edited_declarations(change, index):
+-    edits = {file for file in paths if (cfg.root / file).is_relative_to(cfg.intent)
+-             and not Path(file).name.startswith('_') and (cfg.root / file).is_file()}
+-    if not edits and not events:
+-        return []
+-    # A changed event can belong to a flow in an unchanged file. Otherwise read just the edited declarations.
+-    now = None if events else {file: (cfg.root / file).read_bytes() for file in edits}
+-    current = cache.scan(cfg, now, literal_sites=True, definitions=True)['rules']
+-    before = {file: raw for file in edits if (raw := change.graph._baseline_bytes(change.baseline, file)) is not None}
+-    earlier = cache.scan(cfg, before, literal_sites=True, definitions=True)['rules'] if before else {}
+@@ -154,4 +163,2 @@ def _edited_declarations(change, index):
+-    for name, item in current.items():
+-        changed = name in earlier and item['definition'] != earlier[name]['definition']
+-        if not changed and not events.intersection(item.get('nodes', {}).values()):
+-            continue
++    for name, item in _declaration_changes(cfg, paths, lambda file: change.graph._baseline_bytes(change.baseline, file),
++                                            events=events):
+diff --git a/flowguard/intent/api.py b/flowguard/intent/api.py
+index b56842d4b8c51eec43a2961f9e47c0e8c43cec29..08fad48c3042e5ca19f5712ef2d43ed5b7220a49 100644
+--- a/flowguard/intent/api.py
++++ b/flowguard/intent/api.py
+@@ -177,0 +178,7 @@ class _AnchorBinding:
++    @property
++    def vitest_home(self):
++        """A direct web binding can only observe calls in the project's own test process."""
++        from ..structure.readers.registry import ECMA, language_for
++        return (self.anchor is not None and not hasattr(self, 'scenario')
++                and language_for(self.anchor.file) in ECMA)
++
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 3949621527d3388a882c56ebd634f51b29498958..33aaa1d5cca0ce4be1b678c0141b1e736913fd9b 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2750,0 +2751,2 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
++    from .signals import web_rule_line
++    transfers = []
+@@ -2779 +2781,3 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
+-            if value.get('verdict') == 'grey':
++            if line := web_rule_line(model.rules.get(rid), value):
++                transfers.append(line)
++            elif value.get('verdict') == 'grey':
+@@ -2781,0 +2786 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
++    own.lines.extend(_agreement_steps(cfg, transfers))
+@@ -2971 +2976 @@ def check(cfg, *, everything=False, base=None):
+-        own.issues += issues + (_owner_rules_unverified(cfg, data) if everything else [])
++        own.issues += issues + (_owner_rules_unverified(cfg, data, model) if everything else [])
+@@ -3020 +3025 @@ def check(cfg, *, everything=False, base=None):
+-            checks = {item for group in data['results'].values() for item in group.get('items', {})}
++            checks = {item: result for group in data['results'].values() for item, result in group.get('items', {}).items()}
+@@ -3113,3 +3118,6 @@ def _agreement_steps(cfg, candidates):
+-        step = (signals.AGREEMENT_PLUGIN_STEP if wired else
+-                'check the other copies by hand' if line.name.startswith('same:') else
+-                'check this flow by hand' if line.name.startswith('flow:') else 'check this rule by hand')
++        if line.step == signals.VITEST_STEP:
++            step = signals.VITEST_STEP if wired else 'check it by hand'
++        else:
++            step = (signals.AGREEMENT_PLUGIN_STEP if wired else
++                    'check the other copies by hand' if line.name.startswith('same:') else
++                    'check this flow by hand' if line.name.startswith('flow:') else 'check this rule by hand')
+@@ -3554,4 +3562,3 @@ def _check(cfg, *, everything=False, base=None, reports=None, own=None):
+-def _owner_rules_unverified(cfg, data):
+-    """check --all: a rule quoting the owner's words that stays grey is red (D7), one finding per rule. Nothing exempts
+-    one: the ledger's [unverified] section, which did, was removed in 5.0. Its step restores observability, except for
+-    a rule grey because a record it cites is no text (`sources.unreadable_reason`): that source's own fact and step."""
++def _owner_rules_unverified(cfg, data, model=None):
++    """An unverified owner rule in check --all is red (D7). A web observation belongs to the project's Vitest run,
++    not this Python check. A record that isn't text gets its source's own fact and step."""
+@@ -3559 +3566 @@ def _owner_rules_unverified(cfg, data):
+-    from .signals import ascii_text, finding
++    from .signals import ascii_text, finding, web_handoff_complete, web_rule_line
+@@ -3564 +3571,8 @@ def _owner_rules_unverified(cfg, data):
+-        if _rule_colour(item, result) != 'grey':
++        colour = _rule_colour(item, result)
++        if colour in ('red', 'superseded'):
++            continue
++        rule = model.rules.get(rid) if model is not None else None
++        if rule and any(getattr(home, 'vitest_home', False) for home in rule.homes):
++            if web_handoff_complete(model, rule, result.get('items', {})):
++                continue
++        elif colour != 'grey':
+@@ -3572 +3586,2 @@ def _owner_rules_unverified(cfg, data):
+-        reasons = [ascii_text(message) for value in result.get('items', {}).values() for message in value.get('grey', ())]
++        reasons = [ascii_text(message) for value in result.get('items', {}).values()
++                   if not web_rule_line(rule, value) for message in value.get('grey', ())]
+diff --git a/flowguard/intent/engine.py b/flowguard/intent/engine.py
+index 7b9f482058a9e0935b1b91a6e2d56c55c8194027..16667471522b8b009c55eea467d732912b57d4f2 100644
+--- a/flowguard/intent/engine.py
++++ b/flowguard/intent/engine.py
+@@ -176,0 +177,2 @@ class Engine:
++            if getattr(home, 'vitest_home', False):
++                raise WitnessUnavailable(f'{child.id} home has no traceable Python function')
+@@ -385,0 +388,2 @@ class Engine:
++                    if getattr(h, 'vitest_home', False):
++                        continue
+@@ -712,0 +717 @@ class Engine:
++        from .loader import _refused
+@@ -714 +719,6 @@ class Engine:
+-        source, source_reason = source_state(self, rule, rule.quote)
++        if self.m.errors and _refused(self.m, rule) and any(getattr(h, 'vitest_home', False) for h in rule.homes):
++            # The load item owns the red. Re-parsing a refused source would interrupt the run and
++            # leave a previous transfer in the cache.
++            source, source_reason = 'grey', 'not run: fix the declaration load error for this decision'
++        else:
++            source, source_reason = source_state(self, rule, rule.quote)
+@@ -957 +967 @@ class Engine:
+-        if language_for(home.anchor.file) != 'python':
++        if language_for(home.anchor.file) != 'python' and not home.vitest_home:
+@@ -988,0 +999,6 @@ class Engine:
++        if isinstance(home, _AnchorBinding) and home.vitest_home:
++            from .loader import refused_decisions
++            from .signals import WEB_RULE
++            if rule.decides in refused_decisions(self.m):
++                return self._anchor_result(part, [], dict(unread='not run: fix the declaration load error for this decision'))
++            return self._anchor_result(part, [], dict(unread=WEB_RULE))
+diff --git a/flowguard/intent/history.py b/flowguard/intent/history.py
+index b157a9155893cc15f1fa51806657672d0c5a2921..7e570ba0489b88b251bcc629aeb29479665255ad 100644
+--- a/flowguard/intent/history.py
++++ b/flowguard/intent/history.py
+@@ -617,0 +618,2 @@ def self_confirmed(cfg, rule, engine):
++            if getattr(home, 'vitest_home', False):
++                continue  # a web binding cannot be imported as a Python module
+@@ -765,0 +768,3 @@ def _probe(root, rule, row, *, runtime=None):
++        elif getattr(home, 'vitest_home', False):
++            from .signals import WEB_RULE
++            answer.update(status='unknown', reason=WEB_RULE)
+diff --git a/flowguard/intent/loader.py b/flowguard/intent/loader.py
+index d1c326574175b7faeb56191c7de04021c6ef0a4d..532f56979d9f033aa4cfbb1200f331de5190dee1 100644
+--- a/flowguard/intent/loader.py
++++ b/flowguard/intent/loader.py
+@@ -234,0 +235,12 @@ def item_names(identifier, homes=(), kind='rule'):
++def _refused(model, declaration):
++    """A declaration refused at its own line has a load red. Neither test runner should try to judge it."""
++    return any(error['file'] == model.file_of[declaration.id] and error['line'] == declaration.line for error in model.errors)
++
++
++def refused_decisions(model):
++    """A decision needs all its predicates, even when the rejected one has no home of its own."""
++    if not model.errors:
++        return set()
++    return {rule.decides for rule in model.rules.values() if _refused(model, rule)}
++
++
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index 48670078063433b235b34f10b9a736589f6cb61e..1f4790d819213097dddbd78d44ccdcae520ffab6 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -30 +30 @@ from .engine import Engine
+-from .loader import load, scenario_plan_edges
++from .loader import _refused, load, scenario_plan_edges
+@@ -1707,0 +1708 @@ class Observations:
++            transfers = []
+@@ -1709 +1710,3 @@ class Observations:
+-                if result.get('verdict') == 'grey':
++                if line := signals.web_rule_line(model.rules.get(result.get('rule')), result):
++                    transfers.append(line)
++                elif result.get('verdict') == 'grey':
+@@ -1716,0 +1720,3 @@ class Observations:
++            if transfers:
++                from .cli import _agreement_steps
++                self.unreached.extend(_agreement_steps(self.cfg, transfers))
+@@ -3409,6 +3414,0 @@ def _internal_error(session, state, error=None):
+-def _refused(model, declaration):
+-    """Whether the loader refused `declaration` at its own line (`loader._validate`: its source does not parse, a field
+-    or a rule it names does not fit, ...): its load line is red, and no session check or record judges it."""
+-    return any(error['file'] == model.file_of[declaration.id] and error['line'] == declaration.line for error in model.errors)
+-
+-
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index 3b73b65413a0d0294dfac75624fe40d19d100516..2f4b2fb2eee3b986469923b483ea427129998989 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -44,0 +45,2 @@ AGREEMENT_PLUGIN_STEP = 'the project tests with the FlowGuard plugin compare the
++WEB_RULE = 'not run: a web rule needs a recorded call from the project tests'
++VITEST_STEP = "the project's Vitest run with the FlowGuard adapter checks it"
+@@ -1052 +1054 @@ def render_record_changes(lines, *, names=None, details=MORE):
+-_ROUTES = {AGREEMENT_PLUGIN_STEP: 'project tests', UNREACHED_STEP: 'run or add a test'}
++_ROUTES = {AGREEMENT_PLUGIN_STEP: 'project tests', UNREACHED_STEP: 'run or add a test', VITEST_STEP: 'Vitest adapter'}
+@@ -2083,0 +2086,37 @@ def checked_declarations(model, ran, items):
++    # The individual web homes have their own instructions. A second instruction to rerun
++    # the same Python declaration would send the reader back to the wrong test runner.
++    for identifier in {item.get('rule') for item in items.values() if item.get('grey') == [WEB_RULE]}:
++        if identifier in model.rules and web_handoff_complete(model, model.rules[identifier], items):
++            yield f'rule:{identifier}', ''
++
++
++def web_handoff_complete(model, rule, items):
++    """All Python items passed, including the source. Each outstanding item names its own web home."""
++    file = model.file_of[rule.id]
++    expected = [(None, 'rules'), *((home, part) for home in rule.homes for part in ('rows', 'cells'))]
++    transferred = False
++    for name, (home, part) in zip(model.items_of(rule), expected, strict=True):
++        value = items.get(f'{file}::{name}', {})
++        if (value.get('rule') != rule.id or value.get('kind') != part
++                or value.get('target') != (home.target if home else None)):
++            return False
++        if home and getattr(home, 'vitest_home', False):
++            if not web_rule_line(rule, value):
++                return False
++            transferred = True
++        elif value.get('verdict') != 'ok':
++            return False
++    return transferred
++
++
++def web_rule_line(rule, result):
++    """A transfer requires the exact binding. Other grey results remain unverified."""
++    if (rule is None or result.get('verdict') != 'grey' or result.get('grey') != [WEB_RULE]
++            or result.get('kind') not in ('cells', 'rows') or result.get('red') or result.get('contract_failure')):
++        return None
++    for home in rule.homes:
++        if home.target == result.get('target') and getattr(home, 'vitest_home', False):
++            place = f'{home.anchor.file}:{home.anchor.qual}'
++            return Line(NOT_CHECKED, f'rule:{rule.id}', home.target, f'rule {rule.id} ({place})',
++                        VITEST_STEP, (place,))
++    return None
+diff --git a/flowguard/intent/vitest.py b/flowguard/intent/vitest.py
+index b0b2ed5a16a7244a16deabe8d055bdc77d57f923..70cbe75ad3e1cb893b7e5856f6a22dfa445c7a52 100644
+--- a/flowguard/intent/vitest.py
++++ b/flowguard/intent/vitest.py
+@@ -2039,0 +2040,21 @@ def _rule_shown(item):
++def _recorded_rule_calls(point, records, kinds):
++    """Pair each recorded call's own arguments and return value. A sealed row's actual flag identifies
++    a recorded input only. Its answer came from replay, even when the call raised. The decision can
++    depend on fields of other rules sharing its key."""
++    usable, reasons = [], []
++    for record in records:
++        if record.get('reason'):
++            reasons.append(record['reason'])
++        elif record.get('raised'):
++            reasons.append('a call raised without a recorded exception value')
++        elif 'result' not in record:
++            reasons.append('a call has no recorded result')
++        else:
++            inputs = {name: value(item) for name, item in zip(point['params'], record.get('args', ()))}
++            if all(name in inputs and kind.accepts(inputs[name]) for name, kind in kinds.items()):
++                usable.append(({name: inputs[name] for name in kinds}, value(record['result'])))
++            else:
++                reasons.append(f'observation lacks the inputs this decision reads ({", ".join(kinds)})')
++    return usable, reasons
++
++
+@@ -2054 +2075,2 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-    rule's home this change edits. Unreached is one `not checked in this run` line per function, `NAME (file:line) not
++    rule's home this change edits. A new or edited rule without calls at an unchanged home is not compared.
++    Unreached is one `not checked in this run` line per function, `NAME (file:line) not
+@@ -2071 +2093,3 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-    from . import cache, cells as C, signals
++    from ..map.common import git_blob
++    from . import cache, signals
++    from .anchors import _declaration_changes
+@@ -2074 +2098 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-    from .loader import load
++    from .loader import load, refused_decisions
+@@ -2076,0 +2101,3 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
++    # A decision uses every active predicate. The load error below owns a refused declaration.
++    refused = refused_decisions(model)
++    rules = [rule for rule in model.rules.values() if rule.decides not in refused]
+@@ -2078 +2105 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-    for rule in model.rules.values():
++    for rule in rules:
+@@ -2080 +2107 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-            if getattr(home, 'anchor', None) is not None:
++            if getattr(home, 'vitest_home', False):
+@@ -2168 +2195,2 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-                    skipped(subject, [signals.UNREACHED], function=ident, places=(where,))
++                    reason = 'a test called it but no result was recorded' if function_tests.get(ident) else signals.UNREACHED
++                    skipped(subject, [reason], function=ident, places=(where,))
+@@ -2335 +2363 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-    # rules on the observed calls and replayed classes, as the pytest side checks a reading
++    # Rule comparisons use the calls recorded at each home. Copies share replay inputs above.
+@@ -2340,0 +2369,6 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
++    # The plan survives intent edits. Compare just the changed declarations bound to planned functions.
++    touched_files = frozenset(_differs(cfg, commit)) if commit else frozenset()
++    declarations = {model.file_of[name] for target, names in homed.items() if target in points for name in names}
++    changes = _declaration_changes(cfg, declarations & touched_files, lambda file: git_blob(cfg.root, commit, file),
++                                   additions=True)
++    changed_rules = {name for name, _ in changes}
+@@ -2346,3 +2380,3 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-    rule_targets, checked_rules = set(), set()
+-    for rule in model.rules.values():
+-        homes = [home for home in rule.homes if getattr(home, 'anchor', None) is not None and home.anchor.target in points]
++    rule_targets, checked_rules, planned_rules, partial_rules = set(), set(), set(), set()
++    for rule in rules:
++        homes = [home for home in rule.homes if getattr(home, 'vitest_home', False) and home.anchor.target in points]
+@@ -2350,0 +2385,5 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
++        if (rule.id in changed_rules and len(homes) == len(rule.homes)
++                and all(points[home.anchor.target]['anchored'] for home in homes)):
++            planned_rules.add(f'rule:{rule.id}')
++        elif len(homes) < len(rule.homes):
++            partial_rules.add(f'rule:{rule.id}')
+@@ -2370,11 +2409,3 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-            observed = [({name: value(item) for name, item in row['in']}, value(row['now'])) for row in rows.get(ident, ())]
+-            observed += [({name: value(item) for name, item in zip(point['params'], record['args'])}, value(record['result']))
+-                         for record in calls.get(ident, ()) if 'args' in record and 'result' in record]
+-            usable = [(inputs, actual) for inputs, actual in observed
+-                      if all(name in inputs and C.kind_of(kind).accepts(inputs[name]) for name, kind in rule.fields.items())]
+-            if not usable:
+-                if ident in called or function_tests.get(ident):
+-                    skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) observation lacks the inputs this rule reads ({", ".join(rule.fields)})'],
+-                            places=(declared, site), needs_review=True, members=(ident,))
+-                elif point.get('code_changed') and _inside(cfg, point['rel'], package):
+-                    if unreached(ident) and not rows.get(ident):
++            if ident not in called and not function_tests.get(ident):
++                if (point['test_coverage'] or rule.id in changed_rules) and _inside(cfg, point['rel'], package):
++                    if point['recordable'] and unreached(ident):
+@@ -2383 +2414,3 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-                        skipped(f'rule {rule.id}', [f'no comparable observation of {point["name"]} ({site})'],
++                        subject = f'{point["name"]} ({site})'
++                        why = f'no comparable observation of {subject}' if point['recordable'] else f'{subject} {point["skip"]}'
++                        skipped(f'rule {rule.id}', [why],
+@@ -2385,0 +2419,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
++            if not point['recordable']:
++                continue  # The point's own line explains why it could not be observed.
++            usable, reasons = _recorded_rule_calls(point, calls.get(ident, ()), engine.kinds(rule.decides))
++            if ident in argument_refusals:
++                reasons.append(_NON_JSON_OBSERVATION)
++            if ident in recording_stopped:
++                reasons.append('recording stopped at 20 inputs, later calls not compared')
+@@ -2387,2 +2427 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-            for inputs, actual in usable:
+-                cell = {name: inputs[name] for name in rule.fields}
++            for cell, actual in usable:
+@@ -2404 +2443,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-            if compared_rule:
++            else:
++                if not compared_rule and not reasons:
++                    reasons.append('no rule result for the recorded inputs' if usable else 'no recorded result')
++            if reasons:
++                skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) {reason}' for reason in reasons],
++                        places=(declared, site), needs_review=True, members=(ident,))
++            elif compared_rule:
+@@ -2430 +2474,0 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-    touched_files = frozenset(_differs(cfg, commit)) if commit else frozenset()
+@@ -2443 +2487 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
+-                comparisons=comparisons, function_tests=function_tests,
++                comparisons=comparisons, function_tests=function_tests, planned_rules=planned_rules, partial_rules=partial_rules,
+@@ -2971,0 +3016,4 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
++        # Where every home of an edited declaration is planned, judge reports each in-package home
++        # separately, including missing calls. Keep declaration notices for mixed or unplanned homes.
++        planned = result.get('planned_rules', ())
++        partial_rules = result.get('partial_rules', ())
+@@ -2973 +3021,2 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
+-                      if not line.function or _inside(cfg, signals._path_of(line.places[0]), package)]
++                      if (_inside(cfg, signals._path_of(line.places[0]), package) if line.function
++                          else line.name not in planned and line.name not in partial_rules)]
+@@ -2977,0 +3027,2 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
++        # A missing web observation or a web comparison cannot settle the other homes of a mixed rule.
++        own.extend(_agreement_steps(cfg, (line for line in unchecked if not line.function and line.name in partial_rules)))
+diff --git a/tests/intent_engine/test_owner_copies.py b/tests/intent_engine/test_owner_copies.py
+index c67614aeef778642564b5f64c087ee41631f601d..92461475e6ea4fcd073a8a9bbf7dac681f34a759 100644
+--- a/tests/intent_engine/test_owner_copies.py
++++ b/tests/intent_engine/test_owner_copies.py
+@@ -2100 +2100 @@ def test_copies_meant_to_differ_are_recorded_by_known_add_with_act_ignore(tmp_pa
+-def test_a_rule_bound_to_a_typescript_copy_says_rules_run_python_functions_only(tmp_path):
++def test_the_python_check_names_a_typescript_rule_and_the_route_that_can_observe_it(tmp_path):
+@@ -2113,0 +2114,25 @@ def test_a_rule_bound_to_a_typescript_copy_says_rules_run_python_functions_only(
++    from flowguard.intent import vitest
++    from flowguard.intent.config import load_config
++    for wired in (False, True):
++        if wired:
++            package = tmp_path / 'package.json'
++            package.write_text('{"scripts":{"test":"vitest run"}}', encoding='utf-8')
++            vitest.wire(load_config(tmp_path), package)
++            assert vitest.adapter_registered(tmp_path)
++        code, text = _check(tmp_path)
++        assert code == 0 and 'home gone' not in text and 'ModuleNotFoundError' not in text, text
++        assert 'is not Python' not in text and 'red: rule ISO_WEEKS' not in text
++        [notice] = [line for line in _block(text) if line.startswith('not checked in this run:')]
++        route = "the project's Vitest run with the FlowGuard adapter checks it" if wired else "check it by hand"
++        assert notice == f'not checked in this run: rule ISO_WEEKS (weeks.ts:weeks) -> {route}', text
++        standalone = _pytest(tmp_path)
++        assert standalone.returncode == 0 and standalone.stdout.splitlines().count(notice) == 1, standalone.stdout
++        assert _cli_fixture.last(tmp_path).count(route) == 1
++    declaration = tmp_path / 'tests/intent/iso_weeks.py'
++    original = declaration.read_text(encoding='utf-8')
++    declaration.write_text(original.replace('assumed: test', 'bad source'), encoding='utf-8')
++    code, text = _check(tmp_path)
++    assert code == 1 and 'source needs' in text and route not in text, text
++    assert 'FlowGuard code failed' not in text and route not in _cli_fixture.last(tmp_path), text
++    declaration.write_text(original, encoding='utf-8')
++    (tmp_path / 'src/weeks.ts').write_text('export function weeks(year: number) { return 52; }\n', encoding='utf-8')
+@@ -2115,3 +2140 @@ def test_a_rule_bound_to_a_typescript_copy_says_rules_run_python_functions_only(
+-    red = [line for line in _block(text) if line.startswith('red: rule ISO_WEEKS')]
+-    assert code == 1 and len(red) == 1 and 'home gone' not in red[0] and 'ModuleNotFoundError' not in red[0], text
+-    assert red[0].startswith('red: rule ISO_WEEKS: src/weeks.ts:weeks is not Python: a rule runs only Python functions -> '), text
++    assert code == 1 and 'anchor gone: ISO_WEEKS_IN_YEAR' in text, text
+diff --git a/tests/intent_engine/test_unverified_outcome.py b/tests/intent_engine/test_unverified_outcome.py
+index ee77ee02fd81b43d1c23af980664fb27da7ea31c..02bc1924f4b6604df371352934f12c8bf8108286 100644
+--- a/tests/intent_engine/test_unverified_outcome.py
++++ b/tests/intent_engine/test_unverified_outcome.py
+@@ -235,0 +236,43 @@ def test_check_all_fails_a_grey_rule_quoting_the_owner_and_an_unverified_section
++def test_only_complete_transfers_leave_an_owner_web_rule_to_vitest(tmp_path):
++    from flowguard.intent import cache, loader
++    from flowguard.intent.cli import _owner_rules_unverified
++    from flowguard.intent.config import load_config
++
++    root = _project(tmp_path / 'p', {
++        'web/size.ts': '// flowguard: same SIZE\nexport function fits(n: number) { return n < 5; }\n',
++        'tests/intent/size.py': '''
++            from flowguard.intent import rule
++            @rule("SIZE_RULE", decides="size", fields={"n": int}, source="owner R1: fewer than five", anchor="SIZE")
++            def fits(n):
++                return n < 5
++        ''',
++    })
++    words = tmp_path / 'owner.txt'
++    words.write_text('fewer than five\n', encoding='utf-8')
++    stored, text = _cli(root, 'req', 'add', str(words), '--id', 'R1')
++    assert stored.returncode == 0, text
++    _git(root, 'add', '.')
++    _git(root, 'commit', '-qm', 'owner words')
++    result, text = _cli(root, 'check', '--all')
++    assert result.returncode == 0 and 'rule SIZE_RULE (size.ts:fits) -> check it by hand' in text, text
++    cfg = load_config(root)
++    model, data = loader.load(cfg), cache.read(cfg)
++    items = data['results']['SIZE_RULE']['items']
++    assert _owner_rules_unverified(cfg, data, model) == []
++    saved = items.copy()
++    items.clear()
++    items.update((key, item) for key, item in saved.items() if item['kind'] == 'rules')
++    assert len(items) == 1 and len(_owner_rules_unverified(cfg, data, model)) == 1
++    items.update(saved)
++    key = next(k for k, value in items.items() if value['kind'] == 'rows')
++    for change in (dict(grey=['cannot read field']), dict(target='other.ts:fits'), dict(kind='cells')):
++        items[key] = dict(saved[key], **change)
++        assert len(_owner_rules_unverified(cfg, data, model)) == 1
++    declaration = root / 'tests/intent/size.py'
++    declaration.write_text(declaration.read_text(encoding='utf-8').replace('n < 5', 'n < 4'), encoding='utf-8')
++    for result, text in (_pytest(root, '-q'), _cli(root, 'check', '--all')):
++        assert result.returncode == 0, text
++        notices = [line for line in text.splitlines() if line.startswith('not checked in this run:')]
++        assert notices == ['not checked in this run: rule SIZE_RULE (size.ts:fits) -> check it by hand'], text
++
++
+diff --git a/tests/intent_engine/test_vitest_adapter.py b/tests/intent_engine/test_vitest_adapter.py
+index be4fa6eae15bee9c7595a29169864ce80a3dd7f7..9113e51934b171ce8700da1a6d5b4f5f11619c57 100644
+--- a/tests/intent_engine/test_vitest_adapter.py
++++ b/tests/intent_engine/test_vitest_adapter.py
+@@ -2828,0 +2829,5 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
++    # Test the preview at the disputed input. Copy replay is not evidence of a project test call.
++    test = root / 'tests/fees.test.ts'
++    call = 'expect(previewFee(6, false)).toBe(11);'
++    test.write_text(test.read_text().replace(call, call + ' expect(previewFee(5, true)).toBe(9);'))
++    _commit(root, message='exercise both preview rates')
+@@ -2854 +2858,0 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
+-    test = root / 'tests/fees.test.ts'
+@@ -5032,0 +5037,192 @@ def _reasons(lines):
++POSITIVE_RULE = '''
++    from flowguard.intent import rule
++    @rule('POSITIVE', decides='positive count', fields={'x': int}, anchor='COUNT', source='assumed: positive counts')
++    def positive(x):
++        return x > 0 if x >= 0 else None
++'''
++
++
++def test_one_web_binding_gets_one_judgement_across_pytest_and_vitest(vitest_home):
++    root = vitest_home / 'both'
++    _commit(root, {
++        'package.json': '{"name":"both","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
++        'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x >= 0; }\n',
++        'tests/intent/count.py': POSITIVE_RULE,
++        'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths=["tests"]\n',
++        'tests/count.test.ts': '''
++            import { expect, it } from 'vitest';
++            import { positive } from '../src/count';
++            it('checks the return type', () => expect(typeof positive(0)).toBe('boolean'));
++        ''',
++    })
++    code, text = _flowguard(root, 'init')
++    assert code == 0 and 'Generated flowguard.vitest.mjs' in text, text
++    assert 'sentinel(request.config)' in (root / 'tests/test_flowguard_intent.py').read_text(encoding='utf-8')
++    _commit(root, message='wire both runners')
++    code, text = _flowguard(root, 'check', '--all')
++    assert code == 0 and text.count("the project's Vitest run with the FlowGuard adapter checks it") == 1, text
++    assert 'rule POSITIVE (count.ts:positive)' in text and 'is not Python' not in text, text
++    code, text = _vitest(root, vitest_home)
++    assert code == 1, text
++    red = [line for line in _block(text) if line.startswith('red:')]
++    assert len(red) == 1 and 'rule POSITIVE: x=0: rule false, code true at count.ts:positive' in red[0], text
++    _write(root, {'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'})
++    code, text = _vitest(root, vitest_home)
++    assert code == 0 and not any(line.startswith('red:') for line in _block(text)), text
++
++
++def test_vitest_rule_checks_only_calls_recorded_at_its_own_function(tmp_path):
++    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
++    _commit(tmp_path, {'web/a.ts': source, 'api/b.ts': source, 'tests/intent/count.py': POSITIVE_RULE})
++    _write(tmp_path, {'api/b.ts': source.replace('x > 0', 'x >= 0')})
++    a, b = 'typescript/web/a.ts:positive', 'typescript/api/b.ts:positive'
++    first = dict(id=a, args=[0], result=False)
++    # A test of a supplies zero to the copy comparison. No test called b.
++    result, lines = _judged(tmp_path, [first], function_tests={b: []})
++    assert _copies(result)[0].fresh and not _said(lines, 'rule:POSITIVE'), lines
++    assert result['checked_rules'] == {('rule:POSITIVE', a)}
++    missed, = [line for line in lines if line.kind == signals.NOT_CHECKED]
++    assert missed.function == b and 'the home of rule POSITIVE' in missed.detail, lines
++    result, lines = _judged(tmp_path, [first], tmp_path / 'web', tests_ran=True)
++    assert result['checked_rules'] == {('rule:POSITIVE', a)}
++    assert not any(line.kind == signals.NOT_CHECKED for line in lines) and not _said(lines, 'rule:POSITIVE'), lines
++    # Both functions were called, but only a was called at zero.
++    result, lines = _judged(tmp_path, [first, dict(id=b, args=[1], result=True)])
++    assert not _said(lines, 'rule:POSITIVE') and result['checked_rules'] == {('rule:POSITIVE', a), ('rule:POSITIVE', b)}
++    _, lines = _judged(tmp_path, [first, dict(id=b, args=[0], result=True)])
++    assert _said(lines, 'rule:POSITIVE') == [('red', 'rule POSITIVE: x=0: rule false, code true at api/b.ts:positive')], lines
++
++
++def test_vitest_rule_never_borrows_a_return_value_from_replay(tmp_path):
++    _commit(tmp_path, {'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x >= 0; }\n',
++                       'tests/intent/count.py': POSITIVE_RULE})
++    target = 'typescript/src/count.ts:positive'
++    # The recorded answer at zero differs from a sealed call. The other calls left no usable answer.
++    records = [dict(id=target, args=[0], result=False), dict(id=target, args=[1], raised=True),
++               dict(id=target, args=[2]), dict(id=target, args=['3'], result=True)]
++    _, lines = _judged(tmp_path, records)
++    assert not _said(lines, 'rule:POSITIVE'), lines
++    reasons = ' '.join(_reasons(lines)['rule POSITIVE'])
++    assert 'raised' in reasons and 'no recorded result' in reasons and 'inputs' in reasons, lines
++    result, lines = _judged(tmp_path, [dict(id=target, args=[0], raised=True)])
++    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
++    assert 'raised' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
++    # Null is an actual return value.
++    _, lines = _judged(tmp_path, [dict(id=target, args=[1], result=None)])
++    assert _said(lines, 'rule:POSITIVE') == [('red', 'rule POSITIVE: x=1: rule true, code null at src/count.ts:positive')], lines
++
++
++def test_vitest_rule_needs_a_call_in_its_domain_and_a_recordable_function(tmp_path):
++    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
++    _commit(tmp_path, {'src/count.ts': source, 'tests/intent/count.py': POSITIVE_RULE})
++    target = 'typescript/src/count.ts:positive'
++    result, lines = _judged(tmp_path, [dict(id=target, args=[-1], result=False)])
++    assert not result['checked_rules'] and 'rule POSITIVE' in _reasons(lines), lines
++    _write(tmp_path, {'src/count.ts': source.replace('x > 0', 'x >= 0')})
++    result, lines = _judged(tmp_path, [], tests_ran=True, function_tests={target: ['tests/count.test.ts::calls it']})
++    assert not result['checked_rules'] and not any(line.kind == signals.NOT_CHECKED for line in lines), lines
++    assert 'no recorded result' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
++    assert not any(signals.UNREACHED in reasons for reasons in _reasons(lines).values()), lines
++    _write(tmp_path, {'src/count.ts': source.replace('function', 'async function')})
++    result, lines = _judged(tmp_path, [], tests_ran=True)
++    assert not result['checked_rules'] and not any(line.kind == signals.NOT_CHECKED for line in lines), lines
++    assert 'is async' in _reasons(lines)['COUNT (src/count.ts:2)'], lines
++
++
++def test_vitest_rule_requires_the_inputs_of_every_rule_for_the_decision(tmp_path):
++    source = '// flowguard: same COUNT\nexport function positive(x: number, flag: boolean) { return x > 0; }\n'
++    rules = POSITIVE_RULE + '''
++    @rule('NEGATIVE', decides='positive count', fields={'x': int, 'flag': bool}, source='assumed: flag for negatives')
++    def negative(x, flag):
++        return flag if x < 0 else None
++    '''
++    _commit(tmp_path, {'src/count.ts': source, 'tests/intent/count.py': rules})
++    target = 'typescript/src/count.ts:positive'
++    # Neither call exposes a boolean flag. Judging the first predicate alone would give a false red.
++    result, lines = _judged(tmp_path, [dict(id=target, args=[1], result=False), dict(id=target, args=[1, 1], result=False)])
++    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
++    assert 'flag' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
++    # Only the other predicate decides this input.
++    _, lines = _judged(tmp_path, [dict(id=target, args=[-1, True], result=False)])
++    assert _said(lines, 'rule:POSITIVE') == [
++        ('red', 'rule POSITIVE: flag=true x=-1: rule true, code false at src/count.ts:positive')], lines
++
++
++def test_vitest_rule_without_calls_tracks_declaration_changes_in_its_package(tmp_path):
++    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
++    _commit(tmp_path, {'web/a.ts': source, 'api/b.ts': source})
++    rule = 'tests/intent/count.py'
++    package = tmp_path / 'web'
++    _write(tmp_path, {rule: POSITIVE_RULE})
++    result, lines = _judged(tmp_path, [], package, tests_ran=True)
++    assert not result['checked_rules'] and not any(line.kind == signals.NOT_CHECKED for line in lines), lines
++    assert _reasons(lines)['rule POSITIVE'] == ('no comparable observation of COUNT (web/a.ts:positive)',), lines
++    _commit(tmp_path, message='declare positive')
++    _, lines = _judged(tmp_path, [], package, tests_ran=True)
++    assert not lines, lines
++    _write(tmp_path, {rule: POSITIVE_RULE + '    # Layout only.\n'})
++    _, lines = _judged(tmp_path, [], package, tests_ran=True)
++    assert not lines, lines
++    _write(tmp_path, {rule: POSITIVE_RULE.replace('x > 0', 'x > 1')})
++    _, lines = _judged(tmp_path, [], package, tests_ran=True)
++    assert _reasons(lines)['rule POSITIVE'] == ('no comparable observation of COUNT (web/a.ts:positive)',), lines
++
++
++def test_vitest_rule_with_invalid_source_reports_the_load_error(tmp_path):
++    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
++    _commit(tmp_path, {'src/count.ts': source,
++                       'tests/intent/count.py': POSITIVE_RULE.replace('assumed: positive counts', 'bad source')})
++    result, lines = _judged(tmp_path, [dict(id='typescript/src/count.ts:positive', args=[0], result=True)])
++    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
++    error, = [line for line in lines if line.kind == 'red']
++    assert error.text.startswith('load tests/intent/count.py:2: POSITIVE: source needs'), lines
++
++
++def test_vitest_replaces_only_static_rule_notices_for_its_planned_homes(tmp_path):
++    rule = 'tests/intent/count.py'
++    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
++    other = POSITIVE_RULE.replace('POSITIVE', 'OTHER').replace('COUNT', 'PYTHON').replace('positive', 'other')
++    _commit(tmp_path, {'web/a.ts': source, 'app.py': '# flowguard: same PYTHON\ndef other(x: int):\n    return x > 0\n',
++                       rule: POSITIVE_RULE, 'tests/intent/other.py': other})
++    plan = _prepare(tmp_path)['plan']
++    _write(tmp_path, {rule: POSITIVE_RULE.replace('x > 0', 'x > 1'), 'tests/intent/other.py': other.replace('x > 0', 'x > 1')})
++    notices = [signals.Line(signals.NOT_CHECKED, f'rule:{name}', text=f'rule {name} ({file}:3)', places=(f'{file}:3',))
++               for name, file in [('POSITIVE', rule), ('OTHER', 'tests/intent/other.py')]]
++    static = signals.last_run(notices, signals.Ignored(0, ()), scope='repo', run='check --static', stamp=0,
++                              baseline=_git(tmp_path, 'rev-parse', 'HEAD').strip(), kind='HEAD', title='FlowGuard', seconds=0)
++    code, text = _report(tmp_path, plan, package='web', static=static,
++                         records=[dict(id='typescript/web/a.ts:positive', args=[2], result=True)])
++    assert code == 0 and 'not checked in this run: rule OTHER' in text, text
++    assert 'not checked in this run: rule POSITIVE' not in text, text
++    mixed = POSITIVE_RULE.replace("anchor='COUNT'", "anchor=('COUNT', 'PYTHON')")
++    _write(tmp_path, {rule: mixed})
++    for records in ([], [dict(id='typescript/web/a.ts:positive', args=[2], result=True)]):
++        code, text = _report(tmp_path, plan, package='web', static=static, records=records)
++        assert code == 0 and 'rule POSITIVE (count.py:3)' in text and 'rule OTHER' in text, text
++
++
++def test_vitest_cannot_treat_a_scenario_as_a_direct_function_call(tmp_path):
++    from flowguard.intent.loader import load
++    _commit(tmp_path, {
++        'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n',
++        'tests/test_events.py': '''
++            # flowguard: event CASE(x: int) calibrated_by=test_events.py::test_native
++            def test_native(x: int):
++                assert x > 0
++        ''',
++        'tests/intent/limit.py': '''
++            from flowguard.intent import rule, flow, Node, Read, Relation
++            @rule('LIMIT', decides='count', fields={'x': int}, source='assumed: positive counts')
++            def LIMIT(x):
++                return x > 0
++            flow('IO', source='assumed: native observation', edges=[('case', 'answer')],
++                 nodes=[Node('case', 'CASE', start=True), Node('answer', 'COUNT', phase='return', caller='case', end=True)],
++                 relations=[Relation('LIMIT', {'x': Read('case', 'arg.x')}, Read('answer'), on='answer')])
++        ''',
++    })
++    model = load(root=tmp_path)
++    assert not model.errors and hasattr(model.rules['LIMIT'].homes[0], 'scenario'), model.errors
++    result, lines = _judged(tmp_path, [dict(id='typescript/src/count.ts:positive', args=[1], result=False)])
++    assert not result['checked_rules'] and not _said(lines, 'rule:LIMIT'), lines
++
++

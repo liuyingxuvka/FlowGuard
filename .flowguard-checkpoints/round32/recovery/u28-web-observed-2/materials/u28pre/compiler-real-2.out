@@ -1,0 +1,1 @@
+{"control":false,"typescript":"5.9.3","stats":{"examined":47,"other":17,"unknown":30,"with_static_indicator":1,"function_with_type_diagnostics":2},"groups":{"none":46,"bare,possible_fallthrough,void":1},"reasons":{"void":1,"possible_fallthrough":1,"bare":1}}
