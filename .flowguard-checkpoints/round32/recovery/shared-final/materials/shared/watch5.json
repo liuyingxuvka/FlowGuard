@@ -1,0 +1,71 @@
+{
+ "Anchor.contexts": {},
+ "Capture.close": {
+  "tests/intent_engine/_source_fixture.py": 6,
+  "tests/intent_engine/test_flow_model.py": 1
+ },
+ "Capture.on_trace": {},
+ "Change.callees": {},
+ "MapHandle._prisma_client": {},
+ "MapHandle.blocks": {},
+ "MapHandle.literal_sets": {},
+ "MapHandle.moved": {},
+ "Patch.callable": {},
+ "Runtime.axes": {},
+ "Runtime.observer_issues": {},
+ "_binding": {},
+ "_chain": {},
+ "_ckey": {},
+ "_definition": {},
+ "_legacy_agents": {
+  "flowguard/intent/cli.py": 21
+ },
+ "_literal_equal": {},
+ "_member_migrations": {
+  "flowguard/intent/ledger.py": 81
+ },
+ "_metadata_value": {},
+ "_migration_entries": {
+  "flowguard/intent/ledger.py": 81
+ },
+ "_resolve": {},
+ "_resolve_peer": {
+  "flowguard/map/discover.py": 3818,
+  "flowguard/structure/store.py": 46666
+ },
+ "_retire_states": {
+  "flowguard/map/requests.py": 83
+ },
+ "analyze_paths": {
+  "tests/intent_engine/test_flow_paths.py": 20
+ },
+ "catalog_changes": {
+  "flowguard/intent/cli.py": 1,
+  "flowguard/intent/sources.py": 3
+ },
+ "catalog_loosened": {
+  "tests/intent_engine/test_catalog.py": 2
+ },
+ "check_flow": {
+  "flowguard/intent/engine.py": 4,
+  "tests/intent_engine/test_flow_model.py": 7
+ },
+ "comparison_inputs": {},
+ "read_last": {
+  "tests/intent_engine/test_session_brief.py": 2
+ },
+ "read_runs": {
+  "flowguard/intent/cache.py": 2,
+  "flowguard/intent/cli.py": 1
+ },
+ "request_state": {
+  "flowguard/intent/cli.py": 4,
+  "tests/test_request_git_edges.py": 4
+ },
+ "retired_requests": {
+  "[host]": 13
+ },
+ "static_check": {
+  "tests/intent_engine/test_flow_model.py": 4
+ }
+}

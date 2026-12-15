@@ -1,0 +1,19 @@
+{
+  "base_commit": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head": "782cfb4c67747c956a2dbaee235c5a7a54fd9ac4",
+  "source_head_tree": "7725d1d513aab7ac6bf1b1023a80a3e846cf9a3c",
+  "staged_tree": "8625f2a3af0a78740f2e9ce0105c5a8f0c36b621",
+  "sha256": {
+    "materials/shared/align-task.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/shared/final.scope": "ef7b7e842df76bafc13a7acd5f40c3fa45001961cbc47b8ab6b871c096462ccd",
+    "materials/shared/final.sha256": "3727d04fbb373e252f195a5006eb0db9414c13851f8c9db80acca2a990ac610c",
+    "materials/shared/final.tree": "0dc284f6cd0e43241c62c57552f604aee13155d29ef2be5bc3429bcf7071d6f5",
+    "materials/shared/gate-check.receipt": "d601896ee4ffe3b3102ac99f82b4211ef245723f5a2e2425ead9988eca0c458c",
+    "materials/shared/gate.jobexit": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/shared/gate.outer": "1081391f8c7a7510d75e291f3d3c8645534e98db29c05c5b42de2b9f2f065843",
+    "materials/shared/native-task.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/shared/watch5.json": "fdb468cad542d40199ea02a2ac28dda9235f71b5068f89bffce91af3b3b2cc47",
+    "materials/shared/watch5.receipt": "03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8",
+    "recover-index.py": "bbe0b97e00ed1e9704f7628079b374ad9a76cb14c0d204862f8ad75935b23bf6"
+  }
+}
