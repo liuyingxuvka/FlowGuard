@@ -1,0 +1,16 @@
+{
+  "base_commit": "f20536aa91921ba8c1752c7eaed489a2521e8d3e",
+  "source_head": "f20536aa91921ba8c1752c7eaed489a2521e8d3e",
+  "source_head_tree": "d375285da08a857f5e42eb542fabae76464199da",
+  "staged_tree": "581a3d194a6338dbb09a20948378108cf58c75d5",
+  "sha256": {
+    "materials/u1b/fifth.receipt": "ae3b913fca5d583f29aaa951a6bbe98554c29b7dd4bd5185209009a090263853",
+    "materials/u1b/fourth.receipt": "c46e483d3cb26fe37554ca012ece06fea6720cbdc8beeda80a07432600bca6ec",
+    "materials/u1b/red-five.receipt": "7273cdea07d7b3ed051077bb24318729fb591b71e4b09392c28932c1c72f06a8",
+    "materials/u1b/red-six.receipt": "1e181b5511cf62b51f0826546b8c4df2b50cbe90642eff29d8d295d1243dae44",
+    "materials/u1b/seventh.receipt": "e57314cf074dcc353cf1e5c47edbc36ef84bba6521de9b3dc033e743fa93c709",
+    "materials/u1b/sixth.receipt": "1e181b5511cf62b51f0826546b8c4df2b50cbe90642eff29d8d295d1243dae44",
+    "materials/u1b/third.receipt": "deb83d242d49e16d6513024bd8a1e9e141c2b5070ca3ace67d672019fd90453b",
+    "recover-index.py": "02ff7243f1cf570dbf2e85b9ad8db62296b27b9c89a85b6ec307cde25c664ea5"
+  }
+}
