@@ -1,0 +1,9 @@
+null False AssertionError
+null True MapCacheError
+empty False AssertionError
+empty True MapCacheError
+list False AssertionError
+list True MapCacheError
+incomplete False AssertionError
+incomplete True MapCacheError
+6 passed 8 failed
