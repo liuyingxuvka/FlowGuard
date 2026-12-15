@@ -1,0 +1,77 @@
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 70ccd10eb3505b258b9bd7092556c91b0a392f87..851ae668ccbed0637d3e5e4cf7e7828b7f962fa6 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -707,6 +707,7 @@ def _test_link_target(graph, index, entries, query):
+ 
+ 
+ def _source_pointers(index, references, graph, *, full=False):
++    from ..structure.readers.registry import ECMA, language_for
+     anchors = _anchor_targets(index, references, graph)
+     lines = []
+     for anchor in anchors:
+@@ -723,6 +724,13 @@ def _source_pointers(index, references, graph, *, full=False):
+             lines.append('navigation unknown: ' + reference)
+         elif not _anchor_targets(index, [reference], graph):
+             lines.append(f'anchor {reference}: not found in the current source index')
++    # Rules and the anchors they name can share a name. Keep both views of a group consistent.
++    for name in dict.fromkeys(a.name for a in anchors if a.kind == 'sensor' and a.name in references):
++        copies = [a for a in index.named(name, 'sensor') if a.qual and a.source_role == 'production']
++        if (len({a.target for a in copies if a.file.endswith('.py')}) >= 2
++                or len({a.target for a in copies if language_for(a.file) in ECMA}) >= 2):
++            lines.append(f'same {name}: comparison does not vary string lengths or nested numbers '
++                         'in recorded inputs. If relevant, test just below, at and above the limit against the rule.')
+     lines.extend(f'input problem at {place}: calibrated_by {problem}' for place, problem in _calibration_inputs(graph, anchors))
+     names = {a.name for a in anchors}
+     issues = [i for i in index.issues if i.name in names] + [i for a in anchors for i in a.issues]
+diff --git a/tests/intent_engine/test_observed_test_coverage.py b/tests/intent_engine/test_observed_test_coverage.py
+index c6927fc01e61797c4b3876b95fee18ad91b66f64..a34c61b2dfd467184cabad3dea79398bbb3c38a8 100644
+--- a/tests/intent_engine/test_observed_test_coverage.py
++++ b/tests/intent_engine/test_observed_test_coverage.py
+@@ -297,6 +297,38 @@ class Store:
+     assert 'FlowGuard did not read its assertions' in full
+ 
+ 
++def test_only_asking_for_a_copy_group_explains_which_boundaries_to_supply(tmp_path, capsys):
++    project(tmp_path, {
++        'names.py': '# flowguard: same LABEL ref\ndef label(data): return len(data["tag"]) <= 8\n'
++                    '# flowguard: same LABEL\ndef other(data): return len(data["tag"]) <= 8\n'
++                    '# flowguard: same SOLO\ndef solo(text): return text\n'
++                    '# flowguard: same CROSS\ndef read(n): return n\n'
++                    '# flowguard: same EXT\ndef keep(n): return n\n',
++        'other.PY': '# flowguard: same EXT\ndef peer(n): return n\n',
++        'tests/test_names.py': '# flowguard: same SOLO\ndef sample(text): return text\n',
++        'edges.py': '# flowguard: same SIZE ref\ndef apply(n: int) -> bool: return n < 8\n'
++                    '# flowguard: same SIZE\ndef peer(n: int) -> bool: return n < 8\n',
++        'tests/intent/size.py': 'from flowguard.intent import rule\n'
++                                '@rule("SIZE", decides="fits", fields={"n": int}, anchor="SIZE", source="assumed: test")\n'
++                                'def SIZE(n): return n < 8\n'
++                                '@rule("FITS", decides="capacity", fields={"n": int}, anchor="SIZE", source="assumed: test")\n'
++                                'def FITS(n): return n < 8\n',
++        'client/app.ts': '// flowguard: same VIEW ref\nexport function view(s: string) { return s.length < 8; }\n'
++                         '// flowguard: same CROSS\nexport function read(n: number) { return n; }\n',
++        'export/app.js': '// flowguard: same VIEW\nexport function copy(s) { return s.length < 8; }\n',
++    })
++    for name in ('LABEL', 'VIEW', 'SIZE', 'FITS', 'SOLO', 'CROSS', 'EXT', 'names.py:label'):
++        assert main(['show', name], cwd=tmp_path) == 0
++        output = capsys.readouterr().out
++        notice = 'comparison does not vary string lengths or nested numbers'
++        if name in ('SIZE', 'FITS'):
++            assert f'RULE {name}:' in output and f'same SIZE: {notice}' in output, output
++        if name in ('LABEL', 'VIEW', 'SIZE', 'FITS'):
++            assert output.count(notice) == 1 and 'below, at and above' in output, output
++        else:
++            assert notice not in output, output
++
++
+ def test_show_same_lists_current_copy_refusals_and_clears_after_comparison(tmp_path, capsys):
+     ref = '# flowguard: same LABEL ref\ndef words(text):\n    return text.strip()\n'
+     copy = '# flowguard: same LABEL\ndef preview(text):\n    return text.strip()\n'
+@@ -318,6 +350,7 @@ def test_show_same_lists_current_copy_refusals_and_clears_after_comparison(tmp_p
+         cache.stamp_start(connection, cache.PARTIAL, time.time(), 'pytest', ())
+     saved = last(tmp_path).splitlines()
+     receipts = [line for line in saved if 'did not report' in line or 'last run:' in line]
++    assert not any('comparison does not vary string lengths or nested numbers' in line for line in saved)
+     assert len(receipts) == 2 and 'did not report' in receipts[0], saved
+     assert 'last run: pytest at ' in receipts[1]
+     assert any('holds a try statement' in line for line in saved)

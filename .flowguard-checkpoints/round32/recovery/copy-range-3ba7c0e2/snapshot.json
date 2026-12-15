@@ -1,0 +1,21 @@
+{
+  "base_commit": "a3af5be6c0b4c46c1a6f3fe2f2c3139ca9ac7550",
+  "source_head": "a3af5be6c0b4c46c1a6f3fe2f2c3139ca9ac7550",
+  "source_head_tree": "9eebbfc7ba57ef34c0c5abead2aeed7732c0c828",
+  "staged_tree": "9010ecda14a639ae15512f59bf854bda2681f721",
+  "sha256": {
+    "materials/boundary/mirror-green1.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/boundary/mirror-green2.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/boundary/mirror-red1.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/boundary/mirror-review.receipt": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/boundary/mirror.tree": "e702400b37975f7df5823cb6cedcebc8979790e66c57eb60adef2df57a5a9c86",
+    "materials/boundary/notice.patch": "0785b41d514962de9ffe76855f91cc768e9a0eed27be304e5e766e7c00c686b7",
+    "materials/boundary/progress-cn.md": "5c5f768332463fa007f50ab599a4468c4f580c5464729a920825790f69538b5d",
+    "materials/boundary/show-init.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/continuity/locks-2-311.receipt": "f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae",
+    "materials/continuity/locks-2-312.receipt": "f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae",
+    "materials/continuity/locks-2-313.receipt": "f3c43b5354fcb9add31c74fc695dff3745e71595ec8eb5905a5503c959416aae",
+    "materials/fieldwalk/a-absent-1.receipt": "52e3c6c9ec4d90ef8dc478d7d663c4b9de9d6941d9bc1387313456dccce6ed76",
+    "recover-index.py": "56cbfe6d813d48b52fd3b2c1db6e68ee867e8428a902cf2ffe6f553371bac8ee"
+  }
+}
