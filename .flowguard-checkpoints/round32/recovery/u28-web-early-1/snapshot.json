@@ -1,0 +1,16 @@
+{
+  "base_commit": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head_tree": "9010ecda14a639ae15512f59bf854bda2681f721",
+  "staged_tree": "a48f2705b0b9bc26d45610d818fabbad41331ad4",
+  "sha256": {
+    "materials/webroute/draft1.patch": "ca97f7c7ef8241e59b4790b4ace4db7c8a0c15068afd4c1799d5ebbf033d0465",
+    "materials/webroute/draft1.tree": "26f8583b7349dccc8c48896e47269ef8429222fb84fefe5b2ff1113d9e4588fa",
+    "materials/webroute/first-ts-a.receipt": "45871082400a3e26fa0b3b3a0bde4a815d9d3fb8b82c11031c2930de1b5ff4db",
+    "materials/webroute/red-ts-a.receipt": "45871082400a3e26fa0b3b3a0bde4a815d9d3fb8b82c11031c2930de1b5ff4db",
+    "materials/webroute/second-ts-a.receipt": "b82dde5afb02d296593b20ebeba117ff4d09a8be0226dde259a3575609059ef0",
+    "materials/webroute/start.receipt": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/webroute/third-ts-a.receipt": "e57314cf074dcc353cf1e5c47edbc36ef84bba6521de9b3dc033e743fa93c709",
+    "recover-index.py": "850072e41f03ec406465753b053499cffceb9a400a620403bdb0deb69deebee3"
+  }
+}
