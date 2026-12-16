@@ -1,0 +1,15 @@
+{
+  "base_commit": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "staged_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "sha256": {
+    "materials/state-explained/negative.out": "b36ff70e799cb130cdd4a12708b758b8f710eb6435a19a9485a6dfc7dab3c7dd",
+    "materials/state-explained/negative.py": "8a90c280111ae52b373ac62c7459457d3188b0361864913d85e9835596b89673",
+    "materials/state-explained/traced.out": "b1a052d0b1a410c1e74f5c6fb509a984e51b6a9e492dbf289af84a90685409fb",
+    "materials/state-explained/traced.py": "2b5c53a16bba53ff65d5e36d570840183402337f86a624609b51f03d5b52876e",
+    "materials/state-explained/withsource.out": "03c5611b00e36e94393bd195331eb2577bb563c871b01cf926176238f319b94b",
+    "materials/state-explained/withsource.py": "a28bd6bcad1c94f851c4378693902c5df7d1902fc9870590d61d6c3a13466dd9",
+    "recover-index.py": "3f408aa3babe5b778a1efff74872a67c9c0b0f3aad7c19200b7d5df78197e37b"
+  }
+}

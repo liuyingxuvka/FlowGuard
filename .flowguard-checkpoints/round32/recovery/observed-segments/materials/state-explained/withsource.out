@@ -1,0 +1,16 @@
+0 0 0
+[]
+['anchor DESK -> app:Session.desk app.py:11', 'start -> desk: 0; unobserved', 'failed -> desk: 1', 'desk -> quit: 1', 'desk -> create: 0; unobserved', 'grey: unobserved edge desk -> create']
+['not compared: ROUTE[flow] -> not a failure', '    unobserved edge desk -> create', '    unobserved edge start -> desk', '    7: unobserved edge desk -> create (POLICY.md, app.py:11, app.py:14, app.py:17, app.py:5) (+2 locations)', '    7: unobserved edge start -> desk (POLICY.md, app.py:11, app.py:14, app.py:17, app.py:5) (+2 locations)']
+1 0 0
+[]
+['anchor DESK -> app:Session.desk app.py:11', 'start -> desk: 1', 'failed -> desk: 1', 'desk -> quit: 1', 'desk -> create: 1']
+[]
+2 1 0
+['FAILED tests/test_app.py::test_recovery - assert False']
+['anchor DESK -> app:Session.desk app.py:11', 'start -> desk: 1', 'failed -> desk: 2', 'desk -> quit: 1', 'desk -> create: 2']
+[]
+3 0 0
+[]
+['anchor DESK -> app:Session.desk app.py:11', 'start -> desk: 1', 'failed -> desk: 2', 'desk -> quit: 1', 'desk -> create: 2']
+[]

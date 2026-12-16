@@ -1,0 +1,3 @@
+reject (False, False, 'original') ['ok', 'ok']
+allow (False, True, 'changed') ['ok', 'red']
+false_reject (False, False, 'changed') ['ok', 'red']
