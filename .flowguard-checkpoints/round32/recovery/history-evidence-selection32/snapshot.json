@@ -1,0 +1,12 @@
+{
+  "base_commit": "8935e7dac41631d7d51347ac05ce27db5c271f8a",
+  "source_head": "8935e7dac41631d7d51347ac05ce27db5c271f8a",
+  "source_head_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "staged_tree": "7b20b4951b6a8133c5d5223c2b3cde29550e5aed",
+  "sha256": {
+    "materials/state-explained/scope-controls.py": "dfca066b223edebc548f4dd44f94405435a86f3842d6ccd5f885bd4a939d9f1d",
+    "materials/state-explained/scope-signal.json": "079f1aa4142cdaaa9631e040039ed11d614df7c57ea8e9aa362f1612f0ce1194",
+    "materials/state-explained/scope-signal.py": "347a5faf3a54c4165c5bc9effa9a20812ed13d8d9b692c5a23a2504829f4ff3a",
+    "recover-index.py": "6f4eab7edf9a672cc41f0ff975ea8e575cc40e9020b344ef5fb47c3a5254531b"
+  }
+}

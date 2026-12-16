@@ -1,0 +1,36 @@
+{
+  "purpose": "External evidence classification trial, not in the product. One explicit test was attached after the historical bug was known. No inference of fault or passed coverage.",
+  "field": [
+    {
+      "group": "normal",
+      "failed": 0,
+      "passed": 1,
+      "experimental_state": "no-receipt"
+    },
+    {
+      "group": "broken",
+      "failed": 1,
+      "passed": 0,
+      "experimental_state": "test-failed"
+    },
+    {
+      "group": "both",
+      "failed": 1,
+      "passed": 1,
+      "experimental_state": "test-failed"
+    },
+    {
+      "group": "repeat",
+      "failed": 0,
+      "passed": 1,
+      "experimental_state": "no-receipt"
+    },
+    {
+      "group": "corrected",
+      "failed": 0,
+      "passed": 1,
+      "experimental_state": "ran"
+    }
+  ],
+  "control": "411 actual passing outcomes with hypothetical affected links; 232 parameterized cases have 44 family names; 10 synthetic checks. No classification as all cases passed."
+}
