@@ -1,0 +1,22 @@
+{
+  "base_commit": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "staged_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "sha256": {
+    "materials/combined-gate/pairtest1.jobexit": "ceac92e48f9ec7a733f722a2cb01dc2bbaf30a1485282abcea4043db14d67315",
+    "materials/coverage-feedback/cases3-u0.patch": "765f5e996b284cd80a285e67a3a99e6a77876fe16056eaeefe746375872e0703",
+    "materials/coverage-feedback/cases3.tree": "e1b643af07befeb26c27bfdac1896ba4b7fe958f0973dcc57ede991aa89968e8",
+    "materials/coverage-feedback/cases5-u0.patch": "9a4f875886efa892e0cd2f5f985bbc5904b38ba1646e7eb10c834a06a591a850",
+    "materials/coverage-feedback/cases5.tree": "3c952e06e398a2e1aed2373d8176823818a432b0d18da42fec12ae530a181462",
+    "materials/coverage-feedback/extended3.jobexit": "6fd4ae9b40e999ad43404aa843e427fcfb44af1d1704f561bcab41224a1d1b50",
+    "materials/coverage-feedback/extended5.jobexit": "ed1ff0cc8bf87938164a543ea599177ae02b60ae3e5ab55da9a5d4cc92dba655",
+    "materials/coverage-feedback/narrow2.jobexit": "566373278bc2f05b6e1979698bc5ce229548fb27b1ebdb1012cf4582bcaa01b7",
+    "materials/coverage-feedback/ordered.log": "b4bc656832d3aa1dc76d23c8eff43b06c39638722977f3ede591abb1205ba842",
+    "materials/coverage-feedback/test_policy_link.py": "b9206dd2d95b5dcf78b7c970ead759f7d4b75fb9a32a4e6b378a9cebbbc7dde7",
+    "materials/follow18/ordered.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/follow18/ordered.log": "b4bc656832d3aa1dc76d23c8eff43b06c39638722977f3ede591abb1205ba842",
+    "materials/follow18/ordered.py": "81ce63c958da377017ddaf2deed7b6d72a8edf925a8ee22324a3c8fcca875778",
+    "recover-index.py": "3f408aa3babe5b778a1efff74872a67c9c0b0f3aad7c19200b7d5df78197e37b"
+  }
+}

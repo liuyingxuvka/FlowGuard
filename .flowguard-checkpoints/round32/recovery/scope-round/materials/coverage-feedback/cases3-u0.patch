@@ -1,0 +1,217 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index b1e42407a8b70fe1c40f4eada49c82d8f09b1319..1d4c5185deae97056cd2b8eaf81e89a54dd4955e 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -31 +31 @@ description: Give a coding AI a read-only project check and guard agreements in
+-   Inspect each named location when it appears. Explain up to three verified risks in plain language and what you checked.
++   Inspect each named location. Explain up to three verified risks in plain language and what you checked.
+@@ -52 +52 @@ Runs without source changes can show a nonblocking standing backlog. Leave unrel
+-Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`.
++Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`. Report remaining gaps.
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index 4a7cc2145319cf19315501af12a23cf3e9f7d4c4..0e78c97ed609fc55fa44078fbc6f9e5275e5b771 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -22 +22 @@
+-   `not checked in this run`. Explain intended changes. Report every `loosened` and `recorded:` line,
++   `not checked in this run`. Report what you verified and any remaining gaps. Explain intended changes. Report every `loosened` and `recorded:` line,
+@@ -235 +235 @@ undecided. `show RULE` lists undecided classes. Cover required cases in ordinary
+-  A test name in `show` alone establishes no outcome.
++  With no exact link, `show path.py::test_name` lists declared cases. Names prove no outcome. Check each full ID and its assertions.
+@@ -452,2 +452,2 @@ full line and next step. Other kinds can be compact. `python -m flowguard show -
+-| `not compared` | Evidence was unavailable or incomplete. Check the reason, including missing readers, unsupported inputs, an unchecked ledger file or a file changed during tests. |
+-| `not checked in this run` | Run the indicated tests or inspect the agreement manually. A selected subset can leave a rule out. An edited agreement may have had no test call. |
++| `not compared` | Check incomplete evidence, missing readers, unsupported inputs, unchecked ledger files or edits during tests. |
++| `not checked in this run` | Run the named tests or inspect the agreement. A subset may omit a rule or never call its edited target. |
+@@ -471 +471 @@ evidence and `show --last --full` for locations, reasons and test IDs.
+-  Stock pytest can collect a flat directory of selected files together.
++  Grouping a flat directory requires stock pytest and an exact match to the selected files.
+@@ -534,3 +534 @@ FlowGuard never updates itself. Follow the project's version policy or the owner
+-`docs/upgrade-8.0.md` in the source checkout. The skill is installed separately. From a checkout of the
+-matching tag, run `python scripts/install_skill.py --target PATH_TO_SKILLS --check`. Supply the directory
+-containing the installed `flowguard` skill. A hosted copy may have a separate maintainer.
++`docs/upgrade-8.0.md` in the source checkout. Install the skill separately. From the matching tag, run `python scripts/install_skill.py --target PATH_TO_SKILLS --check`. Use the parent of the installed `flowguard` skill. A hosted copy may have a separate maintainer.
+diff --git a/README.md b/README.md
+index d14135df34189d15a90424ba032fca56b6a0bab9..4748a1372e73698318cc6db2e6aec8d0baf8fe3c 100644
+--- a/README.md
++++ b/README.md
+@@ -231 +231 @@ Check sources before fixing missing or stale links.
+-- Inspect `not compared` and `not checked in this run`. Both leave gaps even when the run passes.
++- Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 7a32eb02d5486d2f1a3de6b5ae6d48b6e5e24acf..90afbcf675059b7e4ab574beb8f96f4112eaeb63 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -227 +227 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
+-- 检查 `not compared` 和 `not checked in this run` 点名的缺口。即使测试通过，这些地方也有待核实。
++- 检查 `not compared` 和 `not checked in this run` 点名的缺口。即使测试通过，也要逐项补测或核查，说明查实了什么、还有什么没查清。
+diff --git a/docs/intent-guide.md b/docs/intent-guide.md
+index 6a2636cb1156af34e0372e9e7e85d87ecd5d9d27..699518226b10ca142e7a06b7b5bc60294731189c 100644
+--- a/docs/intent-guide.md
++++ b/docs/intent-guide.md
+@@ -31 +31,2 @@ Run ordinary tests and read the final block. If a pipeline truncates output, use
+-A pipeline consumer that closes standard output can stop the CLI quietly. If there are no tests, run `python -m flowguard check --static` and report the untested
++A pipeline consumer that closes standard output can stop the CLI quietly. Internal pipe failures still need reporting.
++If there are no tests, run `python -m flowguard check --static` and report the untested
+@@ -419,0 +421,4 @@ For exploration, try `show "percent scale"`. Use `show NAME --full` to include o
++  When a Python test has no exact link, looking up its full test path without the parameter ID
++  can list cases named in source comments. Follow the exact spelling shown for each case. This list
++  does not establish that pytest collected the case or that other inputs have the same agreement.
++  A link on the test function applies to its name. Check the assertion for the particular input separately.
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 701404b4fee905dd7fd4a514c866eb32c2cc5377..fd602cccb93cb868e5e722de6cb86253c1dc2c67 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -692,2 +692,40 @@ def _linked_tests(graph, index, node):
+-def _test_link_lines(entries, selector):
+-    return [f'test link for rule.{key} (name only)' for key, tests in entries.test_links.items() if selector in tests]
++def _test_link_lines(entries, selector, *, query=None):
++    labels = [f'rule.{key}' for key, tests in entries.test_links.items() if selector in tests]
++    if labels and query and '::' in query:
++        from .sources import parse_test_name
++        test, problem = parse_test_name(query)
++        if not problem and test.param is not None:
++            return [f'test function {selector} links to {label} (name only; check this input separately)'
++                    for label in labels]
++    return [f'test link for {label} (name only)' for label in labels]
++
++
++def _declared_test_cases(graph, index, query, full):
++    """Suggest selectors to look up without assigning any case's agreement to the whole test."""
++    from ..structure.readers.registry import language_for
++    from .sources import named_test, parse_test_name
++
++    family, problem = parse_test_name(query)
++    if problem or family.param is not None or language_for(family.path) != 'python':
++        return []
++    candidates = {}
++    for anchor in index.entries:
++        selector = anchor.calibrated_by
++        if selector and '[' in selector:
++            case, issue = parse_test_name(selector)
++            if not issue and case.param is not None and case.names == family.names:
++                candidates.setdefault(case.path, set()).add(selector)
++    if not candidates:
++        return []
++    target, problem = named_test(graph, query)
++    cases = candidates.pop(family.path, set())
++    if target:
++        for names in candidates.values():
++            alias, _ = named_test(graph, min(names))
++            if alias and alias['id'] == target['id']:
++                cases.update(names)
++    if not cases:
++        return []
++    lines = [f'declared case (name only): {case}' for case in sorted(cases)]
++    notice = [f'input problem at {query}: {problem}'] if problem else []
++    return notice + (lines if full else _limit(lines, 4, f'python -m flowguard show {_spelled(query)} --full'))
+@@ -696 +734 @@ def _test_link_lines(entries, selector):
+-def _test_link_target(graph, index, entries, query):
++def _test_link_target(graph, index, entries, query, *, full=False):
+@@ -704 +742 @@ def _test_link_target(graph, index, entries, query):
+-        return None, []
++        return None, _declared_test_cases(graph, index, query, full)
+@@ -1265 +1303 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
+-            lines.extend(_test_link_lines(found, selector))
++            lines.extend(_test_link_lines(found, selector, query=query))
+@@ -2155 +2193 @@ def show(cfg, query=None, *, full=False, last=False):
+-            target, test_links = _test_link_target(graph, index, entries, query)
++            target, test_links = _test_link_target(graph, index, entries, query, full=full)
+diff --git a/tests/intent_engine/test_rule_pointers.py b/tests/intent_engine/test_rule_pointers.py
+index 3a6cf044d22ca20a28030893c4494cb4597cb81f..d3bad2aba5e8f8a478f0c67f41f2a91df2a19aa5 100644
+--- a/tests/intent_engine/test_rule_pointers.py
++++ b/tests/intent_engine/test_rule_pointers.py
+@@ -172,0 +173,93 @@ def test_exact_selector_is_visible_from_code_and_not_other_functions(tmp_path, c
++def test_test_family_lists_only_declared_cases_without_expanding_authority(tmp_path, capsys):
++    parent = 'tests/test_samples.py::TestCard::test_limit'
++    cases = ['cold', 'hot', 'mild', 'zero', 'warm']
++    selectors = [f'{parent}[{case}]' for case in cases]
++    others = ['tests/test_samples.py::Other::test_limit[cold]',
++              'tests/test_other.py::TestCard::test_limit[cold]',
++              'tests/test_samples.py::TestCard::test_limits[cold]']
++    root = _tree(tmp_path, **{
++        'core.py': ''.join(f'# flowguard: same C{i}(n) calibrated_by={case}\n'
++                           f'def check_{i}(n): return n > 0\n'
++                           for i, case in enumerate(selectors + others)),
++        'tests/test_samples.py': 'class TestCard:\n    def test_limit(self, sample): pass\n',
++    })
++    brief = _show(root, capsys, parent)
++    assert 'declared case' in brief and '--full' in brief and 'not on the map' not in brief
++    assert cli.main(['--root', str(root), 'show', parent, '--full']) == 0
++    full = capsys.readouterr().out
++    for case in selectors:
++        assert f'declared case (name only): {case}' in full
++    for output in (brief, full):
++        assert not any(other in output for other in others)
++        assert all(x not in output for x in ('test link for ', 'passed', 'governs this'))
++    named = _show(root, capsys, selectors[0])
++    assert 'test link for C0 at core.py:check_0 (name only)' in named
++    assert not any(other in named for other in selectors[1:])
++    for miss in (parent + '[unknown]', parent + '[]', parent + '[cold', parent.replace('TestCard', 'Missing')):
++        text = _show(root, capsys, miss)
++        assert 'declared case' not in text and 'test link for C0' not in text
++
++
++def test_test_case_list_stays_a_lookup_hint_for_a_missing_file(tmp_path, capsys):
++    root = _tree(tmp_path, **{
++        'core.py': '# flowguard: same LIMIT(n) calibrated_by=tests/gone.py::test_limit[]\n'
++                   'def low(n): return n < 0\n',
++    })
++    shown = _show(root, capsys, 'tests/gone.py::test_limit')
++    assert 'declared case (name only): tests/gone.py::test_limit[]' in shown
++    assert 'input problem' in shown and 'test link for LIMIT' not in shown
++    exact = _show(root, capsys, 'tests/gone.py::test_limit[]')
++    assert 'test link for LIMIT' in exact and 'input problem' in exact
++
++
++def test_declared_cases_keep_their_spelling_only_at_the_same_python_site(tmp_path, capsys):
++    test = 'tests/test_cases.py::test_limit'
++    cases = [f'{test}[first]', f'./{test}[second]', 'tests//test_cases.py::test_limit[third]']
++    other = 'checks/test_cases.py::test_limit[separate]'
++    root = _tree(tmp_path, **{
++        'core.py': ''.join(f'# flowguard: same V{i}(n) calibrated_by={case}\n'
++                           f'def pick_{i}(n): return n > 0\n'
++                           for i, case in enumerate(cases + [other])),
++        'tests/test_cases.py': 'def test_limit(sample): pass\n',
++        'checks/test_cases.py': 'def test_limit(sample): pass\n',
++    })
++    for family in (test, './' + test):
++        text = _show(root, capsys, family)
++        assert all(f'declared case (name only): {case}' in text for case in cases)
++        assert other not in text and 'test link for' not in text
++    assert 'test link for V1' in _show(root, capsys, cases[1])
++    assert 'test link for V1' not in _show(root, capsys, test + '[second]')
++
++
++def test_direct_test_link_still_wins_over_declared_parameters(tmp_path, capsys):
++    root = _tree(tmp_path, **{
++        'core.py': '# flowguard: same EXACT(n) calibrated_by=tests/test_cases.py::test_limit\n'
++                   'def default(n): return n < 0\n'
++                   '# flowguard: same HOT(n) calibrated_by=tests/test_cases.py::test_limit[hot]\n'
++                   'def high(n): return n > 0\n',
++        'tests/test_cases.py': 'def test_limit(sample): pass\n',
++    })
++    text = _show(root, capsys, 'tests/test_cases.py::test_limit')
++    assert 'test link for EXACT' in text
++    assert 'declared case' not in text and 'test link for HOT' not in text
++
++
++def test_policy_link_priority(tmp_path, capsys):
++    root = _tree(tmp_path, **{
++        'model.py': '# flowguard: rule sample\ndef operation(): return 3\n'
++                    '# flowguard: same RANGE(n) calibrated_by=tests/test_policy.py::test_rule[limit]\n'
++                    'def compare(n): return n > 1\n',
++        'tests/test_policy.py': '# flowguard: rule sample\ndef test_rule(n): pass\n',
++    })
++    exact = 'tests/test_policy.py::test_rule'
++    parent = _show(root, capsys, exact)
++    assert 'test link for rule.sample (name only)' in parent, parent
++    assert all(x not in parent for x in ('test link for RANGE', 'declared case', 'passed', 'governs this'))
++    child = _show(root, capsys, exact + '[limit]')
++    assert 'test link for RANGE' in child and 'passed' not in child
++    assert 'test link for rule.sample' not in child
++    assert f'test function {exact} links to rule.sample (name only; check this input separately)' in child
++    unknown = _show(root, capsys, exact + '[unlisted]')
++    assert 'declared case' not in unknown and 'test link for' not in unknown
++
++
