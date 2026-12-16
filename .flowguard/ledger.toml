@@ -828,6 +828,11 @@ reason = "旧账，未审：ledger init 记下时代码里已有这处兜底；�
 rule = "legacy"
 reviewed = "A raised project call is compared as its original exception object and message under the existing outcome contract. Guard and counter state are restored, and nonordinary interruption still reaches the caller."
 
+["flowguard/intent/sources.py:document_path:(OSError, RuntimeError, ValueError)"]
+count = 1
+reason = "A cited path that cannot be resolved is reported with the original error. It cannot verify a rule or prevent other ledger citations from being listed."
+rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
+
 ["flowguard/intent/sources.py:_linked:UnreadableConfig"]
 count = 1
 reason = "Report the exact unreadable historical pytest configuration for each affected file. Do not assert the change added or removed a rule link without its old role. Current configuration errors propagate."

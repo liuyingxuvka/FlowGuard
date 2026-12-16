@@ -521,16 +521,63 @@ def _production_legacy(keys, found):
     return dict(total=len(keys), broad=broad, **{ends: len(groups.get(ends, ())) for ends in OPEN_ENDS})
 
 
-def _preview_entries(cfg):
-    """Current inventory for an advisory view, or None when it cannot be read as a ledger."""
+def _preview_inventory(cfg):
+    """Valid entries for an advisory view, and whether they cover the whole ledger."""
     ledger = path(cfg)
     if not ledger.is_file():
-        return {}
+        return {}, True
     decoded, _ = document_text(LEDGER, ledger.read_bytes())
     if decoded is None or decoded[2] != 'utf-8':
-        return None
-    entries, _, malformed, _ = parse(decoded[0])
-    return entries if malformed is not None else None
+        return None, False
+    entries, red, malformed, sections = parse(decoded[0])
+    return (entries if malformed is not None else None), not (red or sections)
+
+
+def _preview_entries(cfg):
+    return _preview_inventory(cfg)[0]
+
+
+def citations(cfg, file, *, full, again):
+    """Reverse written paths like _sentence_problem. No source reads or handler scans for this view."""
+    from .sources import document_path
+    _, wanted, _, problem = document_path(cfg.root, file)
+    if problem:
+        return []
+    warning = 'ledger citations: incomplete -> flowguard ledger check'
+    _, _, _, problem = document_path(cfg.root, LEDGER)
+    if problem:
+        return [warning, f'  {problem}']
+    entries, complete = _preview_inventory(cfg)
+    lines = [] if complete else [warning]
+    if not entries:
+        return lines
+
+    @cache
+    def target(relative):
+        _, resolved, _, problem = document_path(cfg.root, relative)
+        if problem:
+            if not lines:
+                lines.append(warning)
+            if full:
+                lines.append(f'  {_quote(problem)}')
+        return resolved
+
+    passages = {}
+    for key, entry in entries.items():
+        if not entry.legacy and target(entry.rule[0]) == wanted:
+            passages.setdefault(' '.join(entry.rule[1].split()), []).append(key)
+    if not passages:
+        return lines
+    count = sum(map(len, passages.values()))
+    subject = '1 entry cites' if count == 1 else f'{count} entries cite'
+    summary = f'ledger citations: {subject} {len(passages)} passage{"s" if len(passages) != 1 else ""}'
+    if not full:
+        return [*lines, f'{summary} -> show {again} --full']
+    lines.append(summary)
+    for sentence, keys in passages.items():
+        lines.append(f'  {_quote(sentence)}')
+        lines.extend('    ' + _quote(key)[1:-1] for key in keys)
+    return lines
 
 
 @timed_step('ledger')

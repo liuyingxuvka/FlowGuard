@@ -461,3 +461,56 @@ def test_punctuation_in_an_exact_anonymous_location_does_not_open_a_text_search(
     assert cli.show(cfg, 'app/card.ts:<anonymous@2,23>') == 0
     out = capsys.readouterr().out
     assert 'x=>' in out and 'app/card.ts:2' in out and 'unrelated.ts' not in out, out
+
+
+def test_file_view_lists_exact_ledger_citations_before_and_after_an_edit(tmp_path):
+    def citation(name, path, words):
+        return (f'["service.py:{name}:ValueError"]\ncount = 1\n'
+                'reason = "The caller handles unusable input without using a fabricated value."\n'
+                f'rule = {{file = "{path}", text = "{words}"}}\n')
+
+    line = 'Keep invalid input visible.'
+    root = _commit(tmp_path, {
+        'docs/input form.md': line,
+        'archive/input form.md': line,
+        'AGENTS.md': 'Explain failures.',
+        'service.py': ''.join(
+            f'def {name}(text):\n    try:\n        return int(text)\n    except ValueError:\n        return None\n'
+            for name in ('read', 'write', 'old', 'init')),
+        '.flowguard/ledger.toml': (
+            citation('read', './docs/input form.md', line) + citation('write', 'docs/../docs/input form.md', 'Keep   invalid input visible.')
+            + citation('old', 'archive/input form.md', line) + citation('init', 'AGENTS.md', 'Explain failures.')),
+    })
+    summary = 'ledger citations: 2 entries cite 1 passage'
+    short = show(root, 'docs/input form.md')
+    assert f'{summary} -> show "docs/input form.md" --full' in short
+    assert not any('service.py:write:ValueError' in row for row in short)
+    for replacement in (line, 'Edited without the cited words.'):
+        _write(root, {'docs/input form.md': replacement})
+        code, text = _flowguard(root, 'ledger', 'check')
+        if replacement == line:
+            assert code == 0 and '0 red' in text, text
+        else:
+            assert code == 1 and 'is missing from ./docs/input form.md' in text, text
+        rows = show(root, './docs/input form.md', '--full')
+        assert summary in rows
+        assert rows.count(f'  "{line}"') == 1
+        assert '    service.py:read:ValueError' in rows and '    service.py:write:ValueError' in rows
+        assert not any('service.py:old:ValueError' in row for row in rows)
+    preview = show(root, 'AGENTS.md', '--full')
+    assert '    service.py:init:ValueError' in preview and any('init paths:' in row for row in preview)
+    assert not any('ledger citations:' in row for row in show(root, 'docs', '--full'))
+    ledger = '.flowguard/ledger.toml'
+    valid = (root / ledger).read_text(encoding='utf-8')
+    _write(root, {'docs/input form.md': line, ledger: valid.replace('archive/input form.md', r'bad\u0000name.md')})
+    rows = show(root, 'docs/input form.md', '--full')
+    assert summary in rows and 'ledger citations: incomplete -> flowguard ledger check' in rows
+    assert any('cannot resolve' in row and 'bad' in row for row in rows)
+    code, text = _flowguard(root, 'ledger', 'check')
+    assert code == 1 and '1 red' in text and 'cannot resolve' in text and 'service.py:old:ValueError' in text, text
+    _write(root, {ledger: '[invalid]\n' + valid})
+    partial = show(root, 'docs/input form.md', '--full')
+    assert 'ledger citations: incomplete -> flowguard ledger check' in partial
+    assert summary in partial and '    service.py:read:ValueError' in partial
+    _write(root, {ledger: '[broken'})
+    assert 'ledger citations: incomplete -> flowguard ledger check' in show(root, 'docs/input form.md', '--full')
