@@ -125,12 +125,16 @@ def test_same_worktree_outer_document_backs_rules_and_ledger_at_their_boundaries
     assert sources.catalog_authority(source, cfg, None, revision=baseline)[0]
     status, text = _flowguard(project, 'ledger', 'check')
     assert status == 0 and '0 red' in text, text
+    status, text = _flowguard(project, 'show', '../AGENTS.md', '--full')
+    assert status == 0 and 'outside the project root' in text and '    policy.py:load:OSError' in text, text
     _write(root, {'AGENTS.md': 'Different source words.\n'})
     assert not sources.catalog_authority(source, cfg, None)[0]
     assert sources.catalog_authority(source, cfg, None, revision=baseline)[0]
     status, text = _flowguard(project, 'ledger', 'check')
     assert status == 1 and 'is missing from ../AGENTS.md' in text, text
     _write(tmp_path, {'separate.md': rule})
+    status, text = _flowguard(project, 'show', '../../separate.md', '--full')
+    assert status == 0 and 'outside the project root' in text and 'ledger citations:' not in text, text
     separate = sources.parse(f'doc ../../separate.md "{rule}"', strict=True)
     valid, reason = sources.catalog_authority(separate, cfg, None)
     assert not valid and f'../../separate.md lies outside this Git working tree ({root})' in reason
@@ -148,3 +152,26 @@ def test_same_worktree_outer_document_backs_rules_and_ledger_at_their_boundaries
     assert 'site ../AGENTS.md: no such file in this repository' in detail, detail
     assert [line for line in _block(text) if line.startswith('red: ')] == [
         lost_authority, outside.replace('docs/escape.md', 'escape.md')], text
+
+
+def test_ledger_navigation_keeps_valid_citations_on_a_path_error(tmp_path, monkeypatch):
+    def inaccessible(top, path):
+        if path.name == 'blocked.md':
+            raise OSError('unreadable parent of cited path')
+        return original(top, path)
+
+    def entry(name):
+        return '\n'.join(ledger._entry_lines(
+            f'policy.py:{name}:OSError', 1, 'Report the read error without using a guessed value.',
+            dict(file=f'{name}.md', text='Tell the caller.')))
+
+    cfg = load_config(_commit(tmp_path, {
+        'valid.md': 'Tell the caller.',
+        ledger.LEDGER: entry('blocked') + '\n' + entry('valid'),
+    }))
+    original = sources._inside_worktree
+    monkeypatch.setattr(sources, '_inside_worktree', inaccessible)
+    rows = ledger.citations(cfg, 'valid.md', full=True, again='valid.md')
+    assert 'ledger citations: incomplete -> flowguard ledger check' in rows
+    assert any('blocked.md' in row and 'unreadable parent of cited path' in row for row in rows)
+    assert '    policy.py:valid:OSError' in rows and '    policy.py:blocked:OSError' not in rows

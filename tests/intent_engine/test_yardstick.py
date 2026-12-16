@@ -174,10 +174,22 @@ def test_vitest_reports_compared_copy_inputs_and_counts_argument_only_refusals(v
     assert not any(line.startswith('not compared:') and 'FORMATTED' in line for line in block), text
     assert not any(subject.startswith('FORMATTED') for subject in _cli_fixture.unchecked(root)), shown
 
-    # A call with an unsupported input and unsupported result still needs its original diagnostic.
+    # The top-level result is supported now. The input remains unsupported, so the same three
+    # calls must stay out of the comparison even though the copies return different values there.
     vitest_runs._write(root, {
         'right/label.ts': changed.replace('return null;', 'return undefined;'),
         'tests/right.test.ts': right_test.replace('toBe(null)', 'toBeUndefined()'),
+    })
+    code, text = vitest_runs._vitest(root, vitest_home, '--pool=forks', '--maxWorkers=2')
+    assert code == 0 and '0 red' in vitest_runs._block(text)[0], text
+    shown = _cli_fixture.last(root)
+    assert shown.count(summary) == 1, shown
+    assert not any(subject.startswith('FORMATTED') for subject in _cli_fixture.unchecked(root)), shown
+
+    # A call with an unsupported input and unsupported result still needs its original diagnostic.
+    vitest_runs._write(root, {
+        'right/label.ts': changed.replace('return null;', 'return [undefined];'),
+        'tests/right.test.ts': right_test.replace('toBe(null)', 'toEqual([undefined])'),
     })
     code, text = vitest_runs._vitest(root, vitest_home, '--pool=forks', '--maxWorkers=2')
     assert code == 0, text

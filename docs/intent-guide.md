@@ -27,8 +27,8 @@ The task words order existing rule slots in this brief only. FlowGuard does not 
 decision with `show rules` or `show path:symbol` before making a consequential edit.
 
 Run ordinary tests and read the final block. If a pipeline truncates output, use
-`python -m flowguard show --last` and check the run identity. A consumer that closes stdout can end a CLI
-command quietly. If there are no tests, run `python -m flowguard check --static` and report the untested
+`python -m flowguard show --last` and check the run identity.
+A pipeline consumer that closes standard output can stop the CLI quietly. If there are no tests, run `python -m flowguard check --static` and report the untested
 behaviour. Only the owner can loosen an agreement. Include every `loosened` and `recorded:` item in the handoff.
 
 <a id="historical-backlog"></a>
@@ -74,8 +74,8 @@ Inspect the current evidence and repeat `known add` to refresh an expired review
 This applies where the static check can prove every member. New violations and
 the existing `ask`, `fix`, `ignore`, and `leave` decisions retain their behavior.
 
-The map records literal values only where their syntax and numeric representation are readable. An unsupported
-value can still supply its source location.
+The static map records literal values only where their source syntax and numeric representation can be read reliably.
+An unsupported value can still supply its source location.
 
 ## Read the closing block
 

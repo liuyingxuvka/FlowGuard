@@ -1,8 +1,7 @@
 # FlowGuard reference
 
-For an enabled project, start with [daily work](#daily-work) and [reading the result](#inspecting-a-result).
-To adopt FlowGuard, follow the [skill](SKILL.md) and review the [write inventory](#setup-write-inventory).
-For a first agreement, try the [two-copy example](#executable-two-copy-example).
+[Daily work](#daily-work) · [Results](#inspecting-a-result) · [Skill](SKILL.md) ·
+[Setup](#setup-write-inventory) · [Example](#executable-two-copy-example)
 
 ## Daily work
 
@@ -32,14 +31,15 @@ Without a reliable start, say which earlier changes you could not compare.
 
 ## Identify the installation
 
-Use Python 3.11+ and Git. Outside the project, run `python -m pip show flowguard` with the intended interpreter.
-Check the location and origin. PyPI has an unrelated package of the same name. A version alone cannot identify
-it. Get approval for any needed install in an external virtual environment from the source or release linked in
-the [skill](SKILL.md). Then run `python -m flowguard --version`.
+Use Python 3.11+ and Git. Outside the project run `python -m pip show flowguard`. Check its location
+and origin. PyPI has an unrelated namesake. After approval use the [skill](SKILL.md) to install in
+an external virtual environment if needed. Then run `python -m flowguard --version`.
 
 The base installation reads Python, Prisma and SQL. The `languages` extra adds JavaScript and TypeScript.
 A missing required reader stops `check --static` with exit 2 and gives a map error in pytest. Choose the
 appropriate install or explicitly exclude files that the project never intended to check.
+
+Unsupported readers and observations remain explicit.
 
 ## Setup write inventory
 
@@ -465,9 +465,14 @@ evidence and `show --last --full` for locations, reasons and test IDs.
   it. `skip_policy` can turn skips or expected failures into failures. Run in one process, without
   pytest-xdist workers. Grey intent items appear as `U` or `UNVERIFIED`. Inspect each one.
 - `python -m flowguard check` can select affected tests and intent items and reuse matching results.
-  It can run no project tests. Uncertain test dependencies can cause a wider selection. Inspect
-  `show --last` for contributing files and reasons. Static results and isolated answers are reusable
-  only while their evidence matches. A later command checks its own inputs.
+  It can select no tests or expand the set. Inspect `show --last` for files and reasons.
+  Computed pytest declarations remain unverified instead of being executed to obtain dependency facts.
+  A source file that cannot be read or parsed keeps its original error as an unresolved dependency.
+  Stock pytest can collect a flat directory of selected files together.
+  If that path set cannot be verified, pytest collects the original explicit files.
+  Reuse requires matching evidence.
+  If the cache evidence cannot be established, the ordinary check reads and reports the inputs it actually needs.
+  Failure to read or save optional reuse data is reported separately from the verified findings.
 - `python -m flowguard check --all` runs the full pytest route and lists all red findings. An unverified
   owner-backed rule or Flow can fail this check. A TS/JS handoff remains nonblocking when all Python
   checks including the source passed and every remaining item identifies its exact web function.
@@ -499,6 +504,8 @@ execution errors. A timeout is reported separately from a failure. Code throwing
 `show NAME`, `show PATH` and `show path:symbol` bring together the relevant known entries, documents,
 rules, agreements and recent findings. A site copied from `show known.ID` opens its symbol. Add `--full`
 for omitted items. A shared word alone is a search lead.
+Before editing a cited file, use `show PATH --full` for the ledger passages and handlers that name it.
+A citation can outlive the words. Run `ledger check` after editing.
 
 - A function view lists its signature, writes and resolved callers. A file or function can also show rules
   and known sites one resolved call away in either direction. Look in `show` and `--all` for changes

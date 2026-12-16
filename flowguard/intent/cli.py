@@ -2016,13 +2016,13 @@ def show(cfg, query=None, *, full=False, last=False):
             raise ValueError('show --last takes no NAME: python -m flowguard show --last')
         return show_last(cfg, full)
     if query == 'AGENTS.md':
-        return _show_init_preview(cfg, query)
+        return _show_init_preview(cfg, query, full=full)
     if query == 'CLAUDE.md':
         from . import docs
         path = cfg.root / query
         can_write = docs.write_guard(cfg.root)
         if can_write(path) and path.is_file() and _rules_block(_readable_rules(path)[0]) is not None:
-            return _show_init_preview(cfg, query, can_write=can_write)
+            return _show_init_preview(cfg, query, full=full, can_write=can_write)
     from .sources import catalog, catalog_files
     entries = None
     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
@@ -2058,7 +2058,10 @@ def show(cfg, query=None, *, full=False, last=False):
                 return result
         if _fits_path(cfg.root, query) and (path_notice := _path_notice(cfg, query)):
             from .differences import display
-            display(f'show {query}\n{path_notice}')
+            from . import ledger
+            file = query.replace('\\', '/')
+            links = ledger.citations(cfg, file, full=full, again=_spelled(query)) if (cfg.root / file).is_file() else []
+            display('\n'.join([f'show {query}', path_notice, *links]))
             return 0
     data = cache.read(cfg)
     rules = data['summary']['rules']
@@ -2182,8 +2185,12 @@ def show(cfg, query=None, *, full=False, last=False):
         # Every view begins with its header, the map notice and what concerns the query (gate-6: an anchor's view; gate-4:
         # a site query, a map id and a module or document view began with their node or module line, the Map line in
         # their middle).
+        citations = []
+        if path is not None and (cfg.root / path).is_file():
+            from . import ledger
+            citations = ledger.citations(cfg, path, full=full, again=_spelled(query))
         opening = [f'show {query}' + (f' (read as {dotted[1]})' if dotted else ''), *([notice] if notice else []),
-                   *test_links, *concerning, *sections]
+                   *test_links, *citations, *concerning, *sections]
         if anchors:
             display('\n'.join(opening))
             print('\n'.join(pointers))
@@ -4914,14 +4921,14 @@ def _partial_installation(cfg, *, instruction_files=None):
     return _plugin_loaded(cfg)
 
 
-def _show_init_preview(cfg, name, *, can_write=None):
-    from . import docs
+def _show_init_preview(cfg, name, *, full=False, can_write=None):
+    from . import docs, ledger
     from .differences import display
     can_write = can_write or docs.write_guard(cfg.root)
     path = cfg.root / name
     docs.require_write_path(cfg.root, path, can_write)
     words = _readable_rules(path)[0]
-    lines = [f'show {name}']
+    lines = [f'show {name}', *ledger.citations(cfg, name, full=full, again=name)]
     for number, current, expected in _rule_differences(words):
         lines.extend([f'rule {number} differs', f'  current: {number}. {current or "(absent)"}',
                       f'  init: {number}. {expected or "(absent)"}'])

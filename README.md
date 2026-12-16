@@ -152,7 +152,7 @@ python -m flowguard new-task
 python -m pytest
 ```
 
-`init` preserves an existing `.flowguard/ci.yml`. In an npm project without pytest tests it can create a static-only CI fragment.
+`init` preserves an existing `.flowguard/ci.yml`. It can write a static-only CI fragment in a project whose tests npm runs and pytest has none of its own.
 Run `ledger init` only for a missing ledger, before edits. Without tests use `python -m flowguard check --static`. Runtime behavior stays untested.
 
 Start with the checks that match your project.

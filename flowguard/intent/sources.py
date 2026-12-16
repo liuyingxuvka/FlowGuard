@@ -422,16 +422,21 @@ def document_path(root, relative):
     invalid = f'{relative} is not a path relative to the repository'
     if not relative or path.is_absolute() or path.drive or re.match(r'^[A-Za-z]:', relative):
         return root, None, '', invalid
-    written = Path(os.path.abspath(root / path))
-    target = (root / path).resolve()
-    if '..' not in path.parts and _inside_worktree(root, written) and _inside_worktree(root, target):
-        return root, target, written.relative_to(root).as_posix(), ''
-    if git_common_directory(root) is None:
-        return root, None, '', invalid
-    top = Path(os.fsdecode(git_run(root, 'rev-parse', '--show-toplevel').stdout).rstrip('\r\n')).resolve()
-    if not _inside_worktree(top, written) or not _inside_worktree(top, target):
-        return top, None, '', f'{relative} lies outside this Git working tree ({top}); documents are read from it'
-    return top, target, written.relative_to(top).as_posix(), ''
+    if '\0' in relative:
+        return root, None, '', f'cannot resolve {relative!r}: embedded null character'
+    try:
+        written = Path(os.path.abspath(root / path))
+        target = (root / path).resolve()
+        if '..' not in path.parts and _inside_worktree(root, written) and _inside_worktree(root, target):
+            return root, target, written.relative_to(root).as_posix(), ''
+        if git_common_directory(root) is None:
+            return root, None, '', invalid
+        top = Path(os.fsdecode(git_run(root, 'rev-parse', '--show-toplevel').stdout).rstrip('\r\n')).resolve()
+        if not _inside_worktree(top, written) or not _inside_worktree(top, target):
+            return top, None, '', f'{relative} lies outside this Git working tree ({top}); documents are read from it'
+        return top, target, written.relative_to(top).as_posix(), ''
+    except (OSError, RuntimeError, ValueError) as error:
+        return root, None, '', f'cannot resolve {relative!r}: {error}'
 
 
 def _load(raw):
