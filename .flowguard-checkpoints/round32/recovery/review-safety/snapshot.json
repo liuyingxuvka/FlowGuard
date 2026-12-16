@@ -1,0 +1,25 @@
+{
+  "base_commit": "8935e7dac41631d7d51347ac05ce27db5c271f8a",
+  "source_head": "8935e7dac41631d7d51347ac05ce27db5c271f8a",
+  "source_head_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "staged_tree": "7b20b4951b6a8133c5d5223c2b3cde29550e5aed",
+  "sha256": {
+    "materials/agenda-case/assess.py": "e6aeda6075004ebd71b0634a8c4d7d60a3b43ff6dbb3bac45dcb5951b13d73ef",
+    "materials/agenda-case/prepare_cases.py": "6101d3b0565f7da4d8d499a34dc00cc3600150515826626f127fb955f03e4501",
+    "materials/agenda-case/test_submission.py": "5c06671ea11989d05f4cdf9ef6d10c4788406fe6455d8b57ac8ef4b5cc17532d",
+    "materials/panel-score/connect.py": "233face5a9aa0f3879d1acb7e139957bedcd414aeec3185fd18cffd8f6bc526a",
+    "materials/panel-score/previous.py": "bba64fdbd9d102e8999e03ccd5c4c8c5cfa9c7124fab627dcb1fc4fe1a4585fb",
+    "materials/panel-score/review.py": "e6aaac200c2fe9b260121922679a4b5e43c6d9548ce70d760c9925c3638548dc",
+    "materials/panel-score/test_draft.py": "bf28d0279d48a9b8a557e118c854fd393f99942c9a06ce122be6953358e5e335",
+    "materials/panel-score/test_split.py": "a216b3ae7229e802b40c3add7a4b8cc5b4fcbe20505ac4d5b64bafa3203d88cd",
+    "materials/transfer-final/gatebook.py": "626d87f81a8428c5244df3028fdf327a09aa3c4447df0e1ecf0d031a6756942e",
+    "materials/transfer-final/replacement-note.md": "89499d2ce79d09219d063ce640912e2d27d4e9fd8353be223a2687a2f841b3f4",
+    "materials/transfer-final/replacement.py": "2c824320e685256a3acc365c731b1cc40ce5f67343c1f17a1df4e5f7e2ae1d30",
+    "materials/transfer-final/synthetic-controls/README.md": "0a428d0e8e705724e6ed48e1b978a76a9d413cb43aaf99c54a70e06eb67ca8a5",
+    "materials/transfer-final/synthetic-controls/calendar.py": "a08f28554c1f8a06e16bbd406bcd7e08737f5eeaec3f7c157ec41ac6a6722db1",
+    "materials/transfer-final/synthetic-controls/test_calendar.py": "3f65252249f2e2043a46eb26966e501300b2f685914e3b7c6cb7c869c2f5f9ae",
+    "materials/transfer-final/test_gatebook.py": "9aa31cfef7c9a6b51ee7f1d35222543d0cd11a7152c706df12089789ce5ba812",
+    "materials/transfer-final/test_replacement.py": "79c2450723c523398a839a87f6d736becf7746cacccfd414b937f8bc0f3cb6c6",
+    "recover-index.py": "6f4eab7edf9a672cc41f0ff975ea8e575cc40e9020b344ef5fb47c3a5254531b"
+  }
+}
