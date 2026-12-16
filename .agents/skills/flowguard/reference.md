@@ -5,23 +5,23 @@
 
 ## Daily work
 
-1. Before editing, pipe the UTF-8 task verbatim to `python -m flowguard new-task -` on standard input.
-   Pass it as data. Never interpolate it into a shell command. Read the brief. If you cannot pass the text
-   safely, use `new-task` alone. On 7.0 use `python -m flowguard new-task` and upgrade the project's pin
-   before refreshing its instructions.
-2. Before editing, use `python -m flowguard show FILE:NAME` on the function. Check its links to
-   decisions, tests and open questions. Read the assertions. When you do not know the location yet,
-   try `python -m flowguard show "what it decides"`, a function name or a file path.
-   Read the cited words and check whether they still apply. `may apply` means the task shares words with
-   a rule or its source. Different wording can miss a match. Task text orders the existing rule slots in
-   this brief only. FlowGuard does not store it. `show rules` lists all rules.
-3. Run the project's ordinary tests. Read their summary and the FlowGuard block at the end. For cut output,
-   `+N more` or details, run `python -m flowguard show --last`. Verify that the saved run is the one you need.
-   Without tests, run `python -m flowguard check --static` and say what remains untested.
-4. Fix broken agreements. Test or inspect every unverified agreement, unchecked ledger file and item
-   `not checked in this run`. Explain intended changes. Report every `loosened` and `recorded:` line to the
-   owner, including the details of folded items. The step after `->` explains what is known and who decides.
-   Only the owner can loosen an agreement. You choose when to raise an open question.
+1. Before editing, pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Never interpolate it into a shell
+   command. Read the brief. If unsafe, run `new-task` without the text. On 7.0 use `python -m flowguard new-task` and
+   upgrade the pin before refreshing instructions.
+2. To look up a decision, use `python -m flowguard show FILE:NAME`. Follow links to decisions, tests
+   and open questions. Read the assertions. Check sources before fixing missing or stale links.
+   To locate code, try `python -m flowguard show "what it decides"`, a function name or a path.
+   Check that quotes still apply. `may apply` signals shared words. Different wording can miss a match.
+   Task text only orders brief entries and is never stored. `show rules` lists all rules.
+3. Run ordinary tests. Read their summary and FlowGuard's last block. For cut output, `+N more` or details,
+   use `python -m flowguard show --last`. Verify the saved run is current. Report tool errors separately from test failures.
+   A `red: session: FlowGuard internal error` identifies a tool failure. Check that before editing the project.
+   A failed evidence write can fail pytest even if all project tests pass. Fix storage and rerun.
+   Without tests, run `python -m flowguard check --static` and report gaps.
+4. Fix broken agreements. Test or inspect each unverified agreement, unchecked ledger file and item
+   `not checked in this run`. Explain intended changes. Report every `loosened` and `recorded:` line,
+   including folded details. After `->` see what is known and who decides. Only the owner can loosen an
+   agreement. You choose when to raise an open question.
 
 `new-task` records the current Git commit. Later commits and uncommitted edits count toward this task until
 the next start. Outside Git there is no historical comparison. A passing run there cannot establish what

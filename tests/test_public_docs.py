@@ -120,6 +120,28 @@ def test_code_lookup_leads_to_evidence_in_both_guides_and_the_skill():
         assert 'assertions' in text
 
 
+def test_file_lookup_is_for_missing_context_in_every_entry_guide():
+    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
+        text = ' '.join(path.read_text(encoding='utf-8').split())
+        lead = '需要查相关决定时，用' if path.name == 'README.zh-CN.md' else 'To look up a decision, use'
+        assert re.search(re.escape(lead) + r' `(?:python -m flowguard )?show FILE:NAME`', text), path
+        assert 'Before editing, use `python -m flowguard show FILE:NAME`' not in text
+
+
+def test_guides_separate_evidence_repairs_from_software_failures():
+    for file in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
+        guide = ' '.join(file.read_text(encoding='utf-8').split())
+        if file.name == 'README.zh-CN.md':
+            assert '核实依据后再补上或修正联系' in guide
+            assert '工具出错和项目测试失败要分开汇报' in guide
+        else:
+            assert 'Check sources before fixing missing or stale links.' in guide, file
+            assert 'Report tool errors separately from test failures.' in guide, file
+        assert 'A red line means your change broke' not in guide, file
+
+
 def test_skill_limits_modeling_and_points_to_one_local_guide():
     raw = (SKILL / 'SKILL.md').read_bytes()
     assert len(raw) <= 4_058

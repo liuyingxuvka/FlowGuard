@@ -237,13 +237,19 @@ def _brief(cfg, data, baseline, note, *, runs, structure=(), records='', notices
     instructions = [(f'{error}; its FlowGuard rules block is not compared', f'python -m flowguard show {file}')
                     for file, error in unreadable.items()]
     if stale:
-        changed = dict.fromkeys(number for numbers in stale.values() for number in numbers)
-        differences = '; ' + ', '.join(f'rule {number} differs' for number in changed) if changed else ''
-        instructions.append((
-            f'{" and ".join(stale)} {"hold FlowGuard rules blocks" if len(stale) > 1 else "holds a FlowGuard rules block"} '
-            f'that differ{"s" * (len(stale) == 1)} from the one FlowGuard {version} writes: python -m flowguard init '
-            f'rewrites {"them" if len(stale) > 1 else "it"}' + differences,
-            '; '.join(f'python -m flowguard show {file}' for file in stale)))
+        changed = sorted({number for numbers in stale.values() for number in numbers})
+        plural = len(stale) > 1
+        subject = ' and '.join(stale) + (' hold FlowGuard rules blocks' if plural else ' holds a FlowGuard rules block')
+        verb = 'differ' if plural else 'differs'
+        rewrite = 'python -m flowguard init rewrites ' + ('them' if plural else 'it')
+        if len(changed) > 1:
+            detail = f'({version}, rules {",".join(map(str, changed))}): {rewrite}'
+        else:
+            detail = f'from the one FlowGuard {version} writes: {rewrite}'
+            if changed:
+                detail += f'; rule {changed[0]} differs'
+        instructions.append((f'{subject} that {verb} {detail}',
+                             '; '.join(f'python -m flowguard show {file}' for file in stale)))
     if _partial_installation(cfg, instruction_files=instruction_files):
         instructions.append((NO_RULES_BLOCK, 'python -m flowguard show AGENTS.md'))
 

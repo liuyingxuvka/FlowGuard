@@ -220,9 +220,11 @@ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and int
 
 ### Reading the output
 
-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. Before editing, use `show FILE:NAME` to follow links to the decision and its tests. Check the assertions. A link alone proves no coverage.
+Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow the links to its source and tests. Check the assertions. A link alone proves no coverage.
+Check sources before fixing missing or stale links.
 
-- Fix each `red` finding. Ordinary tests can fail independently.
+- Fix each `red` finding. Ordinary tests can fail independently. Report tool errors separately from test failures.
+  If FlowGuard cannot save its final evidence, pytest can exit with a failure even when all project tests pass. Resolve the storage issue and rerun.
 - `before` and `known` describe existing issues and who decides. `before: standing backlog` counts historical structure issues and unreviewed production fallbacks. Leave unrelated cleanup to the owner.
 - Only the owner can approve a `loosened` agreement. Report each such warning and each `recorded` addition.
 - `changed` means a new result for a tested input. `impact` flags related code or decisions.

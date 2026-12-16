@@ -376,3 +376,51 @@ cache.put_meta = put_meta
     assert any(line.startswith('red: session: FlowGuard internal error:') and
                'original observation storage failure' in line for line in lines), lines
     assert 'original receipt storage failure' in checked.stderr, checked.stderr
+
+
+@pytest.mark.parametrize('storage_fault', ['ENOSPC', 'EACCES'])
+@pytest.mark.parametrize('project_error', [False, True])
+@pytest.mark.parametrize('broken_agreement', [False, True])
+def test_unwritable_observations_keep_project_outcomes_and_existing_findings(tmp_path, storage_fault, project_error, broken_agreement):
+    root = tmp_path / 'unwritable'
+    write(root, 'pyproject.toml', '[tool.pytest.ini_options]\naddopts = "-p flowguard.intent.plugin"\n')
+    write(root, '.gitignore', '.flowguard/cache/\n__pycache__/\n')
+    write(root, 'source.py', REFERENCE)
+    write(root, 'copy_name.py', REFERENCE.replace('TITLE ref', 'TITLE'))
+    write(root, 'test_name.py', 'from source import title\n\n'
+          'def test_title():\n    assert title("hello") == "Hello"\n')
+    write(root, 'conftest.py', f'''
+import errno
+from flowguard.intent import cache
+
+save = cache.put_meta
+
+def put_meta(con, key, value, **kwargs):
+    if key == 'runtime_observations':
+        raise OSError(errno.{storage_fault}, 'observation write refused', 'task.sqlite')
+    return save(con, key, value, **kwargs)
+
+cache.put_meta = put_meta
+''')
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'initial agreement')
+    if project_error:
+        write(root, 'test_project.py', 'def test_project():\n    raise ValueError("project failure")\n')
+    if broken_agreement:
+        write(root, 'copy_name.py', REFERENCE.replace('TITLE ref', 'TITLE').replace('.title()', '.upper()'))
+    result = _pytest(root)
+    assert result.returncode == 1, result.stdout
+    summary = '1 failed, 1 passed' if project_error else '1 passed'
+    assert summary in result.stdout, result.stdout
+    assert ('ValueError: project failure' in result.stdout) == project_error
+    lines = block(result)
+    assert result.stdout.index(summary) < result.stdout.index(lines[0])
+    errors = [line for line in lines if line.startswith('red: session: FlowGuard internal error:')]
+    assert len(errors) == 1 and 'observation write refused' in errors[0], lines
+    assert any(line.startswith('red: same TITLE:') for line in lines) == broken_agreement, lines
+    saved = last(root)
+    assert errors[0] in saved and 'Traceback (most recent call last):' in saved, saved
+    assert ('red: same TITLE:' in saved) == broken_agreement, saved
+    outcome = 'pytest: exit 1, 1 failed' if project_error else 'pytest: exit 1 (FlowGuard red; 0 tests failed)'
+    assert outcome in saved.splitlines(), saved
