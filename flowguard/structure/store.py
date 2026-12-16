@@ -422,20 +422,30 @@ def project_config(root: Path, *, section='flowguard', data=None, keys=None, pat
     one there never stops it. An active reader of a retired setting gets RemovedConfigKey and a migration step.
     Historical reads keep the old value and check its old type when requested. A file that cannot be opened raises
     its OSError."""
+    return _project_sections(root, path, {section: keys}, data=data)[section]
+
+
+def _project_sections(root, path, sections, *, data=None):
+    """Check related tables against one read of the file, without sharing across calls."""
     import tomllib
     subject = 'baseline pyproject.toml'
     if data is None:
         subject, path = path, Path(root) / path
         if not path.exists() and not path.is_symlink():
-            return {}
+            return {section: {} for section in sections}
     try:
         document = tomllib.loads(data.decode('utf-8-sig') if data is not None else path.read_text(encoding='utf-8-sig'))
     except UnicodeDecodeError as error:
         raise UnreadableConfig(f'{subject} is no UTF-8 text: {error}') from error
     except tomllib.TOMLDecodeError as error:
         raise UnreadableConfig(f'{subject} does not parse: {error}') from error
+    return {name: _section(document, subject, name, keys, historical=data is not None)
+            for name, keys in sections.items()}
+
+
+def _section(document, subject, section, keys, *, historical):
     if section == 'flowguard':
-        types = FLOWGUARD_KEYS if data is None else _HISTORICAL_FLOWGUARD_KEYS
+        types = FLOWGUARD_KEYS if not historical else _HISTORICAL_FLOWGUARD_KEYS
         judged = types if keys is None else {key: types[key] for key in keys if key in types}
     else:
         judged = keys if keys is not None else {}
@@ -443,7 +453,7 @@ def project_config(root: Path, *, section='flowguard', data=None, keys=None, pat
         raise UnreadableConfig(f'{subject}: {problem}')
     settings = document.get('tool', {}).get(section, {})
     read = None if keys is None else {key.partition('.')[0] for key in keys}
-    if section == 'flowguard' and data is None and 'check_lines' in settings and (read is None or 'check_lines' in read):
+    if section == 'flowguard' and not historical and 'check_lines' in settings and (read is None or 'check_lines' in read):
         raise RemovedConfigKey(f'{subject}: unknown key check_lines was removed in 8.0 -> remove the key, rerun the '
                                'check, then use python -m flowguard show --last --full to see all findings')
     return settings if read is None else {key: value for key, value in settings.items() if key in read}
