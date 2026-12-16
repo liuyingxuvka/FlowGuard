@@ -1,0 +1,13 @@
+{
+  "base_commit": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head": "1005513ed7ac5bd8fb50f266b2f07dd04657362d",
+  "source_head_tree": "9010ecda14a639ae15512f59bf854bda2681f721",
+  "staged_tree": "8f7fa315ac980f41a6c1040b3f49875d57eb9966",
+  "sha256": {
+    "materials/observer-latest/recover.md": "1f8726982b1e8d622c4d3c7002f8a6150e0a737382820c56376f51693954c07c",
+    "materials/observer-latest/restore-v3.patch": "aa672d5f1756039e5b6d78e36ac7a39c370094f210ef1aceccc43e713d09a8f4",
+    "materials/upgrade-prep/controls/retired_examples.py": "d85a9c9aa03a022f1805e6810bb331169a3fc880baa50e5f86ca8a14e76060ab",
+    "materials/upgrade-prep/controls/tests/test_upgrade_8_0.py": "e67b46abac46c7e138df59d2424b5a568dc82c9232fe231b402704a76a7cc40b",
+    "recover-index.py": "e29f98682b6a0683fd2a567256aba3adb949206335da4cdbbfb4fdf35bd390bc"
+  }
+}
