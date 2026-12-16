@@ -1,0 +1,2 @@
+Candidate source fe617e30968b364e042ddb8d958c3ffd0ef7d077 (round32-codex-verify) supersedes trust/candidate-u0.patch.
+Before discovery/final-u0.patch start from tree 726066134a47f8ccb0e064d0964f8fd7d5b97eeb.

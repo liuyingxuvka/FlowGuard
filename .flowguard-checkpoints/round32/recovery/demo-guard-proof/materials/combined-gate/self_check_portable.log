@@ -1,0 +1,10 @@
+cwd $WORK/audit/combined-gate
+TMPDIR=$WORK/audit/combined-gate/tmp/check3 PYTHONDONTWRITEBYTECODE=1 python -B -I self_check.py
+candidate missing one setup file -> 1
+candidate extra vendor file -> 1
+candidate generated block differs -> 1
+reference block mismatch rejected
+capture and snapshot mismatch rejected
+missing frozen file manifest -> 2
+status precedence 2 > 1 > 0
+exit 0

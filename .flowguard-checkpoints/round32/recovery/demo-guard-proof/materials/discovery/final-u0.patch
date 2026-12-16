@@ -1,0 +1,66 @@
+diff --git a/README.md b/README.md
+index 81fb42ac3b9c9e1e6eed8f77d00a450b23044aec..d14135df34189d15a90424ba032fca56b6a0bab9 100644
+--- a/README.md
++++ b/README.md
+@@ -87 +87 @@ Offline CSV row for the same invoice: INV-42,6
+-With FlowGuard enabled, the same two tests run and the command exits `1`. The report shows the fee mismatch and the broad fallback.
++With FlowGuard enabled, both ordinary tests still pass. Its additional check fails (exit `1`). The report shows the fee mismatch and the broad fallback.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index ee27f868b8841d67ba34b6ff871e640bd067bb6e..7a32eb02d5486d2f1a3de6b5ae6d48b6e5e24acf 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -87 +87 @@ Offline CSV row for the same invoice: INV-42,6
+-开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致和异常捕获过宽。
++开启 FlowGuard 后，两个普通测试依然通过。新增的检查失败了（退出码 `1`）。报告指出费率不一致和异常捕获过宽。
+diff --git a/examples/fee-drift-demo/run_demo.py b/examples/fee-drift-demo/run_demo.py
+index 7aee7e0e615b58650715aa659378db7f9114d12e..021697123792430e36d17577997f1f778162db34 100644
+--- a/examples/fee-drift-demo/run_demo.py
++++ b/examples/fee-drift-demo/run_demo.py
+@@ -88,2 +88,2 @@ def compare_amounts(root, run):
+-        ordinary = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", tests.name)
+-        guarded = run(py, "-m", "pytest", "-q", tests.name, check=False)
++        ordinary = run(py, "-m", "pytest", "-q", "--color=no", "-p", "no:flowguard.intent.plugin", tests.name)
++        guarded = run(py, "-m", "pytest", "-q", "--color=no", tests.name, check=False)
+@@ -142 +142 @@ def main() -> int:
+-        baseline = run(py, "-m", "pytest", "-q", "test_fees.py", check=False)
++        baseline = run(py, "-m", "pytest", "-q", "--color=no", check=False)
+@@ -150,2 +150,2 @@ def main() -> int:
+-        native = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", "test_fees.py", check=False)
+-        guarded = run(py, "-m", "pytest", "-q", "test_fees.py", check=False)
++        native = run(py, "-m", "pytest", "-q", "--color=no", "-p", "no:flowguard.intent.plugin", check=False)
++        guarded = run(py, "-m", "pytest", "-q", "--color=no", check=False)
+@@ -161,0 +162,2 @@ def main() -> int:
++        # The failing guard test also prints a traceback. Count only the closing report.
++        _, heading, report = guarded.stdout.rpartition("\nFlowGuard ")
+@@ -167 +169 @@ def main() -> int:
+-                and baseline.returncode == 0 and "2 passed" in baseline.stdout and "0 red" in baseline.stdout
++                and baseline.returncode == 0 and "3 passed" in baseline.stdout and "0 red" in baseline.stdout
+@@ -169,2 +171,5 @@ def main() -> int:
+-                and "2 passed" in guarded.stdout and all(part in guarded.stdout for part in findings)
+-                and sum(line.startswith("red: ") for line in guarded.stdout.splitlines()) == 2
++                and "1 failed, 2 passed" in guarded.stdout
++                and "FAILED tests/test_flowguard_intent.py::test_flowguard_intent" in guarded.stdout
++                and "partial run" not in baseline.stdout + guarded.stdout
++                and heading and "2 red" in report.partition("\n")[0] and all(part in report for part in findings)
++                and sum(line.startswith("red: ") for line in report.splitlines()) == 2
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index 02706aaed799ae4b1eb7ac7862436899c9699c97..fe00f96efae9c89ca912aa44a9be63543f69a446 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -255 +255,2 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
+-                            env=dict(os.environ, PYTHONPATH=str(ROOT)), capture_output=True, text=True)
++                            env=dict(os.environ, PYTHONPATH=str(ROOT), PY_COLORS="1", COLUMNS="45"),
++                            capture_output=True, text=True)
+@@ -257,0 +259,12 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
++    baseline, rest = shown.split("=== Native pytest after the edit (exit 0) ===", 1)
++    native, guarded = rest.split("=== Same tests with FlowGuard after the edit (exit 1) ===", 1)
++    assert "=== Unchanged baseline with FlowGuard (exit 0) ===" in baseline
++    assert '3 passed' in baseline and '2 passed' in native
++    assert '1 failed, 2 passed' in guarded
++    assert 'FAILED tests/test_flowguard_intent.py::test_flowguard_intent' in guarded
++    for section, count in ((baseline, 0), (guarded, 2)):
++        lines = section.strip().splitlines()
++        start, = [i for i, text in enumerate(lines) if text.startswith('FlowGuard ') and '(since ' in text]
++        assert len(lines[start:]) == count + 1
++        assert 'partial run' not in lines[start] and f'{count} red' in lines[start]
++        assert all(line.startswith('red: ') for line in lines[start + 1:])
