@@ -2097,7 +2097,7 @@ def test_copies_meant_to_differ_are_recorded_by_known_add_with_act_ignore(tmp_pa
     assert 'loosened: known.copies-accept added with act = "ignore"' in text, text
 
 
-def test_a_rule_bound_to_a_typescript_copy_says_rules_run_python_functions_only(tmp_path):
+def test_the_python_check_names_a_typescript_rule_and_the_route_that_can_observe_it(tmp_path):
     # Planning Tool's three ISO week copies are TypeScript; a rule bound to them was red with "home gone" and a
     # ModuleNotFoundError, as if the function had been deleted.
     _project(tmp_path, {
@@ -2111,10 +2111,33 @@ def test_a_rule_bound_to_a_typescript_copy_says_rules_run_python_functions_only(
         ''',
         'tests/test_flowguard_intent.py': 'def test_flowguard_intent(request):\n'
                                           '    from flowguard.intent.plugin import sentinel\n    sentinel(request.config)\n'})
+    from flowguard.intent import vitest
+    from flowguard.intent.config import load_config
+    for wired in (False, True):
+        if wired:
+            package = tmp_path / 'package.json'
+            package.write_text('{"scripts":{"test":"vitest run"}}', encoding='utf-8')
+            vitest.wire(load_config(tmp_path), package)
+            assert vitest.adapter_registered(tmp_path)
+        code, text = _check(tmp_path)
+        assert code == 0 and 'home gone' not in text and 'ModuleNotFoundError' not in text, text
+        assert 'is not Python' not in text and 'red: rule ISO_WEEKS' not in text
+        [notice] = [line for line in _block(text) if line.startswith('not checked in this run:')]
+        route = "the project's Vitest run with the FlowGuard adapter checks it" if wired else "check it by hand"
+        assert notice == f'not checked in this run: rule ISO_WEEKS (weeks.ts:weeks) -> {route}', text
+        standalone = _pytest(tmp_path)
+        assert standalone.returncode == 0 and standalone.stdout.splitlines().count(notice) == 1, standalone.stdout
+        assert _cli_fixture.last(tmp_path).count(route) == 1
+    declaration = tmp_path / 'tests/intent/iso_weeks.py'
+    original = declaration.read_text(encoding='utf-8')
+    declaration.write_text(original.replace('assumed: test', 'bad source'), encoding='utf-8')
     code, text = _check(tmp_path)
-    red = [line for line in _block(text) if line.startswith('red: rule ISO_WEEKS')]
-    assert code == 1 and len(red) == 1 and 'home gone' not in red[0] and 'ModuleNotFoundError' not in red[0], text
-    assert red[0].startswith('red: rule ISO_WEEKS: src/weeks.ts:weeks is not Python: a rule runs only Python functions -> '), text
+    assert code == 1 and 'source needs' in text and route not in text, text
+    assert 'FlowGuard code failed' not in text and route not in _cli_fixture.last(tmp_path), text
+    declaration.write_text(original, encoding='utf-8')
+    (tmp_path / 'src/weeks.ts').write_text('export function weeks(year: number) { return 52; }\n', encoding='utf-8')
+    code, text = _check(tmp_path)
+    assert code == 1 and 'anchor gone: ISO_WEEKS_IN_YEAR' in text, text
 
 
 # ---- what a copies finding says (5.1, R101: what was found, where the copies differ, and who decides) -----------

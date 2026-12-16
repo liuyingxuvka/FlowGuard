@@ -96,9 +96,34 @@ def _assert_current_skill_commands(text):
     assert not unknown, f'unknown FlowGuard commands: {", ".join(sorted(unknown))}'
 
 
+def test_public_guides_stay_within_their_reading_budgets():
+    for path, limit in (
+        (ROOT / 'README.md', 17_896),
+        (ROOT / 'README.zh-CN.md', 17_487),
+        (ROOT / 'docs/intent-guide.md', 147_456),
+        (SKILL / 'reference.md', 40_000),
+    ):
+        assert len(path.read_bytes()) <= limit, path
+
+
+def test_code_lookup_leads_to_evidence_in_both_guides_and_the_skill():
+    for name in ('README.md', 'README.zh-CN.md'):
+        text = (ROOT / name).read_text(encoding='utf-8')
+        for item in ('new-task -', 'show FILE:NAME', 'flowguard: rule period', 'every_task = true',
+                     'known add - --act ask', '8.x', '[tool.flowguard]', '9.0', './docs/upgrade-8.0.md'):
+            assert item in text, (name, item)
+        assert text.count('known add FINDING --act leave') == 0
+    for path in (SKILL / 'SKILL.md', SKILL / 'agents/openai.yaml'):
+        text = path.read_text(encoding='utf-8')
+        assert 'show FILE:NAME' in text
+        assert 'A link alone proves no coverage' in text
+        assert 'assertions' in text
+
+
 def test_skill_limits_modeling_and_points_to_one_local_guide():
     raw = (SKILL / 'SKILL.md').read_bytes()
-    assert len(raw) <= 4096
+    assert len(raw) <= 4_058
+    assert len(raw.splitlines()) <= 67
     text = raw.decode('utf-8')
     for condition in ('ordinary tests', 'same-name', 'independent', 'context'):
         assert condition in text.lower()
@@ -115,6 +140,8 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
     prompt = (SKILL / 'agents/openai.yaml').read_text(encoding='utf-8')
     assert backlog in prompt and 'python -m flowguard show' in prompt
     assert 'ordinary tests' in prompt and 'Do not model the development task' in prompt
+    assert text.index('reference.md#identify-the-installation') < text.index('python -m flowguard --version')
+    assert 'Keep paths and outputs inside the copy.' in text
     assert 'cut output' in text and 'python -m flowguard show --last' in text
     assert 'cut' in prompt and 'python -m flowguard show --last' in prompt
     for instructions in (text, prompt, guide.read_text(encoding='utf-8')):
@@ -208,6 +235,12 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
     shown, receipt = result.stdout.split("=== Full FlowGuard receipt after the edit (exit 0) ===", 1)
     assert "red: same LATE_FEE:" in receipt and "red: ledger:" in receipt
     assert "checkout/fees.py:late_fee returns 4" in receipt and "batch/fees.py:export_fee returns 6" in receipt
+    assert [row for row in receipt.splitlines() if row.startswith("rates ")] == [
+        "rates 2/2, expected 4: ordinary pass, copies agree, requirement pass",
+        "rates 2/3, expected 4: ordinary pass, copies differ, requirement fail",
+        "rates 3/3, expected 4: ordinary pass, copies agree, requirement fail",
+        "rates 3/3, expected 6: ordinary pass, copies agree, requirement pass",
+    ]
     for name in ('README.md', 'README.zh-CN.md'):
         text = (ROOT / name).read_text(encoding='utf-8')
         excerpts = re.findall(r'```console\n(.*?)\n```', text, re.S)
@@ -480,7 +513,7 @@ def test_documented_commands_use_the_real_current_parser(tmp_path, monkeypatch, 
         monkeypatch.setattr(cli, name, lambda *args, **kwargs: 0)
     docs = [ROOT / 'README.md', ROOT / 'README.zh-CN.md', ROOT / 'AGENTS.md', SKILL / 'SKILL.md',
             ROOT / 'docs/intent-guide.md', ROOT / 'docs/upgrade-2.0.md', ROOT / 'docs/upgrade-4.0.md', ROOT / 'docs/upgrade-4.1.md', ROOT / 'docs/upgrade-4.2.md',
-            ROOT / 'docs/upgrade-4.3.md', ROOT / 'docs/upgrade-5.0.md', ROOT / 'docs/upgrade-7.0.md',
+            ROOT / 'docs/upgrade-4.3.md', ROOT / 'docs/upgrade-5.0.md', ROOT / 'docs/upgrade-7.0.md', ROOT / 'docs/upgrade-8.0.md',
             SKILL / 'reference.md']
     removed = {}
     for path in docs:

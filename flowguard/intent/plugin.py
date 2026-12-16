@@ -27,7 +27,7 @@ from _pytest.python import importtestmodule, path_matches_patterns
 from ..map.common import begin_write, steps_active, timed_step
 from .config import load_config, project_code
 from .engine import Engine
-from .loader import load, scenario_plan_edges
+from .loader import _refused, load, scenario_plan_edges
 from .readings import FLOWGUARD_PYTEST_FAILURE, classify, classify_collection
 
 SENTINEL = 'test_flowguard_intent'
@@ -1705,8 +1705,11 @@ class Observations:
                         self._unchecked_point(point, line, ['its calls were not observable in this run'])
                     elif not settled:
                         self._unreached(point, line)
+            transfers = []
             for item, result in self.state.results.items():
-                if result.get('verdict') == 'grey':
+                if line := signals.web_rule_line(model.rules.get(result.get('rule')), result):
+                    transfers.append(line)
+                elif result.get('verdict') == 'grey':
                     self._unchecked_declaration(item.partition('::')[2], result.get('rule'),
                                                 [str(reason) for reason in result.get('grey', ())] or ['unverified'])
                 # an intent item's red is already a failed test; a declaration that does not load is the model's error below
@@ -1714,6 +1717,9 @@ class Observations:
                     self.carried.add(self._item_red(result))
                 if result.get('before'):
                     self._item_before(item, result)
+            if transfers:
+                from .cli import _agreement_steps
+                self.unreached.extend(_agreement_steps(self.cfg, transfers))
             # A rule whose anchor's copies took the different parameters they take now at the task start
             # (`Engine.anchor_errors`) is before as the comments' finding is, with the rule's own step, where no red of the
             # rule's stands beside it: one run never says that fact red and before.
@@ -3230,6 +3236,7 @@ def _junit_session(session, state):
                                                        {}, outcome, longrepr, when))
 
 
+# flowguard: rule session-finish-error
 def finish_verified(session, exitstatus):
     """The session's verdict and its records; then the block's text with its final time (`_final`, already taken where
     the transaction kept the run for show --last), whose lines junit's flowguard::session case carries.
@@ -3404,12 +3411,6 @@ def _internal_error(session, state, error=None):
     except MapCacheError as failure:
         print(f'FlowGuard: show --last could not keep the internal error ({error_type}): {failure}',
               file=sys.stderr)
-
-
-def _refused(model, declaration):
-    """Whether the loader refused `declaration` at its own line (`loader._validate`: its source does not parse, a field
-    or a rule it names does not fit, ...): its load line is red, and no session check or record judges it."""
-    return any(error['file'] == model.file_of[declaration.id] and error['line'] == declaration.line for error in model.errors)
 
 
 def session_outcome(session, state):

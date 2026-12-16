@@ -2748,6 +2748,8 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
     for message in attempt.get('errors', []):
         own.red('input', f'verification:{message}', 'verification', *_step_of(message, 'correct the reported error and run check'))
     own.history(data.get('history', []))
+    from .signals import web_rule_line
+    transfers = []
     kinds = {'flow': 'flow'}
     for rid in summary['rules']:
         results = values(rid)
@@ -2776,9 +2778,12 @@ def _cache_findings(cfg, model, data, *, touched_functions=frozenset()):
                 own.issues.append(Issue(f'source:{rid}', LINES_ONLY, subject, f'{subject}: {reasons[0]}', BEFORE_STEP,
                                         files=frozenset({where.partition(':')[0]}), family='source', subject=subject,
                                         parts=(('', where, reasons[0], BEFORE_STEP),), detail=reasons))
-            if value.get('verdict') == 'grey':
+            if line := web_rule_line(model.rules.get(rid), value):
+                transfers.append(line)
+            elif value.get('verdict') == 'grey':
                 own.lines.append(unverified(rid, value['item'].partition('::')[2],
                                             [str(reason) for reason in value.get('grey', ())] or ['unverified']))
+    own.lines.extend(_agreement_steps(cfg, transfers))
     in_scope = test_scope(cfg)
     for test, value in data.get('tests', {}).items():
         file = test.partition('::')[0]
@@ -2968,7 +2973,7 @@ def check(cfg, *, everything=False, base=None):
         model, data = own.cached_intent
         members = set(found.touched_functions).union(*(part['touched_functions'] for part in deliveries))
         issues, lines = _cache_findings(cfg, model, data, touched_functions=members)
-        own.issues += issues + (_owner_rules_unverified(cfg, data) if everything else [])
+        own.issues += issues + (_owner_rules_unverified(cfg, data, model) if everything else [])
         own.lines += lines
         own.ran |= _judged_names(model, data)
     from .owners import baseline as owner_baseline
@@ -3017,7 +3022,7 @@ def check(cfg, *, everything=False, base=None):
         model, data = own.cached_intent
         checked.update(_cached_agreement_results(model, data, found.unchecked))
         if any(not line.function for line in found.unchecked):
-            checks = {item for group in data['results'].values() for item in group.get('items', {})}
+            checks = {item: result for group in data['results'].values() for item, result in group.get('items', {}).items()}
             checked.update(signals.checked_declarations(model, own.ran, checks))
     lines.extend(_agreement_steps(cfg, signals.unchecked_agreements(found.unchecked, lines, checked=checked)))
     coverage_seconds = found.coverage_seconds + reports.agreement_seconds + time.perf_counter() - coverage_started
@@ -3110,9 +3115,12 @@ def _agreement_steps(cfg, candidates):
             while folder != cfg.root and not (folder / 'package.json').is_file():
                 folder = folder.parent
         wired, details = configured(folder, language)
-        step = (signals.AGREEMENT_PLUGIN_STEP if wired else
-                'check the other copies by hand' if line.name.startswith('same:') else
-                'check this flow by hand' if line.name.startswith('flow:') else 'check this rule by hand')
+        if line.step == signals.VITEST_STEP:
+            step = signals.VITEST_STEP if wired else 'check it by hand'
+        else:
+            step = (signals.AGREEMENT_PLUGIN_STEP if wired else
+                    'check the other copies by hand' if line.name.startswith('same:') else
+                    'check this flow by hand' if line.name.startswith('flow:') else 'check this rule by hand')
         yield replace(line, step=step, detail=(*line.detail, *details))
 
 
@@ -3551,17 +3559,23 @@ def _check(cfg, *, everything=False, base=None, reports=None, own=None):
     return process_code
 
 
-def _owner_rules_unverified(cfg, data):
-    """check --all: a rule quoting the owner's words that stays grey is red (D7), one finding per rule. Nothing exempts
-    one: the ledger's [unverified] section, which did, was removed in 5.0. Its step restores observability, except for
-    a rule grey because a record it cites is no text (`sources.unreadable_reason`): that source's own fact and step."""
+def _owner_rules_unverified(cfg, data, model=None):
+    """An unverified owner rule in check --all is red (D7). A web observation belongs to the project's Vitest run,
+    not this Python check. A record that isn't text gets its source's own fact and step."""
     from .api import IntentError
-    from .signals import ascii_text, finding
+    from .signals import ascii_text, finding, web_handoff_complete, web_rule_line
     from .sources import cited, parse, unreadable_reason
     issues = []
     for rid, item in data['summary']['rules'].items():
         result = data['results'].get(rid, {})
-        if _rule_colour(item, result) != 'grey':
+        colour = _rule_colour(item, result)
+        if colour in ('red', 'superseded'):
+            continue
+        rule = model.rules.get(rid) if model is not None else None
+        if rule and any(getattr(home, 'vitest_home', False) for home in rule.homes):
+            if web_handoff_complete(model, rule, result.get('items', {})):
+                continue
+        elif colour != 'grey':
             continue
         try:
             source = cited(parse(item.get('source', '')), cfg)     # rule.<id>: the words its rules.toml entry cites
@@ -3569,7 +3583,8 @@ def _owner_rules_unverified(cfg, data):
             continue        # The load check reports an unreadable source.
         if source.kind not in ('owner', 'request', 'picked'):
             continue
-        reasons = [ascii_text(message) for value in result.get('items', {}).values() for message in value.get('grey', ())]
+        reasons = [ascii_text(message) for value in result.get('items', {}).values()
+                   if not web_rule_line(rule, value) for message in value.get('grey', ())]
         if unreadable := unreadable_reason(reasons):
             lead, _, step = unreadable.rpartition(' -> ')
         else:

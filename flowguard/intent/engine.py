@@ -174,6 +174,8 @@ class Engine:
         candidates = [dict(row.inputs) for row in child.live_rows] + space[0]
         homes = []
         for home in child.homes:
+            if getattr(home, 'vitest_home', False):
+                raise WitnessUnavailable(f'{child.id} home has no traceable Python function')
             fn, gone = self.home_sites(home.target)
             if gone or not isinstance(home, _AnchorBinding):
                 raise WitnessUnavailable(f'{child.id} needs source bindings reaching each real function')
@@ -383,6 +385,8 @@ class Engine:
             reasons = list(info["reasons"])
             for r in self.m.key(key):
                 for h in r.homes:
+                    if getattr(h, 'vitest_home', False):
+                        continue
                     fn, gone = self.home_sites(h.target)
                     if gone:
                         continue  # The home item reports the missing target.
@@ -710,8 +714,14 @@ class Engine:
         g = k["gaps"]
         grey += self.independence(rule)
         grey += getattr(self.m, 'scenario_issues', {}).get(rule.id, [])
+        from .loader import _refused
         from .sources import source_state
-        source, source_reason = source_state(self, rule, rule.quote)
+        if self.m.errors and _refused(self.m, rule) and any(getattr(h, 'vitest_home', False) for h in rule.homes):
+            # The load item owns the red. Re-parsing a refused source would interrupt the run and
+            # leave a previous transfer in the cache.
+            source, source_reason = 'grey', 'not run: fix the declaration load error for this decision'
+        else:
+            source, source_reason = source_state(self, rule, rule.quote)
         if source in ('red', 'grey'):
             (red if source == 'red' else grey).append(source_reason)
         valid = source == 'ok'
@@ -954,7 +964,7 @@ class Engine:
         if home.anchor is None:
             return [f'anchor gone: {home.name}'], {}
         from ..structure.readers.registry import language_for
-        if language_for(home.anchor.file) != 'python':
+        if language_for(home.anchor.file) != 'python' and not home.vitest_home:
             return [f'{home.anchor.file}:{home.anchor.qual} is not Python: a rule runs only Python functions'], {}
         issues = [*home.anchor.issues, *self.m.anchor_index.issues]
         if hasattr(home, 'scenario'):
@@ -986,6 +996,12 @@ class Engine:
         errors, judged = self.anchor_errors(rule, home)
         if errors or judged.get('anchor_before') or judged.get('unread'):
             return self._anchor_result(part, errors, judged)
+        if isinstance(home, _AnchorBinding) and home.vitest_home:
+            from .loader import refused_decisions
+            from .signals import WEB_RULE
+            if rule.decides in refused_decisions(self.m):
+                return self._anchor_result(part, [], dict(unread='not run: fix the declaration load error for this decision'))
+            return self._anchor_result(part, [], dict(unread=WEB_RULE))
         fn, gone = self.home_sites(home.target)
         if gone:
             return dict(kind=part, verdict="red", red=[f"home gone: {home.target} ({gone})"], grey=[], info=[])

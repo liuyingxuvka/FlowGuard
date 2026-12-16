@@ -18,6 +18,7 @@ text = "FlowGuard skill text is written in English."
 source = 'R74 "这个技能本身你用英文去做没问题吧"'
 
 [rule.chinese-conversation]
+every_task = true
 text = "Communicate with the owner in Chinese."
 source = 'R58 "你用中文跟我交流，怎么刚才又给我写了一大堆英文？"'
 
@@ -102,6 +103,7 @@ text = "FlowGuard takes responsibility for what an AI finds very hard or time-co
 source = 'R20261208-b679 "到底什么东西 AI 自己检查不到、检查不了？然后我们用 Flowcard 就让它能检查，因为毕竟 Flowcard 确实不是一个找 bug 的工具。"'
 
 [rule.plain-words]
+every_task = true
 text = "Explain things to the owner in plain everyday Chinese they understand: short sentences, what was done, what comes next and what it means for them, without internal ids, file names, code terms or English jargon unless the owner asks for them."
 source = 'R20261208-bc24 "能不能用我听得懂的话说？"'
 
@@ -112,3 +114,13 @@ source = 'R20261208-7736 picked "直接发布"'
 [rule.narrow-but-irreplaceable]
 text = "FlowGuard may stay narrow: it is a good tool when the AI using it knows what it can do with it, finds it convenient, is really helped by it and gets something nothing else gives; it need not do everything."
 source = 'R20261208-50cc "即使它最后的功能是比较窄的，并不是说万能的或者怎么样"'
+
+[rule.no-timing]
+text = "Do not time FlowGuard runs."
+source = 'R20261209-99a2 "完全别计时了"'
+every_task = true
+
+[rule.keep-main]
+text = "The goal is to keep only the main branch: merge what belongs there and remove branches no longer needed."
+source = 'R110 "我们最终的目标是只留一下主分支一直"'
+every_task = true

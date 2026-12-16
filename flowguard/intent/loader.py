@@ -232,6 +232,18 @@ def item_names(identifier, homes=(), kind='rule'):
             + [f'{identifier}[{target.replace(":", ".")}:{part}]' for target in homes for part in ('rows', 'cells')])
 
 
+def _refused(model, declaration):
+    """A declaration refused at its own line has a load red. Neither test runner should try to judge it."""
+    return any(error['file'] == model.file_of[declaration.id] and error['line'] == declaration.line for error in model.errors)
+
+
+def refused_decisions(model):
+    """A decision needs all its predicates, even when the rejected one has no home of its own."""
+    if not model.errors:
+        return set()
+    return {rule.decides for rule in model.rules.values() if _refused(model, rule)}
+
+
 class Model:
     def __init__(self, cfg):
         self.cfg = cfg

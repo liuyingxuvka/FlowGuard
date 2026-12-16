@@ -70,6 +70,7 @@ function run(job) {
         const revive = (key, value) => value && typeof value === 'object' && typeof value.$date === 'number'
           ? new restoreDate(value.$date) : value;
         const result = target(...JSON.parse(${JSON.stringify(JSON.stringify(job.args))}, revive));
+        if (result === undefined) return {value: {__proto__: null, $undefined: true}};
         if (result === 0 && 1 / result === -Infinity) return {reason: 'negative zero is not compared'};
         // JSON data, as the recorder reads it: primitives, arrays and plain objects of them, read through descriptors.
         const refused = {};

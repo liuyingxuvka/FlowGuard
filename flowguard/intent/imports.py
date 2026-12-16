@@ -370,7 +370,9 @@ def prepare(root, *, host=False, declaration_config=None):
     if _finder.host is not None and _finder.host != root:
         specs = {}
         names, providers = _root_names(root)
-        for name, (path, _, module, owner) in _finder.loaded.items():
+        # Checking a generated conftest may itself import host modules. Inspect the modules
+        # present at entry, as for sys.modules below, without mutating a live iterator.
+        for name, (path, _, module, owner) in tuple(_finder.loaded.items()):
             if owner != _finder.host or not _finder.application(path, owner):
                 continue
             if (name.isidentifier() and path.name == name + '.py'

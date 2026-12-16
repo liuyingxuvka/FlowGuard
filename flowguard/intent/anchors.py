@@ -130,9 +130,27 @@ def _constant_readers(change, sensors):
     return {a.target for a in sensors if a.qual in readers.get(a.file, ())}
 
 
+def _declaration_changes(cfg, paths, baseline_bytes, *, additions=False, events=frozenset()):
+    """Compare declarations in edited intent files. Only an event edit can affect a flow in another file."""
+    from . import cache
+    edits = {file for file in paths if (cfg.root / file).is_relative_to(cfg.intent)
+             and not Path(file).name.startswith('_') and (cfg.root / file).is_file()}
+    if not edits and not events:
+        return
+    # A changed event can belong to a flow in an unchanged file. Otherwise read just the edited declarations.
+    now = None if events else {file: (cfg.root / file).read_bytes() for file in edits}
+    current = cache.scan(cfg, now, literal_sites=True, definitions=True)['rules']
+    before = {file: raw for file in edits if (raw := baseline_bytes(file)) is not None}
+    earlier = cache.scan(cfg, before, literal_sites=True, definitions=True)['rules'] if before else {}
+    for name, item in current.items():
+        changed = item['definition'] != earlier[name]['definition'] if name in earlier else additions
+        if changed or events.intersection(item.get('nodes', {}).values()):
+            yield name, item
+
+
 def _edited_declarations(change, index):
     """Changes to existing declarations or the bindings of events their flows actually reference."""
-    from . import cache, signals
+    from . import signals
     cfg = change.cfg
     if not cfg.intent.is_dir():
         return []
@@ -141,20 +159,9 @@ def _edited_declarations(change, index):
     old = {(file, row['qual'], row['name']) for file in paths for row in change.old_anchors(file)
            if row['kind'] == 'event'}
     events = {name for _, _, name in old ^ current}
-    edits = {file for file in paths if (cfg.root / file).is_relative_to(cfg.intent)
-             and not Path(file).name.startswith('_') and (cfg.root / file).is_file()}
-    if not edits and not events:
-        return []
-    # A changed event can belong to a flow in an unchanged file. Otherwise read just the edited declarations.
-    now = None if events else {file: (cfg.root / file).read_bytes() for file in edits}
-    current = cache.scan(cfg, now, literal_sites=True, definitions=True)['rules']
-    before = {file: raw for file in edits if (raw := change.graph._baseline_bytes(change.baseline, file)) is not None}
-    earlier = cache.scan(cfg, before, literal_sites=True, definitions=True)['rules'] if before else {}
     notices = []
-    for name, item in current.items():
-        changed = name in earlier and item['definition'] != earlier[name]['definition']
-        if not changed and not events.intersection(item.get('nodes', {}).values()):
-            continue
+    for name, item in _declaration_changes(cfg, paths, lambda file: change.graph._baseline_bytes(change.baseline, file),
+                                            events=events):
         place = f'{item["file"]}:{item["line"]}'
         family = item['kind']
         notices.append(signals.Line(signals.NOT_CHECKED, f'{family}:{name}',

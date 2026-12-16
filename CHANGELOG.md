@@ -1,11 +1,55 @@
 # Changelog
 
-## Unreleased
+## v8.0.0 - 2026-12-16 - Trace decisions from code and tests
 
 **Major release.** See the [8.0 upgrade guide](docs/upgrade-8.0.md) for migration.
 
+### What to update
+
+- Keep the old pin until the whole team and CI can use the new catalog and review proofs. Run the
+  old tests first. Review setup with the owner, refresh shared instructions once and rerun all tests.
+  Older pins and each retired form have [migration steps](docs/upgrade-8.0.md).
+- Keep the original decisions and tests. The 8.x line preserves the supported 8.0 CLI, exit codes,
+  skill ID, public SDK and saved input meanings. A future removal needs a nonblocking notice in an
+  8.x minor and can take effect only in 9.0. Wording and disposable caches may change.
+
+### Decisions and test evidence
+
+- Keep rules for every task in the shared instructions. Give the brief the task verbatim. Look up
+  precise links among code, tests, quoted sources and replacement requests in either direction.
+  A pointer identifies the relevant decision. Only an actual check can establish a result.
+- Inspect the separate record of tests and incomplete runs. Retrieve folded findings and partial
+  Vitest results. Inspect missed handlers on supported runtimes and review uncovered work.
+- Review changes to recorded examples, explanations and obligations in the test report. New
+  records are listed separately. Open questions can resurface when their code changes. Review
+  proofs let the historical count fall or rise with the actual evidence.
+- Inspect selected reference documents and similar functions on demand. Call-site impact details
+  are available on lookup and in full checks. Unchanged reviews and selected checks can reuse
+  evidence while the inputs they depend on still agree.
+
+### Changed output
+
+7.0 grouped each kind of finding on a single line. The end block now shows up to five complete
+`red` findings with their next steps, taking the first of each family first. Use
+`python -m flowguard show --last` for the rest. Each `loosened` item gets its own line.
+
+### Corrections
+
+- A missing shared-instruction refresh can no longer disappear just because the brief is full.
+  Vitest now reports a missing or invalid preparation value instead of substituting zero.
+  Partial and failed runs identify where evidence stops.
+- A JS/TS rule home now gets one execution route. Vitest checks observed real calls. A Python
+  run points to that check instead of rejecting the language. A direct `undefined` result stays
+  distinct from `null` and an unobserved call.
+- Same-name discovery now keeps separate groups previously hidden behind the first one. Existing
+  groups can appear as `before` without changing a known group's name. Paired writes on
+  different branches no longer stand in for each other.
+- The underlying calls of `lru_cache` wrappers can now be observed. This can change what existing
+  anchors report. Missing historical values and interrupted observers cannot establish a comparison.
 - Fixed missed handler entries when another Python observer shares function events. Conflicting
   observations are marked unavailable. Run mixed global and per-function instruction tracers separately.
+
+### Removed and how to migrate
 
 - Removed dead, test-only or obsolete migration code. Run FlowGuard 7.x first for the 0.70 project
   instructions and 5.x grouped member ledgers. Replace the frozen static Flow path helpers with tests
@@ -22,6 +66,26 @@
   use `python -m flowguard show --last --full` for the full findings.
 - Removed the C, C++ and C# readers. Move explicit agreements to a supported language or keep the project on
   FlowGuard 7.x. The readers can be restored later from the 7.0.0 source if a project needs them.
+
+The following diagnostics identify each affected input and its replacement. Project paths vary.
+
+```text
+states() was removed in 8.0 -> write an ordinary test, or a rule with rows
+rule(..., overrides=...) was removed in 8.0 -> write the agreed exception in the predicates so overlapping rules agree
+rule(..., supersedes=...) was removed in 8.0 -> keep the rule ID and its homes, update its source, and use row(retired=...) for a retired case
+rule(..., total=...) was removed in 8.0 -> exercise the required cases in an ordinary test
+rule(..., uses=...) was removed in 8.0 -> declare the lower reading with a Flow Node and Relation, or cover it with an ordinary test
+rule(..., confirmed=...) was removed in 8.0 -> cite the recorded owner words, choice or authorized document directly
+flowguard.intent.flow_paths was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
+flowguard.intent.flow.static_check was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
+check_flow(static=...) was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
+unknown key check_lines was removed in 8.0 -> remove the key, rerun the check, then use python -m flowguard show --last --full to see all findings
+check --deep was removed in 8.0 -> check --all runs every check that remains
+--flowguard-deep was removed in 8.0 -> python -m flowguard check --all
+C, C++ and C# support was removed in 8.0 -> keep the agreement in a supported language, or stay on FlowGuard 7.x for that project
+AGENTS.md still uses the FlowGuard 0.70 workflow. Run python -m flowguard init with FlowGuard 7.x and review the changes before upgrading to 8.0.
+run python -m flowguard ledger check with FlowGuard 7.x and review the split before upgrading
+```
 
 ## v7.0.0 - 2026-12-09 - Keep decision records visible
 

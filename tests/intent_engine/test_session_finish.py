@@ -287,6 +287,7 @@ plugin.Observations.report = broken
 '''
 
 
+# flowguard: rule session-finish-error
 @pytest.mark.parametrize('failing', [True, False], ids=['a test fails', 'every test passes'])
 def test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary(tmp_path, failing):
     # R106, option 1A: before, the KeyError's traceback replaced pytest's failure list and summary.

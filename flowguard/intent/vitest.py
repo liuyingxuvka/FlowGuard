@@ -1644,8 +1644,17 @@ def _raised(error):
     return type_name if type_name == name else f'{type_name} ({name})'
 
 
+class _UndefinedReturn:
+    """A result distinct from null, a string, a thrown exception and a missing observation."""
+    def __repr__(self):
+        return 'undefined'
+
+
+_UNDEFINED_RETURN = _UndefinedReturn()
+
+
 def value(encoded):
-    """A recorded value in Python: numbers, strings, booleans, None (null and undefined), datetimes, lists,
+    """A recorded value in Python: numbers, strings, booleans, None (null or legacy $undef), undefined, datetimes, lists,
     dicts; a thrown error is cells.Raised; unseen data is None with `unseen` set by the caller."""
     from datetime import datetime
     from . import cells as C
@@ -1653,6 +1662,8 @@ def value(encoded):
         return [value(item) for item in encoded]
     if not isinstance(encoded, dict):
         return encoded
+    if len(encoded) == 1 and encoded.get('$undefined') is True:
+        return _UNDEFINED_RETURN
     if '$num' in encoded:
         return float(encoded['$num'].replace('Infinity', 'inf'))
     if '$undef' in encoded:
@@ -2037,6 +2048,27 @@ def _rule_shown(item):
     return _shown(item) if item is None or type(item) in (bool, datetime) else show_value(item)
 
 
+def _recorded_rule_calls(point, records, kinds):
+    """Pair each recorded call's own arguments and return value. A sealed row's actual flag identifies
+    a recorded input only. Its answer came from replay, even when the call raised. The decision can
+    depend on fields of other rules sharing its key."""
+    usable, reasons = [], []
+    for record in records:
+        if record.get('reason'):
+            reasons.append(record['reason'])
+        elif record.get('raised'):
+            reasons.append('a call raised without a recorded exception value')
+        elif 'result' not in record:
+            reasons.append('a call has no recorded result')
+        else:
+            inputs = {name: value(item) for name, item in zip(point['params'], record.get('args', ()))}
+            if all(name in inputs and kind.accepts(inputs[name]) for name, kind in kinds.items()):
+                usable.append(({name: inputs[name] for name in kinds}, value(record['result'])))
+            else:
+                reasons.append(f'observation lacks the inputs this decision reads ({", ".join(kinds)})')
+    return usable, reasons
+
+
 def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests=None, static_reported=False,
           argument_refusals=None, recording_stopped=frozenset(), recording_complete=True, tests_ran=False,
           finished=True, partial=False):
@@ -2051,7 +2083,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     reasons, and what the change touches. `known` are the plan's known entries; `agreed` the same names whose copies
     this run compared on every copy and found to agree. A same-name function no test reached is listed as unreached,
     or with the reason its source cannot be sealed, only when this change edits it or writes its mark (R99); so is a
-    rule's home this change edits. Unreached is one `not checked in this run` line per function, `NAME (file:line) not
+    rule's home this change edits. A new or edited rule without calls at an unchanged home is not compared.
+    Unreached is one `not checked in this run` line per function, `NAME (file:line) not
     reached by any test`, named as pytest names it (`same:NAME`, else `rule:ID`, its detail the rules whose home it is),
     where the run proves it: its selected ordinary tests finished, every worker's recording was complete
     (`recording_complete`), and either the recorder of
@@ -2068,16 +2101,21 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     A complete group comparison can move them to the saved comparison note when the recorder completed, and none of
     the group's copies is in `recording_stopped` (a call after its twenty recorded inputs was neither compared nor
     counted, so its copies are never summarised as agreeing and each refusal keeps its not compared item)."""
-    from . import cache, cells as C, signals
+    from ..map.common import git_blob
+    from . import cache, signals
+    from .anchors import _declaration_changes
     from .engine import CONFLICT, Engine, PredicateError, outcome_eq
     from .health import LINES_ONLY, Issue
-    from .loader import load
+    from .loader import load, refused_decisions
     from .sources import cited, parse, source_state, source_text
     model = load(cfg)
+    # A decision uses every active predicate. The load error below owns a refused declaration.
+    refused = refused_decisions(model)
+    rules = [rule for rule in model.rules.values() if rule.decides not in refused]
     homed = {}          # function -> the rules whose home it is
-    for rule in model.rules.values():
+    for rule in rules:
         for home in rule.homes:
-            if getattr(home, 'anchor', None) is not None:
+            if getattr(home, 'vitest_home', False):
                 homed.setdefault(home.anchor.target, set()).add(rule.id)
     # A test-side mark is planned as a possible rule's home (`plan`): only one a loaded rule binds is a point here.
     data = dict(data, files={file: dict(entry, points=[point for point in entry['points']
@@ -2165,7 +2203,8 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                 if unreached(ident):
                     not_reached(ident)
                 else:
-                    skipped(subject, [signals.UNREACHED], function=ident, places=(where,))
+                    reason = 'a test called it but no result was recorded' if function_tests.get(ident) else signals.UNREACHED
+                    skipped(subject, [reason], function=ident, places=(where,))
             continue
         if not collected or not point['changed']:
             # Unchanged, it is compared only as a copy: when some of its inputs ran, a copy neighbour that did not
@@ -2332,22 +2371,33 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
             comparisons.extend(f'    ({inputs})' for inputs in compared_inputs)
         elif summary:
             comparisons.append(summary)
-    # rules on the observed calls and replayed classes, as the pytest side checks a reading
+    # Rule comparisons use the calls recorded at each home. Copies share replay inputs above.
     engine = Engine(model)
     # a rule's source is judged with this run's comparison commit, as in pytest: none outside Git, before the first
     # commit or for a recorded task start this repository lacks (whose commit the title still names)
     commit = None if data['baseline_kind'] == 'missing' else data['baseline']
     engine.baseline = commit
+    # The plan survives intent edits. Compare just the changed declarations bound to planned functions.
+    touched_files = frozenset(_differs(cfg, commit)) if commit else frozenset()
+    declarations = {model.file_of[name] for target, names in homed.items() if target in points for name in names}
+    changes = _declaration_changes(cfg, declarations & touched_files, lambda file: git_blob(cfg.root, commit, file),
+                                   additions=True)
+    changed_rules = {name for name, _ in changes}
     for error in model.errors:
         place = f'{error["file"]}:{error["line"]}'
         what, step = signals.load_step(error['msg'])
         issues.append(signals.finding('input', signals.load_finding_name(place, what), f'load {place}', [what], step,
                                       places=(place,), files=(error['file'],)))
-    rule_targets, checked_rules = set(), set()
-    for rule in model.rules.values():
-        homes = [home for home in rule.homes if getattr(home, 'anchor', None) is not None and home.anchor.target in points]
+    rule_targets, checked_rules, planned_rules, partial_rules = set(), set(), set(), set()
+    for rule in rules:
+        homes = [home for home in rule.homes if getattr(home, 'vitest_home', False) and home.anchor.target in points]
         if not homes:
             continue
+        if (rule.id in changed_rules and len(homes) == len(rule.homes)
+                and all(points[home.anchor.target]['anchored'] for home in homes)):
+            planned_rules.add(f'rule:{rule.id}')
+        elif len(homes) < len(rule.homes):
+            partial_rules.add(f'rule:{rule.id}')
         rule_targets.update(home.anchor.target for home in homes)
         declared = f'{model.file_of[rule.id]}:{rule.line}'
         sites = [f'{points[home.anchor.target]["rel"]}:{points[home.anchor.target]["fn"]}' for home in homes]
@@ -2367,25 +2417,25 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
         for home, site in zip(homes, sites):
             ident = home.anchor.target
             point = points[ident]
-            observed = [({name: value(item) for name, item in row['in']}, value(row['now'])) for row in rows.get(ident, ())]
-            observed += [({name: value(item) for name, item in zip(point['params'], record['args'])}, value(record['result']))
-                         for record in calls.get(ident, ()) if 'args' in record and 'result' in record]
-            usable = [(inputs, actual) for inputs, actual in observed
-                      if all(name in inputs and C.kind_of(kind).accepts(inputs[name]) for name, kind in rule.fields.items())]
-            if not usable:
-                if ident in called or function_tests.get(ident):
-                    skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) observation lacks the inputs this rule reads ({", ".join(rule.fields)})'],
-                            places=(declared, site), needs_review=True, members=(ident,))
-                elif point.get('code_changed') and _inside(cfg, point['rel'], package):
-                    if unreached(ident) and not rows.get(ident):
+            if ident not in called and not function_tests.get(ident):
+                if (point['test_coverage'] or rule.id in changed_rules) and _inside(cfg, point['rel'], package):
+                    if point['recordable'] and unreached(ident):
                         not_reached(ident)
                     else:
-                        skipped(f'rule {rule.id}', [f'no comparable observation of {point["name"]} ({site})'],
+                        subject = f'{point["name"]} ({site})'
+                        why = f'no comparable observation of {subject}' if point['recordable'] else f'{subject} {point["skip"]}'
+                        skipped(f'rule {rule.id}', [why],
                                 places=(declared, site), needs_review=True, members=(ident,))
                 continue
+            if not point['recordable']:
+                continue  # The point's own line explains why it could not be observed.
+            usable, reasons = _recorded_rule_calls(point, calls.get(ident, ()), engine.kinds(rule.decides))
+            if ident in argument_refusals:
+                reasons.append(_NON_JSON_OBSERVATION)
+            if ident in recording_stopped:
+                reasons.append('recording stopped at 20 inputs, later calls not compared')
             compared_rule = False
-            for inputs, actual in usable:
-                cell = {name: inputs[name] for name in rule.fields}
+            for cell, actual in usable:
                 try:
                     expected = engine.effective(rule, cell)
                 except PredicateError as error:
@@ -2401,7 +2451,13 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                 whats.append(f'{fields} -> rule {_rule_shown(expected)}, code {_rule_shown(actual)} at {site}')
                 at.append(site)
                 break
-            if compared_rule:
+            else:
+                if not compared_rule and not reasons:
+                    reasons.append('no rule result for the recorded inputs' if usable else 'no recorded result')
+            if reasons:
+                skipped(f'rule {rule.id}', [f'{point["name"]} ({site}) {reason}' for reason in reasons],
+                        places=(declared, site), needs_review=True, members=(ident,))
+            elif compared_rule:
                 checked_rules.add((f'rule:{rule.id}', ident))
         if whats:
             # One red line per rule (D30), its first step from `signals.rule_steps`, the others and the owner's words in
@@ -2427,7 +2483,6 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
     # reads alone, which changes its sealed text), and the members of same-name copies one of whose files it changed
     # (a before line needs that, 4.7). A known entry's own sites are read by the catalog as in pytest (D31: an edit of
     # a site's text, a comment or its spacing too, touches it; `owners.Change.edited`).
-    touched_files = frozenset(_differs(cfg, commit)) if commit else frozenset()
     touched = set(data['touched'])
     touched |= {part[0] for issue in issues if issue.family == 'same' and issue.files & touched_files for part in issue.parts}
     # How far HEAD lies after a recorded task start is read now, by the one git call of pytest's title, and not
@@ -2440,7 +2495,7 @@ def judge(cfg, data, records, package=None, named=frozenset(), *, function_tests
                 delivery=signals.delivery(issues, lines, touched_functions=touched, touched_files=touched_files,
                                           ran={f'same:{name}' for name in agreed - stopped_agreed}),
                 known=[_known(fields) for fields in data['known']], agreed=agreed, checked_rules=checked_rules,
-                comparisons=comparisons, function_tests=function_tests,
+                comparisons=comparisons, function_tests=function_tests, planned_rules=planned_rules, partial_rules=partial_rules,
                 jobs=jobs, sealed_seconds=sealed_seconds,
                 changed=len(changed), changed_files=len({point['rel'] for point in changed}))
 
@@ -2969,12 +3024,19 @@ def _report_once(root, plan_path, observations, package, *, worker_input=None):
     if unchecked:
         # a function this run already says no test reached keeps that one line (`judge`, `signals.unchecked_agreements`),
         # which names its rules
+        # Where every home of an edited declaration is planned, judge reports each in-package home
+        # separately, including missing calls. Keep declaration notices for mixed or unplanned homes.
+        planned = result.get('planned_rules', ())
+        partial_rules = result.get('partial_rules', ())
         candidates = [line for line in unchecked
-                      if not line.function or _inside(cfg, signals._path_of(line.places[0]), package)]
+                      if (_inside(cfg, signals._path_of(line.places[0]), package) if line.function
+                          else line.name not in planned and line.name not in partial_rules)]
         checked = {f'same:{name}' for name in result['agreed']} | set(result.get('checked_rules', ()))
         from .cli import _agreement_steps
         own.extend(_agreement_steps(cfg, signals.unchecked_agreements(
             candidates, [*own, *static_verdicts], checked=checked)))
+        # A missing web observation or a web comparison cannot settle the other homes of a mixed rule.
+        own.extend(_agreement_steps(cfg, (line for line in unchecked if not line.function and line.name in partial_rules)))
     reporter_coverage += time.perf_counter() - started_coverage
     # a known entry whose finding the map checks give as this change's red speaks in that red's detail alone
     reds = {line.name for line in static_verdicts if line.kind == 'red'}

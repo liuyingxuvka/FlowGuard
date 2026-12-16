@@ -334,6 +334,9 @@ def test_nested_declarations_ignore_only_the_exact_generated_pytest_adapter(tmp_
     host = tmp_path / 'host'
     host.mkdir()
     (host / 'conftest.py').write_text('OWNER = "host configuration"\n')
+    (host / 'tools').mkdir()
+    (host / 'tools/__init__.py').write_text('')
+    (host / 'tools/adapter_support.py').write_text('LOADED = True\n')
     temporary = tmp_path / 'temporary'
     temporary.mkdir()
     result = python(tmp_path, '''\
@@ -350,7 +353,17 @@ prepare(host.root, host=True)
 import conftest
 assert conftest.OWNER == 'host configuration'
 
+# In a fresh session checking the generated adapter can itself import another module
+# of the host, as happens when FlowGuard loads its own CLI for the first time.
+import tools
+from flowguard.intent import cli
+original_check = cli._generated_pytest_conftest
+def check_adapter(*args, **kwargs):
+    from tools import adapter_support
+    return original_check(*args, **kwargs)
+cli._generated_pytest_conftest = check_adapter
 assert load(temporary).cfg.root == temporary.root
+assert sys.modules['tools.adapter_support'].LOADED
 assert sys.modules['conftest'] is conftest
 with pytest.raises(ValueError, match='conftest conflicts with the active pytest verifier'):
     prepare(temporary.root)

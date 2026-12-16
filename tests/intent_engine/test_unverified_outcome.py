@@ -233,6 +233,49 @@ def test_check_all_fails_a_grey_rule_quoting_the_owner_and_an_unverified_section
     assert any(line.startswith('red: rule LIMIT_RULE: cites original words from the owner (R1)') for line in text.splitlines()), text
 
 
+def test_only_complete_transfers_leave_an_owner_web_rule_to_vitest(tmp_path):
+    from flowguard.intent import cache, loader
+    from flowguard.intent.cli import _owner_rules_unverified
+    from flowguard.intent.config import load_config
+
+    root = _project(tmp_path / 'p', {
+        'web/size.ts': '// flowguard: same SIZE\nexport function fits(n: number) { return n < 5; }\n',
+        'tests/intent/size.py': '''
+            from flowguard.intent import rule
+            @rule("SIZE_RULE", decides="size", fields={"n": int}, source="owner R1: fewer than five", anchor="SIZE")
+            def fits(n):
+                return n < 5
+        ''',
+    })
+    words = tmp_path / 'owner.txt'
+    words.write_text('fewer than five\n', encoding='utf-8')
+    stored, text = _cli(root, 'req', 'add', str(words), '--id', 'R1')
+    assert stored.returncode == 0, text
+    _git(root, 'add', '.')
+    _git(root, 'commit', '-qm', 'owner words')
+    result, text = _cli(root, 'check', '--all')
+    assert result.returncode == 0 and 'rule SIZE_RULE (size.ts:fits) -> check it by hand' in text, text
+    cfg = load_config(root)
+    model, data = loader.load(cfg), cache.read(cfg)
+    items = data['results']['SIZE_RULE']['items']
+    assert _owner_rules_unverified(cfg, data, model) == []
+    saved = items.copy()
+    items.clear()
+    items.update((key, item) for key, item in saved.items() if item['kind'] == 'rules')
+    assert len(items) == 1 and len(_owner_rules_unverified(cfg, data, model)) == 1
+    items.update(saved)
+    key = next(k for k, value in items.items() if value['kind'] == 'rows')
+    for change in (dict(grey=['cannot read field']), dict(target='other.ts:fits'), dict(kind='cells')):
+        items[key] = dict(saved[key], **change)
+        assert len(_owner_rules_unverified(cfg, data, model)) == 1
+    declaration = root / 'tests/intent/size.py'
+    declaration.write_text(declaration.read_text(encoding='utf-8').replace('n < 5', 'n < 4'), encoding='utf-8')
+    for result, text in (_pytest(root, '-q'), _cli(root, 'check', '--all')):
+        assert result.returncode == 0, text
+        notices = [line for line in text.splitlines() if line.startswith('not checked in this run:')]
+        assert notices == ['not checked in this run: rule SIZE_RULE (size.ts:fits) -> check it by hand'], text
+
+
 def test_an_unreadable_field_makes_an_owner_rule_unverified_even_if_rows_passed(tmp_path):
     from flowguard.intent.cli import _owner_rules_unverified
     from flowguard.intent.config import load_config

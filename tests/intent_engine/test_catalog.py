@@ -2035,13 +2035,20 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
                                                         'no-final-confirmation', 'major-when-needed',
                                                         'round-reaches-for-the-best', 'useful-tool-for-ai',
                                                         'hard-to-check-focus', 'plain-words',
-                                                        'release-7-1-without-asking', 'narrow-but-irreplaceable']
+                                                        'release-7-1-without-asking', 'narrow-but-irreplaceable',
+                                                        'no-timing', 'keep-main']
     assert [found.rules[name].source.partition(' ')[0] for name in found.rules] == [
         'R68', 'R80', 'R75', 'R74', 'R58', 'R85', 'R95', 'R95', 'R105', 'R106', 'R106', 'R106', 'R126', 'R126', 'R129',
         'R20261207-6d65', 'R20261207-6d65', 'R20261207-e7ec', 'R20261207-e7ec', 'R20261207-8ef7',
         'R20261207-6e0e', 'R20261207-6e0e', 'R20261208-0c0a', 'R20261208-447e', 'R20261208-b679',
-        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc',
+        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc', 'R20261209-99a2', 'R110',
     ]
+    universal = [rule for rule in found.rules.values() if rule.every_task]
+    assert [rule.id for rule in universal] == ['chinese-conversation', 'plain-words', 'no-timing', 'keep-main']
+    for rule in universal:
+        source = sources.parse(rule.source, strict=True)
+        request, = source.rids
+        assert source.quote and source.quote.encode('utf-8') in (root / '.flowguard/requests' / f'{request}.md').read_bytes()
     no_harm = found.rules['no-harm'].text
     assert "skip_policy turns a skip or expected failure into a failure" in no_harm
     assert "refuses pytest-xdist with workers before tests run" in no_harm
@@ -2055,14 +2062,35 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
         assert row.startswith(f'rule.{rule.id}: ') and row.endswith(rule.text), row
     assert cli.show(cfg, 'rules', full=True) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == 'FlowGuard rules: 28 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+    assert lines[0] == 'FlowGuard rules: 30 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
     # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
-    assert sum(line.startswith('rule.') for line in lines) == 28
-    assert sum('(quote found in R' in line for line in lines) == 24
+    assert sum(line.startswith('rule.') for line in lines) == 30
+    assert sum('(quote found in R' in line for line in lines) == 26
     picked = [line for line in lines if line.startswith('    source: owner ') and ' picked: "' in line]
     assert len(picked) == 4, lines
     assert all("(the agent's option, the owner's pick) (quote found in the option " in line and line.endswith(' picked)')
                for line in picked), picked
+
+    # These are navigation links. The test names alone do not show which assertions ran.
+    sections = {}
+    for line in lines[1:]:
+        if line.startswith('rule.'):
+            section = sections[line[5:-1]] = []
+        elif sections:
+            section.append(line.strip())
+    assert [key for key, rows in sections.items() if 'scope: every task' in rows] == [r.id for r in universal]
+    assert 'site flowguard/intent/plugin.py:finish_verified' in sections['session-finish-error']
+    assert ('test link tests/intent_engine/test_session_finish.py::'
+            'test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary (name only)'
+            in sections['session-finish-error'])
+    backlog = sections['standing-backlog']
+    for name in ('standing_backlog', '_standing_line'):
+        assert f'site flowguard/intent/signals.py:{name}' in backlog
+    for name in ('fresh_and_warm_checks_count_the_same_standing_backlog',
+                 'a_new_red_and_standing_backlog_share_the_same_run',
+                 'backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed',
+                 'vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filtered'):
+        assert f'test link tests/intent_engine/test_standing_backlog.py::test_{name} (name only)' in backlog
 
 
 FEES = {
