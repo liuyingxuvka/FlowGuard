@@ -1,0 +1,12 @@
+case_alpha True separate grey ['unobserved edge reject -> create'] [] grey
+case_alpha True together ok [] [] ok
+case_alpha True bad_result ok [] [] ok
+case_alpha False separate ok [] [] ok
+case_alpha False together red [] ['both: runtime path reject -> create is not allowed'] red
+case_alpha False bad_result red [] ['wrong: runtime path reject -> create is not allowed'] red
+case_beta True separate grey ['unobserved edge decline -> dispatch'] [] grey
+case_beta True together ok [] [] ok
+case_beta True bad_result ok [] [] ok
+case_beta False separate ok [] [] ok
+case_beta False together red [] ['both: runtime path decline -> dispatch is not allowed'] red
+case_beta False bad_result red [] ['wrong: runtime path decline -> dispatch is not allowed'] red

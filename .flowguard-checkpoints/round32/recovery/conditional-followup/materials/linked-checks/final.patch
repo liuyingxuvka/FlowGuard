@@ -1,0 +1,157 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index e92cae233618b72ce58e7fd52c9f87b4f4c4d59e..212e0da935100614d79adfcaeb9a429eba0bee88 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -9,17 +9,17 @@ description: Give a coding AI a read-only project check and guard agreements in
+ 
+ 1. [Verify the source](reference.md#identify-the-installation) before `python -m flowguard --version` outside the project.
+    If missing, check Python 3.11+ and Git. Ask before a removable dev/test install in an external virtual environment.
+-   For JS/TS use `[languages]`.
++   JS/TS needs `[languages]`.
+ 
+    ```bash
+    python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
+    python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
+    ```
+ 
+-   Use the [release](https://github.com/liuyingxuvka/FlowGuard/releases/latest) for the pinned command.
++   See the [release](https://github.com/liuyingxuvka/FlowGuard/releases/latest) for the pinned command.
+    Use the full source commit in place of the tag.
+ 
+-2. In a disposable copy outside the project, keep source, tests and relevant settings as ordinary files.
++2. In a disposable copy outside the project, keep source, tests and settings as ordinary files.
+    Exclude `.git`, caches, dependencies, private data, symlinks and junctions. Keep paths and outputs inside the copy.
+    Run the first command only if the ledger is missing.
+ 
+@@ -28,7 +28,7 @@ description: Give a coding AI a read-only project check and guard agreements in
+    python -m flowguard --root "PATH_TO_COPY" check --static --all
+    ```
+ 
+-   Inspect named locations. Explain what you checked and up to three verified risks plainly.
++   Inspect findings. Explain checks and up to three real risks plainly.
+    Same-name and shared-write findings are leads. No Git baseline here. Static checks cannot prove test coverage.
+    Delete the copy.
+ 
+@@ -41,20 +41,21 @@ description: Give a coding AI a read-only project check and guard agreements in
+ 
+ Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`.
+ Read the brief. Words give hints. To look up a decision, use `python -m flowguard show FILE:NAME`.
+-Inspect linked decisions, sources and test assertions. A link alone proves no coverage.
++Read decisions, sources and assertions. Run relevant linked tests. A link alone proves no coverage.
++If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+-For committed handoffs, use a trusted baseline via pytest `--flowguard-base REV`.
++For handoffs use a trusted pytest baseline `--flowguard-base REV`.
+ Run ordinary tests. Without tests run `python -m flowguard check --static` and report untested behavior.
+-Read the end block. For cut output or `+N more`, use `python -m flowguard show --last`. Fix broken agreements.
++Read the summary. For cut output or `+N more`, use `python -m flowguard show --last`. Fix broken agreements.
+ Report tool errors separately from test failures.
+ Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
+ 
+-Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`. Report remaining gaps. For prior gaps see `show FILE --full`.
++Check named unverified agreements, unchecked ledger files and items `not checked in this run`. Report remaining gaps. For prior gaps see `show FILE --full`.
+ JS/TS rules need the Vitest adapter and synchronous test calls (up to 20 distinct JSON inputs per function).
+ `not compared` means “not success”. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
+-Use ordinary tests for local fixes. Do not model the development task. Use `show "what it decides"` before adding
++Test local fixes normally. Do not model the development task. Use `show "what it decides"` before adding
+ a copy. Put independent rules in real test context. Archive only owner words. Credit AI handoffs to AI.
+-Run commands for the owner. Ask before sharing project material. See the [reference](reference.md).
++Run commands for the owner. Ask before sharing project data. [Reference](reference.md).
+ 
+ - [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).
+ - [Record decisions](reference.md#owner-rules-and-open-items) or [document fallbacks](reference.md#sources-and-fallback-reasons).
+diff --git a/.agents/skills/flowguard/agents/openai.yaml b/.agents/skills/flowguard/agents/openai.yaml
+index 6583d4682f3e326e614d3d1f78d5c25c5a0358ec..310835117f0d037ac9f475957dff291aaa5dd8c4 100644
+--- a/.agents/skills/flowguard/agents/openai.yaml
++++ b/.agents/skills/flowguard/agents/openai.yaml
+@@ -7,7 +7,8 @@ interface:
+     before asking to enable checks. In an enabled project pipe the task verbatim as UTF-8
+     to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. To look up a decision, use
+     `python -m flowguard show FILE:NAME` on the relevant function. Read the
+-    quoted words and inspect the assertions. A link alone proves no coverage.
++    quoted words and inspect the assertions. Run relevant linked tests.
++    A link alone proves no coverage. If failure can affect a later step, test both together.
+     Check sources before fixing missing or stale links.
+     Run the project's ordinary tests and read the FlowGuard block. If output was cut, check
+     `python -m flowguard show --last`. Report tool errors separately from test failures.
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index be1e720950805bfdc9d38a8b7af4d8b7f336e2d7..fca8271de57733df28f37e429696af3d223f0b13 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -8,9 +8,10 @@
+ 1. Before editing, pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Never interpolate it into a shell
+    command. Read the brief. If unsafe, run `new-task` without the text. On 7.0 use `python -m flowguard new-task` and
+    upgrade the pin before refreshing instructions.
+-2. To look up a decision, use `python -m flowguard show FILE:NAME`. Follow links to decisions, tests
+-   and open questions. Read the assertions. Check sources before fixing missing or stale links.
+-   Find code with `show "what it decides"`, a function or a path.
++2. To look up a decision, use `python -m flowguard show FILE:NAME`. Read linked rules, open
++   questions and assertions. Run relevant linked tests. If failure can affect a later step,
++   test both together. Check sources before fixing missing or stale links.
++   Find code with `show "what it decides"`, a name or path.
+    Check quotes. `may apply` uses words and can miss paraphrases.
+    Task text only orders brief entries and is never stored. `show rules` lists all rules.
+ 3. Run ordinary tests. Read their summary and FlowGuard's last block. For cut output, `+N more` or details,
+diff --git a/README.md b/README.md
+index d818bc155764a153a7c7e99ce7cf452f8e0b911c..caaf8216261cf795e2953b81892869d0cdbaf620 100644
+--- a/README.md
++++ b/README.md
+@@ -213,18 +213,19 @@ Use `show rule.<id>` or `show rules --full` to see the source and the tests that
+ `no direct intent citation found (ordinary tests may still cover it)` leaves ordinary coverage open.
+ `show R1 --full` lists direct replacements and the entries that cite R1.
+ 
+-`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Results can include test inputs returned by your code. Keep this cache private. Delete it anytime to free disk space.
++`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Keep this cache private. It can contain returned test inputs. Delete it to free space.
+ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and intent results. Deleting all of `.flowguard/cache` also removes `ledger-init.json` until the ledger is committed or re-initialized.
+ 
+ </details>
+ 
+ ### Reading the output
+ 
+-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow the links to its source and tests. Check the assertions. A link alone proves no coverage.
++Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow its source and test links. Check assertions. Run relevant linked tests. A link alone proves no coverage.
++If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+ 
+ - Fix each `red` finding. Ordinary tests can fail independently. Report tool errors separately from test failures.
+-  If FlowGuard cannot save its final evidence, pytest can exit with a failure even when all project tests pass. Resolve the storage issue and rerun.
++  If FlowGuard cannot save its evidence, pytest can fail despite passing tests. Fix storage and rerun.
+ - `before` and `known` describe existing issues and who decides. `before: standing backlog` counts historical structure issues and unreviewed production fallbacks. Leave unrelated cleanup to the owner.
+ - Only the owner can approve a `loosened` agreement. Report each such warning and each `recorded` addition.
+ - `changed` means a new result for a tested input. `impact` flags related code or decisions.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index e1c9837c91a0cac090151467608ccf7974015631..4fc16b82bdf1df2be62c3d2a77bbed2ef974e638 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -216,7 +216,7 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
+ 
+ ### 读懂结尾块
+ 
+-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码找回依据和测试。看测试核对了什么，不能只看名称。
++把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码查依据和测试。运行与改动有关的测试，看测试核对了什么，不能只看名称。失败可能影响下一步时，连着测。
+ 发现联系缺失或失效时，核实依据后再补上或修正联系。
+ 
+ - 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index fe00f96efae9c89ca912aa44a9be63543f69a446..97bb648b1f9749e7e937a136e65e135dbf3c99f7 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -129,6 +129,18 @@ def test_file_lookup_is_for_missing_context_in_every_entry_guide():
+         assert 'Before editing, use `python -m flowguard show FILE:NAME`' not in text
+ 
+ 
++def test_guide_links_require_the_relevant_test_and_its_assertions():
++    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
++                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
++        guide = ' '.join(path.read_text(encoding='utf-8').split())
++        if path.name == 'README.zh-CN.md':
++            assert '运行与改动有关的测试' in guide and '看测试核对了什么' in guide
++            assert '失败可能影响下一步时，连着测' in guide
++        else:
++            assert 'Run relevant linked tests.' in guide and 'assertions' in guide, path
++            assert 'If failure can affect a later step, test both together.' in guide, path
++
++
+ def test_guides_separate_evidence_repairs_from_software_failures():
+     for file in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                  SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
