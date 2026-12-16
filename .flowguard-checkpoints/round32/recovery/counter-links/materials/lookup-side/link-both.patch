@@ -1,0 +1,53 @@
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index 7a255a6a4c575475e40ac5974e188c9642541af3..0191a8dfd1381c0b76eff171cc5e50bb29e4d013 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -587,6 +587,7 @@ def standing_backlog(structure, legacy=None, *, expired=()):
+     return None
+ 
+ 
++# flowguard: rule standing-backlog
+ def _remaining_backlog(snapshot, shown):
+     if snapshot is None:
+         return [], {}, set()
+@@ -599,6 +600,7 @@ def _remaining_backlog(snapshot, shown):
+     return remaining, legacy, expired
+ 
+ 
++# flowguard: rule standing-backlog
+ def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
+     """Keep the two totals first; fit priority names and risk counts in the space left by the action."""
+     count, total = len(structure), legacy.get('total', 0)
+diff --git a/tests/intent_engine/test_catalog.py b/tests/intent_engine/test_catalog.py
+index 7d6361ac1cb40b5499176c084426639064479a04..30d2e34b3f5d515daecc8348a0b517e45541b518 100644
+--- a/tests/intent_engine/test_catalog.py
++++ b/tests/intent_engine/test_catalog.py
+@@ -2084,13 +2084,15 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+             'test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary (name only)'
+             in sections['session-finish-error'])
+     backlog = sections['standing-backlog']
+-    for name in ('standing_backlog', '_standing_line'):
++    for name in ('standing_backlog', '_remaining_backlog', '_backlog_words', '_standing_line'):
+         assert f'site flowguard/intent/signals.py:{name}' in backlog
+     for name in ('fresh_and_warm_checks_count_the_same_standing_backlog',
+                  'a_new_red_and_standing_backlog_share_the_same_run',
+                  'backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed',
+                  'vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filtered'):
+         assert f'test link tests/intent_engine/test_standing_backlog.py::test_{name} (name only)' in backlog
++    assert ('test link tests/intent_engine/test_signals.py::'
++            'test_standing_backlog_counts_the_same_inventory_when_findings_are_shown (name only)' in backlog)
+ 
+ 
+ FEES = {
+diff --git a/tests/intent_engine/test_signals.py b/tests/intent_engine/test_signals.py
+index 8c42a47b375935c1b6b1a2e05b18f324d7f8428b..8eff3330da375b31fc3e8c937eb3bb4663a7f2fb 100644
+--- a/tests/intent_engine/test_signals.py
++++ b/tests/intent_engine/test_signals.py
+@@ -240,6 +240,7 @@ def test_run_full_suite_printed_exactly_once():
+     assert _block(lines)[-1] == f'{unchecked} | discount not reached [run or add a test] -> {full_suite}'
+ 
+ 
++# flowguard: rule standing-backlog
+ def test_standing_backlog_counts_the_same_inventory_when_findings_are_shown():
+     given = [('declarations:Seen', 'declarations Seen'), ('labels:Seen', 'label Seen'),
+              ('columns:Hidden', 'missing columns Order')]

@@ -1,0 +1,25 @@
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index 7a255a6a4c575475e40ac5974e188c9642541af3..167aeba979def03c63a89b5abd8374d41dd47481 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -599,6 +599,7 @@ def _remaining_backlog(snapshot, shown):
+     return remaining, legacy, expired
+ 
+ 
++# flowguard: rule standing-backlog
+ def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
+     """Keep the two totals first; fit priority names and risk counts in the space left by the action."""
+     count, total = len(structure), legacy.get('total', 0)
+diff --git a/tests/intent_engine/test_catalog.py b/tests/intent_engine/test_catalog.py
+index 7d6361ac1cb40b5499176c084426639064479a04..da8701895fc222c3eb9588e7634874020596b75d 100644
+--- a/tests/intent_engine/test_catalog.py
++++ b/tests/intent_engine/test_catalog.py
+@@ -2084,7 +2084,7 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+             'test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary (name only)'
+             in sections['session-finish-error'])
+     backlog = sections['standing-backlog']
+-    for name in ('standing_backlog', '_standing_line'):
++    for name in ('standing_backlog', '_standing_line', '_backlog_words'):
+         assert f'site flowguard/intent/signals.py:{name}' in backlog
+     for name in ('fresh_and_warm_checks_count_the_same_standing_backlog',
+                  'a_new_red_and_standing_backlog_share_the_same_run',
