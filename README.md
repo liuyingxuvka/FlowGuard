@@ -109,6 +109,8 @@ python examples/fee-drift-demo/run_demo.py
 
 </details>
 
+See what CI checked and what it missed · [English](./examples/fee-drift-demo/README.md) · [中文说明](./examples/fee-drift-demo/README.zh-CN.md)
+
 ## How it fits with the tools you already use
 
 | Tool category | What it does well | What FlowGuard adds |

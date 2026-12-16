@@ -109,6 +109,8 @@ python examples/fee-drift-demo/run_demo.py
 
 </details>
 
+自动检查查过什么、遗漏了什么 · [English](./examples/fee-drift-demo/README.md) · [中文说明](./examples/fee-drift-demo/README.zh-CN.md)
+
 ## 它和你已经在用的工具怎么配合
 
 | 工具类型 | 它擅长做什么 | FlowGuard 补上的那一块 |
