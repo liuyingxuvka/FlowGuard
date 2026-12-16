@@ -176,6 +176,13 @@ class _AnchorBinding:
         self.equivalent = equivalent
 
     @property
+    def vitest_home(self):
+        """A direct web binding can only observe calls in the project's own test process."""
+        from ..structure.readers.registry import ECMA, language_for
+        return (self.anchor is not None and not hasattr(self, 'scenario')
+                and language_for(self.anchor.file) in ECMA)
+
+    @property
     def short(self):
         return self.target.replace(':', '.')
 

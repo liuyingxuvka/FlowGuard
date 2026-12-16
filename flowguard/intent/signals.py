@@ -42,6 +42,8 @@ def _ordered(values):
 
 NOT_CHECKED = 'not checked in this run'
 AGREEMENT_PLUGIN_STEP = 'the project tests with the FlowGuard plugin compare them'
+WEB_RULE = 'not run: a web rule needs a recorded call from the project tests'
+VITEST_STEP = "the project's Vitest run with the FlowGuard adapter checks it"
 RUN_FULL_SUITE = 'run the full suite before reporting the tests as passed'
 # The not checked line of an agreement this change edits that no test of the run reached (`unreached`), as pytest
 # (`plugin.Observations._unreached`) and vitest (`vitest.judge`) both say it.
@@ -1049,7 +1051,7 @@ def render_record_changes(lines, *, names=None, details=MORE):
 
 
 # How a `not checked in this run` item of a line whose items have different steps says who checks it.
-_ROUTES = {AGREEMENT_PLUGIN_STEP: 'project tests', UNREACHED_STEP: 'run or add a test'}
+_ROUTES = {AGREEMENT_PLUGIN_STEP: 'project tests', UNREACHED_STEP: 'run or add a test', VITEST_STEP: 'Vitest adapter'}
 
 
 def _compact_steps(parts):
@@ -2081,6 +2083,43 @@ def checked_declarations(model, ran, items):
             file = model.file_of[identifier]
             if all(f'{file}::{item}' in items for item in model.items_of(model.rules[identifier])):
                 yield name, ''
+    # The individual web homes have their own instructions. A second instruction to rerun
+    # the same Python declaration would send the reader back to the wrong test runner.
+    for identifier in {item.get('rule') for item in items.values() if item.get('grey') == [WEB_RULE]}:
+        if identifier in model.rules and web_handoff_complete(model, model.rules[identifier], items):
+            yield f'rule:{identifier}', ''
+
+
+def web_handoff_complete(model, rule, items):
+    """All Python items passed, including the source. Each outstanding item names its own web home."""
+    file = model.file_of[rule.id]
+    expected = [(None, 'rules'), *((home, part) for home in rule.homes for part in ('rows', 'cells'))]
+    transferred = False
+    for name, (home, part) in zip(model.items_of(rule), expected, strict=True):
+        value = items.get(f'{file}::{name}', {})
+        if (value.get('rule') != rule.id or value.get('kind') != part
+                or value.get('target') != (home.target if home else None)):
+            return False
+        if home and getattr(home, 'vitest_home', False):
+            if not web_rule_line(rule, value):
+                return False
+            transferred = True
+        elif value.get('verdict') != 'ok':
+            return False
+    return transferred
+
+
+def web_rule_line(rule, result):
+    """A transfer requires the exact binding. Other grey results remain unverified."""
+    if (rule is None or result.get('verdict') != 'grey' or result.get('grey') != [WEB_RULE]
+            or result.get('kind') not in ('cells', 'rows') or result.get('red') or result.get('contract_failure')):
+        return None
+    for home in rule.homes:
+        if home.target == result.get('target') and getattr(home, 'vitest_home', False):
+            place = f'{home.anchor.file}:{home.anchor.qual}'
+            return Line(NOT_CHECKED, f'rule:{rule.id}', home.target, f'rule {rule.id} ({place})',
+                        VITEST_STEP, (place,))
+    return None
 
 
 def verified_rule_home(result):

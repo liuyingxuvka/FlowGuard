@@ -98,9 +98,15 @@ In the block the moved line, and the line naming such a helper, keep what fits w
 at least as a count and `now deletes M (place)` whole: only the other callers (their names first to a count, `other callers of G: 1`, then the count) and the counts give way, `...` marking that one went; then the field lists are counted (`no longer writes 1 field`), the moved and helper ones last, keeping the step's field by name (`writes of ProjectMember.projectId and 1 more moved to reactivateOrCreateMember`), and what went comes back in the reverse order where it fits: the callers count, the
 counts, then the callers' names. Where no form fits, as with long names, nothing is counted: the names and the callers count stay, only the counts go, and the line is longer; `show --last` keeps every name. Otherwise the line says `no longer writes`, and adds `now deletes Assignment (assignments.ts:9)` when the function deletes rows of that field's model and did not at the task start.
 
-Grey is not a pass. A grey intent item has its own pytest outcome: `U` with `-q`, `UNVERIFIED` with `-v`, `N unverified` in the summary; the exit status does not change, and no warning, skip or xfail is used. In the block every grey item, and every comparison that was due but could not run sealed, is summed up in one `not compared` line whose reasons `show --last` lists.
+Grey is not a pass. A grey intent item has its own pytest outcome (`U` with `-q`, `UNVERIFIED` with `-v`,
+`N unverified` in the summary). The exit status does not change. A direct TS/JS rule binding appears under
+`not checked in this run` with the route to check it. Other grey items and comparisons that could not run
+sealed share one `not compared` line. See `show --last` for the reasons.
 A changed agreement function that can no longer run in the closed environment (a new write, a result that is not JSON, a function that became a generator or coroutine) is `not compared` with its reason and fails nothing; there is no lost observation any more.
-`check --all` fails a grey rule or Flow whose source quotes the owner's words, with the step `restore observability so the rule is checked again`, or the source's own step when a record it cites is no text, and nothing exempts it: the `[unverified]` section of `.flowguard/ledger.toml` that did was removed in 5.0 (see Fallback ledger).
+`check --all` fails a grey rule or Flow that quotes the owner's words. The step is `restore observability so the rule is checked again`
+or the source's own step when a cited record is unreadable. A TS/JS transfer is nonblocking only when every Python
+item passed, including the source, and each remaining item identifies its exact web function. This does not
+establish that Vitest ran. The old `[unverified]` ledger section was removed in 5.0.
 A Flow item (`NAME[flow]`) runs after the ordinary tests and the other intent items, and is judged on their anchor events and on its lower rules' contracts from their items: a green Flow passes, a red one fails, unwalked declared edges keep it unverified.
 With `--junitxml` a grey item carries the testcase property `flowguard_outcome=unverified`, and a red that no test carries (an inconsistent copy, a broken pair, a source, the ledger) is the failed testcase `flowguard::session`, whose message carries the block's first line and lines.
 These session verdicts need every test in one pytest process: with pytest-xdist workers (`-n 2`, `--dist` with `--tx`) the plugin stops with a usage error before any test runs, because the xdist controller does not read a red found in a worker; run without `-n`, or with `-n 0`.
@@ -263,7 +269,12 @@ A copy without evidence of the original shows `STORED`. A retired successor cann
 Use `--supersedes` only for a whole replacement. If new orders change, retain the earlier citation for old orders.
 A declaration's view and the catalog entry show up to three literal row inputs per declaration. `--full` lists them all. For a plain `req add` reply shorter than 40 bytes, the receipt identifies `--offer` as the way to keep the options with the reply.
 
-A rule runs only Python functions: one bound to a TS/JS function is red (`... is not Python: a rule runs only Python functions`), and TS/JS copies are compared by `same` alone. A rule bound to an anchor (`anchor="NAME"`) reads its fields, in this order:
+For a TS/JS `same` function, the Vitest adapter checks a rule only against calls the project's tests make
+to that function. It needs synchronous calls with JSON data and records at most 20 distinct inputs per function.
+Inputs replayed for a copy comparison do not count. Pytest names the function and where to check it.
+Without the adapter, check it by hand.
+
+A rule bound to a Python anchor (`anchor="NAME"`) reads its fields in this order:
 
 1. The anchor's input parameters: the rule's own items run the anchor on each case class of the rule (`NAME[module.function:cells]`) and on its literal rows (`NAME[module.function:rows]`); no scenario test is needed.
 2. Values hidden in the context, read on the anchor with one `fields` clause: `# flowguard: same FEE fields days=(today - hire.due).days member=customer.is_member`. Each `name=expression` is a Python expression over the function's own parameters and its module's names; it runs to the next top-level `name=`, so spaces, calls, strings and `==` stay inside it.

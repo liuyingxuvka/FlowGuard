@@ -18,8 +18,8 @@ description: Give a coding AI a read-only project check and guard agreements in 
    python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
    ```
 
-   To pin the source, see the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest).
-   Use its pinned command or the full source commit in place of the tag.
+   Use the [release](https://github.com/liuyingxuvka/FlowGuard/releases/latest) for the pinned command.
+   Use the full source commit in place of the tag.
 
 2. Make a disposable copy outside the project. Copy source, tests and relevant settings as ordinary files.
    Exclude `.git`, caches, dependencies, private data, symlinks and junctions. Keep settings and output paths
@@ -30,9 +30,9 @@ description: Give a coding AI a read-only project check and guard agreements in 
    python -m flowguard --root "PATH_TO_COPY" check --static --all
    ```
 
-   Check named locations in the source as soon as either command finds one. Explain up to three verified
-   risks in plain language, or what you checked if there are fewer. Same-name and shared-write findings are leads. The copy has
-   no Git baseline. Static checks cannot prove test coverage. Delete the copy afterward.
+   Inspect named locations as they appear. Explain up to three verified risks in plain language and what you checked.
+   Same-name and shared-write findings are leads. The copy has no Git baseline. Static checks cannot prove
+   test coverage. Delete the copy.
 
 3. Before enabling, preview `python -m flowguard show AGENTS.md` and use the
    [write inventory](reference.md#setup-write-inventory) to list changes, including ledger, caches and resolved
@@ -47,14 +47,14 @@ Without tests, run `python -m flowguard check --static` and report untested beha
 For cut output, `+N more` or details, use `python -m flowguard show --last`. Explain changes and who decides.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
-Follow up on named unverified agreements, unchecked ledger files and agreements `not checked in this run`.
-Run the relevant tests or inspect that code. FlowGuard compares agreements; ordinary tests guard the rest.
+Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`.
+TS/JS rules need the Vitest adapter and real synchronous JSON test calls (up to 20 distinct inputs per function).
 `not compared` means “not success”. Only the owner can loosen an agreement.
 Report every `loosened` and `recorded:` line to the owner.
-Cover one-place bug fixes with ordinary regression tests outside agreements.
+Cover fixes outside agreements with ordinary tests.
 
-Handle commands for the owner. Do not model the development task. Use `show "what it decides"` before adding
-a copy. Put independent rules in real test context. Archive only actual owner words. AI handoffs keep their authorship.
+Run commands for the owner. Do not model the development task. Use `show "what it decides"` before adding
+a copy. Put independent rules in real test context. Archive only the owner's words. Credit AI handoffs to AI.
 Ask before sharing project material. See the [reference](reference.md).
 
 - [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).

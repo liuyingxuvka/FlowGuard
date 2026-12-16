@@ -615,6 +615,8 @@ def self_confirmed(cfg, rule, engine):
         parent = git_run(cfg.root, 'rev-parse', '--verify', before, allowed=(0, 128))
         homes = []
         for home in rule.homes:
+            if getattr(home, 'vitest_home', False):
+                continue  # a web binding cannot be imported as a Python module
             fn = engine.home_sites(home.target)[0]
             code = getattr(unwrap(fn), '__code__', None) if fn is not None else None
             if code is None or not Path(code.co_filename).resolve().is_relative_to(cfg.root):
@@ -763,6 +765,9 @@ def _probe(root, rule, row, *, runtime=None):
         answer=dict(home=home.target)
         if home.anchor is None:
             answer.update(status='unknown',reason='source observation unavailable: no real anchor')
+        elif getattr(home, 'vitest_home', False):
+            from .signals import WEB_RULE
+            answer.update(status='unknown', reason=WEB_RULE)
         else:
             if hasattr(home,'scenario'):_prepare_scenario(model.cfg.root,home)
             elif home.anchor.calibrated_by:_prepare(model.cfg.root,home.anchor)

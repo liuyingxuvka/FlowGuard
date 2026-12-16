@@ -2836,6 +2836,11 @@ def test_vitest_records_current_agreement_of_new_copies_separately_from_their_hi
 
 def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
     root = _fees_project(vitest_home, 'fees')
+    # Test the preview at the disputed input. Copy replay is not evidence of a project test call.
+    test = root / 'tests/fees.test.ts'
+    call = 'expect(previewFee(6, false)).toBe(11);'
+    test.write_text(test.read_text().replace(call, call + ' expect(previewFee(5, true)).toBe(9);'))
+    _commit(root, message='exercise both preview rates')
     code, text = _vitest(root, vitest_home)
     after = text.split('Test Files')[-1]
     # no change: the block is its first line alone (D12), the static test's map checks included and passed
@@ -2861,7 +2866,6 @@ def test_vitest_reports_copies_rules_and_the_changed_case_class(vitest_home):
     _commit(root, message='sensors')
     late = root / 'src/fees/late-fee.ts'
     late.write_text(late.read_text(encoding='utf-8').replace('days > FREE_DAYS', 'days >= FREE_DAYS'), encoding='utf-8')
-    test = root / 'tests/fees.test.ts'
     test.write_text(test.read_text().replace('expect(lateFee(2, true)).toBe(0);', 'expect(lateFee(2, true)).toBe(0); expect(lateFee(3, false)).toBe(5);'))
     code, text = _vitest(root, vitest_home)
     block = _block(text)
@@ -5038,6 +5042,198 @@ def _said(lines, name):
 def _reasons(lines):
     """{what: reasons} of the not compared lines."""
     return {line.text: signals.not_compared_details(line.detail)[2] for line in lines if line.kind == 'not compared'}
+
+
+POSITIVE_RULE = '''
+    from flowguard.intent import rule
+    @rule('POSITIVE', decides='positive count', fields={'x': int}, anchor='COUNT', source='assumed: positive counts')
+    def positive(x):
+        return x > 0 if x >= 0 else None
+'''
+
+
+def test_one_web_binding_gets_one_judgement_across_pytest_and_vitest(vitest_home):
+    root = vitest_home / 'both'
+    _commit(root, {
+        'package.json': '{"name":"both","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x >= 0; }\n',
+        'tests/intent/count.py': POSITIVE_RULE,
+        'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths=["tests"]\n',
+        'tests/count.test.ts': '''
+            import { expect, it } from 'vitest';
+            import { positive } from '../src/count';
+            it('checks the return type', () => expect(typeof positive(0)).toBe('boolean'));
+        ''',
+    })
+    code, text = _flowguard(root, 'init')
+    assert code == 0 and 'Generated flowguard.vitest.mjs' in text, text
+    assert 'sentinel(request.config)' in (root / 'tests/test_flowguard_intent.py').read_text(encoding='utf-8')
+    _commit(root, message='wire both runners')
+    code, text = _flowguard(root, 'check', '--all')
+    assert code == 0 and text.count("the project's Vitest run with the FlowGuard adapter checks it") == 1, text
+    assert 'rule POSITIVE (count.ts:positive)' in text and 'is not Python' not in text, text
+    code, text = _vitest(root, vitest_home)
+    assert code == 1, text
+    red = [line for line in _block(text) if line.startswith('red:')]
+    assert len(red) == 1 and 'rule POSITIVE: x=0: rule false, code true at count.ts:positive' in red[0], text
+    _write(root, {'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'})
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and not any(line.startswith('red:') for line in _block(text)), text
+
+
+def test_vitest_rule_checks_only_calls_recorded_at_its_own_function(tmp_path):
+    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
+    _commit(tmp_path, {'web/a.ts': source, 'api/b.ts': source, 'tests/intent/count.py': POSITIVE_RULE})
+    _write(tmp_path, {'api/b.ts': source.replace('x > 0', 'x >= 0')})
+    a, b = 'typescript/web/a.ts:positive', 'typescript/api/b.ts:positive'
+    first = dict(id=a, args=[0], result=False)
+    # A test of a supplies zero to the copy comparison. No test called b.
+    result, lines = _judged(tmp_path, [first], function_tests={b: []})
+    assert _copies(result)[0].fresh and not _said(lines, 'rule:POSITIVE'), lines
+    assert result['checked_rules'] == {('rule:POSITIVE', a)}
+    missed, = [line for line in lines if line.kind == signals.NOT_CHECKED]
+    assert missed.function == b and 'the home of rule POSITIVE' in missed.detail, lines
+    result, lines = _judged(tmp_path, [first], tmp_path / 'web', tests_ran=True)
+    assert result['checked_rules'] == {('rule:POSITIVE', a)}
+    assert not any(line.kind == signals.NOT_CHECKED for line in lines) and not _said(lines, 'rule:POSITIVE'), lines
+    # Both functions were called, but only a was called at zero.
+    result, lines = _judged(tmp_path, [first, dict(id=b, args=[1], result=True)])
+    assert not _said(lines, 'rule:POSITIVE') and result['checked_rules'] == {('rule:POSITIVE', a), ('rule:POSITIVE', b)}
+    _, lines = _judged(tmp_path, [first, dict(id=b, args=[0], result=True)])
+    assert _said(lines, 'rule:POSITIVE') == [('red', 'rule POSITIVE: x=0: rule false, code true at api/b.ts:positive')], lines
+
+
+def test_vitest_rule_never_borrows_a_return_value_from_replay(tmp_path):
+    _commit(tmp_path, {'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x >= 0; }\n',
+                       'tests/intent/count.py': POSITIVE_RULE})
+    target = 'typescript/src/count.ts:positive'
+    # The recorded answer at zero differs from a sealed call. The other calls left no usable answer.
+    records = [dict(id=target, args=[0], result=False), dict(id=target, args=[1], raised=True),
+               dict(id=target, args=[2]), dict(id=target, args=['3'], result=True)]
+    _, lines = _judged(tmp_path, records)
+    assert not _said(lines, 'rule:POSITIVE'), lines
+    reasons = ' '.join(_reasons(lines)['rule POSITIVE'])
+    assert 'raised' in reasons and 'no recorded result' in reasons and 'inputs' in reasons, lines
+    result, lines = _judged(tmp_path, [dict(id=target, args=[0], raised=True)])
+    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
+    assert 'raised' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
+    # Null is an actual return value.
+    _, lines = _judged(tmp_path, [dict(id=target, args=[1], result=None)])
+    assert _said(lines, 'rule:POSITIVE') == [('red', 'rule POSITIVE: x=1: rule true, code null at src/count.ts:positive')], lines
+
+
+def test_vitest_rule_needs_a_call_in_its_domain_and_a_recordable_function(tmp_path):
+    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
+    _commit(tmp_path, {'src/count.ts': source, 'tests/intent/count.py': POSITIVE_RULE})
+    target = 'typescript/src/count.ts:positive'
+    result, lines = _judged(tmp_path, [dict(id=target, args=[-1], result=False)])
+    assert not result['checked_rules'] and 'rule POSITIVE' in _reasons(lines), lines
+    _write(tmp_path, {'src/count.ts': source.replace('x > 0', 'x >= 0')})
+    result, lines = _judged(tmp_path, [], tests_ran=True, function_tests={target: ['tests/count.test.ts::calls it']})
+    assert not result['checked_rules'] and not any(line.kind == signals.NOT_CHECKED for line in lines), lines
+    assert 'no recorded result' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
+    assert not any(signals.UNREACHED in reasons for reasons in _reasons(lines).values()), lines
+    _write(tmp_path, {'src/count.ts': source.replace('function', 'async function')})
+    result, lines = _judged(tmp_path, [], tests_ran=True)
+    assert not result['checked_rules'] and not any(line.kind == signals.NOT_CHECKED for line in lines), lines
+    assert 'is async' in _reasons(lines)['COUNT (src/count.ts:2)'], lines
+
+
+def test_vitest_rule_requires_the_inputs_of_every_rule_for_the_decision(tmp_path):
+    source = '// flowguard: same COUNT\nexport function positive(x: number, flag: boolean) { return x > 0; }\n'
+    rules = POSITIVE_RULE + '''
+    @rule('NEGATIVE', decides='positive count', fields={'x': int, 'flag': bool}, source='assumed: flag for negatives')
+    def negative(x, flag):
+        return flag if x < 0 else None
+    '''
+    _commit(tmp_path, {'src/count.ts': source, 'tests/intent/count.py': rules})
+    target = 'typescript/src/count.ts:positive'
+    # Neither call exposes a boolean flag. Judging the first predicate alone would give a false red.
+    result, lines = _judged(tmp_path, [dict(id=target, args=[1], result=False), dict(id=target, args=[1, 1], result=False)])
+    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
+    assert 'flag' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
+    # Only the other predicate decides this input.
+    _, lines = _judged(tmp_path, [dict(id=target, args=[-1, True], result=False)])
+    assert _said(lines, 'rule:POSITIVE') == [
+        ('red', 'rule POSITIVE: flag=true x=-1: rule true, code false at src/count.ts:positive')], lines
+
+
+def test_vitest_rule_without_calls_tracks_declaration_changes_in_its_package(tmp_path):
+    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
+    _commit(tmp_path, {'web/a.ts': source, 'api/b.ts': source})
+    rule = 'tests/intent/count.py'
+    package = tmp_path / 'web'
+    _write(tmp_path, {rule: POSITIVE_RULE})
+    result, lines = _judged(tmp_path, [], package, tests_ran=True)
+    assert not result['checked_rules'] and not any(line.kind == signals.NOT_CHECKED for line in lines), lines
+    assert _reasons(lines)['rule POSITIVE'] == ('no comparable observation of COUNT (web/a.ts:positive)',), lines
+    _commit(tmp_path, message='declare positive')
+    _, lines = _judged(tmp_path, [], package, tests_ran=True)
+    assert not lines, lines
+    _write(tmp_path, {rule: POSITIVE_RULE + '    # Layout only.\n'})
+    _, lines = _judged(tmp_path, [], package, tests_ran=True)
+    assert not lines, lines
+    _write(tmp_path, {rule: POSITIVE_RULE.replace('x > 0', 'x > 1')})
+    _, lines = _judged(tmp_path, [], package, tests_ran=True)
+    assert _reasons(lines)['rule POSITIVE'] == ('no comparable observation of COUNT (web/a.ts:positive)',), lines
+
+
+def test_vitest_rule_with_invalid_source_reports_the_load_error(tmp_path):
+    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
+    _commit(tmp_path, {'src/count.ts': source,
+                       'tests/intent/count.py': POSITIVE_RULE.replace('assumed: positive counts', 'bad source')})
+    result, lines = _judged(tmp_path, [dict(id='typescript/src/count.ts:positive', args=[0], result=True)])
+    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
+    error, = [line for line in lines if line.kind == 'red']
+    assert error.text.startswith('load tests/intent/count.py:2: POSITIVE: source needs'), lines
+
+
+def test_vitest_replaces_only_static_rule_notices_for_its_planned_homes(tmp_path):
+    rule = 'tests/intent/count.py'
+    source = '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n'
+    other = POSITIVE_RULE.replace('POSITIVE', 'OTHER').replace('COUNT', 'PYTHON').replace('positive', 'other')
+    _commit(tmp_path, {'web/a.ts': source, 'app.py': '# flowguard: same PYTHON\ndef other(x: int):\n    return x > 0\n',
+                       rule: POSITIVE_RULE, 'tests/intent/other.py': other})
+    plan = _prepare(tmp_path)['plan']
+    _write(tmp_path, {rule: POSITIVE_RULE.replace('x > 0', 'x > 1'), 'tests/intent/other.py': other.replace('x > 0', 'x > 1')})
+    notices = [signals.Line(signals.NOT_CHECKED, f'rule:{name}', text=f'rule {name} ({file}:3)', places=(f'{file}:3',))
+               for name, file in [('POSITIVE', rule), ('OTHER', 'tests/intent/other.py')]]
+    static = signals.last_run(notices, signals.Ignored(0, ()), scope='repo', run='check --static', stamp=0,
+                              baseline=_git(tmp_path, 'rev-parse', 'HEAD').strip(), kind='HEAD', title='FlowGuard', seconds=0)
+    code, text = _report(tmp_path, plan, package='web', static=static,
+                         records=[dict(id='typescript/web/a.ts:positive', args=[2], result=True)])
+    assert code == 0 and 'not checked in this run: rule OTHER' in text, text
+    assert 'not checked in this run: rule POSITIVE' not in text, text
+    mixed = POSITIVE_RULE.replace("anchor='COUNT'", "anchor=('COUNT', 'PYTHON')")
+    _write(tmp_path, {rule: mixed})
+    for records in ([], [dict(id='typescript/web/a.ts:positive', args=[2], result=True)]):
+        code, text = _report(tmp_path, plan, package='web', static=static, records=records)
+        assert code == 0 and 'rule POSITIVE (count.py:3)' in text and 'rule OTHER' in text, text
+
+
+def test_vitest_cannot_treat_a_scenario_as_a_direct_function_call(tmp_path):
+    from flowguard.intent.loader import load
+    _commit(tmp_path, {
+        'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { return x > 0; }\n',
+        'tests/test_events.py': '''
+            # flowguard: event CASE(x: int) calibrated_by=test_events.py::test_native
+            def test_native(x: int):
+                assert x > 0
+        ''',
+        'tests/intent/limit.py': '''
+            from flowguard.intent import rule, flow, Node, Read, Relation
+            @rule('LIMIT', decides='count', fields={'x': int}, source='assumed: positive counts')
+            def LIMIT(x):
+                return x > 0
+            flow('IO', source='assumed: native observation', edges=[('case', 'answer')],
+                 nodes=[Node('case', 'CASE', start=True), Node('answer', 'COUNT', phase='return', caller='case', end=True)],
+                 relations=[Relation('LIMIT', {'x': Read('case', 'arg.x')}, Read('answer'), on='answer')])
+        ''',
+    })
+    model = load(root=tmp_path)
+    assert not model.errors and hasattr(model.rules['LIMIT'].homes[0], 'scenario'), model.errors
+    result, lines = _judged(tmp_path, [dict(id='typescript/src/count.ts:positive', args=[1], result=False)])
+    assert not result['checked_rules'] and not _said(lines, 'rule:LIMIT'), lines
 
 
 def test_an_incomplete_observation_summary_keeps_the_argument_refusal(tmp_path):
