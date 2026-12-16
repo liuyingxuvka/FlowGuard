@@ -1,0 +1,17 @@
+{
+  "base_commit": "e674ac67b11da875ef1141393b3ace13e110fa80",
+  "source_head": "e674ac67b11da875ef1141393b3ace13e110fa80",
+  "source_head_tree": "fa19144456dc8b544a7fa2e32faf3957adb879e8",
+  "staged_tree": "d1e53fc9c147820370089fec9c430385be5581ff",
+  "sha256": {
+    "materials/release-queue/1-adopt.py": "dbf32f3fc9f8bdca4e9c94e64f7177d83fa97707681c1ea5cd72ec9e0310167d",
+    "materials/release-queue/2-upgrade.py": "55be24d65000e23064b93f1b597f9816943b06fcb4724422230abc72ed994440",
+    "materials/release-queue/3-guide.py": "2623d5400547d9d19adcd6434cd9f51c5574f4f4a3152826ee9cdb3b2299bef7",
+    "materials/release-queue/4-compact.py": "b0b3fe299cbc5bd075b17e4f768705252cf93f3f8f4f37b21d81f3e7e2bc857b",
+    "materials/release-queue/5-trust.py": "2c6beab045574b94e5d6e48247aec4e49773a423c9c2a70f1a87eb0d0b864a42",
+    "materials/release-queue/6-discovery.py": "e303078e976930650c9fbe039bea1e7cfc7f4696a3897d1c19a790eb27a2916d",
+    "materials/release-queue/7-coverage-feedback.py": "2db0e5f5449ea8795754146a3b8b784da0e5d0f5ab66d148880dc1d1dd034789",
+    "materials/release-queue/8-check-example.py": "2401a84d7282521d18992293c62ef3a5c6884dd6611e902fc754831ce427f893",
+    "recover-index.py": "3489427b9001baae38148e5a1af47e6cf1c870013fd3e7664c237094155e4b10"
+  }
+}
