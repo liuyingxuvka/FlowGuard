@@ -1,0 +1,21 @@
+{
+  "base_commit": "779cde1e595771b2930cb8db8eacedebc245653f",
+  "source_head": "779cde1e595771b2930cb8db8eacedebc245653f",
+  "source_head_tree": "346e50ef7816e32d0aef82cc6e446d4b422583c7",
+  "staged_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "sha256": {
+    "materials/agenda-case/controls.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/agenda-case/make.jobexit": "cbe61516cb8b76349b3ddef844570d0faee47d69eade180dac6751b1a7fb8757",
+    "materials/agenda-case/qualification.jobexit": "52e3c6c9ec4d90ef8dc478d7d663c4b9de9d6941d9bc1387313456dccce6ed76",
+    "materials/entry-probe/qualification.jobexit": "52e3c6c9ec4d90ef8dc478d7d663c4b9de9d6941d9bc1387313456dccce6ed76",
+    "materials/entry-probe/shape.jobexit": "559366c0f256dc857424656bbe391525a7c419796949f04b8229af2af393f9de",
+    "materials/trust/candidate-u0.patch": "29442fd258b45864d06f82cfa3b3ef883a0ae3d927072d5774fc7f608ee620bf",
+    "materials/trust/candidate.tree": "b435c72166261627547127f3c7922e2e9b5c5b45dbc7340ff2171b06353a8ece",
+    "materials/trust/regress.jobexit": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/trust/tight.jobexit": "e3059b9b8fff70643ac6be5e881bbb000d3008a57c0ea7c437e9eef57f0b6e59",
+    "materials/upgrade-prep/fault-details.jobexit": "03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8",
+    "materials/upgrade-prep/fault-details.json": "1cd7ca32dd78b3cd278d798f48081d4872b602568d9398798bcf3bcbc06f1e23",
+    "materials/upgrade-prep/quiet.jobexit": "559366c0f256dc857424656bbe391525a7c419796949f04b8229af2af393f9de",
+    "recover-index.py": "85008503eb7d2e4c5c86c0e69e35bb9ddb6f98f0bd2026e01f0e28c7a23cf7e8"
+  }
+}

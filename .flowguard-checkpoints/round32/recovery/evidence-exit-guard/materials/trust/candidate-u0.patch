@@ -1,0 +1,159 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index 60783174cc1aa6c0e17771e482142f9e72e5f88f..b1e42407a8b70fe1c40f4eada49c82d8f09b1319 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -44,0 +45 @@ Follow links to decisions, sources and tests. Inspect assertions. A link alone p
++Check sources before fixing missing or stale links.
+@@ -47,0 +49 @@ Read the end block. For cut output, `+N more` or details, use `python -m flowgua
++Report tool errors separately from test failures.
+diff --git a/.agents/skills/flowguard/agents/openai.yaml b/.agents/skills/flowguard/agents/openai.yaml
+index ce611d711eacfedd721918de7f0c5ac47430c2a5..6583d4682f3e326e614d3d1f78d5c25c5a0358ec 100644
+--- a/.agents/skills/flowguard/agents/openai.yaml
++++ b/.agents/skills/flowguard/agents/openai.yaml
+@@ -10,4 +10,5 @@ interface:
+-    quoted words and inspect the assertions. A link alone proves no coverage. Run the project's
+-    ordinary tests and read the FlowGuard block. If output was cut, check
+-    `python -m flowguard show --last`. A red line means your change broke a
+-    recorded agreement: fix the code. `before` and `known` were there before your task:
++    quoted words and inspect the assertions. A link alone proves no coverage.
++    Check sources before fixing missing or stale links.
++    Run the project's ordinary tests and read the FlowGuard block. If output was cut, check
++    `python -m flowguard show --last`. Report tool errors separately from test failures.
++    Fix broken agreements. For an internal error, check the failed step. `before` and `known` were there before your task:
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index f654adfe6b651db0efd32aa8cfea1cdcaa41a78c..4a7cc2145319cf19315501af12a23cf3e9f7d4c4 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -8,17 +8,17 @@
+-1. Before editing, pipe the UTF-8 task verbatim to `python -m flowguard new-task -` on standard input.
+-   Pass it as data. Never interpolate it into a shell command. Read the brief. If you cannot pass the text
+-   safely, use `new-task` alone. On 7.0 use `python -m flowguard new-task` and upgrade the project's pin
+-   before refreshing its instructions.
+-2. To look up a decision, use `python -m flowguard show FILE:NAME` on the function. Check its links to
+-   decisions, tests and open questions. Read the assertions. When you do not know the location yet,
+-   try `python -m flowguard show "what it decides"`, a function name or a file path.
+-   Read the cited words and check whether they still apply. `may apply` means the task shares words with
+-   a rule or its source. Different wording can miss a match. Task text orders the existing rule slots in
+-   this brief only. FlowGuard does not store it. `show rules` lists all rules.
+-3. Run the project's ordinary tests. Read their summary and the FlowGuard block at the end. For cut output,
+-   `+N more` or details, run `python -m flowguard show --last`. Verify that the saved run is the one you need.
+-   Without tests, run `python -m flowguard check --static` and say what remains untested.
+-4. Fix broken agreements. Test or inspect every unverified agreement, unchecked ledger file and item
+-   `not checked in this run`. Explain intended changes. Report every `loosened` and `recorded:` line to the
+-   owner, including the details of folded items. The step after `->` explains what is known and who decides.
+-   Only the owner can loosen an agreement. You choose when to raise an open question.
++1. Before editing, pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Never interpolate it into a shell
++   command. Read the brief. If unsafe, run `new-task` without the text. On 7.0 use `python -m flowguard new-task` and
++   upgrade the pin before refreshing instructions.
++2. To look up a decision, use `python -m flowguard show FILE:NAME`. Follow links to decisions, tests
++   and open questions. Read the assertions. Check sources before fixing missing or stale links.
++   To locate code, try `python -m flowguard show "what it decides"`, a function name or a path.
++   Check that quotes still apply. `may apply` signals shared words. Different wording can miss a match.
++   Task text only orders brief entries and is never stored. `show rules` lists all rules.
++3. Run ordinary tests. Read their summary and FlowGuard's last block. For cut output, `+N more` or details,
++   use `python -m flowguard show --last`. Verify the saved run is current. Report tool errors separately from test failures.
++   A `red: session: FlowGuard internal error` identifies a tool failure. Check that before editing the project.
++   A failed evidence write can fail pytest even if all project tests pass. Fix storage and rerun.
++   Without tests, run `python -m flowguard check --static` and report gaps.
++4. Fix broken agreements. Test or inspect each unverified agreement, unchecked ledger file and item
++   `not checked in this run`. Explain intended changes. Report every `loosened` and `recorded:` line,
++   including folded details. After `->` see what is known and who decides. Only the owner can loosen an
++   agreement. You choose when to raise an open question.
+diff --git a/README.md b/README.md
+index f11557f9c62b7d588abcf908197eac3bfb07feaf..81fb42ac3b9c9e1e6eed8f77d00a450b23044aec 100644
+--- a/README.md
++++ b/README.md
+@@ -223,0 +224 @@ Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offe
++Check sources before fixing missing or stale links.
+@@ -225 +226,2 @@ Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offe
+-- Fix each `red` finding. Ordinary tests can fail independently.
++- Fix each `red` finding. Ordinary tests can fail independently. Report tool errors separately from test failures.
++  If FlowGuard cannot save its final evidence, pytest can exit with a failure even when all project tests pass. Resolve the storage issue and rerun.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index d8c6cc4099549dc72a10a21250fd0430e87a9a17..ee27f868b8841d67ba34b6ff871e640bd067bb6e 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -219,0 +220 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
++发现联系缺失或失效时，核实依据后再补上或修正联系。
+@@ -221 +222,2 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
+-- 逐条修复 `red` 点出的问题。普通测试也能单独失败。
++- 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
++  如果 FlowGuard 在收尾时无法保存核验依据，即使项目测试全过，整次检查也可能失败。解决存储问题后再跑一次。
+diff --git a/flowguard/intent/plugin.py b/flowguard/intent/plugin.py
+index 89acf767cef7c0570a4c000a6c8b6b14b59c17c4..b6194c60bcd1ab8811eac762bfa1d1e2d2899bd1 100644
+--- a/flowguard/intent/plugin.py
++++ b/flowguard/intent/plugin.py
+@@ -3361,0 +3362,3 @@ def _verdict_error_payload(session, state, error, native):
++    elif native is None and session.exitstatus == pytest.ExitCode.TESTS_FAILED and state.pytest_outcome is not None:
++        # An agreement can already have changed a successful exit before its evidence write failed.
++        flowguard_red = state.pytest_outcome.get('flowguard_red', False)
+diff --git a/tests/intent_engine/test_session_finish.py b/tests/intent_engine/test_session_finish.py
+index c522cbac0ee2030fd677895fa1f2babb7056e197..2e09f6c416add8975fe59d4fa91bb0606ea91d8d 100644
+--- a/tests/intent_engine/test_session_finish.py
++++ b/tests/intent_engine/test_session_finish.py
+@@ -378,0 +379,47 @@ cache.put_meta = put_meta
++
++
++@pytest.mark.parametrize('storage_fault', ['ENOSPC', 'EACCES'])
++@pytest.mark.parametrize('failure', ['none', 'project', 'agreement'])
++def test_unwritable_observations_keep_project_outcomes_and_existing_findings(tmp_path, storage_fault, failure):
++    root = tmp_path / 'unwritable'
++    write(root, 'pyproject.toml', '[tool.pytest.ini_options]\naddopts = "-p flowguard.intent.plugin"\n')
++    write(root, '.gitignore', '.flowguard/cache/\n__pycache__/\n')
++    write(root, 'source.py', REFERENCE)
++    write(root, 'copy_name.py', REFERENCE.replace('TITLE ref', 'TITLE'))
++    write(root, 'test_name.py', 'from source import title\n\n'
++          'def test_title():\n    assert title("hello") == "Hello"\n')
++    write(root, 'conftest.py', f'''
++import errno
++from flowguard.intent import cache
++
++save = cache.put_meta
++
++def put_meta(con, key, value, **kwargs):
++    if key == 'runtime_observations':
++        raise OSError(errno.{storage_fault}, 'observation write refused', 'task.sqlite')
++    return save(con, key, value, **kwargs)
++
++cache.put_meta = put_meta
++''')
++    git(root, 'init', '-q', '-b', 'main')
++    git(root, 'add', '-A')
++    git(root, 'commit', '-qm', 'initial agreement')
++    if failure == 'project':
++        write(root, 'test_project.py', 'def test_project():\n    raise ValueError("project failure")\n')
++    if failure == 'agreement':
++        write(root, 'copy_name.py', REFERENCE.replace('TITLE ref', 'TITLE').replace('.title()', '.upper()'))
++    result = _pytest(root)
++    assert result.returncode == 1, result.stdout
++    summary = '1 failed, 1 passed' if failure == 'project' else '1 passed'
++    assert summary in result.stdout, result.stdout
++    assert ('ValueError: project failure' in result.stdout) == (failure == 'project')
++    lines = block(result)
++    assert result.stdout.index(summary) < result.stdout.index(lines[0])
++    errors = [line for line in lines if line.startswith('red: session: FlowGuard internal error:')]
++    assert len(errors) == 1 and 'observation write refused' in errors[0], lines
++    assert any(line.startswith('red: same TITLE:') for line in lines) == (failure == 'agreement'), lines
++    saved = last(root)
++    assert errors[0] in saved and 'Traceback (most recent call last):' in saved, saved
++    assert ('red: same TITLE:' in saved) == (failure == 'agreement'), saved
++    outcome = 'pytest: exit 1, 1 failed' if failure == 'project' else 'pytest: exit 1 (FlowGuard red; 0 tests failed)'
++    assert outcome in saved.splitlines(), saved
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index c243adf298063137b1880871b653283206388a95..02706aaed799ae4b1eb7ac7862436899c9699c97 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -131,0 +132,13 @@ def test_file_lookup_is_for_missing_context_in_every_entry_guide():
++def test_guides_separate_evidence_repairs_from_software_failures():
++    for file in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
++                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
++        guide = ' '.join(file.read_text(encoding='utf-8').split())
++        if file.name == 'README.zh-CN.md':
++            assert '核实依据后再补上或修正联系' in guide
++            assert '工具出错和项目测试失败要分开汇报' in guide
++        else:
++            assert 'Check sources before fixing missing or stale links.' in guide, file
++            assert 'Report tool errors separately from test failures.' in guide, file
++        assert 'A red line means your change broke' not in guide, file
++
++

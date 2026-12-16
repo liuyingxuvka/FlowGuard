@@ -1,0 +1,50 @@
+{
+  "before": {
+    "exit": 0,
+    "passes": 2,
+    "failures": 0,
+    "errors": 0,
+    "red": 0,
+    "guard": false
+  },
+  "without": {
+    "exit": 0,
+    "passes": 2,
+    "failures": 0,
+    "errors": 0,
+    "red": 0,
+    "guard": true
+  },
+  "ordinary": {
+    "exit": 0,
+    "passes": 2,
+    "failures": 0,
+    "errors": 0,
+    "red": 0,
+    "guard": true
+  },
+  "ENOSPC": {
+    "exit": 1,
+    "passes": 2,
+    "failures": 0,
+    "errors": 1,
+    "red": 1,
+    "guard": true
+  },
+  "EACCES": {
+    "exit": 1,
+    "passes": 2,
+    "failures": 0,
+    "errors": 1,
+    "red": 1,
+    "guard": true
+  },
+  "recovered": {
+    "exit": 0,
+    "passes": 2,
+    "failures": 0,
+    "errors": 0,
+    "red": 0,
+    "guard": true
+  }
+}
