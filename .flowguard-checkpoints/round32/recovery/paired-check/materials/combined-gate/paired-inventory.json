@@ -1,0 +1,30 @@
+{
+  "candidate": {
+    "cli": {
+      "basis": "Both CLI inventories independently reviewed. Include root; exclude built-in help, refusal-only routes and hidden compatibility controls from distinct public options.",
+      "result": "accepted",
+      "scope": "rehearsal",
+      "sha256": "346277e34155aa9dc5c09529792e7c9f44f7d8f23da09857ce2b05f09bb4cfd0"
+    },
+    "forms": {
+      "basis": "Apply the independent correction for the omitted Request trailer to both. Use literal examples accepted by the loader. Trials on both trees confirmed historical citations.",
+      "result": "accepted",
+      "scope": "rehearsal",
+      "sha256": "97721da47f937ea6526fe5e7fd8b7b00ebecdfd2db82bf389fd6f0351eb4b5d6"
+    }
+  },
+  "reference": {
+    "cli": {
+      "basis": "Both CLI inventories independently reviewed. Include root; exclude built-in help, refusal-only routes and hidden compatibility controls from distinct public options.",
+      "result": "accepted",
+      "scope": "rehearsal",
+      "sha256": "22862a06911519533d9bc489d05e6d79687a2854816cc1600bd7ca1f8cca3660"
+    },
+    "forms": {
+      "basis": "Apply the independent correction for the omitted Request trailer to both. Use literal examples accepted by the loader. Trials on both trees confirmed historical citations.",
+      "result": "accepted",
+      "scope": "rehearsal",
+      "sha256": "dc893f68abc080cafdc720398c77d47ff1d2988c475d4c04ceedd13e1db1b0c4"
+    }
+  }
+}

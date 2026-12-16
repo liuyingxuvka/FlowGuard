@@ -1,0 +1,15 @@
+{
+  "base_commit": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "staged_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "sha256": {
+    "materials/combined-gate/candidate.trailer3": "8ae981e3a2668bf6ea364dd1f4bbbf4cf8b156e5291710a45e821cf7b4dc4541",
+    "materials/combined-gate/paired-draft.py": "c2d1ed7e15f252f989d2489b14ef194b7d3daadbe1d6321b056b56e5bfeb0839",
+    "materials/combined-gate/paired-inventory.json": "046457d05a9825aa2a1231d8e9211b9ee402776b2dcae5d925a15e299f87203d",
+    "materials/combined-gate/reference.trailer3": "8ae981e3a2668bf6ea364dd1f4bbbf4cf8b156e5291710a45e821cf7b4dc4541",
+    "materials/combined-gate/trailerTrial3.py": "096d602c0b452fce4d013ab245e9c4539076db1306de299c1fa7e76a6d4ce414",
+    "materials/combined-gate/trailers3.jobexit": "559366c0f256dc857424656bbe391525a7c419796949f04b8229af2af393f9de",
+    "recover-index.py": "3f408aa3babe5b778a1efff74872a67c9c0b0f3aad7c19200b7d5df78197e37b"
+  }
+}
