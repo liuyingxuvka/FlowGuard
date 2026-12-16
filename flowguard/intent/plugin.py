@@ -3359,6 +3359,9 @@ def _verdict_error_payload(session, state, error, native):
     flowguard_red = native is None and session.exitstatus == pytest.ExitCode.OK
     if flowguard_red:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    elif native is None and session.exitstatus == pytest.ExitCode.TESTS_FAILED and state.pytest_outcome is not None:
+        # An agreement can already have changed a successful exit before its evidence write failed.
+        flowguard_red = state.pytest_outcome.get('flowguard_red', False)
     state.pytest_outcome = session_outcome(session, state)
     if flowguard_red:
         state.pytest_outcome['flowguard_red'] = True

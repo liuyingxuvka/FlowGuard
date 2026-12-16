@@ -7,10 +7,11 @@ interface:
     before asking to enable checks. In an enabled project pipe the task verbatim as UTF-8
     to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. To look up a decision, use
     `python -m flowguard show FILE:NAME` on the relevant function. Read the
-    quoted words and inspect the assertions. A link alone proves no coverage. Run the project's
-    ordinary tests and read the FlowGuard block. If output was cut, check
-    `python -m flowguard show --last`. A red line means your change broke a
-    recorded agreement: fix the code. `before` and `known` were there before your task:
+    quoted words and inspect the assertions. A link alone proves no coverage.
+    Check sources before fixing missing or stale links.
+    Run the project's ordinary tests and read the FlowGuard block. If output was cut, check
+    `python -m flowguard show --last`. Report tool errors separately from test failures.
+    Fix broken agreements. For an internal error, check the failed step. `before` and `known` were there before your task:
     after `->` each says what is known and who decides; you choose when to raise an
     open question with the owner. Inspect agreements with
     `python -m flowguard show "what it decides"`; mark necessary same-name copies with

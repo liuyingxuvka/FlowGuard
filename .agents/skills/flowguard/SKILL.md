@@ -42,9 +42,11 @@ description: Give a coding AI a read-only project check and guard agreements in 
 Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`.
 Read the brief. Word matches are hints. To look up a decision, use `python -m flowguard show FILE:NAME`.
 Follow links to decisions, sources and tests. Inspect assertions. A link alone proves no coverage.
+Check sources before fixing missing or stale links.
 For committed handoffs, use a trusted baseline via pytest `--flowguard-base REV`.
 Run ordinary tests. Without tests run `python -m flowguard check --static` and report untested behavior.
 Read the end block. For cut output, `+N more` or details, use `python -m flowguard show --last`. Fix broken agreements.
+Report tool errors separately from test failures.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
 Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`.
