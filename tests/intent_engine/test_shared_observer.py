@@ -469,6 +469,23 @@ def test_cleanup_handler_is_observed_on_both_normal_and_exceptional_exit(tmp_pat
 
 
 def test_replaced_callback_with_local_events_still_armed_invalidates_absence(tmp_path):
+    # Replacing an interpreter-wide callback must not damage pytest's own evidence.
+    script = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from tests.intent_engine.test_shared_observer import _replace_callback, _nested_replacement, _missing_entry_callback
+root = Path(sys.argv[2])
+_replace_callback(root)
+_nested_replacement(root)
+_missing_entry_callback(root)
+"""
+    sdk = Path(__file__).resolve().parents[2]
+    result = subprocess.run([sys.executable, '-I', '-c', script, str(sdk), str(tmp_path)],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _replace_callback(tmp_path):
     select, _, sites = _handler_program()
     mon = getattr(sys, 'monitoring', None)
     with HandlerReach(Runtime(tmp_path, previous={})) as reach:
@@ -481,6 +498,68 @@ def test_replaced_callback_with_local_events_still_armed_invalidates_absence(tmp
     assert bool(reach.issues) == bool(mon)
     if mon:
         assert any('callback' in issue for issue in reach.issues)
+
+
+def _nested_replacement(tmp_path):
+    select, _, sites = _handler_program()
+    runtime = Runtime(tmp_path, previous={})
+    with HandlerReach(runtime) as outer:
+        outer.bind(select.__code__, sites['select'])
+        with outer.test('before'):
+            assert select('first') == 11
+        if hasattr(sys, 'monitoring'):
+            assert outer.hits[('DéjàVu', 9)] == {'before'}
+        _replace_callback(tmp_path)
+        # Another observer must get real evidence before the damaged outer scope exits.
+        with HandlerReach(runtime) as fresh:
+            fresh.bind(select.__code__, sites['select'])
+            with fresh.test('fresh'):
+                assert select('other') == 13
+        assert not fresh.issues
+        if hasattr(sys, 'monitoring'):
+            assert fresh.hits[('KeyError', 10)] == {'fresh'}
+    assert not outer.hits
+    assert bool(outer.issues) == hasattr(sys, 'monitoring')
+    assert not _HUB.reaches and _HUB.tool is None
+
+
+def _missing_entry_callback(tmp_path):
+    def target(value):
+        return value
+
+    def bind(reach):
+        code = target.__code__
+        site = code.co_qualname.replace('.<locals>.', '.'), code.co_firstlineno
+        reach.bind_entries(code, code.co_filename, 'example.py', {site: 'site'})
+
+    runtime = Runtime(tmp_path, previous={})
+    mon = getattr(sys, 'monitoring', None)
+
+    def interrupt(observe=True):
+        with HandlerReach(runtime) as reach, reach.test('missing callback'):
+            if observe:
+                bind(reach)
+            if mon is None:
+                assert not reach.active and not reach.entries and not reach.seen
+                return
+            mon.register_callback(_HUB.tool, mon.events.PY_START, None)
+            assert target(42) == 42
+        assert not reach.seen
+        assert ('entry observation callback' in reach.edit_error) == observe
+
+    interrupt()
+    # Restore an enclosing observer even when the exiting scope has no entry bindings.
+    for observe in (True, False):
+        with HandlerReach(runtime) as outer, outer.test('outer'):
+            bind(outer)
+            interrupt(observe)
+            assert not outer.seen
+            with HandlerReach(runtime) as fresh, fresh.test('recovered'):
+                bind(fresh)
+                assert target(43) == 43
+            assert not fresh.edit_error and fresh.seen == ({'site'} if mon else set())
+        assert ('entry observation callback' in outer.edit_error) == bool(mon)
+    assert not _HUB.reaches and _HUB.tool is None
 
 
 def test_handler_observation_does_not_format_project_constants(tmp_path):

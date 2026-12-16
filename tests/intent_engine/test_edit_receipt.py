@@ -160,12 +160,6 @@ def test_only_ordinary_local_entries_count_without_collecting_arguments_or_resul
         worker.join()
     assert not reach.seen and 'cannot attribute worker' in reach.edit_error
 
-    with HandlerReach(runtime) as reach, reach.test('missing callback'):
-        bind('site')
-        mon.register_callback(_HUB.tool, mon.events.PY_START, None)
-        assert target(42) == 42
-    assert 'entry observation callback' in reach.edit_error and not reach.seen
-
     original = mon.set_local_events
 
     def refused(tool, code, events):

@@ -1480,8 +1480,10 @@ class _ObserverHub:
         mon = sys.monitoring
         self.reaches.remove(reach)
         try:
-            if reach.entries and mon.register_callback(self.tool, mon.events.PY_START, self.start_callback) is not self.start_callback:
-                reach.edit_error = 'entry observation callback was removed or replaced'
+            tracking = [active for active in (reach, *self.reaches) if active.entries]
+            if tracking and mon.register_callback(self.tool, mon.events.PY_START, self.start_callback) is not self.start_callback:
+                for active in tracking:
+                    active.edit_error = 'entry observation callback was removed or replaced'
             for key, (code, _) in reach.entries.items():
                 current = mon.get_local_events(self.tool, code)
                 if not current & mon.events.PY_START:
@@ -1505,11 +1507,17 @@ class _ObserverHub:
             reach.entries.clear()
             reach.bindings.clear()
             reach.monitors.clear()
-            if not self.reaches:
-                callback = mon.register_callback(self.tool, mon.events.INSTRUCTION, None)
-                if callback is not self.instruction_callback:
-                    reach.issues.append('handler observation callback was removed or replaced')
-                self.instruction_callback = None
+            # The callback is shared. Check it at each boundary and restore it for the next
+            # observer. A surviving observer cannot prove absence during the lost interval.
+            keep = self.instruction_callback if self.reaches else None
+            callback = mon.register_callback(self.tool, mon.events.INSTRUCTION, keep)
+            if callback is not self.instruction_callback:
+                problem = 'handler observation callback was removed or replaced'
+                reach.issues.append(problem)
+                for active in self.reaches:
+                    if active.monitors:
+                        active.issues.append(problem)
+            self.instruction_callback = keep
             if reach.issues:
                 reach.hits.clear()
 
