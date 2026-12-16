@@ -1,0 +1,3 @@
+correct independent checks: pass (False, True, 0) order, order with result: ['ok', 'ok']
+locked independent checks: pass (False, False, 1) order, order with result: ['ok', 'red']
+residue independent checks: pass (False, True, 1) order, order with result: ['ok', 'red']

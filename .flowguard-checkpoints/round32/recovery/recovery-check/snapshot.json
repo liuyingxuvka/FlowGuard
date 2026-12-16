@@ -1,0 +1,14 @@
+{
+  "base_commit": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "staged_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "sha256": {
+    "materials/state-explained/literal.out": "a8443016b6abbd57c3dd03009a9a3edca57e836c05d45885bdd3741c6f96c7a5",
+    "materials/state-explained/proof.out": "395fb43b96c0340e14d9c8ddcf90ab9970a3828b6585a6aa08f04ae68d123b98",
+    "materials/state-explained/proof.py": "64f6e0952e94fbd93bb95eb13ada778a85d44d18db174709081c784905ead5b4",
+    "materials/state-explained/recovery.out": "70ea74428175688548380aa66f2bedc0922f0c7f39c9397aac0a8934b8a90a62",
+    "materials/state-explained/recovery.py": "e7f7d2e9c7d2a79268dcaaa9eb32b08348b9247d8611fb9ff2c40bc150c2c6ed",
+    "recover-index.py": "3f408aa3babe5b778a1efff74872a67c9c0b0f3aad7c19200b7d5df78197e37b"
+  }
+}

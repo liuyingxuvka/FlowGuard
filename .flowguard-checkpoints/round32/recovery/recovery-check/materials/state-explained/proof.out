@@ -1,0 +1,17 @@
+ok test_small_model_matches_true_sequence_and_original_rule
+ok test_call_is_not_success_and_publishing_old_value_is_red
+ok test_old_payload_is_rejected_by_real_reading_relation
+ok test_repeated_calls_are_not_deduplicated_or_last_wins
+ok test_different_cases_cannot_supply_each_others_missing_steps
+ok test_missing_edge_coverage_stays_grey
+ok test_a_finite_invariant_over_a_state_field_stays_unverified
+ok test_several_declared_state_instances_stay_grey
+normal ok [] [] True
+stuck red ['save: reachable dead end is not a declared terminal'] [] True
+unreachable red ['save: model node is unreachable'] [] True
+exit_loop ok [] [] True
+closed_loop ok [] [] True
+threshold 100 [-900, 99, 100, 101, 1100]
+4 16 complete
+8 256 complete
+12 4096 complete

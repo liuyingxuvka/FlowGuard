@@ -1,0 +1,3 @@
+{} {}
+{'direct_graphs': 9, 'with_cycle': 0, 'no_exit': 0, 'branch': 2, 'check_values': 6} {3: 3, 4: 1, 6: 1, 2: 4}
+{'direct_graphs': 8, 'with_cycle': 0, 'no_exit': 0, 'branch': 3, 'check_values': 8} {3: 5, 6: 1, 8: 1, 4: 1}
