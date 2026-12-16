@@ -1,0 +1,12 @@
+{
+  "base_commit": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "staged_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "sha256": {
+    "materials/state-explained/choice.out": "d884c7c6ca40011013492a9f3f4f0e9e19cf25db360ea5cb1fabf9bb064e10df",
+    "materials/state-explained/walks.out": "00151d24f24610d391af29e76e9bfccb7f927ecc2c39519edf6f742e0315c64b",
+    "materials/state-explained/walks.py": "efa252490a6d71cc3ac6b4d9de592f7ac488702fa4b1371b4787a287744b70e7",
+    "recover-index.py": "3f408aa3babe5b778a1efff74872a67c9c0b0f3aad7c19200b7d5df78197e37b"
+  }
+}

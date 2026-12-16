@@ -1,0 +1,12 @@
+grey 1 [('failed', 'ready'), ('ready', 'quit')] ['unobserved edge cold -> ready', 'unobserved edge ready -> new']
+ok 2 [('cold', 'ready'), ('failed', 'ready'), ('ready', 'new'), ('ready', 'quit')] []
+ok 3 [('cold', 'ready'), ('failed', 'ready'), ('ready', 'new'), ('ready', 'quit')] []
+new after cold True new after failure False
+specified only: untested then tested without outcome grey ok
+unseen sequence 2 [('cold', 'ready', 'quit'), ('failed', 'ready', 'new')]
+unseen sequence 1 [('failed', 'ready', 'new')]
+unseen sequence 0 []
+if continuation depends on origin: invalid proposals 2
+unique arrivals and departures 2 observed pairs 2 extra untested pairs 2
+unique arrivals and departures 5 observed pairs 5 extra untested pairs 20
+unique arrivals and departures 10 observed pairs 10 extra untested pairs 90
