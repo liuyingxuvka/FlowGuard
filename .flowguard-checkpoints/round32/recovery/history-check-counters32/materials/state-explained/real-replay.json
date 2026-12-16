@@ -1,0 +1,97 @@
+{
+  "purpose": "Historical replay in external copies; counts only. Experimental test links were added after learning the failure. No prediction claim.",
+  "builds": [
+    "v5.1.0",
+    "v7.0.0",
+    "a7e40a47"
+  ],
+  "three_cases": [
+    "normal",
+    "healthy extra entry",
+    "half of that extra entry remains"
+  ],
+  "columns": [
+    "passed",
+    "failed",
+    "tool_red_or_null"
+  ],
+  "matrix": {
+    "native-explicit-before": [
+      2,
+      1,
+      null
+    ],
+    "native-explicit-after": [
+      3,
+      0,
+      null
+    ],
+    "five-probe-before": [
+      2,
+      1,
+      0
+    ],
+    "five-probe-after": [
+      3,
+      0,
+      0
+    ],
+    "seven-probe-before": [
+      2,
+      1,
+      0
+    ],
+    "seven-probe-after": [
+      3,
+      0,
+      0
+    ],
+    "eight-probe-before": [
+      2,
+      1,
+      0
+    ],
+    "eight-probe-after": [
+      3,
+      0,
+      0
+    ]
+  },
+  "list_read_exit_before_after": [
+    1,
+    0
+  ],
+  "other_history_passing_tests": {
+    "early": 2,
+    "mid": 1,
+    "late": 1,
+    "immediate": 2
+  },
+  "outside_source_roots": 0,
+  "explicit_links_fresh_cache": {
+    "seven": {
+      "site_to_rule": false,
+      "site_to_case": false,
+      "rule_to_case": false,
+      "rule_named_on_edit": false,
+      "missed_case_named_on_first_success": false,
+      "remembers_failed_case_after_other_success": true,
+      "brief_counts_failure": true
+    },
+    "eight": {
+      "site_to_rule": true,
+      "site_to_case": true,
+      "rule_to_case": true,
+      "rule_named_on_edit": true,
+      "missed_case_named_on_first_success": false,
+      "remembers_failed_case_after_other_success": true,
+      "brief_counts_failure": true
+    }
+  },
+  "after_repair_in_same_workspace": {
+    "failure_remembered_after_other_case": true,
+    "failure_remembered_after_actual_rerun": false,
+    "historical_ledger_added": 9,
+    "historical_ledger_changed": 1
+  }
+}
