@@ -1882,3 +1882,101 @@ def test_an_exact_unjudged_delete_does_not_close_a_known_entry_or_its_removal():
     assert {(line.kind, line.name) for line in lines} == {
         ('known', 'known.shelf'), ('known fixed?', 'known.room'), ('loosened', 'loosened:known.removed'), ('not compared', uncertain),
     }
+
+
+def test_crowded_block_end_to_end(tmp_path):
+    """One selected test exercises two copies, refuses a non-JSON argument and fails its own assertion."""
+    from flowguard.map.requests import store_request
+    from tests.intent_engine._cli_fixture import block, last
+    from tests.intent_engine.test_static_check import _commit, _write
+    from tests.intent_engine.test_structure_inventory import COPY
+    from tests.intent_engine.test_unverified_outcome import _project, _pytest
+
+    policy = """\
+        # flowguard: same FEE ref
+        def fee(value): return value == 'late'
+
+        # flowguard: rule charge
+        # flowguard: same FEE
+        def preview(value): return value == 'late'
+
+        # flowguard: same LIMIT
+        def limit(days): return days <= 3
+    """
+    old = [f'OLD_BILLING_RECONCILIATION_EXPORT_{n}' for n in range(6)]
+    new = ['NEW_' + 'SHIPPING_' * 16 + 'LIMIT', *(f'NEW{n}' for n in range(1, 6))]
+    marks = ''.join(f'# flowguard: same {name}\ndef old{n}(): return {n}\n' for n, name in enumerate(old))
+    root = _project(tmp_path / 'shop', {
+        'policy.py': policy,
+        'old.py': marks,
+        'a.py': COPY,
+        'b.py': COPY.replace('result + 1', 'result + 2'),
+        'guide.md': '<!-- flowguard: about policy.py:preview -->\nOnly charge late fees.\n',
+        '.flowguard/known.toml': '[known.fee]\nsites = ["policy.py:preview"]\nact = "leave"\nwhy = "Keep the old preview."\n',
+        'tests/test_fees.py': """
+            from policy import fee, limit, preview
+
+            def test_charge():
+                assert preview(object()) is False
+                assert fee('early') == preview('early')
+
+            def test_shape():
+                assert type(fee('early')) is type(preview('early'))
+
+            def test_limit():
+                assert not limit(4)
+        """,
+    })
+    store_request(root, b'Only charge late fees.', identifier='R1')
+    _commit(root, {'.flowguard/rules.toml': '[rule.charge]\ntext = "Check fees."\nsource = \'R1 "Only charge late fees."\'\n'})
+    _write(root, {
+        'policy.py': policy.replace("preview(value): return value == 'late'", "preview(value): return value in ('late', 'early')")
+                           .replace('days <= 3', 'days <= 4'),
+        'old.py': marks.replace('# flowguard: same', '# previous: same'),
+        'a.py': COPY.replace('result + 1', 'result + 3'),
+        'moved.py': ''.join(f'# flowguard: sensor {name}\ndef new{n}(): return {n}\n' for n, name in enumerate(new)),
+    })
+    for n in range(2, 5):
+        store_request(root, f'Keep condition {n}.'.encode(), identifier=f'R{n}')
+    result, text = _pytest(root, '-q', '-k', 'test_charge')
+    assert result.returncode == 1, text
+    title, *lines = block(result)
+    assert title.partition('): ')[2].rpartition('; ')[0] == (
+        '7 red, 1 before, 1 known, 1 changed, 3 impact, 6 loosened, 3 recorded, 1 not compared; 1 test failed')
+    comments = [f'red: comment moved.py:{2*n+1}: sensor was removed in 5.0 -> write # flowguard: same {name}'
+                for n, name in enumerate(new)]
+    copies = ("red: same FEE: on value='early': the reference policy.py:fee returns False, policy.py:preview returns True "
+              "-> make policy.py:preview agree with the reference")
+    reds = [comments[0], copies, *comments[1:4], 'red: +2 more (2 input) -> python -m flowguard show --last']
+    loosened = [f'loosened: same {name} removed from old.py:old{n}; same {name} still marks 0 functions '
+                "-> name it in your report; loosening an agreement is the owner's decision" for n, name in enumerate(old)]
+    assert len(comments[0]) > 200 and all(len(row) > 200 for row in loosened)
+    assert lines == [
+        'tests: 1 of 1 selected ran, 1 failed; 2 deselected (-k test_charge) not run '
+        '-> run the full suite before reporting the tests as passed',
+        *reds,
+        "changed: preview (policy.py:6): (value='early') was False, now True; 1/1 inputs differ -> if you meant it, say so",
+        *loosened,
+        'recorded: request archive entry R2 added | request archive entry R3 added +1 more: python -m flowguard show --last',
+        'known: known.fee at policy.py:preview -> left as it is on purpose; yours to change only if your task is about it',
+        'impact: rule.charge at policy.py:preview: owner R1: "Only charge late fees." -> keep to these words; '
+        'if the code departs from them on purpose, ask the owner before changing either +2 more',
+        'not compared: preview (policy.py:6) (argument value: object is not JSON data) -> not a failure',
+        'not checked in this run: LIMIT (policy.py:9) not reached by the selected tests -> run or add a test that calls it',
+        'before: standing backlog: 1 open structure issue (copy adjust) -> not blocking; flowguard check --static --all '
+        '+1 more: python -m flowguard show --last',
+    ]
+    assert all(len(row) <= 200 for row in lines if not row.startswith(('red: ', 'loosened: ')))
+    saved = last(root).splitlines()
+    assert [row for row in saved if row.startswith('red: ')] == [*comments, copies]
+    assert [row for row in saved if row.startswith('loosened: ')] == loosened
+    assert [row for row in saved if row.startswith('recorded: ')] == [
+        f'recorded: request archive entry R{n} added' for n in range(2, 5)]
+    assert 'impact: a.py:adjust changed; same-named peers: b.py:adjust -> check whether they need the same edit' in saved
+    assert ('impact: guide.md:1 describes policy.py:preview, which this change edits '
+            '-> reread that text and correct it if it no longer holds') in saved
+
+    # A passing project test leaves the same seven guard findings, with no project failure line.
+    passed, text = _pytest(root, '-q', '-k', 'test_shape')
+    assert passed.returncode == 1 and '1 passed' in text, text
+    assert block(passed)[1:7] == reds

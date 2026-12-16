@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <strong>Give your coding AI a project check.</strong><br />
-  A free AI skill for finding hidden risks and guarding the agreements you record.<br />
+  <strong>Give your coding AI a record of what you agreed.</strong><br />
+  A free AI skill that links decisions to code and checks agreements in your tests.<br />
   <sub>Local checks · MIT Open Source</sub>
 </p>
 
@@ -16,7 +16,7 @@
 
 </p>
 
-Ordinary tests can pass when an AI changes one copy of a rule and misses another. Give your AI this skill to check your project and explain what it finds. Your AI handles the setup and commands.
+An AI can change one copy of a rule and miss another while tests stay green. FlowGuard helps the next AI find the decision, see where it applies and check the change. Your AI handles setup and commands.
 
 ## Paste this to your coding AI
 
@@ -33,7 +33,7 @@ keep my project files untouched, and explain the top 2–3 real risks in plain l
 3. **Choose whether to enable ongoing checks.** Your AI shows what it would change in your development and test setup before asking for approval.
 
 FlowGuard checks run in your development environment. Your AI reads project files under the AI service's data policy. Installing dependencies and running your own tests can involve network use.
-Source checks can run without tests. Comparing behavior needs test inputs. A clean report covers the checks that ran.
+Source checks work without tests. A clean report covers only the checks that ran.
 
 ## Four risks ordinary tests can miss
 
@@ -42,7 +42,7 @@ Source checks can run without tests. Comparing behavior needs test inputs. A cle
 | **Copies drift apart** | Checkout and the offline bill export apply different late fees | Compares marked copies on inputs supplied by tests when both can be replayed safely. |
 | **Errors are swallowed** | `except Exception: return 0` hides an error | After the fallback ledger is initialized, flags new handlers it recognizes that are unregistered or cannot be registered. |
 | **Field write rules are bypassed** | A shortcut changes a protected field or leaves its partner stale | Checks recorded write permissions and paired writes that the source reader can identify. |
-| **A settled decision is reversed** | A new AI session changes a rule you agreed on last week | Keeps the words you provide byte for byte. Marks or tests turn a decision into a check. |
+| **A decision is reversed** | A new chat undoes last week's agreement | Keeps the exact words. Code links surface them. Tests check the behavior. |
 
 ## A reproducible example: passing tests and a FlowGuard finding
 
@@ -91,7 +91,9 @@ red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch
 red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 ```
 
-The demo ends by showing the saved run with `show --last`.
+The demo then removes the fallback and switches to tests of the grace period and positive fees.
+It runs four variations with these same tests. If both copies charge 6, they agree.
+An independent expectation of 4 catches that mistake. Once the requirement changes to 6, both checks pass.
 
 > **An example of how your AI could explain it**
 > *“The two tests passed. For a bill five days overdue, checkout adds 4 and the CSV job adds 6. The new helper can hide an error by returning 0.”*
@@ -125,15 +127,14 @@ Your AI runs the commands and maintains the annotations below. Read on if you wa
 <details>
 <summary>Install, enable checks, and read the results</summary>
 
-Use Python 3.11+ and Git in a development or test environment. Install `v7.0.0` from this repository. The PyPI project with the same name is unrelated. For TS/JS, use the second line in place of the first. Prisma and SQL readers come with the base installation.
+Use Python 3.11+ and Git in a test environment. Install `v7.0.0` from this repository. PyPI has an unrelated namesake. Choose the second line for TS/JS. Both include Prisma and SQL.
 
 ```bash
 python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
 python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
 ```
 
-To pin the source, see the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest).
-Copy the pinned install command if available, or use the full source commit in place of the tag above.
+To pin a commit, use the command in the [release notes](https://github.com/liuyingxuvka/FlowGuard/releases/latest) or the full source commit in place of the tag.
 
 Before enabling, your AI uses the [skill](./.agents/skills/flowguard/SKILL.md) to show you what will change.
 The list covers development instructions (`AGENTS.md`, an existing FlowGuard block in `CLAUDE.md`), test setup
@@ -151,9 +152,8 @@ python -m flowguard new-task
 python -m pytest
 ```
 
-`init` wires tests, writes instructions for your AI in `AGENTS.md`, and updates an existing FlowGuard block in `CLAUDE.md`.
-It preserves `.flowguard/ci.yml` when present. It can write a static-only CI fragment in a project whose tests npm runs and pytest has none of its own.
-Run `ledger init` only if the ledger is missing, before the next task's code changes. If there are no tests, use `python -m flowguard check --static` to check the source. Runtime behavior remains untested.
+`init` preserves an existing `.flowguard/ci.yml`. It can write a static-only CI fragment in a project whose tests npm runs and pytest has none of its own.
+Run `ledger init` only for a missing ledger, before edits. Without tests use `python -m flowguard check --static`. Runtime behavior stays untested.
 
 Start with the checks that match your project.
 
@@ -177,7 +177,7 @@ def preview_amount(value: float) -> int:
     return round(value)
 ```
 
-A `same` check needs a test to reach a copy and provide an input. Logging and other side effects can prevent safe replay. A marked agreement may then be reported as `not compared`.
+Test-driven `same` replay needs an observed call. Static checks can compare some literal differences, and `check` can derive inputs for some Python copies. Logging and other side effects can prevent safe replay. A marked agreement may then be reported as `not compared`.
 
 `python -m flowguard ledger init` records existing non-raising exception handlers in `.flowguard/ledger.toml`. The enabled ledger checks recognized new fallbacks.
 Python's bare `except` and literal `except Exception` cannot be registered as new fallbacks. A Python alias such as `except E` or a TS/JS `catch` can be registered with a written reason and a rule citation.
@@ -197,8 +197,10 @@ FlowGuard can report `loosened` when someone adds an exception or removes an agr
 
 ### Level 3: Owner words, choices, and intent rules
 
-Archive the owner's exact words once with `python -m flowguard req add <file|-> --id R1`, then cite them in `.flowguard/rules.toml` or `tests/intent/` as `R1 "exact words"`. Open questions live in `.flowguard/known.toml` (`python -m flowguard known add FINDING --act leave --why TEXT`), and `python -m flowguard show rules` lists both together. Never archive an AI plan or forwarded AI handoff as owner words.
-FlowGuard preserves bytes and can verify a citation. The person or AI saving the words must verify who wrote them.
+Save the owner's exact words once with `python -m flowguard req add <file|-> --id R1`. Cite `R1 "exact words"` in `.flowguard/rules.toml` or `tests/intent/`. Verify authorship yourself. Exclude forwarded AI drafts.
+Use `known add - --act ask` with `--site`, `--why` and `--ask` for owner questions. `python -m flowguard show rules` lists the catalog and open items.
+
+For a local rule such as `rule.period`, put `# flowguard: rule period` above the smallest Python function it governs. Cite its source and give the test an independent expected result. Reserve `every_task = true` for instructions that apply to every task.
 
 <details>
 <summary>CLI details: recording owner choices, rule citations, and local cache</summary>
@@ -218,24 +220,23 @@ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and int
 
 ### Reading the output
 
-Start each task with `python -m flowguard new-task`, then read the closing block after tests:
+Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow the links to its source and tests. Check the assertions. A link alone proves no coverage.
 
-- A `red` line marks a blocking FlowGuard finding. Fix the issue it names. Ordinary test failures can also fail the run.
-- `before` / `known`: pre-existing issues, stating what is known and who decides.
-- `before: standing backlog`: a nonblocking count of remaining historical structure issues and unreviewed production legacy fallbacks. Setup and the task brief show examples. Review unrelated old code when the owner asks for a cleanup.
-- A `loosened` line means your change weakened a recorded agreement. This warning is nonblocking. Only the owner can approve the change. A `recorded` line names a new project rule. Report both kinds to the owner.
-- `changed`: a function with an agreement (a `same` mark or a rule's home) returns another value for an input a test used. `impact`: related writers, docs or same-named copies worth a quick check.
-- `not compared`: unverified agreements and unchecked ledger files for the agent to check. `not checked in this run`: agreements this run did not verify, such as an edited one no test reached. Neither fails the run.
+- Fix each `red` finding. Ordinary tests can fail independently.
+- `before` and `known` describe existing issues and who decides. `before: standing backlog` counts historical structure issues and unreviewed production fallbacks. Leave unrelated cleanup to the owner.
+- Only the owner can approve a `loosened` agreement. Report each such warning and each `recorded` addition.
+- `changed` means a new result for a tested input. `impact` flags related code or decisions.
+- Inspect `not compared` and `not checked in this run`. Both leave gaps even when the run passes.
 
-Run `python -m flowguard show "what it decides"` to inspect any symbol or rule, and `python -m flowguard show --last` for full details and phase timings.
+Use `python -m flowguard show "what it decides"` for lookup. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
 
-A small example of a clean FlowGuard 6.3 closing block. The timing is from a tiny project.
+Historical example of a clean closing line from 6.3
 
 ```text
 FlowGuard 6.3 (since 99f025e): 0 red; 0.2 s
 ```
 
-**Updating a pytest project.** After installing `v7.0.0`, rerun `python -m flowguard init` to update the project's existing FlowGuard setup.
+**Updating pytest.** With approval, rerun `python -m flowguard init` after upgrading.
 With this setup, ordinary tests still run and report their own results if FlowGuard is absent or explicitly disabled. Pytest also reports that FlowGuard's checks did not run.
 
 Projects still using the setup generated by `v6.2.0` can stop before collecting tests if FlowGuard is missing.
@@ -270,10 +271,13 @@ flowchart LR
 ## Honest limits
 
 - **Effect on your software.** FlowGuard guards test runs. Each test keeps its own result unless its pytest `skip_policy` turns a skip or expected failure into a failure. FlowGuard refuses pytest-xdist with workers before tests run. Builds, the dev server and production keep their existing behavior.
-- **Coverage.** A clean result covers the checks that ran. Source checks can surface unmarked risks for review. Runtime agreement checks need test inputs they can replay safely. The replay input set is bounded.
+- **Coverage.** A clean result covers the checks that ran. Source checks can surface unmarked risks for review. Replay uses a bounded set of inputs.
 - **Language depth.** Python has the deepest support. TS/JS runtime replay uses ESM Vitest. Use static checks for Jest. Parser and dynamic-language limits can leave evidence unverified.
-- **Daily guard and deliberate review.** The closing block uses one line per finding kind and names important verification gaps. Ask your AI for a separate historical review when you want it to work through the backlog. `python -m flowguard check --static --all` lists the static findings and `python -m flowguard show --last --full` shows the saved detail.
-- **First-check cost.** Cold map creation and larger projects can take longer. In two first-check sessions on the same 11-file booking example with the FlowGuard installations already verified, reaching the first verified finding took 5 commands and 48,616 bytes read with the published skill, and 2 commands and 4,275 bytes read with the revised skill.
+- **Review.** The end block shows up to five `red` findings and every `loosened` item. Use `python -m flowguard check --static --all` for all static findings and `python -m flowguard show --last --full` for saved detail.
+
+## Stability
+
+8.x preserves 8.0 CLI commands, options, exit codes, skill ID, public SDK names and saved inputs including `[tool.flowguard]` keys and their meanings. Wording and caches can change. Removals require a nonblocking notice in an 8.x minor and wait for 9.0. See the [8.0 upgrade guide](./docs/upgrade-8.0.md) before changing a project's pin.
 
 ## Further reading
 

@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <strong>把项目体检交给你的编程 AI。</strong><br />
-  一项免费的 AI 技能，帮你排查隐藏风险，守住已经写下的约定。<br />
+  <strong>让接手的 AI 找得到你定过的规矩。</strong><br />
+  这项免费技能把决定连到代码上，在日常测试里核对约定。<br />
   <sub>本地检查 · MIT 开源</sub>
 </p>
 
@@ -16,7 +16,7 @@
 
 </p>
 
-AI 改了一处规则却漏了另一处，普通测试也可能全绿。把这个技能交给你的 AI，让它检查项目并用大白话汇报。安装和命令由 AI 代劳。
+AI 改了一处规则却漏了另一处，普通测试也可能全绿。FlowGuard 帮接手的 AI 找到当初的决定、适用位置和相关测试。安装、检查和解释结果都交给 AI。
 
 ## 把这三行发给你的编程 AI
 
@@ -33,7 +33,7 @@ AI 改了一处规则却漏了另一处，普通测试也可能全绿。把这�
 3. **由你决定是否持续检查。** AI 会先列出要改的开发和测试配置，再请你确认。
 
 FlowGuard 的检查在你的开发环境里运行。你使用的 AI 会按所用服务的数据政策读取代码。安装依赖和执行项目自己的测试也可能联网。
-没有测试也能查源码。比较运行结果则需要测试提供输入。报告只覆盖实际跑过的检查。
+没有测试也能查源码。报告只覆盖实际跑过的检查。
 
 ## 普通测试可能漏掉的四类风险
 
@@ -42,7 +42,7 @@ FlowGuard 的检查在你的开发环境里运行。你使用的 AI 会按所用
 | **两处规则算出不同结果** | 在线结账和离线账单导出采用了不同费率 | 测试给出输入、两处都能安全重放时，对照标记过的副本。 |
 | **报错被吞掉** | `except Exception: return 0` 把真实错误藏起来 | 建好异常兜底账本后，查能识别却未登记或不允许登记的新增处理器。 |
 | **字段写入约定被绕过** | 从捷径改动了关键字段，或没同步更新配对字段 | 检查源码读取器能识别的写入，看它是否遵守已经写下的权限和配对约定。 |
-| **已定的决定被改回去** | 新开一个 AI 会话后改掉你上周定下的规则 | 逐字节存下你提供的话。决定写成标记或测试后就能核验。 |
+| **决定被改回去** | 新对话推翻你上周定下的规矩 | 逐字节保留原话，改动相关代码时提醒 AI 查看，用测试核对行为。 |
 
 ## 可复现示例：普通测试全绿，FlowGuard 查出问题
 
@@ -91,7 +91,7 @@ red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch
 red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
 ```
 
-演示最后用 `show --last` 显示这次测试保存的记录。
+接下来的演示移除吞错函数，换成只查宽限期和费用是否为正的测试，用这组测试对照四种改法。两边都收 6 元，彼此就对得上。只有独立写明“应收 4 元”的检查能抓到这处错误。等要求真的改为 6 元，两项检查才都通过。
 
 > **AI 可以这样用大白话汇报**
 > *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0。”*
@@ -125,15 +125,14 @@ python examples/fee-drift-demo/run_demo.py
 <details>
 <summary>安装、接入检查和读懂结果</summary>
 
-在开发或测试环境里使用 Python 3.11+ 和 Git。从本仓库安装 `v7.0.0`。PyPI 上的同名项目与 FlowGuard 无关。项目包含 TS/JS 时，用第二条替代第一条。Prisma 和 SQL 的读取器已包含在基础安装中。
+在测试环境用 Python 3.11+ 和 Git 从本仓库安装 `v7.0.0`。PyPI 同名包是另一个项目。TS/JS 选第二条，两条都支持 Prisma 和 SQL。
 
 ```bash
 python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
 python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
 ```
 
-想固定到某个源码提交，请查看[发布说明](https://github.com/liuyingxuvka/FlowGuard/releases/latest)。
-如果页面提供了按提交号安装的命令，直接复制即可。如果页面只列出完整提交号，用它替换上面命令里的标签。
+要固定到某次提交，请用[发布说明](https://github.com/liuyingxuvka/FlowGuard/releases/latest)里的命令。若只给出完整提交号，用它替换上面命令里的标签。
 
 启用前，AI 会按[技能说明](./.agents/skills/flowguard/SKILL.md)先给你看会改哪些文件。清单包括开发说明
 （`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、
@@ -149,9 +148,8 @@ python -m flowguard new-task
 python -m pytest
 ```
 
-`init` 会接好测试，在 `AGENTS.md` 写入给 AI 的指令，并更新 `CLAUDE.md` 中已有的 FlowGuard 块。
-已有 `.flowguard/ci.yml` 会保留。项目用 npm 跑测试而 pytest 没有自己的用例时，可以生成只做静态检查的 CI 片段。
-只有账本尚未建立时才运行 `ledger init`，并在下一次修改源码前完成。如果项目没有测试，可以运行 `python -m flowguard check --static` 查源码。运行时行为仍未经测试。
+`init` 保留已有的 `.flowguard/ci.yml`。只有 npm 测试的项目可生成仅做静态检查的 CI 片段。
+只在账本缺失时、改代码前运行 `ledger init`。无测试时可用 `python -m flowguard check --static` 检查源码，运行时行为仍待核实。
 
 从项目实际需要的检查开始。
 
@@ -175,7 +173,7 @@ def preview_amount(value: float) -> int:
     return round(value)
 ```
 
-`same` 需要测试实际跑到一处副本并提供输入。写日志等副作用可能妨碍安全重放，此时标记过的约定也可能显示为 `not compared`。
+用测试输入重放 `same` 时，测试须实际跑到副本。静态检查能比较部分字面值差异，`check` 还可以为部分 Python 副本推导输入。写日志等副作用可能妨碍安全重放，此时标记过的约定也可能显示为 `not compared`。
 
 `python -m flowguard ledger init` 把已有的不抛出异常处理记进 `.flowguard/ledger.toml`。启用账本后，会核查能识别的新增兜底。
 Python 的裸 `except` 和字面写法 `except Exception` 无法登记为新增兜底。Python 的别名写法（例如 `except E`）或 TS/JS 的 `catch` 可以登记，但需要写明理由并引用规则。
@@ -195,7 +193,10 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 ### 第 3 级：主人原话、原始选择与意图规则
 
-用 `python -m flowguard req add <file|-> --id R1` 把主人原话逐字节存一次，再在 `.flowguard/rules.toml` 或 `tests/intent/` 里以 `R1 "原话"` 引用。待定问题记进 `.flowguard/known.toml`（`python -m flowguard known add FINDING --act leave --why TEXT`），用 `python -m flowguard show rules` 一并查看。绝不把 AI 方案或转发的 AI 交接稿存为主人原话。FlowGuard 能保留原字节并核对引用，原话出自谁手由存档的人或 AI 核实。
+用 `python -m flowguard req add <file|-> --id R1` 存一次原话，在 `.flowguard/rules.toml` 或 `tests/intent/` 引用 `R1 "原话"`。须自行核实作者，排除转发的 AI 拟稿。
+需要主人决定的事用 `known add - --act ask` 配合 `--site`、`--why`、`--ask` 记录。`python -m flowguard show rules` 可查规则和待定项。
+
+局部规则如 `rule.period`，把 `# flowguard: rule period` 写在直接负责的最小 Python 函数上方。规则标明出处，测试独立写明预期结果。只有每个任务都适用的要求才加 `every_task = true`。
 
 <details>
 <summary>命令细节：记录主人选项、引文核验与本地缓存清理</summary>
@@ -215,24 +216,23 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 ### 读懂结尾块
 
-每个任务从 `python -m flowguard new-task` 开始，跑完测试看结尾块即可：
+把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码找回依据和测试。还要看测试具体核对什么，光有联系不能证明测到了。
 
-- `red` 表示 FlowGuard 发现了会阻断当前运行的问题。修复它点名的内容。普通测试失败也会让运行失败。
-- `before` / `known`：任务前就存在的问题，行尾说明已知事实和谁来拍板。
-- `before: standing backlog`：汇总仍存在的历史结构隐患和未审查的生产异常兜底，不阻断当前任务。接入时和任务简报会亮出代表性位置。无关旧代码由主人安排专项清理。
-- `loosened` 表示本次改动放宽了已记录的约定。这条提示不阻断，接受放宽前需要主人拍板。`recorded` 表示新增了一条项目规则。这两类都要写进给主人的汇报。
-- `changed`：有约定的函数（`same` 标记或规则的家）在测试用过的输入上返回了别的值。`impact`：相关写入者、文档或同名副本提醒，顺眼确认即可。
-- `not compared`：未验证的约定和未核查的账本文件，交由 AI 自行核对。`not checked in this run`：这次运行没核对的约定，例如改过却没有测试跑到的约定。两者都不让运行失败。
+- 逐条修复 `red` 点出的问题。普通测试也能单独失败。
+- `before` 和 `known` 说明已有问题和谁来决定。`before: standing backlog` 汇总历史结构隐患和未审查的生产异常兜底。无关旧账由主人安排清理。
+- 放宽约定须主人同意。逐条汇报 `loosened` 提示和 `recorded` 新增记录。
+- `changed` 表示同一测试输入得到新结果。`impact` 提醒复核相关代码或决定。
+- 检查 `not compared` 和 `not checked in this run` 点名的缺口。即使测试通过，这些地方也有待核实。
 
-随时运行 `python -m flowguard show "what it decides"` 查询任意符号或规则，用 `python -m flowguard show --last` 查看完整详情与阶段耗时。
+用 `python -m flowguard show "what it decides"` 查找。输出截断或出现 `+N more` 时，用 `python -m flowguard show --last` 核对本次报告。
 
-这是 FlowGuard 6.3 一次没有问题的小项目结尾块。耗时来自该小项目的示例。
+6.3 版无异常时的历史示例
 
 ```text
 FlowGuard 6.3 (since 99f025e): 0 red; 0.2 s
 ```
 
-**更新 pytest 接入。** 安装 `v7.0.0` 后，重新运行 `python -m flowguard init`，更新项目现有的 FlowGuard 接入。
+**更新 pytest 接入。** 升级后经同意再运行 `python -m flowguard init`。
 更新后，缺少 FlowGuard 或显式禁用时，普通测试仍会运行并照常报告结果。pytest 也会提示 FlowGuard 守卫没有运行。
 
 如果项目仍使用 `v6.2.0` 生成的接入配置，缺少 FlowGuard 可能导致 pytest 在收集测试前就停下来。
@@ -267,10 +267,13 @@ flowchart LR
 ## 使用边界
 
 - **对软件的影响。** FlowGuard 在测试运行时守卫。各项测试保留原本的结果，pytest 的 `skip_policy` 可以把跳过或标为预期失败的测试改判为失败。启用工作进程的 pytest-xdist 会在运行测试之前被拒绝。构建、开发服务器和生产环境照常运行。
-- **检查范围。** 一份干净的报告只覆盖实际跑过的检查。静态体检能给出未标记位置的风险线索。比较运行结果需要能安全重放的测试输入，重放的输入有数量上限。
+- **检查范围。** 一份干净的报告只覆盖实际跑过的检查。静态体检能给出未标记位置的风险线索。重放的输入有数量上限。
 - **语言深度。** Python 支持最深。TS/JS 运行时重放使用 ESM Vitest，Jest 项目可做静态检查。解析器和动态语法的限制会留下未验证项。
-- **平时守卫与专项体检。** 日常结尾块每类发现占一行，重要的核查缺口会直接点名。想逐条检查历史问题时，可以单独请 AI 复核。`python -m flowguard check --static --all` 列出静态发现，`python -m flowguard show --last --full` 查看保存的详情。
-- **首次体检成本。** 首次建图或检查较大的项目可能更慢。在同一个含 11 个文件的订房示例上，两次首次体检均预先核验了已安装的 FlowGuard。从开始到核实第一处风险，已发布技能用了 5 条命令、阅读 48,616 字节；精简后用了 2 条命令、阅读 4,275 字节。
+- **复核。** 结尾最多列五条 `red`，逐条列出 `loosened`。`python -m flowguard check --static --all` 查全部静态发现，`python -m flowguard show --last --full` 查保存的详情。
+
+## 稳定性
+
+8.x 保持 8.0 的命令、选项、退出码、技能标识、公开接口名称和已存输入的含义，含 `[tool.flowguard]` 配置键。措辞和缓存可变。删除功能须先在 8.x 小版本中给出不阻断的提示，到 9.0 才能移除。更换项目版本前请看 [8.0 升级说明](./docs/upgrade-8.0.md)。
 
 ## 延伸阅读
 

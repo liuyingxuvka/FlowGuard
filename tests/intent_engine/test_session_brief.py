@@ -1371,3 +1371,54 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     # init, which would rewrite the file, fails with the same text instead of guessing an encoding.
     assert cli.main(['--root', str(root), 'init']) == 2
     assert "AGENTS.md is no UTF-8 or UTF-16 text: 'utf-8' codec can't decode byte 0xe9" in capsys.readouterr().err
+
+
+def test_crowded_brief_end_to_end(tmp_path):
+    """A fresh task must still show its match beside the stale review, old questions and a real failed test."""
+    import os
+    from tests.intent_engine.test_static_check import _commit
+    from tests.intent_engine.test_structure_inventory import _declaration
+
+    root, _ = project(tmp_path, rules=0)
+    source = 'doc SPEC.txt "The fourth day stays refused."'
+    rules_toml(root, [('labels', 'Keep printed names.', source), ('receipts', 'Archive receipts.', source),
+                      ('rates', 'Preserve island shipping rates.', source)])
+    _known(root, [('fee', 'ask', 'Which fee applies', ''), ('hold', 'ask', 'When may we hold it', ''),
+                  ('tax', 'ask', 'Which tax applies', '')])
+    _commit(root, {
+        'AGENTS.md': RULES_43,
+        'a.py': _declaration(),
+        'b.py': _declaration(", 'closed'"),
+        'guide.md': '<!-- flowguard: reference -->\nSee [details](src/details.md).\n',
+        'api.md': '<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n',
+        'tests/test_app.py': 'from app import eligible\n\ndef test_limit():\n    assert not eligible(4)\n',
+    })
+    code, output = _run(root, 'known', 'add', 'declarations:Kind', '--act', 'reviewed',
+                        '--why', 'The consumers differ.', '--evidence', 'Checked both declarations.')
+    assert code == 0 and 'review recorded' in output, output
+    _commit(root, message='Record the review')
+    _commit(root, {'app.py': 'def eligible(days: int): return days <= 4\n', 'b.py': _declaration(", 'paused'")},
+            message='Change both the reviewed declaration and the code behind the questions')
+    head = git(root, 'rev-parse', 'HEAD')
+    code, output = _run(root, '-p', 'flowguard.intent.plugin', pytest_run=True)
+    assert code == 1 and '1 failed' in output, output
+
+    result = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'flowguard', 'new-task', '-'], cwd=root,
+                            input=b'Change island shipping', capture_output=True, timeout=60,
+                            env=dict(os.environ, PYTHONPATH=SOURCE))
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.decode('utf-8').splitlines()
+    assert lines == [
+        brief_head(head, f'new task from HEAD {head[:12]}'),
+        'rule.rates (may apply) (AI summary): Preserve island shipping rates; +2 more: python -m flowguard show rules',
+        'known.fee: open question for the owner: Which fee applies? (code changed)',
+        'known.hold: open question for the owner: When may we hold it? (code changed); +1 more: python -m flowguard show rules',
+        'records: 1 generated region is out of date (last check or docs run): python -m flowguard docs rewrites it; '
+        '1 review expired -> python -m flowguard check --static --all lists the reviews; '
+        '1 reference discrepancy (last check): check --static --all',
+        'Baseline risks: 1 historical structure issue (declarations Kind) -> recorded risks do not block tests',
+        '1 test failed when last run and has not run since: tests/test_app.py::test_limit',
+        f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
+        'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, '
+        'rule 5 differs, rule 6 differs, rule 7 differs',
+    ], lines

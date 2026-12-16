@@ -2,7 +2,8 @@
 
 Ordinary pytest passes while FlowGuard catches their drifted fee agreement
 and the silent fallback the edit adds. The helper carries no agreement, so
-FlowGuard compares none of its calls: only the ledger names it.
+FlowGuard compares none of its calls: only the ledger names it. Four controls then isolate copy agreement
+from a separate check of the amount the customer should pay.
 """
 from __future__ import annotations
 
@@ -56,12 +57,63 @@ def test_export_respects_the_grace_period():
 """
 
 
+ORDINARY = """\
+from batch.fees import export_fee
+from checkout.fees import late_fee
+
+
+def test_grace_period():
+    assert late_fee(3) == export_fee(3) == 0
+
+
+def test_positive_charge():
+    assert late_fee(5) > 0 and export_fee(5) > 0
+"""
+
+
+def compare_amounts(root, run):
+    """Keep the same weak tests for all four edits. Specify each amount independently."""
+    py = sys.executable
+    tests = root / "test_fees.py"
+    tests.write_text(ORDINARY, encoding="utf-8")
+    export = root / "batch/fees.py"
+    export.write_text(BATCH_EXPORT, encoding="utf-8")
+    run("git", "add", "test_fees.py")
+    run("git", "commit", "-qm", "Check only the grace period and positivity in ordinary tests")
+    print("\n=== Copy agreement and the independent requirement on day 5 ===")
+    for left, right, expected in ((2, 2, 4), (2, 3, 4), (3, 3, 4), (3, 3, 6)):
+        (root / "checkout/fees.py").write_text(CHECKOUT.replace("* 2", f"* {left}"), encoding="utf-8")
+        export.write_text(BATCH_EXPORT.replace("* 2", f"* {right}"), encoding="utf-8")
+        run(py, "-m", "flowguard", "new-task")
+        ordinary = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", tests.name)
+        guarded = run(py, "-m", "pytest", "-q", tests.name, check=False)
+        amounts = run(py, "-c", "from checkout.fees import late_fee; from batch.fees import export_fee; "
+                      "print(late_fee(5), export_fee(5))").stdout.split()
+        agree = left == right
+        correct = amounts == [str(expected), str(expected)]
+        red = [line for line in guarded.stdout.splitlines() if line.startswith("red: ")]
+        if agree:
+            matched = guarded.returncode == 0 and not red and "0 red" in guarded.stdout
+        else:
+            matched = (guarded.returncode == 1 and len(red) == 1
+                       and red[0].startswith("red: same LATE_FEE: on days=5:")
+                       and "late_fee returns 4" in red[0] and "export_fee returns 6" in red[0])
+        if (not matched or "2 passed" not in ordinary.stdout or "2 passed" not in guarded.stdout
+                or "not compared:" in guarded.stdout or "not checked in this run:" in guarded.stdout
+                or amounts != [str(left * 2), str(right * 2)]):
+            raise RuntimeError(f"Unexpected control for {left}/{right}: {amounts}\n{guarded.stdout}{guarded.stderr}")
+        print(f"rates {left}/{right}, expected {expected}: ordinary pass, "
+              f"copies {'agree' if agree else 'differ'}, requirement {'pass' if correct else 'fail'}")
+
+
 def main() -> int:
     py = sys.executable
     # Git hooks can pass the caller's repository through the environment.
     git_local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).splitlines()
     excluded = set(git_local_vars) | {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"}
     env = {name: value for name, value in os.environ.items() if name not in excluded}
+    # Consecutive examples can edit a single digit in an otherwise identical file.
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     with tempfile.TemporaryDirectory(prefix="flowguard-demo-") as folder:
         root = Path(folder)
 
@@ -109,7 +161,7 @@ def main() -> int:
             print(result.stdout.strip())
         findings = ("red: ledger:", "(batch/fees.py:safe_parse_days:Exception)", "red: same LATE_FEE: on days=5:",
                     "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6")
-        # 7.0 compares only agreements: nothing about the unmarked helper's calls, and every agreement was checked.
+        # FlowGuard compares only agreements: nothing about the unmarked helper's calls, and every agreement was checked.
         absent = ("changed:", "not compared:", "not checked in this run:")
         if (checkout.stdout.strip() == "104" and batch.stdout.strip() == "INV-42,6"
                 and baseline.returncode == 0 and "2 passed" in baseline.stdout and "0 red" in baseline.stdout
@@ -118,6 +170,7 @@ def main() -> int:
                 and sum(line.startswith("red: ") for line in guarded.stdout.splitlines()) == 2
                 and not any(part in guarded.stdout + receipt.stdout for part in absent)
                 and receipt.returncode == 0 and all(part in receipt.stdout for part in findings)):
+            compare_amounts(root, run)
             return 0
         print(baseline.stderr + native.stderr + guarded.stderr + receipt.stderr, end="", file=sys.stderr)
         print("The demo did not reproduce the expected test results and FlowGuard findings.", file=sys.stderr)

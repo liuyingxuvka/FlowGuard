@@ -5,7 +5,9 @@ interface:
     Use $flowguard. For a first visit, follow SKILL.md to check the environment, ask
     before installing, inspect a temporary project copy, and explain real findings
     before asking to enable checks. In an enabled project pipe the task verbatim as UTF-8
-    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief, then run the project's
+    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. To look up a decision, use
+    `python -m flowguard show FILE:NAME` on the relevant function. Read the
+    quoted words and inspect the assertions. A link alone proves no coverage. Run the project's
     ordinary tests and read the FlowGuard block. If output was cut, check
     `python -m flowguard show --last`. A red line means your change broke a
     recorded agreement: fix the code. `before` and `known` were there before your task:
