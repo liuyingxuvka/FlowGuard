@@ -1,0 +1,7 @@
+flowguard/intent/loader.py 4
+flowguard/intent/plugin.py 2
+flowguard/intent/sources.py 4
+flowguard/map/records.py 5
+flowguard/map/requests.py 9
+flowguard/structure/paths.py 2
+18 observed gaps; 18 with location and reason; 1 report unchanged

@@ -1,0 +1,17 @@
+{
+  "base_commit": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "staged_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "sha256": {
+    "materials/coverage-feedback/cases7-u0.patch": "36e2fea9a1328cf62baf1a373cadc0424cb7a5abf3dac7d24b5dce62a536e173",
+    "materials/coverage-feedback/cases7.tree": "92726550af1e17392173fb487722ae8509f0136ba6efa8726354a3153b8c8c43",
+    "materials/coverage-feedback/exact1.jobexit": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "materials/coverage-feedback/final-gap.jobexit": "03ed75eca4f87c0c9e1736f759cb17c55d667c3ed90362bc7561ccb75a36e6d8",
+    "materials/coverage-feedback/final-view-0.log": "5c52bb848315f9364e984934b5b936eb06c48831bd929fa3fb1f1ac3fca0c441",
+    "materials/coverage-feedback/final-view-18.log": "34249f96634a49b2b06e4a4b1562ad97241f041aeebc550fd562c576ad1dc738",
+    "materials/coverage-feedback/final-view.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/coverage-feedback/interval.jobexit": "cbc7ea319c63aef7d857b680369a669dbd24495a15e5cb9092ab42892d899880",
+    "recover-index.py": "3f408aa3babe5b778a1efff74872a67c9c0b0f3aad7c19200b7d5df78197e37b"
+  }
+}
