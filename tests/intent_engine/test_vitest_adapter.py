@@ -2511,7 +2511,16 @@ def test_vitest_wraps_members_where_they_appear_without_changing_project_observa
     shown = _cli_fixture.last(root)
     assert "changed: service.label (src/service.ts:3): (active=false) was 'Inactive', now 'Off'" in shown, shown
     assert 'changed: service.arrow (src/service.ts:11): (n=1) was 2, now 3' in shown, shown
-    assert 'service.double' not in changed + not_compared and 'service.double' not in shown, shown
+    # An observed method may appear in the recorder diagnostics even when its result stayed the same.
+    from flowguard.intent.config import load_config
+    run = report_slot(load_config(root), 'vitest:.')
+    assert run and run['run'] == 'vitest'
+    assert 'service.double' not in json.dumps(run['lines']), run['lines']
+    slowest, = [line for line in shown.splitlines() if line.startswith('slowest observations: ')]
+    assert slowest == 'slowest observations: ' + ', '.join(
+        f'{site} {seconds:.3f} s' for site, seconds in run['timing']['observations'])
+    findings = '\n'.join(line for line in shown.splitlines() if line != slowest)
+    assert 'service.double' not in changed + not_compared and 'service.double' not in findings, shown
     for reason in ('is async', 'reads this', 'a getter or setter is not wrapped',
                    'a spread after it in its object can replace it', 'its key is written twice in its object',
                    'its object shares its const declaration with other names', 'its key is not a plain name',

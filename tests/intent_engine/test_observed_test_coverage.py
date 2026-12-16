@@ -297,6 +297,41 @@ class Store:
     assert 'FlowGuard did not read its assertions' in full
 
 
+def test_only_asking_for_a_copy_group_explains_which_boundaries_to_supply(tmp_path, capsys):
+    project(tmp_path, {
+        'names.py': '# flowguard: same LABEL ref\ndef label(data): return len(data["tag"]) <= 8\n'
+                    '# flowguard: same LABEL\ndef other(data): return len(data["tag"]) <= 8\n'
+                    '# flowguard: same SOLO\ndef solo(text): return text\n'
+                    '# flowguard: same CROSS\ndef read(n): return n\n'
+                    '# flowguard: same EXT\ndef keep(n): return n\n',
+        'other.PY': '# flowguard: same EXT\ndef peer(n): return n\n',
+        'tests/test_names.py': '# flowguard: same SOLO\ndef sample(text): return text\n',
+        'edges.py': '# flowguard: same SIZE ref\ndef apply(n: int) -> bool: return n < 8\n'
+                    '# flowguard: same SIZE\ndef peer(n: int) -> bool: return n < 8\n',
+        'tests/intent/size.py': 'from flowguard.intent import rule\n'
+                                '@rule("SIZE", decides="fits", fields={"n": int}, anchor="SIZE", source="assumed: test")\n'
+                                'def SIZE(n): return n < 8\n'
+                                '@rule("FITS", decides="capacity", fields={"n": int}, anchor="SIZE", source="assumed: test")\n'
+                                'def FITS(n): return n < 8\n',
+        'client/app.ts': '// flowguard: same VIEW ref\nexport function view(s: string) { return s.length < 8; }\n'
+                         '// flowguard: same CROSS\nexport function read(n: number) { return n; }\n',
+        'export/app.js': '// flowguard: same VIEW\nexport function copy(s) { return s.length < 8; }\n',
+    })
+    for name in ('LABEL', 'VIEW', 'SIZE', 'FITS', 'SOLO', 'CROSS', 'EXT', 'names.py:label'):
+        assert main(['show', name], cwd=tmp_path) == 0
+        output = capsys.readouterr().out
+        notice = 'comparison does not vary string lengths or nested numbers'
+        if name in ('SIZE', 'FITS'):
+            assert f'RULE {name}:' in output and f'same SIZE: {notice}' in output, output
+        if name in ('LABEL', 'VIEW', 'SIZE', 'FITS'):
+            assert output.count(notice) == 1 and 'below, at and above' in output, output
+            line, = [row for row in output.splitlines() if notice in row]
+            group = 'SIZE' if name == 'FITS' else name
+            assert line.startswith(f'Input limits for same {group}: '), line
+        else:
+            assert notice not in output, output
+
+
 def test_show_same_lists_current_copy_refusals_and_clears_after_comparison(tmp_path, capsys):
     ref = '# flowguard: same LABEL ref\ndef words(text):\n    return text.strip()\n'
     copy = '# flowguard: same LABEL\ndef preview(text):\n    return text.strip()\n'
@@ -318,6 +353,7 @@ def test_show_same_lists_current_copy_refusals_and_clears_after_comparison(tmp_p
         cache.stamp_start(connection, cache.PARTIAL, time.time(), 'pytest', ())
     saved = last(tmp_path).splitlines()
     receipts = [line for line in saved if 'did not report' in line or 'last run:' in line]
+    assert not any('comparison does not vary string lengths or nested numbers' in line for line in saved)
     assert len(receipts) == 2 and 'did not report' in receipts[0], saved
     assert 'last run: pytest at ' in receipts[1]
     assert any('holds a try statement' in line for line in saved)
