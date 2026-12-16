@@ -1,0 +1,19 @@
+{
+  "base_commit": "74775d9ed305dfa996e653829e97bff1402bd2aa",
+  "source_head": "74775d9ed305dfa996e653829e97bff1402bd2aa",
+  "source_head_tree": "82d49db7aaa20ddc5f7a7c2bc5358e5b81786275",
+  "staged_tree": "fde6732b881669ae7a3c5bc77acb4746fc0cb344",
+  "sha256": {
+    "materials/combined-gate/finish.py": "993c8f751d0093da8a093d43d2216ad3e43c45283503d416e0e510aee32b5e93",
+    "materials/combined-gate/predeclare.py": "f03136f4d324b20968252084f79df3688b1c034345257baf7cf3be8b8c73529c",
+    "materials/frozen-checks/collect.py": "c7b2a6d213f74dabb14b7b858390cbb0eb82b8574d16cb2ef48514bc3aaa81a5",
+    "materials/frozen-checks/common.py": "18f526dd7ff8a0fe4f2a8942fe48d6a6c27825dfbae37344999926fffafaa0bf",
+    "materials/frozen-checks/test_detail33.py": "321a19c1c5ad91f509b30fafcbf810ceccb9e10f3faf9e14bde142dc59799e5f",
+    "materials/frozen-checks/test_display33.py": "dc88449044fa587c5bc41e8ffa610cd4bfd4c7d7c88e74908e7c7de28b22572b",
+    "materials/frozen-checks/test_fence.py": "8ba27897e56ad07857535eb70b7ec5785e636ca5b86d8824c8257cc7cfdbdeff",
+    "materials/frozen-checks/test_query.py": "e8d4c11345bfa716665430fc93f0213c3c0d631d4c2699bba07e3a986bcac547",
+    "materials/frozen-checks/verify_query.py": "83fa36a43ad6b5cac852b60de51b96a131acfa9ba71acf932a557331f3df7172",
+    "materials/frozen-checks/view_detail.py": "5924fba48a39d4f9476e009083625b3422bf4718bae2d562b5122e77f00b3915",
+    "recover-index.py": "5f793902d9d3b70d75ca8df9729046b248cde83ebd96cd884708b10878edab1c"
+  }
+}
