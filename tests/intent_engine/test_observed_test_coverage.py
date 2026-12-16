@@ -295,6 +295,10 @@ class Store:
     full = capsys.readouterr().out
     assert 'ran in 1 test: tests/test_jobs.py::test_jobs' in full
     assert 'FlowGuard did not read its assertions' in full
+    assert main(['show', 'jobs.py:Store.active', '--full'], cwd=tmp_path) == 0
+    place = capsys.readouterr().out
+    assert 'saved gap (pytest' in place and 'at jobs.py:3' in place, place
+    assert 'ran in 1 test: tests/test_jobs.py::test_jobs' in place and 'did not read its assertions' in place
 
 
 def test_only_asking_for_a_copy_group_explains_which_boundaries_to_supply(tmp_path, capsys):

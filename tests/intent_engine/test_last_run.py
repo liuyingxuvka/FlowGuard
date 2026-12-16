@@ -688,6 +688,171 @@ def _save_not_compared_receipt(cfg, lines, **run):
     return json.loads(json.dumps(payload))
 
 
+def test_a_new_unreported_pytest_does_not_make_an_older_gap_look_current(tmp_path, capsys):
+    _write(tmp_path, {'app.py': '\n\ndef load(): return 1\n', 'other.py': 'def load(): return 2\n'})
+    cfg = load_config(tmp_path)
+    gap = ('not compared', 'not compared:READ', 'app:load', 'READ', 'inspect inputs',
+           ('app.py:1',), ('unsupported return',))
+    other = ('not compared', 'not compared:OTHER', 'app:load', 'OTHER', 'inspect inputs',
+             ('old.py:1',), ('wrong file',))
+    cache.keep_last(cfg, _slot(cache.REPO, 10, [gap, other], run='pytest'))
+    cache.keep_last(cfg, started=(cache.PARTIAL, 20, 'pytest', 0))
+    assert cli.show(cfg, 'app.py', full=True) == 0
+    result = capsys.readouterr().out
+    assert 'newer run did not report' in result, result
+    assert 'unsupported return' in result and 'wrong file' not in result
+    assert cli.show(cfg, 'app.py:load', full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'unsupported return' in shown and 'at app.py:1' in shown, shown
+    assert 'wrong file' not in shown and 'ran in 0 tests' not in shown
+    assert cli.show(cfg, 'other.py:load', full=True) == 0
+    assert 'unsupported return' not in capsys.readouterr().out
+
+
+def test_exact_function_and_report_scope_are_needed_for_saved_line_number(tmp_path, capsys):
+    _write(tmp_path, {'app.py': 'def load(): return 1\n'})
+    cfg = load_config(tmp_path)
+    gap = ('not checked in this run', 'rule:LOAD', 'app:load', 'LOAD', 'run tests', ('app.py:12',))
+    cache.keep_last(cfg, _slot(cache.REPO, 10, [gap], run='check'))
+    assert cli.show(cfg, 'app.py:load', full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'saved gap (check' in shown and 'at app.py:12' in shown, shown
+    assert 'ran in 0 tests' not in shown
+    assert cli.show(cfg, 'app.py:load') == 0
+    assert 'saved gap' not in capsys.readouterr().out
+
+
+def test_partial_web_gap_warns_only_about_its_own_packages_unreported_start(tmp_path, capsys):
+    _write(tmp_path, {'shared.ts': 'export function read() { return 4 }\n'})
+    cfg = load_config(tmp_path)
+    for i, package in enumerate(('web', 'api')):
+        _package(tmp_path, package)
+        gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect the input',
+               ('shared.ts:read',), (f'gap in {package}',))
+        cache.keep_last(cfg, _slot(f'vitest-partial:{package}', 4 + i, [gap]))
+    cache.keep_last(cfg, started=('vitest:web', 20, 'vitest', 0))
+    assert cli.show(cfg, 'shared.ts', full=True) == 0
+    shown = capsys.readouterr().out
+    first, second = shown.split('saved gap (partial vitest web/', 1)
+    assert 'gap in api' in first and 'newer run did not report' not in first
+    assert 'gap in web' in second and 'newer run did not report' in second
+
+
+def test_an_observed_function_is_not_the_same_as_a_verified_agreement(tmp_path, capsys):
+    _write(tmp_path, {'app.py': 'def load(): return 1\n'})
+    cfg = load_config(tmp_path)
+    gap = ('not checked in this run', 'rule:LOAD', 'app:load', 'LOAD', 'check input', ('app.py:load',))
+    receipt = _slot(cache.REPO, 10, [gap], run='pytest')
+    receipt['function_tests'] = {'app:load': ['tests/test_data.py::test_read']}
+    cache.keep_last(cfg, receipt)
+    assert cli.show(cfg, 'app.py', full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'not checked in this run: LOAD' in shown and 'tests/test_data.py::test_read' in shown
+    assert 'did not read its assertions' in shown and 'passed' not in shown
+
+
+def test_unrelated_methods_do_not_give_a_top_level_function_their_gap_or_test_names(tmp_path, capsys):
+    _write(tmp_path, {'app.py': 'def load(): pass\n\nclass Store:\n    def load(self): pass\n'})
+    cfg = load_config(tmp_path)
+    gap = ('not compared', 'not compared:READ', 'app:Store.load', 'READ', 'inspect inputs',
+           ('app.py:Store.load',), ('missing method inputs',))
+    receipt = _slot(cache.REPO, 10, [gap], run='pytest')
+    receipt['function_tests'] = {'app:Store.load': ['tests/test_app.py::test_store']}
+    cache.keep_last(cfg, receipt)
+    for query in ('app.py:load', 'app.py:Missing.load'):
+        assert cli.show(cfg, query, full=True) == 0
+        shown = capsys.readouterr().out
+        assert 'missing method inputs' not in shown and 'tests/test_app.py::test_store' not in shown, shown
+    for query in ('app.py:Store.load', 'app.py:Store', 'app.py'):
+        assert cli.show(cfg, query, full=True) == 0
+        shown = capsys.readouterr().out
+        assert 'missing method inputs' in shown and 'tests/test_app.py::test_store' in shown
+
+
+def test_partial_web_report_can_postdate_another_start_still_pending(tmp_path, capsys):
+    _write(tmp_path, {'shared.ts': 'export function read() { return 4 }\n'})
+    cfg = load_config(tmp_path)
+    _package(tmp_path, 'web')
+    cache.keep_last(cfg, started=('vitest:web', 4, 'vitest', 0))
+    gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect the input',
+           ('shared.ts:read',), ('missing test data',))
+    cache.keep_last(cfg, _slot('vitest-partial:web', 5, [gap]))
+    assert cli.show(cfg, 'shared.ts', full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'a run did not report' in shown and 'newer run' not in shown, shown
+    assert 'missing test data' in shown
+
+
+def test_full_site_gap_reasons_stay_with_each_run_and_its_own_tests(tmp_path, capsys):
+    _write(tmp_path, {'app.py': 'def load(): return 1\n', 'other.py': 'def load(): return 2\n'})
+    cfg = load_config(tmp_path)
+    def gap(place, reason):
+        return ('not compared', 'not compared:LOAD', 'app:load', 'LOAD', 'inspect the input',
+                (place,), (reason, 'flowguard:not-compared:review'))
+
+    repo = _slot(cache.REPO, 10, [gap('app.py:load', 'no usable inputs')], run='pytest')
+    repo['function_tests'] = {'app:load': ['tests/test_load.py::test_request[ok]']}
+    partial = _slot(cache.PARTIAL, 15, [gap('app.py:load', 'incomplete calls')], run='pytest')
+    for report in (repo, partial):
+        cache.keep_last(cfg, report)
+    cache.keep_last(cfg, started=(cache.PARTIAL, 20, 'pytest', 0))
+
+    def view(query, *, full=False):
+        assert cli.show(cfg, query, full=full) == 0
+        return capsys.readouterr().out
+
+    ordinary = view('app.py:load')
+    assert ordinary.count('not compared (last run): LOAD') == 1
+    assert all(s not in ordinary for s in ('no usable inputs', 'incomplete calls', 'test_request[ok]'))
+    snapshot = cache.read_runs(cfg)
+    for query in ('app.py:load', 'app.py'):
+        shown = view(query, full=True)
+        assert 'saved gap (partial pytest' in shown and 'saved gap (pytest' in shown, shown
+        first, later = shown.split('saved gap (pytest', 1)
+        assert 'incomplete calls' in first and 'newer run did not report' in first
+        assert 'no usable inputs' not in first and 'test_request[ok]' not in first and 'ran in 0 tests' not in first
+        assert 'no usable inputs' in later and 'incomplete calls' not in later
+        assert 'tests/test_load.py::test_request[ok]' in later and 'did not read its assertions' in later
+        assert 'flowguard:not-compared:' not in shown
+    assert 'saved gap (' not in view('other.py:load', full=True)
+    assert cache.read_runs(cfg) == snapshot
+    cache.keep_last(cfg, _slot(cache.REPO, 25, run='pytest'))
+    assert 'saved gap (' not in view('app.py:load', full=True)
+
+
+def test_full_file_can_explain_unbound_lines_without_guessing_today_s_function(tmp_path, capsys):
+    _write(tmp_path, {'app.py': 'def changed(): return 3\n', 'other.py': 'def changed(): return 4\n'})
+    cfg = load_config(tmp_path)
+    gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect inputs', ('app.py:1',), ('indirect read',))
+    missing = ('not checked in this run', 'not checked:LOAD', '', 'LOAD', 'run tests', ('app.py:1',), ('outside selection',))
+    cache.keep_last(cfg, _slot(cache.REPO, 10, [gap, missing], run='check'))
+    for query in ('app.py:changed', 'other.py'):
+        assert cli.show(cfg, query, full=True) == 0
+        assert 'indirect read' not in capsys.readouterr().out
+    assert cli.show(cfg, 'app.py', full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'indirect read' in shown and 'outside selection' in shown and 'at app.py:1' in shown
+    assert 'ran in 0 tests' not in shown and 'passed' not in shown
+
+
+
+def test_saved_web_gaps_with_same_title_do_not_borrow_another_package_s_evidence(tmp_path, capsys):
+    _write(tmp_path, {'shared.ts': 'export function read() { return 4 }\n'})
+    cfg = load_config(tmp_path)
+    for i, package in enumerate(('web', 'api')):
+        _package(tmp_path, package)
+        gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect the input',
+               ('shared.ts:read',), (f'missing inputs in {package}',))
+        cache.keep_last(cfg, _slot(f'vitest:{package}', 4 + i, [gap]))
+    assert cli.show(cfg, 'shared.ts', full=True) == 0
+    shown = capsys.readouterr().out
+    assert 'saved gap (vitest api/' in shown, shown
+    first, second = shown.split('saved gap (vitest web/', 1)
+    assert 'missing inputs in api' in first and 'missing inputs in web' not in first
+    assert 'missing inputs in web' in second and 'missing inputs in api' not in second
+    assert 'ran in 0 tests' not in shown
+
+
 def test_last_run_puts_real_blind_spots_first_and_shows_observed_test_counts(tmp_path, capsys):
     cfg = load_config(tmp_path)
     functions = [Line('not compared', f'not compared:jobs:f{index}', f'jobs:f{index}', f'f{index} (src/jobs.py:{index})',

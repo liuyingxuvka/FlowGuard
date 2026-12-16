@@ -84,7 +84,7 @@ Offline CSV row for the same invoice: INV-42,6
 ```
 
 **Both ordinary tests pass** (`2 passed`, exit `0`). One tests checkout on day 5 and the other tests export on day 3, inside the grace period.
-With FlowGuard enabled, the same two tests run and the command exits `1`. The report shows the fee mismatch and the broad fallback.
+With FlowGuard enabled, both ordinary tests still pass. Its additional check fails (exit `1`). The report shows the fee mismatch and the broad fallback.
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
@@ -228,7 +228,8 @@ Check sources before fixing missing or stale links.
 - `before` and `known` describe existing issues and who decides. `before: standing backlog` counts historical structure issues and unreviewed production fallbacks. Leave unrelated cleanup to the owner.
 - Only the owner can approve a `loosened` agreement. Report each such warning and each `recorded` addition.
 - `changed` means a new result for a tested input. `impact` flags related code or decisions.
-- Inspect `not compared` and `not checked in this run`. Both leave gaps even when the run passes.
+- Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
+  For earlier gaps, use `show FILE --full`. Recheck affected behavior even if the message looks familiar.
 
 Use `python -m flowguard show "what it decides"` for lookup. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
 

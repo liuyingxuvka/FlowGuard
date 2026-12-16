@@ -252,9 +252,22 @@ def test_both_readmes_show_the_same_install_commands_as_the_skill():
 def test_both_readmes_show_actual_output_from_the_fee_demo():
     demo = ROOT / 'examples/fee-drift-demo/run_demo.py'
     result = subprocess.run([sys.executable, str(demo)], cwd=ROOT,
-                            env=dict(os.environ, PYTHONPATH=str(ROOT)), capture_output=True, text=True)
+                            env=dict(os.environ, PYTHONPATH=str(ROOT), PY_COLORS="1", COLUMNS="45"),
+                            capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     shown, receipt = result.stdout.split("=== Full FlowGuard receipt after the edit (exit 0) ===", 1)
+    baseline, rest = shown.split("=== Native pytest after the edit (exit 0) ===", 1)
+    native, guarded = rest.split("=== Same tests with FlowGuard after the edit (exit 1) ===", 1)
+    assert "=== Unchanged baseline with FlowGuard (exit 0) ===" in baseline
+    assert '3 passed' in baseline and '2 passed' in native
+    assert '1 failed, 2 passed' in guarded
+    assert 'FAILED tests/test_flowguard_intent.py::test_flowguard_intent' in guarded
+    for section, count in ((baseline, 0), (guarded, 2)):
+        lines = section.strip().splitlines()
+        start, = [i for i, text in enumerate(lines) if text.startswith('FlowGuard ') and '(since ' in text]
+        assert len(lines[start:]) == count + 1
+        assert 'partial run' not in lines[start] and f'{count} red' in lines[start]
+        assert all(line.startswith('red: ') for line in lines[start + 1:])
     assert "red: same LATE_FEE:" in receipt and "red: ledger:" in receipt
     assert "checkout/fees.py:late_fee returns 4" in receipt and "batch/fees.py:export_fee returns 6" in receipt
     assert [row for row in receipt.splitlines() if row.startswith("rates ")] == [

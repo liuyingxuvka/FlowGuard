@@ -28,7 +28,7 @@ description: Give a coding AI a read-only project check and guard agreements in 
    python -m flowguard --root "PATH_TO_COPY" check --static --all
    ```
 
-   Inspect each named location when it appears. Explain up to three verified risks in plain language and what you checked.
+   Inspect named locations. Explain what you checked and up to three verified risks plainly.
    Same-name and shared-write findings are leads. No Git baseline here. Static checks cannot prove test coverage.
    Delete the copy.
 
@@ -40,16 +40,16 @@ description: Give a coding AI a read-only project check and guard agreements in 
 ## Daily work
 
 Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`.
-Read the brief. Word matches are hints. To look up a decision, use `python -m flowguard show FILE:NAME`.
-Follow links to decisions, sources and tests. Inspect assertions. A link alone proves no coverage.
+Read the brief. Words give hints. To look up a decision, use `python -m flowguard show FILE:NAME`.
+Inspect linked decisions, sources and test assertions. A link alone proves no coverage.
 Check sources before fixing missing or stale links.
 For committed handoffs, use a trusted baseline via pytest `--flowguard-base REV`.
 Run ordinary tests. Without tests run `python -m flowguard check --static` and report untested behavior.
-Read the end block. For cut output, `+N more` or details, use `python -m flowguard show --last`. Fix broken agreements.
+Read the end block. For cut output or `+N more`, use `python -m flowguard show --last`. Fix broken agreements.
 Report tool errors separately from test failures.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
-Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`.
+Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`. Report remaining gaps. For prior gaps see `show FILE --full`.
 JS/TS rules need the Vitest adapter and synchronous test calls (up to 20 distinct JSON inputs per function).
 `not compared` means “not success”. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
 Use ordinary tests for local fixes. Do not model the development task. Use `show "what it decides"` before adding

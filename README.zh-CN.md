@@ -84,7 +84,7 @@ Offline CSV row for the same invoice: INV-42,6
 ```
 
 **两个普通测试都通过**（`2 passed`，退出码 `0`）。一个测在线结账第 5 天，另一个测离线导出第 3 天，仍在宽限期内。
-开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致和异常捕获过宽。
+开启 FlowGuard 后，两个普通测试依然通过。新增的检查失败了（退出码 `1`）。报告指出费率不一致和异常捕获过宽。
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
@@ -216,15 +216,16 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 ### 读懂结尾块
 
-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码找回依据和测试。还要看测试具体核对什么，光有联系不能证明测到了。
+把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码找回依据和测试。看测试核对了什么，不能只看名称。
 发现联系缺失或失效时，核实依据后再补上或修正联系。
 
 - 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
-  如果 FlowGuard 在收尾时无法保存核验依据，即使项目测试全过，整次检查也可能失败。解决存储问题后再跑一次。
+  FlowGuard 存不下核验依据时，即使项目测试全过，整次检查也可能失败。修复存储后重跑。
 - `before` 和 `known` 说明已有问题和谁来决定。`before: standing backlog` 汇总历史结构隐患和未审查的生产异常兜底。无关旧账由主人安排清理。
 - 放宽约定须主人同意。逐条汇报 `loosened` 提示和 `recorded` 新增记录。
 - `changed` 表示同一测试输入得到新结果。`impact` 提醒复核相关代码或决定。
-- 检查 `not compared` 和 `not checked in this run` 点名的缺口。即使测试通过，这些地方也有待核实。
+- 即使测试通过，也要逐项核查 `not compared` 和 `not checked in this run`，说明查实和待查的部分。
+  用 `show FILE --full` 看上次缺了哪些证据。本次涉及的要复查。
 
 用 `python -m flowguard show "what it decides"` 查找。输出截断或出现 `+N more` 时，用 `python -m flowguard show --last` 核对本次报告。
 

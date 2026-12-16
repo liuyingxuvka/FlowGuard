@@ -689,11 +689,49 @@ def _linked_tests(graph, index, node):
         yield f'input problem at {place}: calibrated_by {reason}'
 
 
-def _test_link_lines(entries, selector):
-    return [f'test link for rule.{key} (name only)' for key, tests in entries.test_links.items() if selector in tests]
+def _test_link_lines(entries, selector, *, query=None):
+    labels = [f'rule.{key}' for key, tests in entries.test_links.items() if selector in tests]
+    if labels and query and '::' in query:
+        from .sources import parse_test_name
+        test, problem = parse_test_name(query)
+        if not problem and test.param is not None:
+            return [f'test function {selector} links to {label} (name only; check this input separately)'
+                    for label in labels]
+    return [f'test link for {label} (name only)' for label in labels]
 
 
-def _test_link_target(graph, index, entries, query):
+def _declared_test_cases(graph, index, query, full):
+    """Suggest selectors to look up without assigning any case's agreement to the whole test."""
+    from ..structure.readers.registry import language_for
+    from .sources import named_test, parse_test_name
+
+    family, problem = parse_test_name(query)
+    if problem or family.param is not None or language_for(family.path) != 'python':
+        return []
+    candidates = {}
+    for anchor in index.entries:
+        selector = anchor.calibrated_by
+        if selector and '[' in selector:
+            case, issue = parse_test_name(selector)
+            if not issue and case.param is not None and case.names == family.names:
+                candidates.setdefault(case.path, set()).add(selector)
+    if not candidates:
+        return []
+    target, problem = named_test(graph, query)
+    cases = candidates.pop(family.path, set())
+    if target:
+        for names in candidates.values():
+            alias, _ = named_test(graph, min(names))
+            if alias and alias['id'] == target['id']:
+                cases.update(names)
+    if not cases:
+        return []
+    lines = [f'declared case (name only): {case}' for case in sorted(cases)]
+    notice = [f'input problem at {query}: {problem}'] if problem else []
+    return notice + (lines if full else _limit(lines, 4, f'python -m flowguard show {_spelled(query)} --full'))
+
+
+def _test_link_target(graph, index, entries, query, *, full=False):
     """Follow a printed selector exactly. A declaration cannot prove collection or an assertion."""
     from ..structure.readers.registry import language_for
     from .sources import named_test
@@ -701,7 +739,7 @@ def _test_link_target(graph, index, entries, query):
     matches = [a for a in index.entries if a.calibrated_by == query]
     rules = _test_link_lines(entries, query)
     if not matches and not rules:
-        return None, []
+        return None, _declared_test_cases(graph, index, query, full)
     lines = list(dict.fromkeys(f'test link for {a.name} at {a.file}:{a.qual} (name only)' for a in matches))
     if language_for(query.partition('::')[0]) != 'python':
         return None, lines + rules
@@ -1262,7 +1300,7 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
         lines.extend(_linked_tests(graph, index, located))
         if found.test_links:
             selector = '::'.join((located['file'], *located['qual'].split('.')))
-            lines.extend(_test_link_lines(found, selector))
+            lines.extend(_test_link_lines(found, selector, query=query))
     governed, nearby = _catalog_site_context(graph, found, path, located, site)
     lines += list(_governing_rule_lines(cfg, found, governed)) if governed else []
     visible_rules = [rule for rule in found.rules.values()
@@ -1283,7 +1321,8 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
             lines.append(f'{line} (site{"s" * (len(parts) > 1)} {", ".join(parts)})')
     if folder is None or (cfg.root / folder).is_file():         # a function or a file; never a folder
         lines += _last_run_lines(cfg, graph, query, name, site_names, held=node is None and folder is None and at is None,
-                                 full=full, hidden=hidden)
+                                 full=full, hidden=hidden, expand=full and (folder is not None or site is not None),
+                                 site=site, target=located if site else None)
     return list(dict.fromkeys(lines)), set(rules), {entry.id for entry in listed}
 
 
@@ -1315,21 +1354,51 @@ def _declares(graph, file, symbol):
     return False
 
 
-def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=None):
+def _gap_at(line, site, target):
+    """An explicit location, a class member or the same saved function at a numbered location."""
+    for place in line['places']:
+        if place == site or place.startswith(site + '.'):
+            return True
+        path, _, number = place.rpartition(':')
+        if (target and number.isdecimal() and path == target['file']
+                and line['function'] == target['id']):
+            return True
+    return False
+
+
+def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=None, expand=False, site=None, target=None):
     """The lines of the last run (`cache.read_runs`) placed at the function of a `show` query or at its file, as
     `_concerning` lists them last: `before (last run): together Project.leaderId at backend/src/services/project.
     service.ts:create was broken at task start -> leave it unless your task is about it`. A line is placed there when
     one of its places names the query (`site_names`: the node's file and symbol, the file, a symbol the name names)
     or, with `held`, its member is a function that the query `object.method` names (`_held_methods`). None without
     a recorded run. The number of lines left out without `full` is appended to `hidden` when it is a list. The lines
-    come from every slot's last run (`cache.read_runs`), a line two slots gave once."""
+    come from every slot's last run (`cache.read_runs`). Keep each scope's reasons separate for full site queries."""
     runs = cache.read_runs(cfg)
     if not runs:
         return []
+    from .run_report import saved_gaps
+    from .signals import NOT_CHECKED
     methods = _held_methods(graph, name) if held else set()
-    found = list({(line['kind'], line['text'], line['step']): line for run in runs for line in run['lines']
-                  if not line['name'].startswith(('known.', 'docs:reference:'))
-                  and (line['function'] in methods or any(site_names(place) for place in line['places']))}.values())
+    matched, selected = {}, []
+    for run in runs:
+        gaps = []
+        for line in run['lines']:
+            if line['name'].startswith(('known.', 'docs:reference:')):
+                continue
+            gap = expand and line['kind'] in ('not compared', NOT_CHECKED)
+            if gap and site:
+                if not _gap_at(line, site, target):
+                    continue
+            elif line['function'] not in methods and not any(site_names(place) for place in line['places']):
+                continue
+            if gap:
+                gaps.append(line)
+            else:
+                matched[line['kind'], line['text'], line['step']] = line
+        if gaps:
+            selected.append((run, gaps))
+    found = list(matched.values())
     shown = found if full else found[:FINDINGS_SHOWN]
     lines = []
     for line in shown:
@@ -1338,6 +1407,8 @@ def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=N
             lines.append(f'impact (last run): {line["name"]} -> python -m flowguard show --last')
         else:
             lines.append(f'{line["kind"]} (last run): {line["text"]}' + (f' -> {line["step"]}' if line['step'] else ''))
+    if selected:
+        lines.extend(saved_gaps(runs, selected))
     if len(shown) < len(found):
         if hidden is not None:
             hidden.append(len(found) - len(shown))
@@ -2029,12 +2100,19 @@ def show(cfg, query=None, *, full=False, last=False):
         can_write = docs.write_guard(cfg.root)
         if can_write(path) and path.is_file() and _rules_block(_readable_rules(path)[0]) is not None:
             return _show_init_preview(cfg, query, full=full, can_write=can_write)
+    from ..structure.readers.registry import language_for
     from .sources import catalog, catalog_files
     entries = None
     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
         # An invalid but present ID has its own diagnostic. A sentence starting with an ID is still a query.
         entries = catalog(cfg)
-        if not query.partition('.')[2] or not _sentence(query) or any(issue.subject == query for issue in entries.issues):
+        # A source location or printed test selector can start with a directory such as rule.v2.
+        path, _, member = query.partition(':')
+        location = member.lstrip(':') and language_for(path)
+        if '/' in query and not member:
+            location = _repository_path(cfg, query)
+        if (not query.partition('.')[2] or any(issue.subject == query for issue in entries.issues)
+                or (not location and not _sentence(query))):
             return show_catalog(cfg, query, full, found=entries)
     if query and REQUEST_ID.fullmatch(query):
         request = cfg.root / '.flowguard/requests' / (query + '.md')
@@ -2141,7 +2219,6 @@ def show(cfg, query=None, *, full=False, last=False):
         path = _repository_path(cfg, query)
         # A site as known.toml writes it, `path:symbol` with a file of the repository: the symbol's facts, or the node
         # branch for the function it names (one position of that file, as `sources.site_resolver` reads it).
-        from ..structure.readers.registry import language_for
         spot, colon, name = query.rpartition(':')
         # A source locator may name a missing file with spaces. Do not confuse it with a task
         # starting with a filename followed by a colon and a sentence.
@@ -2152,7 +2229,7 @@ def show(cfg, query=None, *, full=False, last=False):
         # Accept an exact test link as printed, including a method in a test class.
         test_links = []
         if path is None and not site and '::' in query:
-            target, test_links = _test_link_target(graph, index, entries, query)
+            target, test_links = _test_link_target(graph, index, entries, query, full=full)
             if target:
                 file, name, site = target['file'], target['qual'], True
             elif test_links:

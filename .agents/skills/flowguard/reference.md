@@ -10,8 +10,8 @@
    upgrade the pin before refreshing instructions.
 2. To look up a decision, use `python -m flowguard show FILE:NAME`. Follow links to decisions, tests
    and open questions. Read the assertions. Check sources before fixing missing or stale links.
-   To locate code, try `python -m flowguard show "what it decides"`, a function name or a path.
-   Check that quotes still apply. `may apply` signals shared words. Different wording can miss a match.
+   Find code with `show "what it decides"`, a function or a path.
+   Check quotes. `may apply` uses words and can miss paraphrases.
    Task text only orders brief entries and is never stored. `show rules` lists all rules.
 3. Run ordinary tests. Read their summary and FlowGuard's last block. For cut output, `+N more` or details,
    use `python -m flowguard show --last`. Verify the saved run is current. Report tool errors separately from test failures.
@@ -19,7 +19,7 @@
    A failed evidence write can fail pytest even if all project tests pass. Fix storage and rerun.
    Without tests, run `python -m flowguard check --static` and report gaps.
 4. Fix broken agreements. Test or inspect each unverified agreement, unchecked ledger file and item
-   `not checked in this run`. Explain intended changes. Report every `loosened` and `recorded:` line,
+   `not checked in this run`. For earlier gaps use `show FILE --full`. Recheck affected work. Report what you verified and any gaps. Explain intended changes. Report every `loosened` and `recorded:` line,
    including folded details. After `->` see what is known and who decides. Only the owner can loosen an
    agreement. You choose when to raise an open question.
 
@@ -232,7 +232,7 @@ undecided. `show RULE` lists undecided classes. Cover required cases in ordinary
 - `calibrated_by=tests/test_store.py::test_available` on a Python `same` comment names an ordinary test,
   including its parameter ID where needed. FlowGuard uses the context of the real call without rerunning
   that test. A missing or ambiguous link needs inspection. Keep assertions, fixtures and cleanup in the test.
-  A test name in `show` alone establishes no outcome.
+  With no exact link, `show path.py::test_name` lists declared cases. Names prove no outcome. Check each full ID and its assertions.
 
 ### TypeScript and JavaScript
 
@@ -449,8 +449,8 @@ full line and next step. Other kinds can be compact. `python -m flowguard show -
 | `known` | Read the existing decision or open question at the affected places. |
 | `known fixed?` or `resolved` | Verify that the recorded finding is gone. A question still belongs to the owner. |
 | `impact` | Inspect the related rule, field, reader, similar copy, handler or text. A changed set of writes can affect other callers. |
-| `not compared` | Evidence was unavailable or incomplete. Check the reason, including missing readers, unsupported inputs, an unchecked ledger file or a file changed during tests. |
-| `not checked in this run` | Run the indicated tests or inspect the agreement manually. A selected subset can leave a rule out. An edited agreement may have had no test call. |
+| `not compared` | Check incomplete evidence, missing readers, unsupported inputs, unchecked ledger files or edits during tests. |
+| `not checked in this run` | Run the named tests or inspect the agreement. A subset may omit a rule or never call its edited target. |
 | `before` | This issue predates the task. Leave unrelated historical code alone. |
 
 `before: standing backlog` counts open historical structure issues and unreviewed legacy fallbacks in
@@ -468,7 +468,7 @@ evidence and `show --last --full` for locations, reasons and test IDs.
   It can select no tests or expand the set. Inspect `show --last` for files and reasons.
   Computed pytest declarations remain unverified instead of being executed to obtain dependency facts.
   A source file that cannot be read or parsed keeps its original error as an unresolved dependency.
-  Stock pytest can collect a flat directory of selected files together.
+  Grouping a flat directory requires stock pytest and an exact match to the selected files.
   If that path set cannot be verified, pytest collects the original explicit files.
   Reuse requires matching evidence.
   If the cache evidence cannot be established, the ordinary check reads and reports the inputs it actually needs.
@@ -531,9 +531,7 @@ The view lists up to five source locations and `show NAME --full` lists all of t
 
 FlowGuard never updates itself. Follow the project's version policy or the owner's decision. Read the
 [release notes](https://github.com/liuyingxuvka/FlowGuard/releases), the matching CHANGELOG entry and
-`docs/upgrade-8.0.md` in the source checkout. The skill is installed separately. From a checkout of the
-matching tag, run `python scripts/install_skill.py --target PATH_TO_SKILLS --check`. Supply the directory
-containing the installed `flowguard` skill. A hosted copy may have a separate maintainer.
+`docs/upgrade-8.0.md` in the source checkout. Install the skill separately. From the matching tag, run `python scripts/install_skill.py --target PATH_TO_SKILLS --check`. Use the parent of the installed `flowguard` skill. A hosted copy may have a separate maintainer.
 
 **8.x preserves CLI commands and options, exit codes, the skill ID, public SDK names and the meaning of 8.0 saved inputs including `[tool.flowguard]` keys.** Wording and caches may change. A nonblocking notice in an 8.x minor precedes any removal in 9.0.
 

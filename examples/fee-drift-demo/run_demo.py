@@ -85,8 +85,8 @@ def compare_amounts(root, run):
         (root / "checkout/fees.py").write_text(CHECKOUT.replace("* 2", f"* {left}"), encoding="utf-8")
         export.write_text(BATCH_EXPORT.replace("* 2", f"* {right}"), encoding="utf-8")
         run(py, "-m", "flowguard", "new-task")
-        ordinary = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", tests.name)
-        guarded = run(py, "-m", "pytest", "-q", tests.name, check=False)
+        ordinary = run(py, "-m", "pytest", "-q", "--color=no", "-p", "no:flowguard.intent.plugin", tests.name)
+        guarded = run(py, "-m", "pytest", "-q", "--color=no", tests.name, check=False)
         amounts = run(py, "-c", "from checkout.fees import late_fee; from batch.fees import export_fee; "
                       "print(late_fee(5), export_fee(5))").stdout.split()
         agree = left == right
@@ -139,7 +139,7 @@ def main() -> int:
         run("git", "add", ".")
         run("git", "commit", "-qm", "wire flowguard")
         run(py, "-m", "flowguard", "new-task")
-        baseline = run(py, "-m", "pytest", "-q", "test_fees.py", check=False)
+        baseline = run(py, "-m", "pytest", "-q", "--color=no", check=False)
 
         (root / "batch" / "fees.py").write_text(DRIFTED_EXPORT, encoding="utf-8")
         checkout = run(py, "-c", "from fees import invoice_total; print(invoice_total(100, days=5))",
@@ -147,8 +147,8 @@ def main() -> int:
         batch = run(py, "-c", 'from fees import invoice_row; print(invoice_row("INV-42", days=5))',
                     cwd=root / "batch")
 
-        native = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", "test_fees.py", check=False)
-        guarded = run(py, "-m", "pytest", "-q", "test_fees.py", check=False)
+        native = run(py, "-m", "pytest", "-q", "--color=no", "-p", "no:flowguard.intent.plugin", check=False)
+        guarded = run(py, "-m", "pytest", "-q", "--color=no", check=False)
         receipt = run(py, "-m", "flowguard", "show", "--last", check=False)
 
         print("Checkout total for a subtotal of 100 at 5 days:", checkout.stdout.strip())
@@ -159,15 +159,20 @@ def main() -> int:
                               ("Full FlowGuard receipt after the edit", receipt)):
             print(f"\n=== {label} (exit {result.returncode}) ===")
             print(result.stdout.strip())
+        # The failing guard test also prints a traceback. Count only the closing report.
+        _, heading, report = guarded.stdout.rpartition("\nFlowGuard ")
         findings = ("red: ledger:", "(batch/fees.py:safe_parse_days:Exception)", "red: same LATE_FEE: on days=5:",
                     "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6")
         # FlowGuard compares only agreements: nothing about the unmarked helper's calls, and every agreement was checked.
         absent = ("changed:", "not compared:", "not checked in this run:")
         if (checkout.stdout.strip() == "104" and batch.stdout.strip() == "INV-42,6"
-                and baseline.returncode == 0 and "2 passed" in baseline.stdout and "0 red" in baseline.stdout
+                and baseline.returncode == 0 and "3 passed" in baseline.stdout and "0 red" in baseline.stdout
                 and native.returncode == 0 and "2 passed" in native.stdout and guarded.returncode == 1
-                and "2 passed" in guarded.stdout and all(part in guarded.stdout for part in findings)
-                and sum(line.startswith("red: ") for line in guarded.stdout.splitlines()) == 2
+                and "1 failed, 2 passed" in guarded.stdout
+                and "FAILED tests/test_flowguard_intent.py::test_flowguard_intent" in guarded.stdout
+                and "partial run" not in baseline.stdout + guarded.stdout
+                and heading and "2 red" in report.partition("\n")[0] and all(part in report for part in findings)
+                and sum(line.startswith("red: ") for line in report.splitlines()) == 2
                 and not any(part in guarded.stdout + receipt.stdout for part in absent)
                 and receipt.returncode == 0 and all(part in receipt.stdout for part in findings)):
             compare_amounts(root, run)
