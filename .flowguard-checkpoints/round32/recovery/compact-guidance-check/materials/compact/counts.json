@@ -1,0 +1,86 @@
+{
+  "A": {
+    "expanded": {
+      "files": 20,
+      "entries": 94,
+      "unique_exact": 94,
+      "extra_or_wrong": 0,
+      "queried": 20,
+      "failed_commands": 0
+    },
+    "short": {
+      "files": 20,
+      "entries": 94,
+      "correct_headers": 20,
+      "queried": 20,
+      "keys": 0,
+      "failed_commands": 0
+    }
+  },
+  "B": {
+    "expanded": {
+      "files": 9,
+      "entries": 196,
+      "unique_exact": 196,
+      "extra_or_wrong": 0,
+      "queried": 9,
+      "failed_commands": 0
+    },
+    "short": {
+      "files": 9,
+      "entries": 196,
+      "correct_headers": 9,
+      "queried": 9,
+      "keys": 0,
+      "failed_commands": 0
+    }
+  },
+  "drafts": [
+    "2d6fa2d0a9758abbd0ef96cbaa893a55a7bd314a",
+    "c83b03b470477911cca16e1a035714dfc138dd35"
+  ],
+  "brief": {
+    "a/old": {
+      "fresh": 196,
+      "body": 1226,
+      "lengths": [
+        136,
+        59,
+        133,
+        95,
+        200,
+        228,
+        256,
+        112
+      ]
+    },
+    "a/new": {
+      "fresh": 196,
+      "body": 1341,
+      "lengths": [
+        136,
+        59,
+        146,
+        150,
+        228,
+        256,
+        123,
+        236
+      ]
+    },
+    "b/new": {
+      "fresh": 196,
+      "body": 1222,
+      "lengths": [
+        136,
+        59,
+        146,
+        150,
+        228,
+        256,
+        123,
+        117
+      ]
+    }
+  }
+}
