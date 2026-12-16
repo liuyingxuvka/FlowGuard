@@ -84,7 +84,7 @@ Offline CSV row for the same invoice: INV-42,6
 ```
 
 **Both ordinary tests pass** (`2 passed`, exit `0`). One tests checkout on day 5 and the other tests export on day 3, inside the grace period.
-With FlowGuard enabled, the same two tests run and the command exits `1`. The report shows the fee mismatch and the broad fallback.
+With FlowGuard enabled, both ordinary tests still pass. Its additional check fails (exit `1`). The report shows the fee mismatch and the broad fallback.
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change

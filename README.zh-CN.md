@@ -84,7 +84,7 @@ Offline CSV row for the same invoice: INV-42,6
 ```
 
 **两个普通测试都通过**（`2 passed`，退出码 `0`）。一个测在线结账第 5 天，另一个测离线导出第 3 天，仍在宽限期内。
-开启 FlowGuard 后仍跑这两个测试，命令退出码变为 `1`。报告指出费率不一致和异常捕获过宽。
+开启 FlowGuard 后，两个普通测试依然通过。新增的检查失败了（退出码 `1`）。报告指出费率不一致和异常捕获过宽。
 
 ```console
 red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch/fees.py:safe_parse_days:Exception): catching Exception hides unrelated programming errors together -> python -m flowguard ledger check prints what to change
