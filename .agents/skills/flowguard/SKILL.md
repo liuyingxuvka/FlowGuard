@@ -48,7 +48,7 @@ For cut output, `+N more` or details, use `python -m flowguard show --last`. Exp
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
 Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`.
-TS/JS rules need the Vitest adapter and real synchronous JSON test calls (up to 20 distinct inputs per function).
+TS/JS rules need the Vitest adapter and real synchronous test calls (up to 20 distinct JSON inputs per function, JSON or `undefined` returns).
 `not compared` means “not success”. Only the owner can loosen an agreement.
 Report every `loosened` and `recorded:` line to the owner.
 Cover fixes outside agreements with ordinary tests.

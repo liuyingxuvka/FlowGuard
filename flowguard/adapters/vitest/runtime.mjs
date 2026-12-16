@@ -70,6 +70,8 @@ const assign = Object.assign;
 const ObjectPrototype = Object.prototype, ArrayPrototype = Array.prototype;
 const DatePrototype = Date.prototype, dateTime = DatePrototype.getTime;
 const NO_DATA = Symbol('no data');
+// Only a top-level return can be undefined. Arguments and nested data keep the JSON contract.
+const UNDEFINED_RETURN = Object.freeze({ __proto__: null, $undefined: true });
 
 function dateData(value, prototype) {
   const constructorOnly = (item) => ownKeys(item).every((key) => key === 'constructor');
@@ -233,7 +235,8 @@ export function wrap(point, fn) {
     const finish = now();
     try {
       // A same copy's input rejection has its own count only when it returned supported data.
-      const answer = threw || (encoded === null && !point.sameGroup) ? NO_DATA : data(result);
+      const answer = threw || (encoded === null && !point.sameGroup) ? NO_DATA
+        : result === undefined ? UNDEFINED_RETURN : data(result);
       if (encoded === null && point.sameGroup && answer !== NO_DATA) {
         S.argumentRefusals.set(point.id, (S.argumentRefusals.get(point.id) ?? 0) + 1);
       } else if (encoded === null || (!threw && answer === NO_DATA)) {

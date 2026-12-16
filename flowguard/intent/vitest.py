@@ -1644,8 +1644,17 @@ def _raised(error):
     return type_name if type_name == name else f'{type_name} ({name})'
 
 
+class _UndefinedReturn:
+    """A result distinct from null, a string, a thrown exception and a missing observation."""
+    def __repr__(self):
+        return 'undefined'
+
+
+_UNDEFINED_RETURN = _UndefinedReturn()
+
+
 def value(encoded):
-    """A recorded value in Python: numbers, strings, booleans, None (null and undefined), datetimes, lists,
+    """A recorded value in Python: numbers, strings, booleans, None (null or legacy $undef), undefined, datetimes, lists,
     dicts; a thrown error is cells.Raised; unseen data is None with `unseen` set by the caller."""
     from datetime import datetime
     from . import cells as C
@@ -1653,6 +1662,8 @@ def value(encoded):
         return [value(item) for item in encoded]
     if not isinstance(encoded, dict):
         return encoded
+    if len(encoded) == 1 and encoded.get('$undefined') is True:
+        return _UNDEFINED_RETURN
     if '$num' in encoded:
         return float(encoded['$num'].replace('Infinity', 'inf'))
     if '$undef' in encoded:

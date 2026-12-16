@@ -175,7 +175,7 @@ red: same ACCEPT: on days=4: the reference orders.py:accept returns False, order
 ```
 
 A new document is provisional evidence. In Python, `# flowguard: same ACCEPT` uses the parameters.
-For TS/JS, the Vitest adapter checks rules only on real synchronous test calls with JSON data
+For TS/JS, the Vitest adapter checks rules only on real synchronous test calls with JSON inputs and JSON or `undefined` returns
 (at most 20 distinct inputs per function). Pytest points there or asks for a manual check.
 
 The rule's `fields` dictionary is the supported API's explicit input schema. It is separate from the `fields name=expression` annotation described below. Keep the predicate independent of the implementation and preserve meaningful regression rows.

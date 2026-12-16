@@ -2750,7 +2750,7 @@ def test_vitest_same_name_copies_ignore_equal_errors_on_synthetic_inputs(vitest_
     assert 'all copies raised the same exception' in saved and 'at tests/rate.test.ts' in saved, saved
 
 
-def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncompared(vitest_home):
+def test_vitest_compares_a_null_copy_from_either_side_and_distinguishes_undefined(vitest_home):
     root = vitest_home / 'nullable'
     normalizer = """
         // flowguard: same NORMALIZED
@@ -2789,10 +2789,56 @@ def test_vitest_compares_a_null_copy_from_either_side_and_keeps_undefined_uncomp
 
     _write(root, {'left/normalizer.ts': normalizer.replace("'accepted'", 'undefined')})
     code, text = _vitest(root, vitest_home)
-    assert code == 0, text
-    assert [line.partition(' -> ')[0] for line in _block(text)[1:] if 'same NORMALIZED' in line] == [
-        'not checked in this run: same NORMALIZED (right/normalizer.ts:2)'], text
-    assert _cli_fixture.unchecked(root)['NORMALIZED (left/normalizer.ts:2)'] == ['only JSON data results are compared']
+    assert code == 1, text
+    [line] = [line for line in _block(text) if line.startswith('red: same NORMALIZED:')]
+    assert 'left/normalizer.ts:normalize returns undefined' in line and 'right/normalizer.ts:normalize returns null' in line, text
+    assert 'only JSON data results are compared' not in _cli_fixture.last(root)
+    _write(root, {
+        'right/normalizer.ts': normalizer.replace("return 'accepted';", 'return;'),
+        'tests/normalize.test.ts': """
+            import { expect, it } from 'vitest';
+            import { normalize } from '../right/normalizer';
+            it('returns no value', () => expect(normalize(true)).toBeUndefined());
+        """,
+    })
+    code, text = _vitest(root, vitest_home)
+    assert code == 0 and 'was \'accepted\', now undefined' in text, text
+    assert not any('same NORMALIZED' in line for line in _block(text)[1:]), text
+
+
+def test_undefined_return_is_distinct_from_null_unsupported_data_and_an_absent_record():
+    from flowguard.intent import vitest
+    empty = {'$undefined': True}
+    for body in ('return;', 'return undefined;', 'if (x) return true;'):
+        assert _sealed('function f(x) { ' + body + ' }', 'f', [False]) == {'value': empty}
+    for data in ('{ $undefined: true }', '[undefined]', '{ answer: undefined }'):
+        assert _sealed('function f() { return ' + data + '; }', 'f', []) == {'reason': 'only JSON data results are compared'}
+    assert _sealed('function f() { return null; }', 'f', []) == {'value': None}
+    assert vitest.value({'$undef': 1}) is None
+    assert vitest.value({'$$undefined': True}) == empty
+    assert vitest.value(empty) not in (None, 'undefined', empty)
+    assert [vitest._shown(answer) for answer in (None, 'undefined', empty)] == ['null', "'undefined'", 'undefined']
+
+
+def test_real_undefined_return_disagrees_with_a_rule_and_a_missing_result_stays_unverified(vitest_home):
+    root = vitest_home / 'no-answer'
+    _commit(root, {
+        'package.json': '{"name":"none","private":true,"type":"module","devDependencies":{"vitest":"' + VITEST + '"}}',
+        'src/count.ts': '// flowguard: same COUNT\nexport function positive(x: number) { if (x > 0) return true; }\n',
+        'tests/intent/count.py': POSITIVE_RULE,
+        'tests/count.test.ts': '''
+            import { expect, it } from 'vitest';
+            import { positive } from '../src/count';
+            it('has no result at zero', () => expect(positive(0)).toBeUndefined());
+        ''',
+    })
+    assert _flowguard(root, 'init')[0] == 0
+    _commit(root, message='wire the test')
+    code, text = _vitest(root, vitest_home)
+    assert code == 1 and 'rule POSITIVE: x=0: rule false, code undefined at count.ts:positive' in text, text
+    result, lines = _judged(root, [dict(id='typescript/src/count.ts:positive', args=[0])])
+    assert not result['checked_rules'] and not _said(lines, 'rule:POSITIVE'), lines
+    assert 'no recorded result' in ' '.join(_reasons(lines)['rule POSITIVE']), lines
 
 
 def test_vitest_records_current_agreement_of_new_copies_separately_from_their_history(vitest_home):
