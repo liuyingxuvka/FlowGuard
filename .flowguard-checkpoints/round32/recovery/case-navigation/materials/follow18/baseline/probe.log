@@ -1,0 +1,2 @@
+native {"document_quote": 7, "expression": 7, "file": 7, "file_body_fault": 1, "files": 8, "original_quote": 7, "owner": 7, "owner_body_fault": 1, "owner_invalid_metadata_fault": 1, "owner_metadata_fault": 1, "source": 28}
+all {"document_quote": 7, "expression": 7, "file": 7, "file_body_fault": 1, "files": 8, "original_quote": 7, "owner": 7, "owner_body_fault": 1, "owner_invalid_metadata_fault": 1, "owner_metadata_fault": 1, "sentinel": 4, "source": 28}

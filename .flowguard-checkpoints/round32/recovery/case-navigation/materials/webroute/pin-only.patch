@@ -1,0 +1,9 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index 8b7f28b3daca29b4e8a0f1ba6e237d5ed9265ff3..bbf18dea359288980ac6e225764dd5359a4c884a 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -21,2 +21,2 @@ description: Give a coding AI a read-only project check and guard agreements in
+-   To pin the source, use the [release command](https://github.com/liuyingxuvka/FlowGuard/releases/latest)
+-   or replace the tag with the full commit.
++   Use the [release](https://github.com/liuyingxuvka/FlowGuard/releases/latest) for the pinned command.
++   Use the full source commit in place of the tag.

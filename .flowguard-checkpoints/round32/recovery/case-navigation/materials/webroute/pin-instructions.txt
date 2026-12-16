@@ -1,0 +1,6 @@
+Apply pin-only.patch to each original preview tree separately with git apply --unidiff-zero. This restores the same published pin instructions in the five intermediate trees, keeping the original assertion. From guide/optional onwards the original trees are unchanged. Production commits on round32-codex supersede their preview materials.
+webroute/after-win 2009862eeaa293790025bc0e6ef23d87d0a5be06 b238f7422c44dc3ab29b471a106b146e8027cf10
+returns/with-yard b9cce1115984fa00810fde91771edb4f52e9944e 7b20b4951b6a8133c5d5223c2b3cde29550e5aed
+cite/linked5 441bd08373e1fa44ec78eac0cc91c4d6f5e252a0 fa19144456dc8b544a7fa2e32faf3957adb879e8
+adopt/linked5 352a9d9c47c7081f7b7fb21d4263c0e134b5e3bb d1e53fc9c147820370089fec9c430385be5581ff
+upgrade/linked5 3d80c59c6248ac7ce25c7d2fc5a2b7b773916716 06fe0c77f1e42ace92f2f2fb91f8839f63aa2556
