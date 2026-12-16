@@ -1,0 +1,15 @@
+{
+  "base_commit": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head_tree": "8f7fa315ac980f41a6c1040b3f49875d57eb9966",
+  "staged_tree": "346e50ef7816e32d0aef82cc6e446d4b422583c7",
+  "sha256": {
+    "materials/adopt/with-yard.tree": "d27426797931f152e9697581e5fe9994b74e69ecf811204ca0da3c273dac7597",
+    "materials/guide/with-yard.tree": "7abca1ff835de961eeaa05135d264f542c8bfc833e38b7fab96357fc4ebfb4d6",
+    "materials/returns/with-yard.tree": "2948d16ab4c0c2f4b0e13bbd758d82af24d950d28f5d86d9e494370c6bba4faa",
+    "materials/upgrade-prep/four-repairs.patch": "0eb6421f5418dbb274560bfaa0fb7775828f5abb4fd2aed6c84abb64790b55a9",
+    "materials/upgrade-prep/pilot-fix.tree": "7abca1ff835de961eeaa05135d264f542c8bfc833e38b7fab96357fc4ebfb4d6",
+    "materials/upgrade/with-yard.tree": "d1c418d8fad231f2f6a1482d4400f0149c77b9f0a4869c9a4eb7f13e78e83f66",
+    "recover-index.py": "786beea45dc30d4b5ac4d48c44e003e56471ddf2e839775009aff5c68272b867"
+  }
+}

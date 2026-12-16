@@ -1,0 +1,74 @@
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index 682e690c576004c5a06ec2b276c3ad15c42d9d72..9e016b24c8349b5213ad31e3708a68286cce9d42 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -3,3 +3,2 @@
+-For an enabled project, start with [daily work](#daily-work) and [reading the result](#inspecting-a-result).
+-To adopt FlowGuard, follow the [skill](SKILL.md) and review the [write inventory](#setup-write-inventory).
+-For a first agreement, try the [two-copy example](#executable-two-copy-example).
++[Daily work](#daily-work) · [Results](#inspecting-a-result) · [Skill](SKILL.md) ·
++[Setup](#setup-write-inventory) · [Example](#executable-two-copy-example)
+@@ -35,4 +34,3 @@ Without a reliable start, say which earlier changes you could not compare.
+-Use Python 3.11+ and Git. Outside the project, run `python -m pip show flowguard` with the intended interpreter.
+-Check the location and origin. PyPI has an unrelated package of the same name. A version alone cannot identify
+-it. Get approval for any needed install in an external virtual environment from the source or release linked in
+-the [skill](SKILL.md). Then run `python -m flowguard --version`.
++Use Python 3.11+ and Git. Outside the project run `python -m pip show flowguard`. Check its location
++and origin. PyPI has an unrelated namesake. After approval use the [skill](SKILL.md) to install in
++an external virtual environment if needed. Then run `python -m flowguard --version`.
+@@ -43,0 +42,2 @@ appropriate install or explicitly exclude files that the project never intended
++Unsupported readers and observations remain explicit.
++
+@@ -468,3 +468,8 @@ evidence and `show --last --full` for locations, reasons and test IDs.
+-  It can run no project tests. Uncertain test dependencies can cause a wider selection. Inspect
+-  `show --last` for contributing files and reasons. Static results and isolated answers are reusable
+-  only while their evidence matches. A later command checks its own inputs.
++  It can select no tests or expand the set. Inspect `show --last` for files and reasons.
++  Computed pytest declarations remain unverified instead of being executed to obtain dependency facts.
++  A source file that cannot be read or parsed keeps its original error as an unresolved dependency.
++  Stock pytest can collect a flat directory of selected files together.
++  If that path set cannot be verified, pytest collects the original explicit files.
++  Reuse requires matching evidence.
++  If the cache evidence cannot be established, the ordinary check reads and reports the inputs it actually needs.
++  Failure to read or save optional reuse data is reported separately from the verified findings.
+diff --git a/README.md b/README.md
+index fec413773f992be2c708eab8efddd6b75a513013..45443d5421472ea84e28bfd22fbd72a00063117a 100644
+--- a/README.md
++++ b/README.md
+@@ -155 +155 @@ python -m pytest
+-`init` preserves an existing `.flowguard/ci.yml`. In an npm project without pytest tests it can create a static-only CI fragment.
++`init` preserves an existing `.flowguard/ci.yml`. It can write a static-only CI fragment in a project whose tests npm runs and pytest has none of its own.
+diff --git a/docs/intent-guide.md b/docs/intent-guide.md
+index f6b8b2e5ab0d6b37e9dd9182b580653f4e0794fa..6a2636cb1156af34e0372e9e7e85d87ecd5d9d27 100644
+--- a/docs/intent-guide.md
++++ b/docs/intent-guide.md
+@@ -30,2 +30,2 @@ Run ordinary tests and read the final block. If a pipeline truncates output, use
+-`python -m flowguard show --last` and check the run identity. A consumer that closes stdout can end a CLI
+-command quietly. If there are no tests, run `python -m flowguard check --static` and report the untested
++`python -m flowguard show --last` and check the run identity.
++A pipeline consumer that closes standard output can stop the CLI quietly. If there are no tests, run `python -m flowguard check --static` and report the untested
+@@ -77,2 +77,2 @@ the existing `ask`, `fix`, `ignore`, and `leave` decisions retain their behavior
+-The map records literal values only where their syntax and numeric representation are readable. An unsupported
+-value can still supply its source location.
++The static map records literal values only where their source syntax and numeric representation can be read reliably.
++An unsupported value can still supply its source location.
+diff --git a/tests/intent_engine/test_yardstick.py b/tests/intent_engine/test_yardstick.py
+index a277ea5a48bd411d662b726deb659af358ca8eda..512f2dd56825607579724bb8534b3cfa68c373ac 100644
+--- a/tests/intent_engine/test_yardstick.py
++++ b/tests/intent_engine/test_yardstick.py
+@@ -177 +177,2 @@ def test_vitest_reports_compared_copy_inputs_and_counts_argument_only_refusals(v
+-    # A call with an unsupported input and unsupported result still needs its original diagnostic.
++    # The top-level result is supported now. The input remains unsupported, so the same three
++    # calls must stay out of the comparison even though the copies return different values there.
+@@ -182,0 +184,11 @@ def test_vitest_reports_compared_copy_inputs_and_counts_argument_only_refusals(v
++    assert code == 0 and '0 red' in vitest_runs._block(text)[0], text
++    shown = _cli_fixture.last(root)
++    assert shown.count(summary) == 1, shown
++    assert not any(subject.startswith('FORMATTED') for subject in _cli_fixture.unchecked(root)), shown
++
++    # A call with an unsupported input and unsupported result still needs its original diagnostic.
++    vitest_runs._write(root, {
++        'right/label.ts': changed.replace('return null;', 'return [undefined];'),
++        'tests/right.test.ts': right_test.replace('toBe(null)', 'toEqual([undefined])'),
++    })
++    code, text = vitest_runs._vitest(root, vitest_home, '--pool=forks', '--maxWorkers=2')
