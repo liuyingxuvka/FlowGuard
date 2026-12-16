@@ -1,0 +1,23 @@
+{
+  "base_commit": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head_tree": "8f7fa315ac980f41a6c1040b3f49875d57eb9966",
+  "staged_tree": "346e50ef7816e32d0aef82cc6e446d4b422583c7",
+  "sha256": {
+    "materials/adopt/after-win-u0.patch": "b73399d4c20f9ef9591ae489b50dcd264254412076d24f6945f72b07349657e3",
+    "materials/adopt/after-win.tree": "784151ef987ba162aba70b859ff9642330d8b2ad5a9cb8530b82f19565ca5729",
+    "materials/guide-prep/reference.md": "e986bd0e7b51904804a2694e6e84e038c2773caccfa0bb04cbf6fcd3c3742136",
+    "materials/observer-latest/restore-v3.tree": "0656c725888df4a66009575b637d117b293187fcff099852867ed4744e595a2c",
+    "materials/readpath/draft2.patch": "daa0f0cfafb40876d7e680b6ab490d128e55400de75570d9ddd7b31de87d40c3",
+    "materials/readpath/draft2.tree": "8859802ee5c50ae85209afd6ae22a40e73abd49eb227093768ba3ed67c1af8fd",
+    "materials/returns/after-win-u0.patch": "f1b21c71817243f7b78c865fe3261b9a55f0d93257285d73ac8cadae66d41fcb",
+    "materials/returns/after-win.tree": "b32578b2ae24b1530da99673c8b66220b5f8c61c7027a816dd4ad731179df0b2",
+    "materials/upgrade-prep/restore.md": "50bcf5cd3065b5621ca6eb7ced74edd3fda11a633d5045ff3d4f78b68ed9b2eb",
+    "materials/upgrade-prep/skill-candidate.md": "033f890a9505472a59dcc618550110bb3ddac9f1f3b40952b1d74b7ddcd923e1",
+    "materials/upgrade-prep/upgrade-draft-u0.patch": "632aa210ce0cd61a9c4ab54fc19ff00287db3c391df02ae6ef0eceb9f54421cb",
+    "materials/upgrade-prep/upgrade-draft.tree": "8ec9f02fcab5acba8181a4eca84b289bd32096daf1f3ede09b4fdd2eab389fa2",
+    "materials/webroute/after-win-u0.patch": "baebe2de85a1fa4837fd4b1feaf1575f2b74ae3e2b0d523660a29e4ea1849315",
+    "materials/webroute/after-win.tree": "50b5f203b57004c91e793a014e375f067c732a728e3ad2d5303994c1cef21c7f",
+    "recover-index.py": "786beea45dc30d4b5ac4d48c44e003e56471ddf2e839775009aff5c68272b867"
+  }
+}

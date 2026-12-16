@@ -1,0 +1,255 @@
+diff --git a/flowguard/intent/anchors.py b/flowguard/intent/anchors.py
+index 3dfa6b50df98f48a76bab960f3daf218c1f10412..19e90237b832c34b26955120c9928ae83afafd11 100644
+--- a/flowguard/intent/anchors.py
++++ b/flowguard/intent/anchors.py
+@@ -852,9 +852,18 @@ def _slice_gate(root, file, module, raw, entries):
+ 
+ def _source(root, anchor):
+     path = Path(root) / anchor.file
+-    if not anchor.source_digest or content_digest(path) != anchor.source_digest:
++    return _parse_anchor(path, anchor, _anchor_bytes(path, anchor))
++
++
++def _anchor_bytes(path, anchor):
++    raw = path.read_bytes() if anchor.source_digest else None
++    if raw is None or content_digest(path, data=raw) != anchor.source_digest:
+         raise ValueError(f'{anchor.target}: anchor source changed; rebuild the map')
+-    text = read_source(path)
++    return raw
++
++
++def _parse_anchor(path, anchor, raw):
++    text = read_source(path, data=raw)
+     tree = ast.parse(text, str(path))
+     current = source_facts(tree, text, anchor.module, anchor.file, source_digest=anchor.source_digest,
+                            is_test=anchor.source_role == 'test' or is_test_file(anchor.file) or anchor.file.endswith('conftest.py'))
+@@ -1039,16 +1048,17 @@ def _observe_verified(root, anchor, values, *, preparation=None):
+     try:
+         # The digest is checked on every call; the parse and the comment check once per session and digest.
+         source_file = Path(root) / anchor.file
+-        digest = content_digest(source_file)
++        raw = _anchor_bytes(source_file, anchor)
++        digest = anchor.source_digest
+         key = ('source', str(root), anchor, digest)
+         if preparation is None:
+-            path, tree, function = _session_fact(key, lambda: _source(root, anchor))
++            path, tree, function = _session_fact(key, lambda: _parse_anchor(source_file, anchor, raw))
+         else:
+             # Only share static, content-checked preparation across standalone native observations. Imports,
+             # loaded module state and every actual function call are evaluated separately for each input.
+             key += (source_file.resolve(),)
+             if key not in preparation.sources:
+-                preparation.sources[key] = _source(root, anchor)
++                preparation.sources[key] = _parse_anchor(source_file, anchor, raw)
+             path, tree, function = preparation.sources[key]
+     except (ValueError, SyntaxError, OSError) as error:
+         return Observation('red', reasons=(str(error),), anchor=anchor.target)
+diff --git a/flowguard/structure/roots.py b/flowguard/structure/roots.py
+index 6a84f8b0f480e378d0b049f382e922684781fa8e..861d2bc09c26eeee595480056aa23116c55193d8 100644
+--- a/flowguard/structure/roots.py
++++ b/flowguard/structure/roots.py
+@@ -21,7 +21,7 @@ PATH_FUNCS = {"abspath", "realpath", "normpath", "str", "fspath", "Path", "PureP
+ 
+ 
+ # What config_roots reads of a pyproject.toml's packaging and pytest tables: each dotted key under `tool.<section>` with
+-# the TOML type it reads there, which `store.project_config` judges.
++# the TOML type it reads there, which the shared configuration reader judges.
+ PACKAGING = {"setuptools": {"packages.find": "a table", "packages.find.where": "an array of strings",
+                             "package-dir": "a table"},
+              "poetry": {"packages": "an array"},
+@@ -30,12 +30,12 @@ PACKAGING = {"setuptools": {"packages.find": "a table", "packages.find.where": "
+ 
+ def _tool(root: Path, rel: str) -> dict:
+     """{section: its table} of PACKAGING's sections in the pyproject.toml `rel` (the project's own or a package's below
+-    it), read as every reader of a pyproject.toml reads one (`store.project_config(path=)`): bytes that are no UTF-8
++    it), read as every reader of a pyproject.toml reads one (`store._project_sections`): bytes that are no UTF-8
+     text or no TOML, or a table or key of PACKAGING of another type, raise UnreadableConfig naming `rel` with what is
+     wrong (`pkg/pyproject.toml: tool.setuptools is a string (not a table)`), never a traceback of the `.get` chain or a
+     file read as empty; a file that cannot be opened raises its OSError."""
+-    from .store import project_config
+-    return {section: project_config(root, section=section, keys=keys, path=rel) for section, keys in PACKAGING.items()}
++    from .store import _project_sections
++    return _project_sections(root, rel, PACKAGING)
+ 
+ 
+ def _norm(base: str, value: str) -> str | None:
+diff --git a/flowguard/structure/store.py b/flowguard/structure/store.py
+index ae512e51b64c35ea2330ad3925700716e01afe2b..091d6be5b28d54f71dffd73ac375e16365caea96 100644
+--- a/flowguard/structure/store.py
++++ b/flowguard/structure/store.py
+@@ -422,20 +422,30 @@ def project_config(root: Path, *, section='flowguard', data=None, keys=None, pat
+     one there never stops it. An active reader of a retired setting gets RemovedConfigKey and a migration step.
+     Historical reads keep the old value and check its old type when requested. A file that cannot be opened raises
+     its OSError."""
++    return _project_sections(root, path, {section: keys}, data=data)[section]
++
++
++def _project_sections(root, path, sections, *, data=None):
++    """Check related tables against one read of the file, without sharing across calls."""
+     import tomllib
+     subject = 'baseline pyproject.toml'
+     if data is None:
+         subject, path = path, Path(root) / path
+         if not path.exists() and not path.is_symlink():
+-            return {}
++            return {section: {} for section in sections}
+     try:
+         document = tomllib.loads(data.decode('utf-8-sig') if data is not None else path.read_text(encoding='utf-8-sig'))
+     except UnicodeDecodeError as error:
+         raise UnreadableConfig(f'{subject} is no UTF-8 text: {error}') from error
+     except tomllib.TOMLDecodeError as error:
+         raise UnreadableConfig(f'{subject} does not parse: {error}') from error
++    return {name: _section(document, subject, name, keys, historical=data is not None)
++            for name, keys in sections.items()}
++
++
++def _section(document, subject, section, keys, *, historical):
+     if section == 'flowguard':
+-        types = FLOWGUARD_KEYS if data is None else _HISTORICAL_FLOWGUARD_KEYS
++        types = FLOWGUARD_KEYS if not historical else _HISTORICAL_FLOWGUARD_KEYS
+         judged = types if keys is None else {key: types[key] for key in keys if key in types}
+     else:
+         judged = keys if keys is not None else {}
+@@ -443,7 +453,7 @@ def project_config(root: Path, *, section='flowguard', data=None, keys=None, pat
+         raise UnreadableConfig(f'{subject}: {problem}')
+     settings = document.get('tool', {}).get(section, {})
+     read = None if keys is None else {key.partition('.')[0] for key in keys}
+-    if section == 'flowguard' and data is None and 'check_lines' in settings and (read is None or 'check_lines' in read):
++    if section == 'flowguard' and not historical and 'check_lines' in settings and (read is None or 'check_lines' in read):
+         raise RemovedConfigKey(f'{subject}: unknown key check_lines was removed in 8.0 -> remove the key, rerun the '
+                                'check, then use python -m flowguard show --last --full to see all findings')
+     return settings if read is None else {key: value for key, value in settings.items() if key in read}
+diff --git a/tests/intent_engine/test_anchors.py b/tests/intent_engine/test_anchors.py
+index bc60d2f23b734390615fe0af6ad4b0cb55938a2e..37162fbebc907359bd791d8991ad3cb662819758 100644
+--- a/tests/intent_engine/test_anchors.py
++++ b/tests/intent_engine/test_anchors.py
+@@ -41,6 +41,30 @@ def eligible(age: int, active: bool) -> bool:
+ '''
+ 
+ 
++def test_observation_parses_the_bytes_it_checked_and_rechecks_each_input(tmp_path, monkeypatch):
++    root, index = source(tmp_path, GOOD)
++    anchor, = index.entries
++    path = root / anchor.file
++    reads = []
++    original = Path.read_bytes
++
++    def read(file):
++        if file == path:
++            reads.append(file)
++        return original(file)
++
++    monkeypatch.setattr(Path, 'read_bytes', read)
++    with A._execution_session(root):
++        # Stop after the verified parse, before importing any code.
++        for count in (1, 2):
++            assert A.observe(root, anchor, {}).reasons == ('observation fields differ from the real anchor parameters',)
++            assert reads == [path] * count
++        path.write_text(GOOD.replace('18', '19'), encoding='utf-8')
++        result = A.observe(root, anchor, {})
++        assert result.status == 'red' and 'anchor source changed' in result.reasons[0]
++        assert reads == [path] * 3
++
++
+ def test_single_map_fact_path_and_warm_comment_identity(tmp_path):
+     root, direct = source(tmp_path, GOOD)
+     with closing(build(root, tmp_path / 'map.sqlite', workers=1)) as graph:
+diff --git a/tests/intent_engine/test_vitest_adapter.py b/tests/intent_engine/test_vitest_adapter.py
+index 692f6ed0e46a3e10bead14200a9eda298519bd75..be52eca8b26c9d213d9895e749599daf14c0075d 100644
+--- a/tests/intent_engine/test_vitest_adapter.py
++++ b/tests/intent_engine/test_vitest_adapter.py
+@@ -11,6 +11,7 @@ import shutil
+ import stat
+ import subprocess
+ import sys
++import tempfile
+ import textwrap
+ from pathlib import Path
+ 
+@@ -1639,25 +1640,25 @@ def worker_evidence(vitest_home, tmp_path, monkeypatch):
+     })
+     assert _flowguard(root, 'init')[0] == 0
+     _commit(root, message='wired evidence fixture')
+-    messages = tmp_path / 'worker.jsonl'
+     audit = root / 'audit.log'
+     _write(tmp_path, {'sitecustomize.py': '''
+         import io
+         import os
+         import sys
+-        from pathlib import Path
++        from tempfile import NamedTemporaryFile
+ 
+         if '--worker-verdict' in sys.argv:
+             raw = sys.stdin.buffer.read()
+-            with Path(os.environ['FLOWGUARD_TEST_WORKER_STDIN']).open('ab') as stream:
+-                stream.write(raw + b'\\n')
++            # Inherited projects can report concurrently. On Windows two appends can write at the same offset.
++            with NamedTemporaryFile(dir=os.environ['FLOWGUARD_TEST_WORKER_STDIN'], delete=False) as stream:
++                stream.write(raw)
+             sys.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8')
+     '''})
+-    monkeypatch.setenv('FLOWGUARD_TEST_WORKER_STDIN', str(messages))
+     monkeypatch.setenv('PYTHONPATH', str(tmp_path) + os.pathsep + os.environ.get('PYTHONPATH', ''))
+ 
+     def run(*arguments, expected_reports=1, retained_leases=0):
+-        messages.unlink(missing_ok=True)
++        messages = Path(tempfile.mkdtemp(dir=tmp_path))
++        monkeypatch.setenv('FLOWGUARD_TEST_WORKER_STDIN', str(messages))
+         audit.unlink(missing_ok=True)
+         earlier_leases = _lease_rows(root) if (root / '.flowguard/cache/task.sqlite').is_file() else []
+         invocation = [_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--reporter=json', *arguments]
+@@ -1668,7 +1669,7 @@ def worker_evidence(vitest_home, tmp_path, monkeypatch):
+         block = _cli_fixture.block(stderr.rstrip())
+         native = json.loads(result.stdout)
+         assert 'flowguardSessionVerdict' not in result.stdout and 'flowguardObservationFaults' not in result.stdout
+-        envelopes = list(map(json.loads, messages.read_bytes().splitlines()))
++        envelopes = [json.loads(message.read_bytes()) for message in messages.iterdir()]
+         assert len(envelopes) == expected_reports, envelopes
+         evidence = envelopes[0]
+         assert envelopes == [evidence] * expected_reports, envelopes
+diff --git a/tests/structure/test_reading.py b/tests/structure/test_reading.py
+index bae78d8dbd8904a2fbecd2e24d8a2523a3b5ed71..1551fbbcac7ee8d73c3167132b4608ccdc93c561 100644
+--- a/tests/structure/test_reading.py
++++ b/tests/structure/test_reading.py
+@@ -154,7 +154,7 @@ def test_a_packages_own_pyproject_is_read_by_the_same_reader_and_one_it_cannot_r
+     # chains, catching only OSError and TOMLDecodeError: Latin-1 bytes escaped as a bare UnicodeDecodeError naming no
+     # file, `[tool] setuptools = "x"` as `AttributeError: 'str' object has no attribute 'get'`, and a file that did not
+     # parse was read as empty, its roots silently missing. Each pyproject.toml's packaging and pytest tables are read
+-    # by `store.project_config(path=)`, which judges each table and key config_roots reads and names the file.
++    # by `store._project_sections`, which judges each table and key config_roots reads and names the file.
+     import pytest
+     from flowguard.structure import roots
+     from flowguard.structure.store import UnreadableConfig
+@@ -197,6 +197,32 @@ def test_a_packages_own_pyproject_is_read_by_the_same_reader_and_one_it_cannot_r
+         assert roots.config_roots(tmp_path, ['pkg/pyproject.toml']) == found, raw
+ 
+ 
++def test_packaging_sections_share_one_read_but_never_an_earlier_file(tmp_path, monkeypatch):
++    from pathlib import Path
++    import pytest
++    from flowguard.structure import roots
++    from flowguard.structure.store import UnreadableConfig
++
++    path = tmp_path / 'pyproject.toml'
++    path.write_text('[tool.pytest.ini_options]\npythonpath = ["app"]\n', encoding='utf-8')
++    original = Path.read_text
++    reads = []
++
++    def read(file, *args, **kwargs):
++        if file == path:
++            reads.append(file)
++        return original(file, *args, **kwargs)
++
++    monkeypatch.setattr(Path, 'read_text', read)
++    assert roots._tool(tmp_path, path.name) == {
++        'setuptools': {}, 'poetry': {}, 'pytest': {'ini_options': {'pythonpath': ['app']}}}
++    assert reads == [path]
++    path.write_text('[tool.poetry]\npackages = 1\n', encoding='utf-8')
++    with pytest.raises(UnreadableConfig, match=r'pyproject\.toml: tool\.poetry\.packages'):
++        roots._tool(tmp_path, path.name)
++    assert reads == [path, path]
++
++
+ def test_only_an_absent_pyproject_uses_empty_settings(tmp_path, monkeypatch):
+     import tomllib
+     import pytest
