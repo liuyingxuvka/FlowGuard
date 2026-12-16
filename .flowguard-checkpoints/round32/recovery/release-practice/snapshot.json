@@ -1,0 +1,15 @@
+{
+  "base_commit": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head": "eaf214d8a0f191cdb32573a6423ac01a7883f650",
+  "source_head_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "staged_tree": "b238f7422c44dc3ab29b471a106b146e8027cf10",
+  "sha256": {
+    "materials/coverage-feedback/extended6.jobexit": "9799f365458d4db3c8a75ba704411420684f9252ee6c69bc8e34554ba5c9dbfa",
+    "materials/delivery-preview/installed7.log": "ddab26466a9a58509ca3083c69178dd8d0c7efa05e2e8d2311a584caec191ef7",
+    "materials/delivery-preview/preview1/skill.log": "ddab26466a9a58509ca3083c69178dd8d0c7efa05e2e8d2311a584caec191ef7",
+    "materials/delivery-preview/seven.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/delivery-preview/try-again.jobexit": "8519ea764188d1271267653b0e80247a3e71323d5043b33a8591c6145437ab66",
+    "materials/delivery-preview/verify.py": "34679d213afbc8ac822c0cdd387dbd106c4705d3d765f8cc52a147e82df4ae33",
+    "recover-index.py": "3f408aa3babe5b778a1efff74872a67c9c0b0f3aad7c19200b7d5df78197e37b"
+  }
+}
