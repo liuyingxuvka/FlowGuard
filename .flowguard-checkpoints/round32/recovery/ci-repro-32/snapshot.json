@@ -1,0 +1,13 @@
+{
+  "base_commit": "5d64ab02bd9ccff7ddee9827c98e863a16348be7",
+  "source_head": "5d64ab02bd9ccff7ddee9827c98e863a16348be7",
+  "source_head_tree": "7b20b4951b6a8133c5d5223c2b3cde29550e5aed",
+  "staged_tree": "fa19144456dc8b544a7fa2e32faf3957adb879e8",
+  "sha256": {
+    "materials/check-example/dev-pinned.patch": "50b9a4e69354bd7dee4593443bdf11dda517315b3caf9e07fc99711cb70091fc",
+    "materials/check-example/dev-pinned.tree": "374adaa3d5e98b7c2e4b21c8c61d8fcfe9ff4a3909ba4d19d125b62bbbd65214",
+    "materials/check-example/second.patch": "21436cb2af2215a87ebb8838f39bf192ae41d5cee4b4dbe4ff10a65933fe7142",
+    "materials/check-example/second.tree": "63d06fbcb3b21a8a73431c4112edcb2ae936cdbb278187102d4d51c36202e55d",
+    "recover-index.py": "ac5b66245518f13c88091e07533cca5e0efea5e1349476892d669308aa66bd05"
+  }
+}

@@ -1,0 +1,271 @@
+diff --git a/README.md b/README.md
+index 28c2b862201993c091de95d4105f60881ce663d4..21a42a29d5a38718b159913fa9f6527e26c37a6b 100644
+--- a/README.md
++++ b/README.md
+@@ -91,9 +91,10 @@ red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch
+ red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
+ ```
+ 
+-The demo then removes the fallback and switches to tests of the grace period and positive fees.
+-It runs four variations with these same tests. If both copies charge 6, they agree.
+-An independent expectation of 4 catches that mistake. Once the requirement changes to 6, both checks pass.
++[CI example](./examples/fee-drift-demo/README.md) · [中文说明](./examples/fee-drift-demo/README.zh-CN.md)
++
++Four variants test only the grace period and positive fees.
++Both copies can charge 6 and violate a separate rule requiring 4. Change the rule to 6 and both checks pass.
+ 
+ > **An example of how your AI could explain it**
+ > *“The two tests passed. For a bill five days overdue, checkout adds 4 and the CSV job adds 6. The new helper can hide an error by returning 0.”*
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 335912e7278ec57317d4b7c1564757260144641d..1a8b0367da5dbfc37040c1379f27700a2a7c4567 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -91,7 +91,9 @@ red: ledger: Form cannot be registered: batch/fees.py:13 except Exception (batch
+ red: same LATE_FEE: on days=5: the reference checkout/fees.py:late_fee returns 4, batch/fees.py:export_fee returns 6 -> make batch/fees.py:export_fee agree with the reference
+ ```
+ 
+-接下来的演示移除吞错函数，换成只查宽限期和费用是否为正的测试，用这组测试对照四种改法。两边都收 6 元，彼此就对得上。只有独立写明“应收 4 元”的检查能抓到这处错误。等要求真的改为 6 元，两项检查才都通过。
++[English](./examples/fee-drift-demo/README.md) · [自动检查示例](./examples/fee-drift-demo/README.zh-CN.md)
++
++四种改法只测宽限期和费用是否为正。两边收 6 元，结果一致却违反应收 4 元的要求。要求改为 6 元，两项才都通过。
+ 
+ > **AI 可以这样用大白话汇报**
+ > *“这两个测试都通过了。同一笔逾期 5 天的账单，结账加 4，CSV 导出却加 6。新加的函数会把错误当成数字 0。”*
+diff --git a/examples/fee-drift-demo/README.md b/examples/fee-drift-demo/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea008419086e1d56bc59727e29bb7c2238690d85
+--- /dev/null
++++ b/examples/fee-drift-demo/README.md
+@@ -0,0 +1,66 @@
++# What did a green CI run actually check?
++
++[中文](README.zh-CN.md) · [Run the example](run_demo.py)
++
++A new project can use FlowGuard to flag risks in existing code, such as broad exception
++handlers that may hide errors. Your team identifies the business decisions that matter.
++Record a decision once and the next developer or AI assistant can check it without the original chat.
++
++## One change, two test selections
++
++For example, the team marks two independent calculations with `same LATE_FEE`.
++Both must charge the same amount. Someone changes only the offline rate.
++The first two runs below use **identical code**. Only the selected tests change.
++
++| | Unrelated test | Fee tests |
++| --- | --- | --- |
++| Ordinary pytest results | 1 passed | 2 passed |
++| Did FlowGuard compare the two calculations? | No. No fee inputs were recorded. | Yes. At five days the results were 4 and 6. |
++| CI test step | **Pass** · exit 0 | **Fail** · exit 1 |
++| What should the AI do? | Run the linked tests before claiming coverage. | Check the decision and repair the drift. |
++
++For the third run we restore the rate and add a direct test that **each** result must be 4.
++Two implementations can agree and still both be wrong.
++
++## Reproduce it
++
++From this checkout, in a separate Python 3.11+ environment with Git available, run
++
++```bash
++python -m pip install -e .
++python examples/fee-drift-demo/run_demo.py
++```
++
++The [script](run_demo.py) works in a temporary repository. Its first example also shows an
++exception handler. The following comparison isolates just the rate change. These are the
++demo's summary lines for the three real pytest runs.
++
++```text
++LATE_FEE | unrelated test | not compared (no inputs) | exit 0
++LATE_FEE | fee tests      | mismatch (4 vs 6)        | exit 1
++LATE_FEE | after repair   | confirmed (4 vs 4)       | exit 0
++```
++
++The demo expects the middle run to fail. It exits successfully only if it reproduces the
++expected results. The last row has a test for this specific invoice. It says nothing
++about untested inputs or other business rules.
++
++## In your own CI
++
++For a project with FlowGuard enabled, use a GitHub Actions `pull_request` job.
++Set `fetch-depth: 0` on its checkout step so the base commit is available.
++After installing project and test dependencies, run these steps in the same directory.
++The demo simulates test selection locally and uses the commit before the edit as its base.
++
++```yaml
++- name: Run project tests
++  run: python -m pytest -q --flowguard-base "${{ github.event.pull_request.base.sha }}"
++- name: Show the FlowGuard report even if tests failed
++  if: ${{ !cancelled() }}
++  run: python -m flowguard show --last --full
++```
++
++Keep the test step's exit status. Check that the report belongs to this run.
++`not compared` or `not checked in this run` identifies missing evidence.
++Inspect those gaps even on green runs. A skipped pytest test and a missing comparison
++are different things. The report does not measure a percentage of all business rules.
+diff --git a/examples/fee-drift-demo/README.zh-CN.md b/examples/fee-drift-demo/README.zh-CN.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..31d978b4066c4466311dcc481617d4667862fa95
+--- /dev/null
++++ b/examples/fee-drift-demo/README.zh-CN.md
+@@ -0,0 +1,62 @@
++# 自动检查全绿，究竟查到了什么？
++
++[English](README.md) · [演示脚本](run_demo.py)
++
++第一天接入，FlowGuard 就能提示现有代码里的风险，例如捕获范围太宽、可能掩盖错误的异常处理。
++项目特有的业务要求需要团队说明。把重要决定和代码关联起来，以后换了开发者或 AI，
++即使没有当时的聊天记录，也能按原来的决定核对。
++
++## 一处改动，两种测试选择
++
++举个例子，团队用 `same LATE_FEE` 标明两处独立计算必须得出相同费用。
++后来有人只改了离线出账的费率。下面两次运行的**代码完全相同**，只改变选中的测试。
++
++| | 只跑无关测试 | 运行计费测试 |
++| --- | --- | --- |
++| 普通测试结果 | 1 项通过 | 2 项通过 |
++| FlowGuard 核对了两处计算吗？ | 没有。没记录到计费输入。 | 核对了。同样逾期 5 天，一边收 4，另一边收 6。 |
++| 自动检查的测试步骤 | **通过** · 退出码 0 | **失败** · 退出码 1 |
++| AI 应该怎么做？ | 补跑相关测试，不能声称已核实。 | 查原决定，修正不一致。 |
++
++第三次运行前，我们恢复了费率，又加了一个测试，直接核对**两边各自都应收 4**。
++即使两边结果相同，也可能一起算错。
++
++## 亲自复现
++
++在这份源码的根目录，使用独立的 Python 3.11 或更高版本环境，确保能使用 Git，然后运行
++
++```bash
++python -m pip install -e .
++python examples/fee-drift-demo/run_demo.py
++```
++
++[演示脚本](run_demo.py)只在临时仓库里操作。开头的例子还包含异常处理问题，下面这组对照单独看费率改动。
++这是演示脚本根据三次实际测试打印的摘要。
++
++```text
++LATE_FEE | unrelated test | not compared (no inputs) | exit 0
++LATE_FEE | fee tests      | mismatch (4 vs 6)        | exit 1
++LATE_FEE | after repair   | confirmed (4 vs 4)       | exit 0
++```
++
++中间那次失败是预期结果。只有复现出预期结果，演示脚本才会成功退出。
++最后一行有针对这张账单的测试，其他输入和业务要求仍需各自的证据。
++
++## 放到自己的自动检查里
++
++项目已接入 FlowGuard 时，在 GitHub Actions 的 `pull_request` 任务中，
++给取回代码的步骤设置 `fetch-depth: 0`，确保能读到目标分支的基准提交。
++安装项目和测试依赖后，在同一个工作目录运行下面两步。
++演示在本地模拟选择测试，使用改动前的提交作为对照。
++
++```yaml
++- name: Run project tests
++  run: python -m pytest -q --flowguard-base "${{ github.event.pull_request.base.sha }}"
++- name: Show the FlowGuard report even if tests failed
++  if: ${{ !cancelled() }}
++  run: python -m flowguard show --last --full
++```
++
++保留测试步骤的退出状态，确认看到的是本次报告。即使检查全绿，也要核实
++`not compared` 或 `not checked in this run` 指出的缺口。普通测试被跳过和某条约定没核对是两件事。
++这份报告无法给出所有业务规则的覆盖百分比。
+diff --git a/examples/fee-drift-demo/run_demo.py b/examples/fee-drift-demo/run_demo.py
+index 021697123792430e36d17577997f1f778162db34..2d7c265a024f1129991b0608f0c2dd3369d346bf 100644
+--- a/examples/fee-drift-demo/run_demo.py
++++ b/examples/fee-drift-demo/run_demo.py
+@@ -34,7 +34,8 @@ def invoice_row(invoice: str, days: int) -> str:
+     return f"{invoice},{export_fee(days)}"
+ """
+ 
+-DRIFTED_EXPORT = BATCH_EXPORT.replace("days - 3) * 2", "days - 3) * 3") + """
++REPRICED_EXPORT = BATCH_EXPORT.replace("days - 3) * 2", "days - 3) * 3")
++DRIFTED_EXPORT = REPRICED_EXPORT + """
+ 
+ def safe_parse_days(raw: str) -> int:
+     try:
+@@ -106,6 +107,50 @@ def compare_amounts(root, run):
+               f"copies {'agree' if agree else 'differ'}, requirement {'pass' if correct else 'fail'}")
+ 
+ 
++def compare_ci_runs(root: Path, run) -> None:
++    """Vary only test selection, then repair the edit and assert the actual amounts."""
++    py = sys.executable
++    base = run("git", "rev-parse", "HEAD").stdout.strip()
++    export = root / "batch" / "fees.py"
++    export.write_text(REPRICED_EXPORT, encoding="utf-8")
++    (root / "test_runtime.py").write_text(
++        "import sys\n\ndef test_supported_python():\n    assert sys.version_info >= (3, 11)\n", encoding="utf-8"
++    )
++
++    run("git", "add", "batch/fees.py", "test_runtime.py")
++    run("git", "commit", "-qm", "Change just one rate and add an unrelated runtime test")
++
++    def check(selection, expected_exit, passed, evidence):
++        result = run(py, "-m", "pytest", "-q", "--color=no", "--flowguard-base", base, selection, check=False)
++        details = run(py, "-m", "flowguard", "show", "--last", "--full").stdout
++        if (result.returncode != expected_exit or f"{passed} passed" not in result.stdout
++                or not all(item in details for item in evidence)):
++            raise RuntimeError(result.stdout + result.stderr + details)
++        return details
++
++    print("\n=== One agreement under different CI test selections ===")
++    check("test_runtime.py", 0, 1, ("not compared: LATE_FEE", "no recorded JSON inputs"))
++    print("LATE_FEE | unrelated test | not compared (no inputs) | exit 0")
++    check("test_fees.py", 1, 2, ("red: same LATE_FEE: on days=5:",
++                                 "checkout/fees.py:late_fee returns 4", "batch/fees.py:export_fee returns 6"))
++    print("LATE_FEE | fee tests      | mismatch (4 vs 6)        | exit 1")
++
++    export.write_text(BATCH_EXPORT, encoding="utf-8")
++    # A green exit alone says nothing about the amount. Check both public results explicitly.
++    (root / "test_fees.py").write_text(TEST_FEES + """
++
++def test_both_amounts_on_day_five():
++    assert invoice_total(100, days=5) - 100 == 4
++    assert invoice_row("INV-42", days=5) == "INV-42,4"
++""", encoding="utf-8")
++    run("git", "add", "batch/fees.py", "test_fees.py")
++    run("git", "commit", "-qm", "Restore the rate and pin both results for day five")
++    details = check("test_fees.py", 0, 3, ("0 red",))
++    if "not compared: LATE_FEE" in details or "not checked in this run:" in details:
++        raise RuntimeError(details)
++    print("LATE_FEE | after repair   | confirmed (4 vs 4)       | exit 0")
++
++
+ def main() -> int:
+     py = sys.executable
+     # Git hooks can pass the caller's repository through the environment.
+@@ -175,6 +220,7 @@ def main() -> int:
+                 and sum(line.startswith("red: ") for line in report.splitlines()) == 2
+                 and not any(part in guarded.stdout + receipt.stdout for part in absent)
+                 and receipt.returncode == 0 and all(part in receipt.stdout for part in findings)):
++            compare_ci_runs(root, run)
+             compare_amounts(root, run)
+             return 0
+         print(baseline.stderr + native.stderr + guarded.stderr + receipt.stderr, end="", file=sys.stderr)
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index 9d007dacf0bac50a97f7e1d41bceadfd37d71d57..b9cef11a7add5e61918b56d641d4edbb61d2eb1d 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -297,6 +297,20 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
+         "rates 3/3, expected 4: ordinary pass, copies agree, requirement fail",
+         "rates 3/3, expected 6: ordinary pass, copies agree, requirement pass",
+     ]
++    # The same changed rate under two test selections, followed by a checked repair.
++    comparison = [
++        "LATE_FEE | unrelated test | not compared (no inputs) | exit 0",
++        "LATE_FEE | fee tests      | mismatch (4 vs 6)        | exit 1",
++        "LATE_FEE | after repair   | confirmed (4 vs 4)       | exit 0",
++    ]
++    assert [line for line in result.stdout.splitlines() if line.startswith("LATE_FEE |")] == comparison
++    for guide in ("README.md", "README.zh-CN.md"):
++        page = (demo.parent / guide).read_text(encoding="utf-8")
++        assert "\n".join(comparison) in page
++        assert "python examples/fee-drift-demo/run_demo.py" in page
++        assert "fetch-depth: 0" in page and '--flowguard-base "${{ github.event.pull_request.base.sha }}"' in page
++        assert "if: ${{ !cancelled() }}" in page
++        assert "python -m flowguard show --last --full" in page
+     for name in ('README.md', 'README.zh-CN.md'):
+         text = (ROOT / name).read_text(encoding='utf-8')
+         excerpts = re.findall(r'```console\n(.*?)\n```', text, re.S)
