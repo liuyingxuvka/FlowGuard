@@ -569,6 +569,7 @@ def review_expiry_count(count):
     return f'{count} review{"s" if count != 1 else ""} expired' if count else ''
 
 
+# flowguard: rule standing-backlog
 def standing_backlog(structure, legacy=None, *, expired=()):
     """One snapshot of open structure issues (ID and short name, priority order) and unreviewed legacy fallbacks.
 
@@ -632,6 +633,7 @@ def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
     return words()
 
 
+# flowguard: rule standing-backlog
 def _standing_line(snapshot, shown, width=WIDTH, *, examples=True):
     lead = f'before: {STANDING_BACKLOG}: '
     end = f' -> {BACKLOG_STEP}'

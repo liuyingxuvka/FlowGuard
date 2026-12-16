@@ -103,6 +103,7 @@ def _standing(output, *, structure, fallbacks):
     return lines, summary
 
 
+# flowguard: rule standing-backlog
 @pytest.mark.parametrize('first', ['pytest', 'static'])
 def test_fresh_and_warm_checks_count_the_same_standing_backlog(backlog_project, first):
     root = backlog_project
@@ -117,6 +118,7 @@ def test_fresh_and_warm_checks_count_the_same_standing_backlog(backlog_project, 
     assert not _git(root, 'status', '--porcelain'), output
 
 
+# flowguard: rule standing-backlog
 @pytest.mark.parametrize('route', ['pytest', 'static'])
 def test_a_new_red_and_standing_backlog_share_the_same_run(backlog_project, route):
     root = backlog_project
@@ -162,6 +164,7 @@ def test_touched_structure_is_listed_once_and_counts_shrink_after_repair_or_revi
     assert '1 empty' in summary and 'broad except' not in summary and 'substitute' not in summary, summary
 
 
+# flowguard: rule standing-backlog
 def test_backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed(tmp_path):
     root = _commit(tmp_path, {
         'pyproject.toml': TESTS,
@@ -445,6 +448,7 @@ def test_review_append_preserves_the_catalog_when_encoding_fails(backlog_project
     assert known['control-labels']['evidence'] == evidence
 
 
+# flowguard: rule standing-backlog
 def test_vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filtered(vitest_home):
     from flowguard.intent.signals import MAP_CHECKS_NOT_RUN
     from tests.intent_engine.test_vitest_adapter import VITEST, _vitest

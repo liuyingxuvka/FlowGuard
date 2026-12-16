@@ -3236,6 +3236,7 @@ def _junit_session(session, state):
                                                        {}, outcome, longrepr, when))
 
 
+# flowguard: rule session-finish-error
 def finish_verified(session, exitstatus):
     """The session's verdict and its records; then the block's text with its final time (`_final`, already taken where
     the transaction kept the run for show --last), whose lines junit's flowguard::session case carries.

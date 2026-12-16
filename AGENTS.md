@@ -3,6 +3,13 @@
 FlowGuard finds existing decisions and checks necessary copies against one executable rule.
 Ordinary edits do not need an intent model or a separate task record.
 
+<!-- flowguard:owner-start -->
+FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, one marked doc comes from that document.
+- Communicate with the owner in Chinese. (rule.chinese-conversation; owner R58: "你用中文跟我交流，怎么刚才又给我写了一大堆英文？")
+- Explain things to the owner in plain everyday Chinese they understand: short sentences, what was done, what comes next and what it means for them, without internal ids, file names, code terms or English jargon unless the owner asks for them. (rule.plain-words; owner R20261208-bc24: "能不能用我听得懂的话说？")
+- Do not time FlowGuard runs. (rule.no-timing; owner R20261209-99a2: "完全别计时了")
+- The goal is to keep only the main branch: merge what belongs there and remove branches no longer needed. (rule.keep-main; owner R110: "我们最终的目标是只留一下主分支一直")
+<!-- flowguard:owner-end -->
 <!-- flowguard:start -->
 ## FlowGuard rules for the project agent
 1. Pipe each task verbatim to `python -m flowguard new-task -`. Read its brief before editing.
@@ -33,8 +40,6 @@ Ordinary edits do not need an intent model or a separate task record.
 - Source equivalence uses `flowguard/map/common.py:normalize_newlines`; binary resources keep exact bytes.
 - Keep generated maps, pytest caches and execution records out of git.
 - Commit in your own words. Add `Request: R<id>` for the stored words the change answers.
-- Talk to the owner in plain everyday Chinese: short sentences, what was done, what comes next and what it
-  means for them; no internal ids, file names, code terms or English jargon unless asked (rule.plain-words).
 - Before publication freeze the source, run the full suite with a virtual environment outside this project,
   and require the complete `ci.yml` on that exact main commit. All Linux Python 3.11/3.13 and Windows
   Python 3.12 jobs must succeed. Do not replace failed or incomplete results with an older success.
