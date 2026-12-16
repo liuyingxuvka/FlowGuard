@@ -1,0 +1,359 @@
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index 9b398e314cd6e7a579f92f875249eb7a1e6553fb..c1a8ee2599064eee932b6c0f966bf5408b2e5999 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -45,30 +45,28 @@ Unsupported readers and observations remain explicit.
+ 
+ ## Setup write inventory
+ 
+-Run `python -m flowguard show AGENTS.md` to preview instruction changes and setup paths. Include the
+-directories, ledger, caches and resolved link targets below in the plan. Inspect `[tool.flowguard]` in
+-`pyproject.toml`, especially `intent`. Review any external destinations. After approval, run
+-`python -m flowguard init` as needed, and `python -m flowguard ledger init` only if missing. Show
+-`git status --short` and `git diff`, listing new files and ignored caches separately. Without Git, list the
+-changes. To undo setup, revert its changes and remove a dedicated install.
++Preview instructions and paths with `python -m flowguard show AGENTS.md`. Check `[tool.flowguard]`
++in `pyproject.toml`, especially `intent`, link targets and external destinations. Include directories,
++ledger and caches below. With approval run `python -m flowguard init` as needed and
++`python -m flowguard ledger init` only if missing. Show `git status --short`, `git diff`, new files
++and ignored caches. Without Git, list changes. Undo by reverting setup and removing the dedicated install.
+ 
+ | Operation | Files and effects |
+ | --- | --- |
+-| `init` instructions | Writes the shared rules block in root `AGENTS.md` and generates the [owner region](#owner-rules-and-open-items) there. Updates an existing FlowGuard rules block in a regular root `CLAUDE.md`. Never creates that file or adds a block to it. |
+-| `init` Python tests | Can write `pyproject.toml`, `conftest.py`, `.flowguard/pytest-enabled`, `tests/test_flowguard_intent.py` and a missing `.flowguard/ci.yml`. Creates `.flowguard/`, `tests/` and the intent folder (default `tests/intent`) as needed. Keeps existing CI fragments. A migration may remove an old registration from `tests/conftest.py` or active pytest settings and delete a generated file containing only that registration. |
+-| `init` npm tests | Can write `flowguard.static.test.mjs` for Vitest or `flowguard.static.test.js` for Jest, change a test script in `package.json` and record the interpreter in `.flowguard/cache/python`. For Vitest it can write `flowguard.vitest.mjs`, update a Vitest/Vite config or add `vitest.config.mjs`. Review printed manual steps for unsupported configs. |
+-| `ledger init` | Writes `.flowguard/ledger.toml` and `.flowguard/cache/ledger-init.json`. It can build the map. Run before editing the code. Commit the ledger. A project with its own equivalent handler list should keep one list. |
+-| `docs` | Rewrites [generated Markdown regions](#documents-generated-files-and-data-files) and refreshes or removes the owner region in an existing `AGENTS.md`. Check the whole diff. It can update several documents. |
+-| Setup reports and checks | The initial baseline report, ledger, task start, lookups and test runs can create or update `.flowguard/cache/`, its `.gitignore`, `map.sqlite`, `task.sqlite` and SQLite journals or temporary files. The cache also holds records of checks, observations and `check-output.txt` for pytest batches. |
+-
+-`init` refuses setup writes through links or outside the project, including creation of an external intent
+-folder. Keep the cache local for setup. `docs` protects `AGENTS.md` and skips vendor instruction files.
+-It can write the in-project target of an ordinary Markdown file link after checking the path. Inspect
+-other commands' configured destinations separately.
+-
+-An agent must read `AGENTS.md` to receive its instructions. If `CLAUDE.md`, `.claude/CLAUDE.md` or
+-`CLAUDE.local.md` exists, look for an advisory about importing the shared file. Check the project's import
+-of `@AGENTS.md` before relying on it. FlowGuard does not add the import.
++| `init` instructions | Writes shared rules and the [owner region](#owner-rules-and-open-items) in root `AGENTS.md`. Only refreshes an existing block in a regular root `CLAUDE.md`. Either file may have a legacy `FlowGuard rules for the project agent` section that setup replaces without markers. Close incomplete blocks first. |
++| `init` Python | May write `pyproject.toml`, `conftest.py`, `.flowguard/pytest-enabled`, `tests/test_flowguard_intent.py` and a missing `.flowguard/ci.yml`. Creates `.flowguard/`, `tests/` and the intent directory (default `tests/intent`) as needed. May remove old registration from `tests/conftest.py` or active pytest settings and delete a generated file containing only that registration. |
++| `init` npm | May write `flowguard.static.test.mjs` (Vitest) or `flowguard.static.test.js` (Jest), edit a `package.json` test script and save the interpreter in `.flowguard/cache/python`. Vitest may need `flowguard.vitest.mjs`, a Vitest/Vite config update or a new `vitest.config.mjs`. Review printed manual steps. |
++| `ledger init` | Writes `.flowguard/ledger.toml` and `.flowguard/cache/ledger-init.json`, possibly building the map. Run before edits. Commit the ledger. Keep only one equivalent handler list. |
++| `docs` | Updates [generated Markdown regions](#documents-generated-files-and-data-files). May create `AGENTS.md` for every-task rules or refresh or remove its owner region. Check the full diff. |
++| Setup and checks | Baselines, ledger, task start, lookups and tests may write `.flowguard/cache/`, its `.gitignore`, `map.sqlite`, `task.sqlite`, SQLite journals and temporary files. The cache holds check results, observations and pytest batch `check-output.txt`. |
++
++Keep setup paths and caches local. `init` refuses linked or external targets, including external intent
++directories. `docs` skips vendor instructions and archived requests and offers. For ordinary Markdown
++links it can update a checked in-project target. Neither writes through hard links. Check other
++commands' destinations separately.
++
++Agents must read `AGENTS.md`. If `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` exists, check
++for import advice. Verify `@AGENTS.md` yourself. FlowGuard never inserts that import.
+ 
+ ### Copy and cache boundaries
+ 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d5f092fa6769d0c4d1a04322ac3cc6057fa5b377..abab1dff11f96bf27f7b8d7161e47a971095249e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -35,6 +35,9 @@
+ 
+ ### Corrections
+ 
++- Setup stops at unclosed shared instructions and preserves the next top-level section.
++  Document updates ignore archived requests and offers, respect the start of a shared rules
++  block and refuse to write through hard links.
+ - A missing shared-instruction refresh can no longer disappear just because the brief is full.
+   Vitest now reports a missing or invalid preparation value instead of substituting zero.
+   Partial and failed runs identify where evidence stops.
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 9d89160d052fb094cb307bdc4b175f47eed9ddac..b7c251d010ce0d8c03f03f93f9042c5b1f8e25b5 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -4857,10 +4857,10 @@ CI_STATIC = '''# Merge these steps into the project CI after installing FlowGuar
+ 
+ 
+ # The owner's repositories carry a level-one block whose commands 4.x no longer has.
+-OWNER_BLOCK = re.compile(r'^# FlowGuard rules for the project agent[ \t]*\r?\n.*?(?=^#{1,6} |^<!-- flowguard:start -->|\Z)',
++OWNER_BLOCK = re.compile(r'^# FlowGuard rules for the project agent[ \t]*\r?\n.*?(?=^ {0,3}#{1,6}(?:[ \t]|\r?$)|^<!-- flowguard:start -->|\Z)',
+                          re.M | re.S)
+ RULES_HEADING = re.compile(r'^## FlowGuard rules for the project agent\s*$', re.M)
+-RULES_SECTION = re.compile(r'^## FlowGuard rules for the project agent\s*\n.*?(?=^## |\Z)', re.M | re.S)
++RULES_SECTION = re.compile(r'^## FlowGuard rules for the project agent[ \t]*\r?\n.*?(?=^ {0,3}#{1,2}(?:[ \t]|\r?$)|\Z)', re.M | re.S)
+ RULES_END = re.compile(r'^ {0,3}<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
+ INLINE_RULES_END = re.compile(r'<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
+ RULES_FILES = ('AGENTS.md', 'CLAUDE.md')
+@@ -4908,9 +4908,12 @@ def _rules_rewritten(content, rules, newline, *, protect_owner=False):
+     visible = _rules_outside_fences(content)
+     if start := RULES_START.search(visible):
+         end = _rules_end(visible, start.end())
++        if end is None or RULES_START.search(visible, start.end(), end.start()):
++            name = 'AGENTS.md' if protect_owner else 'CLAUDE.md'
++            raise ValueError(f'{name}: close the shared rules block with <!-- flowguard:end --> before running init')
+         original = content
+-        updated = rules.rstrip('\r\n') if end else rules
+-        content = replace(content, start.start(), end.end() if end else len(content), updated)
++        updated = rules.rstrip('\r\n')
++        content = replace(content, start.start(), end.end(), updated)
+         if duplicate := OWNER_BLOCK.search(_rules_outside_fences(content)):
+             if protect_owner:
+                 # Translate a duplicate after the refreshed block back to the original file's offsets.
+@@ -4979,7 +4982,7 @@ def _rules_block(content):
+         end = _rules_end(visible, start.end())
+         return content[start.end():end.start()] if end else content[start.end():]
+     if heading := RULES_HEADING.search(visible):
+-        return re.split(r'^## ', visible[heading.end():], maxsplit=1, flags=re.M)[0]
++        return re.split(r'^ {0,3}#{1,2}(?:[ \t]|\r?$)', visible[heading.end():], maxsplit=1, flags=re.M)[0]
+     owner = OWNER_BLOCK.search(visible)
+     return content[owner.start():owner.end()] if owner else None
+ 
+@@ -5132,6 +5135,16 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
+         gap = 0 if not content or content.endswith(newline * 2) else 1 if content.endswith(newline) else 2
+         content += newline * gap + rules
+     content, _ = docs.replace_owner_region(content, region, docs.owner_region_bounds(agents.name, content))
++    claude_update = None
++    if refresh_claude and claude_document is not None:
++        decoded, problem = claude_document
++        if problem:
++            raise ValueError(problem)
++        instructions, claude_bom, claude_encoding = decoded
++        ending = '\r\n' if '\r\n' in instructions else '\n'
++        rewritten, held = _rules_rewritten(instructions, PROJECT_RULES.replace('\n', ending), ending)
++        if held and rewritten != instructions:
++            claude_update = claude_bom + rewritten.encode(claude_encoding)
+     if packages or held_sentinel is None:
+         docs.cache_write_paths(cfg, can_write)
+     if write_fragment:
+@@ -5169,19 +5182,12 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
+     else:
+         agents.write_bytes(bom + content.encode(encoding))
+     notes = _legacy_instructions(content)
+-    if refresh_claude and claude_document is not None:
+-        decoded, problem = claude_document
+-        if problem:
+-            raise ValueError(problem)
+-        instructions, bom, encoding = decoded
+-        ending = '\r\n' if '\r\n' in instructions else '\n'
+-        rewritten, held = _rules_rewritten(instructions, PROJECT_RULES.replace('\n', ending), ending)
+-        if held and rewritten != instructions:
+-            if preview:
+-                planned.append(cfg.rel(claude))
+-            else:
+-                claude.write_bytes(bom + rewritten.encode(encoding))
+-            notes.append('CLAUDE.md: its FlowGuard rules block is rewritten')
++    if claude_update is not None:
++        if preview:
++            planned.append(cfg.rel(claude))
++        else:
++            claude.write_bytes(claude_update)
++        notes.append('CLAUDE.md: its FlowGuard rules block is rewritten')
+     if not preview:
+         print('Initialized intent sentinel, pytest plugin' + (', CI fragment' if write_fragment else '') +
+               '. AGENTS.md contains seven instructions for the coding AI.')
+diff --git a/flowguard/intent/docs.py b/flowguard/intent/docs.py
+index d786954c5188615cc165aa241f224b930569e6c7..79e74569a143d6f1b3d6ed3b332ab26ebd63b2e4 100644
+--- a/flowguard/intent/docs.py
++++ b/flowguard/intent/docs.py
+@@ -30,6 +30,7 @@ from dataclasses import dataclass, field, replace
+ from pathlib import Path, PurePosixPath
+ 
+ from flowguard.map.common import TEXT_BOMS, document_text, git_blob, git_common_directory, git_files, git_run, is_test_file
++from flowguard.map.requests import REQUEST_DIR
+ 
+ MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
+ HEADING = re.compile(r'(#{1,6})\s')
+@@ -407,6 +408,8 @@ def write_guard(root):
+             if os.path.lexists(entry):
+                 info = entry.lstat()
+                 valid = stat.S_ISDIR(info.st_mode) if directory or prefix != relative else stat.S_ISREG(info.st_mode)
++                if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
++                    return False  # Writing this inode can change another file, even an archived request.
+                 if not valid or getattr(info, 'st_reparse_tag', 0):
+                     return False
+         return True
+@@ -428,14 +431,19 @@ def cache_write_paths(cfg, can_write):
+                 require_write_path(cfg.root, cfg.cache / (name + suffix), can_write)
+ 
+ 
+-def _vendor_document(name):
++def _archived_words(name):
++    return f'/{REQUEST_DIR.as_posix()}/' in f'/{name.casefold()}/'
++
++
++def _protected_document(name):
+     path = PurePosixPath(name.casefold())
+-    return (path.name in {'claude.md', 'claude.local.md', 'gemini.md', 'agents.override.md', 'copilot-instructions.md'}
++    return (_archived_words(name)
++            or path.name in {'claude.md', 'claude.local.md', 'gemini.md', 'agents.override.md', 'copilot-instructions.md'}
+             or any(parts == ('.github', 'instructions') for parts in zip(path.parts, path.parts[1:])))
+ 
+ 
+ def _document_destination(root, name, can_write):
+-    if _vendor_document(name):
++    if _protected_document(name):
+         return None
+     path = root / name
+     if can_write(path):
+@@ -446,18 +454,18 @@ def _document_destination(root, name, can_write):
+     while path.is_symlink() and path not in visited:
+         visited.add(path)
+         linked = path.parent / path.readlink()
+-        if linked == root or not linked.is_relative_to(root) or _vendor_document(linked.relative_to(root).as_posix()):
++        if linked == root or not linked.is_relative_to(root) or _protected_document(linked.relative_to(root).as_posix()):
+             return None
+         # Resolve each prefix physically. A '..' after a link goes up from the link's target, and checking only the
+         # final name would miss a detour through a protected directory or an excursion outside the project.
+         for parent in reversed(linked.relative_to(root).parents):
+             directory = Path(os.path.realpath(root / parent))
+-            if (_vendor_document(parent.as_posix()) or not can_write(directory, directory=True)
+-                    or _vendor_document(directory.relative_to(root).as_posix())):
++            if (_protected_document(parent.as_posix()) or not can_write(directory, directory=True)
++                    or _protected_document(directory.relative_to(root).as_posix())):
+                 return None
+         path = directory / linked.name
+         relative = path.relative_to(root).as_posix()
+-        if relative.casefold() == 'agents.md' or _vendor_document(relative):
++        if relative.casefold() == 'agents.md' or _protected_document(relative):
+             return None
+     return path if can_write(path) else None
+ 
+@@ -477,7 +485,10 @@ def documents(root, *, eligible=None, references=False, first=False):
+     found = []
+     for name in sorted(name for name in git_files(root) if name.endswith('.md') and (eligible is None or eligible(name))):
+         path = root / name
+-        if path.is_file() and path.resolve().is_relative_to(root):
++        if path.is_file() and (resolved := path.resolve()).is_relative_to(root):
++            # A request can quote document instructions. Their text is evidence, never live markup.
++            if _archived_words(name) or (resolved != path and _archived_words(resolved.relative_to(root).as_posix())):
++                continue
+             if references:
+                 with path.open('rb') as source:
+                     prefix = source.read(max(map(len, _REFERENCE_PREFIXES)))
+@@ -1317,11 +1328,19 @@ def regions(text, *, document=''):
+     found = []
+     for index, line in enumerate(plain):
+         match = GENERATE.search(line)
+-        if match:
+-            end = next((other for other in range(index + 1, len(lines)) if END.search(plain[other])
+-                        or GENERATE.search(plain[other])), None)
+-            if end is not None and not END.search(plain[end]):
+-                end = None
++        if match and not lines[index].expandtabs(4).startswith('    '):
++            # A listing never owns a following rules block. Keep old end markers as
++            # boundaries even when indentation or an inline example precedes them.
++            end = None
++            for other in range(index + 1, len(lines)):
++                following = plain[other]
++                if RULES_START.match(following):
++                    break
++                if END.search(following):
++                    end = other
++                    break
++                if GENERATE.search(following):
++                    break
+             found.append((match[1], match[2], index + 1, index + 1, end,
+                           '\n'.join(value for value in lines[index + 1:end] if value is not None).strip('\n')
+                           if end is not None else ''))
+diff --git a/tests/intent_engine/test_docs.py b/tests/intent_engine/test_docs.py
+index 87d7ca9e8e13153140bbd0965d0cd0ca2ce29b36..be51112243aac37a901ee140bdde9b368dc4fe46 100644
+--- a/tests/intent_engine/test_docs.py
++++ b/tests/intent_engine/test_docs.py
+@@ -889,6 +889,98 @@ def test_a_recorded_symlink_is_not_a_writable_vendor_file_on_any_platform(tmp_pa
+         assert not (name == 'CLAUDE.md' and '  CLAUDE.md\n' in output)
+ 
+ 
++def test_docs_never_rewrites_archived_text_or_uses_it_as_an_instruction(tmp_path):
++    fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
++    store_request(tmp_path, fixture, identifier='R1')
++    store_choice(tmp_path, b'First.', b'First.\n' + fixture, ['First.'], identifier='R2')
++    _commit(tmp_path, {'app.py': 'def fee(days): return 2 * days\n', 'guide.md': fixture.decode()})
++    archive = tmp_path / '.flowguard/requests'
++    before = _snapshot(archive)
++    code, text = _flowguard(tmp_path, 'docs')
++    assert code == 0 and 'guide.md:1 generate functions app.py: rewritten' in text, text
++    assert before == _snapshot(archive)
++    assert 'requests/' not in text
++    assert docs.documents(tmp_path) == ['guide.md']
++
++
++def test_docs_cannot_write_an_archive_through_another_name(tmp_path):
++    fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
++    store_request(tmp_path, fixture, identifier='R1')
++    _commit(tmp_path, {'app.py': 'def fee(days): return 2 * days\n'})
++    archived = tmp_path / '.flowguard/requests/R1.md'
++    os.link(archived, tmp_path / 'another-name.md')
++    code, text = _flowguard(tmp_path, 'docs')
++    assert code == 0 and archived.read_bytes() == fixture, text
++    (tmp_path / 'another-name.md').unlink()
++    alias = tmp_path / 'example.md'
++    if os.name == 'nt':
++        alias.write_bytes(fixture)
++        _recorded_link(tmp_path, 'example.md', '.flowguard/requests/R1.md')
++    else:
++        alias.symlink_to(archived.relative_to(tmp_path))
++    code, text = _flowguard(tmp_path, 'docs')
++    assert code == 0 and alias.read_bytes() == archived.read_bytes() == fixture, text
++
++
++@pytest.mark.parametrize('indent', ['    ', '\t'])
++def test_indented_example_is_not_a_generated_listing(tmp_path, indent):
++    example = f'# Example\n\n{indent}<!-- flowguard: generate functions app.py -->\n{indent}Example.\n{indent}<!-- flowguard: end -->\n'
++    actual = '   <!-- flowguard: generate functions app.py -->\nOld.\n   <!-- flowguard: end -->\n'
++    _commit(tmp_path, {'app.py': 'def fee(days): return 2 * days\n', 'guide.md': example + '\n' + actual})
++    code, text = _flowguard(tmp_path, 'docs')
++    assert code == 0 and 'guide.md:7 generate functions app.py: rewritten' in text, text
++    guide = (tmp_path / 'guide.md').read_text(encoding='utf-8')
++    assert guide.startswith(example + '\n') and 'Old.' not in guide
++    assert [row[2] for row in docs.regions(guide)] == [7]
++
++
++@pytest.mark.parametrize('name', ['AGENTS.md', 'CLAUDE.md'])
++@pytest.mark.parametrize('following', ['', '<!-- flowguard:start -->\nOld.\n<!-- flowguard:end -->\n'])
++def test_unclosed_shared_rules_refuse_before_setup_writes(tmp_path, name, following):
++    text = ('<!-- flowguard:start -->\nOld.\n# Work notes\nKeep these.\n'
++            '```md\n<!-- flowguard:end -->\n```\n' + following)
++    _commit(tmp_path, {name: text, 'app.py': 'def fee(days): return 2 * days\n'})
++    before = _tree_contents(tmp_path)
++    for command in [('show', name), ('init',)]:
++        code, output = _flowguard(tmp_path, *command)
++        assert code == 2 and name in output and '<!-- flowguard:end -->' in output, output
++        assert _tree_contents(tmp_path) == before
++
++
++@pytest.mark.parametrize('name', ['AGENTS.md', 'CLAUDE.md'])
++def test_legacy_rules_stop_at_the_next_top_level_heading(tmp_path, name):
++    notes = '# Project notes\n1. Keep this decision.\n'
++    _commit(tmp_path, {name: '## FlowGuard rules for the project agent\nOld.\n\n' + notes})
++    code, output = _flowguard(tmp_path, 'init')
++    assert code == 0, output
++    refreshed = (tmp_path / name).read_text(encoding='utf-8')
++    assert refreshed.endswith(notes) and 'Old.' not in refreshed and cli.PROJECT_RULES in refreshed
++
++
++
++@pytest.mark.parametrize('prefix', ['    ', '\t', '`code` '])
++def test_existing_generated_listing_never_extends_past_its_first_end(tmp_path, prefix):
++    note = 'Keep this handwritten text.\n<!-- flowguard: end -->\n'
++    end = prefix + '<!-- flowguard: end -->\n'
++    guide = '<!-- flowguard: generate functions app.py -->\nOld.\n' + end + note
++    _commit(tmp_path, {'app.py': 'def fee(days): return days\n', 'guide.md': guide})
++    code, text = _flowguard(tmp_path, 'docs')
++    assert code == 0 and 'guide.md:1 generate functions app.py: rewritten' in text, text
++    updated = (tmp_path / 'guide.md').read_text(encoding='utf-8')
++    assert 'Old.' not in updated and updated.endswith(end + note)
++
++
++def test_unclosed_listing_cannot_borrow_the_end_of_the_shared_rules(tmp_path):
++    guide = ('<!-- flowguard: generate functions app.py -->\nOld.\n# Work notes\nKeep.\n'
++             '<!-- flowguard:start -->\nShared rules.\n<!-- flowguard:end -->\n')
++    _commit(tmp_path, {'app.py': 'def fee(days): return days\n', 'AGENTS.md': guide})
++    before = (tmp_path / 'AGENTS.md').read_bytes()
++    code, text = _flowguard(tmp_path, 'docs')
++    assert code == 1 and 'no <!-- flowguard: end --> marker' in text, text
++    assert (tmp_path / 'AGENTS.md').read_bytes() == before
++
++
++
+ def test_docs_accepts_safe_document_aliases_only(tmp_path):
+     _every_task_project(tmp_path)
+     fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
