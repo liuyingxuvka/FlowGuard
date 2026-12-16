@@ -1,0 +1,268 @@
+diff --git a/examples/fee-drift-demo/run_demo.py b/examples/fee-drift-demo/run_demo.py
+index 8f4a8fe8070bcb914f6b64fc7a99c78438c01861..7aee7e0e615b58650715aa659378db7f9114d12e 100644
+--- a/examples/fee-drift-demo/run_demo.py
++++ b/examples/fee-drift-demo/run_demo.py
+@@ -5 +5,2 @@ and the silent fallback the edit adds. The helper carries no agreement, so
+-FlowGuard compares none of its calls: only the ledger names it.
++FlowGuard compares none of its calls: only the ledger names it. Four controls then isolate copy agreement
++from a separate check of the amount the customer should pay.
+@@ -58,0 +60,49 @@ def test_export_respects_the_grace_period():
++ORDINARY = """\
++from batch.fees import export_fee
++from checkout.fees import late_fee
++
++
++def test_grace_period():
++    assert late_fee(3) == export_fee(3) == 0
++
++
++def test_positive_charge():
++    assert late_fee(5) > 0 and export_fee(5) > 0
++"""
++
++
++def compare_amounts(root, run):
++    """Keep the same weak tests for all four edits. Specify each amount independently."""
++    py = sys.executable
++    tests = root / "test_fees.py"
++    tests.write_text(ORDINARY, encoding="utf-8")
++    export = root / "batch/fees.py"
++    export.write_text(BATCH_EXPORT, encoding="utf-8")
++    run("git", "add", "test_fees.py")
++    run("git", "commit", "-qm", "Check only the grace period and positivity in ordinary tests")
++    print("\n=== Copy agreement and the independent requirement on day 5 ===")
++    for left, right, expected in ((2, 2, 4), (2, 3, 4), (3, 3, 4), (3, 3, 6)):
++        (root / "checkout/fees.py").write_text(CHECKOUT.replace("* 2", f"* {left}"), encoding="utf-8")
++        export.write_text(BATCH_EXPORT.replace("* 2", f"* {right}"), encoding="utf-8")
++        run(py, "-m", "flowguard", "new-task")
++        ordinary = run(py, "-m", "pytest", "-q", "-p", "no:flowguard.intent.plugin", tests.name)
++        guarded = run(py, "-m", "pytest", "-q", tests.name, check=False)
++        amounts = run(py, "-c", "from checkout.fees import late_fee; from batch.fees import export_fee; "
++                      "print(late_fee(5), export_fee(5))").stdout.split()
++        agree = left == right
++        correct = amounts == [str(expected), str(expected)]
++        red = [line for line in guarded.stdout.splitlines() if line.startswith("red: ")]
++        if agree:
++            matched = guarded.returncode == 0 and not red and "0 red" in guarded.stdout
++        else:
++            matched = (guarded.returncode == 1 and len(red) == 1
++                       and red[0].startswith("red: same LATE_FEE: on days=5:")
++                       and "late_fee returns 4" in red[0] and "export_fee returns 6" in red[0])
++        if (not matched or "2 passed" not in ordinary.stdout or "2 passed" not in guarded.stdout
++                or "not compared:" in guarded.stdout or "not checked in this run:" in guarded.stdout
++                or amounts != [str(left * 2), str(right * 2)]):
++            raise RuntimeError(f"Unexpected control for {left}/{right}: {amounts}\n{guarded.stdout}{guarded.stderr}")
++        print(f"rates {left}/{right}, expected {expected}: ordinary pass, "
++              f"copies {'agree' if agree else 'differ'}, requirement {'pass' if correct else 'fail'}")
++
++
+@@ -64,0 +115,2 @@ def main() -> int:
++    # Consecutive examples can edit a single digit in an otherwise identical file.
++    env["PYTHONDONTWRITEBYTECODE"] = "1"
+@@ -112 +164 @@ def main() -> int:
+-        # 7.0 compares only agreements: nothing about the unmarked helper's calls, and every agreement was checked.
++        # FlowGuard compares only agreements: nothing about the unmarked helper's calls, and every agreement was checked.
+@@ -120,0 +173 @@ def main() -> int:
++            compare_amounts(root, run)
+diff --git a/tests/intent_engine/test_session_brief.py b/tests/intent_engine/test_session_brief.py
+index b564b9f35b76f03e1a54c41ddab6d4ee1d7df916..5a7a1027dc2eb823867067f24c4d2a744be08cef 100644
+--- a/tests/intent_engine/test_session_brief.py
++++ b/tests/intent_engine/test_session_brief.py
+@@ -1373,0 +1374,51 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
++
++
++def test_crowded_brief_end_to_end(tmp_path):
++    """A fresh task must still show its match beside the stale review, old questions and a real failed test."""
++    import os
++    from tests.intent_engine.test_static_check import _commit
++    from tests.intent_engine.test_structure_inventory import _declaration
++
++    root, _ = project(tmp_path, rules=0)
++    source = 'doc SPEC.txt "The fourth day stays refused."'
++    rules_toml(root, [('labels', 'Keep printed names.', source), ('receipts', 'Archive receipts.', source),
++                      ('rates', 'Preserve island shipping rates.', source)])
++    _known(root, [('fee', 'ask', 'Which fee applies', ''), ('hold', 'ask', 'When may we hold it', ''),
++                  ('tax', 'ask', 'Which tax applies', '')])
++    _commit(root, {
++        'AGENTS.md': RULES_43,
++        'a.py': _declaration(),
++        'b.py': _declaration(", 'closed'"),
++        'guide.md': '<!-- flowguard: reference -->\nSee [details](src/details.md).\n',
++        'api.md': '<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n',
++        'tests/test_app.py': 'from app import eligible\n\ndef test_limit():\n    assert not eligible(4)\n',
++    })
++    code, output = _run(root, 'known', 'add', 'declarations:Kind', '--act', 'reviewed',
++                        '--why', 'The consumers differ.', '--evidence', 'Checked both declarations.')
++    assert code == 0 and 'review recorded' in output, output
++    _commit(root, message='Record the review')
++    _commit(root, {'app.py': 'def eligible(days: int): return days <= 4\n', 'b.py': _declaration(", 'paused'")},
++            message='Change both the reviewed declaration and the code behind the questions')
++    head = git(root, 'rev-parse', 'HEAD')
++    code, output = _run(root, '-p', 'flowguard.intent.plugin', pytest_run=True)
++    assert code == 1 and '1 failed' in output, output
++
++    result = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'flowguard', 'new-task', '-'], cwd=root,
++                            input=b'Change island shipping', capture_output=True, timeout=60,
++                            env=dict(os.environ, PYTHONPATH=SOURCE))
++    assert result.returncode == 0, result.stderr
++    lines = result.stdout.decode('utf-8').splitlines()
++    assert lines == [
++        brief_head(head, f'new task from HEAD {head[:12]}'),
++        'rule.rates (may apply) (AI summary): Preserve island shipping rates; +2 more: python -m flowguard show rules',
++        'known.fee: open question for the owner: Which fee applies? (code changed)',
++        'known.hold: open question for the owner: When may we hold it? (code changed); +1 more: python -m flowguard show rules',
++        'records: 1 generated region is out of date (last check or docs run): python -m flowguard docs rewrites it; '
++        '1 review expired -> python -m flowguard check --static --all lists the reviews; '
++        '1 reference discrepancy (last check): check --static --all',
++        'Baseline risks: 1 historical structure issue (declarations Kind) -> recorded risks do not block tests',
++        '1 test failed when last run and has not run since: tests/test_app.py::test_limit',
++        f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
++        'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, '
++        'rule 5 differs, rule 6 differs, rule 7 differs',
++    ], lines
+diff --git a/tests/intent_engine/test_signals.py b/tests/intent_engine/test_signals.py
+index ea125a2d1df30f56b7a678a2ed13bdd809072595..8c42a47b375935c1b6b1a2e05b18f324d7f8428b 100644
+--- a/tests/intent_engine/test_signals.py
++++ b/tests/intent_engine/test_signals.py
+@@ -1884,0 +1885,98 @@ def test_an_exact_unjudged_delete_does_not_close_a_known_entry_or_its_removal():
++
++
++def test_crowded_block_end_to_end(tmp_path):
++    """One selected test exercises two copies, refuses a non-JSON argument and fails its own assertion."""
++    from flowguard.map.requests import store_request
++    from tests.intent_engine._cli_fixture import block, last
++    from tests.intent_engine.test_static_check import _commit, _write
++    from tests.intent_engine.test_structure_inventory import COPY
++    from tests.intent_engine.test_unverified_outcome import _project, _pytest
++
++    policy = """\
++        # flowguard: same FEE ref
++        def fee(value): return value == 'late'
++
++        # flowguard: rule charge
++        # flowguard: same FEE
++        def preview(value): return value == 'late'
++
++        # flowguard: same LIMIT
++        def limit(days): return days <= 3
++    """
++    old = [f'OLD_BILLING_RECONCILIATION_EXPORT_{n}' for n in range(6)]
++    new = ['NEW_' + 'SHIPPING_' * 16 + 'LIMIT', *(f'NEW{n}' for n in range(1, 6))]
++    marks = ''.join(f'# flowguard: same {name}\ndef old{n}(): return {n}\n' for n, name in enumerate(old))
++    root = _project(tmp_path / 'shop', {
++        'policy.py': policy,
++        'old.py': marks,
++        'a.py': COPY,
++        'b.py': COPY.replace('result + 1', 'result + 2'),
++        'guide.md': '<!-- flowguard: about policy.py:preview -->\nOnly charge late fees.\n',
++        '.flowguard/known.toml': '[known.fee]\nsites = ["policy.py:preview"]\nact = "leave"\nwhy = "Keep the old preview."\n',
++        'tests/test_fees.py': """
++            from policy import fee, limit, preview
++
++            def test_charge():
++                assert preview(object()) is False
++                assert fee('early') == preview('early')
++
++            def test_shape():
++                assert type(fee('early')) is type(preview('early'))
++
++            def test_limit():
++                assert not limit(4)
++        """,
++    })
++    store_request(root, b'Only charge late fees.', identifier='R1')
++    _commit(root, {'.flowguard/rules.toml': '[rule.charge]\ntext = "Check fees."\nsource = \'R1 "Only charge late fees."\'\n'})
++    _write(root, {
++        'policy.py': policy.replace("preview(value): return value == 'late'", "preview(value): return value in ('late', 'early')")
++                           .replace('days <= 3', 'days <= 4'),
++        'old.py': marks.replace('# flowguard: same', '# previous: same'),
++        'a.py': COPY.replace('result + 1', 'result + 3'),
++        'moved.py': ''.join(f'# flowguard: sensor {name}\ndef new{n}(): return {n}\n' for n, name in enumerate(new)),
++    })
++    for n in range(2, 5):
++        store_request(root, f'Keep condition {n}.'.encode(), identifier=f'R{n}')
++    result, text = _pytest(root, '-q', '-k', 'test_charge')
++    assert result.returncode == 1, text
++    title, *lines = block(result)
++    assert title.partition('): ')[2].rpartition('; ')[0] == (
++        '7 red, 1 before, 1 known, 1 changed, 3 impact, 6 loosened, 3 recorded, 1 not compared; 1 test failed')
++    comments = [f'red: comment moved.py:{2*n+1}: sensor was removed in 5.0 -> write # flowguard: same {name}'
++                for n, name in enumerate(new)]
++    copies = ("red: same FEE: on value='early': the reference policy.py:fee returns False, policy.py:preview returns True "
++              "-> make policy.py:preview agree with the reference")
++    reds = [comments[0], copies, *comments[1:4], 'red: +2 more (2 input) -> python -m flowguard show --last']
++    loosened = [f'loosened: same {name} removed from old.py:old{n}; same {name} still marks 0 functions '
++                "-> name it in your report; loosening an agreement is the owner's decision" for n, name in enumerate(old)]
++    assert len(comments[0]) > 200 and all(len(row) > 200 for row in loosened)
++    assert lines == [
++        'tests: 1 of 1 selected ran, 1 failed; 2 deselected (-k test_charge) not run '
++        '-> run the full suite before reporting the tests as passed',
++        *reds,
++        "changed: preview (policy.py:6): (value='early') was False, now True; 1/1 inputs differ -> if you meant it, say so",
++        *loosened,
++        'recorded: request archive entry R2 added | request archive entry R3 added +1 more: python -m flowguard show --last',
++        'known: known.fee at policy.py:preview -> left as it is on purpose; yours to change only if your task is about it',
++        'impact: rule.charge at policy.py:preview: owner R1: "Only charge late fees." -> keep to these words; '
++        'if the code departs from them on purpose, ask the owner before changing either +2 more',
++        'not compared: preview (policy.py:6) (argument value: object is not JSON data) -> not a failure',
++        'not checked in this run: LIMIT (policy.py:9) not reached by the selected tests -> run or add a test that calls it',
++        'before: standing backlog: 1 open structure issue (copy adjust) -> not blocking; flowguard check --static --all '
++        '+1 more: python -m flowguard show --last',
++    ]
++    assert all(len(row) <= 200 for row in lines if not row.startswith(('red: ', 'loosened: ')))
++    saved = last(root).splitlines()
++    assert [row for row in saved if row.startswith('red: ')] == [*comments, copies]
++    assert [row for row in saved if row.startswith('loosened: ')] == loosened
++    assert [row for row in saved if row.startswith('recorded: ')] == [
++        f'recorded: request archive entry R{n} added' for n in range(2, 5)]
++    assert 'impact: a.py:adjust changed; same-named peers: b.py:adjust -> check whether they need the same edit' in saved
++    assert ('impact: guide.md:1 describes policy.py:preview, which this change edits '
++            '-> reread that text and correct it if it no longer holds') in saved
++
++    # A passing project test leaves the same seven guard findings, with no project failure line.
++    passed, text = _pytest(root, '-q', '-k', 'test_shape')
++    assert passed.returncode == 1 and '1 passed' in text, text
++    assert block(passed)[1:7] == reds
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index 030570ec5886c2104e3d9f96567ac069e240ad72..72a17673c85496e8866e4cdc2c3ef9dc00b3e0f1 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -98,0 +99,24 @@ def _assert_current_skill_commands(text):
++def test_public_guides_stay_within_their_reading_budgets():
++    for path, limit in (
++        (ROOT / 'README.md', 17_896),
++        (ROOT / 'README.zh-CN.md', 17_487),
++        (ROOT / 'docs/intent-guide.md', 147_456),
++        (SKILL / 'reference.md', 40_000),
++    ):
++        assert len(path.read_bytes()) <= limit, path
++
++
++def test_code_lookup_leads_to_evidence_in_both_guides_and_the_skill():
++    for name in ('README.md', 'README.zh-CN.md'):
++        text = (ROOT / name).read_text(encoding='utf-8')
++        for item in ('new-task -', 'show FILE:NAME', 'flowguard: rule period', 'every_task = true',
++                     'known add - --act ask', '8.x', '[tool.flowguard]', '9.0', './docs/upgrade-8.0.md'):
++            assert item in text, (name, item)
++        assert text.count('known add FINDING --act leave') == 0
++    for path in (SKILL / 'SKILL.md', SKILL / 'agents/openai.yaml'):
++        text = path.read_text(encoding='utf-8')
++        assert 'show FILE:NAME' in text
++        assert 'A link alone proves no coverage' in text
++        assert 'assertions' in text
++
++
+@@ -101 +125,2 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
+-    assert len(raw) <= 4096
++    assert len(raw) <= 4_058
++    assert len(raw.splitlines()) <= 67
+@@ -117,0 +143,2 @@ def test_skill_limits_modeling_and_points_to_one_local_guide():
++    assert text.index('reference.md#identify-the-installation') < text.index('python -m flowguard --version')
++    assert 'Keep paths and outputs inside the copy.' in text
+@@ -210,0 +238,6 @@ def test_both_readmes_show_actual_output_from_the_fee_demo():
++    assert [row for row in receipt.splitlines() if row.startswith("rates ")] == [
++        "rates 2/2, expected 4: ordinary pass, copies agree, requirement pass",
++        "rates 2/3, expected 4: ordinary pass, copies differ, requirement fail",
++        "rates 3/3, expected 4: ordinary pass, copies agree, requirement fail",
++        "rates 3/3, expected 6: ordinary pass, copies agree, requirement pass",
++    ]

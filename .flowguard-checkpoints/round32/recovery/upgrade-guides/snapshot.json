@@ -1,0 +1,20 @@
+{
+  "base_commit": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head_tree": "8f7fa315ac980f41a6c1040b3f49875d57eb9966",
+  "staged_tree": "346e50ef7816e32d0aef82cc6e446d4b422583c7",
+  "sha256": {
+    "materials/upgrade-prep/guide/restore5.md": "b1048e4c7f201dd76d50e6518ef82bf43cb6bb1db6424f83a34851f255a1105b",
+    "materials/upgrade-prep/guide/runtime5.patch": "8b9094ba4ae5eaf59b09c04eaa399b2b6b145a7588e690c2a11ae6126fe90f73",
+    "materials/upgrade-prep/guide/skill/SKILL.md": "c1e22da212a2f301d9bb15afb3dae45ce4b35e077aa8d8171bf72503e5fbca23",
+    "materials/upgrade-prep/guide/skill/openai.yaml": "161ce770ec4b67c0fe1c851a0ed6d54b1665bd2363970ae54c63ec64e4cea466",
+    "materials/upgrade-prep/guide/skill/reference.md": "5d2acec78aa3431220d7f9c4baa4ddfd5e917bcdab97efe740ad3a72e8f47c89",
+    "materials/upgrade-prep/guide/tree5": "166e2878b63ca73ca680624f6a49569b3ac38c24b7a375d77a6bda0917553c20",
+    "materials/upgrade-prep/preview/README.md": "6574b910e532a20504e8dcd2eb8a9b59a8a94f042eefda664d2ff3bb63b53572",
+    "materials/upgrade-prep/preview/README.zh-CN.md": "7d7e290cae866666ef19f15141915eb69b35da2c7b14f1263afed47396189199",
+    "materials/upgrade-prep/preview/docs/intent-guide.md": "7a5102309e5dacb76bb0c638f2cd20fa6dd5397a6a8889a7029c6fcdb7920b8b",
+    "materials/upgrade-prep/upgrade/restore3.patch": "65422cae194eb7141abf5f00c18ccf1be3fea4e4fe61a1c0cef8ef350b3dcda7",
+    "materials/upgrade-prep/upgrade/tree3": "f449fdaf4a532f4b451261af651d1917ac3c1f134227d38a6b539a34b8a2e489",
+    "recover-index.py": "786beea45dc30d4b5ac4d48c44e003e56471ddf2e839775009aff5c68272b867"
+  }
+}

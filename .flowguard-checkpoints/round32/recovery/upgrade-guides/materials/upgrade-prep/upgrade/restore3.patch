@@ -1,0 +1,408 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bf2d6a1a69f15681de662c7b79a1eb85e147f326..d5f092fa6769d0c4d1a04322ac3cc6057fa5b377 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3 +3 @@
+-## Unreleased
++## v8.0.0 - 2026-12-16 - Trace decisions from code and tests
+@@ -6,0 +7,42 @@
++### What to update
++
++- Keep the old pin until the whole team and CI can use the new catalog and review proofs. Run the
++  old tests first. Review setup with the owner, refresh shared instructions once and rerun all tests.
++  Older pins and each retired form have [migration steps](docs/upgrade-8.0.md).
++- Keep the original decisions and tests. The 8.x line preserves the supported 8.0 CLI, exit codes,
++  skill ID, public SDK and saved input meanings. A future removal needs a nonblocking notice in an
++  8.x minor and can take effect only in 9.0. Wording and disposable caches may change.
++
++### Decisions and test evidence
++
++- Keep rules for every task in the shared instructions. Give the brief the task verbatim. Look up
++  precise links among code, tests, quoted sources and replacement requests in either direction.
++  A pointer identifies the relevant decision. Only an actual check can establish a result.
++- Inspect the separate record of tests and incomplete runs. Retrieve folded findings and partial
++  Vitest results. Inspect missed handlers on supported runtimes and review uncovered work.
++- Review changes to recorded examples, explanations and obligations in the test report. New
++  records are listed separately. Open questions can resurface when their code changes. Review
++  proofs let the historical count fall or rise with the actual evidence.
++- Inspect selected reference documents and similar functions on demand. Call-site impact details
++  are available on lookup and in full checks. Unchanged reviews and selected checks can reuse
++  evidence while the inputs they depend on still agree.
++
++### Changed output
++
++7.0 grouped each kind of finding on a single line. The end block now shows up to five complete
++`red` findings with their next steps, taking the first of each family first. Use
++`python -m flowguard show --last` for the rest. Each `loosened` item gets its own line.
++
++### Corrections
++
++- A missing shared-instruction refresh can no longer disappear just because the brief is full.
++  Vitest now reports a missing or invalid preparation value instead of substituting zero.
++  Partial and failed runs identify where evidence stops.
++- A JS/TS rule home now gets one execution route. Vitest checks observed real calls. A Python
++  run points to that check instead of rejecting the language. A direct `undefined` result stays
++  distinct from `null` and an unobserved call.
++- Same-name discovery now keeps separate groups previously hidden behind the first one. Existing
++  groups can appear as `before` without changing a known group's name. Paired writes on
++  different branches no longer stand in for each other.
++- The underlying calls of `lru_cache` wrappers can now be observed. This can change what existing
++  anchors report. Missing historical values and interrupted observers cannot establish a comparison.
+@@ -9,0 +52,2 @@
++### Removed and how to migrate
++
+@@ -25,0 +70,20 @@
++The following diagnostics identify each affected input and its replacement. Project paths vary.
++
++```text
++states() was removed in 8.0 -> write an ordinary test, or a rule with rows
++rule(..., overrides=...) was removed in 8.0 -> write the agreed exception in the predicates so overlapping rules agree
++rule(..., supersedes=...) was removed in 8.0 -> keep the rule ID and its homes, update its source, and use row(retired=...) for a retired case
++rule(..., total=...) was removed in 8.0 -> exercise the required cases in an ordinary test
++rule(..., uses=...) was removed in 8.0 -> declare the lower reading with a Flow Node and Relation, or cover it with an ordinary test
++rule(..., confirmed=...) was removed in 8.0 -> cite the recorded owner words, choice or authorized document directly
++flowguard.intent.flow_paths was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
++flowguard.intent.flow.static_check was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
++check_flow(static=...) was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
++unknown key check_lines was removed in 8.0 -> remove the key, rerun the check, then use python -m flowguard show --last --full to see all findings
++check --deep was removed in 8.0 -> check --all runs every check that remains
++--flowguard-deep was removed in 8.0 -> python -m flowguard check --all
++C, C++ and C# support was removed in 8.0 -> keep the agreement in a supported language, or stay on FlowGuard 7.x for that project
++AGENTS.md still uses the FlowGuard 0.70 workflow. Run python -m flowguard init with FlowGuard 7.x and review the changes before upgrading to 8.0.
++run python -m flowguard ledger check with FlowGuard 7.x and review the split before upgrading
++```
++
+diff --git a/docs/upgrade-8.0.md b/docs/upgrade-8.0.md
+index 9739422ce2b1c7213bf39b2e25a3b182d5915297..1ef3063db94943848ac3453fb1b693cd52955638 100644
+--- a/docs/upgrade-8.0.md
++++ b/docs/upgrade-8.0.md
+@@ -2,0 +3,132 @@
++8.0 is a **major release**. Keep each project's existing pin until you can migrate it and its CI
++together. A skill update alone does not change the Python package an existing checkout runs.
++
++## Start with the project you have
++
++1. Preserve the original inputs, tests, expected values and archived requests. Run the old checks in
++   a clean copy. Resolve any existing failures independently of the upgrade.
++2. Find the row below that matches your pin. Retire obsolete declarations and options while you can
++   still compare outcomes with the old environment. Check each saved exception against its source.
++3. Change the pin in every development and CI environment **before** writing an 8.0-only form.
++   Install from the project's Git tag in a separate test environment. Keep the `languages` extra
++   for JS/TS. Use a separate checkout for each version when comparing results.
++4. Preview `python -m flowguard show AGENTS.md`. With owner approval, run `python -m flowguard init`
++   once and review the diff. Existing shared instructions can need a refresh. A held FlowGuard
++   block in `CLAUDE.md` can be refreshed too. No vendor file needs to be added. Check that the AI
++   actually reads the shared instructions.
++5. Run `python -m flowguard ledger check`, `python -m flowguard check --all` and the project's
++   regular tests. Include the project's Vitest run if using that adapter. Inspect the full report,
++   including newly visible historical copies, open questions and expired reviews. Keep unrelated
++   legacy cleanup separate. Do not grant a new exception just to restore a passing run.
++
++| Starting pin | What to review first |
++| --- | --- |
++| `v2.1.1` | Follow the [3.x binding migration](upgrade-3.0.md), then the [4.x](upgrade-4.0.md), [5.x](upgrade-5.0.md) and [6.x](upgrade-6.0.md) guides in order. Use the matching historical environment for each step. Replace `structure_rule` and `allow` with ordinary tests or documented ledger entries where applicable. Review source anchors before leaving the old bindings behind. |
++| `v6.2.0` | Review the [7.0 change](upgrade-7.0.md). Cover unmarked edited functions with ordinary tests. Keep `same` on necessary copies. Use 7.x as a bridge for the older formats below. |
++| `v7.0.0` | Follow this guide. Remove the retired forms from tests, configuration and CI. Keep supported rules, documents and request bytes. Run the same project tests on each pin. |
++
++## Make the connection explicit
++
++Keep a short list of obligations that really apply to every task. Record a local decision once.
++For example, given an archived R1 with the two quoted sentences, the catalog could contain
++
++```toml
++[rule.records]
++text = "Retain receipts."
++source = 'R1 "Keep receipts."'
++every_task = true
++
++[rule.period]
++text = "Allow up to three days."
++source = 'R1 "Loans last at most three days."'
++```
++
++Place the local pointer above the function where the decision is made.
++
++```python
++# flowguard: rule period
++# flowguard: same WINDOW(days: int) -> ok: bool
++def allowed(days: int) -> bool:
++    return days < 4
++```
++
++- Use the Boolean `true`, never the string `"true"`. Omit `every_task` on local rules. The shared
++  owner region is generated from the catalog. Editing that region by hand can leave it stale.
++  Refresh it with `python -m flowguard docs` after checking the catalog.
++- A pointer names an existing rule. A misspelled ID has no valid target. Use a source comment
++  on each relevant function. `sites` belongs to known entries, not catalog rules. A link on a test
++  helps find the test. Check that its assertions actually exercise the decision.
++- A task description can help rank the brief. Translations and paraphrases can miss the relevant
++  words. Before changing this function, use `python -m flowguard show loans.py:allowed` and
++  `python -m flowguard show rule.period`. Follow the quotation and any explicit replacements.
++  A code edit alone cannot revoke the owner's decision.
++- Keep an independent expectation for a boundary. Here `assert allowed(3) and not allowed(4)`
++  checks the cutoff. Two copies that both allow four days can still agree with one another.
++
++## Reading the same project in 7.0 and 8.0
++
++The fixture in `tests/intent_engine/test_upgrade_8_0.py` includes the loan decision, a test,
++a question, a fallback, a document, a saved request and shared instructions. The table gives the
++exit codes for `python -m flowguard check --static` and `python -m flowguard check`, in that order.
++Each variant starts from the same inputs. Review variants add TypeScript writers, a Prisma field and duplicate
++declarations. Each proof comes from the stated version's review command.
++
++| Saved input | 7.0.0 | 8.0 |
++| --- | --- | --- |
++| Existing rule, question, fallback and about marker | 0 / 0 | 0 / 0 |
++| Add only the pointer | 0 / 0 | 0 / 0 |
++| Keep an owner region beside the pointer, omit `every_task` | 0 / 0 | 0 / 0 |
++| Include `every_task = true` | 1 / 1 | 0 / 0 |
++| Existing writer review with a matching 7.0 proof | 0 / 0 | 0 / 0 |
++| New writer review with a `structure-v2` proof | 1 / 1 | 0 / 0 |
++| Review of a declarations finding in 8.0 | 1 / 1 | 0 / 0 |
++
++The old version can pass while ignoring a pointer or owner region. In the third variant, a
++7.0 refresh kept the owner region. An 8.0 refresh cleared it because no rule requested the region.
++Both added shared rules and refreshed the existing block in `CLAUDE.md`. The 7.0 errors follow.
++The review lines come from the full report, which keeps the parts the short
++report folds away.
++
++```text
++red: rule.records: unknown key every_task (a rule has only text and source) -> correct [rule.records] in rules.toml
++red: known.writers-job-status: fingerprint needs a supported structural proof: rerun known add for the finding -> correct [known.writers-job-status] in .flowguard/known.toml
++red: known.declarations-backlogcontrol: act = "reviewed" needs an exact structural finding with complete review evidence; fingerprint needs a supported structural proof: rerun known add for the finding -> correct [known.declarations-backlogcontrol] in .flowguard/known.toml
++```
++
++Keep a valid old review with its original proof. If the evidence changes, inspect the exact current
++finding and record a fresh review only if still justified. Changing a fingerprint prefix by hand
++cannot reproduce the review. To return to 7.0, use the original inputs with the corresponding
++source revision. Preserve later owner words and decisions when planning the return.
++
++Run `python -m flowguard show --last --full` to inspect the saved result. An old report can say
++`tests not recorded by FlowGuard 7.0`. Run the tests again to collect that evidence. A partial
++Vitest run can have its own entry beside the complete run. Check which package and run you read.
++After a cut-off report, check for a newer run that started without reporting. A green earlier run
++cannot establish what the interrupted run verified.
++
++## What the checks can establish
++
++- A Python run cannot exercise a JavaScript rule home. Run Vitest with the FlowGuard adapter.
++  For rules it checks observed synchronous calls with JSON data, up to 20 distinct inputs per
++  function. A direct `undefined` result is distinguishable from `null` and a missing observation.
++  Async services and unobserved cases need project tests. A static pass alone is insufficient.
++- A handler entry list depends on observable calls. Python 3.11 cannot supply this reach evidence.
++  A test reaching a fallback can still assert the wrong thing. Keep explicit tests of the expected
++  response, including missing values. Concurrent operations and consistency across stores need
++  their own integration tests.
++- Matching names can reveal separate groups of copies. Similar implementations with different names
++  are leads on request. No general check finds every silent default or every reintroduced bug.
++  A change near an open question can make it worth revisiting. The owner still decides.
++- Only records the project keeps can be retrieved. Reading the brief, adding precise links and
++  checking the final report are still the agent's work. FlowGuard cannot know if an old decision
++  is still wanted, or guarantee that agents comply. Its value over well-kept notes and tests depends
++  on the project and cannot be inferred from a short demonstration.
++
++## Stability within 8.x
++
++8.x keeps the 8.0 CLI commands and options, exit codes, skill ID, public SDK names and saved inputs.
++The latter keep their meaning, including `[tool.flowguard]` keys, rules, known entries, ledger
++entries, document markers, original inputs, owner archives, literal rows and agreement comments.
++Output wording and disposable caches can change. A future removal gets a nonblocking notice in
++an 8.x minor release and can take effect only in 9.0 with migration instructions.
++
+@@ -75 +207 @@ FlowGuard to 7.x. The readers can be restored later from the [7.0.0 source](http
+-Replace `python -m flowguard check --all --deep` in your CI steps with `python -m flowguard check --all`.
++Replace `check --all --deep` in your CI steps with `python -m flowguard check --all`.
+@@ -114,0 +247,34 @@ baseline and the last run's report remain available.
++
++See the [consumer checks](../tests/intent_engine/test_compatibility_map.py) for the supported
++map query arguments and row fields.
++
++## Recognize a retired form
++
++The [SDK](../tests/intent_engine/test_retired_bindings.py),
++[configuration](../tests/intent_engine/test_excluded_files.py),
++[former language inputs](../tests/intent_engine/test_retired_languages.py) and
++[deep option](../tests/intent_engine/test_deep_mode.py) tests exercise refusals separately.
++One bad option can prevent a later declaration in the same project from loading.
++
++These are the diagnostic fragments to look for. Context such as the file, location and field name
++can surround them. A static run can pass without loading Python declarations. Run the regular
++check as well. The removed CLI option exits 2 and the pytest option is a pytest usage error (4).
++A removed input can make a project check exit 1.
++
++```text
++states() was removed in 8.0 -> write an ordinary test, or a rule with rows
++rule(..., overrides=...) was removed in 8.0 -> write the agreed exception in the predicates so overlapping rules agree
++rule(..., supersedes=...) was removed in 8.0 -> keep the rule ID and its homes, update its source, and use row(retired=...) for a retired case
++rule(..., total=...) was removed in 8.0 -> exercise the required cases in an ordinary test
++rule(..., uses=...) was removed in 8.0 -> declare the lower reading with a Flow Node and Relation, or cover it with an ordinary test
++rule(..., confirmed=...) was removed in 8.0 -> cite the recorded owner words, choice or authorized document directly
++flowguard.intent.flow_paths was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
++flowguard.intent.flow.static_check was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
++check_flow(static=...) was removed in 8.0 -> exercise the intended routes in tests and check the observed Flow
++unknown key check_lines was removed in 8.0 -> remove the key, rerun the check, then use python -m flowguard show --last --full to see all findings
++check --deep was removed in 8.0 -> check --all runs every check that remains
++--flowguard-deep was removed in 8.0 -> python -m flowguard check --all
++C, C++ and C# support was removed in 8.0 -> keep the agreement in a supported language, or stay on FlowGuard 7.x for that project
++AGENTS.md still uses the FlowGuard 0.70 workflow. Run python -m flowguard init with FlowGuard 7.x and review the changes before upgrading to 8.0.
++run python -m flowguard ledger check with FlowGuard 7.x and review the split before upgrading
++```
+diff --git a/tests/intent_engine/test_upgrade_8_0.py b/tests/intent_engine/test_upgrade_8_0.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..95c866d1d4a608ae2a3fd5df4b587874fad98345
+--- /dev/null
++++ b/tests/intent_engine/test_upgrade_8_0.py
+@@ -0,0 +1,146 @@
++"""One synthetic project for the 7.0/8.0 upgrade note and subsequent 8.x readers."""
++
++REQUEST = b'Keep receipts.\r\nLoans last at most three days.\r\n'
++# Frozen bytes from the joint project. Exercise the reader independently of future writers.
++REQUEST_JSON = (
++    b'{"bytes": 48, "id": "R1", "kind": "request", "received": "2026-12-16T01:31:08.525220+00:00", '
++    b'"sha256": "db7f71e4c0a9b55452a88549e225b85b233dc998003246bbd32eb55d17edc4ab"}\n'
++)
++OWNER_REGION = """<!-- flowguard:owner-start -->
++FlowGuard writes this list from .flowguard/rules.toml: change a rule there, not here. Each line is an AI summary of the quoted words; a quote marked owner is the owner's own words, one marked doc comes from that document.
++- Retain receipts. (rule.records; owner R1: "Keep receipts.")
++<!-- flowguard:owner-end -->
++"""
++
++
++def upgrade_inputs(*, every_task=True, pointer=True, region=True):
++    """Save REQUEST as R1 once in an empty test project before committing these files."""
++    return {
++        '.gitignore': '.flowguard/cache/\n__pycache__/\n.pytest_cache/\n',
++        'pyproject.toml': '[tool.flowguard]\nscreen_lines = 30\n[tool.pytest.ini_options]\npythonpath = ["."]\n',
++        '.flowguard/rules.toml': """[rule.period]
++text = "Allow up to three days."
++source = 'R1 "Loans last at most three days."'
++
++[rule.records]
++text = "Retain receipts."
++source = 'R1 "Keep receipts."'
++""" + ('every_task = true\n' if every_task else ''),
++        '.flowguard/known.toml': """[known.holidays]
++sites = ["loans.py:allowed"]
++why = "Holidays count as ordinary days."
++act = "ask"
++ask = "Should holidays count?"
++""",
++        '.flowguard/ledger.toml': """["loans.py:receipt:KeyError"]
++count = 1
++reason = "Return None for a missing receipt so the caller can display a blank."
++rule = { file = "policy.md", text = "Missing receipts display as blank." }
++""",
++        'policy.md': ('Missing receipts display as blank.\n\n<!-- flowguard: about loans.py:allowed -->\n'
++                      'Loans last at most three days.\n'),
++        'AGENTS.md': '# Team\n\n' + (OWNER_REGION if region else ''),
++        'CLAUDE.md': '@AGENTS.md\n<!-- flowguard:start -->\nOld instructions.\n<!-- flowguard:end -->\nLocal note.\n',
++        'loans.py': ('# flowguard: rule period\n' if pointer else '') + """# flowguard: same WINDOW(days: int) -> ok: bool
++def allowed(days: int) -> bool:
++    return days < 4
++
++
++def receipt(items, key):
++    try:
++        return items[key]
++    except KeyError:
++        return None
++""",
++        'tests/intent/period.py': """from flowguard.intent import rule, row
++
++@rule('WINDOW', decides='eligibility', fields={'days': int}, source='rule.period', anchor='WINDOW')
++def WINDOW(days):
++    return days <= 3
++
++WINDOW.rows(row(days=3, expect=True, why='last day'), row(days=4, expect=False, why='too late'))
++""",
++        'tests/test_loans.py': """from loans import allowed, receipt
++
++def test_loan():
++    assert allowed(3) and not allowed(4)
++    assert receipt({}, 'missing') is None
++""",
++        'tests/test_flowguard_intent.py': '''"""Fail when declared FlowGuard intent was not collected."""
++def test_flowguard_intent(request):
++    from flowguard.intent.plugin import sentinel
++    sentinel(request.config)
++''',
++    }
++
++
++def test_8_0_saved_inputs_parse_identically(tmp_path, capsys):
++    from flowguard.intent import cache, cli, docs, ledger, loader, sources
++    from flowguard.intent.config import load_config
++    from flowguard.map.requests import read_request_bytes
++    from tests.intent_engine._cli_fixture import main
++    from tests.intent_engine.test_catalog import _commit
++
++    files = upgrade_inputs()
++    archive = tmp_path / '.flowguard' / 'requests'
++    archive.mkdir(parents=True)
++    (archive / '.gitattributes').write_bytes(b'*.md -text\n*.json -text\n')
++    (archive / 'R1.md').write_bytes(REQUEST)
++    (archive / 'R1.json').write_bytes(REQUEST_JSON)
++    _commit(tmp_path, files)
++    cfg = load_config(tmp_path)
++    assert cfg.screen_lines == 30
++    held = sources.catalog(cfg)
++    assert held.issues == []
++    assert [(r.id, r.text, r.source, r.every_task) for r in held.rules.values()] == [
++        ('period', 'Allow up to three days.', 'R1 "Loans last at most three days."', False),
++        ('records', 'Retain receipts.', 'R1 "Keep receipts."', True),
++    ]
++    question, = held.known.values()
++    assert (question.id, question.sites, question.act, question.ask) == (
++        'holidays', ('loans.py:allowed',), 'ask', 'Should holidays count?')
++    assert question.why == 'Holidays count as ordinary days.'
++    entries, red, malformed, sections = ledger.parse((tmp_path / '.flowguard/ledger.toml').read_text(encoding='utf-8'))
++    assert (red, malformed, sections) == ([], set(), [])
++    entry, = entries.values()
++    assert (entry.key, entry.count, entry.rule) == (
++        'loans.py:receipt:KeyError', 1, ('policy.md', 'Missing receipts display as blank.'))
++    assert entry.reason == 'Return None for a missing receipt so the caller can display a blank.'
++    assert docs.markers((tmp_path / 'policy.md').read_text(encoding='utf-8')) == [
++        ('loans.py:allowed', 3, 'Loans last at most three days.')]
++    assert docs.owner_region(cfg) == (OWNER_REGION, 1)
++    given = docs.read_owner_region((tmp_path / 'AGENTS.md').read_text(encoding='utf-8'))
++    assert docs.owner_instruction(cfg, held.rules.values(), given) == (None, {'records'})
++    model = loader.load(cfg)
++    assert not model.errors
++    decision, = model.rules.values()
++    assert (decision.id, decision.source, [home.target for home in decision.homes]) == (
++        'WINDOW', 'rule.period', ['loans:allowed'])
++    assert decision.decides == 'eligibility' and decision.fields == {'days': int}
++    assert all(type(row.expect) is bool for row in decision.live_rows)
++    assert [(row.inputs, row.expect, row.why) for row in decision.live_rows] == [
++        ({'days': 3}, True, 'last day'), ({'days': 4}, False, 'too late')]
++
++    for args in (['check', '--static'], ['check']):
++        assert main(args, cwd=tmp_path) == 0
++        assert '0 red' in capsys.readouterr().out
++    saved = cache.read(cfg)
++    assert saved['tests']['tests/test_loans.py::test_loan']['outcome'] == 'passed'
++    assert saved['collection']['declared'] == 3
++    checked = saved['results']['WINDOW']['items']
++    assert sorted(item['kind'] for item in checked.values()) == ['cells', 'rows', 'rules']
++    assert cli.main(['--root', str(tmp_path), 'show', 'loans.py:allowed']) == 0
++    lookup = capsys.readouterr().out
++    assert 'rule.period governs this: owner R1: "Loans last at most three days."' in lookup
++    assert 'known.holidays: open question for the owner: Should holidays count?' in lookup
++    for name in ('period', 'rule.period'):
++        assert cli.main(['--root', str(tmp_path), 'show', name]) == 0
++        assert 'site loans.py:allowed' in capsys.readouterr().out
++    assert cli.main(['--root', str(tmp_path), 'init']) == 0
++    assert (tmp_path / 'AGENTS.md').read_text(encoding='utf-8').startswith('# Team\n')
++    sentinel = 'tests/test_flowguard_intent.py'
++    assert (tmp_path / sentinel).read_text(encoding='utf-8') == files[sentinel]
++    assert (tmp_path / 'AGENTS.md').read_text(encoding='utf-8').count(OWNER_REGION) == 1
++    assert (tmp_path / 'CLAUDE.md').read_text(encoding='utf-8') == '@AGENTS.md\n' + cli.PROJECT_RULES + 'Local note.\n'
++    assert read_request_bytes(tmp_path, 'R1') == REQUEST
++    assert (archive / 'R1.json').read_bytes() == REQUEST_JSON
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index c9855aaef238e53d209e51bb7afa93723a8513c6..030570ec5886c2104e3d9f96567ac069e240ad72 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -483 +483 @@ def test_documented_commands_use_the_real_current_parser(tmp_path, monkeypatch,
+-            ROOT / 'docs/upgrade-4.3.md', ROOT / 'docs/upgrade-5.0.md', ROOT / 'docs/upgrade-7.0.md',
++            ROOT / 'docs/upgrade-4.3.md', ROOT / 'docs/upgrade-5.0.md', ROOT / 'docs/upgrade-7.0.md', ROOT / 'docs/upgrade-8.0.md',

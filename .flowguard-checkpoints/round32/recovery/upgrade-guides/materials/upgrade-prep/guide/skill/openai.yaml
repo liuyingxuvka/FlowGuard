@@ -1,0 +1,22 @@
+interface:
+  display_name: "FlowGuard"
+  short_description: "Check a project first, then guard agreed behavior in tests"
+  default_prompt: >-
+    Use $flowguard. For a first visit, follow SKILL.md to check the environment, ask
+    before installing, inspect a temporary project copy, and explain real findings
+    before asking to enable checks. In an enabled project pipe the task verbatim as UTF-8
+    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. Before editing, use
+    `python -m flowguard show FILE:NAME` to find related decisions and tests. Read the
+    quoted words and inspect the assertions. A link alone proves no coverage. Run the project's
+    ordinary tests and read the FlowGuard block. If output was cut, check
+    `python -m flowguard show --last`. A red line means your change broke a
+    recorded agreement: fix the code. `before` and `known` were there before your task:
+    after `->` each says what is known and who decides; you choose when to raise an
+    open question with the owner. Inspect agreements with
+    `python -m flowguard show "what it decides"`; mark necessary same-name copies with
+    `same NAME`, adding `ref` to the chosen reference. Use `together` for paired fields
+    and `writers` for allowed functions. Write the owner's lasting rules independently
+    in tests/intent, citing actual words or an exact document sentence. Register useful
+    agreements in the same change that discovers them. Do not model the development task.
+    `not compared` is unverified, not success. Runs without source changes can show a nonblocking standing backlog.
+    Report actual commands and results.
