@@ -1,0 +1,11 @@
+{
+  "base_commit": "779cde1e595771b2930cb8db8eacedebc245653f",
+  "source_head": "779cde1e595771b2930cb8db8eacedebc245653f",
+  "source_head_tree": "346e50ef7816e32d0aef82cc6e446d4b422583c7",
+  "staged_tree": "6a84a4374b9d873c5720c284cfcc3e7669818dbc",
+  "sha256": {
+    "materials/guide/optional.tree": "bd13d0208e2965cdfd7b88327db40c63cd7a765a1eb9a9b2c6f79686d388454f",
+    "materials/upgrade-prep/optional0.patch": "b13b9962d8a64d6dbd3beea00b71586dd993c972e2390287d25491071ae64096",
+    "recover-index.py": "85008503eb7d2e4c5c86c0e69e35bb9ddb6f98f0bd2026e01f0e28c7a23cf7e8"
+  }
+}

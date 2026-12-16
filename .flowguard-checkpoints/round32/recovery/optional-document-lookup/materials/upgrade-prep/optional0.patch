@@ -1,0 +1,51 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index cf3dc63b8b7acbf0a96e137a34fab1805761cc3a..60783174cc1aa6c0e17771e482142f9e72e5f88f 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -43 +43 @@ Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`
+-Read the brief. Word matches are hints. Before editing, look up the code with `python -m flowguard show FILE:NAME`.
++Read the brief. Word matches are hints. To look up a decision, use `python -m flowguard show FILE:NAME`.
+diff --git a/.agents/skills/flowguard/agents/openai.yaml b/.agents/skills/flowguard/agents/openai.yaml
+index fd8ebda003255ca409dede3abf010c17fa796bc3..ce611d711eacfedd721918de7f0c5ac47430c2a5 100644
+--- a/.agents/skills/flowguard/agents/openai.yaml
++++ b/.agents/skills/flowguard/agents/openai.yaml
+@@ -8,2 +8,2 @@ interface:
+-    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. Before editing, use
+-    `python -m flowguard show FILE:NAME` to find related decisions and tests. Read the
++    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. To look up a decision, use
++    `python -m flowguard show FILE:NAME` on the relevant function. Read the
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index 945547d9cbff3f25758983b9154bb67acb0cb8ab..f654adfe6b651db0efd32aa8cfea1cdcaa41a78c 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -12 +12 @@
+-2. Before editing, use `python -m flowguard show FILE:NAME` on the function. Check its links to
++2. To look up a decision, use `python -m flowguard show FILE:NAME` on the function. Check its links to
+diff --git a/README.md b/README.md
+index 45443d5421472ea84e28bfd22fbd72a00063117a..f11557f9c62b7d588abcf908197eac3bfb07feaf 100644
+--- a/README.md
++++ b/README.md
+@@ -223 +223 @@ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and int
+-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. Before editing, use `show FILE:NAME` to follow links to the decision and its tests. Check the assertions. A link alone proves no coverage.
++Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow the links to its source and tests. Check the assertions. A link alone proves no coverage.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 68dbc93b6b31c2a0be2f70656cdaffbb7c42529b..d8c6cc4099549dc72a10a21250fd0430e87a9a17 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -219 +219 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
+-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。动手前用 `show FILE:NAME` 从代码找回决定和测试。还要看测试具体核对什么，光有联系不能证明测到了。
++把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码找回依据和测试。还要看测试具体核对什么，光有联系不能证明测到了。
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index 72a17673c85496e8866e4cdc2c3ef9dc00b3e0f1..c243adf298063137b1880871b653283206388a95 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -122,0 +123,9 @@ def test_code_lookup_leads_to_evidence_in_both_guides_and_the_skill():
++def test_file_lookup_is_for_missing_context_in_every_entry_guide():
++    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
++                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
++        text = ' '.join(path.read_text(encoding='utf-8').split())
++        lead = '需要查相关决定时，用' if path.name == 'README.zh-CN.md' else 'To look up a decision, use'
++        assert re.search(re.escape(lead) + r' `(?:python -m flowguard )?show FILE:NAME`', text), path
++        assert 'Before editing, use `python -m flowguard show FILE:NAME`' not in text
++
++
