@@ -240,6 +240,7 @@ def test_run_full_suite_printed_exactly_once():
     assert _block(lines)[-1] == f'{unchecked} | discount not reached [run or add a test] -> {full_suite}'
 
 
+# flowguard: rule standing-backlog
 def test_standing_backlog_counts_the_same_inventory_when_findings_are_shown():
     given = [('declarations:Seen', 'declarations Seen'), ('labels:Seen', 'label Seen'),
              ('columns:Hidden', 'missing columns Order')]

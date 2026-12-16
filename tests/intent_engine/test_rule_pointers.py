@@ -170,6 +170,136 @@ def test_exact_selector_is_visible_from_code_and_not_other_functions(tmp_path, c
     assert 'input problem' in stale and 'test link for GATE at core.py:accept' in stale
 
 
+def test_test_family_lists_only_declared_cases_without_expanding_authority(tmp_path, capsys):
+    parent = 'tests/test_samples.py::TestCard::test_limit'
+    cases = ['cold', 'hot', 'mild', 'zero', 'warm']
+    selectors = [f'{parent}[{case}]' for case in cases]
+    others = ['tests/test_samples.py::Other::test_limit[cold]',
+              'tests/test_other.py::TestCard::test_limit[cold]',
+              'tests/test_samples.py::TestCard::test_limits[cold]']
+    root = _tree(tmp_path, **{
+        'core.py': ''.join(f'# flowguard: same C{i}(n) calibrated_by={case}\n'
+                           f'def check_{i}(n): return n > 0\n'
+                           for i, case in enumerate(selectors + others)),
+        'tests/test_samples.py': 'class TestCard:\n    def test_limit(self, sample): pass\n',
+    })
+    brief = _show(root, capsys, parent)
+    assert 'declared case' in brief and '--full' in brief and 'not on the map' not in brief
+    assert cli.main(['--root', str(root), 'show', parent, '--full']) == 0
+    full = capsys.readouterr().out
+    for case in selectors:
+        assert f'declared case (name only): {case}' in full
+    for output in (brief, full):
+        assert not any(other in output for other in others)
+        assert all(x not in output for x in ('test link for ', 'passed', 'governs this'))
+    named = _show(root, capsys, selectors[0])
+    assert 'test link for C0 at core.py:check_0 (name only)' in named
+    assert not any(other in named for other in selectors[1:])
+    for miss in (parent + '[unknown]', parent + '[]', parent + '[cold', parent.replace('TestCard', 'Missing')):
+        text = _show(root, capsys, miss)
+        assert 'declared case' not in text and 'test link for C0' not in text
+
+
+def test_test_case_list_stays_a_lookup_hint_for_a_missing_file(tmp_path, capsys):
+    root = _tree(tmp_path, **{
+        'core.py': '# flowguard: same LIMIT(n) calibrated_by=tests/gone.py::test_limit[]\n'
+                   'def low(n): return n < 0\n',
+    })
+    shown = _show(root, capsys, 'tests/gone.py::test_limit')
+    assert 'declared case (name only): tests/gone.py::test_limit[]' in shown
+    assert 'input problem' in shown and 'test link for LIMIT' not in shown
+    exact = _show(root, capsys, 'tests/gone.py::test_limit[]')
+    assert 'test link for LIMIT' in exact and 'input problem' in exact
+
+
+def test_declared_cases_keep_their_spelling_only_at_the_same_python_site(tmp_path, capsys):
+    test = 'tests/test_cases.py::test_limit'
+    cases = [f'{test}[first]', f'./{test}[second]', 'tests//test_cases.py::test_limit[third]']
+    other = 'checks/test_cases.py::test_limit[separate]'
+    root = _tree(tmp_path, **{
+        'core.py': ''.join(f'# flowguard: same V{i}(n) calibrated_by={case}\n'
+                           f'def pick_{i}(n): return n > 0\n'
+                           for i, case in enumerate(cases + [other])),
+        'tests/test_cases.py': 'def test_limit(sample): pass\n',
+        'checks/test_cases.py': 'def test_limit(sample): pass\n',
+    })
+    for family in (test, './' + test):
+        text = _show(root, capsys, family)
+        assert all(f'declared case (name only): {case}' in text for case in cases)
+        assert other not in text and 'test link for' not in text
+    assert 'test link for V1' in _show(root, capsys, cases[1])
+    assert 'test link for V1' not in _show(root, capsys, test + '[second]')
+
+
+def test_direct_test_link_still_wins_over_declared_parameters(tmp_path, capsys):
+    root = _tree(tmp_path, **{
+        'core.py': '# flowguard: same EXACT(n) calibrated_by=tests/test_cases.py::test_limit\n'
+                   'def default(n): return n < 0\n'
+                   '# flowguard: same HOT(n) calibrated_by=tests/test_cases.py::test_limit[hot]\n'
+                   'def high(n): return n > 0\n',
+        'tests/test_cases.py': 'def test_limit(sample): pass\n',
+    })
+    text = _show(root, capsys, 'tests/test_cases.py::test_limit')
+    assert 'test link for EXACT' in text
+    assert 'declared case' not in text and 'test link for HOT' not in text
+
+
+@pytest.mark.parametrize('directory', ['rule.v2', 'known.v2'])
+def test_can_follow_printed_cases_in_directories_named_like_catalog_entries(directory, tmp_path, capsys):
+    family = f'{directory}/test_rules.py::test_range'
+    exact = family + '[edge]'
+    root = _tree(tmp_path, **{
+        'core.py': f'# flowguard: same RANGE(n) calibrated_by={exact}\n'
+                   'def compare(n): return n > 1\n',
+        f'{directory}/test_rules.py': 'def test_range(n): pass\n',
+    })
+    for query in (family, './' + family):
+        assert f'declared case (name only): {exact}' in _show(root, capsys, query)
+    shown = _show(root, capsys, exact)
+    assert 'test link for RANGE at core.py:compare (name only)' in shown
+    assert 'test link for RANGE' not in _show(root, capsys, family + '[other]')
+    assert 'rule.sample' in _show(root, capsys, 'rule.sample')
+    assert cli.main(['--root', str(root), 'show', directory]) == 1
+    assert directory in capsys.readouterr().out
+
+
+
+@pytest.mark.parametrize('selector', ['rule.sample::typo', 'known.unpaid::'])
+def test_unsupported_selector_does_not_hide_catalog_errors(selector, tmp_path, capsys):
+    root = _tree(tmp_path)
+    assert cli.main(['--root', str(root), 'show', selector]) == 1
+    assert selector in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('directory', ['rule.v2', 'known.v2'])
+def test_rule_prefix_still_allows_an_exact_code_search(directory, tmp_path, capsys):
+    root = _tree(tmp_path, **{f'{directory}/model.py': '# flowguard: rule sample\ndef edge(): pass\n'})
+    shown = _show(root, capsys, f'{directory}/model.py:edge')
+    assert 'rule.sample governs this' in shown
+    assert cli.main(['--root', str(root), 'show', f'{directory}/model.py', '--full']) == 0
+    assert 'rule.sample' in capsys.readouterr().out
+
+
+
+def test_policy_link_priority(tmp_path, capsys):
+    root = _tree(tmp_path, **{
+        'model.py': '# flowguard: rule sample\ndef operation(): return 3\n'
+                    '# flowguard: same RANGE(n) calibrated_by=tests/test_policy.py::test_rule[limit]\n'
+                    'def compare(n): return n > 1\n',
+        'tests/test_policy.py': '# flowguard: rule sample\ndef test_rule(n): pass\n',
+    })
+    exact = 'tests/test_policy.py::test_rule'
+    parent = _show(root, capsys, exact)
+    assert 'test link for rule.sample (name only)' in parent, parent
+    assert all(x not in parent for x in ('test link for RANGE', 'declared case', 'passed', 'governs this'))
+    child = _show(root, capsys, exact + '[limit]')
+    assert 'test link for RANGE' in child and 'passed' not in child
+    assert 'test link for rule.sample' not in child
+    assert f'test function {exact} links to rule.sample (name only; check this input separately)' in child
+    unknown = _show(root, capsys, exact + '[unlisted]')
+    assert 'declared case' not in unknown and 'test link for' not in unknown
+
+
 def test_exact_parameter_links_do_not_mix_test_inputs_or_hand_out_authority(tmp_path, capsys):
     root = _tree(tmp_path, **{
         'core.py': '# flowguard: same COLD(n) calibrated_by=tests/test_cases.py::test_limit[cold]\n'

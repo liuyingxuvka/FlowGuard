@@ -28,7 +28,8 @@ decision with `show rules` or `show path:symbol` before making a consequential e
 
 Run ordinary tests and read the final block. If a pipeline truncates output, use
 `python -m flowguard show --last` and check the run identity.
-A pipeline consumer that closes standard output can stop the CLI quietly. If there are no tests, run `python -m flowguard check --static` and report the untested
+A pipeline consumer that closes standard output can stop the CLI quietly. Internal pipe failures still need reporting.
+If there are no tests, run `python -m flowguard check --static` and report the untested
 behaviour. Only the owner can loosen an agreement. Include every `loosened` and `recorded:` item in the handoff.
 
 <a id="historical-backlog"></a>
@@ -134,6 +135,13 @@ count come from the finding's own places. If none of the relevant places changed
 `recorded` and `not checked in this run` lines and gives the `not compared` items.
 
 ### Unchecked agreements and incomplete observations
+
+For a recurring warning, `python -m flowguard show FILE --full` shows saved gaps at that file.
+Each reason and recorded test name belongs to the report shown. A location recorded by line number alone
+does not identify a current function. Check each relevant input and assertion again if the code,
+agreement, tests or evidence changed or you cannot establish what was checked.
+A matching message says nothing about earlier manual review. Each scope keeps only its latest report.
+
 
 - `not checked in this run` names an edited agreement that selected tests did not verify, including one they
   never reached. It adds nothing to the headline counts and cannot itself fail a run. In pytest, a completed run
@@ -417,6 +425,10 @@ For exploration, try `show "percent scale"`. Use `show NAME --full` to include o
 - **A test.** Follow an exact test link, including its parameter ID, to find relevant declarations. A named test
   link is a navigation aid. Read the run's evidence to establish that the test ran, then inspect its assertions
   to learn what it checked.
+  When a Python test has no exact link, looking up its full test path without the parameter ID
+  can list cases named in source comments. Follow the exact spelling shown for each case. This list
+  does not establish that pytest collected the case or that other inputs have the same agreement.
+  A link on the test function applies to its name. Check the assertion for the particular input separately.
 
 ### How to read the first lines
 

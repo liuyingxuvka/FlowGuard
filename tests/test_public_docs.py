@@ -129,6 +129,27 @@ def test_file_lookup_is_for_missing_context_in_every_entry_guide():
         assert 'Before editing, use `python -m flowguard show FILE:NAME`' not in text
 
 
+def test_guides_offer_the_whole_catalog_and_follow_actual_edits_to_callers():
+    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
+        text = ' '.join(path.read_text(encoding='utf-8').split())
+        assert 'show rules`' in text, path
+        cue = '核对实际改动和调用方' if path.name == 'README.zh-CN.md' else 'Check actual edits and callers'
+        assert cue in text, path
+
+
+def test_guide_links_require_the_relevant_test_and_its_assertions():
+    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
+        guide = ' '.join(path.read_text(encoding='utf-8').split())
+        if path.name == 'README.zh-CN.md':
+            assert '运行与改动有关的测试' in guide and '看测试核对了什么' in guide
+            assert '失败可能影响下一步时，连着测' in guide
+        else:
+            assert 'Run relevant linked tests.' in guide and 'assertions' in guide, path
+            assert 'If failure can affect a later step, test both together.' in guide, path
+
+
 def test_guides_separate_evidence_repairs_from_software_failures():
     for file in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
                  SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):

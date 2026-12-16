@@ -138,7 +138,7 @@ python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvk
 （`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、
 兜底账本和本地缓存。如果自定义设置或链接指向项目外，AI 会把实际目标也列出来。具体路径见
 [启用写入清单](./.agents/skills/flowguard/reference.md#setup-write-inventory)。你同意后，AI 才启用检查，
-把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。以下是从未接入 FlowGuard 的 pytest 项目的操作步骤。
+把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。pytest 首次接入示例
 
 ```bash
 cd your-project
@@ -216,15 +216,17 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
 
 ### 读懂结尾块
 
-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码找回依据和测试。还要看测试具体核对什么，光有联系不能证明测到了。
-发现联系缺失或失效时，核实依据后再补上或修正联系。
+把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。核对实际改动和调用方。
+需要查相关决定时，用 `show FILE:NAME` 从代码查依据和测试。运行与改动有关的测试，看测试核对了什么，不能只看名称。失败可能影响下一步时，连着测。
+联系缺失或失效时，核实依据后再补上或修正联系。
 
 - 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
-  如果 FlowGuard 在收尾时无法保存核验依据，即使项目测试全过，整次检查也可能失败。解决存储问题后再跑一次。
+  FlowGuard 存不下核验依据时，即使项目测试全过，整次检查也可能失败。修复存储后重跑。
 - `before` 和 `known` 说明已有问题和谁来决定。`before: standing backlog` 汇总历史结构隐患和未审查的生产异常兜底。无关旧账由主人安排清理。
 - 放宽约定须主人同意。逐条汇报 `loosened` 提示和 `recorded` 新增记录。
 - `changed` 表示同一测试输入得到新结果。`impact` 提醒复核相关代码或决定。
-- 检查 `not compared` 和 `not checked in this run` 点名的缺口。即使测试通过，这些地方也有待核实。
+- 即使测试通过，也要逐项核查 `not compared` 和 `not checked in this run`，说明查实和待查的部分。
+  用 `show FILE --full` 看上次缺了哪些证据。本次涉及的要复查。
 
 用 `python -m flowguard show "what it decides"` 查找。输出截断或出现 `+N more` 时，用 `python -m flowguard show --last` 核对本次报告。
 

@@ -587,6 +587,7 @@ def standing_backlog(structure, legacy=None, *, expired=()):
     return None
 
 
+# flowguard: rule standing-backlog
 def _remaining_backlog(snapshot, shown):
     if snapshot is None:
         return [], {}, set()
@@ -599,6 +600,7 @@ def _remaining_backlog(snapshot, shown):
     return remaining, legacy, expired
 
 
+# flowguard: rule standing-backlog
 def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
     """Keep the two totals first; fit priority names and risk counts in the space left by the action."""
     count, total = len(structure), legacy.get('total', 0)

@@ -142,7 +142,7 @@ and CI files, any npm test settings it needs to update, the fallback ledger and 
 setting or link points outside the project, your AI includes its actual destination. See the
 [setup write inventory](./.agents/skills/flowguard/reference.md#setup-write-inventory) for exact paths.
 After you approve, your AI enables checks, shows `git status --short` and `git diff`, then runs your usual tests.
-These steps start from a pytest project without FlowGuard.
+First-time FlowGuard setup for pytest
 
 ```bash
 cd your-project
@@ -213,22 +213,25 @@ Use `show rule.<id>` or `show rules --full` to see the source and the tests that
 `no direct intent citation found (ordinary tests may still cover it)` leaves ordinary coverage open.
 `show R1 --full` lists direct replacements and the entries that cite R1.
 
-`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Results can include test inputs returned by your code. Keep this cache private. Delete it anytime to free disk space.
+`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Keep this cache private. It can contain returned test inputs. Delete it to free space.
 The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and intent results. Deleting all of `.flowguard/cache` also removes `ledger-init.json` until the ledger is committed or re-initialized.
 
 </details>
 
 ### Reading the output
 
-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow the links to its source and tests. Check the assertions. A link alone proves no coverage.
+Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. Check actual edits and callers.
+To look up a decision, use `show FILE:NAME` and follow its source and test links. Check assertions. Run relevant linked tests. A link alone proves no coverage.
+If failure can affect a later step, test both together.
 Check sources before fixing missing or stale links.
 
 - Fix each `red` finding. Ordinary tests can fail independently. Report tool errors separately from test failures.
-  If FlowGuard cannot save its final evidence, pytest can exit with a failure even when all project tests pass. Resolve the storage issue and rerun.
+  If FlowGuard cannot save its evidence, pytest can fail despite passing tests. Fix storage and rerun.
 - `before` and `known` describe existing issues and who decides. `before: standing backlog` counts historical structure issues and unreviewed production fallbacks. Leave unrelated cleanup to the owner.
 - Only the owner can approve a `loosened` agreement. Report each such warning and each `recorded` addition.
 - `changed` means a new result for a tested input. `impact` flags related code or decisions.
-- Inspect `not compared` and `not checked in this run`. Both leave gaps even when the run passes.
+- Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
+  For earlier gaps, use `show FILE --full`. Recheck affected behavior even if the message looks familiar.
 
 Use `python -m flowguard show "what it decides"` for lookup. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
 

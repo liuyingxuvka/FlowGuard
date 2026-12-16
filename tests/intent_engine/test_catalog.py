@@ -2084,13 +2084,15 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
             'test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary (name only)'
             in sections['session-finish-error'])
     backlog = sections['standing-backlog']
-    for name in ('standing_backlog', '_standing_line'):
+    for name in ('standing_backlog', '_remaining_backlog', '_backlog_words', '_standing_line'):
         assert f'site flowguard/intent/signals.py:{name}' in backlog
     for name in ('fresh_and_warm_checks_count_the_same_standing_backlog',
                  'a_new_red_and_standing_backlog_share_the_same_run',
                  'backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed',
                  'vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filtered'):
         assert f'test link tests/intent_engine/test_standing_backlog.py::test_{name} (name only)' in backlog
+    assert ('test link tests/intent_engine/test_signals.py::'
+            'test_standing_backlog_counts_the_same_inventory_when_findings_are_shown (name only)' in backlog)
 
 
 FEES = {

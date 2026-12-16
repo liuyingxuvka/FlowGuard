@@ -405,9 +405,9 @@ _BLIND_SPOT_ORDER = {'scope': 0, 'needs_review': 1}
 _NO_TEST = len(_BLIND_SPOT_ORDER)
 
 
-def _saved_findings(run):
+def _saved_findings(run, *, site_details=False):
     """Place actual gaps first, keeping the receipt's order within each group and for the remaining lines."""
-    from .signals import STANDING_BACKLOG, not_compared_details
+    from .signals import NOT_CHECKED, STANDING_BACKLOG, not_compared_details
     evidence = run.get('function_tests')
     evidence = evidence if isinstance(evidence, dict) else {}
     findings = []
@@ -418,6 +418,7 @@ def _saved_findings(run):
         if line['kind'] == 'not compared':
             group, count, detail = not_compared_details(detail)
             order = _BLIND_SPOT_ORDER.get(group, _NO_TEST if count == 0 else _NO_TEST + 1)
+        if line['kind'] == 'not compared' or (site_details and line['kind'] == NOT_CHECKED):
             saved = evidence.get(line['function']) if line['function'] else None
             if isinstance(saved, (list, tuple)) and all(isinstance(test, str) and test for test in saved):
                 test_ids = tuple(dict.fromkeys(saved))
@@ -441,6 +442,43 @@ def _test_coverage(count, test_ids, *, full):
     return text
 
 
+def _report_name(run):
+    package = _package(run)
+    return f'{run["run"]} {package}' if package and run['scope'].startswith(cache.VITEST) else _slot_label(run)
+
+
+def _start_scope(run):
+    # Pytest starts in the partial slot, Vitest in its package's full slot.
+    scope = run['scope']
+    return cache.PARTIAL if scope == cache.REPO else cache._vitest_full_scope(scope)
+
+
+def saved_gaps(runs, selected):
+    """A start can warn about an older report. Never pool observations across reports."""
+    starts = {}
+    for run in runs:
+        if run.get('started'):
+            key = _start_scope(run)
+            starts[key] = max(starts.get(key, 0), run['started'])
+    for run, gaps in selected:
+        if run['stamp'] is None:
+            continue
+        pending = ''
+        started = starts.get(_start_scope(run))
+        if started is not None:
+            pending = '; newer run did not report' if started > run['stamp'] else '; a run did not report'
+        label = f'saved gap ({_report_name(run)} at {_when(run["stamp"])}{pending}): '
+        yield from _gap_details(dict(run, lines=gaps), label)
+
+
+def _gap_details(run, label):
+    for _, line, detail, count, tests in _saved_findings(run, site_details=True):
+        parts = _finding_line(line, locations={}, detail=detail)
+        if count is not None:
+            parts.append(_test_coverage(count, tests, full=True))
+        yield label + '\n'.join(parts)
+
+
 def _run_lines(run, full=False, *, locations=None, has_full=False):
     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
     ran it and when (`FlowGuard 6.2.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
@@ -452,7 +490,7 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
     version = run.get('version')
     who = f'FlowGuard {version}' if version else 'FlowGuard'
     package = _package(run)
-    name = f'{run["run"]} {package}' if package and run['scope'].startswith(cache.VITEST) else _slot_label(run)
+    name = _report_name(run)
     started = run.get('started') and (f'a {run["run"]} run' + (f' of {package}' if package else '')
                                       + f' started at {_when(run["started"])} did not report')
     if run['stamp'] is None:        # a start note alone (`cache.stamp_start`)
