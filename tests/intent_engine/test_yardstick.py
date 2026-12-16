@@ -64,7 +64,9 @@ def test_stale_block_notice_kept_in_full_brief(tmp_path, capsys):
     assert len(rules) + (int(extra[1]) if extra else 0) == len(expected), lines
     assert rules[0].startswith(f'rule.{next(iter(expected))} (AI summary):') and '(1 invalid)' in rules[-1], lines
     assert len(lines) == 8, lines
-    assert lines[-1].startswith('AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard'), lines
+    assert lines[-1] == (
+        f'AGENTS.md holds a FlowGuard rules block that differs ({brief.VERSION}, rules 1,2,3,4,5,6,7): '
+        'python -m flowguard init rewrites it'), lines
     assert any('5 red from the previous task are now before; 3 tests failed' in line for line in lines), lines
     assert cli.show_catalog(cfg, 'rules') == 1
     catalog = capsys.readouterr().out

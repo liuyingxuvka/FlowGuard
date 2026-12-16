@@ -848,6 +848,28 @@ def test_task_text_only_reorders_rule_slots_in_a_full_brief(tmp_path):
     assert matched[:2] + matched[3:] == plain[:2] + plain[3:]
 
 
+def test_brief_lists_only_the_numbers_that_differ_and_keeps_the_full_preview(tmp_path, capsys):
+    root, cfg = project(tmp_path, rules=0)
+    agents = root / 'AGENTS.md'
+    original = cli.PROJECT_RULES
+    altered = original.replace('2. ', '2. Extra. ', 1).replace('6. ', '6. Extra. ', 1)
+    agents.write_text(altered, encoding='utf-8')
+    assert cli.screen(cfg) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == (
+        f'AGENTS.md holds a FlowGuard rules block that differs ({VERSION}, rules 2,6): '
+        'python -m flowguard init rewrites it')
+    assert cli.main(['--root', str(root), 'show', 'AGENTS.md']) == 0
+    preview = capsys.readouterr().out.splitlines()
+    assert [line for line in preview if line.startswith('rule ')] == ['rule 2 differs', 'rule 6 differs']
+    assert agents.read_text(encoding='utf-8') == altered
+    agents.write_text(original.replace('6. ', '6. Extra. ', 1), encoding='utf-8')
+    assert cli.screen(cfg) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
+        'python -m flowguard init rewrites it; rule 6 differs')
+
+
 def test_brief_layout_crowded_every_producer_fires(tmp_path, monkeypatch):
     root, cfg = project(tmp_path, rules=0)
     rules_toml(root, [(f'r{n}', f'Rule number {n}.', 'doc SPEC.txt "The fourth day stays refused."') for n in range(3)])
@@ -866,8 +888,8 @@ def test_brief_layout_crowded_every_producer_fires(tmp_path, monkeypatch):
         'structure two',
         'structure three',
         'structure four',
-        f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, rule 6 differs, rule 7 differs; '
+        f'AGENTS.md holds a FlowGuard rules block that differs ({VERSION}, rules 1,2,3,4,5,6,7): '
+        'python -m flowguard init rewrites it; '
         '+3 more: 2 known (python -m flowguard show rules), 1 last-run fact (python -m flowguard show --last)',
     ]
 
@@ -1316,15 +1338,13 @@ def test_the_brief_says_when_a_rules_block_differs_from_this_version_s_and_init_
     agents = '# Planning Tool\n\nRead the README.\n\n' + RULES_43 + '\n## Project-specific limits\n\nNo database.\n'
     (root / 'AGENTS.md').write_text(agents, encoding='utf-8')
     (root / 'CLAUDE.md').write_text('@AGENTS.md\n', encoding='utf-8')
-    assert brief()[1:] == [f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-                           'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
-                           'rule 6 differs, rule 7 differs']
+    assert brief()[1:] == [f'AGENTS.md holds a FlowGuard rules block that differs ({VERSION}, rules 1,2,3,4,5,6,7): '
+                           'python -m flowguard init rewrites it']
     # A block in CLAUDE.md too, and one written without the markers (WorldGuard's layout), CRLF as written on Windows.
     (root / 'CLAUDE.md').write_bytes(('@AGENTS.md\n\n' + RULES_43.split('\n', 1)[1].rsplit('<!--', 1)[0]
                                       + '\n## Other\n').replace('\n', '\r\n').encode())
-    assert brief()[1:] == [f'AGENTS.md and CLAUDE.md hold FlowGuard rules blocks that differ from the one FlowGuard '
-                           f'{VERSION} writes: python -m flowguard init rewrites them; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, '
-                           'rule 5 differs, rule 6 differs, rule 7 differs']
+    assert brief()[1:] == [f'AGENTS.md and CLAUDE.md hold FlowGuard rules blocks that differ ({VERSION}, rules 1,2,3,4,5,6,7): '
+                           'python -m flowguard init rewrites them']
     assert cli.init(cfg) == 0
     capsys.readouterr()
     assert len(brief()) == 1
@@ -1353,9 +1373,8 @@ def test_the_brief_reads_a_utf16_rules_file_and_names_one_it_cannot_decode(tmp_p
     (root / 'CLAUDE.md').write_bytes(b'\xff\xfe' + ('@AGENTS.md\n\n' + RULES_43).replace('\n', '\r\n').encode('utf-16-le'))
     assert cli.screen(cfg) == 0
     assert capsys.readouterr().out.splitlines()[1:] == [
-        f'CLAUDE.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, rule 5 differs, '
-        'rule 6 differs, rule 7 differs']
+        f'CLAUDE.md holds a FlowGuard rules block that differs ({VERSION}, rules 1,2,3,4,5,6,7): '
+        'python -m flowguard init rewrites it']
     assert cli.init(cfg) == 0
     capsys.readouterr()
     data = (root / 'CLAUDE.md').read_bytes()
@@ -1418,7 +1437,6 @@ def test_crowded_brief_end_to_end(tmp_path):
         '1 reference discrepancy (last check): check --static --all',
         'Baseline risks: 1 historical structure issue (declarations Kind) -> recorded risks do not block tests',
         '1 test failed when last run and has not run since: tests/test_app.py::test_limit',
-        f'AGENTS.md holds a FlowGuard rules block that differs from the one FlowGuard {VERSION} writes: '
-        'python -m flowguard init rewrites it; rule 1 differs, rule 2 differs, rule 3 differs, rule 4 differs, '
-        'rule 5 differs, rule 6 differs, rule 7 differs',
+        f'AGENTS.md holds a FlowGuard rules block that differs ({VERSION}, rules 1,2,3,4,5,6,7): '
+        'python -m flowguard init rewrites it',
     ], lines
