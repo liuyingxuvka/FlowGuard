@@ -1,0 +1,957 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index b1e42407a8b70fe1c40f4eada49c82d8f09b1319..88960fc0f19b8565182806224b2d76eb5e329775 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -9,17 +9,17 @@ description: Give a coding AI a read-only project check and guard agreements in
+ 
+ 1. [Verify the source](reference.md#identify-the-installation) before `python -m flowguard --version` outside the project.
+    If missing, check Python 3.11+ and Git. Ask before a removable dev/test install in an external virtual environment.
+-   For JS/TS use `[languages]`.
++   JS/TS needs `[languages]`.
+ 
+    ```bash
+    python -m pip install "flowguard @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
+    python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0"
+    ```
+ 
+-   Use the [release](https://github.com/liuyingxuvka/FlowGuard/releases/latest) for the pinned command.
++   See the [release](https://github.com/liuyingxuvka/FlowGuard/releases/latest) for the pinned command.
+    Use the full source commit in place of the tag.
+ 
+-2. In a disposable copy outside the project, keep source, tests and relevant settings as ordinary files.
++2. In a disposable copy outside the project, keep source, tests and settings as ordinary files.
+    Exclude `.git`, caches, dependencies, private data, symlinks and junctions. Keep paths and outputs inside the copy.
+    Run the first command only if the ledger is missing.
+ 
+@@ -28,7 +28,7 @@ description: Give a coding AI a read-only project check and guard agreements in
+    python -m flowguard --root "PATH_TO_COPY" check --static --all
+    ```
+ 
+-   Inspect each named location when it appears. Explain up to three verified risks in plain language and what you checked.
++   Inspect findings. Explain checks and up to three real risks plainly.
+    Same-name and shared-write findings are leads. No Git baseline here. Static checks cannot prove test coverage.
+    Delete the copy.
+ 
+@@ -40,21 +40,22 @@ description: Give a coding AI a read-only project check and guard agreements in
+ ## Daily work
+ 
+ Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`.
+-Read the brief. Word matches are hints. To look up a decision, use `python -m flowguard show FILE:NAME`.
+-Follow links to decisions, sources and tests. Inspect assertions. A link alone proves no coverage.
++Read the brief. See `show rules`. Check actual edits and callers. To look up a decision, use `show FILE:NAME`.
++Read decisions, sources and assertions. Run relevant linked tests. A link alone proves no coverage.
++If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+-For committed handoffs, use a trusted baseline via pytest `--flowguard-base REV`.
++For handoffs use a trusted pytest baseline `--flowguard-base REV`.
+ Run ordinary tests. Without tests run `python -m flowguard check --static` and report untested behavior.
+-Read the end block. For cut output, `+N more` or details, use `python -m flowguard show --last`. Fix broken agreements.
++Read the summary. For cut output or `+N more`, use `python -m flowguard show --last`. Fix broken agreements.
+ Report tool errors separately from test failures.
+ Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
+ 
+-Test or inspect named unverified agreements, unchecked ledger files and items `not checked in this run`.
++Check named unverified agreements, unchecked ledger files and items `not checked in this run`. Report remaining gaps. For prior gaps see `show FILE --full`.
+ JS/TS rules need the Vitest adapter and synchronous test calls (up to 20 distinct JSON inputs per function).
+ `not compared` means “not success”. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
+-Use ordinary tests for local fixes. Do not model the development task. Use `show "what it decides"` before adding
++Test local fixes normally. Do not model the development task. Use `show "what it decides"` before adding
+ a copy. Put independent rules in real test context. Archive only owner words. Credit AI handoffs to AI.
+-Run commands for the owner. Ask before sharing project material. See the [reference](reference.md).
++Run commands for the owner. Ask before sharing project data. [Reference](reference.md).
+ 
+ - [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).
+ - [Record decisions](reference.md#owner-rules-and-open-items) or [document fallbacks](reference.md#sources-and-fallback-reasons).
+diff --git a/.agents/skills/flowguard/agents/openai.yaml b/.agents/skills/flowguard/agents/openai.yaml
+index 6583d4682f3e326e614d3d1f78d5c25c5a0358ec..bf3444ea4e56d48fb80db6be42bc0444b36db4dc 100644
+--- a/.agents/skills/flowguard/agents/openai.yaml
++++ b/.agents/skills/flowguard/agents/openai.yaml
+@@ -5,9 +5,11 @@ interface:
+     Use $flowguard. For a first visit, follow SKILL.md to check the environment, ask
+     before installing, inspect a temporary project copy, and explain real findings
+     before asking to enable checks. In an enabled project pipe the task verbatim as UTF-8
+-    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. To look up a decision, use
++    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. For all rules, see `show rules`.
++    Check actual edits and callers. To look up a decision, use
+     `python -m flowguard show FILE:NAME` on the relevant function. Read the
+-    quoted words and inspect the assertions. A link alone proves no coverage.
++    quoted words and inspect the assertions. Run relevant linked tests.
++    A link alone proves no coverage. If failure can affect a later step, test both together.
+     Check sources before fixing missing or stale links.
+     Run the project's ordinary tests and read the FlowGuard block. If output was cut, check
+     `python -m flowguard show --last`. Report tool errors separately from test failures.
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index 4a7cc2145319cf19315501af12a23cf3e9f7d4c4..9b398e314cd6e7a579f92f875249eb7a1e6553fb 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -5,21 +5,23 @@
+ 
+ ## Daily work
+ 
+-1. Before editing, pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Never interpolate it into a shell
++1. First pipe the verbatim UTF-8 task to `python -m flowguard new-task -`. Never interpolate it into a shell
+    command. Read the brief. If unsafe, run `new-task` without the text. On 7.0 use `python -m flowguard new-task` and
+    upgrade the pin before refreshing instructions.
+-2. To look up a decision, use `python -m flowguard show FILE:NAME`. Follow links to decisions, tests
+-   and open questions. Read the assertions. Check sources before fixing missing or stale links.
+-   To locate code, try `python -m flowguard show "what it decides"`, a function name or a path.
+-   Check that quotes still apply. `may apply` signals shared words. Different wording can miss a match.
+-   Task text only orders brief entries and is never stored. `show rules` lists all rules.
++2. To look up a decision, use `python -m flowguard show FILE:NAME`. Read linked rules, open
++   questions and assertions. Run relevant linked tests. If failure can affect a later step,
++   test both together. Check sources before fixing missing or stale links.
++   Find by name, path or `show "what it decides"`.
++   Check quotes. `may apply` can miss paraphrases.
++   Task text only ranks hints and is never stored. `show rules` lists all rules.
++   Check actual edits and callers.
+ 3. Run ordinary tests. Read their summary and FlowGuard's last block. For cut output, `+N more` or details,
+    use `python -m flowguard show --last`. Verify the saved run is current. Report tool errors separately from test failures.
+    A `red: session: FlowGuard internal error` identifies a tool failure. Check that before editing the project.
+    A failed evidence write can fail pytest even if all project tests pass. Fix storage and rerun.
+    Without tests, run `python -m flowguard check --static` and report gaps.
+ 4. Fix broken agreements. Test or inspect each unverified agreement, unchecked ledger file and item
+-   `not checked in this run`. Explain intended changes. Report every `loosened` and `recorded:` line,
++   `not checked in this run`. For earlier gaps use `show FILE --full`. Recheck affected work. Report what you verified and any gaps. Explain intended changes. Report every `loosened` and `recorded:` line,
+    including folded details. After `->` see what is known and who decides. Only the owner can loosen an
+    agreement. You choose when to raise an open question.
+ 
+@@ -232,7 +234,7 @@ undecided. `show RULE` lists undecided classes. Cover required cases in ordinary
+ - `calibrated_by=tests/test_store.py::test_available` on a Python `same` comment names an ordinary test,
+   including its parameter ID where needed. FlowGuard uses the context of the real call without rerunning
+   that test. A missing or ambiguous link needs inspection. Keep assertions, fixtures and cleanup in the test.
+-  A test name in `show` alone establishes no outcome.
++  With no exact link, `show path.py::test_name` lists declared cases. Names prove no outcome. Check each full ID and its assertions.
+ 
+ ### TypeScript and JavaScript
+ 
+@@ -449,8 +451,8 @@ full line and next step. Other kinds can be compact. `python -m flowguard show -
+ | `known` | Read the existing decision or open question at the affected places. |
+ | `known fixed?` or `resolved` | Verify that the recorded finding is gone. A question still belongs to the owner. |
+ | `impact` | Inspect the related rule, field, reader, similar copy, handler or text. A changed set of writes can affect other callers. |
+-| `not compared` | Evidence was unavailable or incomplete. Check the reason, including missing readers, unsupported inputs, an unchecked ledger file or a file changed during tests. |
+-| `not checked in this run` | Run the indicated tests or inspect the agreement manually. A selected subset can leave a rule out. An edited agreement may have had no test call. |
++| `not compared` | Check incomplete evidence, missing readers, unsupported inputs, unchecked ledger files or edits during tests. |
++| `not checked in this run` | Run the named tests or inspect the agreement. A subset may omit a rule or never call its edited target. |
+ | `before` | This issue predates the task. Leave unrelated historical code alone. |
+ 
+ `before: standing backlog` counts open historical structure issues and unreviewed legacy fallbacks in
+@@ -468,7 +470,7 @@ evidence and `show --last --full` for locations, reasons and test IDs.
+   It can select no tests or expand the set. Inspect `show --last` for files and reasons.
+   Computed pytest declarations remain unverified instead of being executed to obtain dependency facts.
+   A source file that cannot be read or parsed keeps its original error as an unresolved dependency.
+-  Stock pytest can collect a flat directory of selected files together.
++  Grouping a flat directory requires stock pytest and an exact match to the selected files.
+   If that path set cannot be verified, pytest collects the original explicit files.
+   Reuse requires matching evidence.
+   If the cache evidence cannot be established, the ordinary check reads and reports the inputs it actually needs.
+@@ -531,9 +533,7 @@ The view lists up to five source locations and `show NAME --full` lists all of t
+ 
+ FlowGuard never updates itself. Follow the project's version policy or the owner's decision. Read the
+ [release notes](https://github.com/liuyingxuvka/FlowGuard/releases), the matching CHANGELOG entry and
+-`docs/upgrade-8.0.md` in the source checkout. The skill is installed separately. From a checkout of the
+-matching tag, run `python scripts/install_skill.py --target PATH_TO_SKILLS --check`. Supply the directory
+-containing the installed `flowguard` skill. A hosted copy may have a separate maintainer.
++`docs/upgrade-8.0.md` in the source checkout. Install the skill separately. From the matching tag, run `python scripts/install_skill.py --target PATH_TO_SKILLS --check`. Use the parent of the installed `flowguard` skill. A hosted copy may have a separate maintainer.
+ 
+ **8.x preserves CLI commands and options, exit codes, the skill ID, public SDK names and the meaning of 8.0 saved inputs including `[tool.flowguard]` keys.** Wording and caches may change. A nonblocking notice in an 8.x minor precedes any removal in 9.0.
+ 
+diff --git a/README.md b/README.md
+index d14135df34189d15a90424ba032fca56b6a0bab9..28c2b862201993c091de95d4105f60881ce663d4 100644
+--- a/README.md
++++ b/README.md
+@@ -142,7 +142,7 @@ and CI files, any npm test settings it needs to update, the fallback ledger and
+ setting or link points outside the project, your AI includes its actual destination. See the
+ [setup write inventory](./.agents/skills/flowguard/reference.md#setup-write-inventory) for exact paths.
+ After you approve, your AI enables checks, shows `git status --short` and `git diff`, then runs your usual tests.
+-These steps start from a pytest project without FlowGuard.
++First-time FlowGuard setup for pytest
+ 
+ ```bash
+ cd your-project
+@@ -213,22 +213,25 @@ Use `show rule.<id>` or `show rules --full` to see the source and the tests that
+ `no direct intent citation found (ordinary tests may still cover it)` leaves ordinary coverage open.
+ `show R1 --full` lists direct replacements and the entries that cite R1.
+ 
+-`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Results can include test inputs returned by your code. Keep this cache private. Delete it anytime to free disk space.
++`.flowguard/cache/map.sqlite` holds rebuildable source/Git facts and successful Vitest replay results. Keep this cache private. It can contain returned test inputs. Delete it to free space.
+ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and intent results. Deleting all of `.flowguard/cache` also removes `ledger-init.json` until the ledger is committed or re-initialized.
+ 
+ </details>
+ 
+ ### Reading the output
+ 
+-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow the links to its source and tests. Check the assertions. A link alone proves no coverage.
++Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. Check actual edits and callers.
++To look up a decision, use `show FILE:NAME` and follow its source and test links. Check assertions. Run relevant linked tests. A link alone proves no coverage.
++If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+ 
+ - Fix each `red` finding. Ordinary tests can fail independently. Report tool errors separately from test failures.
+-  If FlowGuard cannot save its final evidence, pytest can exit with a failure even when all project tests pass. Resolve the storage issue and rerun.
++  If FlowGuard cannot save its evidence, pytest can fail despite passing tests. Fix storage and rerun.
+ - `before` and `known` describe existing issues and who decides. `before: standing backlog` counts historical structure issues and unreviewed production fallbacks. Leave unrelated cleanup to the owner.
+ - Only the owner can approve a `loosened` agreement. Report each such warning and each `recorded` addition.
+ - `changed` means a new result for a tested input. `impact` flags related code or decisions.
+-- Inspect `not compared` and `not checked in this run`. Both leave gaps even when the run passes.
++- Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
++  For earlier gaps, use `show FILE --full`. Recheck affected behavior even if the message looks familiar.
+ 
+ Use `python -m flowguard show "what it decides"` for lookup. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
+ 
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 7a32eb02d5486d2f1a3de6b5ae6d48b6e5e24acf..335912e7278ec57317d4b7c1564757260144641d 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -138,7 +138,7 @@ python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvk
+ （`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、
+ 兜底账本和本地缓存。如果自定义设置或链接指向项目外，AI 会把实际目标也列出来。具体路径见
+ [启用写入清单](./.agents/skills/flowguard/reference.md#setup-write-inventory)。你同意后，AI 才启用检查，
+-把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。以下是从未接入 FlowGuard 的 pytest 项目的操作步骤。
++把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。pytest 首次接入示例
+ 
+ ```bash
+ cd your-project
+@@ -216,15 +216,17 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
+ 
+ ### 读懂结尾块
+ 
+-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码找回依据和测试。还要看测试具体核对什么，光有联系不能证明测到了。
+-发现联系缺失或失效时，核实依据后再补上或修正联系。
++把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。核对实际改动和调用方。
++需要查相关决定时，用 `show FILE:NAME` 从代码查依据和测试。运行与改动有关的测试，看测试核对了什么，不能只看名称。失败可能影响下一步时，连着测。
++联系缺失或失效时，核实依据后再补上或修正联系。
+ 
+ - 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
+-  如果 FlowGuard 在收尾时无法保存核验依据，即使项目测试全过，整次检查也可能失败。解决存储问题后再跑一次。
++  FlowGuard 存不下核验依据时，即使项目测试全过，整次检查也可能失败。修复存储后重跑。
+ - `before` 和 `known` 说明已有问题和谁来决定。`before: standing backlog` 汇总历史结构隐患和未审查的生产异常兜底。无关旧账由主人安排清理。
+ - 放宽约定须主人同意。逐条汇报 `loosened` 提示和 `recorded` 新增记录。
+ - `changed` 表示同一测试输入得到新结果。`impact` 提醒复核相关代码或决定。
+-- 检查 `not compared` 和 `not checked in this run` 点名的缺口。即使测试通过，这些地方也有待核实。
++- 即使测试通过，也要逐项核查 `not compared` 和 `not checked in this run`，说明查实和待查的部分。
++  用 `show FILE --full` 看上次缺了哪些证据。本次涉及的要复查。
+ 
+ 用 `python -m flowguard show "what it decides"` 查找。输出截断或出现 `+N more` 时，用 `python -m flowguard show --last` 核对本次报告。
+ 
+diff --git a/docs/intent-guide.md b/docs/intent-guide.md
+index 6a2636cb1156af34e0372e9e7e85d87ecd5d9d27..c9aaada59d3692d55915e306eeeb0763f5010dec 100644
+--- a/docs/intent-guide.md
++++ b/docs/intent-guide.md
+@@ -28,7 +28,8 @@ decision with `show rules` or `show path:symbol` before making a consequential e
+ 
+ Run ordinary tests and read the final block. If a pipeline truncates output, use
+ `python -m flowguard show --last` and check the run identity.
+-A pipeline consumer that closes standard output can stop the CLI quietly. If there are no tests, run `python -m flowguard check --static` and report the untested
++A pipeline consumer that closes standard output can stop the CLI quietly. Internal pipe failures still need reporting.
++If there are no tests, run `python -m flowguard check --static` and report the untested
+ behaviour. Only the owner can loosen an agreement. Include every `loosened` and `recorded:` item in the handoff.
+ 
+ <a id="historical-backlog"></a>
+@@ -135,6 +136,13 @@ count come from the finding's own places. If none of the relevant places changed
+ 
+ ### Unchecked agreements and incomplete observations
+ 
++For a recurring warning, `python -m flowguard show FILE --full` shows saved gaps at that file.
++Each reason and recorded test name belongs to the report shown. A location recorded by line number alone
++does not identify a current function. Check each relevant input and assertion again if the code,
++agreement, tests or evidence changed or you cannot establish what was checked.
++A matching message says nothing about earlier manual review. Each scope keeps only its latest report.
++
++
+ - `not checked in this run` names an edited agreement that selected tests did not verify, including one they
+   never reached. It adds nothing to the headline counts and cannot itself fail a run. In pytest, a completed run
+   can identify an uncalled function if the hook was present whenever tests imported its module or if no test
+@@ -417,6 +425,10 @@ For exploration, try `show "percent scale"`. Use `show NAME --full` to include o
+ - **A test.** Follow an exact test link, including its parameter ID, to find relevant declarations. A named test
+   link is a navigation aid. Read the run's evidence to establish that the test ran, then inspect its assertions
+   to learn what it checked.
++  When a Python test has no exact link, looking up its full test path without the parameter ID
++  can list cases named in source comments. Follow the exact spelling shown for each case. This list
++  does not establish that pytest collected the case or that other inputs have the same agreement.
++  A link on the test function applies to its name. Check the assertion for the particular input separately.
+ 
+ ### How to read the first lines
+ 
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index 701404b4fee905dd7fd4a514c866eb32c2cc5377..9d89160d052fb094cb307bdc4b175f47eed9ddac 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -689,11 +689,49 @@ def _linked_tests(graph, index, node):
+         yield f'input problem at {place}: calibrated_by {reason}'
+ 
+ 
+-def _test_link_lines(entries, selector):
+-    return [f'test link for rule.{key} (name only)' for key, tests in entries.test_links.items() if selector in tests]
++def _test_link_lines(entries, selector, *, query=None):
++    labels = [f'rule.{key}' for key, tests in entries.test_links.items() if selector in tests]
++    if labels and query and '::' in query:
++        from .sources import parse_test_name
++        test, problem = parse_test_name(query)
++        if not problem and test.param is not None:
++            return [f'test function {selector} links to {label} (name only; check this input separately)'
++                    for label in labels]
++    return [f'test link for {label} (name only)' for label in labels]
++
++
++def _declared_test_cases(graph, index, query, full):
++    """Suggest selectors to look up without assigning any case's agreement to the whole test."""
++    from ..structure.readers.registry import language_for
++    from .sources import named_test, parse_test_name
++
++    family, problem = parse_test_name(query)
++    if problem or family.param is not None or language_for(family.path) != 'python':
++        return []
++    candidates = {}
++    for anchor in index.entries:
++        selector = anchor.calibrated_by
++        if selector and '[' in selector:
++            case, issue = parse_test_name(selector)
++            if not issue and case.param is not None and case.names == family.names:
++                candidates.setdefault(case.path, set()).add(selector)
++    if not candidates:
++        return []
++    target, problem = named_test(graph, query)
++    cases = candidates.pop(family.path, set())
++    if target:
++        for names in candidates.values():
++            alias, _ = named_test(graph, min(names))
++            if alias and alias['id'] == target['id']:
++                cases.update(names)
++    if not cases:
++        return []
++    lines = [f'declared case (name only): {case}' for case in sorted(cases)]
++    notice = [f'input problem at {query}: {problem}'] if problem else []
++    return notice + (lines if full else _limit(lines, 4, f'python -m flowguard show {_spelled(query)} --full'))
+ 
+ 
+-def _test_link_target(graph, index, entries, query):
++def _test_link_target(graph, index, entries, query, *, full=False):
+     """Follow a printed selector exactly. A declaration cannot prove collection or an assertion."""
+     from ..structure.readers.registry import language_for
+     from .sources import named_test
+@@ -701,7 +739,7 @@ def _test_link_target(graph, index, entries, query):
+     matches = [a for a in index.entries if a.calibrated_by == query]
+     rules = _test_link_lines(entries, query)
+     if not matches and not rules:
+-        return None, []
++        return None, _declared_test_cases(graph, index, query, full)
+     lines = list(dict.fromkeys(f'test link for {a.name} at {a.file}:{a.qual} (name only)' for a in matches))
+     if language_for(query.partition('::')[0]) != 'python':
+         return None, lines + rules
+@@ -1262,7 +1300,7 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
+         lines.extend(_linked_tests(graph, index, located))
+         if found.test_links:
+             selector = '::'.join((located['file'], *located['qual'].split('.')))
+-            lines.extend(_test_link_lines(found, selector))
++            lines.extend(_test_link_lines(found, selector, query=query))
+     governed, nearby = _catalog_site_context(graph, found, path, located, site)
+     lines += list(_governing_rule_lines(cfg, found, governed)) if governed else []
+     visible_rules = [rule for rule in found.rules.values()
+@@ -1283,7 +1321,8 @@ def _concerning(cfg, data, graph, index, query, *, found, path, node=None, ancho
+             lines.append(f'{line} (site{"s" * (len(parts) > 1)} {", ".join(parts)})')
+     if folder is None or (cfg.root / folder).is_file():         # a function or a file; never a folder
+         lines += _last_run_lines(cfg, graph, query, name, site_names, held=node is None and folder is None and at is None,
+-                                 full=full, hidden=hidden)
++                                 full=full, hidden=hidden, expand=full and (folder is not None or site is not None),
++                                 site=site, target=located if site else None)
+     return list(dict.fromkeys(lines)), set(rules), {entry.id for entry in listed}
+ 
+ 
+@@ -1315,21 +1354,51 @@ def _declares(graph, file, symbol):
+     return False
+ 
+ 
+-def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=None):
++def _gap_at(line, site, target):
++    """An explicit location, a class member or the same saved function at a numbered location."""
++    for place in line['places']:
++        if place == site or place.startswith(site + '.'):
++            return True
++        path, _, number = place.rpartition(':')
++        if (target and number.isdecimal() and path == target['file']
++                and line['function'] == target['id']):
++            return True
++    return False
++
++
++def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=None, expand=False, site=None, target=None):
+     """The lines of the last run (`cache.read_runs`) placed at the function of a `show` query or at its file, as
+     `_concerning` lists them last: `before (last run): together Project.leaderId at backend/src/services/project.
+     service.ts:create was broken at task start -> leave it unless your task is about it`. A line is placed there when
+     one of its places names the query (`site_names`: the node's file and symbol, the file, a symbol the name names)
+     or, with `held`, its member is a function that the query `object.method` names (`_held_methods`). None without
+     a recorded run. The number of lines left out without `full` is appended to `hidden` when it is a list. The lines
+-    come from every slot's last run (`cache.read_runs`), a line two slots gave once."""
++    come from every slot's last run (`cache.read_runs`). Keep each scope's reasons separate for full site queries."""
+     runs = cache.read_runs(cfg)
+     if not runs:
+         return []
++    from .run_report import saved_gaps
++    from .signals import NOT_CHECKED
+     methods = _held_methods(graph, name) if held else set()
+-    found = list({(line['kind'], line['text'], line['step']): line for run in runs for line in run['lines']
+-                  if not line['name'].startswith(('known.', 'docs:reference:'))
+-                  and (line['function'] in methods or any(site_names(place) for place in line['places']))}.values())
++    matched, selected = {}, []
++    for run in runs:
++        gaps = []
++        for line in run['lines']:
++            if line['name'].startswith(('known.', 'docs:reference:')):
++                continue
++            gap = expand and line['kind'] in ('not compared', NOT_CHECKED)
++            if gap and site:
++                if not _gap_at(line, site, target):
++                    continue
++            elif line['function'] not in methods and not any(site_names(place) for place in line['places']):
++                continue
++            if gap:
++                gaps.append(line)
++            else:
++                matched[line['kind'], line['text'], line['step']] = line
++        if gaps:
++            selected.append((run, gaps))
++    found = list(matched.values())
+     shown = found if full else found[:FINDINGS_SHOWN]
+     lines = []
+     for line in shown:
+@@ -1338,6 +1407,8 @@ def _last_run_lines(cfg, graph, query, name, site_names, *, held, full, hidden=N
+             lines.append(f'impact (last run): {line["name"]} -> python -m flowguard show --last')
+         else:
+             lines.append(f'{line["kind"]} (last run): {line["text"]}' + (f' -> {line["step"]}' if line['step'] else ''))
++    if selected:
++        lines.extend(saved_gaps(runs, selected))
+     if len(shown) < len(found):
+         if hidden is not None:
+             hidden.append(len(found) - len(shown))
+@@ -2029,12 +2100,19 @@ def show(cfg, query=None, *, full=False, last=False):
+         can_write = docs.write_guard(cfg.root)
+         if can_write(path) and path.is_file() and _rules_block(_readable_rules(path)[0]) is not None:
+             return _show_init_preview(cfg, query, full=full, can_write=can_write)
++    from ..structure.readers.registry import language_for
+     from .sources import catalog, catalog_files
+     entries = None
+     if query and (query == 'rules' or query.startswith(('rule.', 'known.'))) and catalog_files(cfg):
+         # An invalid but present ID has its own diagnostic. A sentence starting with an ID is still a query.
+         entries = catalog(cfg)
+-        if not query.partition('.')[2] or not _sentence(query) or any(issue.subject == query for issue in entries.issues):
++        # A source location or printed test selector can start with a directory such as rule.v2.
++        path, _, member = query.partition(':')
++        location = member.lstrip(':') and language_for(path)
++        if '/' in query and not member:
++            location = _repository_path(cfg, query)
++        if (not query.partition('.')[2] or any(issue.subject == query for issue in entries.issues)
++                or (not location and not _sentence(query))):
+             return show_catalog(cfg, query, full, found=entries)
+     if query and REQUEST_ID.fullmatch(query):
+         request = cfg.root / '.flowguard/requests' / (query + '.md')
+@@ -2141,7 +2219,6 @@ def show(cfg, query=None, *, full=False, last=False):
+         path = _repository_path(cfg, query)
+         # A site as known.toml writes it, `path:symbol` with a file of the repository: the symbol's facts, or the node
+         # branch for the function it names (one position of that file, as `sources.site_resolver` reads it).
+-        from ..structure.readers.registry import language_for
+         spot, colon, name = query.rpartition(':')
+         # A source locator may name a missing file with spaces. Do not confuse it with a task
+         # starting with a filename followed by a colon and a sentence.
+@@ -2152,7 +2229,7 @@ def show(cfg, query=None, *, full=False, last=False):
+         # Accept an exact test link as printed, including a method in a test class.
+         test_links = []
+         if path is None and not site and '::' in query:
+-            target, test_links = _test_link_target(graph, index, entries, query)
++            target, test_links = _test_link_target(graph, index, entries, query, full=full)
+             if target:
+                 file, name, site = target['file'], target['qual'], True
+             elif test_links:
+diff --git a/flowguard/intent/run_report.py b/flowguard/intent/run_report.py
+index d01d09b196d2e61d0f40a8156a9542c4e4505f31..0fdc22f4ccf177654b726dba5f16236e9c7901a1 100644
+--- a/flowguard/intent/run_report.py
++++ b/flowguard/intent/run_report.py
+@@ -405,9 +405,9 @@ _BLIND_SPOT_ORDER = {'scope': 0, 'needs_review': 1}
+ _NO_TEST = len(_BLIND_SPOT_ORDER)
+ 
+ 
+-def _saved_findings(run):
++def _saved_findings(run, *, site_details=False):
+     """Place actual gaps first, keeping the receipt's order within each group and for the remaining lines."""
+-    from .signals import STANDING_BACKLOG, not_compared_details
++    from .signals import NOT_CHECKED, STANDING_BACKLOG, not_compared_details
+     evidence = run.get('function_tests')
+     evidence = evidence if isinstance(evidence, dict) else {}
+     findings = []
+@@ -418,6 +418,7 @@ def _saved_findings(run):
+         if line['kind'] == 'not compared':
+             group, count, detail = not_compared_details(detail)
+             order = _BLIND_SPOT_ORDER.get(group, _NO_TEST if count == 0 else _NO_TEST + 1)
++        if line['kind'] == 'not compared' or (site_details and line['kind'] == NOT_CHECKED):
+             saved = evidence.get(line['function']) if line['function'] else None
+             if isinstance(saved, (list, tuple)) and all(isinstance(test, str) and test for test in saved):
+                 test_ids = tuple(dict.fromkeys(saved))
+@@ -441,6 +442,43 @@ def _test_coverage(count, test_ids, *, full):
+     return text
+ 
+ 
++def _report_name(run):
++    package = _package(run)
++    return f'{run["run"]} {package}' if package and run['scope'].startswith(cache.VITEST) else _slot_label(run)
++
++
++def _start_scope(run):
++    # Pytest starts in the partial slot, Vitest in its package's full slot.
++    scope = run['scope']
++    return cache.PARTIAL if scope == cache.REPO else cache._vitest_full_scope(scope)
++
++
++def saved_gaps(runs, selected):
++    """A start can warn about an older report. Never pool observations across reports."""
++    starts = {}
++    for run in runs:
++        if run.get('started'):
++            key = _start_scope(run)
++            starts[key] = max(starts.get(key, 0), run['started'])
++    for run, gaps in selected:
++        if run['stamp'] is None:
++            continue
++        pending = ''
++        started = starts.get(_start_scope(run))
++        if started is not None:
++            pending = '; newer run did not report' if started > run['stamp'] else '; a run did not report'
++        label = f'saved gap ({_report_name(run)} at {_when(run["stamp"])}{pending}): '
++        yield from _gap_details(dict(run, lines=gaps), label)
++
++
++def _gap_details(run, label):
++    for _, line, detail, count, tests in _saved_findings(run, site_details=True):
++        parts = _finding_line(line, locations={}, detail=detail)
++        if count is not None:
++            parts.append(_test_coverage(count, tests, full=True))
++        yield label + '\n'.join(parts)
++
++
+ def _run_lines(run, full=False, *, locations=None, has_full=False):
+     """One slot's last run as `show --last` prints it: which run it was, with the full version of the FlowGuard that
+     ran it and when (`FlowGuard 6.2.0 last run: vitest web/ at 2026-11-23 08:21:55`, local time; a record of 5.0 names
+@@ -452,7 +490,7 @@ def _run_lines(run, full=False, *, locations=None, has_full=False):
+     version = run.get('version')
+     who = f'FlowGuard {version}' if version else 'FlowGuard'
+     package = _package(run)
+-    name = f'{run["run"]} {package}' if package and run['scope'].startswith(cache.VITEST) else _slot_label(run)
++    name = _report_name(run)
+     started = run.get('started') and (f'a {run["run"]} run' + (f' of {package}' if package else '')
+                                       + f' started at {_when(run["started"])} did not report')
+     if run['stamp'] is None:        # a start note alone (`cache.stamp_start`)
+diff --git a/flowguard/intent/signals.py b/flowguard/intent/signals.py
+index 7a255a6a4c575475e40ac5974e188c9642541af3..0191a8dfd1381c0b76eff171cc5e50bb29e4d013 100644
+--- a/flowguard/intent/signals.py
++++ b/flowguard/intent/signals.py
+@@ -587,6 +587,7 @@ def standing_backlog(structure, legacy=None, *, expired=()):
+     return None
+ 
+ 
++# flowguard: rule standing-backlog
+ def _remaining_backlog(snapshot, shown):
+     if snapshot is None:
+         return [], {}, set()
+@@ -599,6 +600,7 @@ def _remaining_backlog(snapshot, shown):
+     return remaining, legacy, expired
+ 
+ 
++# flowguard: rule standing-backlog
+ def _backlog_words(structure, legacy, expired=(), width=None, *, examples=True):
+     """Keep the two totals first; fit priority names and risk counts in the space left by the action."""
+     count, total = len(structure), legacy.get('total', 0)
+diff --git a/tests/intent_engine/test_catalog.py b/tests/intent_engine/test_catalog.py
+index 7d6361ac1cb40b5499176c084426639064479a04..30d2e34b3f5d515daecc8348a0b517e45541b518 100644
+--- a/tests/intent_engine/test_catalog.py
++++ b/tests/intent_engine/test_catalog.py
+@@ -2084,13 +2084,15 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+             'test_flowguard_s_own_error_at_session_finish_is_one_red_line_after_pytests_summary (name only)'
+             in sections['session-finish-error'])
+     backlog = sections['standing-backlog']
+-    for name in ('standing_backlog', '_standing_line'):
++    for name in ('standing_backlog', '_remaining_backlog', '_backlog_words', '_standing_line'):
+         assert f'site flowguard/intent/signals.py:{name}' in backlog
+     for name in ('fresh_and_warm_checks_count_the_same_standing_backlog',
+                  'a_new_red_and_standing_backlog_share_the_same_run',
+                  'backlog_stays_absent_in_a_clean_project_and_when_no_ledger_is_installed',
+                  'vitest_keeps_one_standing_backlog_when_its_static_test_runs_or_is_filtered'):
+         assert f'test link tests/intent_engine/test_standing_backlog.py::test_{name} (name only)' in backlog
++    assert ('test link tests/intent_engine/test_signals.py::'
++            'test_standing_backlog_counts_the_same_inventory_when_findings_are_shown (name only)' in backlog)
+ 
+ 
+ FEES = {
+diff --git a/tests/intent_engine/test_last_run.py b/tests/intent_engine/test_last_run.py
+index 31373be0bea5e645af63503840ec982981fac7e2..5f47980a32df6d9173280d04256e1ebf1b5c3ef6 100644
+--- a/tests/intent_engine/test_last_run.py
++++ b/tests/intent_engine/test_last_run.py
+@@ -688,6 +688,171 @@ def _save_not_compared_receipt(cfg, lines, **run):
+     return json.loads(json.dumps(payload))
+ 
+ 
++def test_a_new_unreported_pytest_does_not_make_an_older_gap_look_current(tmp_path, capsys):
++    _write(tmp_path, {'app.py': '\n\ndef load(): return 1\n', 'other.py': 'def load(): return 2\n'})
++    cfg = load_config(tmp_path)
++    gap = ('not compared', 'not compared:READ', 'app:load', 'READ', 'inspect inputs',
++           ('app.py:1',), ('unsupported return',))
++    other = ('not compared', 'not compared:OTHER', 'app:load', 'OTHER', 'inspect inputs',
++             ('old.py:1',), ('wrong file',))
++    cache.keep_last(cfg, _slot(cache.REPO, 10, [gap, other], run='pytest'))
++    cache.keep_last(cfg, started=(cache.PARTIAL, 20, 'pytest', 0))
++    assert cli.show(cfg, 'app.py', full=True) == 0
++    result = capsys.readouterr().out
++    assert 'newer run did not report' in result, result
++    assert 'unsupported return' in result and 'wrong file' not in result
++    assert cli.show(cfg, 'app.py:load', full=True) == 0
++    shown = capsys.readouterr().out
++    assert 'unsupported return' in shown and 'at app.py:1' in shown, shown
++    assert 'wrong file' not in shown and 'ran in 0 tests' not in shown
++    assert cli.show(cfg, 'other.py:load', full=True) == 0
++    assert 'unsupported return' not in capsys.readouterr().out
++
++
++def test_exact_function_and_report_scope_are_needed_for_saved_line_number(tmp_path, capsys):
++    _write(tmp_path, {'app.py': 'def load(): return 1\n'})
++    cfg = load_config(tmp_path)
++    gap = ('not checked in this run', 'rule:LOAD', 'app:load', 'LOAD', 'run tests', ('app.py:12',))
++    cache.keep_last(cfg, _slot(cache.REPO, 10, [gap], run='check'))
++    assert cli.show(cfg, 'app.py:load', full=True) == 0
++    shown = capsys.readouterr().out
++    assert 'saved gap (check' in shown and 'at app.py:12' in shown, shown
++    assert 'ran in 0 tests' not in shown
++    assert cli.show(cfg, 'app.py:load') == 0
++    assert 'saved gap' not in capsys.readouterr().out
++
++
++def test_partial_web_gap_warns_only_about_its_own_packages_unreported_start(tmp_path, capsys):
++    _write(tmp_path, {'shared.ts': 'export function read() { return 4 }\n'})
++    cfg = load_config(tmp_path)
++    for i, package in enumerate(('web', 'api')):
++        _package(tmp_path, package)
++        gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect the input',
++               ('shared.ts:read',), (f'gap in {package}',))
++        cache.keep_last(cfg, _slot(f'vitest-partial:{package}', 4 + i, [gap]))
++    cache.keep_last(cfg, started=('vitest:web', 20, 'vitest', 0))
++    assert cli.show(cfg, 'shared.ts', full=True) == 0
++    shown = capsys.readouterr().out
++    first, second = shown.split('saved gap (partial vitest web/', 1)
++    assert 'gap in api' in first and 'newer run did not report' not in first
++    assert 'gap in web' in second and 'newer run did not report' in second
++
++
++def test_an_observed_function_is_not_the_same_as_a_verified_agreement(tmp_path, capsys):
++    _write(tmp_path, {'app.py': 'def load(): return 1\n'})
++    cfg = load_config(tmp_path)
++    gap = ('not checked in this run', 'rule:LOAD', 'app:load', 'LOAD', 'check input', ('app.py:load',))
++    receipt = _slot(cache.REPO, 10, [gap], run='pytest')
++    receipt['function_tests'] = {'app:load': ['tests/test_data.py::test_read']}
++    cache.keep_last(cfg, receipt)
++    assert cli.show(cfg, 'app.py', full=True) == 0
++    shown = capsys.readouterr().out
++    assert 'not checked in this run: LOAD' in shown and 'tests/test_data.py::test_read' in shown
++    assert 'did not read its assertions' in shown and 'passed' not in shown
++
++
++def test_unrelated_methods_do_not_give_a_top_level_function_their_gap_or_test_names(tmp_path, capsys):
++    _write(tmp_path, {'app.py': 'def load(): pass\n\nclass Store:\n    def load(self): pass\n'})
++    cfg = load_config(tmp_path)
++    gap = ('not compared', 'not compared:READ', 'app:Store.load', 'READ', 'inspect inputs',
++           ('app.py:Store.load',), ('missing method inputs',))
++    receipt = _slot(cache.REPO, 10, [gap], run='pytest')
++    receipt['function_tests'] = {'app:Store.load': ['tests/test_app.py::test_store']}
++    cache.keep_last(cfg, receipt)
++    for query in ('app.py:load', 'app.py:Missing.load'):
++        assert cli.show(cfg, query, full=True) == 0
++        shown = capsys.readouterr().out
++        assert 'missing method inputs' not in shown and 'tests/test_app.py::test_store' not in shown, shown
++    for query in ('app.py:Store.load', 'app.py:Store', 'app.py'):
++        assert cli.show(cfg, query, full=True) == 0
++        shown = capsys.readouterr().out
++        assert 'missing method inputs' in shown and 'tests/test_app.py::test_store' in shown
++
++
++def test_partial_web_report_can_postdate_another_start_still_pending(tmp_path, capsys):
++    _write(tmp_path, {'shared.ts': 'export function read() { return 4 }\n'})
++    cfg = load_config(tmp_path)
++    _package(tmp_path, 'web')
++    cache.keep_last(cfg, started=('vitest:web', 4, 'vitest', 0))
++    gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect the input',
++           ('shared.ts:read',), ('missing test data',))
++    cache.keep_last(cfg, _slot('vitest-partial:web', 5, [gap]))
++    assert cli.show(cfg, 'shared.ts', full=True) == 0
++    shown = capsys.readouterr().out
++    assert 'a run did not report' in shown and 'newer run' not in shown, shown
++    assert 'missing test data' in shown
++
++
++def test_full_site_gap_reasons_stay_with_each_run_and_its_own_tests(tmp_path, capsys):
++    _write(tmp_path, {'app.py': 'def load(): return 1\n', 'other.py': 'def load(): return 2\n'})
++    cfg = load_config(tmp_path)
++    def gap(place, reason):
++        return ('not compared', 'not compared:LOAD', 'app:load', 'LOAD', 'inspect the input',
++                (place,), (reason, 'flowguard:not-compared:review'))
++
++    repo = _slot(cache.REPO, 10, [gap('app.py:load', 'no usable inputs')], run='pytest')
++    repo['function_tests'] = {'app:load': ['tests/test_load.py::test_request[ok]']}
++    partial = _slot(cache.PARTIAL, 15, [gap('app.py:load', 'incomplete calls')], run='pytest')
++    for report in (repo, partial):
++        cache.keep_last(cfg, report)
++    cache.keep_last(cfg, started=(cache.PARTIAL, 20, 'pytest', 0))
++
++    def view(query, *, full=False):
++        assert cli.show(cfg, query, full=full) == 0
++        return capsys.readouterr().out
++
++    ordinary = view('app.py:load')
++    assert ordinary.count('not compared (last run): LOAD') == 1
++    assert all(s not in ordinary for s in ('no usable inputs', 'incomplete calls', 'test_request[ok]'))
++    snapshot = cache.read_runs(cfg)
++    for query in ('app.py:load', 'app.py'):
++        shown = view(query, full=True)
++        assert 'saved gap (partial pytest' in shown and 'saved gap (pytest' in shown, shown
++        first, later = shown.split('saved gap (pytest', 1)
++        assert 'incomplete calls' in first and 'newer run did not report' in first
++        assert 'no usable inputs' not in first and 'test_request[ok]' not in first and 'ran in 0 tests' not in first
++        assert 'no usable inputs' in later and 'incomplete calls' not in later
++        assert 'tests/test_load.py::test_request[ok]' in later and 'did not read its assertions' in later
++        assert 'flowguard:not-compared:' not in shown
++    assert 'saved gap (' not in view('other.py:load', full=True)
++    assert cache.read_runs(cfg) == snapshot
++    cache.keep_last(cfg, _slot(cache.REPO, 25, run='pytest'))
++    assert 'saved gap (' not in view('app.py:load', full=True)
++
++
++def test_full_file_can_explain_unbound_lines_without_guessing_today_s_function(tmp_path, capsys):
++    _write(tmp_path, {'app.py': 'def changed(): return 3\n', 'other.py': 'def changed(): return 4\n'})
++    cfg = load_config(tmp_path)
++    gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect inputs', ('app.py:1',), ('indirect read',))
++    missing = ('not checked in this run', 'not checked:LOAD', '', 'LOAD', 'run tests', ('app.py:1',), ('outside selection',))
++    cache.keep_last(cfg, _slot(cache.REPO, 10, [gap, missing], run='check'))
++    for query in ('app.py:changed', 'other.py'):
++        assert cli.show(cfg, query, full=True) == 0
++        assert 'indirect read' not in capsys.readouterr().out
++    assert cli.show(cfg, 'app.py', full=True) == 0
++    shown = capsys.readouterr().out
++    assert 'indirect read' in shown and 'outside selection' in shown and 'at app.py:1' in shown
++    assert 'ran in 0 tests' not in shown and 'passed' not in shown
++
++
++
++def test_saved_web_gaps_with_same_title_do_not_borrow_another_package_s_evidence(tmp_path, capsys):
++    _write(tmp_path, {'shared.ts': 'export function read() { return 4 }\n'})
++    cfg = load_config(tmp_path)
++    for i, package in enumerate(('web', 'api')):
++        _package(tmp_path, package)
++        gap = ('not compared', 'not compared:READ', '', 'READ', 'inspect the input',
++               ('shared.ts:read',), (f'missing inputs in {package}',))
++        cache.keep_last(cfg, _slot(f'vitest:{package}', 4 + i, [gap]))
++    assert cli.show(cfg, 'shared.ts', full=True) == 0
++    shown = capsys.readouterr().out
++    assert 'saved gap (vitest api/' in shown, shown
++    first, second = shown.split('saved gap (vitest web/', 1)
++    assert 'missing inputs in api' in first and 'missing inputs in web' not in first
++    assert 'missing inputs in web' in second and 'missing inputs in api' not in second
++    assert 'ran in 0 tests' not in shown
++
++
+ def test_last_run_puts_real_blind_spots_first_and_shows_observed_test_counts(tmp_path, capsys):
+     cfg = load_config(tmp_path)
+     functions = [Line('not compared', f'not compared:jobs:f{index}', f'jobs:f{index}', f'f{index} (src/jobs.py:{index})',
+diff --git a/tests/intent_engine/test_observed_test_coverage.py b/tests/intent_engine/test_observed_test_coverage.py
+index 5207d1f63f0e297b533363048de91562467e4e61..1cd9440268b891b3916d4e24973cf19b4c06c577 100644
+--- a/tests/intent_engine/test_observed_test_coverage.py
++++ b/tests/intent_engine/test_observed_test_coverage.py
+@@ -295,6 +295,10 @@ class Store:
+     full = capsys.readouterr().out
+     assert 'ran in 1 test: tests/test_jobs.py::test_jobs' in full
+     assert 'FlowGuard did not read its assertions' in full
++    assert main(['show', 'jobs.py:Store.active', '--full'], cwd=tmp_path) == 0
++    place = capsys.readouterr().out
++    assert 'saved gap (pytest' in place and 'at jobs.py:3' in place, place
++    assert 'ran in 1 test: tests/test_jobs.py::test_jobs' in place and 'did not read its assertions' in place
+ 
+ 
+ def test_only_asking_for_a_copy_group_explains_which_boundaries_to_supply(tmp_path, capsys):
+diff --git a/tests/intent_engine/test_rule_pointers.py b/tests/intent_engine/test_rule_pointers.py
+index 3a6cf044d22ca20a28030893c4494cb4597cb81f..21c194359fbc39c4c791add9f6f13713fe12617f 100644
+--- a/tests/intent_engine/test_rule_pointers.py
++++ b/tests/intent_engine/test_rule_pointers.py
+@@ -170,6 +170,136 @@ def test_exact_selector_is_visible_from_code_and_not_other_functions(tmp_path, c
+     assert 'input problem' in stale and 'test link for GATE at core.py:accept' in stale
+ 
+ 
++def test_test_family_lists_only_declared_cases_without_expanding_authority(tmp_path, capsys):
++    parent = 'tests/test_samples.py::TestCard::test_limit'
++    cases = ['cold', 'hot', 'mild', 'zero', 'warm']
++    selectors = [f'{parent}[{case}]' for case in cases]
++    others = ['tests/test_samples.py::Other::test_limit[cold]',
++              'tests/test_other.py::TestCard::test_limit[cold]',
++              'tests/test_samples.py::TestCard::test_limits[cold]']
++    root = _tree(tmp_path, **{
++        'core.py': ''.join(f'# flowguard: same C{i}(n) calibrated_by={case}\n'
++                           f'def check_{i}(n): return n > 0\n'
++                           for i, case in enumerate(selectors + others)),
++        'tests/test_samples.py': 'class TestCard:\n    def test_limit(self, sample): pass\n',
++    })
++    brief = _show(root, capsys, parent)
++    assert 'declared case' in brief and '--full' in brief and 'not on the map' not in brief
++    assert cli.main(['--root', str(root), 'show', parent, '--full']) == 0
++    full = capsys.readouterr().out
++    for case in selectors:
++        assert f'declared case (name only): {case}' in full
++    for output in (brief, full):
++        assert not any(other in output for other in others)
++        assert all(x not in output for x in ('test link for ', 'passed', 'governs this'))
++    named = _show(root, capsys, selectors[0])
++    assert 'test link for C0 at core.py:check_0 (name only)' in named
++    assert not any(other in named for other in selectors[1:])
++    for miss in (parent + '[unknown]', parent + '[]', parent + '[cold', parent.replace('TestCard', 'Missing')):
++        text = _show(root, capsys, miss)
++        assert 'declared case' not in text and 'test link for C0' not in text
++
++
++def test_test_case_list_stays_a_lookup_hint_for_a_missing_file(tmp_path, capsys):
++    root = _tree(tmp_path, **{
++        'core.py': '# flowguard: same LIMIT(n) calibrated_by=tests/gone.py::test_limit[]\n'
++                   'def low(n): return n < 0\n',
++    })
++    shown = _show(root, capsys, 'tests/gone.py::test_limit')
++    assert 'declared case (name only): tests/gone.py::test_limit[]' in shown
++    assert 'input problem' in shown and 'test link for LIMIT' not in shown
++    exact = _show(root, capsys, 'tests/gone.py::test_limit[]')
++    assert 'test link for LIMIT' in exact and 'input problem' in exact
++
++
++def test_declared_cases_keep_their_spelling_only_at_the_same_python_site(tmp_path, capsys):
++    test = 'tests/test_cases.py::test_limit'
++    cases = [f'{test}[first]', f'./{test}[second]', 'tests//test_cases.py::test_limit[third]']
++    other = 'checks/test_cases.py::test_limit[separate]'
++    root = _tree(tmp_path, **{
++        'core.py': ''.join(f'# flowguard: same V{i}(n) calibrated_by={case}\n'
++                           f'def pick_{i}(n): return n > 0\n'
++                           for i, case in enumerate(cases + [other])),
++        'tests/test_cases.py': 'def test_limit(sample): pass\n',
++        'checks/test_cases.py': 'def test_limit(sample): pass\n',
++    })
++    for family in (test, './' + test):
++        text = _show(root, capsys, family)
++        assert all(f'declared case (name only): {case}' in text for case in cases)
++        assert other not in text and 'test link for' not in text
++    assert 'test link for V1' in _show(root, capsys, cases[1])
++    assert 'test link for V1' not in _show(root, capsys, test + '[second]')
++
++
++def test_direct_test_link_still_wins_over_declared_parameters(tmp_path, capsys):
++    root = _tree(tmp_path, **{
++        'core.py': '# flowguard: same EXACT(n) calibrated_by=tests/test_cases.py::test_limit\n'
++                   'def default(n): return n < 0\n'
++                   '# flowguard: same HOT(n) calibrated_by=tests/test_cases.py::test_limit[hot]\n'
++                   'def high(n): return n > 0\n',
++        'tests/test_cases.py': 'def test_limit(sample): pass\n',
++    })
++    text = _show(root, capsys, 'tests/test_cases.py::test_limit')
++    assert 'test link for EXACT' in text
++    assert 'declared case' not in text and 'test link for HOT' not in text
++
++
++@pytest.mark.parametrize('directory', ['rule.v2', 'known.v2'])
++def test_can_follow_printed_cases_in_directories_named_like_catalog_entries(directory, tmp_path, capsys):
++    family = f'{directory}/test_rules.py::test_range'
++    exact = family + '[edge]'
++    root = _tree(tmp_path, **{
++        'core.py': f'# flowguard: same RANGE(n) calibrated_by={exact}\n'
++                   'def compare(n): return n > 1\n',
++        f'{directory}/test_rules.py': 'def test_range(n): pass\n',
++    })
++    for query in (family, './' + family):
++        assert f'declared case (name only): {exact}' in _show(root, capsys, query)
++    shown = _show(root, capsys, exact)
++    assert 'test link for RANGE at core.py:compare (name only)' in shown
++    assert 'test link for RANGE' not in _show(root, capsys, family + '[other]')
++    assert 'rule.sample' in _show(root, capsys, 'rule.sample')
++    assert cli.main(['--root', str(root), 'show', directory]) == 1
++    assert directory in capsys.readouterr().out
++
++
++
++@pytest.mark.parametrize('selector', ['rule.sample::typo', 'known.unpaid::'])
++def test_unsupported_selector_does_not_hide_catalog_errors(selector, tmp_path, capsys):
++    root = _tree(tmp_path)
++    assert cli.main(['--root', str(root), 'show', selector]) == 1
++    assert selector in capsys.readouterr().out
++
++
++@pytest.mark.parametrize('directory', ['rule.v2', 'known.v2'])
++def test_rule_prefix_still_allows_an_exact_code_search(directory, tmp_path, capsys):
++    root = _tree(tmp_path, **{f'{directory}/model.py': '# flowguard: rule sample\ndef edge(): pass\n'})
++    shown = _show(root, capsys, f'{directory}/model.py:edge')
++    assert 'rule.sample governs this' in shown
++    assert cli.main(['--root', str(root), 'show', f'{directory}/model.py', '--full']) == 0
++    assert 'rule.sample' in capsys.readouterr().out
++
++
++
++def test_policy_link_priority(tmp_path, capsys):
++    root = _tree(tmp_path, **{
++        'model.py': '# flowguard: rule sample\ndef operation(): return 3\n'
++                    '# flowguard: same RANGE(n) calibrated_by=tests/test_policy.py::test_rule[limit]\n'
++                    'def compare(n): return n > 1\n',
++        'tests/test_policy.py': '# flowguard: rule sample\ndef test_rule(n): pass\n',
++    })
++    exact = 'tests/test_policy.py::test_rule'
++    parent = _show(root, capsys, exact)
++    assert 'test link for rule.sample (name only)' in parent, parent
++    assert all(x not in parent for x in ('test link for RANGE', 'declared case', 'passed', 'governs this'))
++    child = _show(root, capsys, exact + '[limit]')
++    assert 'test link for RANGE' in child and 'passed' not in child
++    assert 'test link for rule.sample' not in child
++    assert f'test function {exact} links to rule.sample (name only; check this input separately)' in child
++    unknown = _show(root, capsys, exact + '[unlisted]')
++    assert 'declared case' not in unknown and 'test link for' not in unknown
++
++
+ def test_exact_parameter_links_do_not_mix_test_inputs_or_hand_out_authority(tmp_path, capsys):
+     root = _tree(tmp_path, **{
+         'core.py': '# flowguard: same COLD(n) calibrated_by=tests/test_cases.py::test_limit[cold]\n'
+diff --git a/tests/intent_engine/test_signals.py b/tests/intent_engine/test_signals.py
+index 8c42a47b375935c1b6b1a2e05b18f324d7f8428b..8eff3330da375b31fc3e8c937eb3bb4663a7f2fb 100644
+--- a/tests/intent_engine/test_signals.py
++++ b/tests/intent_engine/test_signals.py
+@@ -240,6 +240,7 @@ def test_run_full_suite_printed_exactly_once():
+     assert _block(lines)[-1] == f'{unchecked} | discount not reached [run or add a test] -> {full_suite}'
+ 
+ 
++# flowguard: rule standing-backlog
+ def test_standing_backlog_counts_the_same_inventory_when_findings_are_shown():
+     given = [('declarations:Seen', 'declarations Seen'), ('labels:Seen', 'label Seen'),
+              ('columns:Hidden', 'missing columns Order')]
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index fe00f96efae9c89ca912aa44a9be63543f69a446..9d007dacf0bac50a97f7e1d41bceadfd37d71d57 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -129,6 +129,27 @@ def test_file_lookup_is_for_missing_context_in_every_entry_guide():
+         assert 'Before editing, use `python -m flowguard show FILE:NAME`' not in text
+ 
+ 
++def test_guides_offer_the_whole_catalog_and_follow_actual_edits_to_callers():
++    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
++                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
++        text = ' '.join(path.read_text(encoding='utf-8').split())
++        assert 'show rules`' in text, path
++        cue = '核对实际改动和调用方' if path.name == 'README.zh-CN.md' else 'Check actual edits and callers'
++        assert cue in text, path
++
++
++def test_guide_links_require_the_relevant_test_and_its_assertions():
++    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
++                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
++        guide = ' '.join(path.read_text(encoding='utf-8').split())
++        if path.name == 'README.zh-CN.md':
++            assert '运行与改动有关的测试' in guide and '看测试核对了什么' in guide
++            assert '失败可能影响下一步时，连着测' in guide
++        else:
++            assert 'Run relevant linked tests.' in guide and 'assertions' in guide, path
++            assert 'If failure can affect a later step, test both together.' in guide, path
++
++
+ def test_guides_separate_evidence_repairs_from_software_failures():
+     for file in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                  SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):

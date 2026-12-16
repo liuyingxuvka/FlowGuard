@@ -1,0 +1,120 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index 212e0da935100614d79adfcaeb9a429eba0bee88..88960fc0f19b8565182806224b2d76eb5e329775 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -40,7 +40,7 @@ description: Give a coding AI a read-only project check and guard agreements in
+ ## Daily work
+ 
+ Read AGENTS.md. Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. On 7.0 use `new-task`.
+-Read the brief. Words give hints. To look up a decision, use `python -m flowguard show FILE:NAME`.
++Read the brief. See `show rules`. Check actual edits and callers. To look up a decision, use `show FILE:NAME`.
+ Read decisions, sources and assertions. Run relevant linked tests. A link alone proves no coverage.
+ If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+diff --git a/.agents/skills/flowguard/agents/openai.yaml b/.agents/skills/flowguard/agents/openai.yaml
+index 310835117f0d037ac9f475957dff291aaa5dd8c4..bf3444ea4e56d48fb80db6be42bc0444b36db4dc 100644
+--- a/.agents/skills/flowguard/agents/openai.yaml
++++ b/.agents/skills/flowguard/agents/openai.yaml
+@@ -5,7 +5,8 @@ interface:
+     Use $flowguard. For a first visit, follow SKILL.md to check the environment, ask
+     before installing, inspect a temporary project copy, and explain real findings
+     before asking to enable checks. In an enabled project pipe the task verbatim as UTF-8
+-    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. To look up a decision, use
++    to `python -m flowguard new-task -`. On 7.0 use `new-task`. Read the brief. For all rules, see `show rules`.
++    Check actual edits and callers. To look up a decision, use
+     `python -m flowguard show FILE:NAME` on the relevant function. Read the
+     quoted words and inspect the assertions. Run relevant linked tests.
+     A link alone proves no coverage. If failure can affect a later step, test both together.
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index fca8271de57733df28f37e429696af3d223f0b13..9b398e314cd6e7a579f92f875249eb7a1e6553fb 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -5,15 +5,16 @@
+ 
+ ## Daily work
+ 
+-1. Before editing, pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Never interpolate it into a shell
++1. First pipe the verbatim UTF-8 task to `python -m flowguard new-task -`. Never interpolate it into a shell
+    command. Read the brief. If unsafe, run `new-task` without the text. On 7.0 use `python -m flowguard new-task` and
+    upgrade the pin before refreshing instructions.
+ 2. To look up a decision, use `python -m flowguard show FILE:NAME`. Read linked rules, open
+    questions and assertions. Run relevant linked tests. If failure can affect a later step,
+    test both together. Check sources before fixing missing or stale links.
+-   Find code with `show "what it decides"`, a name or path.
+-   Check quotes. `may apply` uses words and can miss paraphrases.
+-   Task text only orders brief entries and is never stored. `show rules` lists all rules.
++   Find by name, path or `show "what it decides"`.
++   Check quotes. `may apply` can miss paraphrases.
++   Task text only ranks hints and is never stored. `show rules` lists all rules.
++   Check actual edits and callers.
+ 3. Run ordinary tests. Read their summary and FlowGuard's last block. For cut output, `+N more` or details,
+    use `python -m flowguard show --last`. Verify the saved run is current. Report tool errors separately from test failures.
+    A `red: session: FlowGuard internal error` identifies a tool failure. Check that before editing the project.
+diff --git a/README.md b/README.md
+index caaf8216261cf795e2953b81892869d0cdbaf620..28c2b862201993c091de95d4105f60881ce663d4 100644
+--- a/README.md
++++ b/README.md
+@@ -142,7 +142,7 @@ and CI files, any npm test settings it needs to update, the fallback ledger and
+ setting or link points outside the project, your AI includes its actual destination. See the
+ [setup write inventory](./.agents/skills/flowguard/reference.md#setup-write-inventory) for exact paths.
+ After you approve, your AI enables checks, shows `git status --short` and `git diff`, then runs your usual tests.
+-These steps start from a pytest project without FlowGuard.
++First-time FlowGuard setup for pytest
+ 
+ ```bash
+ cd your-project
+@@ -220,7 +220,8 @@ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and int
+ 
+ ### Reading the output
+ 
+-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. To look up a decision, use `show FILE:NAME` and follow its source and test links. Check assertions. Run relevant linked tests. A link alone proves no coverage.
++Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. Check actual edits and callers.
++To look up a decision, use `show FILE:NAME` and follow its source and test links. Check assertions. Run relevant linked tests. A link alone proves no coverage.
+ If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+ 
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 4fc16b82bdf1df2be62c3d2a77bbed2ef974e638..335912e7278ec57317d4b7c1564757260144641d 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -138,7 +138,7 @@ python -m pip install "flowguard[languages] @ git+https://github.com/liuyingxuvk
+ （`AGENTS.md`、`CLAUDE.md` 中已有的 FlowGuard 规则块）、测试和 CI 配置、需要调整的 npm 测试设置、
+ 兜底账本和本地缓存。如果自定义设置或链接指向项目外，AI 会把实际目标也列出来。具体路径见
+ [启用写入清单](./.agents/skills/flowguard/reference.md#setup-write-inventory)。你同意后，AI 才启用检查，
+-把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。以下是从未接入 FlowGuard 的 pytest 项目的操作步骤。
++把 `git status --short` 和 `git diff` 给你看，再跑项目平时用的测试。pytest 首次接入示例
+ 
+ ```bash
+ cd your-project
+@@ -216,8 +216,9 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
+ 
+ ### 读懂结尾块
+ 
+-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。需要查相关决定时，用 `show FILE:NAME` 从代码查依据和测试。运行与改动有关的测试，看测试核对了什么，不能只看名称。失败可能影响下一步时，连着测。
+-发现联系缺失或失效时，核实依据后再补上或修正联系。
++把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。核对实际改动和调用方。
++需要查相关决定时，用 `show FILE:NAME` 从代码查依据和测试。运行与改动有关的测试，看测试核对了什么，不能只看名称。失败可能影响下一步时，连着测。
++联系缺失或失效时，核实依据后再补上或修正联系。
+ 
+ - 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
+   FlowGuard 存不下核验依据时，即使项目测试全过，整次检查也可能失败。修复存储后重跑。
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index 97bb648b1f9749e7e937a136e65e135dbf3c99f7..9d007dacf0bac50a97f7e1d41bceadfd37d71d57 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -129,6 +129,15 @@ def test_file_lookup_is_for_missing_context_in_every_entry_guide():
+         assert 'Before editing, use `python -m flowguard show FILE:NAME`' not in text
+ 
+ 
++def test_guides_offer_the_whole_catalog_and_follow_actual_edits_to_callers():
++    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
++                 SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
++        text = ' '.join(path.read_text(encoding='utf-8').split())
++        assert 'show rules`' in text, path
++        cue = '核对实际改动和调用方' if path.name == 'README.zh-CN.md' else 'Check actual edits and callers'
++        assert cue in text, path
++
++
+ def test_guide_links_require_the_relevant_test_and_its_assertions():
+     for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                  SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
