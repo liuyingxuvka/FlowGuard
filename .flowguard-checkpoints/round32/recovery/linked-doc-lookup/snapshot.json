@@ -1,0 +1,14 @@
+{
+  "base_commit": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head": "34d37e37fdbc68a98c6e68b10531beb728a97d67",
+  "source_head_tree": "8f7fa315ac980f41a6c1040b3f49875d57eb9966",
+  "staged_tree": "346e50ef7816e32d0aef82cc6e446d4b422583c7",
+  "sha256": {
+    "materials/adopt/linked5.tree": "543205334685f3c35bdecc82ed33fe6d44643a026a45fbe853c38bc646cc876f",
+    "materials/cite/linked5.tree": "52c3d4450c025c5cf31f5ae696ecb3aa71633048f32ce3e723c8f86da29d6ce4",
+    "materials/guide/linked5.tree": "fc939574c010119f803227ab70c1b2ef04047436604689755226a5de40413005",
+    "materials/upgrade-prep/cited5-delta.patch": "8bd9f05f71cb0271843886eebf1cbd538a428e9b47c603ac604d62a1773f9ffb",
+    "materials/upgrade/linked5.tree": "d1e6925efe566c457cb0199610ca166dca6bd0e9a963e9f82be5e73e4b9d38df",
+    "recover-index.py": "786beea45dc30d4b5ac4d48c44e003e56471ddf2e839775009aff5c68272b867"
+  }
+}

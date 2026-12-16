@@ -1,0 +1,237 @@
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index 9e016b24c8349b5213ad31e3708a68286cce9d42..945547d9cbff3f25758983b9154bb67acb0cb8ab 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -506,0 +507,2 @@ for omitted items. A shared word alone is a search lead.
++Before editing a cited file, use `show PATH --full` for the ledger passages and handlers that name it.
++A citation can outlive the words. Run `ledger check` after editing.
+diff --git a/.flowguard/ledger.toml b/.flowguard/ledger.toml
+index 51e2b8ae33596f00e27950fe157ddfd4ceb39028..630157d0e74e4873340cef35b98f7ff03c5f1d73 100644
+--- a/.flowguard/ledger.toml
++++ b/.flowguard/ledger.toml
+@@ -830,0 +831,5 @@ reviewed = "A raised project call is compared as its original exception object a
++["flowguard/intent/sources.py:document_path:(OSError, RuntimeError, ValueError)"]
++count = 1
++reason = "A cited path that cannot be resolved is reported with the original error. It cannot verify a rule or prevent other ledger citations from being listed."
++rule = { file = "AGENTS.md", text = "when a step fails, the error reaches the caller or is reported with its text" }
++
+diff --git a/flowguard/intent/cli.py b/flowguard/intent/cli.py
+index cec930e11f19c0f228db1a45a957f58cdfc4b57c..c91e6119069526bf1b0370e6923b9d60c939f8ee 100644
+--- a/flowguard/intent/cli.py
++++ b/flowguard/intent/cli.py
+@@ -2019 +2019 @@ def show(cfg, query=None, *, full=False, last=False):
+-        return _show_init_preview(cfg, query)
++        return _show_init_preview(cfg, query, full=full)
+@@ -2025 +2025 @@ def show(cfg, query=None, *, full=False, last=False):
+-            return _show_init_preview(cfg, query, can_write=can_write)
++            return _show_init_preview(cfg, query, full=full, can_write=can_write)
+@@ -2061 +2061,4 @@ def show(cfg, query=None, *, full=False, last=False):
+-            display(f'show {query}\n{path_notice}')
++            from . import ledger
++            file = query.replace('\\', '/')
++            links = ledger.citations(cfg, file, full=full, again=_spelled(query)) if (cfg.root / file).is_file() else []
++            display('\n'.join([f'show {query}', path_notice, *links]))
+@@ -2184,0 +2188,4 @@ def show(cfg, query=None, *, full=False, last=False):
++        citations = []
++        if path is not None and (cfg.root / path).is_file():
++            from . import ledger
++            citations = ledger.citations(cfg, path, full=full, again=_spelled(query))
+@@ -2186 +2193 @@ def show(cfg, query=None, *, full=False, last=False):
+-                   *test_links, *concerning, *sections]
++                   *test_links, *citations, *concerning, *sections]
+@@ -4917,2 +4924,2 @@ def _partial_installation(cfg, *, instruction_files=None):
+-def _show_init_preview(cfg, name, *, can_write=None):
+-    from . import docs
++def _show_init_preview(cfg, name, *, full=False, can_write=None):
++    from . import docs, ledger
+@@ -4924 +4931 @@ def _show_init_preview(cfg, name, *, can_write=None):
+-    lines = [f'show {name}']
++    lines = [f'show {name}', *ledger.citations(cfg, name, full=full, again=name)]
+diff --git a/flowguard/intent/ledger.py b/flowguard/intent/ledger.py
+index 07ee6144e5e6c4bfa9ddcb577ec2e3134a7327fe..63913b7fa360e671d5f503c4b94a1827a24afbf1 100644
+--- a/flowguard/intent/ledger.py
++++ b/flowguard/intent/ledger.py
+@@ -524,2 +524,2 @@ def _production_legacy(keys, found):
+-def _preview_entries(cfg):
+-    """Current inventory for an advisory view, or None when it cannot be read as a ledger."""
++def _preview_inventory(cfg):
++    """Valid entries for an advisory view, and whether they cover the whole ledger."""
+@@ -528 +528 @@ def _preview_entries(cfg):
+-        return {}
++        return {}, True
+@@ -531,3 +531,50 @@ def _preview_entries(cfg):
+-        return None
+-    entries, _, malformed, _ = parse(decoded[0])
+-    return entries if malformed is not None else None
++        return None, False
++    entries, red, malformed, sections = parse(decoded[0])
++    return (entries if malformed is not None else None), not (red or sections)
++
++
++def _preview_entries(cfg):
++    return _preview_inventory(cfg)[0]
++
++
++def citations(cfg, file, *, full, again):
++    """Reverse written paths like _sentence_problem. No source reads or handler scans for this view."""
++    from .sources import document_path
++    _, wanted, _, problem = document_path(cfg.root, file)
++    if problem:
++        return []
++    warning = 'ledger citations: incomplete -> flowguard ledger check'
++    _, _, _, problem = document_path(cfg.root, LEDGER)
++    if problem:
++        return [warning, f'  {problem}']
++    entries, complete = _preview_inventory(cfg)
++    lines = [] if complete else [warning]
++    if not entries:
++        return lines
++
++    @cache
++    def target(relative):
++        _, resolved, _, problem = document_path(cfg.root, relative)
++        if problem:
++            if not lines:
++                lines.append(warning)
++            if full:
++                lines.append(f'  {_quote(problem)}')
++        return resolved
++
++    passages = {}
++    for key, entry in entries.items():
++        if not entry.legacy and target(entry.rule[0]) == wanted:
++            passages.setdefault(' '.join(entry.rule[1].split()), []).append(key)
++    if not passages:
++        return lines
++    count = sum(map(len, passages.values()))
++    subject = '1 entry cites' if count == 1 else f'{count} entries cite'
++    summary = f'ledger citations: {subject} {len(passages)} passage{"s" if len(passages) != 1 else ""}'
++    if not full:
++        return [*lines, f'{summary} -> show {again} --full']
++    lines.append(summary)
++    for sentence, keys in passages.items():
++        lines.append(f'  {_quote(sentence)}')
++        lines.extend('    ' + _quote(key)[1:-1] for key in keys)
++    return lines
+diff --git a/flowguard/intent/sources.py b/flowguard/intent/sources.py
+index a6bc634910f48421f3bc87103617e7b2843cc088..0d019ee15bd3f84cc043165e2c89613bf1f9d9d4 100644
+--- a/flowguard/intent/sources.py
++++ b/flowguard/intent/sources.py
+@@ -425,10 +425,15 @@ def document_path(root, relative):
+-    written = Path(os.path.abspath(root / path))
+-    target = (root / path).resolve()
+-    if '..' not in path.parts and _inside_worktree(root, written) and _inside_worktree(root, target):
+-        return root, target, written.relative_to(root).as_posix(), ''
+-    if git_common_directory(root) is None:
+-        return root, None, '', invalid
+-    top = Path(os.fsdecode(git_run(root, 'rev-parse', '--show-toplevel').stdout).rstrip('\r\n')).resolve()
+-    if not _inside_worktree(top, written) or not _inside_worktree(top, target):
+-        return top, None, '', f'{relative} lies outside this Git working tree ({top}); documents are read from it'
+-    return top, target, written.relative_to(top).as_posix(), ''
++    if '\0' in relative:
++        return root, None, '', f'cannot resolve {relative!r}: embedded null character'
++    try:
++        written = Path(os.path.abspath(root / path))
++        target = (root / path).resolve()
++        if '..' not in path.parts and _inside_worktree(root, written) and _inside_worktree(root, target):
++            return root, target, written.relative_to(root).as_posix(), ''
++        if git_common_directory(root) is None:
++            return root, None, '', invalid
++        top = Path(os.fsdecode(git_run(root, 'rev-parse', '--show-toplevel').stdout).rstrip('\r\n')).resolve()
++        if not _inside_worktree(top, written) or not _inside_worktree(top, target):
++            return top, None, '', f'{relative} lies outside this Git working tree ({top}); documents are read from it'
++        return top, target, written.relative_to(top).as_posix(), ''
++    except (OSError, RuntimeError, ValueError) as error:
++        return root, None, '', f'cannot resolve {relative!r}: {error}'
+diff --git a/tests/intent_engine/test_document_navigation.py b/tests/intent_engine/test_document_navigation.py
+index 505e643c50a0f26dce4ebccbd99aec8e461670e2..2e5c002de2e7557bef13f9811a555ac62be6318c 100644
+--- a/tests/intent_engine/test_document_navigation.py
++++ b/tests/intent_engine/test_document_navigation.py
+@@ -127,0 +128,2 @@ def test_same_worktree_outer_document_backs_rules_and_ledger_at_their_boundaries
++    status, text = _flowguard(project, 'show', '../AGENTS.md', '--full')
++    assert status == 0 and 'outside the project root' in text and '    policy.py:load:OSError' in text, text
+@@ -133,0 +136,2 @@ def test_same_worktree_outer_document_backs_rules_and_ledger_at_their_boundaries
++    status, text = _flowguard(project, 'show', '../../separate.md', '--full')
++    assert status == 0 and 'outside the project root' in text and 'ledger citations:' not in text, text
+@@ -150,0 +155,23 @@ def test_same_worktree_outer_document_backs_rules_and_ledger_at_their_boundaries
++
++
++def test_ledger_navigation_keeps_valid_citations_on_a_path_error(tmp_path, monkeypatch):
++    def inaccessible(top, path):
++        if path.name == 'blocked.md':
++            raise OSError('unreadable parent of cited path')
++        return original(top, path)
++
++    def entry(name):
++        return '\n'.join(ledger._entry_lines(
++            f'policy.py:{name}:OSError', 1, 'Report the read error without using a guessed value.',
++            dict(file=f'{name}.md', text='Tell the caller.')))
++
++    cfg = load_config(_commit(tmp_path, {
++        'valid.md': 'Tell the caller.',
++        ledger.LEDGER: entry('blocked') + '\n' + entry('valid'),
++    }))
++    original = sources._inside_worktree
++    monkeypatch.setattr(sources, '_inside_worktree', inaccessible)
++    rows = ledger.citations(cfg, 'valid.md', full=True, again='valid.md')
++    assert 'ledger citations: incomplete -> flowguard ledger check' in rows
++    assert any('blocked.md' in row and 'unreadable parent of cited path' in row for row in rows)
++    assert '    policy.py:valid:OSError' in rows and '    policy.py:blocked:OSError' not in rows
+diff --git a/tests/intent_engine/test_show_exact_facts.py b/tests/intent_engine/test_show_exact_facts.py
+index c8144bfde1764ff7019d882cb94bb406340c77e4..309fe38c1c2f5e427c52a41bce1561bd51c3bcd9 100644
+--- a/tests/intent_engine/test_show_exact_facts.py
++++ b/tests/intent_engine/test_show_exact_facts.py
+@@ -463,0 +464,53 @@ def test_punctuation_in_an_exact_anonymous_location_does_not_open_a_text_search(
++
++
++def test_file_view_lists_exact_ledger_citations_before_and_after_an_edit(tmp_path):
++    def citation(name, path, words):
++        return (f'["service.py:{name}:ValueError"]\ncount = 1\n'
++                'reason = "The caller handles unusable input without using a fabricated value."\n'
++                f'rule = {{file = "{path}", text = "{words}"}}\n')
++
++    line = 'Keep invalid input visible.'
++    root = _commit(tmp_path, {
++        'docs/input form.md': line,
++        'archive/input form.md': line,
++        'AGENTS.md': 'Explain failures.',
++        'service.py': ''.join(
++            f'def {name}(text):\n    try:\n        return int(text)\n    except ValueError:\n        return None\n'
++            for name in ('read', 'write', 'old', 'init')),
++        '.flowguard/ledger.toml': (
++            citation('read', './docs/input form.md', line) + citation('write', 'docs/../docs/input form.md', 'Keep   invalid input visible.')
++            + citation('old', 'archive/input form.md', line) + citation('init', 'AGENTS.md', 'Explain failures.')),
++    })
++    summary = 'ledger citations: 2 entries cite 1 passage'
++    short = show(root, 'docs/input form.md')
++    assert f'{summary} -> show "docs/input form.md" --full' in short
++    assert not any('service.py:write:ValueError' in row for row in short)
++    for replacement in (line, 'Edited without the cited words.'):
++        _write(root, {'docs/input form.md': replacement})
++        code, text = _flowguard(root, 'ledger', 'check')
++        if replacement == line:
++            assert code == 0 and '0 red' in text, text
++        else:
++            assert code == 1 and 'is missing from ./docs/input form.md' in text, text
++        rows = show(root, './docs/input form.md', '--full')
++        assert summary in rows
++        assert rows.count(f'  "{line}"') == 1
++        assert '    service.py:read:ValueError' in rows and '    service.py:write:ValueError' in rows
++        assert not any('service.py:old:ValueError' in row for row in rows)
++    preview = show(root, 'AGENTS.md', '--full')
++    assert '    service.py:init:ValueError' in preview and any('init paths:' in row for row in preview)
++    assert not any('ledger citations:' in row for row in show(root, 'docs', '--full'))
++    ledger = '.flowguard/ledger.toml'
++    valid = (root / ledger).read_text(encoding='utf-8')
++    _write(root, {'docs/input form.md': line, ledger: valid.replace('archive/input form.md', r'bad\u0000name.md')})
++    rows = show(root, 'docs/input form.md', '--full')
++    assert summary in rows and 'ledger citations: incomplete -> flowguard ledger check' in rows
++    assert any('cannot resolve' in row and 'bad' in row for row in rows)
++    code, text = _flowguard(root, 'ledger', 'check')
++    assert code == 1 and '1 red' in text and 'cannot resolve' in text and 'service.py:old:ValueError' in text, text
++    _write(root, {ledger: '[invalid]\n' + valid})
++    partial = show(root, 'docs/input form.md', '--full')
++    assert 'ledger citations: incomplete -> flowguard ledger check' in partial
++    assert summary in partial and '    service.py:read:ValueError' in partial
++    _write(root, {ledger: '[broken'})
++    assert 'ledger citations: incomplete -> flowguard ledger check' in show(root, 'docs/input form.md', '--full')
