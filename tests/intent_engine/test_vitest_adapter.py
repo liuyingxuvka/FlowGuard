@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -1639,25 +1640,25 @@ def worker_evidence(vitest_home, tmp_path, monkeypatch):
     })
     assert _flowguard(root, 'init')[0] == 0
     _commit(root, message='wired evidence fixture')
-    messages = tmp_path / 'worker.jsonl'
     audit = root / 'audit.log'
     _write(tmp_path, {'sitecustomize.py': '''
         import io
         import os
         import sys
-        from pathlib import Path
+        from tempfile import NamedTemporaryFile
 
         if '--worker-verdict' in sys.argv:
             raw = sys.stdin.buffer.read()
-            with Path(os.environ['FLOWGUARD_TEST_WORKER_STDIN']).open('ab') as stream:
-                stream.write(raw + b'\\n')
+            # Inherited projects can report concurrently. On Windows two appends can write at the same offset.
+            with NamedTemporaryFile(dir=os.environ['FLOWGUARD_TEST_WORKER_STDIN'], delete=False) as stream:
+                stream.write(raw)
             sys.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8')
     '''})
-    monkeypatch.setenv('FLOWGUARD_TEST_WORKER_STDIN', str(messages))
     monkeypatch.setenv('PYTHONPATH', str(tmp_path) + os.pathsep + os.environ.get('PYTHONPATH', ''))
 
     def run(*arguments, expected_reports=1, retained_leases=0):
-        messages.unlink(missing_ok=True)
+        messages = Path(tempfile.mkdtemp(dir=tmp_path))
+        monkeypatch.setenv('FLOWGUARD_TEST_WORKER_STDIN', str(messages))
         audit.unlink(missing_ok=True)
         earlier_leases = _lease_rows(root) if (root / '.flowguard/cache/task.sqlite').is_file() else []
         invocation = [_tool('node'), str(vitest_home / 'node_modules/vitest/vitest.mjs'), 'run', '--reporter=json', *arguments]
@@ -1668,7 +1669,7 @@ def worker_evidence(vitest_home, tmp_path, monkeypatch):
         block = _cli_fixture.block(stderr.rstrip())
         native = json.loads(result.stdout)
         assert 'flowguardSessionVerdict' not in result.stdout and 'flowguardObservationFaults' not in result.stdout
-        envelopes = list(map(json.loads, messages.read_bytes().splitlines()))
+        envelopes = [json.loads(message.read_bytes()) for message in messages.iterdir()]
         assert len(envelopes) == expected_reports, envelopes
         evidence = envelopes[0]
         assert envelopes == [evidence] * expected_reports, envelopes

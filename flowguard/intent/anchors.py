@@ -852,9 +852,18 @@ def _slice_gate(root, file, module, raw, entries):
 
 def _source(root, anchor):
     path = Path(root) / anchor.file
-    if not anchor.source_digest or content_digest(path) != anchor.source_digest:
+    return _parse_anchor(path, anchor, _anchor_bytes(path, anchor))
+
+
+def _anchor_bytes(path, anchor):
+    raw = path.read_bytes() if anchor.source_digest else None
+    if raw is None or content_digest(path, data=raw) != anchor.source_digest:
         raise ValueError(f'{anchor.target}: anchor source changed; rebuild the map')
-    text = read_source(path)
+    return raw
+
+
+def _parse_anchor(path, anchor, raw):
+    text = read_source(path, data=raw)
     tree = ast.parse(text, str(path))
     current = source_facts(tree, text, anchor.module, anchor.file, source_digest=anchor.source_digest,
                            is_test=anchor.source_role == 'test' or is_test_file(anchor.file) or anchor.file.endswith('conftest.py'))
@@ -1039,16 +1048,17 @@ def _observe_verified(root, anchor, values, *, preparation=None):
     try:
         # The digest is checked on every call; the parse and the comment check once per session and digest.
         source_file = Path(root) / anchor.file
-        digest = content_digest(source_file)
+        raw = _anchor_bytes(source_file, anchor)
+        digest = anchor.source_digest
         key = ('source', str(root), anchor, digest)
         if preparation is None:
-            path, tree, function = _session_fact(key, lambda: _source(root, anchor))
+            path, tree, function = _session_fact(key, lambda: _parse_anchor(source_file, anchor, raw))
         else:
             # Only share static, content-checked preparation across standalone native observations. Imports,
             # loaded module state and every actual function call are evaluated separately for each input.
             key += (source_file.resolve(),)
             if key not in preparation.sources:
-                preparation.sources[key] = _source(root, anchor)
+                preparation.sources[key] = _parse_anchor(source_file, anchor, raw)
             path, tree, function = preparation.sources[key]
     except (ValueError, SyntaxError, OSError) as error:
         return Observation('red', reasons=(str(error),), anchor=anchor.target)

@@ -41,6 +41,30 @@ def eligible(age: int, active: bool) -> bool:
 '''
 
 
+def test_observation_parses_the_bytes_it_checked_and_rechecks_each_input(tmp_path, monkeypatch):
+    root, index = source(tmp_path, GOOD)
+    anchor, = index.entries
+    path = root / anchor.file
+    reads = []
+    original = Path.read_bytes
+
+    def read(file):
+        if file == path:
+            reads.append(file)
+        return original(file)
+
+    monkeypatch.setattr(Path, 'read_bytes', read)
+    with A._execution_session(root):
+        # Stop after the verified parse, before importing any code.
+        for count in (1, 2):
+            assert A.observe(root, anchor, {}).reasons == ('observation fields differ from the real anchor parameters',)
+            assert reads == [path] * count
+        path.write_text(GOOD.replace('18', '19'), encoding='utf-8')
+        result = A.observe(root, anchor, {})
+        assert result.status == 'red' and 'anchor source changed' in result.reasons[0]
+        assert reads == [path] * 3
+
+
 def test_single_map_fact_path_and_warm_comment_identity(tmp_path):
     root, direct = source(tmp_path, GOOD)
     with closing(build(root, tmp_path / 'map.sqlite', workers=1)) as graph:

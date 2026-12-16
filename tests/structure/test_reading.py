@@ -154,7 +154,7 @@ def test_a_packages_own_pyproject_is_read_by_the_same_reader_and_one_it_cannot_r
     # chains, catching only OSError and TOMLDecodeError: Latin-1 bytes escaped as a bare UnicodeDecodeError naming no
     # file, `[tool] setuptools = "x"` as `AttributeError: 'str' object has no attribute 'get'`, and a file that did not
     # parse was read as empty, its roots silently missing. Each pyproject.toml's packaging and pytest tables are read
-    # by `store.project_config(path=)`, which judges each table and key config_roots reads and names the file.
+    # by `store._project_sections`, which judges each table and key config_roots reads and names the file.
     import pytest
     from flowguard.structure import roots
     from flowguard.structure.store import UnreadableConfig
@@ -195,6 +195,32 @@ def test_a_packages_own_pyproject_is_read_by_the_same_reader_and_one_it_cannot_r
             (b'[tool.ruff]\nline-length = "x"\n', [('pkg', 'pkg/pyproject.toml (package root)')])):
         package.write_bytes(raw)
         assert roots.config_roots(tmp_path, ['pkg/pyproject.toml']) == found, raw
+
+
+def test_packaging_sections_share_one_read_but_never_an_earlier_file(tmp_path, monkeypatch):
+    from pathlib import Path
+    import pytest
+    from flowguard.structure import roots
+    from flowguard.structure.store import UnreadableConfig
+
+    path = tmp_path / 'pyproject.toml'
+    path.write_text('[tool.pytest.ini_options]\npythonpath = ["app"]\n', encoding='utf-8')
+    original = Path.read_text
+    reads = []
+
+    def read(file, *args, **kwargs):
+        if file == path:
+            reads.append(file)
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', read)
+    assert roots._tool(tmp_path, path.name) == {
+        'setuptools': {}, 'poetry': {}, 'pytest': {'ini_options': {'pythonpath': ['app']}}}
+    assert reads == [path]
+    path.write_text('[tool.poetry]\npackages = 1\n', encoding='utf-8')
+    with pytest.raises(UnreadableConfig, match=r'pyproject\.toml: tool\.poetry\.packages'):
+        roots._tool(tmp_path, path.name)
+    assert reads == [path, path]
 
 
 def test_only_an_absent_pyproject_uses_empty_settings(tmp_path, monkeypatch):

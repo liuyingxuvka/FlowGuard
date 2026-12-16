@@ -21,7 +21,7 @@ PATH_FUNCS = {"abspath", "realpath", "normpath", "str", "fspath", "Path", "PureP
 
 
 # What config_roots reads of a pyproject.toml's packaging and pytest tables: each dotted key under `tool.<section>` with
-# the TOML type it reads there, which `store.project_config` judges.
+# the TOML type it reads there, which the shared configuration reader judges.
 PACKAGING = {"setuptools": {"packages.find": "a table", "packages.find.where": "an array of strings",
                             "package-dir": "a table"},
              "poetry": {"packages": "an array"},
@@ -30,12 +30,12 @@ PACKAGING = {"setuptools": {"packages.find": "a table", "packages.find.where": "
 
 def _tool(root: Path, rel: str) -> dict:
     """{section: its table} of PACKAGING's sections in the pyproject.toml `rel` (the project's own or a package's below
-    it), read as every reader of a pyproject.toml reads one (`store.project_config(path=)`): bytes that are no UTF-8
+    it), read as every reader of a pyproject.toml reads one (`store._project_sections`): bytes that are no UTF-8
     text or no TOML, or a table or key of PACKAGING of another type, raise UnreadableConfig naming `rel` with what is
     wrong (`pkg/pyproject.toml: tool.setuptools is a string (not a table)`), never a traceback of the `.get` chain or a
     file read as empty; a file that cannot be opened raises its OSError."""
-    from .store import project_config
-    return {section: project_config(root, section=section, keys=keys, path=rel) for section, keys in PACKAGING.items()}
+    from .store import _project_sections
+    return _project_sections(root, rel, PACKAGING)
 
 
 def _norm(base: str, value: str) -> str | None:
