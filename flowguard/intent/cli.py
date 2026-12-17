@@ -4857,10 +4857,10 @@ CI_STATIC = '''# Merge these steps into the project CI after installing FlowGuar
 
 
 # The owner's repositories carry a level-one block whose commands 4.x no longer has.
-OWNER_BLOCK = re.compile(r'^# FlowGuard rules for the project agent[ \t]*\r?\n.*?(?=^#{1,6} |^<!-- flowguard:start -->|\Z)',
+OWNER_BLOCK = re.compile(r'^# FlowGuard rules for the project agent[ \t]*\r?\n.*?(?=^ {0,3}#{1,6}(?:[ \t]|\r?$)|^<!-- flowguard:start -->|\Z)',
                          re.M | re.S)
 RULES_HEADING = re.compile(r'^## FlowGuard rules for the project agent\s*$', re.M)
-RULES_SECTION = re.compile(r'^## FlowGuard rules for the project agent\s*\n.*?(?=^## |\Z)', re.M | re.S)
+RULES_SECTION = re.compile(r'^## FlowGuard rules for the project agent[ \t]*\r?\n.*?(?=^ {0,3}#{1,2}(?:[ \t]|\r?$)|\Z)', re.M | re.S)
 RULES_END = re.compile(r'^ {0,3}<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
 INLINE_RULES_END = re.compile(r'<!-- flowguard:end -->[ \t]*(?=\r?$)', re.M)
 RULES_FILES = ('AGENTS.md', 'CLAUDE.md')
@@ -4908,9 +4908,12 @@ def _rules_rewritten(content, rules, newline, *, protect_owner=False):
     visible = _rules_outside_fences(content)
     if start := RULES_START.search(visible):
         end = _rules_end(visible, start.end())
+        if end is None or RULES_START.search(visible, start.end(), end.start()):
+            name = 'AGENTS.md' if protect_owner else 'CLAUDE.md'
+            raise ValueError(f'{name}: close the shared rules block with <!-- flowguard:end --> before running init')
         original = content
-        updated = rules.rstrip('\r\n') if end else rules
-        content = replace(content, start.start(), end.end() if end else len(content), updated)
+        updated = rules.rstrip('\r\n')
+        content = replace(content, start.start(), end.end(), updated)
         if duplicate := OWNER_BLOCK.search(_rules_outside_fences(content)):
             if protect_owner:
                 # Translate a duplicate after the refreshed block back to the original file's offsets.
@@ -4979,7 +4982,7 @@ def _rules_block(content):
         end = _rules_end(visible, start.end())
         return content[start.end():end.start()] if end else content[start.end():]
     if heading := RULES_HEADING.search(visible):
-        return re.split(r'^## ', visible[heading.end():], maxsplit=1, flags=re.M)[0]
+        return re.split(r'^ {0,3}#{1,2}(?:[ \t]|\r?$)', visible[heading.end():], maxsplit=1, flags=re.M)[0]
     owner = OWNER_BLOCK.search(visible)
     return content[owner.start():owner.end()] if owner else None
 
@@ -5132,6 +5135,16 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
         gap = 0 if not content or content.endswith(newline * 2) else 1 if content.endswith(newline) else 2
         content += newline * gap + rules
     content, _ = docs.replace_owner_region(content, region, docs.owner_region_bounds(agents.name, content))
+    claude_update = None
+    if refresh_claude and claude_document is not None:
+        decoded, problem = claude_document
+        if problem:
+            raise ValueError(problem)
+        instructions, claude_bom, claude_encoding = decoded
+        ending = '\r\n' if '\r\n' in instructions else '\n'
+        rewritten, held = _rules_rewritten(instructions, PROJECT_RULES.replace('\n', ending), ending)
+        if held and rewritten != instructions:
+            claude_update = claude_bom + rewritten.encode(claude_encoding)
     if packages or held_sentinel is None:
         docs.cache_write_paths(cfg, can_write)
     if write_fragment:
@@ -5169,19 +5182,12 @@ def init(cfg, *, preview=False, owner_advisory=True, can_write=None):
     else:
         agents.write_bytes(bom + content.encode(encoding))
     notes = _legacy_instructions(content)
-    if refresh_claude and claude_document is not None:
-        decoded, problem = claude_document
-        if problem:
-            raise ValueError(problem)
-        instructions, bom, encoding = decoded
-        ending = '\r\n' if '\r\n' in instructions else '\n'
-        rewritten, held = _rules_rewritten(instructions, PROJECT_RULES.replace('\n', ending), ending)
-        if held and rewritten != instructions:
-            if preview:
-                planned.append(cfg.rel(claude))
-            else:
-                claude.write_bytes(bom + rewritten.encode(encoding))
-            notes.append('CLAUDE.md: its FlowGuard rules block is rewritten')
+    if claude_update is not None:
+        if preview:
+            planned.append(cfg.rel(claude))
+        else:
+            claude.write_bytes(claude_update)
+        notes.append('CLAUDE.md: its FlowGuard rules block is rewritten')
     if not preview:
         print('Initialized intent sentinel, pytest plugin' + (', CI fragment' if write_fragment else '') +
               '. AGENTS.md contains seven instructions for the coding AI.')

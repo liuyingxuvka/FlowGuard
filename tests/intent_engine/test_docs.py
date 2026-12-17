@@ -889,6 +889,98 @@ def test_a_recorded_symlink_is_not_a_writable_vendor_file_on_any_platform(tmp_pa
         assert not (name == 'CLAUDE.md' and '  CLAUDE.md\n' in output)
 
 
+def test_docs_never_rewrites_archived_text_or_uses_it_as_an_instruction(tmp_path):
+    fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
+    store_request(tmp_path, fixture, identifier='R1')
+    store_choice(tmp_path, b'First.', b'First.\n' + fixture, ['First.'], identifier='R2')
+    _commit(tmp_path, {'app.py': 'def fee(days): return 2 * days\n', 'guide.md': fixture.decode()})
+    archive = tmp_path / '.flowguard/requests'
+    before = _snapshot(archive)
+    code, text = _flowguard(tmp_path, 'docs')
+    assert code == 0 and 'guide.md:1 generate functions app.py: rewritten' in text, text
+    assert before == _snapshot(archive)
+    assert 'requests/' not in text
+    assert docs.documents(tmp_path) == ['guide.md']
+
+
+def test_docs_cannot_write_an_archive_through_another_name(tmp_path):
+    fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'
+    store_request(tmp_path, fixture, identifier='R1')
+    _commit(tmp_path, {'app.py': 'def fee(days): return 2 * days\n'})
+    archived = tmp_path / '.flowguard/requests/R1.md'
+    os.link(archived, tmp_path / 'another-name.md')
+    code, text = _flowguard(tmp_path, 'docs')
+    assert code == 0 and archived.read_bytes() == fixture, text
+    (tmp_path / 'another-name.md').unlink()
+    alias = tmp_path / 'example.md'
+    if os.name == 'nt':
+        alias.write_bytes(fixture)
+        _recorded_link(tmp_path, 'example.md', '.flowguard/requests/R1.md')
+    else:
+        alias.symlink_to(archived.relative_to(tmp_path))
+    code, text = _flowguard(tmp_path, 'docs')
+    assert code == 0 and alias.read_bytes() == archived.read_bytes() == fixture, text
+
+
+@pytest.mark.parametrize('indent', ['    ', '\t'])
+def test_indented_example_is_not_a_generated_listing(tmp_path, indent):
+    example = f'# Example\n\n{indent}<!-- flowguard: generate functions app.py -->\n{indent}Example.\n{indent}<!-- flowguard: end -->\n'
+    actual = '   <!-- flowguard: generate functions app.py -->\nOld.\n   <!-- flowguard: end -->\n'
+    _commit(tmp_path, {'app.py': 'def fee(days): return 2 * days\n', 'guide.md': example + '\n' + actual})
+    code, text = _flowguard(tmp_path, 'docs')
+    assert code == 0 and 'guide.md:7 generate functions app.py: rewritten' in text, text
+    guide = (tmp_path / 'guide.md').read_text(encoding='utf-8')
+    assert guide.startswith(example + '\n') and 'Old.' not in guide
+    assert [row[2] for row in docs.regions(guide)] == [7]
+
+
+@pytest.mark.parametrize('name', ['AGENTS.md', 'CLAUDE.md'])
+@pytest.mark.parametrize('following', ['', '<!-- flowguard:start -->\nOld.\n<!-- flowguard:end -->\n'])
+def test_unclosed_shared_rules_refuse_before_setup_writes(tmp_path, name, following):
+    text = ('<!-- flowguard:start -->\nOld.\n# Work notes\nKeep these.\n'
+            '```md\n<!-- flowguard:end -->\n```\n' + following)
+    _commit(tmp_path, {name: text, 'app.py': 'def fee(days): return 2 * days\n'})
+    before = _tree_contents(tmp_path)
+    for command in [('show', name), ('init',)]:
+        code, output = _flowguard(tmp_path, *command)
+        assert code == 2 and name in output and '<!-- flowguard:end -->' in output, output
+        assert _tree_contents(tmp_path) == before
+
+
+@pytest.mark.parametrize('name', ['AGENTS.md', 'CLAUDE.md'])
+def test_legacy_rules_stop_at_the_next_top_level_heading(tmp_path, name):
+    notes = '# Project notes\n1. Keep this decision.\n'
+    _commit(tmp_path, {name: '## FlowGuard rules for the project agent\nOld.\n\n' + notes})
+    code, output = _flowguard(tmp_path, 'init')
+    assert code == 0, output
+    refreshed = (tmp_path / name).read_text(encoding='utf-8')
+    assert refreshed.endswith(notes) and 'Old.' not in refreshed and cli.PROJECT_RULES in refreshed
+
+
+
+@pytest.mark.parametrize('prefix', ['    ', '\t', '`code` '])
+def test_existing_generated_listing_never_extends_past_its_first_end(tmp_path, prefix):
+    note = 'Keep this handwritten text.\n<!-- flowguard: end -->\n'
+    end = prefix + '<!-- flowguard: end -->\n'
+    guide = '<!-- flowguard: generate functions app.py -->\nOld.\n' + end + note
+    _commit(tmp_path, {'app.py': 'def fee(days): return days\n', 'guide.md': guide})
+    code, text = _flowguard(tmp_path, 'docs')
+    assert code == 0 and 'guide.md:1 generate functions app.py: rewritten' in text, text
+    updated = (tmp_path / 'guide.md').read_text(encoding='utf-8')
+    assert 'Old.' not in updated and updated.endswith(end + note)
+
+
+def test_unclosed_listing_cannot_borrow_the_end_of_the_shared_rules(tmp_path):
+    guide = ('<!-- flowguard: generate functions app.py -->\nOld.\n# Work notes\nKeep.\n'
+             '<!-- flowguard:start -->\nShared rules.\n<!-- flowguard:end -->\n')
+    _commit(tmp_path, {'app.py': 'def fee(days): return days\n', 'AGENTS.md': guide})
+    before = (tmp_path / 'AGENTS.md').read_bytes()
+    code, text = _flowguard(tmp_path, 'docs')
+    assert code == 1 and 'no <!-- flowguard: end --> marker' in text, text
+    assert (tmp_path / 'AGENTS.md').read_bytes() == before
+
+
+
 def test_docs_accepts_safe_document_aliases_only(tmp_path):
     _every_task_project(tmp_path)
     fixture = b'<!-- flowguard: generate functions app.py -->\nOld.\n<!-- flowguard: end -->\n'

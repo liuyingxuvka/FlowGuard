@@ -35,6 +35,9 @@
 
 ### Corrections
 
+- Setup stops at unclosed shared instructions and preserves the next top-level section.
+  Document updates ignore archived requests and offers, respect the start of a shared rules
+  block and refuse to write through hard links.
 - A missing shared-instruction refresh can no longer disappear just because the brief is full.
   Vitest now reports a missing or invalid preparation value instead of substituting zero.
   Partial and failed runs identify where evidence stops.

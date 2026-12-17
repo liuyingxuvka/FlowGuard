@@ -45,30 +45,28 @@ Unsupported readers and observations remain explicit.
 
 ## Setup write inventory
 
-Run `python -m flowguard show AGENTS.md` to preview instruction changes and setup paths. Include the
-directories, ledger, caches and resolved link targets below in the plan. Inspect `[tool.flowguard]` in
-`pyproject.toml`, especially `intent`. Review any external destinations. After approval, run
-`python -m flowguard init` as needed, and `python -m flowguard ledger init` only if missing. Show
-`git status --short` and `git diff`, listing new files and ignored caches separately. Without Git, list the
-changes. To undo setup, revert its changes and remove a dedicated install.
+Preview instructions and paths with `python -m flowguard show AGENTS.md`. Check `[tool.flowguard]`
+in `pyproject.toml`, especially `intent`, link targets and external destinations. Include directories,
+ledger and caches below. With approval run `python -m flowguard init` as needed and
+`python -m flowguard ledger init` only if missing. Show `git status --short`, `git diff`, new files
+and ignored caches. Without Git, list changes. Undo by reverting setup and removing the dedicated install.
 
 | Operation | Files and effects |
 | --- | --- |
-| `init` instructions | Writes the shared rules block in root `AGENTS.md` and generates the [owner region](#owner-rules-and-open-items) there. Updates an existing FlowGuard rules block in a regular root `CLAUDE.md`. Never creates that file or adds a block to it. |
-| `init` Python tests | Can write `pyproject.toml`, `conftest.py`, `.flowguard/pytest-enabled`, `tests/test_flowguard_intent.py` and a missing `.flowguard/ci.yml`. Creates `.flowguard/`, `tests/` and the intent folder (default `tests/intent`) as needed. Keeps existing CI fragments. A migration may remove an old registration from `tests/conftest.py` or active pytest settings and delete a generated file containing only that registration. |
-| `init` npm tests | Can write `flowguard.static.test.mjs` for Vitest or `flowguard.static.test.js` for Jest, change a test script in `package.json` and record the interpreter in `.flowguard/cache/python`. For Vitest it can write `flowguard.vitest.mjs`, update a Vitest/Vite config or add `vitest.config.mjs`. Review printed manual steps for unsupported configs. |
-| `ledger init` | Writes `.flowguard/ledger.toml` and `.flowguard/cache/ledger-init.json`. It can build the map. Run before editing the code. Commit the ledger. A project with its own equivalent handler list should keep one list. |
-| `docs` | Rewrites [generated Markdown regions](#documents-generated-files-and-data-files) and refreshes or removes the owner region in an existing `AGENTS.md`. Check the whole diff. It can update several documents. |
-| Setup reports and checks | The initial baseline report, ledger, task start, lookups and test runs can create or update `.flowguard/cache/`, its `.gitignore`, `map.sqlite`, `task.sqlite` and SQLite journals or temporary files. The cache also holds records of checks, observations and `check-output.txt` for pytest batches. |
+| `init` instructions | Writes shared rules and the [owner region](#owner-rules-and-open-items) in root `AGENTS.md`. Only refreshes an existing block in a regular root `CLAUDE.md`. Either file may have a legacy `FlowGuard rules for the project agent` section that setup replaces without markers. Close incomplete blocks first. |
+| `init` Python | May write `pyproject.toml`, `conftest.py`, `.flowguard/pytest-enabled`, `tests/test_flowguard_intent.py` and a missing `.flowguard/ci.yml`. Creates `.flowguard/`, `tests/` and the intent directory (default `tests/intent`) as needed. May remove old registration from `tests/conftest.py` or active pytest settings and delete a generated file containing only that registration. |
+| `init` npm | May write `flowguard.static.test.mjs` (Vitest) or `flowguard.static.test.js` (Jest), edit a `package.json` test script and save the interpreter in `.flowguard/cache/python`. Vitest may need `flowguard.vitest.mjs`, a Vitest/Vite config update or a new `vitest.config.mjs`. Review printed manual steps. |
+| `ledger init` | Writes `.flowguard/ledger.toml` and `.flowguard/cache/ledger-init.json`, possibly building the map. Run before edits. Commit the ledger. Keep only one equivalent handler list. |
+| `docs` | Updates [generated Markdown regions](#documents-generated-files-and-data-files). May create `AGENTS.md` for every-task rules or refresh or remove its owner region. Check the full diff. |
+| Setup and checks | Baselines, ledger, task start, lookups and tests may write `.flowguard/cache/`, its `.gitignore`, `map.sqlite`, `task.sqlite`, SQLite journals and temporary files. The cache holds check results, observations and pytest batch `check-output.txt`. |
 
-`init` refuses setup writes through links or outside the project, including creation of an external intent
-folder. Keep the cache local for setup. `docs` protects `AGENTS.md` and skips vendor instruction files.
-It can write the in-project target of an ordinary Markdown file link after checking the path. Inspect
-other commands' configured destinations separately.
+Keep setup paths and caches local. `init` refuses linked or external targets, including external intent
+directories. `docs` skips vendor instructions and archived requests and offers. For ordinary Markdown
+links it can update a checked in-project target. Neither writes through hard links. Check other
+commands' destinations separately.
 
-An agent must read `AGENTS.md` to receive its instructions. If `CLAUDE.md`, `.claude/CLAUDE.md` or
-`CLAUDE.local.md` exists, look for an advisory about importing the shared file. Check the project's import
-of `@AGENTS.md` before relying on it. FlowGuard does not add the import.
+Agents must read `AGENTS.md`. If `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` exists, check
+for import advice. Verify `@AGENTS.md` yourself. FlowGuard never inserts that import.
 
 ### Copy and cache boundaries
 

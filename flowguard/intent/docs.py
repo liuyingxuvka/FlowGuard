@@ -30,6 +30,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from flowguard.map.common import TEXT_BOMS, document_text, git_blob, git_common_directory, git_files, git_run, is_test_file
+from flowguard.map.requests import REQUEST_DIR
 
 MARKER = re.compile(r'<!--\s*flowguard:\s*about\s+(\S+?)\s*-->')
 HEADING = re.compile(r'(#{1,6})\s')
@@ -407,6 +408,8 @@ def write_guard(root):
             if os.path.lexists(entry):
                 info = entry.lstat()
                 valid = stat.S_ISDIR(info.st_mode) if directory or prefix != relative else stat.S_ISREG(info.st_mode)
+                if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                    return False  # Writing this inode can change another file, even an archived request.
                 if not valid or getattr(info, 'st_reparse_tag', 0):
                     return False
         return True
@@ -428,14 +431,19 @@ def cache_write_paths(cfg, can_write):
                 require_write_path(cfg.root, cfg.cache / (name + suffix), can_write)
 
 
-def _vendor_document(name):
+def _archived_words(name):
+    return f'/{REQUEST_DIR.as_posix()}/' in f'/{name.casefold()}/'
+
+
+def _protected_document(name):
     path = PurePosixPath(name.casefold())
-    return (path.name in {'claude.md', 'claude.local.md', 'gemini.md', 'agents.override.md', 'copilot-instructions.md'}
+    return (_archived_words(name)
+            or path.name in {'claude.md', 'claude.local.md', 'gemini.md', 'agents.override.md', 'copilot-instructions.md'}
             or any(parts == ('.github', 'instructions') for parts in zip(path.parts, path.parts[1:])))
 
 
 def _document_destination(root, name, can_write):
-    if _vendor_document(name):
+    if _protected_document(name):
         return None
     path = root / name
     if can_write(path):
@@ -446,18 +454,18 @@ def _document_destination(root, name, can_write):
     while path.is_symlink() and path not in visited:
         visited.add(path)
         linked = path.parent / path.readlink()
-        if linked == root or not linked.is_relative_to(root) or _vendor_document(linked.relative_to(root).as_posix()):
+        if linked == root or not linked.is_relative_to(root) or _protected_document(linked.relative_to(root).as_posix()):
             return None
         # Resolve each prefix physically. A '..' after a link goes up from the link's target, and checking only the
         # final name would miss a detour through a protected directory or an excursion outside the project.
         for parent in reversed(linked.relative_to(root).parents):
             directory = Path(os.path.realpath(root / parent))
-            if (_vendor_document(parent.as_posix()) or not can_write(directory, directory=True)
-                    or _vendor_document(directory.relative_to(root).as_posix())):
+            if (_protected_document(parent.as_posix()) or not can_write(directory, directory=True)
+                    or _protected_document(directory.relative_to(root).as_posix())):
                 return None
         path = directory / linked.name
         relative = path.relative_to(root).as_posix()
-        if relative.casefold() == 'agents.md' or _vendor_document(relative):
+        if relative.casefold() == 'agents.md' or _protected_document(relative):
             return None
     return path if can_write(path) else None
 
@@ -477,7 +485,10 @@ def documents(root, *, eligible=None, references=False, first=False):
     found = []
     for name in sorted(name for name in git_files(root) if name.endswith('.md') and (eligible is None or eligible(name))):
         path = root / name
-        if path.is_file() and path.resolve().is_relative_to(root):
+        if path.is_file() and (resolved := path.resolve()).is_relative_to(root):
+            # A request can quote document instructions. Their text is evidence, never live markup.
+            if _archived_words(name) or (resolved != path and _archived_words(resolved.relative_to(root).as_posix())):
+                continue
             if references:
                 with path.open('rb') as source:
                     prefix = source.read(max(map(len, _REFERENCE_PREFIXES)))
@@ -1317,11 +1328,19 @@ def regions(text, *, document=''):
     found = []
     for index, line in enumerate(plain):
         match = GENERATE.search(line)
-        if match:
-            end = next((other for other in range(index + 1, len(lines)) if END.search(plain[other])
-                        or GENERATE.search(plain[other])), None)
-            if end is not None and not END.search(plain[end]):
-                end = None
+        if match and not lines[index].expandtabs(4).startswith('    '):
+            # A listing never owns a following rules block. Keep old end markers as
+            # boundaries even when indentation or an inline example precedes them.
+            end = None
+            for other in range(index + 1, len(lines)):
+                following = plain[other]
+                if RULES_START.match(following):
+                    break
+                if END.search(following):
+                    end = other
+                    break
+                if GENERATE.search(following):
+                    break
             found.append((match[1], match[2], index + 1, index + 1, end,
                           '\n'.join(value for value in lines[index + 1:end] if value is not None).strip('\n')
                           if end is not None else ''))
