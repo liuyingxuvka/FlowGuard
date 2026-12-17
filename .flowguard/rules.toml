@@ -124,3 +124,7 @@ every_task = true
 text = "The goal is to keep only the main branch: merge what belongs there and remove branches no longer needed."
 source = 'R110 "我们最终的目标是只留一下主分支一直"'
 every_task = true
+
+[rule.simple-architecture]
+text = "Follow FlowGuard's design principles and existing architecture when adding features. Keep the skill well structured and its features easy to understand. Avoid unnecessary fallbacks and compatibility layers."
+source = 'R20261217-6cc8 "新的功能还是依据 FlowGuard 的发展哲学和结构和结构要求，还是就是你不能说整个的就是把那个整个结构变得特别混乱，应该还是遵循以前的这个架构，这个技能还是清晰，结构明确，嗯，然后功能清晰易懂，然后没有过多的那个 fallback或者是那个兼容面"'
