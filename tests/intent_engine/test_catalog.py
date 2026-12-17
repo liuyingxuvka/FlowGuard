@@ -2036,12 +2036,12 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
                                                         'round-reaches-for-the-best', 'useful-tool-for-ai',
                                                         'hard-to-check-focus', 'plain-words',
                                                         'release-7-1-without-asking', 'narrow-but-irreplaceable',
-                                                        'no-timing', 'keep-main']
+                                                        'no-timing', 'keep-main', 'simple-architecture']
     assert [found.rules[name].source.partition(' ')[0] for name in found.rules] == [
         'R68', 'R80', 'R75', 'R74', 'R58', 'R85', 'R95', 'R95', 'R105', 'R106', 'R106', 'R106', 'R126', 'R126', 'R129',
         'R20261207-6d65', 'R20261207-6d65', 'R20261207-e7ec', 'R20261207-e7ec', 'R20261207-8ef7',
         'R20261207-6e0e', 'R20261207-6e0e', 'R20261208-0c0a', 'R20261208-447e', 'R20261208-b679',
-        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc', 'R20261209-99a2', 'R110',
+        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc', 'R20261209-99a2', 'R110', 'R20261217-6cc8',
     ]
     universal = [rule for rule in found.rules.values() if rule.every_task]
     assert [rule.id for rule in universal] == ['chinese-conversation', 'plain-words', 'no-timing', 'keep-main']
@@ -2062,10 +2062,10 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
         assert row.startswith(f'rule.{rule.id}: ') and row.endswith(rule.text), row
     assert cli.show(cfg, 'rules', full=True) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == 'FlowGuard rules: 30 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+    assert lines[0] == 'FlowGuard rules: 31 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
     # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
-    assert sum(line.startswith('rule.') for line in lines) == 30
-    assert sum('(quote found in R' in line for line in lines) == 26
+    assert sum(line.startswith('rule.') for line in lines) == 31
+    assert sum('(quote found in R' in line for line in lines) == 27
     picked = [line for line in lines if line.startswith('    source: owner ') and ' picked: "' in line]
     assert len(picked) == 4, lines
     assert all("(the agent's option, the owner's pick) (quote found in the option " in line and line.endswith(' picked)')
