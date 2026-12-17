@@ -92,8 +92,8 @@ current settings report the file and cause. `screen_lines` controls compact `sho
 
 ## Reuse
 
-Trace one input from its source to each view. Check units and assertions.
-Look up `same` groups by name. Follow test helpers to see what they call.
+Trace one input to each view. Check units and assertions.
+Look up `same` groups by name. Follow helpers to actual calls.
 For hard-to-find parts, [link code and a test file](#documents-generated-files-and-data-files)
 under one heading. Try `show "heading words"`. AI notes cannot set policy.
 
@@ -105,8 +105,8 @@ When observed behaviour looks wrong and the expected answer is uncertain, record
 
 - For a continuing requirement, [store its source](#sources-and-fallback-reasons) and
   [link the rule](#owner-rules-and-open-items) where it applies.
-- Consolidate copies that can share one implementation. For copies that must remain separate and agree,
-  mark each with the [same name](#agreement-comments) in the same change.
+- Share one implementation if possible. If separate copies must return equal results, mark each with the
+  [same name](#agreement-comments) in the same change. Test different formats separately.
 - For an independently known answer, write a test or an [executable rule](#intent-rules-and-real-context).
   A test should exercise the actual UI, data store, transaction, I/O or installed package when it matters.
   A source map or a finite rule cannot establish concurrency or consistency between stores.

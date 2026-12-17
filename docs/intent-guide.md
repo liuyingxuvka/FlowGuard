@@ -1204,8 +1204,24 @@ Use `python -m flowguard show FILE:NAME` on the shared part to find callers. If 
 look up its group with `show NAME`. Follow test helpers to the actual calls. Check the scope,
 units and results. A test that checks an item ID can miss a wrong quantity.
 
-Share the calculation where possible. Two views can use the same available stock count
-and display it in different units. Check both on the same item, including a zero balance.
+Share the calculation where possible. Use `same` for copies whose results must agree for the same inputs.
+Python can [compare a field](#signatures-projections-and-baseline-identity) if that field must agree.
+When the formats differ, test each against an independent expectation. For example, `available` returns a
+number and the label shows it as text. Check both in `tests/test_stock.py`.
+
+```python
+from picking import label
+from stock import available
+
+
+def test_reserved():
+    assert available(3, 3) == 0
+    assert label(3, 3) == "0"
+    assert available(10, 3) == 7
+    assert label(10, 3) == "7"
+```
+
+If an existing decision governs both functions, link each to that rule. Their return types can differ.
 If a lookup comes up empty, inspect the call sites and tests before deciding anything is missing.
 
 When an important connection is easy to miss, link the relevant passage of an existing note.

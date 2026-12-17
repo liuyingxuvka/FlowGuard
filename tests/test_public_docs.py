@@ -143,6 +143,7 @@ def test_reuse_note_connects_code_and_the_test_file_without_an_owner_rule(tmp_pa
     guide = (ROOT / 'docs/intent-guide.md').read_text(encoding='utf-8')
     topic = guide.split('\n### Reuse\n', 1)[1].split('\n### Tie handwritten text', 1)[0]
     note, = re.findall(r'```markdown\n(.*?)```', topic, re.S)
+    example, = re.findall(r'```python\n(.*?)```', topic, re.S)
     assert 'reference.md#reuse)' in (SKILL / 'SKILL.md').read_text(encoding='utf-8')
     assert '\n## Reuse\n' in (SKILL / 'reference.md').read_text(encoding='utf-8')
     for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md'):
@@ -150,7 +151,7 @@ def test_reuse_note_connects_code_and_the_test_file_without_an_owner_rule(tmp_pa
     files = {
         'stock.py': 'def available(count, reserved): return count - reserved\n',
         'picking.py': 'from stock import available\n\ndef label(n, held): return str(available(n, held))\n',
-        'tests/test_stock.py': "from picking import label\n\ndef test_reserved(): assert label(3, 3) == '0'\n",
+        'tests/test_stock.py': example,
         'shipping.py': 'def label(tracking): return str(tracking)\n',
         'docs/stock.md': note,
         '.flowguard/known.toml': '',
@@ -177,6 +178,15 @@ def test_reuse_note_connects_code_and_the_test_file_without_an_owner_rule(tmp_pa
     assert 'docs/stock.md' not in show('shipping.py:label')
     assert 'FlowGuard rules: 0 in .flowguard/rules.toml, 0 known' in show('rules')
     assert not (tmp_path / '.flowguard/rules.toml').exists()
+
+    # A shared quantity can have different representations. The zero case alone misses a stale label.
+    command = [sys.executable, '-I', '-B', '-c',
+               "import sys; sys.path[:0] = ['.', 'tests']; from test_stock import test_reserved; test_reserved()"]
+    subprocess.run(command, cwd=tmp_path, check=True)
+    (tmp_path / 'picking.py').write_text("def label(n, held): return '0'\n", encoding='utf-8')
+    wrong = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert wrong.returncode == 1 and 'AssertionError' in wrong.stderr
+    assert 'label(10, 3)' in wrong.stderr
 
 
 def test_guide_links_require_the_relevant_test_and_its_assertions():

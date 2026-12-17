@@ -163,7 +163,7 @@ python -m pytest
 
 ### 第 1 级：必要副本与异常兜底账本
 
-先[查能否复用](./docs/intent-guide.md#reuse)。只标必须一致的副本（Python 用 `#`，TS/JS 用 `//`，`ref` 标参照）。
+先[查能否复用](./docs/intent-guide.md#reuse)。只标结果须一致的副本（Python `#`，TS/JS `//`，`ref` 标参照）。格式不同就分开测。
 
 ```python
 # flowguard: same ROUND ref

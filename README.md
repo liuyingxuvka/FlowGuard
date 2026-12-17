@@ -166,7 +166,7 @@ Start with the checks that match your project.
 
 ### Level 1: Necessary copies and the fallback ledger
 
-[Check for reuse](./docs/intent-guide.md#reuse) first. Mark copies that must agree (`#` Python, `//` TS/JS, `ref` for the reference).
+[Check reuse](./docs/intent-guide.md#reuse). Mark copies whose results must agree (`#` Python, `//` TS/JS, `ref` for reference). Test each format separately.
 
 ```python
 # flowguard: same ROUND ref
