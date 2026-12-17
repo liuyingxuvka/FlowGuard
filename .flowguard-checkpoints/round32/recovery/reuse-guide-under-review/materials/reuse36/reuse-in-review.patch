@@ -1,0 +1,204 @@
+diff --git a/.agents/skills/flowguard/SKILL.md b/.agents/skills/flowguard/SKILL.md
+index b2c6c70b..ed051739 100644
+--- a/.agents/skills/flowguard/SKILL.md
++++ b/.agents/skills/flowguard/SKILL.md
+@@ -28,7 +28,7 @@ description: Give a coding AI a read-only project check and guard agreements in
+    python -m flowguard --root "PATH_TO_COPY" check --static --all
+    ```
+ 
+-   Inspect findings. Explain checks and up to three real risks plainly.
++   Explain checks and up to three verified risks plainly.
+    Same-name and shared-write findings are leads. No Git baseline here. Static checks cannot prove test coverage.
+    Delete the copy.
+ 
+@@ -45,16 +45,16 @@ Read decisions, sources and assertions. Run relevant linked tests. A link alone
+ If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+ For handoffs use a trusted pytest baseline `--flowguard-base REV`.
+-Run ordinary tests. Without tests run `python -m flowguard check --static` and report untested behavior.
++Run ordinary tests or, if none, `python -m flowguard check --static` and report untested behavior.
+ Read the summary. For cut output or `+N more`, use `python -m flowguard show --last`. Fix broken agreements.
+ Report tool errors separately from test failures.
+ Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
+ 
+-Check named unverified agreements, unchecked ledger files and items `not checked in this run`. Report remaining gaps. For prior gaps see `show FILE --full`.
++Check named unverified agreements, unchecked ledger files and items `not checked in this run`. Report gaps. For prior gaps see `show FILE --full`.
+ JS/TS rules need the Vitest adapter and synchronous test calls (up to 20 distinct JSON inputs per function).
+ `not compared` means “not success”. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
+-Test local fixes normally. Do not model the development task. Use `show "what it decides"` before adding
+-a copy. Put independent rules in real test context. Archive only owner words. Credit AI handoffs to AI.
++Test local fixes normally. Do not model the development task. For new paths, [check reuse](reference.md#reuse)
++and try `show "what it decides"`. Test independent rules in real context. Archive only owner words. Credit AI handoffs to AI.
+ Run commands for the owner. Ask before sharing project data. [Reference](reference.md).
+ 
+ - [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).
+diff --git a/.agents/skills/flowguard/reference.md b/.agents/skills/flowguard/reference.md
+index ef626630..9db255e4 100644
+--- a/.agents/skills/flowguard/reference.md
++++ b/.agents/skills/flowguard/reference.md
+@@ -90,6 +90,13 @@ set. Newly excluding a file can remove a `same`, `together` or `writers` agreeme
+ produce `loosened`. A baseline setting that cannot be read can leave its comparison unverified. Invalid
+ current settings report the file and cause. `screen_lines` controls compact `show` output.
+ 
++## Reuse
++
++Trace one input from its source to each view. Check units and assertions.
++Look up `same` groups by name. Follow test helpers to see what they call.
++For hard-to-find parts, [link code and a test file](#documents-generated-files-and-data-files)
++under one heading. Try `show "heading words"`. AI notes cannot set policy.
++
+ ## When to record a decision
+ 
+ Keep a one-place fix covered by an ordinary regression test. Do not model the development task.
+diff --git a/README.md b/README.md
+index ee5a43e4..d2d38d6a 100644
+--- a/README.md
++++ b/README.md
+@@ -166,7 +166,7 @@ Start with the checks that match your project.
+ 
+ ### Level 1: Necessary copies and the fallback ledger
+ 
+-Tag copies that must agree (`#` in Python, `//` in TS/JS). Use `ref` to name the reference copy.
++[Check for reuse](./docs/intent-guide.md#reuse) first. Mark copies that must agree (`#` Python, `//` TS/JS, `ref` for the reference).
+ 
+ ```python
+ # flowguard: same ROUND ref
+@@ -221,8 +221,8 @@ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and int
+ 
+ ### Reading the output
+ 
+-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. Check actual edits and callers.
+-To look up a decision, use `show FILE:NAME` and follow its source and test links. Check assertions. Run relevant linked tests. A link alone proves no coverage.
++Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Check actual edits and callers.
++To look up a decision, use `show FILE:NAME`. Read sources and assertions. Run relevant linked tests. Links alone prove no coverage.
+ If failure can affect a later step, test both together.
+ Check sources before fixing missing or stale links.
+ 
+@@ -234,7 +234,7 @@ Check sources before fixing missing or stale links.
+ - Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
+   For earlier gaps, use `show FILE --full`. Recheck affected behavior even if the message looks familiar.
+ 
+-Use `python -m flowguard show "what it decides"` for lookup. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
++Try `python -m flowguard show "what it decides"`. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
+ 
+ Historical example of a clean closing line from 6.3
+ 
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 2ae3a4ae..a839fd54 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -163,7 +163,7 @@ python -m pytest
+ 
+ ### 第 1 级：必要副本与异常兜底账本
+ 
+-给必须保持一致的函数加注释。Python 用 `#`，TS/JS 用 `//`，`ref` 标出参照副本。
++先[查能否复用](./docs/intent-guide.md#reuse)。只标必须一致的副本（Python 用 `#`，TS/JS 用 `//`，`ref` 标参照）。
+ 
+ ```python
+ # flowguard: same ROUND ref
+@@ -218,8 +218,8 @@ FlowGuard 核验登记和所引用的文字，是否批准仍由你决定。
+ 
+ ### 读懂结尾块
+ 
+-把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。简报提供线索。核对实际改动和调用方。
+-需要查相关决定时，用 `show FILE:NAME` 从代码查依据和测试。运行与改动有关的测试，看测试核对了什么，不能只看名称。失败可能影响下一步时，连着测。
++把任务原文用 UTF-8 传给 `python -m flowguard new-task -`。核对实际改动和调用方。
++需要查相关决定时，用 `show FILE:NAME` 查依据。运行与改动有关的测试，看测试核对了什么，别只看名称。失败可能影响下一步时，连着测。
+ 联系缺失或失效时，核实依据后再补上或修正联系。
+ 
+ - 逐条修复 `red` 点出的问题。普通测试也能单独失败。工具出错和项目测试失败要分开汇报。
+diff --git a/docs/intent-guide.md b/docs/intent-guide.md
+index c9aaada5..9b25a6bb 100644
+--- a/docs/intent-guide.md
++++ b/docs/intent-guide.md
+@@ -1195,6 +1195,39 @@ document's role. It does not turn its text into an owner decision.
+ - Confirm the intended behaviour with the owner before changing code to match a passage. Correct the text when
+   the current code is intended.
+ 
++### Reuse
++
++Before adding another way to do something, trace one real input from its source to its users.
++Find who writes the value, who reads it and what connects the two. Check the actual data store
++if relevant and authorized. A screen or a local record alone cannot establish a shared source.
++Use `python -m flowguard show FILE:NAME` on the shared part to find callers. If you see a `same` mark,
++look up its group with `show NAME`. Follow test helpers to the actual calls. Check the scope,
++units and results. A test that checks an item ID can miss a wrong quantity.
++
++Share the calculation where possible. Two views can use the same available stock count
++and display it in different units. Check both on the same item, including a zero balance.
++If a lookup comes up empty, inspect the call sites and tests before deciding anything is missing.
++
++When an important connection is easy to miss, link the relevant passage of an existing note.
++For instance, in `docs/stock.md`:
++
++```markdown
++<!-- flowguard: about stock.py:available -->
++<!-- flowguard: about picking.py:label -->
++<!-- flowguard: about tests/test_stock.py -->
++### Picking labels
++AI note. The picking label shows available stock. See `test_reserved` for a fully reserved item.
++```
++
++Even without a file name, `show "Picking labels"` can find the marked heading. It does not search
++the body of the note. Use `show docs/stock.md` for the list. Look up a marked function or test file to
++find the note. The marker links the test file. Open it to find the named case.
++Inspect the assertions and run the tests to verify behavior.
++An AI note records what exists. Only an approved source can establish what must stay true.
++
++Add links when a second use, a past incident or a difficult handoff warrants it. Skip routine details.
++Keep the [markers](#tie-handwritten-text-to-code) current if a name changes.
++
+ ### Tie handwritten text to code
+ 
+ Put `<!-- flowguard: about src/fees.ts:service.charge -->` above the relevant passage. Use a function, method,
+diff --git a/tests/test_public_docs.py b/tests/test_public_docs.py
+index 19c74909..e42f356a 100644
+--- a/tests/test_public_docs.py
++++ b/tests/test_public_docs.py
+@@ -139,6 +139,46 @@ def test_guides_offer_the_whole_catalog_and_follow_actual_edits_to_callers():
+         assert cue in text, path
+ 
+ 
++def test_reuse_note_connects_code_and_the_test_file_without_an_owner_rule(tmp_path, capsys):
++    guide = (ROOT / 'docs/intent-guide.md').read_text(encoding='utf-8')
++    topic = guide.split('\n### Reuse\n', 1)[1].split('\n### Tie handwritten text', 1)[0]
++    note, = re.findall(r'```markdown\n(.*?)```', topic, re.S)
++    assert 'reference.md#reuse)' in (SKILL / 'SKILL.md').read_text(encoding='utf-8')
++    assert '\n## Reuse\n' in (SKILL / 'reference.md').read_text(encoding='utf-8')
++    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md'):
++        assert 'intent-guide.md#reuse)' in path.read_text(encoding='utf-8')
++    files = {
++        'stock.py': 'def available(count, reserved): return count - reserved\n',
++        'picking.py': 'from stock import available\n\ndef label(n, held): return str(available(n, held))\n',
++        'tests/test_stock.py': "from picking import label\n\ndef test_reserved(): assert label(3, 3) == '0'\n",
++        'shipping.py': 'def label(tracking): return str(tracking)\n',
++        'docs/stock.md': note,
++        '.flowguard/known.toml': '',
++    }
++    for name, text in files.items():
++        path = tmp_path / name
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(text, encoding='utf-8')
++
++    def show(name):
++        assert cli.main(['--root', str(tmp_path), 'show', name]) == 0
++        return capsys.readouterr().out
++
++    by_topic = show('Picking labels')
++    listed = show('docs/stock.md')
++    assert 'names nothing' not in listed
++    for site in ('stock.py:available', 'picking.py:label', 'tests/test_stock.py'):
++        assert f'describes {site}\n' in listed
++        assert f"'Picking labels' describes {site}\n" in by_topic, by_topic
++        assert 'described by docs/stock.md:' in show(site)
++    assert 'label (picking.py:' in show('stock.py:available')
++    assert 'test_reserved' in note and 'def test_reserved()' in files['tests/test_stock.py']
++    assert 'describes stock.py:available' not in show('fully reserved item')
++    assert 'docs/stock.md' not in show('shipping.py:label')
++    assert 'FlowGuard rules: 0 in .flowguard/rules.toml, 0 known' in show('rules')
++    assert not (tmp_path / '.flowguard/rules.toml').exists()
++
++
+ def test_guide_links_require_the_relevant_test_and_its_assertions():
+     for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
+                  SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):
