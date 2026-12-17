@@ -1195,6 +1195,39 @@ document's role. It does not turn its text into an owner decision.
 - Confirm the intended behaviour with the owner before changing code to match a passage. Correct the text when
   the current code is intended.
 
+### Reuse
+
+Before adding another way to do something, trace one real input from its source to its users.
+Find who writes the value, who reads it and what connects the two. Check the actual data store
+if relevant and authorized. A screen or a local record alone cannot establish a shared source.
+Use `python -m flowguard show FILE:NAME` on the shared part to find callers. If you see a `same` mark,
+look up its group with `show NAME`. Follow test helpers to the actual calls. Check the scope,
+units and results. A test that checks an item ID can miss a wrong quantity.
+
+Share the calculation where possible. Two views can use the same available stock count
+and display it in different units. Check both on the same item, including a zero balance.
+If a lookup comes up empty, inspect the call sites and tests before deciding anything is missing.
+
+When an important connection is easy to miss, link the relevant passage of an existing note.
+For instance, in `docs/stock.md`:
+
+```markdown
+<!-- flowguard: about stock.py:available -->
+<!-- flowguard: about picking.py:label -->
+<!-- flowguard: about tests/test_stock.py -->
+### Picking labels
+AI note. The picking label shows available stock. See `test_reserved` for a fully reserved item.
+```
+
+Even without a file name, `show "Picking labels"` can find the marked heading. It does not search
+the body of the note. Use `show docs/stock.md` for the list. Look up a marked function or test file to
+find the note. The marker links the test file. Open it to find the named case.
+Inspect the assertions and run the tests to verify behavior.
+An AI note records what exists. Only an approved source can establish what must stay true.
+
+Add links when a second use, a past incident or a difficult handoff warrants it. Skip routine details.
+Keep the [markers](#tie-handwritten-text-to-code) current if a name changes.
+
 ### Tie handwritten text to code
 
 Put `<!-- flowguard: about src/fees.ts:service.charge -->` above the relevant passage. Use a function, method,

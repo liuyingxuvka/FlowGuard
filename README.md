@@ -166,7 +166,7 @@ Start with the checks that match your project.
 
 ### Level 1: Necessary copies and the fallback ledger
 
-Tag copies that must agree (`#` in Python, `//` in TS/JS). Use `ref` to name the reference copy.
+[Check for reuse](./docs/intent-guide.md#reuse) first. Mark copies that must agree (`#` Python, `//` TS/JS, `ref` for the reference).
 
 ```python
 # flowguard: same ROUND ref
@@ -221,8 +221,8 @@ The file `.flowguard/cache/task.sqlite` keeps the task start, last runs, and int
 
 ### Reading the output
 
-Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. The brief offers hints. Check actual edits and callers.
-To look up a decision, use `show FILE:NAME` and follow its source and test links. Check assertions. Run relevant linked tests. A link alone proves no coverage.
+Pipe the UTF-8 task verbatim to `python -m flowguard new-task -`. Check actual edits and callers.
+To look up a decision, use `show FILE:NAME`. Read sources and assertions. Run relevant linked tests. Links alone prove no coverage.
 If failure can affect a later step, test both together.
 Check sources before fixing missing or stale links.
 
@@ -234,7 +234,7 @@ Check sources before fixing missing or stale links.
 - Inspect `not compared` and `not checked in this run`. Even on a passing run, test or inspect each gap. Say what you verified and what remains open.
   For earlier gaps, use `show FILE --full`. Recheck affected behavior even if the message looks familiar.
 
-Use `python -m flowguard show "what it decides"` for lookup. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
+Try `python -m flowguard show "what it decides"`. For cut output or `+N more`, use `python -m flowguard show --last` and verify the run.
 
 Historical example of a clean closing line from 6.3
 

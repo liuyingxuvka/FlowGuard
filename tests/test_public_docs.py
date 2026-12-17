@@ -139,6 +139,46 @@ def test_guides_offer_the_whole_catalog_and_follow_actual_edits_to_callers():
         assert cue in text, path
 
 
+def test_reuse_note_connects_code_and_the_test_file_without_an_owner_rule(tmp_path, capsys):
+    guide = (ROOT / 'docs/intent-guide.md').read_text(encoding='utf-8')
+    topic = guide.split('\n### Reuse\n', 1)[1].split('\n### Tie handwritten text', 1)[0]
+    note, = re.findall(r'```markdown\n(.*?)```', topic, re.S)
+    assert 'reference.md#reuse)' in (SKILL / 'SKILL.md').read_text(encoding='utf-8')
+    assert '\n## Reuse\n' in (SKILL / 'reference.md').read_text(encoding='utf-8')
+    for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md'):
+        assert 'intent-guide.md#reuse)' in path.read_text(encoding='utf-8')
+    files = {
+        'stock.py': 'def available(count, reserved): return count - reserved\n',
+        'picking.py': 'from stock import available\n\ndef label(n, held): return str(available(n, held))\n',
+        'tests/test_stock.py': "from picking import label\n\ndef test_reserved(): assert label(3, 3) == '0'\n",
+        'shipping.py': 'def label(tracking): return str(tracking)\n',
+        'docs/stock.md': note,
+        '.flowguard/known.toml': '',
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def show(name):
+        assert cli.main(['--root', str(tmp_path), 'show', name]) == 0
+        return capsys.readouterr().out
+
+    by_topic = show('Picking labels')
+    listed = show('docs/stock.md')
+    assert 'names nothing' not in listed
+    for site in ('stock.py:available', 'picking.py:label', 'tests/test_stock.py'):
+        assert f'describes {site}\n' in listed
+        assert f"'Picking labels' describes {site}\n" in by_topic, by_topic
+        assert 'described by docs/stock.md:' in show(site)
+    assert 'label (picking.py:' in show('stock.py:available')
+    assert 'test_reserved' in note and 'def test_reserved()' in files['tests/test_stock.py']
+    assert 'describes stock.py:available' not in show('fully reserved item')
+    assert 'docs/stock.md' not in show('shipping.py:label')
+    assert 'FlowGuard rules: 0 in .flowguard/rules.toml, 0 known' in show('rules')
+    assert not (tmp_path / '.flowguard/rules.toml').exists()
+
+
 def test_guide_links_require_the_relevant_test_and_its_assertions():
     for path in (ROOT / 'README.md', ROOT / 'README.zh-CN.md', SKILL / 'SKILL.md',
                  SKILL / 'reference.md', SKILL / 'agents/openai.yaml'):

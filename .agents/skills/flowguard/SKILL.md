@@ -28,7 +28,7 @@ description: Give a coding AI a read-only project check and guard agreements in 
    python -m flowguard --root "PATH_TO_COPY" check --static --all
    ```
 
-   Inspect findings. Explain checks and up to three real risks plainly.
+   Explain checks and up to three verified risks plainly.
    Same-name and shared-write findings are leads. No Git baseline here. Static checks cannot prove test coverage.
    Delete the copy.
 
@@ -45,16 +45,16 @@ Read decisions, sources and assertions. Run relevant linked tests. A link alone 
 If failure can affect a later step, test both together.
 Check sources before fixing missing or stale links.
 For handoffs use a trusted pytest baseline `--flowguard-base REV`.
-Run ordinary tests. Without tests run `python -m flowguard check --static` and report untested behavior.
+Run ordinary tests or, if none, `python -m flowguard check --static` and report untested behavior.
 Read the summary. For cut output or `+N more`, use `python -m flowguard show --last`. Fix broken agreements.
 Report tool errors separately from test failures.
 Runs without source changes can show a nonblocking standing backlog. Leave unrelated old files alone.
 
-Check named unverified agreements, unchecked ledger files and items `not checked in this run`. Report remaining gaps. For prior gaps see `show FILE --full`.
+Check named unverified agreements, unchecked ledger files and items `not checked in this run`. Report gaps. For prior gaps see `show FILE --full`.
 JS/TS rules need the Vitest adapter and synchronous test calls (up to 20 distinct JSON inputs per function).
 `not compared` means “not success”. Check who decides. Only the owner can loosen agreements. Report every `loosened` and `recorded:` line.
-Test local fixes normally. Do not model the development task. Use `show "what it decides"` before adding
-a copy. Put independent rules in real test context. Archive only owner words. Credit AI handoffs to AI.
+Test local fixes normally. Do not model the development task. For new paths, [check reuse](reference.md#reuse)
+and try `show "what it decides"`. Test independent rules in real context. Archive only owner words. Credit AI handoffs to AI.
 Run commands for the owner. Ask before sharing project data. [Reference](reference.md).
 
 - [Mark agreements](reference.md#agreement-comments) or [write independent rules](reference.md#intent-rules-and-real-context).

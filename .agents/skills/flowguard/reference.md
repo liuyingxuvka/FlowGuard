@@ -90,6 +90,13 @@ set. Newly excluding a file can remove a `same`, `together` or `writers` agreeme
 produce `loosened`. A baseline setting that cannot be read can leave its comparison unverified. Invalid
 current settings report the file and cause. `screen_lines` controls compact `show` output.
 
+## Reuse
+
+Trace one input from its source to each view. Check units and assertions.
+Look up `same` groups by name. Follow test helpers to see what they call.
+For hard-to-find parts, [link code and a test file](#documents-generated-files-and-data-files)
+under one heading. Try `show "heading words"`. AI notes cannot set policy.
+
 ## When to record a decision
 
 Keep a one-place fix covered by an ordinary regression test. Do not model the development task.
