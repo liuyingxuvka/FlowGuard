@@ -1,0 +1,98 @@
+diff --git a/tests/intent_engine/_cli_fixture.py b/tests/intent_engine/_cli_fixture.py
+index 38ed21402fe70479a857365c2da3b4e39722c5f6..fb9019b60c20daa0772e1a63f4bcd1b997d4d52b 100644
+--- a/tests/intent_engine/_cli_fixture.py
++++ b/tests/intent_engine/_cli_fixture.py
+@@ -119,6 +119,12 @@ def unchecked(root):
+     return found
+ 
+ 
++def single_test_outcome(call='passed'):
++    """Ordinary test evidence for a synthetic finished pytest report."""
++    entry = dict(selected=True, phases=dict(setup='passed', call=call, teardown='passed'))
++    return dict(selection_known=True, items={'tests/test_example.py::test_case': entry}, collection_errors=[])
++
++
+ def report_slot(cfg, scope=None):
+     """Read the one matching slot, never a newer report from another scope."""
+     from flowguard.intent import cache
+diff --git a/tests/intent_engine/test_guard_rendering.py b/tests/intent_engine/test_guard_rendering.py
+index 4f683c4f90216081d323543d7a34986ca23a6aee..eebe390797acdeb5008cb95e622289662ac99b5d 100644
+--- a/tests/intent_engine/test_guard_rendering.py
++++ b/tests/intent_engine/test_guard_rendering.py
+@@ -94,8 +94,10 @@ def test_many_guard_items_keep_all_required_names_and_keep_unreached_agreements_
+     assert all(any(f'auth_{index}' in line for line in complete) for index in range(4))
+     # the run's receipt, which show --last prints, names every copy no test reached at its place
+     from flowguard.intent import run_report
++    from tests.intent_engine._cli_fixture import single_test_outcome
+     saved = run_report._run_lines(signals.last_run(lines, 0, scope='repo', run='pytest', stamp=1.0, baseline='a' * 40,
+-                                                   kind='task', title=headline, seconds=1.2), full=True)
++                                                   kind='task', title=headline, seconds=1.2,
++                                                   tests=single_test_outcome()), full=True)
+     assert all(f'    at {place}' in saved for place in write_places), saved
+ 
+ 
+diff --git a/tests/intent_engine/test_round27_reporting.py b/tests/intent_engine/test_round27_reporting.py
+index 549cf9c0e7fd6525f466f6468f5f16160aef8cd4..e2184dcbddb846d10fafc9d6e30f3618a03ed72c 100644
+--- a/tests/intent_engine/test_round27_reporting.py
++++ b/tests/intent_engine/test_round27_reporting.py
+@@ -33,12 +33,14 @@ def test_saved_run_attributes_a_flowguard_red_and_counts_ignore_entries_and_loca
+     _, ignored = signals.deliver([old], touched_functions=(), touched_files=(), known=[entry('k', 'ignore', 'delete:x')])
+     red = signals.Line('red', 'pair:A>B', 'a:f', 'finding', places=('src/a.py:f',))
+     run = signals.last_run([red], ignored, scope='repo', run='pytest', stamp=1, baseline='a', kind='task',
+-                           title='title', seconds=1, pytest=dict(exit=1, failed=0, errors=0, stopped='', flowguard_red=True))
++                           title='title', seconds=1, tests=_cli_fixture.single_test_outcome(),
++                           pytest=dict(exit=1, failed=0, errors=0, stopped='', flowguard_red=True))
+     shown = cli._run_lines(run)
+     assert 'pytest: exit 1 (FlowGuard red; 0 tests failed)' in shown
+     assert '    at src/a.py:f' in shown
+     assert 'ignored: 1 entry (2 members) (act = "ignore")' in shown
+-    pure_test = dict(run, pytest=dict(exit=1, failed=1, errors=0, stopped=''))
++    pure_test = dict(run, tests=_cli_fixture.single_test_outcome('failed'),
++                     pytest=dict(exit=1, failed=1, errors=0, stopped=''))
+     assert 'pytest: exit 1, 1 failed' in cli._run_lines(pure_test)
+     unrelated = dict(run, pytest=dict(exit=1, failed=0, errors=0, stopped=''))
+     assert 'pytest: exit 1, 0 failed' in cli._run_lines(unrelated)
+diff --git a/tests/intent_engine/test_session_brief.py b/tests/intent_engine/test_session_brief.py
+index 12e4776f0923d66ad31cac1630704960cb2e15cd..a5141c92a42aa6134318e55795d93abb5bc051d1 100644
+--- a/tests/intent_engine/test_session_brief.py
++++ b/tests/intent_engine/test_session_brief.py
+@@ -1,5 +1,5 @@
+ """Task memory stays in existing SQLite; the brief never pretends a cache is fresh."""
+-from tests.intent_engine._cli_fixture import report_slot
++from tests.intent_engine._cli_fixture import report_slot, single_test_outcome
+ from contextlib import closing
+ import json
+ import math
+@@ -1161,7 +1161,8 @@ def test_behind_head_brief_includes_the_last_measured_change_size_and_time(tmp_p
+                                  (1, 1, 'the last run covered 1 changed agreement function in 1 file in 25.4 s')):
+         metrics = signals.run_timing({}, jobs={}, changed=changed, files=files, observations={})
+         payload = signals.last_run([], 0, scope=cache.REPO, run='pytest', stamp=1.0, baseline=start,
+-                                   kind='task', title='FlowGuard', seconds=25.4, timing=metrics)
++                                   kind='task', title='FlowGuard', seconds=25.4, timing=metrics,
++                                   tests=single_test_outcome())
+         with cache.task_writer(cfg) as con:
+             cache.save_last(con, payload)
+         assert cli.screen(cfg) == 0
+@@ -1169,6 +1170,7 @@ def test_behind_head_brief_includes_the_last_measured_change_size_and_time(tmp_p
+     # a 6.3.0 receipt, as it was saved
+     old = json.loads('{"phases": [], "changed": 60, "files": 4, "observations": []}')
+     payload = dict(payload, version='6.3.0', timing=old)
++    del payload['tests']
+     with cache.task_writer(cfg) as con:
+         cache.save_last(con, payload)
+     assert cli.screen(cfg) == 0
+diff --git a/tests/intent_engine/test_signals.py b/tests/intent_engine/test_signals.py
+index 8eff3330da375b31fc3e8c937eb3bb4663a7f2fb..3536b3515440efb1696f3547ad87bf09acc8b972 100644
+--- a/tests/intent_engine/test_signals.py
++++ b/tests/intent_engine/test_signals.py
+@@ -1834,8 +1834,9 @@ def test_terminal_unreached_agreements_keep_names_and_unique_locations():
+     assert signals._width(shown[1], tuple(f'module{index}/actions.py' for index in range(5))) <= signals.WIDTH
+     assert _block(lines, everything=True)[1:] == shown[1:]
+     title = signals.title(lines, baseline='a' * 40, kind='task', seconds=1.25)
++    from tests.intent_engine._cli_fixture import single_test_outcome
+     payload = signals.last_run(lines, 0, scope='repo', run='pytest', stamp=1.0, baseline='a' * 40, kind='task',
+-                               title=title, seconds=1.25)
++                               title=title, seconds=1.25, tests=single_test_outcome())
+     for full in (False, True):
+         saved = run_report._run_lines(payload, full=full)
+         for index in range(5):
