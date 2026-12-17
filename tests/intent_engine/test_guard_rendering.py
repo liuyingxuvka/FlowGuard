@@ -94,8 +94,10 @@ def test_many_guard_items_keep_all_required_names_and_keep_unreached_agreements_
     assert all(any(f'auth_{index}' in line for line in complete) for index in range(4))
     # the run's receipt, which show --last prints, names every copy no test reached at its place
     from flowguard.intent import run_report
+    from tests.intent_engine._cli_fixture import single_test_outcome
     saved = run_report._run_lines(signals.last_run(lines, 0, scope='repo', run='pytest', stamp=1.0, baseline='a' * 40,
-                                                   kind='task', title=headline, seconds=1.2), full=True)
+                                                   kind='task', title=headline, seconds=1.2,
+                                                   tests=single_test_outcome()), full=True)
     assert all(f'    at {place}' in saved for place in write_places), saved
 
 

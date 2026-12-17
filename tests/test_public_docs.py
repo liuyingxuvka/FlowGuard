@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 import pytest
@@ -241,6 +242,7 @@ def test_practical_guides_name_the_native_pytest_and_decision_routes():
     assert '## Delegated work' in guidance and '## Delegated work' in ref
     assert 'worktree' in ref and '`python -m flowguard ledger check`' in ref
     assert 'scripts/install_skill.py --target PATH_TO_SKILLS --check' in ref and 'FlowGuard never updates itself' in ref
+    assert 'With approval, omit `--check` to replace' in ref
 
 
 def test_the_documented_pytest_plugin_name_runs_the_native_suite(tmp_path):
@@ -260,14 +262,29 @@ def test_both_readmes_show_the_same_install_commands_as_the_skill():
     documents = [path.read_text(encoding='utf-8') for path in paths]
     installs = [re.findall(r'^ *python -m pip install "(flowguard(?:\[languages\])? @ git\+[^"]+)"$',
                            document, re.M) for document in documents]
-    source = 'git+https://github.com/liuyingxuvka/FlowGuard.git@v7.0.0'
+    package = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+    assert package['project']['version'] == __version__
+    changes = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    assert re.findall(r'^## v(\d+\.\d+\.\d+) ', changes, re.M)[0] == __version__
+    source = f'git+https://github.com/liuyingxuvka/FlowGuard.git@v{__version__}'
     assert installs[0] == [f'flowguard @ {source}', f'flowguard[languages] @ {source}']
     assert installs[0] == installs[1] == installs[2]
+    for readme in documents[:2]:
+        assert f'`v{__version__}`' in readme
+        assert f'git clone --depth 1 --branch v{__version__} https://github.com/liuyingxuvka/FlowGuard.git' in readme
     for document in documents:
-        assert '(https://github.com/liuyingxuvka/FlowGuard/releases/latest)' in document
+        assert f'(https://github.com/liuyingxuvka/FlowGuard/releases/tag/v{__version__})' in document
     for text in (documents[0], documents[2]):
         assert 'full source commit in place of the tag' in text
     assert '完整提交号，用它替换上面命令里的标签' in documents[1]
+
+
+def test_8_0_migration_links_also_work_on_the_release_page():
+    changelog = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    notes = changelog.split('## v8.0.0 - ', 1)[1].split('\n## ', 1)[0]
+    guide = 'docs/upgrade-8.0.md'
+    assert (ROOT / guide).is_file()
+    assert notes.count(f'](https://github.com/liuyingxuvka/FlowGuard/blob/v8.0.0/{guide})') == 2
 
 
 def test_both_readmes_show_actual_output_from_the_fee_demo():

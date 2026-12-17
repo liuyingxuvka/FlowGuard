@@ -119,6 +119,12 @@ def unchecked(root):
     return found
 
 
+def single_test_outcome(call='passed'):
+    """Ordinary test evidence for a synthetic finished pytest report."""
+    entry = dict(selected=True, phases=dict(setup='passed', call=call, teardown='passed'))
+    return dict(selection_known=True, items={'tests/test_example.py::test_case': entry}, collection_errors=[])
+
+
 def report_slot(cfg, scope=None):
     """Read the one matching slot, never a newer report from another scope."""
     from flowguard.intent import cache

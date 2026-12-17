@@ -1,5 +1,5 @@
 """Task memory stays in existing SQLite; the brief never pretends a cache is fresh."""
-from tests.intent_engine._cli_fixture import report_slot
+from tests.intent_engine._cli_fixture import report_slot, single_test_outcome
 from contextlib import closing
 import json
 import math
@@ -1161,7 +1161,8 @@ def test_behind_head_brief_includes_the_last_measured_change_size_and_time(tmp_p
                                  (1, 1, 'the last run covered 1 changed agreement function in 1 file in 25.4 s')):
         metrics = signals.run_timing({}, jobs={}, changed=changed, files=files, observations={})
         payload = signals.last_run([], 0, scope=cache.REPO, run='pytest', stamp=1.0, baseline=start,
-                                   kind='task', title='FlowGuard', seconds=25.4, timing=metrics)
+                                   kind='task', title='FlowGuard', seconds=25.4, timing=metrics,
+                                   tests=single_test_outcome())
         with cache.task_writer(cfg) as con:
             cache.save_last(con, payload)
         assert cli.screen(cfg) == 0
@@ -1169,6 +1170,7 @@ def test_behind_head_brief_includes_the_last_measured_change_size_and_time(tmp_p
     # a 6.3.0 receipt, as it was saved
     old = json.loads('{"phases": [], "changed": 60, "files": 4, "observations": []}')
     payload = dict(payload, version='6.3.0', timing=old)
+    del payload['tests']
     with cache.task_writer(cfg) as con:
         cache.save_last(con, payload)
     assert cli.screen(cfg) == 0

@@ -531,7 +531,9 @@ The view lists up to five source locations and `show NAME --full` lists all of t
 
 FlowGuard never updates itself. Follow the project's version policy or the owner's decision. Read the
 [release notes](https://github.com/liuyingxuvka/FlowGuard/releases), the matching CHANGELOG entry and
-`docs/upgrade-8.0.md` in the source checkout. Install the skill separately. From the matching tag, run `python scripts/install_skill.py --target PATH_TO_SKILLS --check`. Use the parent of the installed `flowguard` skill. A hosted copy may have a separate maintainer.
+`docs/upgrade-8.0.md` in the checkout. At the matching tag, verify the separate skill with
+`python scripts/install_skill.py --target PATH_TO_SKILLS --check`.
+With approval, omit `--check` to replace `PATH_TO_SKILLS/flowguard`. Hosted copies may be managed separately.
 
 **8.x preserves CLI commands and options, exit codes, the skill ID, public SDK names and the meaning of 8.0 saved inputs including `[tool.flowguard]` keys.** Wording and caches may change. A nonblocking notice in an 8.x minor precedes any removal in 9.0.
 

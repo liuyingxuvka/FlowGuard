@@ -33,12 +33,14 @@ def test_saved_run_attributes_a_flowguard_red_and_counts_ignore_entries_and_loca
     _, ignored = signals.deliver([old], touched_functions=(), touched_files=(), known=[entry('k', 'ignore', 'delete:x')])
     red = signals.Line('red', 'pair:A>B', 'a:f', 'finding', places=('src/a.py:f',))
     run = signals.last_run([red], ignored, scope='repo', run='pytest', stamp=1, baseline='a', kind='task',
-                           title='title', seconds=1, pytest=dict(exit=1, failed=0, errors=0, stopped='', flowguard_red=True))
+                           title='title', seconds=1, tests=_cli_fixture.single_test_outcome(),
+                           pytest=dict(exit=1, failed=0, errors=0, stopped='', flowguard_red=True))
     shown = cli._run_lines(run)
     assert 'pytest: exit 1 (FlowGuard red; 0 tests failed)' in shown
     assert '    at src/a.py:f' in shown
     assert 'ignored: 1 entry (2 members) (act = "ignore")' in shown
-    pure_test = dict(run, pytest=dict(exit=1, failed=1, errors=0, stopped=''))
+    pure_test = dict(run, tests=_cli_fixture.single_test_outcome('failed'),
+                     pytest=dict(exit=1, failed=1, errors=0, stopped=''))
     assert 'pytest: exit 1, 1 failed' in cli._run_lines(pure_test)
     unrelated = dict(run, pytest=dict(exit=1, failed=0, errors=0, stopped=''))
     assert 'pytest: exit 1, 0 failed' in cli._run_lines(unrelated)

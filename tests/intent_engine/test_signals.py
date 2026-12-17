@@ -1834,8 +1834,9 @@ def test_terminal_unreached_agreements_keep_names_and_unique_locations():
     assert signals._width(shown[1], tuple(f'module{index}/actions.py' for index in range(5))) <= signals.WIDTH
     assert _block(lines, everything=True)[1:] == shown[1:]
     title = signals.title(lines, baseline='a' * 40, kind='task', seconds=1.25)
+    from tests.intent_engine._cli_fixture import single_test_outcome
     payload = signals.last_run(lines, 0, scope='repo', run='pytest', stamp=1.0, baseline='a' * 40, kind='task',
-                               title=title, seconds=1.25)
+                               title=title, seconds=1.25, tests=single_test_outcome())
     for full in (False, True):
         saved = run_report._run_lines(payload, full=full)
         for index in range(5):

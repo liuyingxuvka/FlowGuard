@@ -2,13 +2,13 @@
 
 ## v8.0.0 - 2026-12-16 - Trace decisions from code and tests
 
-**Major release.** See the [8.0 upgrade guide](docs/upgrade-8.0.md) for migration.
+**Major release.** See the [8.0 upgrade guide](https://github.com/liuyingxuvka/FlowGuard/blob/v8.0.0/docs/upgrade-8.0.md) for migration.
 
 ### What to update
 
 - Keep the old pin until the whole team and CI can use the new catalog and review proofs. Run the
   old tests first. Review setup with the owner, refresh shared instructions once and rerun all tests.
-  Older pins and each retired form have [migration steps](docs/upgrade-8.0.md).
+  Older pins and each retired form have [migration steps](https://github.com/liuyingxuvka/FlowGuard/blob/v8.0.0/docs/upgrade-8.0.md).
 - Keep the original decisions and tests. The 8.x line preserves the supported 8.0 CLI, exit codes,
   skill ID, public SDK and saved input meanings. A future removal needs a nonblocking notice in an
   8.x minor and can take effect only in 9.0. Wording and disposable caches may change.
