@@ -1,0 +1,60 @@
+diff --git a/.flowguard/requests/R20261217-6cc8.json b/.flowguard/requests/R20261217-6cc8.json
+new file mode 100644
+index 00000000..338cadd6
+--- /dev/null
++++ b/.flowguard/requests/R20261217-6cc8.json
+@@ -0,0 +1 @@
++{"bytes": 383, "id": "R20261217-6cc8", "kind": "request", "received": "2026-12-17T05:56:00.618335+00:00", "sha256": "6cc8e25ad6ec73f839bdafd5770ee923330ceba73f02c17aa3c8ad903468e68a"}
+diff --git a/.flowguard/requests/R20261217-6cc8.md b/.flowguard/requests/R20261217-6cc8.md
+new file mode 100644
+index 00000000..80b19c3f
+--- /dev/null
++++ b/.flowguard/requests/R20261217-6cc8.md
+@@ -0,0 +1 @@
++我们还得要求说，比如说新的功能还是依据 FlowGuard 的发展哲学和结构和结构要求，还是就是你不能说整个的就是把那个整个结构变得特别混乱，应该还是遵循以前的这个架构，这个技能还是清晰，结构明确，嗯，然后功能清晰易懂，然后没有过多的那个 fallback或者是那个兼容面，对不对。
+\ No newline at end of file
+diff --git a/.flowguard/rules.toml b/.flowguard/rules.toml
+index 9130eafe..4871af49 100644
+--- a/.flowguard/rules.toml
++++ b/.flowguard/rules.toml
+@@ -124,3 +124,7 @@ every_task = true
+ text = "The goal is to keep only the main branch: merge what belongs there and remove branches no longer needed."
+ source = 'R110 "我们最终的目标是只留一下主分支一直"'
+ every_task = true
++
++[rule.simple-architecture]
++text = "Follow FlowGuard's design principles and existing architecture when adding features. Keep the skill well structured and its features easy to understand. Avoid unnecessary fallbacks and compatibility layers."
++source = 'R20261217-6cc8 "新的功能还是依据 FlowGuard 的发展哲学和结构和结构要求，还是就是你不能说整个的就是把那个整个结构变得特别混乱，应该还是遵循以前的这个架构，这个技能还是清晰，结构明确，嗯，然后功能清晰易懂，然后没有过多的那个 fallback或者是那个兼容面"'
+diff --git a/tests/intent_engine/test_catalog.py b/tests/intent_engine/test_catalog.py
+index 30d2e34b..3ba0a347 100644
+--- a/tests/intent_engine/test_catalog.py
++++ b/tests/intent_engine/test_catalog.py
+@@ -2036,12 +2036,12 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+                                                         'round-reaches-for-the-best', 'useful-tool-for-ai',
+                                                         'hard-to-check-focus', 'plain-words',
+                                                         'release-7-1-without-asking', 'narrow-but-irreplaceable',
+-                                                        'no-timing', 'keep-main']
++                                                        'no-timing', 'keep-main', 'simple-architecture']
+     assert [found.rules[name].source.partition(' ')[0] for name in found.rules] == [
+         'R68', 'R80', 'R75', 'R74', 'R58', 'R85', 'R95', 'R95', 'R105', 'R106', 'R106', 'R106', 'R126', 'R126', 'R129',
+         'R20261207-6d65', 'R20261207-6d65', 'R20261207-e7ec', 'R20261207-e7ec', 'R20261207-8ef7',
+         'R20261207-6e0e', 'R20261207-6e0e', 'R20261208-0c0a', 'R20261208-447e', 'R20261208-b679',
+-        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc', 'R20261209-99a2', 'R110',
++        'R20261208-bc24', 'R20261208-7736', 'R20261208-50cc', 'R20261209-99a2', 'R110', 'R20261217-6cc8',
+     ]
+     universal = [rule for rule in found.rules.values() if rule.every_task]
+     assert [rule.id for rule in universal] == ['chinese-conversation', 'plain-words', 'no-timing', 'keep-main']
+@@ -2062,10 +2062,10 @@ def test_the_repository_keeps_its_rules_in_force_each_quoting_stored_owner_words
+         assert row.startswith(f'rule.{rule.id}: ') and row.endswith(rule.text), row
+     assert cli.show(cfg, 'rules', full=True) == 0
+     lines = capsys.readouterr().out.splitlines()
+-    assert lines[0] == 'FlowGuard rules: 30 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
++    assert lines[0] == 'FlowGuard rules: 31 in .flowguard/rules.toml, 0 known in .flowguard/known.toml, 0 input problems'
+     # the owner's pick of an option the agent offered holds as their pick, never as their words (R105)
+-    assert sum(line.startswith('rule.') for line in lines) == 30
+-    assert sum('(quote found in R' in line for line in lines) == 26
++    assert sum(line.startswith('rule.') for line in lines) == 31
++    assert sum('(quote found in R' in line for line in lines) == 27
+     picked = [line for line in lines if line.startswith('    source: owner ') and ' picked: "' in line]
+     assert len(picked) == 4, lines
+     assert all("(the agent's option, the owner's pick) (quote found in the option " in line and line.endswith(' picked)')

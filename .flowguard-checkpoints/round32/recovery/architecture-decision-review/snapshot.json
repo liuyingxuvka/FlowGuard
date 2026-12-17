@@ -1,0 +1,12 @@
+{
+  "base_commit": "2d2b321c46817a60ed3934c9656afe8f2eb9a19b",
+  "source_head": "2d2b321c46817a60ed3934c9656afe8f2eb9a19b",
+  "source_head_tree": "09efa3b6ee0de2a4e2ad8388f5cc72efe8c6b9e0",
+  "staged_tree": "09efa3b6ee0de2a4e2ad8388f5cc72efe8c6b9e0",
+  "sha256": {
+    "head.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "materials/arch37/rule.patch": "7b9c8e2c669772684aaac31bc42b14b6add50d5cf6682b47dd19983e0de44a6c",
+    "materials/arch37/tree": "c5b0c9f4c4375b9697660dedc57fe02c85c78a11369ffe5fcb3f1b7263161450",
+    "staged.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}
